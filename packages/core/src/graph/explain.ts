@@ -156,7 +156,7 @@ function sentence(e: Edge, a: Named, b: Named): string | undefined {
     case 'linkedin_mutual':
       return `${A} and ${B} are connected on LinkedIn`;
     case 'village_path':
-      return `${A} knows ${B} (via Village)`;
+      return `${A} knows ${B} (via the Warm-intro service)`;
     default:
       return str(ev.text);
   }

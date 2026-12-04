@@ -354,7 +354,8 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
   let calendarEventId: string | undefined;
   const t = new Date(occurredAt).getTime();
   const everyone = inp.group ? [] : await db.people.where('userId').equals(user.id).toArray();
-  // a meeting the student went to, with a few people, a few hours either side of the note
+  // a meeting the student went to, with a few people, a few hours either side of the note, or any time the day before
+  // (a note written that evening or the next morning is about that meeting, not a second one: audit F-8)
   const nearby = inp.group
     ? []
     : await db.events
@@ -363,7 +364,8 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
         .filter(
           (e) =>
             e.status !== 'cancelled' &&
-            Math.abs(new Date(e.startAt).getTime() - t) < 3 * 3_600_000 &&
+            (Math.abs(new Date(e.startAt).getTime() - t) < 3 * 3_600_000 ||
+              (new Date(e.startAt).getTime() <= t && t - new Date(e.startAt).getTime() < 24 * 3_600_000)) &&
             e.attendeePersonIds.length > 0 &&
             e.attendees.filter((a) => !a.self && normalizeEmail(a.email) !== self).length <= 3 &&
             !e.attendees.some(
@@ -1113,19 +1115,22 @@ export async function processNote(
       createdAt: now.toISOString(),
     });
   }
+  const calendarEvent = note.calendarEventId ? await db.events.get(note.calendarEventId) : undefined;
   // everyone in a conversation's note was in it; a large meeting is a light touch; a mention is no touch at all
   for (const p of kind === 'mention' ? [] : notePeople) {
     await addTouchpoint({
       userId: user.id,
       personId: p.id,
       kind: 'note',
-      occurredAt: note.occurredAt,
+      // notes on a calendar meeting are from that meeting, so they are not one more time in touch the next day
+      occurredAt: calendarEvent?.startAt ?? note.occurredAt,
       refTable: 'notes',
       refId: note.id,
       summary: `Notes: ${note.title ?? ''}`,
       weight: kind === 'group_meeting' ? 0.15 : 0.3,
     });
-    // the meeting itself, unless the calendar already recorded it for them
+    // the meeting itself, unless the calendar already recorded it for them. A note that goes with a calendar meeting
+    // records that meeting under the calendar's own key, so the calendar sync later finds it and adds no second one.
     const onCalendar =
       !!note.calendarEventId &&
       !!(await db.touchpoints
@@ -1133,16 +1138,29 @@ export async function processNote(
         .equals([p.id, 'events', note.calendarEventId])
         .first());
     if (meeting && !early && !onCalendar)
-      await addTouchpoint({
-        userId: user.id,
-        personId: p.id,
-        kind: 'meeting',
-        occurredAt: note.occurredAt,
-        refTable: 'notes',
-        refId: `${note.id}:meeting`,
-        summary: `Meeting (from notes): ${note.title ?? ''}`,
-        weight: 1,
-      });
+      await addTouchpoint(
+        calendarEvent
+          ? {
+              userId: user.id,
+              personId: p.id,
+              kind: 'meeting',
+              occurredAt: calendarEvent.startAt,
+              refTable: 'events',
+              refId: calendarEvent.id,
+              summary: `Meeting: ${calendarEvent.title ?? 'Meeting'}`,
+              weight: 1,
+            }
+          : {
+              userId: user.id,
+              personId: p.id,
+              kind: 'meeting',
+              occurredAt: note.occurredAt,
+              refTable: 'notes',
+              refId: `${note.id}:meeting`,
+              summary: `Meeting (from notes): ${note.title ?? ''}`,
+              weight: 1,
+            },
+      );
   }
   const chat = meeting && note.chatId ? await db.chats.get(note.chatId) : undefined;
   if (chat) {

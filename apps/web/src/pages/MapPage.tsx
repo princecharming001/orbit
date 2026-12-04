@@ -14,7 +14,6 @@ import {
   hasRealName,
   introStories,
   isKnownContact,
-  MEDIUM_TIE,
   normalizeCompany,
   orbitGroupKey,
   STAGE_LABELS,
@@ -99,13 +98,15 @@ import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
-import { introChainNote } from '../engine/warmIntros';
+import { introChainNote, introWay } from '../engine/warmIntros';
+import { isWarmTie, warmNote, warmCount as warmPeopleCount } from '../engine/warmWord';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
 import { useViewState } from '../state/viewState';
 import { useMapWarmPool } from '../state/warmPool';
 import { Avatar, Button, Card, Chip, cx, LinkedInMark, StateCard, useToast, useWorking } from '../ui';
+import { useScrollFade } from '../ui/scrollFade';
 
 type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
 
@@ -204,6 +205,7 @@ export function MapPage() {
   const [filter, setFilter] = useViewState<Filter>(`map:lens:${userId ?? ''}`, 'all');
   // who may introduce the student on the Map: close ties (the stored warm-connector pool) unless they chose everyone
   const [pool, setPool] = useMapWarmPool(userId);
+  const lensFade = useScrollFade<HTMLDivElement>([FILTERS.length]);
   const poolRef = useRef(pool);
   poolRef.current = pool;
   // undefined while routes are being computed, so the panel never claims "no route" before it knows
@@ -1125,7 +1127,7 @@ export function MapPage() {
     for (const p of visible)
       if (orbitGroupKey(p, orgMap) === companyKey) {
         n++;
-        if (p.strength >= MEDIUM_TIE) warm++;
+        if (isWarmTie(p.strength)) warm++;
       }
     return [n, warm];
   }, [companyKey, visible, orgMap]);
@@ -1310,6 +1312,8 @@ export function MapPage() {
             className="w-full flex flex-wrap gap-1.5 mt-1 @max-[44rem]:-mx-4 @max-[44rem]:w-[calc(100%+2rem)] @max-[44rem]:flex-nowrap @max-[44rem]:overflow-x-auto @max-[44rem]:px-4 @max-[44rem]:[scrollbar-width:none]"
             role="group"
             aria-label="Show"
+            // a row that runs past the edge fades there, so a cut chip reads as "swipe" (audit F-16)
+            {...lensFade.props}
           >
             {FILTERS.map(([k, l]) => (
               <button
@@ -1771,7 +1775,7 @@ export function MapPage() {
                       onSelect={() => setPathIdx(i)}
                       target={target}
                       named={named}
-                      village={village}
+                      village={village ? { way: introWay(village, false) } : undefined}
                       reasons={reasons}
                       // plan 21: whether Orbit is still reading LinkedIn for a pair past the student's own tie
                       reading={(from, to) =>
@@ -1846,7 +1850,7 @@ export function MapPage() {
                             <span className="text-[11.5px] text-ink-3" data-testid="map-warm-intro-source">
                               {/* said in words, not in a hover title: a service that knows connections your own
                                   email and LinkedIn do not show */}
-                              Warm-intro service · {w.warmthWord}
+                              Warm-intro service · {introWay(w, !target).toLowerCase()}
                             </span>
                           </div>
                           <ol className="mt-2 space-y-1.5 text-[13px]">
@@ -2042,7 +2046,12 @@ export function MapPage() {
                   .filter(([, list]) => list.length > 0)
                   .map(([title, list]) => (
                     <div key={title} data-testid="company-list" data-count={list.length}>
-                      <PanelLabel title={title} count={list.length} />
+                      <PanelLabel
+                        title={title}
+                        count={list.length}
+                        // the same count the legend line and the chip on the map say, from the same rule
+                        note={title === 'People you know there' ? warmNote(warmPeopleCount(list)) : undefined}
+                      />
                       <ul className="space-y-1.5">
                         {(showAll === title ? list : list.slice(0, 6)).map((d) => (
                           <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
@@ -2059,6 +2068,11 @@ export function MapPage() {
                               {d.person.displayName}
                             </button>
                             {d.person.isAlumni && <Chip>Alum</Chip>}
+                            {title === 'People you know there' && isWarmTie(d.strength) && (
+                              <span className="text-[12px] text-ink-3" data-testid="company-person-warm">
+                                Warm
+                              </span>
+                            )}
                             <span className="ml-auto">
                               <StrengthDots v={d.strength} />
                             </span>

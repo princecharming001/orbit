@@ -13,6 +13,7 @@ import {
   type RecommendationDismissReason,
 } from '../../engine/recommend';
 import { Avatar, Button, buttonLook, cx, Working } from '../../ui';
+import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
 import { DegreeBadge, DismissMenu, LinkedText, ScoreBars, WhyThem } from './parts';
@@ -402,13 +403,18 @@ export function SuggestedRow({
   found: FoundHandlers;
   network: NetworkHandlers;
 }) {
+  // a row that runs past the edge fades there, so the next card reads as "swipe" and not as a cut card (audit F-16)
+  const fade = useScrollFade<HTMLUListElement>([cards.length]);
   if (!cards.length) return null;
   return (
     <section className="mb-6" aria-labelledby="discover-suggested" data-testid="discover-suggestions">
       <h2 id="discover-suggested" className="text-[15px] font-medium tracking-[-0.01em] mb-2.5">
         Suggested for you
       </h2>
-      <ul className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:scroll-px-0 @3xl:grid @3xl:grid-cols-2 @6xl:grid-cols-4 @3xl:overflow-visible">
+      <ul
+        className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:scroll-px-0 @3xl:grid @3xl:grid-cols-2 @6xl:grid-cols-4 @3xl:overflow-visible"
+        {...fade.props}
+      >
         {cards.map((c) => (
           <SuggestionCard key={c.id} card={c} found={found} network={network} />
         ))}

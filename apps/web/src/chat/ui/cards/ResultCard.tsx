@@ -52,6 +52,7 @@ import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
 import { waitingLine } from '../../../engine/waiting';
+import { introWay } from '../../../engine/warmIntros';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -1043,7 +1044,9 @@ function RouteRow({
             )}
           </span>
           {warm ? (
-            <Chip tone={warm.warmthWord === 'warm' ? 'good' : 'neutral'}>{warm.warmthWord}</Chip>
+            <span className="text-[12px] text-ink-3" data-testid="warm-intro-way">
+              {introWay(warm, false)}
+            </span>
           ) : (
             <span className="text-[12px] text-ink-3 lowercase">{band}</span>
           )}
@@ -1171,7 +1174,6 @@ function HopName({ hop }: { hop: { id?: string; name: string; linkedinUrl?: stri
   return <>{hop.name}</>;
 }
 
-/** One warm intro path from Village: who introduces, how warm in a word, and the hops. */
 /** "You → Grace Lopez → Jordan Moreno → Bain": each hop a small face (the company its logo), joined by arrows. */
 function HopPath({ hops }: { hops: string[] }) {
   if (hops.length < 2) return null;
@@ -1202,7 +1204,8 @@ function HopPath({ hops }: { hops: string[] }) {
   );
 }
 
-function WarmIntroRow({ w }: { w: WarmIntro }) {
+/** One intro the student could ask for, from the Warm-intro service: who introduces, how far it goes, and the hops. */
+function WarmIntroRow({ w, company }: { w: WarmIntro; company?: boolean }) {
   const person = useLiveQuery(
     async () => (w.introducerId ? await db.people.get(w.introducerId) : undefined),
     [w.introducerId],
@@ -1227,13 +1230,8 @@ function WarmIntroRow({ w }: { w: WarmIntro }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2 min-w-0">
           {name}
-          <span
-            className={cx(
-              'text-[12px] shrink-0',
-              w.warmthWord === 'warm' ? 'text-good' : w.warmthWord === 'good' ? 'text-accent' : 'text-ink-3',
-            )}
-          >
-            {w.warmthWord}
+          <span className="text-[12px] shrink-0 text-ink-3" data-testid="warm-intro-way">
+            {introWay(w, !!company)}
           </span>
         </div>
         <div className="mt-1">
@@ -1246,17 +1244,20 @@ function WarmIntroRow({ w }: { w: WarmIntro }) {
 }
 
 /**
- * Village's warm intro paths, folded after three. `after` rows (a company's routes through someone the student knows
+ * The Warm-intro service's intro paths, folded after three. `after` rows (a company's routes through someone the student knows
  * that no warm intro covers) follow under the same title, so two lists never name the same way in twice.
  */
 function WarmIntros({
   intros,
   divided,
   after = [],
-  title = 'Warm intros',
+  title = 'Intros you could ask for',
   mapHref,
+  company,
 }: {
   intros: WarmIntro[];
+  /** the intros are into a company, whose own name ends each path */
+  company?: boolean;
   divided?: boolean;
   after?: { key: string; node: ReactNode }[];
   title?: string;
@@ -1264,7 +1265,10 @@ function WarmIntros({
   mapHref?: string;
 }) {
   const rows = [
-    ...intros.map((w) => ({ key: `${w.introducer}:${w.hops.join('>')}`, node: <WarmIntroRow w={w} /> })),
+    ...intros.map((w) => ({
+      key: `${w.introducer}:${w.hops.join('>')}`,
+      node: <WarmIntroRow w={w} company={company} />,
+    })),
     ...after,
   ];
   const fold = useFold(rows, 3);
@@ -1939,7 +1943,8 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
       )}
       <WarmIntros
         intros={warm}
-        title="Warm intros"
+        title="Intros you could ask for"
+        company
         mapHref={`/map?reach=1&company=${encodeURIComponent(name)}`}
         divided
       />

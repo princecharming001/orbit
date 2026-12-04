@@ -1,13 +1,14 @@
 /**
- * Map panels: warm intro paths from Village (the sample student's from the demo graph) above Orbit's own routes,
- * each with the warmth in a word, the hops, and an "Ask X for an intro" action. Shows nothing when warm intros are
- * off or there are none, so the local routes stand alone.
+ * Map panels: intro paths from the Warm-intro service (the sample student's from the demo graph) above Orbit's own
+ * routes, each with how far it goes in plain words, the hops, and an "Ask X for an intro" action. They are intros the
+ * student could ask for, not intros that will happen, and they are not "warm" people (the Map's warm count is people the
+ * student knows: engine/warmWord.ts). Shows nothing when there are none, so the local routes stand alone.
  */
 import type { Person, ReachPath, User } from '@orbit/core';
 import { useEffect, useState } from 'react';
 import type { WarmPool } from '../engine/graph';
-import { introChainNote, type WarmIntro, warmIntrosFor } from '../engine/warmIntros';
-import { Button, Chip, cx } from '../ui';
+import { introChainNote, introWay, type WarmIntro, warmIntrosFor } from '../engine/warmIntros';
+import { Button, cx } from '../ui';
 import { askLabel, useIntroAsks } from './DraftDrawer';
 
 /**
@@ -73,17 +74,19 @@ export function WarmIntrosPanel({
   if (!intros?.length) return null;
   return (
     <div className={cx('space-y-1.5', className)} data-testid="map-warm-intros">
-      {/* the number counts Village's finds, which Orbit's own routes do not: said where it is read */}
-      <div className="flex items-baseline gap-1.5 text-[12.5px]">
-        <span className="font-medium text-ink-2">Warm intros</span>
-        <span className="text-ink-3 tabular">{intros.length}</span>
-        <span
-          className="text-ink-3"
-          title="Found by Village, a warm-intro service that knows connections your own email and LinkedIn do not show"
+      {/* the number counts the service's finds, which Orbit's own routes do not: said where it is read */}
+      <div className="text-[12.5px]">
+        <div className="flex items-baseline gap-1.5">
+          <span className="font-medium text-ink-2">Intros you could ask for</span>
+          <span className="text-ink-3 tabular">{intros.length}</span>
+        </div>
+        <div
+          className="text-[12px] text-ink-3"
+          title="Found by the Warm-intro service, which knows connections your own email and LinkedIn do not show"
           data-testid="map-warm-intros-source"
         >
-          from Village
-        </span>
+          From the Warm-intro service
+        </div>
       </div>
       <ul className="space-y-2">
         {intros.map((w) => {
@@ -98,11 +101,9 @@ export function WarmIntrosPanel({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium truncate">{w.introducer.name}</span>
-                <Chip
-                  tone={w.warmthWord === 'warm' ? 'good' : w.warmthWord === 'good' ? 'accent' : 'neutral'}
-                >
-                  {w.warmthWord}
-                </Chip>
+                <span className="shrink-0 text-[12px] text-ink-3" data-testid="map-warm-intro-way">
+                  {introWay(w, !target)}
+                </span>
               </div>
               {w.hops.length > 1 && <div className="mt-1 text-ink-2">{w.hops.join(' → ')}</div>}
               {w.note && <div className="text-[12px] text-ink-3">{w.note}</div>}

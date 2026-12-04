@@ -284,7 +284,7 @@ describe('a second-degree person found on LinkedIn', () => {
 });
 
 describe('Village paths', () => {
-  it('add Village introducers Orbit has as routes, with the hop said to be from Village', async () => {
+  it('add Village introducers Orbit has as routes, with the hop said to be from the Warm-intro service', async () => {
     setVillageUrlForTests(VILLAGE);
     writePrefs({ warmIntros: true });
     const kenji = person('p_kenji', 'Kenji Watanabe', {
@@ -309,7 +309,7 @@ describe('Village paths', () => {
     const paths = await reachPerson(user.id, kenji.id);
     expect(paths).toHaveLength(1);
     expect(paths[0]!.via).toBe('village_path');
-    expect(paths[0]!.hops.map((h) => h.text)[1]).toBe('Ben knows Kenji (via Village)');
+    expect(paths[0]!.hops.map((h) => h.text)[1]).toBe('Ben knows Kenji (via the Warm-intro service)');
     expect(calls.filter((c) => c.url === `${VILLAGE}/paths`)[0]!.body).toMatchObject({
       linkedin_url: 'https://www.linkedin.com/in/kenji-watanabe',
     });

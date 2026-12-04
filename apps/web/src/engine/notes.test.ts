@@ -1,5 +1,6 @@
 import type { User } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { addTouchpoint } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { draftMessage, evaluateImmediateSuggestions } from './brief';
 import {
@@ -871,5 +872,111 @@ describe('usability round 6: who a note was with', () => {
     );
     expect(namedPeopleLabel([ethan, ...priyas])).toBe('Ethan and 3 people named Priya');
     expect(namedPeopleLabel([ethan, priyas[0]!])).toBe('Ethan and Priya');
+  });
+});
+
+describe('audit F-8: a note about a meeting that already happened is not a second meeting', () => {
+  const text =
+    'Lena said to lead with the marketplace project and keep it short. I promised to send my resume by Friday.';
+  const meetingEarlier = async (personId: string, hoursAgo: number) => {
+    const start = new Date(NOW.getTime() - hoursAgo * 3_600_000);
+    await db.events.put({
+      id: 'ev_coffee',
+      userId: user.id,
+      externalEventId: 'g_coffee',
+      title: 'Coffee chat: Lena / Ravi',
+      startAt: start.toISOString(),
+      endAt: new Date(start.getTime() + 30 * 60_000).toISOString(),
+      status: 'confirmed',
+      attendees: [],
+      attendeePersonIds: [personId],
+      isCoffeeChat: true,
+    });
+    return start;
+  };
+  const meetings = async (personId: string) =>
+    (await db.touchpoints.where('personId').equals(personId).toArray()).filter((t) => t.kind === 'meeting');
+  const save = (personId: string) =>
+    ingestNote(
+      user,
+      { source: 'manual', personIds: [personId], text, occurredAt: NOW.toISOString(), talked: true },
+      NOW,
+    );
+
+  it('goes with the calendar meeting from earlier that day and adds no second one', async () => {
+    const lena = await person('Lena Novak', 'lena@ramp.com', 'Ramp');
+    const start = await meetingEarlier(lena.id, 12);
+    await addTouchpoint({
+      userId: user.id,
+      personId: lena.id,
+      kind: 'meeting',
+      occurredAt: start.toISOString(),
+      refTable: 'events',
+      refId: 'ev_coffee',
+      summary: 'Meeting: Coffee chat: Lena / Ravi',
+      weight: 1,
+    });
+    const n = await save(lena.id);
+    expect(n.calendarEventId).toBe('ev_coffee');
+    expect(await meetings(lena.id)).toHaveLength(1);
+  });
+
+  it('records the meeting once, under the calendar key, when the calendar has not yet', async () => {
+    const lena = await person('Lena Novak', 'lena@ramp.com', 'Ramp');
+    const start = await meetingEarlier(lena.id, 18);
+    await save(lena.id);
+    const found = await meetings(lena.id);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      refTable: 'events',
+      refId: 'ev_coffee',
+      occurredAt: start.toISOString(),
+      summary: 'Meeting: Coffee chat: Lena / Ravi',
+    });
+    // the notes are from that meeting, so they are not one more time in touch the next day
+    const noted = (await db.touchpoints.where('personId').equals(lena.id).toArray()).find(
+      (t) => t.kind === 'note',
+    );
+    expect(noted?.occurredAt).toBe(start.toISOString());
+  });
+
+  it('the person summary leads with what the new note said, then the older advice', async () => {
+    const lena = await person('Lena Novak', 'lena@ramp.com', 'Ramp');
+    await meetingEarlier(lena.id, 18);
+    await db.facts.add({
+      id: 'f_a_old',
+      userId: user.id,
+      personId: lena.id,
+      type: 'advice',
+      text: 'They recommended practicing product sense questions',
+      sourceTable: 'notes',
+      sourceId: 'n_old',
+      confidence: 0.9,
+      createdAt: '2026-10-01T15:00:00.000Z',
+    });
+    await ingestNote(
+      user,
+      {
+        source: 'manual',
+        personIds: [lena.id],
+        text: 'Lena said to lead with the marketplace project and keep it short.',
+        occurredAt: NOW.toISOString(),
+        talked: true,
+      },
+      NOW,
+    );
+    const summary = (await db.people.get(lena.id))!.summary ?? '';
+    expect(summary).toMatch(/marketplace project/);
+    expect(summary).not.toMatch(/product sense/);
+  });
+
+  it('a meeting from more than a day before is not this note, so the note stands for its own meeting', async () => {
+    const lena = await person('Lena Novak', 'lena@ramp.com', 'Ramp');
+    await meetingEarlier(lena.id, 30);
+    const n = await save(lena.id);
+    expect(n.calendarEventId).toBeUndefined();
+    const found = await meetings(lena.id);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.refTable).toBe('notes');
   });
 });

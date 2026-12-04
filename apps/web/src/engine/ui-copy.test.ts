@@ -111,6 +111,28 @@ describe('person summary (UI-17)', () => {
     });
     expect(r.summary).toContain('You last met yesterday.');
   });
+  it('quotes the newest advice from the notes, whatever order the facts come back in (audit F-8)', () => {
+    const r = personSummary({
+      user,
+      person: person(),
+      facts: [
+        {
+          type: 'advice',
+          text: 'they recommended practicing product sense questions',
+          createdAt: '2026-10-01T15:00:00Z',
+        },
+        {
+          type: 'advice',
+          text: 'they said to lead with the marketplace project',
+          createdAt: '2026-10-06T14:00:00Z',
+        },
+      ],
+      touchpoints: [],
+      now: NOW,
+    });
+    expect(r.summary).toContain('marketplace project');
+    expect(r.summary).not.toContain('product sense');
+  });
   it('a title that is really a headline sentence is quoted as the headline, never "is an I teach sales"', () => {
     const r = personSummary({
       user,

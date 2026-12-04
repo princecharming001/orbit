@@ -39,6 +39,7 @@ import { HiddenMark, PersonMore } from '../components/people/PersonMore';
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
+import { stepFromAddress } from '../components/people/prepAddress';
 import { ResearchDebrief } from '../components/people/ResearchDebrief';
 import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
@@ -876,12 +877,20 @@ export function PersonPage() {
           timeline={timeline}
           items={items}
           resumeFacets={resumeFacets}
+          step={stepFromAddress(params.get('step'))}
+          // the card is in the address; turning cards replaces the entry, so Back still closes the deck once
+          onStep={(kind) => {
+            const next = new URLSearchParams(params);
+            next.set('step', kind);
+            setParams(next, { replace: true, state: window.history.state?.usr ?? undefined });
+          }}
           onClose={() => {
             // opened by the button on this page: closing is going back to the page as it was
             if ((window.history.state as { usr?: { prepHere?: boolean } } | null)?.usr?.prepHere)
               return nav(-1);
             const next = new URLSearchParams(params);
             next.delete('prep');
+            next.delete('step');
             if (next.get('tab') === 'prep') next.set('tab', 'facts');
             // closing is not a new page: Back from here leaves the profile, it does not open the deck again
             setParams(next, { replace: true });

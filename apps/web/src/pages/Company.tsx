@@ -412,7 +412,7 @@ function CompanyBody({
         <Stat
           label="Through someone"
           value={through}
-          why="People there you don't know well, with someone you know who knows them. From your own records, not Village."
+          why="People there you don't know well, with someone you know who knows them. From your own records."
         />
         <Stat label="Alumni there" value={alumni} why="People there who went to your school." />
         <Stat

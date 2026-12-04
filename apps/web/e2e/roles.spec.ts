@@ -189,6 +189,10 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
       `Student, B.S. Computer Science, Cornell University, graduating May ${GRAD}`,
     );
     await expect(page.getByTestId('profile-note')).toHaveCount(0);
+    // the first screen is short: Find roles is in view without scrolling, and the rest is behind More about you
+    await expect(page.getByTestId('profile-find')).toBeInViewport();
+    await expect(page.getByTestId('profile-kinds')).toBeInViewport();
+    await expect(page.getByTestId('profile-level')).toBeHidden();
     await page.getByTestId('profile-find').click();
     await expect(page.getByTestId('role-row').first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('roles-reading')).toHaveCount(0, { timeout: 60_000 });
@@ -229,6 +233,9 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await page.getByTestId('suggest-option').filter({ hasText: 'Quantitative researcher' }).click();
     await expect(page.getByTestId('profile-kind')).toHaveCount(before + 1);
     await expect(page.getByTestId('profile-kind').last()).toContainText('Quantitative researcher');
+    // work authorization is behind More about you, and the answer stays unchosen until the student gives it
+    await expect(page.getByTestId('profile-sponsorship-no')).toBeHidden();
+    await page.getByTestId('profile-more').locator('summary').click();
     await page.getByTestId('profile-sponsorship-no').click();
     await expect(page.getByTestId('profile-sponsorship-no')).toHaveAttribute('aria-pressed', 'true');
     expect(await page.getByTestId('roles-profile').innerText()).not.toMatch(/[—–!]/);
@@ -701,5 +708,32 @@ test.describe('Roles: a job link or a company in the search box (plan 48)', () =
     );
     await expect(page.getByTestId('role-row')).toHaveCount(0);
     expect(await page.getByTestId('roles-page').innerText()).not.toMatch(/[—!]/);
+  });
+});
+
+test.describe('Roles profile on a phone (audit F-14)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Find roles is on the first screen above the tab bar, and More about you opens the rest', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await signedIn(page);
+    await seedResume(page);
+    await page.goto('roles');
+    await page.getByTestId('profile-read').click();
+    await expect(page.getByTestId('roles-profile')).toBeVisible({ timeout: 15_000 });
+    const find = page.getByTestId('profile-find');
+    await expect(find).toBeInViewport();
+    const button = (await find.boundingBox())!;
+    const tabs = (await page.getByTestId('tab-more').boundingBox())!;
+    expect(button.y + button.height).toBeLessThanOrEqual(tabs.y);
+    // the kinds of role come first; stage, levels, skills and work authorization wait behind More about you
+    await expect(page.getByTestId('profile-kinds')).toBeInViewport();
+    await expect(page.getByTestId('profile-sponsorship-yes')).toBeHidden();
+    await page.getByTestId('profile-more').locator('summary').click();
+    await page.getByTestId('profile-sponsorship-yes').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('profile-sponsorship-yes')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });

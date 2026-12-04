@@ -86,9 +86,10 @@ test.describe('Chats', () => {
       // Prep opens the person's prep over Conversations: closing it leaves the student there
       await row.getByTestId('chats-prep').click();
       await expect(page.getByTestId('prep-deck')).toBeVisible();
-      await expect(page).toHaveURL(/\/chats$/);
+      await expect(page).toHaveURL(/\/chats\?prep=/);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('prep-deck')).toHaveCount(0);
+      await expect(page).toHaveURL(/\/chats$/);
       await expect(page.getByTestId('chats-page')).toBeVisible();
       // after the chat: a note filed for it flips the row to what came back
       await page.evaluate(async (id) => {

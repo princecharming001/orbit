@@ -301,6 +301,53 @@ describe('the first visit and the profile screen', () => {
     expect(($('profile-find') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('the first screen is the kinds of role, where, and Find roles; the rest is behind More about you (audit F-14)', async () => {
+    await show();
+    await until(() => $('profile-use-resume'));
+    await click($('profile-read'));
+    await until(() => $('roles-profile'));
+    const more = $('profile-more') as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    // what matters is outside it: the kinds, the places, remote, and the button
+    for (const id of ['profile-kinds', 'profile-places-field', 'profile-remote', 'profile-find']) {
+      expect(more.contains($(id)), id).toBe(false);
+    }
+    // stage, levels, skills, places not wanted and work authorization are inside it
+    for (const id of [
+      'profile-where',
+      'profile-levels',
+      'profile-skills-field',
+      'profile-not-places-field',
+      'profile-eligibility',
+    ]) {
+      expect(more.contains($(id)), id).toBe(true);
+    }
+    // the button is the last thing, kept in view at the foot of the screen
+    expect($('profile-actions')!.className).toContain('sticky');
+    expect($('profile-actions')!.contains($('profile-find'))).toBe(true);
+  });
+
+  it('Where starts from the places and remote in the goals, not Anywhere with remote off (audit F-14)', async () => {
+    await db.goals.put({
+      userId: user.id,
+      cycleLabel: 'Fall 2026',
+      targetRoles: [],
+      targetFunctions: [],
+      targetIndustries: [],
+      targetLocations: ['New York', 'San Francisco', 'Remote'],
+      ambition: 2,
+    });
+    await show();
+    await until(() => $('profile-use-resume'));
+    await click($('profile-read'));
+    await until(() => $('roles-profile'));
+    expect($$('profile-places-chip').map((c) => c.textContent)).toEqual([
+      'New York, NY',
+      'San Francisco, CA',
+    ]);
+    expect($('profile-remote')!.getAttribute('aria-checked')).toBe('true');
+  });
+
   it('left before Find roles, then a reload: the review opens on what Orbit read, with no second read and no search', async () => {
     await show();
     await until(() => $('profile-use-resume'));

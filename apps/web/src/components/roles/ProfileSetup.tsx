@@ -14,7 +14,7 @@ import {
   type User,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, FileText, Plus, Upload, X } from 'lucide-react';
+import { Check, ChevronRight, FileText, Plus, Upload, X } from 'lucide-react';
 import { type InputHTMLAttributes, type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CITY_OPTIONS, ROLE_KIND_OPTIONS, suggestFrom } from '../../data/options';
@@ -254,117 +254,11 @@ export function ProfileSetup({
         </p>
       )}
 
-      <div className="mt-6">
-        <Field title="Where you are" testId="profile-where">
-          <p className="text-[14px] text-ink" data-testid="profile-where-line">
-            {whereTheyAre(p)}
-          </p>
-          <div className="settings-flat mt-4 grid max-w-[460px] grid-cols-1 gap-4 @[32rem]:grid-cols-[1fr_1.3fr]">
-            <label className="block">
-              <span className="mb-1 block text-[12.5px] text-ink-3">Stage</span>
-              <Select
-                value={p.level}
-                onChange={(e) => {
-                  const level = e.target.value as ProfileLevel;
-                  setProfile({ level, wants: { ...p.wants, levels: levelsFor(level) } });
-                }}
-                aria-label="Where you are"
-                className="h-9 text-[14px]"
-                data-testid="profile-level"
-              >
-                {(Object.keys(PROFILE_LEVEL_WORDS) as ProfileLevel[]).map((l) => (
-                  <option key={l} value={l}>
-                    {PROFILE_LEVEL_WORDS[l]}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <div>
-              <span className="mb-1 block text-[12.5px] text-ink-3">
-                {p.level === 'student' ? 'Graduating' : 'Graduated'}
-              </span>
-              <div className="grid grid-cols-[1.4fr_1fr] gap-3">
-                <Select
-                  value={gradMonth ?? ''}
-                  onChange={(e) => setGrad(gradYear || String(thisYear), e.target.value)}
-                  aria-label="Graduation month"
-                  className="h-9 text-[14px]"
-                  data-testid="profile-graduation-month"
-                >
-                  <option value="">Month</option>
-                  {MONTHS.map((m, i) => (
-                    <option key={m} value={String(i + 1).padStart(2, '0')}>
-                      {m}
-                    </option>
-                  ))}
-                </Select>
-                <Select
-                  value={gradYear ?? ''}
-                  onChange={(e) => setGrad(e.target.value || undefined, gradMonth)}
-                  aria-label="Graduation year"
-                  className="h-9 text-[14px]"
-                  data-testid="profile-graduation-year"
-                >
-                  <option value="">Year</option>
-                  {years.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-            </div>
-          </div>
-        </Field>
+      <p className="mt-4 text-[14px] text-ink" data-testid="profile-where-line">
+        {whereTheyAre(p)}
+      </p>
 
-        <Field title="Levels to look at" testId="profile-levels">
-          <div className="flex flex-wrap gap-1.5">
-            {ALL_LEVELS.map((l) => {
-              const picked = p.wants.levels.includes(l);
-              return (
-                <button
-                  key={l}
-                  type="button"
-                  aria-pressed={picked}
-                  onClick={() =>
-                    setProfile({
-                      wants: {
-                        ...p.wants,
-                        levels: picked ? p.wants.levels.filter((x) => x !== l) : [...p.wants.levels, l],
-                      },
-                    })
-                  }
-                  className={cx(
-                    'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors',
-                    picked
-                      ? 'border-ink bg-ink font-medium text-white'
-                      : 'border-line bg-canvas text-ink-2 hover:bg-canvas-2 hover:text-ink',
-                  )}
-                  data-testid={`profile-level-chip-${l}`}
-                >
-                  {picked && <Check size={12} strokeWidth={2.5} aria-hidden />}
-                  {LEVEL_WORDS[l]}
-                </button>
-              );
-            })}
-          </div>
-        </Field>
-
-        <Field title="Skills" testId="profile-skills-field">
-          <ChipsField
-            values={p.skills.map((s) => s.name)}
-            onChange={(names) =>
-              setProfile({
-                skills: names.map(
-                  (n) => p.skills.find((s) => s.name === n) ?? { name: n, from: 'added' as const },
-                ),
-              })
-            }
-            placeholder="Add a skill"
-            testId="profile-skills"
-          />
-        </Field>
-
+      <div className="mt-2">
         <Field
           title="Kinds of role"
           aside={`${kinds.filter((k) => k.on).length} searched`}
@@ -415,28 +309,14 @@ export function ProfileSetup({
         </Field>
 
         <Field title="Where" testId="profile-places-field">
-          <div className="grid gap-5 @[44rem]:grid-cols-2">
-            <div>
-              <span className="mb-0.5 block text-[12.5px] text-ink-3">Places you would work</span>
-              <ChipsField
-                values={p.wants.places}
-                onChange={(places) => setProfile({ wants: { ...p.wants, places } })}
-                suggest={(q) => suggestFrom(CITY_OPTIONS, q)}
-                placeholder="Anywhere"
-                testId="profile-places"
-              />
-            </div>
-            <div>
-              <span className="mb-0.5 block text-[12.5px] text-ink-3">Not these places</span>
-              <ChipsField
-                values={p.wants.notPlaces}
-                onChange={(notPlaces) => setProfile({ wants: { ...p.wants, notPlaces } })}
-                suggest={(q) => suggestFrom(CITY_OPTIONS, q)}
-                placeholder="None"
-                testId="profile-not-places"
-              />
-            </div>
-          </div>
+          <span className="mb-0.5 block text-[12.5px] text-ink-3">Places you would work</span>
+          <ChipsField
+            values={p.wants.places}
+            onChange={(places) => setProfile({ wants: { ...p.wants, places } })}
+            suggest={(q) => suggestFrom(CITY_OPTIONS, q)}
+            placeholder="Anywhere"
+            testId="profile-places"
+          />
           <label className="mt-4 flex items-center justify-between gap-3 text-[14px]">
             Remote roles too
             <Switch
@@ -448,22 +328,156 @@ export function ProfileSetup({
           </label>
         </Field>
 
-        <Field title="Work authorization" testId="profile-eligibility">
-          <div className="divide-y divide-line-2">
-            <YesNo
-              question="Will you need visa sponsorship to work in the US?"
-              value={p.eligibility.needsSponsorship}
-              onChange={(v) => setProfile({ eligibility: { ...p.eligibility, needsSponsorship: v } })}
-              testId="profile-sponsorship"
+        <details
+          className="group border-t border-line-2"
+          open={!p.wants.levels.length}
+          data-testid="profile-more"
+        >
+          <summary className="flex cursor-pointer list-none items-center gap-2 py-4 text-[14px] font-medium [&::-webkit-details-marker]:hidden">
+            <ChevronRight
+              size={14}
+              className="shrink-0 text-ink-3 transition-transform group-open:rotate-90"
+              aria-hidden
             />
-            <YesNo
-              question="Are you a US citizen?"
-              value={p.eligibility.usCitizen}
-              onChange={(v) => setProfile({ eligibility: { ...p.eligibility, usCitizen: v } })}
-              testId="profile-citizen"
+            <span className="whitespace-nowrap">More about you</span>
+            <span className="hidden truncate font-normal text-ink-3 @[32rem]:inline">
+              Stage, levels, skills, work authorization
+            </span>
+          </summary>
+          <Field title="Where you are" testId="profile-where">
+            <div className="settings-flat grid max-w-[460px] grid-cols-1 gap-4 @[32rem]:grid-cols-[1fr_1.3fr]">
+              <label className="block">
+                <span className="mb-1 block text-[12.5px] text-ink-3">Stage</span>
+                <Select
+                  value={p.level}
+                  onChange={(e) => {
+                    const level = e.target.value as ProfileLevel;
+                    setProfile({ level, wants: { ...p.wants, levels: levelsFor(level) } });
+                  }}
+                  aria-label="Where you are"
+                  className="h-9 text-[14px]"
+                  data-testid="profile-level"
+                >
+                  {(Object.keys(PROFILE_LEVEL_WORDS) as ProfileLevel[]).map((l) => (
+                    <option key={l} value={l}>
+                      {PROFILE_LEVEL_WORDS[l]}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <div>
+                <span className="mb-1 block text-[12.5px] text-ink-3">
+                  {p.level === 'student' ? 'Graduating' : 'Graduated'}
+                </span>
+                <div className="grid grid-cols-[1.4fr_1fr] gap-3">
+                  <Select
+                    value={gradMonth ?? ''}
+                    onChange={(e) => setGrad(gradYear || String(thisYear), e.target.value)}
+                    aria-label="Graduation month"
+                    className="h-9 text-[14px]"
+                    data-testid="profile-graduation-month"
+                  >
+                    <option value="">Month</option>
+                    {MONTHS.map((m, i) => (
+                      <option key={m} value={String(i + 1).padStart(2, '0')}>
+                        {m}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    value={gradYear ?? ''}
+                    onChange={(e) => setGrad(e.target.value || undefined, gradMonth)}
+                    aria-label="Graduation year"
+                    className="h-9 text-[14px]"
+                    data-testid="profile-graduation-year"
+                  >
+                    <option value="">Year</option>
+                    {years.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+            </div>
+          </Field>
+
+          <Field title="Levels to look at" testId="profile-levels">
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_LEVELS.map((l) => {
+                const picked = p.wants.levels.includes(l);
+                return (
+                  <button
+                    key={l}
+                    type="button"
+                    aria-pressed={picked}
+                    onClick={() =>
+                      setProfile({
+                        wants: {
+                          ...p.wants,
+                          levels: picked ? p.wants.levels.filter((x) => x !== l) : [...p.wants.levels, l],
+                        },
+                      })
+                    }
+                    className={cx(
+                      'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors',
+                      picked
+                        ? 'border-ink bg-ink font-medium text-white'
+                        : 'border-line bg-canvas text-ink-2 hover:bg-canvas-2 hover:text-ink',
+                    )}
+                    data-testid={`profile-level-chip-${l}`}
+                  >
+                    {picked && <Check size={12} strokeWidth={2.5} aria-hidden />}
+                    {LEVEL_WORDS[l]}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+
+          <Field title="Skills" testId="profile-skills-field">
+            <ChipsField
+              values={p.skills.map((s) => s.name)}
+              onChange={(names) =>
+                setProfile({
+                  skills: names.map(
+                    (n) => p.skills.find((s) => s.name === n) ?? { name: n, from: 'added' as const },
+                  ),
+                })
+              }
+              placeholder="Add a skill"
+              testId="profile-skills"
             />
-          </div>
-        </Field>
+          </Field>
+
+          <Field title="Not these places" testId="profile-not-places-field">
+            <ChipsField
+              values={p.wants.notPlaces}
+              onChange={(notPlaces) => setProfile({ wants: { ...p.wants, notPlaces } })}
+              suggest={(q) => suggestFrom(CITY_OPTIONS, q)}
+              placeholder="None"
+              testId="profile-not-places"
+            />
+          </Field>
+
+          <Field title="Work authorization" testId="profile-eligibility">
+            <div className="divide-y divide-line-2">
+              <YesNo
+                question="Will you need visa sponsorship to work in the US?"
+                value={p.eligibility.needsSponsorship}
+                onChange={(v) => setProfile({ eligibility: { ...p.eligibility, needsSponsorship: v } })}
+                testId="profile-sponsorship"
+              />
+              <YesNo
+                question="Are you a US citizen?"
+                value={p.eligibility.usCitizen}
+                onChange={(v) => setProfile({ eligibility: { ...p.eligibility, usCitizen: v } })}
+                testId="profile-citizen"
+              />
+            </div>
+          </Field>
+        </details>
       </div>
 
       {error && (
@@ -471,7 +485,11 @@ export function ProfileSetup({
           {error}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-line-2 pb-6 pt-5">
+      {/* kept at the foot of the screen: the button is in reach on the first screen, however long the profile is */}
+      <div
+        className="sticky bottom-0 z-10 mt-2 flex flex-wrap items-center gap-2 border-t border-line-2 bg-canvas py-3"
+        data-testid="profile-actions"
+      >
         <Button
           variant="primary"
           onClick={() => void find()}

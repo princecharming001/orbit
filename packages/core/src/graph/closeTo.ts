@@ -107,7 +107,7 @@ export function closeReason(fromId: string, tie: Tie | undefined, toName: string
     case 'student_says_close':
       return `Close to ${toName}, you said`;
     case 'village_path':
-      return `Knows ${toName}, via Village`;
+      return `Knows ${toName}, via the Warm-intro service`;
     case 'common_contacts': {
       const n = typeof ev.n === 'number' ? ev.n : 0;
       return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;
