@@ -1082,6 +1082,19 @@ export const listDrafts = defineTool({
     list: z.enum(DRAFT_LISTS).optional().describe('Which list (default to_send plus started).'),
     personId: z.string().optional().describe('Only drafts to this person.'),
     limit: z.number().int().min(1).max(50).optional().describe('At most this many (default 20).'),
+    draftIds: z
+      .array(z.string())
+      .max(50)
+      .optional()
+      .describe(
+        'Only these drafts (ids from a card just shown), for "send them all" about the drafts on it.',
+      ),
+    sendAll: z
+      .boolean()
+      .optional()
+      .describe(
+        'The student asked to send several at once ("send them all", "send all my drafts"): the card opens on the plan for the emails (a few a day, each person\'s morning and early afternoon) with one Schedule button. Nothing goes until they press it.',
+      ),
   }),
   capabilities: ['drafts_read_lists', 'badge_pending_count', 'draft_unsnooze'],
   progress: 'Looking at your drafts',
@@ -1136,6 +1149,26 @@ export const listDrafts = defineTool({
       error: o.error,
       startedAt: fmtDay(o.createdAt, ctx),
     });
+    // the drafts on a card just shown, to send all of them: the same list, the plan open on the card
+    if (input.draftIds?.length) {
+      const asked = new Set(input.draftIds);
+      const rows = outbound
+        .filter(
+          (o) => asked.has(o.id) && ['draft', 'failed', 'queued', 'sent', 'handed_off'].includes(o.status),
+        )
+        .map(draftRow);
+      const open = outbound.filter((o) => asked.has(o.id) && (o.status === 'draft' || o.status === 'failed'));
+      const out = { started: rows, sendAll: !!input.sendAll };
+      return ok(
+        'drafts',
+        out,
+        out,
+        open.length
+          ? `${open.length === 1 ? 'One draft' : `${open.length} drafts`} ready. Nothing goes until you press Schedule.`
+          : 'Nothing left to send on that card.',
+        '/inbox',
+      );
+    }
     const list = input.list ?? 'to_send';
     const sections: Record<string, unknown[]> = {};
     if (list === 'to_send' || list === 'all') {
@@ -1176,7 +1209,8 @@ export const listDrafts = defineTool({
         : parts.length
           ? `Drafts: ${parts.join(', ')}.`
           : 'No drafts in that list.';
-    return ok('drafts', { ...sections, counts }, { ...sections, counts }, summary, '/inbox');
+    const all = { ...sections, counts, ...(input.sendAll ? { sendAll: true } : {}) };
+    return ok('drafts', all, all, summary, '/inbox');
   },
   toModel,
 });

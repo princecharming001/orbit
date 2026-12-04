@@ -309,12 +309,17 @@ test.describe('the phone layout (CH-28)', () => {
     await shot(page, 'ch28-after-templates-390');
     await page.getByTestId('composer-mode').click();
     await expect(menu).toHaveCount(0);
-    // drafts: Send and Remove are 44px on a phone
+    // drafts: Send, Remove, the fold and Send all are 44px on a phone
     await ask(page, 'write emails to people at Stripe');
-    const send = page.getByTestId('send-list-send').first();
-    await expect(send).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('send-list-item').first()).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId('composer-stop')).toHaveCount(0);
-    for (const id of ['send-list-send', 'send-list-remove', 'send-list-send-all']) {
+    // three or more start as rows: the first opens in place
+    if (await page.getByTestId('send-list-open').count())
+      await page.getByTestId('send-list-open').first().click();
+    await expect(page.getByTestId('send-list-send').first()).toBeVisible();
+    const ids = ['send-list-send', 'send-list-remove', 'send-list-send-all'];
+    if (await page.getByTestId('send-list-toggle').count()) ids.push('send-list-toggle');
+    for (const id of ids) {
       const b = (await page.getByTestId(id).first().boundingBox())!;
       expect(b.height, id).toBeGreaterThanOrEqual(44);
     }

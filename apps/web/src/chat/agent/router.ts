@@ -976,14 +976,14 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     };
   }
 
-  // "send all my drafts", "send to everyone": sending many happens with buttons on the drafts card, a tap each
+  // "send all my drafts", "send to everyone": the drafts card with the plan already open, one Schedule for the emails
   if (asksSendMany(lower)) {
     const open = unsent;
     if (open > 0 && has('list_drafts'))
       return viaTool(
         'list_drafts',
-        { list: 'to_send' },
-        'Sending is done with the buttons on the drafts, not by typing: each draft has its own Send, and a card of several drafts has Send all. Nothing goes out before you press one. Here are your drafts.',
+        { list: 'to_send', sendAll: true },
+        'Here is the plan. Nothing goes until you press Schedule.',
         'list drafts',
       );
     return {

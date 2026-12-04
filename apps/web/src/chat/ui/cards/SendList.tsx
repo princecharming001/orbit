@@ -10,16 +10,21 @@
 import type { OutboundMessage } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Loader2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Check, ChevronDown, Loader2, X } from 'lucide-react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { InPanel } from '../../../components/BackLink';
 import { OutboxStatus } from '../../../components/DraftEditor';
+import { previewText } from '../../../components/previewText';
 import { useFitHeight } from '../../../components/useFitHeight';
 import { db } from '../../../db/schema';
+import { batchCanSend } from '../../../engine/batch';
 import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
 import { connectionNoteFor, draftEnvelope, withoutNote } from '../../../engine/send';
+import { useSession } from '../../../state/session';
 import { Avatar, Button, cx } from '../../../ui';
 import type { CardActions } from './ResultCard';
+import { SendAll } from './SendAll';
 
 /** The statuses a draft can still be sent from. */
 const OPEN = new Set(['draft', 'failed', 'cancelled']);
@@ -46,6 +51,17 @@ export function textOf(d: OutboundMessage): DraftText {
  */
 export function stillNeeds(d: Pick<OutboundMessage, 'needsInput' | 'attachments'>): string[] {
   return (d.needsInput ?? []).filter((n) => !(n === 'resume' && d.attachments?.length));
+}
+
+/** The message's first line worth reading: past the greeting ("Hi Lena,"), cut to fit one row. */
+export function firstLineOf(body: string, max = 120): string {
+  const lines = body
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const greeting = /^(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^.?]*[,!]?$/i;
+  const line = lines.find((l) => !greeting.test(l)) ?? lines[0] ?? '';
+  return previewText(line, max);
 }
 
 /** An email carries a subject (a reply goes out under its thread's, whatever is passed). */
@@ -120,6 +136,8 @@ export function DraftItem({
   onRemove,
   locked,
   primary,
+  folded,
+  onToggle,
 }: {
   draft: OutboundMessage;
   text: DraftText;
@@ -132,6 +150,12 @@ export function DraftItem({
   locked?: boolean;
   /** Send is the one thing to do here (a single draft), so it is the main button */
   primary?: boolean;
+  /**
+   * In a list of several: the row shows who and the first line, and opens in place to read, change and send. Left
+   * out, the draft is always written out.
+   */
+  folded?: boolean;
+  onToggle?: () => void;
 }) {
   const person = useLiveQuery(() => db.people.get(draft.personId), [draft.personId]);
   // how it goes out, as the editor works it out: a reply in its thread keeps the thread's subject
@@ -173,6 +197,22 @@ export function DraftItem({
             {draft.channel === 'gmail' && draft.toEmail ? ` · ${draft.toEmail}` : ''}
           </div>
         </div>
+        {open && onToggle && !sending && (
+          <button
+            type="button"
+            onClick={onToggle}
+            className="shrink-0 inline-flex h-7 w-7 max-sm:h-11 max-sm:w-11 items-center justify-center rounded-[6px] text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            aria-label={folded ? `Open the draft to ${name}` : `Fold the draft to ${name}`}
+            aria-expanded={!folded}
+            data-testid="send-list-toggle"
+          >
+            <ChevronDown
+              size={15}
+              aria-hidden
+              className={cx('transition-transform', !folded && 'rotate-180')}
+            />
+          </button>
+        )}
         {open && onRemove && !sending && (
           <button
             type="button"
@@ -186,7 +226,29 @@ export function DraftItem({
           </button>
         )}
       </div>
-      {open ? (
+      {open && folded ? (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="mt-1 block w-full min-w-0 rounded-[6px] pl-[38px] text-left text-[13px] text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          data-testid="send-list-open"
+        >
+          <span className="block truncate">
+            {envelope && !envelope.threaded && text.subject ? (
+              <span className="font-medium text-ink">{text.subject} · </span>
+            ) : null}
+            {firstLineOf(text.body)}
+          </span>
+          {stillNeeds(draft).length ? (
+            <span className="mt-0.5 block text-[12.5px] text-warn">
+              Still needs: {stillNeeds(draft).join(', ')}
+            </span>
+          ) : null}
+          {send?.state === 'failed' && send.error ? (
+            <span className="mt-0.5 block text-[12.5px] text-bad">Not sent. {send.error}</span>
+          ) : null}
+        </button>
+      ) : open ? (
         <div className="mt-2 space-y-2">
           {envelope?.threaded && envelope.subject && (
             <p className="truncate text-[12.5px] text-ink-3" data-testid="send-list-thread">
@@ -329,28 +391,62 @@ export function useDraftSender(origin: string, actions: CardActions) {
   return { states, busy, sendOne, run };
 }
 
+/** From this many drafts on, a list in the thread shows each as one row that opens in place (two still read in full). */
+export const FOLD_FROM = 3;
+
 /**
- * The drafts create_drafts wrote, all written out to read and change, each with its own Send, and one button that
- * sends them all now. Nothing moves to another page; what is not sent stays in Drafts.
+ * The drafts create_drafts wrote, each to read and change in place with its own Send, and one "Send all" that plans
+ * the emails at Send to many's pace for one Schedule press (SendAll.tsx). Where Orbit cannot send email itself, "Send
+ * all N now" sends each through its own approval instead. Nothing moves to another page; what is not sent stays in
+ * Drafts.
  */
+
 export function SendList({
   ids,
   origin,
   actions,
+  sendAll: askedAll,
 }: {
   ids: string[];
   /** the run that wrote them, which the sends name */
   origin: string;
   actions: CardActions;
+  /** the student asked to send them all: the plan opens at once, waiting on the one press */
+  sendAll?: boolean;
 }) {
   const drafts = useLiveDrafts(ids);
+  const { user } = useSession();
+  // the side panel is the place to read them all: there they stay written out
+  const inPanel = useContext(InPanel);
   const [texts, setTexts] = useState<Record<string, DraftText>>({});
   const [removed, setRemoved] = useState<string[]>([]);
   const [done, setDone] = useState<{ sent: number; failed: number; byHand: number }>();
   // "Send all" asks once before it sends several messages with one press (CA-21)
   const [confirming, setConfirming] = useState(false);
+  // the rows the student opened (a long list starts folded)
+  const [unfolded, setUnfolded] = useState<string[]>([]);
+  // emails can be planned and sent from Orbit (Gmail's send permission, an account's server, or the demo): "Send all"
+  // schedules them at Send to many's pace. Without it, the old way stays: each one, now, through its own approval
+  const [canSchedule, setCanSchedule] = useState<boolean>();
+  useEffect(() => {
+    if (!user) return;
+    let live = true;
+    void batchCanSend(user)
+      .then((ok) => live && setCanSchedule(ok))
+      .catch(() => live && setCanSchedule(false));
+    return () => {
+      live = false;
+    };
+  }, [user?.id]);
   const sender = useDraftSender(origin, actions);
   if (!drafts) return null;
+  const fold = !inPanel && drafts.length >= FOLD_FROM;
+  const flush = async () => {
+    for (const d of drafts) {
+      const t = texts[d.id];
+      if (t && d.status === 'draft') await setDraftText(d.id, { body: t.body, subject: t.subject });
+    }
+  };
   const textFor = (d: OutboundMessage) => texts[d.id] ?? textOf(d);
   const shown = drafts.filter((d) => !removed.includes(d.id));
   const sendable = shown.filter((d) => d.status === 'draft' || d.status === 'failed');
@@ -381,7 +477,7 @@ export function SendList({
   const sendingNow = Object.values(sender.states).some((x) => x.state === 'sending');
   return (
     <div data-testid="send-list">
-      {(sendable.length > 1 || sender.busy || done) && (
+      {(!user || canSchedule === false) && (sendable.length > 1 || sender.busy || done) && (
         <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
           {(sendable.length > 1 || sender.busy) && !confirming && (
             <Button
@@ -458,11 +554,19 @@ export function SendList({
                 onSend={() => void sender.run(() => sender.sendOne(d, textFor(d)))}
                 onRemove={() => void remove(d)}
                 locked={sender.busy && sender.states[d.id]?.state !== 'sending'}
+                {...(fold
+                  ? {
+                      folded: !unfolded.includes(d.id),
+                      onToggle: () =>
+                        setUnfolded((u) => (u.includes(d.id) ? u.filter((x) => x !== d.id) : [...u, d.id])),
+                    }
+                  : {})}
               />
             ),
           )}
         </ul>
       )}
+      {canSchedule && user && <SendAll user={user} drafts={shown} autoOpen={askedAll} flush={flush} />}
     </div>
   );
 }

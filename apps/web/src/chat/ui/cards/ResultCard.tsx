@@ -58,8 +58,6 @@ import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
 import { readClarify } from '../../clarify';
-import { usePanel } from '../../panel/PanelProvider';
-import { rememberPanelResult, resultHref } from '../../panel/results';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
 import type { ToolBlock } from '../threadStore';
@@ -525,10 +523,8 @@ function DraftsCard({
   const waiting = readWaiting(env.data);
   const inPanel = useContext(InPanel);
   const fold = useFold(drafts);
-  // in the chat the list stays short until the student opens it to read and send; beside the chat it is open. A
-  // result that is the answer itself (draft_to_matching: "draft messages to the bankers I know") comes open
-  const [open, setOpen] = useState(() => !!(unpack(env.data) as { open?: unknown } | undefined)?.open);
-  const panel = usePanel();
+  // asked in words to send them all ("send them all"): the same list, with the plan for all of them already open
+  const askedAll = !!(unpack(env.data) as { sendAll?: unknown } | undefined)?.sendAll;
   // the drafts still here: one the student removed no longer counts in the title, and brought back counts again
   const idsKey = drafts.map((d) => d.id).join(',');
   const kept = useLiveQuery(
@@ -570,12 +566,18 @@ function DraftsCard({
       .
     </p>
   );
-  // what create_drafts wrote: every draft in full, to change and send from here (one by one, or all now)
-  if (made && drafts.length && (inPanel || open))
+  // what create_drafts wrote, or the drafts the student asked to send: one row each that opens in place to read,
+  // change and send, and Send all for the emails at Send to many's pace. Nothing moves to another page
+  if ((made || askedAll) && drafts.length)
     return (
       <GlassCard kind="drafts">
-        {!inPanel && <CardHead title={title} />}
-        <SendList ids={drafts.map((d) => d.id)} origin={block.toolUseId} actions={actions} />
+        {!inPanel && <CardHead title={title} href={askedAll ? env.href : undefined} />}
+        <SendList
+          ids={drafts.map((d) => d.id)}
+          origin={block.toolUseId}
+          actions={actions}
+          sendAll={askedAll}
+        />
         {skippedLine}
         <NextSteps steps={steps} send={actions.send} />
       </GlassCard>
@@ -605,28 +607,6 @@ function DraftsCard({
       </ul>
       {fold.more}
       {skippedLine}
-      {made && drafts.some((d) => !d.status || d.status === 'draft') && (
-        // read every one in full and send them from here: nothing moves to another page
-        <Button
-          variant="primary"
-          size="sm"
-          className="mt-2"
-          onClick={() => {
-            // beside the chat when there is a panel (the same card, every draft in full); else right here
-            if (!panel) return setOpen(true);
-            rememberPanelResult(block.toolUseId, {
-              toolName: block.toolName,
-              envelope: env,
-              // no count: the panel lists live drafts, and a removed one would leave "3 drafts" over two
-              title: 'Drafts',
-            });
-            panel.open(resultHref(block.toolUseId), { focus: true });
-          }}
-          data-testid="drafts-review-send"
-        >
-          Review and send
-        </Button>
-      )}
       <NextSteps steps={steps} send={actions.send} />
     </GlassCard>
   );
