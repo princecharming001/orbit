@@ -105,6 +105,18 @@ describe('a LinkedIn message to a connection (F-5)', () => {
     expect(d.subject).toBeUndefined();
   });
 
+  it('a message to a recruiter on LinkedIn has none either', () => {
+    const r = generateDraft(
+      ctx(
+        { firstName: 'Chloe', lastName: 'Muller', fullName: 'Chloe Muller', title: 'University Recruiter' },
+        { seed: 'chloe' },
+      ),
+    );
+    expect(r.body).toMatch(/^Hi Chloe,/);
+    expect(r.body).not.toMatch(/Thanks,\s*\n?\s*Jamie/);
+    expect(r.body.trimEnd().endsWith('Jamie')).toBe(false);
+  });
+
   it('an email to the same person still signs off', () => {
     const mail = generateDraft(ctx({}, { channel: 'gmail' }));
     expect(mail.body).toMatch(/Jamie$/);

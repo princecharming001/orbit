@@ -5,7 +5,7 @@
  * said to be what is shown (never a bare "Connect LinkedIn"), and the faint ties are said once.
  */
 import type { User } from '@orbit/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../../db/schema';
 import { importLinkedInExport } from '../../engine/linkedin';
 import { clearPrefs } from '../../integrations/prefs';
@@ -31,6 +31,9 @@ const csv =
 
 let user: User;
 beforeAll(async () => {
+  // the import raises the first day's cards by the pace of today: the clock is the test's, not the day it runs on
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   await wipeDatabase();
   await clearPrefs();
   user = {
@@ -67,6 +70,7 @@ beforeAll(async () => {
     });
   await importLinkedInExport(user, csv);
 }, 90_000);
+afterAll(() => vi.useRealTimers());
 
 const run = (input: Record<string, unknown>) =>
   execute('find_routes', input, makeCtx(user, { caller: 'llm' }));

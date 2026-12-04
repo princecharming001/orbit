@@ -3,12 +3,19 @@
  * summer software internship goal, Google and Stripe as targets, and a 41-row LinkedIn file in which everyone is
  * known only slightly. The order has to come from what the people do, never from the file's order.
  */
-import type { Person, User } from '@orbit/core';
+import { type Person, scoreCandidate, type User } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { generateBrief, raiseFirstSteps, revalidatePending } from './brief';
 import { strongRoute } from './companyFinds';
-import { type FirstStepInput, firstStepCount, leadText, pickFirstSteps, startWithText } from './firstStep';
+import {
+  type FirstStepInput,
+  firstStepCandidates,
+  firstStepCount,
+  leadText,
+  pickFirstSteps,
+  startWithText,
+} from './firstStep';
 import { fitFor, rankContext, rankPeople, rankWays } from './fitRank';
 import { importLinkedInExport } from './linkedin';
 
@@ -203,6 +210,33 @@ describe('picking the people', () => {
       dismissCounts: new Map([['new_outreach:C Dismissed', 1]]),
     });
     expect(pickFirstSteps(inp, ctx, 5).map((x) => x.person.id)).toEqual(['F Fine']);
+  });
+
+  it('the cards sort the way the people were picked: the best fit leads Today, whatever the ids', () => {
+    // a working day after setup, with several first messages planned, and ids that would sort the Stripe recruiter first
+    const everyone = [
+      p('a Hannah Lindqvist', 'Technical Recruiter', 'Stripe', reach),
+      p('b Priya Natarajan', 'Software Engineer', 'Google', reach),
+      p('c Chloe Muller', 'University Recruiter', 'Google', reach),
+      p('d Ines Garcia', 'Staff Software Engineer', 'Google', reach),
+    ];
+    const inp = input(everyone, {
+      setupDoneAt: '2026-11-20T15:00:00Z',
+      goals,
+      targetCompanies: [{ nameRaw: 'Google' }, { nameRaw: 'Stripe' }] as never,
+      school: 'University of Michigan - Dearborn',
+    });
+    const picked = pickFirstSteps(inp, ctx, firstStepCount(inp)).map((x) => x.person.id);
+    expect(picked.length).toBeGreaterThan(1);
+    const cards = firstStepCandidates(inp);
+    expect(cards.map((c) => c.personId)).toEqual(picked);
+    const byScore = [...cards].sort(
+      (a, b) =>
+        scoreCandidate(b, new Map()) - scoreCandidate(a, new Map()) || a.personId!.localeCompare(b.personId!),
+    );
+    expect(byScore.map((c) => c.personId)).toEqual(picked);
+    expect(new Set(cards.map((c) => scoreCandidate(c, new Map()))).size).toBe(cards.length);
+    expect(picked[0]).toBe('c Chloe Muller');
   });
 
   it('leaves people the goals say nothing about to the other rules', () => {

@@ -313,7 +313,8 @@ describe('outreach', () => {
     expect(r.d.body).not.toMatch(/campus event|info session|rolling basis/);
     expect(r.d.needsInput).toEqual([]);
   });
-  it('a recruiter message on LinkedIn signs off once, not "Thank you for your time." and then "Thanks"', () => {
+  // F-5: a LinkedIn message ends with its question; it used to sign off once ("Thanks, Alex"), never twice
+  it('a recruiter message on LinkedIn has no sign-off block, and never "Thank you for your time." with a "Thanks"', () => {
     const r = generateDraft(
       base({
         channel: 'linkedin',
@@ -328,7 +329,8 @@ describe('outreach', () => {
         },
       }),
     );
-    expect(r.body).toMatch(/Thanks,\s+\w+\s*$/);
+    expect(r.body.trimEnd()).toMatch(/\?$/);
+    expect(r.body).not.toMatch(/Thanks,|Alex\s*$/);
     expect(r.body).not.toMatch(/Thank you for your time/);
   });
   it('transition and referral openers name the fact', () => {

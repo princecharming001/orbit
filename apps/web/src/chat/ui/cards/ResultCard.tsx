@@ -72,6 +72,7 @@ import {
   FoundTableCard,
   isPeopleList,
   KnownPeopleCard,
+  knowsWord,
 } from './PeopleCards';
 import { PeopleTableCard, readTable } from './PeopleTable';
 import { PlanFit } from './PlanFit';
@@ -1417,6 +1418,7 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
   return (
     <GlassCard kind="brief">
       <CardHead
+        wrap
         title={<span data-testid="brief-title">{briefTitle(summary ?? env.summary, pending.length)}</span>}
         aside={
           rest > 0 ? (
@@ -1704,12 +1706,32 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
   const intro = focus === 'intro' && ways.length > 0;
   const me = (p: Person) => ({ ...p, ...(live?.byId.get(p.id) ?? {}) }) as Person;
   const alumni = people.filter((p) => me(p).isAlumni).length;
+  // everyone known here is known only slightly and the card says so once above the list: the rows keep the bars, not the
+  // same word on each row (audit F-21)
+  const faintOnce =
+    pathStrength === 'weak' &&
+    people.length > 1 &&
+    people.every((p) => !me(p).isAlumni && knowsWord(closenessOf(me(p))) === 'Barely');
   // a number that is zero says nothing (the first stays: it answers the question)
   const stats = [
     { n: people.length, label: people.length === 1 ? 'person you know' : 'people you know' },
     { n: alumni, label: alumni === 1 ? 'alum' : 'alumni' },
     { n: waysIn, label: waysIn === 1 ? 'way in through others' : 'ways in through others' },
   ].filter((s, i) => i === 0 || s.n > 0);
+  // the answer line leads, then the people, then where else to look: an ask for a way in names who to start with first.
+  // What the answer line already says (the faint ties, once) is not said again under it
+  const longShotsLeft = intro ? longShots?.filter((l) => !env.summary.includes(l)) : longShots;
+  const weakPeople =
+    pathStrength === 'weak' ? (
+      <CompanyPeopleFound
+        company={name}
+        search={false}
+        longShots={longShotsLeft}
+        weak
+        className="mt-4"
+        testId="chat-company-people"
+      />
+    ) : null;
   const steps = cardSteps('find_routes', env);
   const subline = [
     industry,
@@ -1743,16 +1765,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
         </dl>
       )}
       {/* every way in is faint: the best people there to write to directly lead (from the lookup the answer ran) */}
-      {pathStrength === 'weak' && (
-        <CompanyPeopleFound
-          company={name}
-          search={false}
-          longShots={longShots}
-          weak
-          className="mt-4"
-          testId="chat-company-people"
-        />
-      )}
+      {!intro && weakPeople}
       {unknown ? (
         <p className="mt-3 text-ink-2" data-testid="company-unknown">
           {env.summary}
@@ -1767,6 +1780,9 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
               const p = me(w.person);
               // "via Kenji (a strong tie)" with the person to ask made a link to their page
               const rest = w.how.replace(/^via \S+\s*/, '');
+              // "You know Chloé only slightly" on every row says what the line above already said once
+              const saidAbove =
+                w.kind !== 'warm' && /only slightly$/.test(w.how) && /only slightly/.test(env.summary);
               return (
                 <li
                   key={p.id}
@@ -1784,25 +1800,28 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
                         {taglineOf({ headline: p.headline, title: p.currentTitle })}
                       </span>
                     )}
-                    <span className="block text-[12.5px] text-ink-3" data-testid="company-way-how">
-                      {w.kind === 'warm' && w.via ? (
-                        <>
-                          Through{' '}
-                          <Link to={`/people/${w.via.id}`} className="hover:underline">
-                            {w.via.name}
-                          </Link>
-                          {rest ? ` ${rest}` : ''}
-                        </>
-                      ) : (
-                        w.how
-                      )}
-                    </span>
+                    {!saidAbove && (
+                      <span className="block text-[12.5px] text-ink-3" data-testid="company-way-how">
+                        {w.kind === 'warm' && w.via ? (
+                          <>
+                            Through{' '}
+                            <Link to={`/people/${w.via.id}`} className="hover:underline">
+                              {w.via.name}
+                            </Link>
+                            {rest ? ` ${rest}` : ''}
+                          </>
+                        ) : (
+                          w.how
+                        )}
+                      </span>
+                    )}
                   </span>
                 </li>
               );
             })}
           </ul>
           {waysFold.more}
+          {weakPeople}
         </>
       ) : rows.length > 0 ? (
         <>
@@ -1846,7 +1865,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
                     ) : p.isAlumni ? (
                       <span className="text-[12.5px] text-ink-2">Alum</span>
                     ) : (
-                      <ClosenessSignal value={closenessOf(p)} />
+                      <ClosenessSignal value={closenessOf(p)} bare={faintOnce} />
                     )}
                   </span>
                   <Link

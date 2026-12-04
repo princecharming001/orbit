@@ -128,7 +128,7 @@ export function pickFirstSteps(inp: FirstStepInput, ctx: RankContext, count: num
 /** The first-step cards as core's candidates: the same key a week's first message to that person has. */
 export function firstStepCandidates(inp: FirstStepInput): Candidate[] {
   const ctx = rankContext({ goals: inp.goals, targets: inp.targetCompanies, school: inp.school });
-  return pickFirstSteps(inp, ctx, firstStepCount(inp)).map(({ person, fit }) => ({
+  return pickFirstSteps(inp, ctx, firstStepCount(inp)).map(({ person, fit }, place) => ({
     kind: 'new_outreach',
     personId: person.id,
     dedupeKey: `new:${person.id}:${weekMondayKey(inp.now)}`,
@@ -136,8 +136,12 @@ export function firstStepCandidates(inp: FirstStepInput): Candidate[] {
     // `paced`: one of today's planned first messages, drafted with the brief even past its few cards
     signals: { score: Math.min(1, fit.score / 100), paced: true, firstStep: true, fit: fit.kind },
     payload: { channel: person.primaryEmail ? 'gmail' : 'linkedin', firstStep: true },
-    urgency: 0.6,
-    goalRelevance: 0.9,
+    // what core gives a planned first message when the student is behind: below a warm-up, a referral ask or a
+    // follow-up that is already under way, so a student with a season in progress still sees those first
+    urgency: 0.5,
+    // each place down the pick order is a little less: Today sorts by this, and equal scores fell to the card's id,
+    // which named a Stripe recruiter ahead of the Google one the rules picked first
+    goalRelevance: 0.9 - place * 0.01,
     confidence: 1,
   }));
 }

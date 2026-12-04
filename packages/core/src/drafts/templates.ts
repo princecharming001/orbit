@@ -2383,10 +2383,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
                   seed,
                   'li-soft',
                 )}`;
-          // a chat message ends with its question: LinkedIn shows who it is from, so no "Thanks, Name" block under it
-          // (unless the student's own writing style signs off)
-          const signs = !!(personalStyle(ctx.styleCard) && ctx.styleCard.signoffs[0]);
-          body = `${recent && !talkedBefore(ctx) ? `Hi ${first}, thanks for connecting. ` : `${G}\n\n`}${join(openText, sit, roleSentence, appLine, aboutLine, cred)} ${ending}${signs ? `\n\n${S}` : ''}`;
+          body = `${recent && !talkedBefore(ctx) ? `Hi ${first}, thanks for connecting. ` : `${G}\n\n`}${join(openText, sit, roleSentence, appLine, aboutLine, cred)} ${ending}\n\n${S}`;
         }
         subject = undefined;
       }
@@ -3322,6 +3319,18 @@ export function generateDraft(input: DraftContext): DraftOutput {
   if (subject && !/^re:/i.test(subject)) subject = finishSubject(subject, ctx, { school, year: yl });
   if (ctx.channel === 'linkedin' && ctx.kind !== 'outreach') subject = undefined;
   let finalBody = body.replace(/[ \t]+\n/g, '\n').trim();
+  // a first message on LinkedIn is a chat message: it ends with its question, with no "Thanks, Name" block under it
+  // (LinkedIn shows who it is from). The student's own writing style, when it signs off, still does.
+  const signs = !!(personalStyle(ctx.styleCard) && ctx.styleCard.signoffs[0]);
+  const signed = `\n\n${S}`;
+  if (
+    ctx.channel === 'linkedin' &&
+    ctx.kind === 'outreach' &&
+    !introReply &&
+    !signs &&
+    finalBody.endsWith(signed)
+  )
+    finalBody = finalBody.slice(0, -signed.length).trimEnd();
   // a "Dear" letter is written without contractions throughout, never "Dear Grace, I'm ..."; so is everything from a
   // student whose own sent mail has none (a learned card), but not a preset to a friend
   if ((personalStyle(ctx.styleCard) && ctx.styleCard.contractions === false) || /^Dear\b/.test(finalBody))
