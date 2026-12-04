@@ -170,7 +170,10 @@ export interface FakeState {
     marks?: { changed: string | null; linkedin: string | null; autopilot?: string | null };
   };
   goals: Goal[];
-  scores: Map<string, { score: number; band: string; explanation: string[] }>;
+  scores: Map<
+    string,
+    { score: number; band: string; explanation: string[]; closeTo?: { id: string; name: string }[] }
+  >;
   labels: Map<string, number>;
   dossiers: Map<string, Dossier>;
   /** dossiers asked for that become ready on the next /research/get */

@@ -382,7 +382,7 @@ export async function recomputeAllStrengths(userId: string, now = new Date()): P
     const mutuals = [...(neighbours.get(p.id) ?? [])]
       .map((id) => byId.get(id))
       .filter((m): m is Person => !!m && m.isHuman && !m.hiddenAt && m.strength > 0)
-      .map((m) => ({ name: m.firstName || m.displayName, score: Math.round(m.strength * 100) }));
+      .map((m) => ({ name: m.displayName, score: Math.round(m.strength * 100) }));
     const label = labels.get(p.id);
     const readings = rapport.get(p.id);
     return tieStrength(

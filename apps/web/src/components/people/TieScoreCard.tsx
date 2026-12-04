@@ -1,9 +1,16 @@
-import type { Person, TieBand } from '@orbit/core';
+import {
+  CLOSE_WITH_PREFIX,
+  isCloseWithLine,
+  type Person,
+  type ScoreCloseTo,
+  type TieBand,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import {
   type Closeness,
+  closeToLocal,
   explainScore,
   rateCloseness,
   type ScoreView,
@@ -12,6 +19,7 @@ import {
 import { isServerUser } from '../../integrations/orbitApi';
 import { Card, useToast } from '../../ui';
 import { ClosenessPicker } from '../account/ClosenessPicker';
+import { PersonNameLink } from '../MergePair';
 
 const BANDS: TieBand[] = ['faint', 'light', 'warm', 'strong', 'close'];
 
@@ -37,6 +45,26 @@ function ScoreMeter({ score }: { score: number }) {
   );
 }
 
+/** "Close with people you're close to (Kevin Wu, Priya Shah)", each full name a link to that person's page. */
+function CloseWithLine({ people }: { people: ScoreCloseTo[] }) {
+  return (
+    <span data-testid="person-score-close-with">
+      {CLOSE_WITH_PREFIX}
+      {people.map((p, i) => (
+        <Fragment key={p.id}>
+          {i > 0 && ', '}
+          <PersonNameLink
+            person={{ id: p.id, displayName: p.name }}
+            className="whitespace-nowrap text-ink"
+            testId="person-score-close-with-name"
+          />
+        </Fragment>
+      ))}
+      )
+    </span>
+  );
+}
+
 /**
  * The tie score on the person page (plan 16 §3.3): "78 · Strong", the sentences behind it, and "Not right?" to rate
  * the tie yourself. Account mode asks orbit-api for the explanation; local mode reads what the browser computed.
@@ -45,6 +73,8 @@ export function TieScoreCard({ person, userId }: { person: Person; userId: strin
   const toast = useToast();
   const label = useLiveQuery(() => db.tieLabels.get(person.id), [person.id]);
   const [server, setServer] = useState<ScoreView>();
+  // who they are close to, kept apart from the view: a rating swaps the view for a local copy that carries no list
+  const [serverClose, setServerClose] = useState<{ personId: string; people: ScoreCloseTo[] }>();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const account = isServerUser(userId);
@@ -52,13 +82,25 @@ export function TieScoreCard({ person, userId }: { person: Person; userId: strin
     if (!account) return;
     let live = true;
     explainScore({ id: userId }, person.id).then((r) => {
-      if (live && r.ok) setServer(r.view);
+      if (!live || !r.ok) return;
+      setServer(r.view);
+      if (r.view.closeTo) setServerClose({ personId: person.id, people: r.view.closeTo });
     });
     return () => {
       live = false;
     };
   }, [account, userId, person.id, label?.closeness]);
   const v = server && server.labelled === label?.closeness ? server : scoreViewOf(person, label ?? undefined);
+  // on an account the server names them when it answers; on this device they are read from the person's own edges
+  const localClose = useLiveQuery(
+    () => (account ? undefined : closeToLocal(person.id)),
+    [account, person.id],
+  );
+  const closeTo = account
+    ? serverClose?.personId === person.id
+      ? serverClose.people
+      : undefined
+    : localClose;
   const pick = async (c: Closeness) => {
     setBusy(true);
     try {
@@ -89,7 +131,7 @@ export function TieScoreCard({ person, userId }: { person: Person; userId: strin
           {v.explanation.slice(0, 5).map((t, i) => (
             <li key={i} className="flex gap-2">
               <span aria-hidden className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-ink-3" />
-              <span>{t}</span>
+              {closeTo?.length && isCloseWithLine(t) ? <CloseWithLine people={closeTo} /> : <span>{t}</span>}
             </li>
           ))}
         </ul>

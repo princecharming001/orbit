@@ -6,6 +6,7 @@ import { isRoutable, pairsFromEdges } from '@orbit/core/graph/ties';
 import { edgeFromTieRow, type Row } from '@orbit/core/server/mappers';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { recountThread } from '../../functions/_shared/ingest/gmail.ts';
+import { scorePeople } from '../../functions/_shared/ingest/score.ts';
 import { loadSelf } from '../../functions/_shared/ingest/util.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
 import { clearQueues, connectedUser, drain } from '../helpers/ingest.ts';
@@ -213,6 +214,32 @@ describe('tie scores through score.person (§3.8)', () => {
       values (${u}::uuid, ${x}::uuid, ${y}::uuid, 'introduced_by', 0.85, 0.95,
               ${{ introducerId: lena.id }}::jsonb)`;
     expect(await score(u, lena.id, NOW)).toBeGreaterThan(before);
+  });
+
+  it("the sentence about the people they are close to names them in full ('Kevin Wu', not 'Kevin')", async () => {
+    const u = await connectedUser(t.db);
+    const dana = await addPerson(u, 'Dana Ortiz');
+    const kevin = await addPerson(u, 'Kevin Wu');
+    const chris = await addPerson(u, 'Christopher Lee');
+    for (const p of [kevin, chris])
+      await addThread(u, NOW, [
+        { dir: 'out', to: [p], daysAgo: 12 },
+        { dir: 'in', from: p, daysAgo: 11 },
+      ]);
+    for (const p of [kevin, chris]) {
+      const [x, y] = dana.id < p.id ? [dana.id, p.id] : [p.id, dana.id];
+      await t.db.sql`insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence)
+        values (${u}::uuid, ${x}::uuid, ${y}::uuid, 'linkedin_mutual', 0.3, 0.95)`;
+    }
+    // a full rescore twice: a person's score reads the neighbours' previous scores
+    for (let i = 0; i < 2; i++) await scorePeople(t.db, u, { now: new Date(NOW) });
+    const [row] = await t.db.sql<{ explanation: string[] }>`
+      select explanation from orbit.tie_scores where user_id = ${u}::uuid and person_id = ${dana.id}::uuid`;
+    const line = row!.explanation.find((x) => x.startsWith("Close with people you're close to ("));
+    expect(line).toMatch(
+      /^Close with people you're close to \((Kevin Wu, Christopher Lee|Christopher Lee, Kevin Wu)\)$/,
+    );
+    expect(row!.explanation.join(' ')).not.toMatch(/\bKevin[,)]|\bChristopher[,)]/);
   });
 
   it('A10 through score.user: 8 "very close" labels refit the calibration and lift similar people', async () => {

@@ -3,9 +3,12 @@ import { mulberry32 } from '../demo/seed';
 import { fitResiduals, fitTieWeights } from '../scoring/tieFit';
 import {
   buildTieHistory,
+  CLOSE_WITH_PREFIX,
+  closeWithLine,
   computeTieFeatures,
   explainTie,
   fitCalibration,
+  isCloseWithLine,
   scoreFromZ,
   scoreTie,
   sharedContext,
@@ -304,6 +307,28 @@ describe('explainTie (§3.4)', () => {
       /Priya introduced you to someone|You overlapped at Stripe \(2021–2023\)|Close with people/,
     );
     expect(all.at(-1)).toMatch(/^(Last real exchange was 12 months ago|Takes about 4 days to reply)$/);
+  });
+
+  it('names the people they are close to as given (full names), the best three, in the same words', () => {
+    const named = (mutualNames: string[], mutualScores: number[]) =>
+      scoreTie(empty({ mutualNames, mutualScores }), NOW).explanation;
+    expect(named(['Kevin Wu'], [80])).toContain("Close with people you're close to (Kevin Wu)");
+    expect(
+      named(['Ann Lee', 'Kevin Wu', 'Christopher Lee', 'Akhil Rao', 'Zed Park'], [20, 80, 60, 50, 40]),
+    ).toContain("Close with people you're close to (Kevin Wu, Christopher Lee, Akhil Rao)");
+  });
+
+  it('words the sentence in one place, and finds it again by its start', () => {
+    expect(closeWithLine(['Kevin Wu', 'Christopher Lee'])).toBe(
+      "Close with people you're close to (Kevin Wu, Christopher Lee)",
+    );
+    expect(closeWithLine(['A B', 'C D', 'E F', 'G H'])).toBe(
+      "Close with people you're close to (A B, C D, E F)",
+    );
+    expect(isCloseWithLine(closeWithLine(['Kevin Wu']))).toBe(true);
+    expect(isCloseWithLine('Connected on LinkedIn')).toBe(false);
+    expect(CLOSE_WITH_PREFIX.endsWith('(')).toBe(true);
+    expect(closeWithLine(['Kevin Wu'])).not.toMatch(/[–—!]/);
   });
 
   it('contributions are measured from the population baseline', () => {

@@ -8,6 +8,9 @@
  * Refreshed once since, for what a friend sees (the Friends audit), and for nothing else: share_score is now the
  * score of the LinkedIn history alone (core shareHistory), so a bare connection reads 11 where masking gave 18, and
  * the two people known from Gmail alone (Ana, Dev) are no longer in the friend projection.
+ *
+ * Refreshed again for the names in "Close with people you're close to (...)" and for nothing else: they are full
+ * names now ("Dev Shah", not "Dev"), so the person page and every other reader say who they are.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -1,17 +1,20 @@
 /**
  * Tie scores (§3):
- *   POST /scores/explain {personId}            → score, band, explanation, contributions, label
+ *   POST /scores/explain {personId}            → score, band, explanation, contributions, label, closeTo (who they
+ *                                                are close to, with ids and full names, read live)
  *   POST /scores/label {personId, closeness}   → the user's own 1–5 label; re-scored at once from the stored
  *                                                features (the label's band midpoint, §3.5), else score.person queued;
  *                                                either way the person's warm-connector entry is built again
  */
 
-import { TIE_LABEL_MIDPOINTS, type TieBand, tieBand } from '@orbit/core/scoring/tieScore';
-import type { ScoreExplainResponse } from '@orbit/core/server/api';
+import { ROUTABLE_TIE_KINDS } from '@orbit/core/graph/ties';
+import { CLOSE_WITH_LIMIT, TIE_LABEL_MIDPOINTS, type TieBand, tieBand } from '@orbit/core/scoring/tieScore';
+import type { ScoreCloseTo, ScoreExplainResponse } from '@orbit/core/server/api';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
 import { iso, num } from '../../_shared/rows.ts';
 import { requestReads } from '../../_shared/search/reading.ts';
+import { sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, uuid } from './body.ts';
 
@@ -36,7 +39,35 @@ async function scoreRow(ctx: Ctx, personId: string): Promise<ScoreRow | undefine
   return r;
 }
 
-function explainOf(personId: string, r: ScoreRow): ScoreExplainResponse {
+/**
+ * The people this person is close to right now, for the person page's links: the sentence "Close with people you're
+ * close to" names them from the stored line, which has no ids. Same people as that sentence (the ones this person is
+ * tied to by a routable tie, best score first, a score above zero), read for one person: not merged, deleted, hidden or
+ * the student themselves, in People, and from a source in use. Their full names.
+ */
+async function closeToOf(ctx: Ctx, personId: string): Promise<ScoreCloseTo[]> {
+  const userId = ctx.userId!;
+  const src = await sourcesFor(ctx.db, userId, ctx.offered);
+  const routable = [...ROUTABLE_TIE_KINDS];
+  const rows = await ctx.db.sql<{ id: string; name: string }>`
+    select o.id, o.display_name as name
+      from (select b_person_id as other from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and a_person_id = ${personId}::uuid
+               and kind <> all(${src.excluded.tieKinds}::text[])
+            union
+            select a_person_id from orbit.ties
+             where user_id = ${userId}::uuid and kind = any(${routable}::text[]) and b_person_id = ${personId}::uuid
+               and kind <> all(${src.excluded.tieKinds}::text[])) x
+      join orbit.people o on o.id = x.other and o.user_id = ${userId}::uuid and o.merged_into is null
+       and o.deleted_at is null and o.hidden_at is null and o.listed and not o.is_self
+       and orbit.person_in_use(o.sources, o.source_account, ${src.hidden}::text[])
+      join orbit.tie_scores s on s.user_id = ${userId}::uuid and s.person_id = x.other and s.score > 0
+     order by s.score desc, o.display_name, o.id
+     limit ${CLOSE_WITH_LIMIT}::int`;
+  return rows.filter((r) => r.name.trim()).map((r) => ({ id: r.id, name: r.name }));
+}
+
+function explainOf(personId: string, r: ScoreRow, closeTo?: ScoreCloseTo[]): ScoreExplainResponse {
   const contributions: Record<string, number> = {};
   for (const [k, v] of Object.entries(r.contributions ?? {})) contributions[k] = num(v);
   return {
@@ -48,6 +79,7 @@ function explainOf(personId: string, r: ScoreRow): ScoreExplainResponse {
     modelVersion: r.model_version,
     computedAt: iso(r.computed_at)!,
     ...(r.closeness ? { labelled: r.closeness as 1 | 2 | 3 | 4 | 5 } : {}),
+    ...(closeTo ? { closeTo } : {}),
   };
 }
 
@@ -61,9 +93,14 @@ async function explain(ctx: Ctx): Promise<Response> {
   const personId = uuid(await body(ctx), 'personId');
   await ownPerson(ctx, personId);
   // the person page asks for this when it opens: the background reading should read them (plan 35 B6)
-  const [r] = await Promise.all([scoreRow(ctx, personId), requestReads(ctx.db, ctx.userId!, [personId])]);
+  const [r, closeTo] = await Promise.all([
+    scoreRow(ctx, personId),
+    // the links are a nicety: the score answers without them if this read fails
+    closeToOf(ctx, personId).catch(() => undefined),
+    requestReads(ctx.db, ctx.userId!, [personId]),
+  ]);
   if (!r) throw new HttpError(404, 'not_scored', 'this person has no score yet');
-  return json(200, explainOf(personId, r));
+  return json(200, explainOf(personId, r, closeTo));
 }
 
 async function label(ctx: Ctx): Promise<Response> {
