@@ -396,7 +396,7 @@ export function hopEvidence(fromId: string, tie: Tie | undefined, toName: string
     case 'linkedin_mutual':
       return `is connected to ${toName} on LinkedIn`;
     case 'village_path':
-      return `knows ${toName} (via Village)`;
+      return `knows ${toName} (via the Warm-intro service)`;
     case 'co_tenure': {
       if (ev.apart) return `also worked at ${org ?? 'the same company'}, not at the same time as ${toName}`;
       const from = typeof ev.fromYear === 'number' ? ev.fromYear : undefined;

@@ -356,7 +356,7 @@ export function WarmIntrosCard({ user }: { user: User }) {
     <IntegrationRow
       testId="settings-warm-intros"
       mark={<AppMark logo="village.do">V</AppMark>}
-      name="Village"
+      name="Warm-intro service"
       status={
         <RowStatus tone={on && !notSetUp && !refused ? 'good' : 'muted'} testId="settings-warm-intros-status">
           {notSetUp ? (
@@ -378,16 +378,16 @@ export function WarmIntrosCard({ user }: { user: User }) {
           : mock
             ? 'Sample intro paths in the demo'
             : notSetUp
-              ? "Orbit's server has no Village key yet"
+              ? "Orbit's server has no key for it yet"
               : refused
                 ? 'Orbit tries again tomorrow'
-                : 'Warm intro paths. Village sees the names you look up'
+                : 'Intro paths. The service sees the names you look up'
       }
       actions={
         offered ? (
           <Switch
             checked={on}
-            label="Warm intros from Village"
+            label="Warm-intro service"
             // the demo has sample paths and keeps them on
             disabled={usesMockConnectors(user.id)}
             title={

@@ -285,7 +285,12 @@ export interface TieFacts {
   /** days since the last two-way exchange, else the last contact of any kind; undefined when never in touch */
   daysLast?: number;
   lastWasTwoWay: boolean;
+  /** days since the first contact of any kind, a LinkedIn connect date included (what the score reads) */
   daysFirst?: number;
+  /** days since the first message or meeting: the LinkedIn connect date is not "in touch" (audit F-7) */
+  daysFirstContact?: number;
+  /** days since the LinkedIn connection was made, when it is known */
+  daysConnected?: number;
   /** non-automated messages, all time */
   inCount: number;
   outCount: number;
@@ -493,12 +498,19 @@ export function computeTieFeatures(
     seen(m.t);
     if (lastTwoWay === undefined || m.t > lastTwoWay) lastTwoWay = m.t;
   }
+  // when the first message or meeting happened: accepting a LinkedIn connection is not being in touch
+  const firstContact = [...messages.map((m) => m.t), ...meetings.map((m) => m.t)].reduce<number | undefined>(
+    (lo, x) => (lo === undefined || x < lo ? x : lo),
+    undefined,
+  );
   if (connectedAt !== undefined) seen(connectedAt);
 
   const never = messages.length === 0 && meetings.length === 0;
   const lastRef = lastTwoWay ?? lastAny;
   const daysLast = lastRef === undefined ? undefined : (t - lastRef) / DAY;
   const daysFirst = firstAny === undefined ? undefined : (t - firstAny) / DAY;
+  const daysFirstContact = firstContact === undefined ? undefined : (t - firstContact) / DAY;
+  const daysConnected = connectedAt === undefined ? undefined : (t - connectedAt) / DAY;
 
   // 365-day half-life
   const decay = (x: number) => 0.5 ** ((t - x) / DAY / YEAR_DAYS);
@@ -620,6 +632,8 @@ export function computeTieFeatures(
     daysLast,
     lastWasTwoWay: lastTwoWay !== undefined,
     daysFirst,
+    daysFirstContact,
+    daysConnected,
     inCount,
     outCount,
     meetings: meetingCount,
@@ -832,8 +846,18 @@ export function explainTie(
         ? `Last real exchange was ${ago(facts.daysLast)} ago`
         : `No real back-and-forth yet; last contact ${ago(facts.daysLast)} ago`,
     });
-  if (facts.daysFirst !== undefined && facts.daysFirst >= 60 && !facts.never)
-    topics.push({ value: c.log_days_first, positive: `You've been in touch for ${ago(facts.daysFirst)}` });
+  // "in touch" is counted from the first message or meeting, and only once someone answered or you met: a LinkedIn
+  // connect date four years back next to "1 sent, 0 back" said two different things (audit F-7)
+  if (
+    facts.daysFirstContact !== undefined &&
+    facts.daysFirstContact >= 60 &&
+    !facts.never &&
+    (facts.inCount > 0 || facts.meetings > 0)
+  )
+    topics.push({
+      value: c.log_days_first,
+      positive: `You've been in touch for ${ago(facts.daysFirstContact)}`,
+    });
   if (total > 0) {
     const oneWay = facts.outCount > 0 && facts.inCount * 2 < facts.outCount;
     topics.push({
@@ -881,7 +905,15 @@ export function explainTie(
       negative: 'Connected on LinkedIn, never talked',
       negativeOnly: true,
     });
-  else if (facts.linkedin) topics.push({ value: c.linkedin, positive: 'Connected on LinkedIn' });
+  else if (facts.linkedin)
+    topics.push({
+      value: c.linkedin,
+      // the connection's age is a fact about the connection, said as one
+      positive:
+        facts.daysConnected !== undefined && facts.daysConnected >= 60
+          ? `Connected on LinkedIn ${ago(facts.daysConnected)} ago`
+          : 'Connected on LinkedIn',
+    });
   else if (facts.never && !facts.follows.instagram && !facts.follows.x)
     topics.push({ value: c.never, negative: "You haven't talked yet" });
   if (facts.follows.instagram)

@@ -275,7 +275,7 @@ describe('rankWarmPaths', () => {
     );
     expect(r.paths.map((p) => p.firstHopId)).toEqual(['v', 'a']);
     expect(r.paths[0]!.p).toBeCloseTo(pAsk({ score: 70 }) * 0.56, 10);
-    expect(r.paths[0]!.reasonText).toMatch(/^V \(Strong · 70\) knows T \(via Village\)\./);
+    expect(r.paths[0]!.reasonText).toMatch(/^V \(Strong · 70\) knows T \(via the Warm-intro service\)\./);
     expect(r.paths[1]!.reasonText).toMatch(
       /^Through A, a strong tie \(70\): A is connected to T on LinkedIn\./,
     );

@@ -27475,7 +27475,7 @@ function inferTies(input) {
         source: "village",
         introducerId: v.introducerId,
         warmth: v.warmth,
-        text: "Know each other (via Village)"
+        text: "Know each other (via the Warm-intro service)"
       },
       v.seenAt,
       v.seenAt
@@ -39167,11 +39167,17 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
     seen(m.t);
     if (lastTwoWay === void 0 || m.t > lastTwoWay) lastTwoWay = m.t;
   }
+  const firstContact = [...messages.map((m) => m.t), ...meetings.map((m) => m.t)].reduce(
+    (lo, x) => lo === void 0 || x < lo ? x : lo,
+    void 0
+  );
   if (connectedAt !== void 0) seen(connectedAt);
   const never = messages.length === 0 && meetings.length === 0;
   const lastRef = lastTwoWay ?? lastAny;
   const daysLast = lastRef === void 0 ? void 0 : (t - lastRef) / DAY14;
   const daysFirst = firstAny === void 0 ? void 0 : (t - firstAny) / DAY14;
+  const daysFirstContact = firstContact === void 0 ? void 0 : (t - firstContact) / DAY14;
+  const daysConnected = connectedAt === void 0 ? void 0 : (t - connectedAt) / DAY14;
   const decay = (x) => 0.5 ** ((t - x) / DAY14 / YEAR_DAYS);
   let outD = 0;
   let inD = 0;
@@ -39272,6 +39278,8 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
     daysLast,
     lastWasTwoWay: lastTwoWay !== void 0,
     daysFirst,
+    daysFirstContact,
+    daysConnected,
     inCount,
     outCount,
     meetings: meetingCount,
@@ -39399,8 +39407,11 @@ function explainTie(features, facts, weights = TIE_WEIGHTS) {
       value: c.log_days_last,
       negative: facts.lastWasTwoWay ? `Last real exchange was ${ago(facts.daysLast)} ago` : `No real back-and-forth yet; last contact ${ago(facts.daysLast)} ago`
     });
-  if (facts.daysFirst !== void 0 && facts.daysFirst >= 60 && !facts.never)
-    topics.push({ value: c.log_days_first, positive: `You've been in touch for ${ago(facts.daysFirst)}` });
+  if (facts.daysFirstContact !== void 0 && facts.daysFirstContact >= 60 && !facts.never && (facts.inCount > 0 || facts.meetings > 0))
+    topics.push({
+      value: c.log_days_first,
+      positive: `You've been in touch for ${ago(facts.daysFirstContact)}`
+    });
   if (total > 0) {
     const oneWay = facts.outCount > 0 && facts.inCount * 2 < facts.outCount;
     topics.push({
@@ -39436,7 +39447,12 @@ function explainTie(features, facts, weights = TIE_WEIGHTS) {
       negative: "Connected on LinkedIn, never talked",
       negativeOnly: true
     });
-  else if (facts.linkedin) topics.push({ value: c.linkedin, positive: "Connected on LinkedIn" });
+  else if (facts.linkedin)
+    topics.push({
+      value: c.linkedin,
+      // the connection's age is a fact about the connection, said as one
+      positive: facts.daysConnected !== void 0 && facts.daysConnected >= 60 ? `Connected on LinkedIn ${ago(facts.daysConnected)} ago` : "Connected on LinkedIn"
+    });
   else if (facts.never && !facts.follows.instagram && !facts.follows.x)
     topics.push({ value: c.never, negative: "You haven't talked yet" });
   if (facts.follows.instagram)
@@ -39914,7 +39930,7 @@ function hopEvidence(fromId, tie, toName) {
     case "linkedin_mutual":
       return `is connected to ${toName} on LinkedIn`;
     case "village_path":
-      return `knows ${toName} (via Village)`;
+      return `knows ${toName} (via the Warm-intro service)`;
     case "co_tenure": {
       if (ev.apart) return `also worked at ${org ?? "the same company"}, not at the same time as ${toName}`;
       const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;

@@ -22,7 +22,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   exa: 'Exa',
   web: 'Web search',
   semantic_scholar: 'Semantic Scholar',
-  village: 'Village',
+  village: 'Warm-intro service',
 };
 
 /** "a list of keys" → "LinkedIn search and Apollo" */

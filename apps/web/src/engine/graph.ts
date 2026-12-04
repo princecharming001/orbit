@@ -701,7 +701,7 @@ function toV2ReachPath(g: WeightedGraph, w: WarmPath, ctx?: ReachContext): WarmR
       text =
         h.kind === 'linkedin_mutual'
           ? `${first(h.fromId)} is connected to ${first(h.toId)} on LinkedIn`
-          : `${first(h.fromId)} knows ${first(h.toId)} (via Village)`;
+          : `${first(h.fromId)} knows ${first(h.toId)} (via the Warm-intro service)`;
     else if (!text && i === 0) {
       const p = ctx?.people.get(h.toId);
       text =

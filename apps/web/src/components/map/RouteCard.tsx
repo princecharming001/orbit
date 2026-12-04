@@ -70,8 +70,8 @@ export function RouteCard({
   target: Person;
   /** a person on the route by id (the target is always known, from the search) */
   named: (id: string) => Person | undefined;
-  /** the same introducer in Village's warm intros: said on the route, never listed twice */
-  village?: { warmthWord: string };
+  /** the same introducer in the Warm-intro service's intros: said on the route, never listed twice */
+  village?: { way: string };
   /** explanations on: the student's own tie in words under their tie */
   reasons: boolean;
   /** Orbit is still reading LinkedIn for this pair */
@@ -180,7 +180,7 @@ export function RouteCard({
                           )}
                           {village && (
                             <span data-testid="reach-village">
-                              {first ? ' · ' : ''}Warm-intro service says {village.warmthWord}
+                              {first ? ' · ' : ''}Warm-intro service: {village.way.toLowerCase()}
                             </span>
                           )}
                         </>
@@ -222,7 +222,7 @@ export function RouteCard({
         )}
         {village && !selected && (
           <span className="sr-only" data-testid="reach-village">
-            Warm-intro service says {village.warmthWord}
+            Warm-intro service: {village.way.toLowerCase()}
           </span>
         )}
       </div>

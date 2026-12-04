@@ -206,6 +206,19 @@ export function chainHops(w: Pick<WarmIntro, 'hops'>, company: boolean): number 
 }
 
 /**
+ * How far an intro goes, in plain words and never as a promise that it will work: the Warm-intro service knows a route
+ * exists, not that anyone will say yes. Counts the people the ask passes through before the target (or, for a company,
+ * the person who works there), so a route of three people reads "a long way in" however it is drawn. Said on the panel,
+ * on the route and on the Map's extra routes, so one route is never "warm" in one place and "long" in another.
+ */
+export function introWay(w: Pick<WarmIntro, 'hops'>, company: boolean): string {
+  const people = Math.max(1, w.hops.length - 2);
+  if (people === 1) return company ? 'Works there' : 'Knows them';
+  if (people === 2) return company ? 'Knows someone there' : 'Through one person';
+  return 'A long way in';
+}
+
+/**
  * Warm intros in the order they are worth asking: the shortest chain first (someone who works there, then a route
  * through someone who knows them, then a three person chain, whose first person does not know the target, so the ask
  * to them is the least honest), the warmer one first within a length. "A stretch" ones and chains of more than three

@@ -538,7 +538,7 @@ export function inferTies(input: TieInput): Tie[] {
         source: 'village',
         introducerId: v.introducerId,
         warmth: v.warmth,
-        text: 'Know each other (via Village)',
+        text: 'Know each other (via the Warm-intro service)',
       },
       v.seenAt,
       v.seenAt,

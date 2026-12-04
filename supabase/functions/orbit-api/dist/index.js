@@ -22051,7 +22051,7 @@ function hopEvidence(fromId, tie, toName) {
     case "linkedin_mutual":
       return `is connected to ${toName} on LinkedIn`;
     case "village_path":
-      return `knows ${toName} (via Village)`;
+      return `knows ${toName} (via the Warm-intro service)`;
     case "co_tenure": {
       if (ev.apart) return `also worked at ${org ?? "the same company"}, not at the same time as ${toName}`;
       const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
@@ -27250,7 +27250,7 @@ function closeReason(fromId, tie, toName) {
     case "student_says_close":
       return `Close to ${toName}, you said`;
     case "village_path":
-      return `Knows ${toName}, via Village`;
+      return `Knows ${toName}, via the Warm-intro service`;
     case "common_contacts": {
       const n = typeof ev.n === "number" ? ev.n : 0;
       return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;

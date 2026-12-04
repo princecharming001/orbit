@@ -353,6 +353,6 @@ describe('combining ties', () => {
     );
     expect(text('email_cc')).toBe('Ann and Ben were on the same email to you');
     expect(text('linkedin_mutual')).toBe('Ann and Ben are connected on LinkedIn');
-    expect(text('village_path')).toBe('Ann knows Ben (via Village)');
+    expect(text('village_path')).toBe('Ann knows Ben (via the Warm-intro service)');
   });
 });

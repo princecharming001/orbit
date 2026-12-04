@@ -83,7 +83,9 @@ describe('the routes card shows warm intros', () => {
     expect($('[data-testid="warm-intros"]')).toBeNull();
     const row = rows[0]!;
     expect(row.textContent).toContain('Maya Chen');
-    expect(row.textContent).toContain('warm');
+    // how far it goes in plain words, never "warm" or "good" (audit F-15): Maya is one step from Daniel
+    expect(row.textContent).toContain('Knows them');
+    expect(row.textContent).not.toMatch(/warm|good/);
     expect(row.textContent).toContain('You → Maya Chen → Daniel Okafor');
     // why it goes through Maya: a tooltip by default, a grey line once explanations are on
     expect(row.textContent).not.toContain('Worked together at Stripe');
@@ -118,8 +120,8 @@ describe('the routes card shows warm intros', () => {
     expect($('[data-testid="result-routes"]')).not.toBeNull();
     expect($('[data-testid="result-routes"]')!.textContent).toMatch(/No route to Daniel Okafor/);
     expect($$('[data-testid="warm-intro"]').map((r) => r.textContent)).toEqual([
-      expect.stringContaining('Lee Parkwarm'),
-      expect.stringContaining('Ana Ruiza stretch'),
+      expect.stringContaining('Lee ParkKnows them'),
+      expect.stringContaining('Ana RuizKnows them'),
     ]);
   });
 
