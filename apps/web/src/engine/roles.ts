@@ -66,6 +66,7 @@ import { currentResumeFacets } from './resume';
 import { ensureRolePlaces } from './rolePlaces';
 import { SAMPLE_MORE } from './rolesSample';
 import { createRolesSim, profileKey, type RolesSim, type RolesSimState } from './rolesSim';
+import { withWhere } from './rolesWhere';
 import { ownProfile, readOwnProfile } from './selfProfile';
 import { buildTargetPlan } from './targetPlan';
 import { addTarget } from './targets';
@@ -304,7 +305,12 @@ export async function readProfile(
   if (!r.ok) return { ok: false, message: r.message };
   const proposed = (r.value as RolesProfileResponse).proposed;
   if (!proposed) return { ok: false, message: 'Orbit could not read a profile from that. Try again.' };
-  return { ok: true, proposed: withLevels(proposed), note: (r.value as RolesProfileResponse).note };
+  const goals = await db.goals.get(user.id);
+  return {
+    ok: true,
+    proposed: withWhere(withLevels(proposed), goals, user),
+    note: (r.value as RolesProfileResponse).note,
+  };
 }
 
 /**
