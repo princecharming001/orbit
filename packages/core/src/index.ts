@@ -48,6 +48,7 @@ export * from './graph/ties';
 export * from './graph/titles';
 export * from './knowledge/index';
 export * from './labels';
+export * from './linkedin/afterAccept';
 export * from './linkedin/csv';
 export * from './linkedin/headline';
 export * from './memory/extract';

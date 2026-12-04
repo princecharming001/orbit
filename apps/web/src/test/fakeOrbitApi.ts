@@ -34,7 +34,14 @@ import type {
   WarmUpRefusal,
   WarmUpRun,
 } from '@orbit/core';
-import { approvedCommentError, autoWarmUpSchedule, readiness, SOURCE_CONNECT_REASONS } from '@orbit/core';
+import {
+  approvedCommentError,
+  autoWarmUpSchedule,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
+  readiness,
+  SOURCE_CONNECT_REASONS,
+} from '@orbit/core';
 import { createRolesSim, type RolesSim } from '../engine/rolesSim';
 import type { AccountUser, TextDaysRequest } from '../integrations/orbitApi';
 
@@ -1849,6 +1856,9 @@ export function createFakeOrbitApi(
         return json(200, { people: saveSourced(state, ids, iso(clock), body.pipeline !== false) });
       }
       case '/source/connect': {
+        // a person already in People (personId), with the note kept for after they accept (`keep`): the card's
+        // "Send a request without a note", as the server's connectSourced does it
+        if (body.personId) return connectKept(state, body, clock);
         // saved first, as /source/add saves them; then one request, once per recommendation
         const recId = String(body.recommendationId ?? '');
         const c = state.sourced.find((x) => x.id === recId);
@@ -1872,7 +1882,7 @@ export function createFakeOrbitApi(
         if (state.linkedin.connectError) return no(state.linkedin.connectError);
         state.linkedin.connects.push(recId);
         const at = iso(clock);
-        // the chat stands where a sent request belongs
+        // the chat stands where a sent request belongs: Warming up, the request on it (no message has gone)
         state.pages.push({
           changes: {
             chats: [
@@ -1880,7 +1890,7 @@ export function createFakeOrbitApi(
                 id: person!.chatId,
                 userId: state.user.id,
                 personId: person!.id,
-                stage: 'outreach_sent',
+                stage: 'warming',
                 stageEnteredAt: at,
                 outreachChannel: 'linkedin',
                 connectionRequestedAt: at,
@@ -2300,6 +2310,74 @@ export function createFakeOrbitApi(
       clock += ms;
     },
   };
+}
+
+/**
+ * /source/connect with personId and keep: one request with no note to someone already in People, the note kept as
+ * their draft marked to wait (DRAFT_AFTER_ACCEPT). No second request while one is out (the person's id in
+ * `state.linkedin.connects`); already connected keeps it ready (DRAFT_ACCEPTED). Nothing is sent anywhere.
+ */
+function connectKept(state: FakeState, body: Record<string, unknown>, clock: number): Response {
+  const json = (status: number, out: unknown) =>
+    new Response(JSON.stringify(out), { status, headers: { 'content-type': 'application/json' } });
+  const error = (status: number, code: string, message: string) => json(status, { error: { code, message } });
+  const personId = String(body.personId);
+  const keep = body.keep as { draftId: string; body: string; kind: ServerDraft['kind'] } | undefined;
+  let row: Record<string, unknown> | undefined;
+  let chat: Record<string, unknown> | undefined;
+  for (const page of state.pages) {
+    row = (page.changes.people ?? []).find((x) => x.id === personId) ?? row;
+    chat = (page.changes.chats ?? []).find((x) => x.personId === personId) ?? chat;
+  }
+  if (!row) return error(404, 'person_not_found', 'Orbit does not have this person on your account yet');
+  const person = { id: personId, displayName: String(row.displayName ?? ''), chatId: String(chat?.id ?? '') };
+  const keepAs = (mark: string): boolean => {
+    if (!keep) return false;
+    const d =
+      state.drafts.get(keep.draftId) ?? draftRow(keep.draftId, personId, 'linkedin', keep.body, clock);
+    d.kind = keep.kind;
+    Object.assign(d, { status: 'draft', error: mark, body: keep.body, sendAt: null });
+    state.drafts.set(d.id, d);
+    return true;
+  };
+  const no = (code: SourceConnectCode, mark?: string) => {
+    const kept = mark ? keepAs(mark) : false;
+    return json(200, {
+      person,
+      sent: false,
+      code,
+      reason: SOURCE_CONNECT_REASONS[code],
+      ...(kept ? { kept } : {}),
+    });
+  };
+  if (row.linkedinConnectedOn) return no('already_connected', DRAFT_ACCEPTED);
+  state.linkedin.connects ??= [];
+  if (state.linkedin.connects.includes(personId)) return no('already_requested', DRAFT_AFTER_ACCEPT);
+  if (state.linkedin.status !== 'active') return no('linkedin_not_active');
+  if (state.linkedin.connectError)
+    return no(
+      state.linkedin.connectError,
+      state.linkedin.connectError === 'already_requested' ? DRAFT_AFTER_ACCEPT : undefined,
+    );
+  state.linkedin.connects.push(personId);
+  const at = iso(clock);
+  if (chat)
+    state.pages.push({
+      changes: {
+        chats: [
+          {
+            ...chat,
+            stage: chat.stage === 'identified' ? 'warming' : chat.stage,
+            stageEnteredAt: chat.stage === 'identified' ? at : chat.stageEnteredAt,
+            outreachChannel: chat.outreachChannel ?? 'linkedin',
+            connectionRequestedAt: chat.connectionRequestedAt ?? at,
+            updatedAt: at,
+          },
+        ],
+      },
+    });
+  const kept = keepAs(DRAFT_AFTER_ACCEPT);
+  return json(200, { person, sent: true, ...(kept ? { kept } : {}) });
 }
 
 function draftRow(

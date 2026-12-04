@@ -1,5 +1,5 @@
 import type { OutboundMessage, Person } from '@orbit/core';
-import { draftKindLabel } from '@orbit/core';
+import { acceptedLine, afterAcceptState, draftKindLabel } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -36,8 +36,12 @@ export function useOpenRows(messages: Pick<OutboundMessage, 'id' | 'status'>[]) 
   return { isOpen, setOpen };
 }
 
-/** "started 4 days ago" for a draft, "opened 2 hours ago" for one waiting for I sent it. */
-function when(o: OutboundMessage): string {
+/**
+ * "started 4 days ago" for a draft, "opened 2 hours ago" for one waiting for I sent it, and "Jane accepted your
+ * request" for a message kept for after a connection request, now ready.
+ */
+function when(o: OutboundMessage, person?: Person): string {
+  if (afterAcceptState(o, person) === 'accepted') return acceptedLine(person?.firstName);
   return o.status === 'draft'
     ? `started ${relDate(o.createdAt)}`
     : `opened ${relDate(o.approvedAt ?? o.createdAt)}`;
@@ -171,7 +175,7 @@ export function MessageRow({
             {person && <PersonCompanyLogo person={person} size={14} />}
             {/* open, a message waiting for I sent it says when it went in its own line below */}
             <span className="ml-auto pl-2 shrink-0 text-[12px] text-ink-3">
-              {open && !draft ? '' : when(o)}
+              {open && !draft ? '' : when(o, person)}
             </span>
             <ChevronDown
               size={15}
@@ -256,7 +260,7 @@ export function MessageOption({
               {person?.displayName ?? 'Unknown'}
             </span>
             {person && <PersonCompanyLogo person={person} size={14} />}
-            <span className="ml-auto pl-2 shrink-0 text-[11.5px] text-ink-3">{when(o)}</span>
+            <span className="ml-auto pl-2 shrink-0 text-[11.5px] text-ink-3">{when(o, person)}</span>
           </span>
           <span className="flex items-start gap-1.5 mt-0.5 min-w-0">
             <Chips o={o} person={person} />
@@ -291,7 +295,13 @@ export function MessagePane({ o, person }: { o: OutboundMessage; person?: Person
             </Link>
           </div>
           {/* a message waiting for I sent it says where it went and when in one line under it, not here */}
-          {draft && <p className="text-[13px] text-ink-3 mt-0.5">You {when(o)}, not sent yet.</p>}
+          {draft && (
+            <p className="text-[13px] text-ink-3 mt-0.5">
+              {afterAcceptState(o, person) === 'accepted'
+                ? `${when(o, person)}. Your message is ready to send.`
+                : `You ${when(o)}, not sent yet.`}
+            </p>
+          )}
         </div>
         {draft && (
           <button

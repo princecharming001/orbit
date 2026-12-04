@@ -1,5 +1,6 @@
 import type { CalendarEvent, CoffeeChat, OutboundMessage, Person, Suggestion, User } from '@orbit/core';
 import {
+  afterAcceptState,
   draftKindLabel,
   isColdPitch,
   keptOutOfSuggestions,
@@ -338,6 +339,10 @@ export function InboxPage() {
           ? undefined
           : c.warmUp!.actions.find((a) => !a.doneAt && !a.skippedAt),
     }));
+  // messages kept for after a connection request: they wait here, not under To send, until the person accepts
+  const requests = outbound
+    .filter((o) => afterAcceptState(o, byId.get(o.personId)) === 'waiting' && byId.get(o.personId))
+    .filter((o, i, all) => all.findIndex((x) => x.personId === o.personId) === i);
   // without Google, Orbit cannot see replies: the student tells it, so the words say so
   const googleOn = (integrations ?? []).some((i) => i.provider === 'google' && i.status === 'active');
   const problems = (integrations ?? []).filter((i) => i.status === 'needs_reauth' || i.status === 'error');
@@ -617,7 +622,7 @@ export function InboxPage() {
             ))}
         </div>
         <div className="rail-flat min-w-0">
-          <ComingUp user={user} events={events} warming={warming} byId={byId} now={now} />
+          <ComingUp user={user} events={events} warming={warming} requests={requests} byId={byId} now={now} />
           {quiet.length > 0 && user && (
             <Card data-testid="drafts-quiet">
               <div className="font-medium">Waiting on a reply</div>
@@ -685,12 +690,15 @@ function ComingUp({
   user,
   events,
   warming,
+  requests = [],
   byId,
   now,
 }: {
   user: User | undefined;
   events: CalendarEvent[];
   warming: { chat: CoffeeChat; next?: { dueAt: string } }[];
+  /** messages kept for after a LinkedIn request, one per person: "Request sent" until they accept */
+  requests?: OutboundMessage[];
   byId: Map<string, Person>;
   now: Date;
 }) {
@@ -698,7 +706,7 @@ function ComingUp({
   return (
     <Card data-testid="coming-up">
       <div className="font-medium mb-3">Coming up</div>
-      {!events.length && !warming.length && (
+      {!events.length && !warming.length && !requests.length && (
         <p className="text-[13px] text-ink-3">No chats in the next 7 days.</p>
       )}
       <ul className="space-y-2.5">
@@ -744,6 +752,25 @@ function ComingUp({
               </li>
             );
           })}
+        {requests.map((o) => {
+          const p = byId.get(o.personId)!;
+          return (
+            <li key={o.id} className="flex items-center gap-2.5" data-testid="upcoming-request">
+              <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />
+              <div className="min-w-0 flex-1">
+                <Link
+                  to={`/people/${p.id}`}
+                  className="block text-[13.5px] font-medium truncate hover:underline"
+                >
+                  {p.displayName}
+                </Link>
+                <div className="text-[12px] text-ink-3 truncate">
+                  Request sent · waiting for {p.firstName || p.displayName} to accept
+                </div>
+              </div>
+            </li>
+          );
+        })}
         {warming.map(({ chat, next }) => {
           const p = byId.get(chat.personId)!;
           return (

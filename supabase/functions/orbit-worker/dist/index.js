@@ -25218,6 +25218,58 @@ function parseHeadline(headline) {
   return { title: r.title, company: r.org };
 }
 
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+
+// supabase/functions/_shared/sending/requests.ts
+function requestTargets(slug, memberId) {
+  return [
+    ...slug?.trim() ? [`in:${slug.trim().toLowerCase()}`] : [],
+    ...memberId ? [`id:${memberId}`] : []
+  ];
+}
+async function requestOut(db2, userId, person) {
+  const targets = requestTargets(person.linkedin_slug, person.linkedin_member_id);
+  const [row] = await db2.sql`
+    select 1 as one from orbit.linkedin_connects
+     where user_id = ${userId}::uuid and status in ('sent', 'unconfirmed')
+       and (person_id = ${person.id}::uuid or target = any(${targets}::text[]))
+     limit 1`;
+  return !!row;
+}
+async function markRequestSent(db2, userId, person, now, invitationId = null) {
+  const target = requestTargets(person.linkedin_slug, person.linkedin_member_id)[0];
+  if (!target) return;
+  await db2.sql`
+    insert into orbit.linkedin_connects (user_id, target, person_id, status, invitation_id, created_at, sent_at)
+    values (${userId}::uuid, ${target}, ${person.id}::uuid, 'sent', ${invitationId}, ${now}::timestamptz,
+            ${now}::timestamptz)
+    on conflict (user_id, target) do update set status = 'sent', sent_at = excluded.sent_at,
+      person_id = coalesce(orbit.linkedin_connects.person_id, excluded.person_id)`;
+}
+async function readyAfterAccept(db2, userId, personIds, now) {
+  if (!personIds.length) return [];
+  const ready = await db2.sql`
+    update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
+     where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
+       and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
+    returning id, person_id`;
+  if (!ready.length) return [];
+  const people = [...new Set(ready.map((r) => r.person_id))];
+  const names = await db2.sql`
+    select id, display_name, first_name from orbit.people where id = any(${people}::uuid[])`;
+  for (const p2 of names) {
+    const first = p2.first_name?.trim() || p2.display_name.split(/\s+/)[0] || "They";
+    await db2.sql`
+      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
+      values (${userId}::uuid, 'system', ${`${first} accepted your request`},
+              ${"Your message is ready to send."}, ${"/inbox"}, ${now}::timestamptz,
+              ${now}::timestamptz)`;
+  }
+  return ready.map((r) => ({ draftId: r.id, personId: r.person_id }));
+}
+
 // supabase/functions/_shared/ingest/chatTimes.ts
 var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
 var REPLY_MOVES_FROM = ["outreach_sent", "no_response"];
@@ -29655,6 +29707,7 @@ async function ingestRelations(db2, userId, relations, now) {
     const { title, company } = parseHeadline(r.headline);
     if (company) await upsertCurrentEmployment(db2, userId, pid, company, title, "linkedin", now);
   }
+  await readyAfterAccept(db2, userId, [...new Set(byMember.values())], now);
   return { byMember, created: res.created.size };
 }
 async function fillRolesFromHeadlines(db2, userId, now, limit2 = 500) {
@@ -33352,13 +33405,20 @@ async function linkedinSend(s, p2) {
   if (p2.connected || chat.out.retry || chat.out.error === "unipile_no_id") return chat.out;
   if (p2.text.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
   const stop = await p2.beforeInvite?.();
-  if (stop) return { ok: false, retry: false, error: stop };
+  if (stop) return { ok: false, retry: false, error: stop, memberId: member };
   const res = await call(`${base2}/api/v1/users/invite`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ account_id: p2.accountId, provider_id: member, message: p2.text })
   });
-  if (res === "network" || !res.ok) return failed(res);
+  if (res === "network" || res.status === 429 || res.status >= 500) return failed(res);
+  if (!res.ok)
+    return {
+      ok: false,
+      retry: false,
+      error: inviteRefusal(res.status, await res.json().catch(() => ({})), { note: true }),
+      memberId: member
+    };
   const b = await res.json().catch(() => ({}));
   return {
     ok: true,
@@ -33366,6 +33426,18 @@ async function linkedinSend(s, p2) {
     invited: true,
     memberId: member
   };
+}
+function inviteRefusal(status, body2, opts = {}) {
+  const o = body2 && typeof body2 === "object" ? body2 : {};
+  const said = [o.type, o.title, o.detail, o.message].filter((x) => typeof x === "string").join(" ").toLowerCase();
+  if (/already[_ ]invited|already (sent|pending)|invitation (is )?(already|pending)/.test(said))
+    return "linkedin_already_invited";
+  if (/already[_ ]connected|is_relationship|already a (connection|relation)/.test(said))
+    return "linkedin_already_connected";
+  if (status === 429 || /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(said))
+    return opts.note && status !== 429 ? "linkedin_note_limit" : "linkedin_invite_limit";
+  if (status === 404 || /not_found|not found|invalid_recipient/.test(said)) return "no_linkedin_member";
+  return `unipile_${status}`;
 }
 
 // supabase/functions/_shared/sending/send.ts
@@ -33710,12 +33782,22 @@ ${d.body}`)) {
       connected: !!person.linkedin_connected_on,
       text: d.body,
       // connection requests have their own day and week (the cap table), counted as they go; a paced one also its own
-      // lower day
-      beforeInvite: () => paced ? pacedInviteCapReached(db2, userId, now, zone) : inviteCapReached(db2, userId, now)
+      // lower day. A request already out to them (Connect, a request sent without a note) gets no second one: the
+      // words wait for them to accept instead
+      beforeInvite: async () => await requestOut(db2, userId, { id: d.person_id, ...person }) ? "linkedin_already_invited" : paced ? pacedInviteCapReached(db2, userId, now, zone) : inviteCapReached(db2, userId, now)
     });
     if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
       return pacedLater(nextPaceMorning(now, zone, s.random), li.error);
-    if (li.ok && li.invited) await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso3(now) });
+    if (li.ok && li.invited) {
+      await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso3(now), note: true });
+      await markRequestSent(
+        db2,
+        userId,
+        { id: d.person_id, ...person, linkedin_member_id: person.linkedin_member_id ?? li.memberId ?? null },
+        now,
+        li.providerMessageId.startsWith("invite:") ? null : li.providerMessageId
+      ).catch((e) => console.warn("[orbit send] request marker", e instanceof Error ? e.message : e));
+    }
     if (li.ok && li.memberId && !person.linkedin_member_id)
       await db2.sql`
         update orbit.people set linkedin_member_id = ${li.memberId}

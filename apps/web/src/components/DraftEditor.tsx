@@ -1,5 +1,8 @@
 import type { DraftNeed, OutboundMessage, Person } from '@orbit/core';
 import {
+  afterAcceptState,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
   LINKEDIN_NOTE_MAX,
   LINKEDIN_NOTE_TARGET,
   MAX_WORDS,
@@ -19,13 +22,19 @@ import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { addressNote } from '../engine/addressNote';
 import { defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
+import { noteLimitKnown, sendRequestWithoutNote } from '../engine/blankRequest';
 import { regenerateDraft } from '../engine/brief';
 import { researchOpeners } from '../engine/deepResearch';
 import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts';
 import { saysAttached } from '../engine/files';
 import { enableGmailSend } from '../engine/integrations';
 import { linkedInSendWay } from '../engine/linkedinLive';
-import { LINKEDIN_BLOCKS, linkedinSendError, NOT_CONNECTED_CODE } from '../engine/linkedinSendWords';
+import {
+  LINKEDIN_BLOCKS,
+  linkedinSendError,
+  NOT_CONNECTED_CODE,
+  requestTrouble,
+} from '../engine/linkedinSendWords';
 import { mailAddress } from '../engine/mailAddress';
 import {
   approveAndSend,
@@ -254,6 +263,12 @@ export function DraftEditor({
   const accountLinkedIn = draft.channel === 'linkedin' && !!user && isServerUser(user.id);
   const linkedInBlock = accountLinkedIn && way && !way.inApp && way.text ? way : undefined;
   const [pasting, setPasting] = useState(false);
+  // LinkedIn refused a note for its monthly limit lately (engine/blankRequest): the request with no note comes first
+  const noteLimit = useLiveQuery(
+    async () => (user && draft.channel === 'linkedin' ? noteLimitKnown(user.id) : false),
+    [user?.id, draft.channel, draft.status, draft.error],
+  );
+  const [requesting, setRequesting] = useState(false);
   // email that would open the mail app, in a copy of Orbit that can sign in to Google (never the made-up demo student)
   const canEnableSend =
     draft.channel === 'gmail' &&
@@ -377,7 +392,10 @@ export function DraftEditor({
   const isLinkedIn = draft.channel === 'linkedin';
   // an address Orbit built or guessed for them: said beside it, quietly, before anything is sent
   const toNote = isLinkedIn ? undefined : addressNote(person ?? undefined, draft.toEmail);
-  const connectionNote = isConnectionNote(draft, person ?? undefined, chats ?? []);
+  // a message kept for after a request (engine/blankRequest): waiting for them to accept, or ready now they have.
+  // Either way it is a message, not a note: no note cap, and never a second request.
+  const afterAccept = afterAcceptState(draft, person ?? undefined);
+  const connectionNote = !afterAccept && isConnectionNote(draft, person ?? undefined, chats ?? []);
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person)
   const whereNote = (
     <p
@@ -431,6 +449,73 @@ export function DraftEditor({
       <OutboxStatus draft={draft} onClose={onCancel && (() => onCancel({ kept: false }))} compact={compact} />
     );
   const first = person?.firstName || (person?.displayName ?? personName)?.split(/\s+/)[0] || 'them';
+  // their name, linked to their page, for the lines about a request
+  const firstLink = person ? (
+    <Link to={`/people/${person.id}`} className="font-medium text-ink hover:underline">
+      {first}
+    </Link>
+  ) : (
+    first
+  );
+  // A request to them is already out (Connect, or a note that went): a note now would be a second request, which
+  // LinkedIn refuses. The note is kept for when they accept instead.
+  const requestPending =
+    connectionNote && (chats ?? []).some((c) => !!c.connectionRequestedAt && !c.archivedAt);
+  // why the last send did not go, when it was the note limit or a request already out
+  const trouble = connectionNote ? requestTrouble(error ?? keptSendErrorCode(draft)) : undefined;
+  // Orbit can send a request from here (LinkedIn connected live, or an account's server)
+  const canRequest = connectionNote && !!way?.inApp;
+  const savesForLater = trouble === 'already_invited' || requestPending;
+  // "Send a request without a note": after LinkedIn refused the note, when this month's notes are known to be used up,
+  // or (with a request out) "Save for when Jane accepts"
+  const offerBlank = canRequest && (trouble === 'note_limit' || !!noteLimit || savesForLater);
+  const blankLabel = savesForLater ? `Save for when ${first} accepts` : 'Send a request without a note';
+  const sendBlank = async () => {
+    if (!user) return;
+    setError(undefined);
+    setRequesting(true);
+    try {
+      const r = await sendRequestWithoutNote(user, draft.id, body);
+      if (!r.ok) return setError(r.error);
+      // the words kept (the follow-up for after they accept joins the note): the box shows them, so the save as it
+      // is typed does not put the note alone back
+      const kept = await db.outbound.get(draft.id);
+      if (kept?.bodyFinal) setBody(withoutNote(kept.bodyFinal, kept.forwardNote));
+      toast.push({ text: r.text, tone: 'good', ttl: 8000 });
+    } finally {
+      setRequesting(false);
+    }
+  };
+  // the line that says where a kept message stands, or why the request with no note is offered
+  const requestLine: ReactNode | undefined =
+    afterAccept === 'waiting' ? (
+      <>Request sent. This message waits until {firstLink} accepts.</>
+    ) : afterAccept === 'accepted' ? (
+      <>{firstLink} accepted your request. Your message is ready.</>
+    ) : savesForLater && trouble !== 'already_invited' ? (
+      <>
+        You already have a request out to {firstLink}. LinkedIn takes no second one, so this waits until they
+        accept.
+      </>
+    ) : offerBlank && !trouble ? (
+      <>
+        Your notes look used up this month. Send the request without one, and this waits until {firstLink}{' '}
+        accepts.
+      </>
+    ) : undefined;
+  const pickBlank =
+    canRequest && !offerBlank ? (
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:text-ink disabled:opacity-50"
+        disabled={busy || requesting || offline || !body.trim()}
+        title={`Send ${first} a request with no note now, and keep this message for when they accept`}
+        onClick={() => void sendBlank()}
+        data-testid="draft-send-without-note"
+      >
+        Send without a note
+      </button>
+    ) : null;
   // Copy text is a hand-off like the mail app: the message waits for "I sent it", so a Gmail user can log the send
   const copyAll = async () => {
     if (!user) return;
@@ -664,7 +749,10 @@ export function DraftEditor({
   const chatConfirm = !!compact && !!approveLabel;
   // pasting it into LinkedIn: offered beside the fix when Orbit cannot send it, and after a send from Orbit failed.
   // It is the first of the other ways when it is offered: the reason on screen points at it.
-  if (accountLinkedIn && !chatConfirm && (!!linkedInBlock || !!shownError))
+  if (
+    afterAccept !== 'waiting' &&
+    ((accountLinkedIn && !chatConfirm && (!!linkedInBlock || !!shownError)) || offerBlank)
+  )
     ways.unshift({
       key: 'paste',
       label: connectionNote ? 'Copy note & open LinkedIn' : 'Copy & open LinkedIn',
@@ -684,6 +772,19 @@ export function DraftEditor({
         }
       },
       testId: 'draft-linkedin-paste',
+    });
+  if (offerBlank && !trouble && !savesForLater)
+    ways.unshift({
+      key: 'with-note',
+      label: 'Send with the note',
+      disabled: busy || !body.trim() || blocked || offline,
+      title: 'Try the note anyway: Premium accounts and a new month have notes again',
+      run: async () => {
+        setError(undefined);
+        const e = await onApprove(body, subject || undefined);
+        if (e) setError(e);
+      },
+      testId: 'draft-send-with-note',
     });
   const [secondWay, ...moreWays] = ways;
   const secondButton = secondWay && (
@@ -726,42 +827,62 @@ export function DraftEditor({
   );
   // where the fix is in Settings, it is the main action here: Send would only say the same thing again
   const fixIsMain = !!linkedInFix && !chatConfirm;
-  const primaryButton = fixIsMain ? (
-    <ButtonLink variant="primary" size="sm" to={linkedInFix.to} data-testid="draft-linkedin-fix">
-      {linkedInFix.label}
-    </ButtonLink>
-  ) : (
-    <Button
-      variant="primary"
-      size="sm"
-      disabled={busy || !body.trim() || blocked || offline}
-      title={
-        (offline ? OFFLINE_SEND : undefined) ??
-        notAllowed ??
-        issues.find((i) => i.blocking)?.text ??
-        (fileMissing
-          ? direct
-            ? 'It says a file is attached: attach it first'
-            : 'Confirm you will attach the file first'
-          : blocked
-            ? 'Add the missing line first'
-            : // which address it goes from is on the button, not a line of its own beside it (PL-43)
-              !isLinkedIn && direct && user?.email
-              ? `Sends from ${user.email}`
-              : undefined)
-      }
-      onClick={async () => {
-        setError(undefined);
-        const e = await onApprove(body, subject || undefined);
-        if (e) setError(e);
-      }}
-    >
-      {approveLabel ?? defaultLabel}
-    </Button>
-  );
+  const primaryButton =
+    afterAccept === 'waiting' ? null : offerBlank ? (
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={busy || requesting || !body.trim() || offline}
+        title={
+          offline
+            ? OFFLINE_SEND
+            : savesForLater
+              ? `Keep this message and send it once ${first} accepts`
+              : `Send ${first} a request with no note now, and keep this message for when they accept`
+        }
+        onClick={() => void sendBlank()}
+        data-testid="draft-request-without-note"
+      >
+        {requesting ? 'Sending…' : blankLabel}
+      </Button>
+    ) : fixIsMain ? (
+      <ButtonLink variant="primary" size="sm" to={linkedInFix.to} data-testid="draft-linkedin-fix">
+        {linkedInFix.label}
+      </ButtonLink>
+    ) : (
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={busy || !body.trim() || blocked || offline}
+        title={
+          (offline ? OFFLINE_SEND : undefined) ??
+          notAllowed ??
+          issues.find((i) => i.blocking)?.text ??
+          (fileMissing
+            ? direct
+              ? 'It says a file is attached: attach it first'
+              : 'Confirm you will attach the file first'
+            : blocked
+              ? 'Add the missing line first'
+              : // which address it goes from is on the button, not a line of its own beside it (PL-43)
+                !isLinkedIn && direct && user?.email
+                ? `Sends from ${user.email}`
+                : undefined)
+        }
+        onClick={async () => {
+          setError(undefined);
+          const e = await onApprove(body, subject || undefined);
+          if (e) setError(e);
+        }}
+      >
+        {approveLabel ?? defaultLabel}
+      </Button>
+    );
   if (compact) {
     // one status line: the most urgent of what the full editor lists one under another
     const lines: { key: string; tone: 'bad' | 'warn' | 'muted'; node: ReactNode; testId?: string }[] = [];
+    if (requestLine)
+      lines.push({ key: 'request', tone: 'muted', node: requestLine, testId: 'draft-request-line' });
     if (linkedInNotice)
       lines.push({ key: 'linkedin', tone: 'bad', node: linkedInNotice, testId: 'draft-linkedin-blocked' });
     if (shownError && !blockSaid) lines.push({ key: 'error', tone: 'bad', node: `Not sent: ${shownError}` });
@@ -835,7 +956,7 @@ export function DraftEditor({
         ),
       });
     const rank = { bad: 0, warn: 1, muted: 2 };
-    lines.sort((a, b) => rank[a.tone] - rank[b.tone]);
+    lines.sort((a, b) => (a.key === 'request' ? -1 : b.key === 'request' ? 1 : rank[a.tone] - rank[b.tone]));
     // no connection is why Send is off right now: said first, quietly (nothing is wrong with the draft)
     if (offline)
       lines.unshift({ key: 'offline', tone: 'muted', node: OFFLINE_SEND, testId: 'draft-offline' });
@@ -1033,6 +1154,7 @@ export function DraftEditor({
                 Connection note · {body.length}/{LINKEDIN_NOTE_TARGET}
               </span>
             )}
+            {note && pickBlank}
             {wc > max && (
               <span className="tabular text-warn" data-testid="draft-word-count">
                 {wc} words, aim for {max}
@@ -1261,7 +1383,7 @@ export function DraftEditor({
         data-testid="draft-actions"
       >
         {/* Send first, as in Gmail, with the paperclip beside it */}
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           {primaryButton}
           {secondButton}
           {moreMenu}
@@ -1306,6 +1428,7 @@ export function DraftEditor({
               : null}
           </span>
         )}
+        {isLinkedIn && pickBlank}
         {edited && (
           <button
             className="underline underline-offset-2"
@@ -1338,6 +1461,11 @@ export function DraftEditor({
       {offline && (
         <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-offline">
           {OFFLINE_SEND}
+        </p>
+      )}
+      {requestLine && (
+        <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-request-line">
+          {requestLine}
         </p>
       )}
       {linkedInNotice && (
@@ -1424,10 +1552,16 @@ export function DraftEditor({
  * once LinkedIn is (the reason on screen then comes from the link itself, with its fix).
  */
 function keptSendError(draft: OutboundMessage, linkedInSends: boolean): string | undefined {
-  const kept = draft.status === 'failed' || draft.error ? draft.error : undefined;
+  const kept = keptSendErrorCode(draft);
   if (!kept || draft.channel !== 'linkedin' || !/^[a-z][a-z0-9_]*$/.test(kept)) return kept;
   if (kept === NOT_CONNECTED_CODE) return linkedInSends ? undefined : LINKEDIN_BLOCKS.not_connected.text;
   return linkedinSendError(kept);
+}
+
+/** The error kept on the draft from its last send; a message kept for after a request carries a mark, not an error. */
+function keptSendErrorCode(draft: OutboundMessage): string | undefined {
+  if (draft.error === DRAFT_AFTER_ACCEPT || draft.error === DRAFT_ACCEPTED) return undefined;
+  return draft.status === 'failed' || draft.error ? draft.error : undefined;
 }
 
 /**

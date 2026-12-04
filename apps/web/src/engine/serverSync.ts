@@ -27,7 +27,15 @@ import type {
   StageEvent,
   User,
 } from '@orbit/core';
-import { chatToRow, linkedInProfileUrl, normalizeCompany, noteToRow, stageEventToRow } from '@orbit/core';
+import {
+  chatToRow,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
+  linkedInProfileUrl,
+  normalizeCompany,
+  noteToRow,
+  stageEventToRow,
+} from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { type ActionDismissalRow, db, type OutboxRow, type TieLabelRow } from '../db/schema';
 import { buildId, reportError } from '../errorReport';
@@ -559,6 +567,18 @@ function ownDraftAfterServer(
   if (server.status === 'sent' && mine.status !== 'sent') {
     const { error: _e, sendAt: _s, ...rest } = mine;
     return { ...rest, status: 'sent', sentAt: server.sentAt ?? new Date().toISOString() };
+  }
+  // a LinkedIn note kept for after a request is accepted, and ready once it is (sending/requests.ts on the server):
+  // the mark comes onto the row the student sees, so it leaves To send while it waits and comes back with its reason
+  const mark = server.error;
+  if (
+    (mark === DRAFT_AFTER_ACCEPT || mark === DRAFT_ACCEPTED) &&
+    server.status === 'draft' &&
+    (mine.status === 'draft' || mine.status === 'failed') &&
+    mine.error !== mark
+  ) {
+    const { sendAt: _s, ...rest } = mine;
+    return { ...rest, status: 'draft', error: mark };
   }
   const email = mine.channel === 'gmail';
   // an email waits on the server for its undo window or its planned time (a LinkedIn message for the time Send to

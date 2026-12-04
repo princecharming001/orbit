@@ -1456,7 +1456,19 @@ async function unipileDisconnect(deps: ConnectorDeps, body: Record<string, unkno
   return { ok: true };
 }
 
-/** An error Unipile explains in its body, as one plain line. */
+/** Unipile's error body: its words for the student, and every field joined for reading what kind it is. */
+async function unipileErrorBody(res: Response): Promise<{ message: string; text: string }> {
+  try {
+    const b = (await res.json()) as { type?: string; detail?: string; title?: string; message?: string };
+    return {
+      message: String(b.detail ?? b.title ?? b.message ?? `LinkedIn refused it (${res.status}).`),
+      text: [b.type, b.title, b.detail, b.message].filter((x) => typeof x === 'string').join(' '),
+    };
+  } catch {
+    return { message: `LinkedIn refused it (${res.status}).`, text: '' };
+  }
+}
+
 async function unipileError(res: Response): Promise<string> {
   try {
     const b = (await res.json()) as { detail?: string; title?: string; message?: string };
@@ -1470,12 +1482,18 @@ async function unipileError(res: Response): Promise<string> {
  * Send one message the student approved, from their own LinkedIn: a direct message when they are connected, else a
  * connection request with the text as its note (LinkedIn allows only a request to someone they are not connected
  * to). The recipient is their LinkedIn member id when Orbit has it, else their public profile name, looked up first.
+ *
+ * A request with no text is a request with no note: what a free account sends once its few notes a month are used up,
+ * while the note waits in Orbit for after they accept. A refused request says why in `reason`: `note_limit` (a request
+ * with a note refused for a limit; LinkedIn answers the same `cannot_resend_yet` for the monthly notes and the weekly
+ * requests, so a note refused this way is read as the note limit), `invite_limit` (a request with no note refused for a
+ * limit), `already_invited` (one is already waiting), else `refused`.
  */
-async function unipileSend(deps: ConnectorDeps, body: Record<string, unknown>, doFetch: typeof fetch) {
+export async function unipileSend(deps: ConnectorDeps, body: Record<string, unknown>, doFetch: typeof fetch) {
   const accountId = String(body.accountId ?? '');
   const text = typeof body.text === 'string' ? body.text.trim() : '';
   const invite = body.invite === true;
-  if (!text) return { ok: false, reason: 'bad_request', message: 'The message is empty.' };
+  if (!text && !invite) return { ok: false, reason: 'bad_request', message: 'The message is empty.' };
   if (invite && text.length > INVITE_NOTE_MAX)
     return {
       ok: false,
@@ -1503,10 +1521,26 @@ async function unipileSend(deps: ConnectorDeps, body: Record<string, unknown>, d
     const res = await doFetch(`${deps.unipileBase}/api/v1/users/invite`, {
       method: 'POST',
       headers: uHeaders(deps),
-      body: JSON.stringify({ account_id: accountId, provider_id: providerId, message: text }),
+      body: JSON.stringify({
+        account_id: accountId,
+        provider_id: providerId,
+        ...(text ? { message: text } : {}),
+      }),
     });
-    if (res.status >= 400 && res.status < 500)
-      return { ok: false, reason: 'refused', message: await unipileError(res) };
+    if (res.status >= 400 && res.status < 500) {
+      const said = await unipileErrorBody(res);
+      const words = said.text.toLowerCase();
+      const reason = /already[_ ]invited|already (sent|pending)|invitation (is )?(already|pending)/.test(
+        words,
+      )
+        ? 'already_invited'
+        : /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(words)
+          ? text
+            ? 'note_limit'
+            : 'invite_limit'
+          : 'refused';
+      return { ok: false, reason, message: said.message };
+    }
     if (!res.ok) throw new Error(`unipile ${res.status}`);
     const b = (await res.json()) as { invitation_id?: string };
     return { ok: true, invited: true, messageId: b.invitation_id, memberId: providerId };

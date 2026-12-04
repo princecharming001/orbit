@@ -19,6 +19,7 @@
  * to confirm, a chat to prep) apart, and its pill adds them to `count`.
  */
 import {
+  afterAcceptState,
   type Brief,
   differentLinkedInProfiles,
   keptOutOfSuggestions,
@@ -66,7 +67,7 @@ export interface WaitingOnYou {
 /** A batch younger than this still lists its unsent drafts under To send. */
 const BATCH_DAYS = 30;
 
-type PersonKept = Pick<Person, 'hiddenAt' | 'coldPitch'>;
+type PersonKept = Pick<Person, 'hiddenAt' | 'coldPitch'> & Partial<Pick<Person, 'linkedinConnectedOn'>>;
 
 /**
  * The brief that picks today's cards: the newest daily or welcome one. The week's recap is not one (it has no cards),
@@ -105,7 +106,14 @@ export function waitingFrom(input: {
   const inBatch = new Set(batches.flatMap(ownOf));
   const hidden = (personId: string) => !!input.people?.get(personId)?.hiddenAt;
   const { forToday, later } = draftLists(input.suggestions, input.outbound, input.latest, now, input.people);
-  const started = startedDrafts(input.outbound).filter((o) => !hidden(o.personId) && !inBatch.has(o.id));
+  // a LinkedIn note kept for after a request is accepted waits on them, not on the student: not listed or counted
+  // until they accept (Coming up says it is waiting)
+  const started = startedDrafts(input.outbound).filter(
+    (o) =>
+      !hidden(o.personId) &&
+      !inBatch.has(o.id) &&
+      afterAcceptState(o, input.people?.get(o.personId)) !== 'waiting',
+  );
   const handedOff = input.outbound.filter((o) => o.status === 'handed_off' && !hidden(o.personId));
   const waitingBatches: WaitingBatch[] = [];
   const byId = new Map(input.outbound.map((o) => [o.id, o]));

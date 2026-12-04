@@ -12,7 +12,12 @@ import { withFakeApi } from './fakeApi';
 const KELLY = '5c2a9e74-3b1f-4d86-a0c7-91e4f2b6d835';
 const TEXT = 'hey kelly, hope things are good.';
 
-async function signedInWithKelly(page: Page, linkedin: 'active' | 'not_connected'): Promise<FakeOrbitApi> {
+async function signedInWithKelly(
+  page: Page,
+  linkedin: 'active' | 'not_connected',
+  /** more on the account before the page loads (another person, their chat) */
+  more?: (api: FakeOrbitApi, at: string) => void,
+): Promise<FakeOrbitApi> {
   const api = await withFakeApi(page);
   await watchOpens(page);
   api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
@@ -41,6 +46,7 @@ async function signedInWithKelly(page: Page, linkedin: 'active' | 'not_connected
       ],
     },
   });
+  more?.(api, at);
   await page.goto('');
   await page.getByTestId('landing-login').click();
   await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
@@ -63,9 +69,9 @@ async function watchOpens(page: Page): Promise<void> {
 }
 const opens = (page: Page) => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened);
 
-async function openMessages(page: Page) {
-  await page.goto(`people/${KELLY}?tab=conversation`);
-  await expect(page.getByRole('heading', { name: 'Kelly Gieryn', level: 1 })).toBeVisible({
+async function openMessages(page: Page, id = KELLY, name = 'Kelly Gieryn') {
+  await page.goto(`people/${id}?tab=conversation`);
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible({
     timeout: 30_000,
   });
   const conv = page.getByTestId('conversation');
@@ -183,5 +189,94 @@ test.describe('LinkedIn messages on an Orbit account are sent in the app', () =>
     await card.getByTestId('handoff-edit').click();
     await expect(page.getByTestId('outbox-handed_off')).toHaveCount(0, { timeout: 20_000 });
     expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(0);
+  });
+});
+
+/**
+ * The owner's case: a free LinkedIn student out of notes. Jane Rhee is not a connection, so a first message goes as a
+ * connection request with the words as its note, and LinkedIn refuses the note. The card in Drafts says why in plain
+ * words and offers one thing, "Send a request without a note": that tap sends the request with no note, keeps the
+ * note as the message for after Jane accepts, and puts her in Warming up. Fake Orbit API and fake LinkedIn.
+ */
+const JANE = '3f6b8c1d-2e4a-4b7c-9d0e-1f2a3b4c5d6e';
+const JANE_CHAT = '4a7c9d2e-3f5b-4c8d-8e1f-2a3b4c5d6e7f';
+const NOTE =
+  'Hi Jane, I saw your talk on growth at Ramp and the part about the first 100 users stuck with me. Would love to connect and hear how you got started.';
+
+test.describe('a free LinkedIn account out of notes', () => {
+  test('the card offers a request with no note, keeps the note for after Jane accepts, and never opens LinkedIn', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const api = await signedInWithKelly(page, 'active', (api, at) => {
+      api.state.pages.push({
+        changes: {
+          people: [
+            {
+              id: JANE,
+              displayName: 'Jane Rhee',
+              firstName: 'Jane',
+              lastName: 'Rhee',
+              currentOrganizationRaw: 'Ramp',
+              currentTitle: 'Growth Lead',
+              userId: api.state.user.id,
+              linkedinUrl: 'https://www.linkedin.com/in/jane-rhee',
+              linkedinSlug: 'jane-rhee',
+              emails: [],
+              sources: ['manual'],
+              interactionCount: 0,
+              createdAt: at,
+              updatedAt: at,
+            },
+          ],
+          chats: [
+            {
+              id: JANE_CHAT,
+              userId: api.state.user.id,
+              personId: JANE,
+              stage: 'identified',
+              stageEnteredAt: at,
+              bumpCount: 0,
+              createdAt: at,
+              updatedAt: at,
+            },
+          ],
+        },
+      });
+    });
+    api.state.linkedin.sendError = 'linkedin_note_limit';
+    const conv = await openMessages(page, JANE, 'Jane Rhee');
+    await conv.getByTestId('conversation-input').fill(NOTE);
+    await conv.getByTestId('conversation-send').click();
+    await expect(conv.getByTestId('conversation-error')).toHaveText(
+      'LinkedIn did not take the note. Free accounts can add a note to only a few requests a month.',
+      { timeout: 20_000 },
+    );
+
+    // Drafts: the card that did not go
+    await page.goto('inbox');
+    const card = page.getByTestId('outbox-item').filter({ hasText: 'Jane Rhee' });
+    await expect(card).toContainText('Not sent: LinkedIn did not take the note.', { timeout: 30_000 });
+    await expect(card).not.toContainText('would not take this message');
+    const blank = card.getByTestId('draft-request-without-note');
+    await expect(blank).toHaveText('Send a request without a note');
+    await expect(card.getByTestId('draft-linkedin-paste')).toHaveText('Copy note & open LinkedIn');
+    await expect(card.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+
+    await blank.click();
+    await expect(page.getByText('Request sent. Your message waits until Jane accepts.')).toBeVisible({
+      timeout: 20_000,
+    });
+    // one request, with the note kept for after: no message, no second request, no LinkedIn tab
+    const connects = api.calls.filter((c) => c.route === '/source/connect');
+    expect(connects).toHaveLength(1);
+    expect(connects[0]!.body).toMatchObject({ personId: JANE, keep: { body: NOTE } });
+    expect(api.state.linkedin.connects).toEqual([JANE]);
+    expect(await opens(page)).toEqual([]);
+    // it waits in Coming up, not in To send, until Jane accepts
+    await expect(page.getByTestId('upcoming-request').filter({ hasText: 'Jane Rhee' })).toContainText(
+      'Request sent · waiting for Jane to accept',
+    );
+    await expect(page.getByTestId('outbox-item').filter({ hasText: 'Jane Rhee' })).toHaveCount(0);
   });
 });

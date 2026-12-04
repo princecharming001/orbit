@@ -12710,6 +12710,37 @@ function createUnipileSync(opts) {
   };
 }
 
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+
+// supabase/functions/_shared/sending/requests.ts
+function requestTargets(slug, memberId) {
+  return [
+    ...slug?.trim() ? [`in:${slug.trim().toLowerCase()}`] : [],
+    ...memberId ? [`id:${memberId}`] : []
+  ];
+}
+async function requestOut(db2, userId, person2) {
+  const targets = requestTargets(person2.linkedin_slug, person2.linkedin_member_id);
+  const [row] = await db2.sql`
+    select 1 as one from orbit.linkedin_connects
+     where user_id = ${userId}::uuid and status in ('sent', 'unconfirmed')
+       and (person_id = ${person2.id}::uuid or target = any(${targets}::text[]))
+     limit 1`;
+  return !!row;
+}
+async function markRequestSent(db2, userId, person2, now, invitationId = null) {
+  const target = requestTargets(person2.linkedin_slug, person2.linkedin_member_id)[0];
+  if (!target) return;
+  await db2.sql`
+    insert into orbit.linkedin_connects (user_id, target, person_id, status, invitation_id, created_at, sent_at)
+    values (${userId}::uuid, ${target}, ${person2.id}::uuid, 'sent', ${invitationId}, ${now}::timestamptz,
+            ${now}::timestamptz)
+    on conflict (user_id, target) do update set status = 'sent', sent_at = excluded.sent_at,
+      person_id = coalesce(orbit.linkedin_connects.person_id, excluded.person_id)`;
+}
+
 // supabase/functions/_shared/ingest/chatTimes.ts
 var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
 var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
@@ -18026,13 +18057,20 @@ async function linkedinSend(s, p2) {
   if (p2.connected || chat.out.retry || chat.out.error === "unipile_no_id") return chat.out;
   if (p2.text.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
   const stop2 = await p2.beforeInvite?.();
-  if (stop2) return { ok: false, retry: false, error: stop2 };
+  if (stop2) return { ok: false, retry: false, error: stop2, memberId: member };
   const res = await call(`${base2}/api/v1/users/invite`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ account_id: p2.accountId, provider_id: member, message: p2.text })
   });
-  if (res === "network" || !res.ok) return failed(res);
+  if (res === "network" || res.status === 429 || res.status >= 500) return failed(res);
+  if (!res.ok)
+    return {
+      ok: false,
+      retry: false,
+      error: inviteRefusal(res.status, await res.json().catch(() => ({})), { note: true }),
+      memberId: member
+    };
   const b = await res.json().catch(() => ({}));
   return {
     ok: true,
@@ -18042,7 +18080,7 @@ async function linkedinSend(s, p2) {
   };
 }
 var FIRST_DEGREE = /^(first_degree|distance_1|1)$/i;
-function inviteRefusal(status3, body3) {
+function inviteRefusal(status3, body3, opts = {}) {
   const o = body3 && typeof body3 === "object" ? body3 : {};
   const said = [o.type, o.title, o.detail, o.message].filter((x) => typeof x === "string").join(" ").toLowerCase();
   if (/already[_ ]invited|already (sent|pending)|invitation (is )?(already|pending)/.test(said))
@@ -18050,7 +18088,7 @@ function inviteRefusal(status3, body3) {
   if (/already[_ ]connected|is_relationship|already a (connection|relation)/.test(said))
     return "linkedin_already_connected";
   if (status3 === 429 || /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(said))
-    return "linkedin_invite_limit";
+    return opts.note && status3 !== 429 ? "linkedin_note_limit" : "linkedin_invite_limit";
   if (status3 === 404 || /not_found|not found|invalid_recipient/.test(said)) return "no_linkedin_member";
   return `unipile_${status3}`;
 }
@@ -18670,12 +18708,22 @@ ${d.body}`)) {
       connected: !!person2.linkedin_connected_on,
       text: d.body,
       // connection requests have their own day and week (the cap table), counted as they go; a paced one also its own
-      // lower day
-      beforeInvite: () => paced ? pacedInviteCapReached(db2, userId, now, zone) : inviteCapReached(db2, userId, now)
+      // lower day. A request already out to them (Connect, a request sent without a note) gets no second one: the
+      // words wait for them to accept instead
+      beforeInvite: async () => await requestOut(db2, userId, { id: d.person_id, ...person2 }) ? "linkedin_already_invited" : paced ? pacedInviteCapReached(db2, userId, now, zone) : inviteCapReached(db2, userId, now)
     });
     if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
       return pacedLater(nextPaceMorning(now, zone, s.random), li.error);
-    if (li.ok && li.invited) await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso(now) });
+    if (li.ok && li.invited) {
+      await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso(now), note: true });
+      await markRequestSent(
+        db2,
+        userId,
+        { id: d.person_id, ...person2, linkedin_member_id: person2.linkedin_member_id ?? li.memberId ?? null },
+        now,
+        li.providerMessageId.startsWith("invite:") ? null : li.providerMessageId
+      ).catch((e) => console.warn("[orbit send] request marker", e instanceof Error ? e.message : e));
+    }
     if (li.ok && li.memberId && !person2.linkedin_member_id)
       await db2.sql`
         update orbit.people set linkedin_member_id = ${li.memberId}
@@ -47453,6 +47501,7 @@ async function connectSourced(s, userId, who) {
   const now = s.now();
   if (!who.recommendationId === !who.personId)
     throw new HttpError(400, "bad_request", "send one of recommendationId or personId");
+  if (who.keep && !who.personId) throw new HttpError(400, "bad_request", "keep goes with personId");
   let person2;
   let found = {};
   if (who.recommendationId) {
@@ -47485,12 +47534,28 @@ async function connectSourced(s, userId, who) {
       chatId: open?.id ?? await ensureChat(db2, userId, p3.id, null, now)
     };
   }
+  const keepId = who.keep ? await keepNote(s, userId, who.personId, person2.id, who.keep) : void 0;
+  const keepAs = async (mark2, chat = true) => {
+    if (!keepId) return false;
+    const [d] = await db2.sql`
+      update orbit.drafts set status = 'draft', error = ${mark2}, body = ${who.keep.body}, send_at = null,
+                              cancel_reason = null, updated_at = ${now}::timestamptz
+       where id = ${keepId}::uuid and user_id = ${userId}::uuid and status in ('draft', 'failed', 'cancelled')
+      returning id`;
+    if (d && chat && mark2 === DRAFT_AFTER_ACCEPT) await afterRequest(s, userId, person2.chatId, now);
+    return !!d;
+  };
   const saved = (code, reason2 = SOURCE_CONNECT_REASONS[code]) => ({
     person: person2,
     sent: false,
     code,
     reason: reason2
   });
+  const notSent = async (code, reason2) => {
+    const mark2 = code === "already_requested" || code === "unconfirmed" ? DRAFT_AFTER_ACCEPT : code === "already_connected" ? DRAFT_ACCEPTED : void 0;
+    const kept2 = mark2 ? await keepAs(mark2) : false;
+    return { ...saved(code, reason2), ...kept2 ? { kept: kept2 } : {} };
+  };
   const [p2] = await db2.sql`
     select id, display_name, title, headline, do_not_contact, linkedin_member_id, linkedin_slug, linkedin_connected_on
       from orbit.people where id = ${person2.id}::uuid and user_id = ${userId}::uuid`;
@@ -47500,11 +47565,8 @@ async function connectSourced(s, userId, who) {
     return saved("minor");
   const memberId = p2.linkedin_member_id ?? found.memberId ?? null;
   if (!memberId && !p2.linkedin_slug) return saved("no_profile");
-  if (p2.linkedin_connected_on || found.degree === 1) return saved("already_connected");
-  const targets = [
-    ...p2.linkedin_slug ? [`in:${p2.linkedin_slug.trim().toLowerCase()}`] : [],
-    ...memberId ? [`id:${memberId}`] : []
-  ];
+  if (p2.linkedin_connected_on || found.degree === 1) return notSent("already_connected");
+  const targets = requestTargets(p2.linkedin_slug, memberId);
   const target = targets[0];
   const [had] = await db2.sql`
     select status, created_at from orbit.linkedin_connects
@@ -47512,7 +47574,7 @@ async function connectSourced(s, userId, who) {
      order by (status = 'sent') desc limit 1`;
   if (had) {
     const stuck = had.status === "sending" && now.getTime() - new Date(had.created_at).getTime() > STUCK_SENDING_MS;
-    return saved(had.status === "unconfirmed" || stuck ? "unconfirmed" : "already_requested");
+    return notSent(had.status === "unconfirmed" || stuck ? "unconfirmed" : "already_requested");
   }
   const [acct] = await db2.sql`
     select external_account_id, status from orbit.integration_accounts
@@ -47527,7 +47589,7 @@ async function connectSourced(s, userId, who) {
     values (${userId}::uuid, ${target}, ${p2.id}::uuid, 'sending', ${now}::timestamptz)
     on conflict (user_id, target) do nothing
     returning target`;
-  if (!claim) return saved("already_requested");
+  if (!claim) return notSent("already_requested");
   const mark = (status3, invitationId = null) => db2.sql`
       update orbit.linkedin_connects
          set status = ${status3}, invitation_id = ${invitationId},
@@ -47560,7 +47622,7 @@ async function connectSourced(s, userId, who) {
         error: out.error,
         chatId: person2.chatId
       });
-      return saved("unconfirmed");
+      return notSent("unconfirmed");
     }
     const code = codeOf(out.error);
     if (code === "already_requested") await mark("sent");
@@ -47570,7 +47632,7 @@ async function connectSourced(s, userId, who) {
       code,
       chatId: person2.chatId
     });
-    return saved(
+    return notSent(
       code,
       code === "already_requested" ? "LinkedIn says you already have a connection request out to them. Saved to People." : void 0
     );
@@ -47578,14 +47640,31 @@ async function connectSourced(s, userId, who) {
   await mark("sent", out.invitationId);
   await audit3(s, userId, "linkedin.invite", p2.id, {
     at: iso(now),
-    via: "source.connect",
+    via: keepId ? "note.kept" : "source.connect",
     note: false,
     chatId: person2.chatId,
     ...who.recommendationId ? { recommendationId: who.recommendationId } : {},
-    ...out.invitationId ? { invitationId: out.invitationId } : {}
+    ...out.invitationId ? { invitationId: out.invitationId } : {},
+    ...keepId ? { draftId: keepId } : {}
   });
   await afterRequest(s, userId, person2.chatId, now);
-  return { person: person2, sent: true };
+  const kept = await keepAs(DRAFT_AFTER_ACCEPT, false);
+  return { person: person2, sent: true, ...kept ? { kept } : {} };
+}
+async function keepNote(s, userId, askedFor, personId, keep2) {
+  const db2 = s.db;
+  await keepWrittenDraft(db2, userId, {
+    draftId: keep2.draftId,
+    write: { personId: askedFor, kind: keep2.kind, channel: "linkedin" },
+    confirm: true,
+    body: keep2.body
+  });
+  const [d] = await db2.sql`
+    select id, person_id, channel, status from orbit.drafts
+     where id = ${keep2.draftId}::uuid and user_id = ${userId}::uuid`;
+  if (!d || d.channel !== "linkedin" || ![askedFor, personId].includes(d.person_id) || !["draft", "failed", "cancelled"].includes(d.status))
+    throw new HttpError(409, "draft_not_keepable", "That message cannot be kept for later.");
+  return d.id;
 }
 async function audit3(s, userId, action, personId, details) {
   await s.db.sql`
@@ -47600,11 +47679,12 @@ async function afterRequest(s, userId, chatId, now) {
   const early = ["identified", "warming"].includes(c.stage);
   const data = {
     ...c.data ?? {},
-    connectionRequestedAt: now.toISOString(),
+    connectionRequestedAt: c.data?.connectionRequestedAt ?? now.toISOString(),
     ...early || !c.data?.outreachChannel ? { outreachChannel: "linkedin" } : {}
   };
   await db2.sql`update orbit.chats set data = ${data}::jsonb where id = ${chatId}::uuid`;
-  if (early) await moveChat(db2, userId, chatId, "outreach_sent", "connection request sent", now, "user");
+  if (c.stage === "identified")
+    await moveChat(db2, userId, chatId, "warming", "connection request sent", now, "user");
 }
 
 // supabase/functions/orbit-api/routes/source.ts
@@ -47687,7 +47767,27 @@ async function connect(ctx) {
   const recommendationId = optUuid(b, "recommendationId");
   const personId = optUuid(b, "personId");
   if (!recommendationId === !personId) throw badRequest("send one of recommendationId or personId");
-  return json(200, await connectSourced(ctx.services(), ctx.userId, { recommendationId, personId }));
+  const keep2 = keptNote(b.keep);
+  if (keep2 && !personId) throw badRequest("keep goes with personId");
+  return json(
+    200,
+    await connectSourced(ctx.services(), ctx.userId, {
+      recommendationId,
+      personId,
+      ...keep2 ? { keep: keep2 } : {}
+    })
+  );
+}
+function keptNote(v) {
+  if (v === void 0 || v === null) return void 0;
+  const k = v;
+  if (typeof k !== "object" || Array.isArray(k)) throw badRequest("keep is {draftId, body, kind}");
+  if (typeof k.draftId !== "string" || !UUID.test(k.draftId)) throw badRequest("keep.draftId is a draft id");
+  if (typeof k.body !== "string" || !k.body.trim() || k.body.length > 2e4)
+    throw badRequest("keep.body must be the message, at most 20,000 characters");
+  if (typeof k.kind !== "string" || !/^[a-z_]{2,40}$/.test(k.kind))
+    throw badRequest("keep.kind is a message kind");
+  return { draftId: k.draftId, body: k.body, kind: k.kind };
 }
 async function email(ctx) {
   const b = await body(ctx);

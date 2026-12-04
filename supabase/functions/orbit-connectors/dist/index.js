@@ -2432,6 +2432,17 @@ async function unipileDisconnect(deps, body, doFetch) {
   if (!res.ok && res.status !== 404) throw new Error(`unipile ${res.status}`);
   return { ok: true };
 }
+async function unipileErrorBody(res) {
+  try {
+    const b = await res.json();
+    return {
+      message: String(b.detail ?? b.title ?? b.message ?? `LinkedIn refused it (${res.status}).`),
+      text: [b.type, b.title, b.detail, b.message].filter((x) => typeof x === "string").join(" ")
+    };
+  } catch {
+    return { message: `LinkedIn refused it (${res.status}).`, text: "" };
+  }
+}
 async function unipileError2(res) {
   try {
     const b = await res.json();
@@ -2444,7 +2455,7 @@ async function unipileSend(deps, body, doFetch) {
   const accountId = String(body.accountId ?? "");
   const text3 = typeof body.text === "string" ? body.text.trim() : "";
   const invite = body.invite === true;
-  if (!text3) return { ok: false, reason: "bad_request", message: "The message is empty." };
+  if (!text3 && !invite) return { ok: false, reason: "bad_request", message: "The message is empty." };
   if (invite && text3.length > INVITE_NOTE_MAX)
     return {
       ok: false,
@@ -2472,10 +2483,20 @@ async function unipileSend(deps, body, doFetch) {
     const res2 = await doFetch(`${deps.unipileBase}/api/v1/users/invite`, {
       method: "POST",
       headers: uHeaders(deps),
-      body: JSON.stringify({ account_id: accountId, provider_id: providerId, message: text3 })
+      body: JSON.stringify({
+        account_id: accountId,
+        provider_id: providerId,
+        ...text3 ? { message: text3 } : {}
+      })
     });
-    if (res2.status >= 400 && res2.status < 500)
-      return { ok: false, reason: "refused", message: await unipileError2(res2) };
+    if (res2.status >= 400 && res2.status < 500) {
+      const said = await unipileErrorBody(res2);
+      const words2 = said.text.toLowerCase();
+      const reason = /already[_ ]invited|already (sent|pending)|invitation (is )?(already|pending)/.test(
+        words2
+      ) ? "already_invited" : /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(words2) ? text3 ? "note_limit" : "invite_limit" : "refused";
+      return { ok: false, reason, message: said.message };
+    }
     if (!res2.ok) throw new Error(`unipile ${res2.status}`);
     const b2 = await res2.json();
     return { ok: true, invited: true, messageId: b2.invitation_id, memberId: providerId };

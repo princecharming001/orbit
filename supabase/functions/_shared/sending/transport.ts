@@ -293,13 +293,21 @@ export async function linkedinSend(
 
   if (p.text.length > LINKEDIN_NOTE_MAX) return { ok: false, retry: false, error: 'linkedin_note_too_long' };
   const stop = await p.beforeInvite?.();
-  if (stop) return { ok: false, retry: false, error: stop };
+  if (stop) return { ok: false, retry: false, error: stop, memberId: member };
   const res = await call(`${base}/api/v1/users/invite`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ account_id: p.accountId, provider_id: member, message: p.text }),
   });
-  if (res === 'network' || !res.ok) return failed(res);
+  if (res === 'network' || res.status === 429 || res.status >= 500) return failed(res);
+  // what LinkedIn said about the request: a free account out of notes, a request already waiting, a limit
+  if (!res.ok)
+    return {
+      ok: false,
+      retry: false,
+      error: inviteRefusal(res.status, await res.json().catch(() => ({})), { note: true }),
+      memberId: member,
+    };
   const b = (await res.json().catch(() => ({}))) as { invitation_id?: string };
   return {
     ok: true,
@@ -316,6 +324,7 @@ export async function linkedinSend(
  *   linkedin_already_connected  they are a 1st-degree connection
  *   linkedin_already_invited    a request from the student is already waiting
  *   linkedin_invite_limit       LinkedIn says the account has sent too many requests
+ *   linkedin_note_limit         a request with a note was refused for a limit (`linkedinSend`): see `inviteRefusal`
  * or a cap's own code from `beforeInvite`, or `unipile_<status>` for anything else LinkedIn refused.
  */
 export type InviteOutcome =
@@ -324,8 +333,16 @@ export type InviteOutcome =
 
 const FIRST_DEGREE = /^(first_degree|distance_1|1)$/i;
 
-/** What LinkedIn's refusal of a request means, read from Unipile's error body ({type, title, detail}). */
-export function inviteRefusal(status: number, body: unknown): string {
+/**
+ * What LinkedIn's refusal of a request means, read from Unipile's error body ({type, title, detail}).
+ *
+ * A free LinkedIn account can put a note on only about five requests a month, and can send about 150 a week without
+ * one. Over either limit LinkedIn answers the same `422 errors/cannot_resend_yet` (Unipile's provider limits page), so
+ * the two cannot be told apart from the answer. A request that carried a note (`note`) and was refused for a limit is
+ * read as the note limit (`linkedin_note_limit`): the next step is the same either way, the request with no note,
+ * and if that one is refused too it was the weekly limit (`linkedin_invite_limit`).
+ */
+export function inviteRefusal(status: number, body: unknown, opts: { note?: boolean } = {}): string {
   const o = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const said = [o.type, o.title, o.detail, o.message]
     .filter((x): x is string => typeof x === 'string')
@@ -336,7 +353,7 @@ export function inviteRefusal(status: number, body: unknown): string {
   if (/already[_ ]connected|is_relationship|already a (connection|relation)/.test(said))
     return 'linkedin_already_connected';
   if (status === 429 || /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(said))
-    return 'linkedin_invite_limit';
+    return opts.note && status !== 429 ? 'linkedin_note_limit' : 'linkedin_invite_limit';
   if (status === 404 || /not_found|not found|invalid_recipient/.test(said)) return 'no_linkedin_member';
   return `unipile_${status}`;
 }

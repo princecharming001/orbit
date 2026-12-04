@@ -11,10 +11,11 @@ import { MessagesSquare, Send, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
+import { sendRequestWithoutNote } from '../engine/blankRequest';
 import { draftTypedMessage, ensureDrafts, isMessageSuggestion } from '../engine/brief';
 import { type ConversationItem, conversationWith, gmailThreadUrl, textInstead } from '../engine/conversation';
 import { linkedInSendWay } from '../engine/linkedinLive';
-import type { LinkedInFix } from '../engine/linkedinSendWords';
+import { type LinkedInFix, requestTrouble } from '../engine/linkedinSendWords';
 import { canFill, fillStateOf, fillVersion, requestFill, subscribeFill } from '../engine/messageFill';
 import { canSendFromOrbit, dismissSuggestion, restoreSuggestion, switchDraftChannel } from '../engine/send';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
@@ -234,6 +235,25 @@ export function Conversation({ person }: { person: Person }) {
         const way = await linkedInSendWay(user, person, draft.id);
         setUnsent({ draftId: draft.id, fix: way.inApp ? undefined : way.fix });
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+  /**
+   * LinkedIn refused the note for a free account's monthly limit: one request with no note on this tap, and the words
+   * kept as the message to send once they accept (engine/blankRequest). Nothing else goes.
+   */
+  const requestWithoutNote = async () => {
+    const text = body.trim();
+    if (!text || !unsent) return;
+    setBusy(true);
+    try {
+      const r = await sendRequestWithoutNote(user, unsent.draftId, text);
+      if (!r.ok) return setError(r.error);
+      setError(undefined);
+      setUnsent(undefined);
+      setBody('');
+      toast.push({ text: r.text, tone: 'good', ttl: 8000 });
     } finally {
       setBusy(false);
     }
@@ -460,6 +480,19 @@ export function Conversation({ person }: { person: Person }) {
                 >
                   {unsent.fix.label}
                 </Link>
+              )}
+              {requestTrouble(error) === 'note_limit' && !unsent.fix && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={busy || !body.trim()}
+                  onClick={() => void requestWithoutNote()}
+                  title={`Send ${person.firstName} a request with no note now, and keep this message for when they accept`}
+                  data-testid="conversation-request-without-note"
+                >
+                  Send a request without a note
+                </Button>
               )}
               <Button
                 type="button"

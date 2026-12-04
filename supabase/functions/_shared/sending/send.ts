@@ -90,6 +90,7 @@ import { recordDraftEdit } from '../voice/voice.ts';
 import { validZone, zonedTime } from '../zones.ts';
 import { draftFiles } from './files.ts';
 import { buildMime } from './mime.ts';
+import { markRequestSent, requestOut } from './requests.ts';
 import {
   gmailSend,
   gmailSentCopy,
@@ -835,14 +836,29 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       connected: !!person.linkedin_connected_on,
       text: d.body,
       // connection requests have their own day and week (the cap table), counted as they go; a paced one also its own
-      // lower day
-      beforeInvite: () =>
-        paced ? pacedInviteCapReached(db, userId, now, zone) : inviteCapReached(db, userId, now),
+      // lower day. A request already out to them (Connect, a request sent without a note) gets no second one: the
+      // words wait for them to accept instead
+      beforeInvite: async () =>
+        (await requestOut(db, userId, { id: d.person_id, ...person }))
+          ? 'linkedin_already_invited'
+          : paced
+            ? pacedInviteCapReached(db, userId, now, zone)
+            : inviteCapReached(db, userId, now),
     });
     // a paced connection request over its day goes the next morning, still approved
     if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
       return pacedLater(nextPaceMorning(now, zone, s.random), li.error);
-    if (li.ok && li.invited) await audit(db, userId, 'user', 'linkedin.invite', d.id, { at: iso(now) });
+    if (li.ok && li.invited) {
+      await audit(db, userId, 'user', 'linkedin.invite', d.id, { at: iso(now), note: true });
+      // the once-per-person marker Connect writes too: no second request goes to them while this one waits
+      await markRequestSent(
+        db,
+        userId,
+        { id: d.person_id, ...person, linkedin_member_id: person.linkedin_member_id ?? li.memberId ?? null },
+        now,
+        li.providerMessageId.startsWith('invite:') ? null : li.providerMessageId,
+      ).catch((e) => console.warn('[orbit send] request marker', e instanceof Error ? e.message : e));
+    }
     // the member LinkedIn resolved is kept, so the next message needs no lookup
     if (li.ok && li.memberId && !person.linkedin_member_id)
       await db.sql`

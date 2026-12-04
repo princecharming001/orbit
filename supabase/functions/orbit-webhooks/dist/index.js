@@ -878,6 +878,33 @@ function parseHeadline(headline) {
   return { title: r.title, company: r.org };
 }
 
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+
+// supabase/functions/_shared/sending/requests.ts
+async function readyAfterAccept(db2, userId, personIds, now) {
+  if (!personIds.length) return [];
+  const ready = await db2.sql`
+    update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
+     where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
+       and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
+    returning id, person_id`;
+  if (!ready.length) return [];
+  const people = [...new Set(ready.map((r) => r.person_id))];
+  const names = await db2.sql`
+    select id, display_name, first_name from orbit.people where id = any(${people}::uuid[])`;
+  for (const p of names) {
+    const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
+    await db2.sql`
+      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
+      values (${userId}::uuid, 'system', ${`${first} accepted your request`},
+              ${"Your message is ready to send."}, ${"/inbox"}, ${now}::timestamptz,
+              ${now}::timestamptz)`;
+  }
+  return ready.map((r) => ({ draftId: r.id, personId: r.person_id }));
+}
+
 // packages/core/src/suggestions/calendar.ts
 var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
 var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
@@ -6160,6 +6187,7 @@ async function ingestRelations(db2, userId, relations, now) {
     const { title, company } = parseHeadline(r.headline);
     if (company) await upsertCurrentEmployment(db2, userId, pid, company, title, "linkedin", now);
   }
+  await readyAfterAccept(db2, userId, [...new Set(byMember.values())], now);
   return { byMember, created: res.created.size };
 }
 async function upsertCurrentEmployment(db2, userId, personId, company, title, source, now) {

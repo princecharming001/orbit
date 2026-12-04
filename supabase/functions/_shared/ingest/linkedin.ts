@@ -3,6 +3,7 @@
  *   relations → people with linkedin_member / linkedin_slug identities (source linkedin_relation, created at the
  *               connection date, which is how the tie score knows they are connected) and a current employment
  *               affiliation read from the headline ("Designer at Figma"); a new employer closes the old one (§1.7);
+ *               a message kept for after they accept a request becomes a ready draft (sending/requests.ts);
  *   chats     → threads (provider linkedin) and messages for chats with at most 3 attendees. A message is the
  *               user's own (outbound) when Unipile marks it is_sender or its sender is the user's member id; it is
  *               never stored as inbound. Unipile's chat and message ids belong to one Unipile account, so after a
@@ -14,6 +15,7 @@
 import { normalizeLinkedInUrl } from '@orbit/core/text/normalize';
 import type { Db } from '../db.ts';
 import { parseHeadline, type UnipileRelation, unipileTime } from '../providers/unipileSync.ts';
+import { readyAfterAccept } from '../sending/requests.ts';
 import { keepChatTimesQuietly } from './chatTimes.ts';
 import { recountThread } from './gmail.ts';
 import { type Incoming, resolvePeople, upsertOrganization } from './people.ts';
@@ -91,6 +93,8 @@ export async function ingestRelations(
     const { title, company } = parseHeadline(r.headline);
     if (company) await upsertCurrentEmployment(db, userId, pid, company, title, 'linkedin', now);
   }
+  // a connection is an accepted request: a message kept for after they accept is ready to send now (never sent here)
+  await readyAfterAccept(db, userId, [...new Set(byMember.values())], now);
   return { byMember, created: res.created.size };
 }
 

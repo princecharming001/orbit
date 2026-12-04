@@ -199,6 +199,8 @@ async function checkOnce(
   await runTimedStageRules(user.id, settings?.maxBumps ?? 2, now).catch(() => undefined);
   // a connection note's follow-up, once they accepted: drafted for a tap
   await import('./afterAccept').then((m) => m.draftAcceptedFollowUps(user, now)).catch(() => undefined);
+  // a note kept for after a request without one, once they accepted: a ready message (never sent on its own)
+  await import('./blankRequest').then((m) => m.noticeAcceptedRequests(user)).catch(() => undefined);
   const moved = await db.stageEvents
     .where('userId')
     .equals(user.id)

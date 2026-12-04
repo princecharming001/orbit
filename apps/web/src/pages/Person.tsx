@@ -1,4 +1,6 @@
 import {
+  acceptedLine,
+  afterAcceptState,
   CHANNEL_LABELS,
   type CoffeeChat,
   composeKindFor,
@@ -997,9 +999,16 @@ export function PersonPage() {
           .filter((d) => d.status === 'draft' && !d.suggestionId && d.id !== draft?.id)
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
         if (!cards.length && !handedOff.length && !started.length) return null;
+        // a message kept for after a LinkedIn request waits on them, not on the student
+        const onThem =
+          !cards.length &&
+          !handedOff.length &&
+          started.every((d) => afterAcceptState(d, person) === 'waiting');
         return (
           <div className="mb-5 space-y-3" data-testid="person-waiting">
-            <div className="text-[12px] uppercase tracking-wide text-ink-3">Waiting on you</div>
+            <div className="text-[12px] uppercase tracking-wide text-ink-3">
+              {onThem ? `Waiting on ${person.firstName}` : 'Waiting on you'}
+            </div>
             {/* as on Drafts: one compact row, and a click anywhere on it opens the draft in the composer below
                 (its Close brings the row back, with what was typed); Discard is a quiet link on hover or focus */}
             {started.map((d) => (
@@ -1021,7 +1030,11 @@ export function PersonPage() {
                 />
                 <div className="flex items-center gap-2 px-3 pt-2 text-[13px] text-ink-2">
                   <span className="min-w-0 flex-1 truncate">
-                    {MESSAGE_KIND_LABELS[d.kind]} you started {relDate(d.createdAt)}, not sent yet.
+                    {afterAcceptState(d, person) === 'waiting'
+                      ? `Request sent. This message waits until ${person.firstName} accepts.`
+                      : afterAcceptState(d, person) === 'accepted'
+                        ? `${acceptedLine(person.firstName)}. Your message is ready.`
+                        : `${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
                   </span>
                   <button
                     type="button"

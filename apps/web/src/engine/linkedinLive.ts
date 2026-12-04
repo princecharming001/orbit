@@ -46,7 +46,14 @@ import { accountLinkedInReader, forgetAccountLinkedInReader, liveAccountFor } fr
 import { importLiveConnections } from './linkedin';
 // (a cycle: linkedinActivity reads the account row from here; neither uses the other while loading)
 import { syncLinkedInActivity } from './linkedinActivity';
-import { blockForStatus, LINKEDIN_BLOCKS, type LinkedInBlock, type LinkedInFix } from './linkedinSendWords';
+import {
+  ALREADY_INVITED_TEXT,
+  blockForStatus,
+  LINKEDIN_BLOCKS,
+  type LinkedInBlock,
+  type LinkedInFix,
+  NOTE_LIMIT_TEXT,
+} from './linkedinSendWords';
 
 export type LiveConnectResult =
   | { ok: true; rows: number; added: number }
@@ -1028,12 +1035,13 @@ export async function linkedInSendActive(
 
 export type LinkedInSendResult =
   | { ok: true; invited: boolean; messageId?: string; chatId?: string }
-  | { ok: false; error: string };
+  /** `code`: why LinkedIn refused a request, when the connector could tell (`note_limit`, `invite_limit`, `already_invited`) */
+  | { ok: false; error: string; code?: string };
 
 /**
  * Send one approved LinkedIn message from the student's own account: a message when they are connected, a
- * connection request with the text as its note otherwise. The sample student's sends go nowhere: they are recorded
- * as sent, like everything else in the demo.
+ * connection request with the text as its note otherwise (with no text: a request with no note). The sample student's
+ * sends go nowhere: they are recorded as sent, like everything else in the demo.
  */
 export async function sendLinkedInLive(
   user: User,
@@ -1052,7 +1060,21 @@ export async function sendLinkedInLive(
     invite,
     { token: row.accessToken },
   );
-  if (!r.ok) return { ok: false, error: r.reason === 'unconfigured' ? LIVE_SOON : r.message };
+  if (!r.ok) {
+    const code = 'code' in r ? r.code : undefined;
+    return {
+      ok: false,
+      error:
+        r.reason === 'unconfigured'
+          ? LIVE_SOON
+          : code === 'note_limit'
+            ? NOTE_LIMIT_TEXT
+            : code === 'already_invited'
+              ? ALREADY_INVITED_TEXT
+              : r.message,
+      ...(code ? { code } : {}),
+    };
+  }
   // keep the member id LinkedIn resolved, so the next message and mutual connections need no lookup
   if (r.value.memberId && !person.linkedinMemberId)
     await db.people.update(person.id, { linkedinMemberId: r.value.memberId });

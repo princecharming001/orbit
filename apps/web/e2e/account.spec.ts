@@ -716,7 +716,7 @@ test.describe('account mode (mocked orbit-api)', () => {
         recommendationIds: ['rec_c'],
         pipeline: false,
       });
-      // the row opens their page, and the pipeline has the request under a sent first step, never "To contact"
+      // the row opens their page, and the pipeline has the request in Warming up, never "To contact"
       await rhea.getByRole('link', { name: 'Request sent, open' }).click();
       await expect(page).toHaveURL(/people\/[0-9a-f-]{36}$/);
       await expect(page.getByTestId('person-header')).toContainText('Rhea Kapoor');

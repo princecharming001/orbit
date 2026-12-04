@@ -11,6 +11,9 @@ import type {
   User,
 } from '@orbit/core';
 import {
+  afterAcceptState,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
   declineReengage,
   FIRST_TOUCH_KINDS,
   isColdPitch,
@@ -45,6 +48,7 @@ import {
   messageIdTokens,
 } from '../integrations/google';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequest';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
@@ -55,6 +59,7 @@ import {
   type LinkedInBlock,
   linkedinSendError,
   NOT_CONNECTED_CODE,
+  requestTrouble,
 } from './linkedinSendWords';
 import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
@@ -517,7 +522,9 @@ export async function reviewDraft(
       !SOFT_FOR_EDITS.has(i.code) &&
       !(i.code === 'banned_phrase' && PLAIN_SPEECH.has(i.detail.toLowerCase())),
   }));
-  if ((await connectionNoteFor(msg, person)) && body.length > LINKEDIN_NOTE_MAX)
+  // a message kept for after they accept is a message, not a note: no note cap
+  const kept = msg.error === DRAFT_AFTER_ACCEPT || msg.error === DRAFT_ACCEPTED;
+  if (!kept && (await connectionNoteFor(msg, person)) && body.length > LINKEDIN_NOTE_MAX)
     issues.unshift({
       code: 'linkedin_note_too_long',
       text: `LinkedIn caps a connection note at ${LINKEDIN_NOTE_MAX} characters and this one is ${body.length}. Trim it before sending.`,
@@ -793,6 +800,9 @@ async function sendLinkedInOnServer(
     }
     // an intro ask goes alone, and the note to forward waits as a second message for its own tap
     if (note) await queueNoteMessage(user, msg, note, now);
+    // a note went with a request: this month's notes are not used up after all (a new month, or Premium)
+    const to = await db.people.get(msg.personId);
+    if (to && (await connectionNoteFor(msg, to))) await forgetNoteLimit(user.id);
     return { ok: true, status: 'sent' };
   }
   // LinkedIn was busy and the server tries once more in a minute, inside the window this tap covers
@@ -813,6 +823,8 @@ async function sendLinkedInOnServer(
     return { ok: false, error: LINKEDIN_BLOCKS[block].text, linkedin: block };
   }
   const error = linkedinSendError(code, body.length);
+  // this month's notes are used up: the card offers the request with no note, and so does the next note
+  if (requestTrouble(code) === 'note_limit') await rememberNoteLimit(user.id, now);
   if (mine) await settle({ status: 'failed', sendAt: undefined, error });
   else await db.outbound.update(msg.id, { error });
   return { ok: false, error };
@@ -1016,6 +1028,13 @@ export async function approveAndSend(
   const person = await db.people.get(msg.personId);
   if (!person) return { ok: false, error: 'Person not found' };
   if (!bodyFinal.trim()) return { ok: false, error: 'The message is empty.' };
+  // a message kept for after a request waits for them to accept: sent now it would go as a second request. Opening
+  // LinkedIn to paste it is still the student's own choice (they may have accepted before Orbit has heard).
+  if (afterAcceptState(msg, person) === 'waiting' && opts.via !== 'handoff')
+    return {
+      ok: false,
+      error: `Your request to ${person.firstName || person.displayName} is still waiting. Send this once they accept.`,
+    };
   // a LinkedIn message gets a time only from Send to many's one click, never otherwise
   const paced = msg.channel === 'linkedin' && opts.scheduleAt && !opts.via ? opts.paced : undefined;
   if (msg.channel === 'linkedin' && opts.scheduleAt && !paced)
@@ -1956,7 +1975,16 @@ async function deliverLinkedIn(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const invite = await connectionNoteFor(msg, person);
   const r = await sendLinkedInLive(user, person, msg.bodyFinal!, invite);
-  if (!r.ok) return fail(r.error);
+  if (!r.ok) {
+    // this month's notes are used up: the next note offers the request with no note first
+    if (r.code === 'note_limit') await rememberNoteLimit(user.id, now);
+    return fail(r.error);
+  }
+  if (invite) {
+    await forgetNoteLimit(user.id);
+    // a note goes as a request: the card remembers it, so a second note waits for them to accept instead
+    await noteRequestSent(msg, now).catch(() => undefined);
+  }
   try {
     await finalizeSent(user, msg, { providerMessageId: r.messageId, providerThreadId: r.chatId }, now);
   } catch (e) {
