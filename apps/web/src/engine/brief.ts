@@ -70,6 +70,7 @@ import {
   retireIntroductionQuestion,
   staleIntroductionQuestion,
 } from './introductions';
+import { mailAddress } from './mailAddress';
 import { noteMatchCandidate } from './notes';
 import { isNonPerson, peopleActedOn } from './people';
 import { personSummary } from './prep';
@@ -1257,7 +1258,7 @@ async function bccFor(
 ): Promise<string[] | undefined> {
   if (!out.introReply || !chat?.referrerPersonId) return undefined;
   const ref = await db.people.get(chat.referrerPersonId);
-  return ref?.primaryEmail ? [ref.primaryEmail] : undefined;
+  return ref?.primaryEmail ? [mailAddress(ref)!] : undefined;
 }
 
 /** The channel a draft goes out on: the one the thread called for (an email introduction is answered by email) when the person has an address for it. */
@@ -1323,7 +1324,7 @@ export async function draftForSuggestion(
     bccEmails: await bccFor(out, chat),
     externalThreadId,
     inReplyToMessageId: inReplyTo,
-    toEmail: person.primaryEmail,
+    toEmail: mailAddress(person),
     toLinkedinUrl: person.linkedinUrl,
     // a reply in an existing thread keeps the thread's subject; anything else carries the subject the template
     // wrote for its kind (never a generic "Quick question" on a check-in or a thank-you)
@@ -1375,7 +1376,7 @@ export async function draftTypedMessage(
     kind: 'reply',
     externalThreadId: where.externalThreadId,
     inReplyToMessageId: where.inReplyTo,
-    toEmail: person.primaryEmail,
+    toEmail: mailAddress(person),
     toLinkedinUrl: person.linkedinUrl,
     subject,
     bodyDraft: body,
@@ -1449,7 +1450,7 @@ export async function draftMessage(
     bccEmails: await bccFor(out, chat),
     externalThreadId: where.externalThreadId,
     inReplyToMessageId: where.inReplyTo,
-    toEmail: person.primaryEmail,
+    toEmail: mailAddress(person),
     toLinkedinUrl: person.linkedinUrl,
     subject: forGoal ? (written === 'gmail' ? forGoal.subject : undefined) : out.subject,
     bodyDraft:

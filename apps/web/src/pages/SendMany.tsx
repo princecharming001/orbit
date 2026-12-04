@@ -58,6 +58,7 @@ import { BATCH_PACES, type BatchPace, perDayFor, planDays, weeksSpanned } from '
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
 import { type PacedPlanItem, paceLinkedIn, planLinkedInFor, studentZone } from '../engine/linkedinPace';
+import { mailAddress } from '../engine/mailAddress';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import {
@@ -1051,7 +1052,7 @@ function MessageRow({
     onEdited();
   };
   const where =
-    channel === 'linkedin' ? 'on LinkedIn' : `to ${draft?.toEmail ?? p.primaryEmail ?? 'their email'}`;
+    channel === 'linkedin' ? 'on LinkedIn' : `to ${draft?.toEmail ?? mailAddress(p) ?? 'their email'}`;
   return (
     <li
       className="flex items-start gap-3 py-3.5"

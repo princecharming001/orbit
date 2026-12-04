@@ -48,6 +48,7 @@ import { db } from '../../../db/schema';
 import { isMessageSuggestion } from '../../../engine/brief';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
+import { mailAddress } from '../../../engine/mailAddress';
 import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from '../../../engine/search';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
@@ -2348,7 +2349,7 @@ function SendSummary({
   const email = draft.channel === 'gmail';
   const name = person?.displayName ?? 'them';
   const rows: [string, ReactNode][] = [
-    ['To', email ? (draft.toEmail ?? person?.primaryEmail ?? name) : `${name} on LinkedIn`],
+    ['To', email ? (draft.toEmail ?? mailAddress(person) ?? name) : `${name} on LinkedIn`],
     ['From', email ? (user?.email ?? 'Your Gmail') : 'Your LinkedIn'],
     ...(email && draft.subject ? ([['Subject', draft.subject]] as [string, ReactNode][]) : []),
     ['When', how ?? 'Now'],

@@ -30,6 +30,7 @@ import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { calendarInvitesAvailable, sendCalendarInvite } from './calendarInvite';
 import { latestReply } from './conversation';
+import { mailAddress } from './mailAddress';
 import { bookCall, listReplies } from './replies';
 import { applyStage } from './stages';
 import { personZone } from './timezone';
@@ -544,7 +545,7 @@ async function bookLocal(
     kind: 'schedule' as const,
     externalThreadId: chat.threadId ? (await db.threads.get(chat.threadId))?.externalThreadId : undefined,
     inReplyToMessageId: reply.externalMessageId,
-    toEmail: person?.primaryEmail,
+    toEmail: mailAddress(person),
     bodyDraft:
       `Hi ${person?.firstName ?? 'there'},\n\n${label} works for me, and the calendar invite is on its way. Looking forward to it.\n\nBest,\n${user.firstName ?? ''}`.trim(),
     status: 'draft' as const,
@@ -679,7 +680,7 @@ async function ensureBookedEvent(
     startAt,
     endAt: new Date(Date.parse(slot) + 30 * 60_000).toISOString(),
     status: 'confirmed',
-    attendees: person?.primaryEmail ? [{ email: person.primaryEmail, displayName: r.personName }] : [],
+    attendees: person?.primaryEmail ? [{ email: mailAddress(person)!, displayName: r.personName }] : [],
     attendeePersonIds: r.personId ? [r.personId] : [],
     inviteSentAt: now.toISOString(),
     isCoffeeChat: true,

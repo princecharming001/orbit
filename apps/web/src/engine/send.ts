@@ -56,6 +56,7 @@ import {
   linkedinSendError,
   NOT_CONNECTED_CODE,
 } from './linkedinSendWords';
+import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
 import { nextSlotAfter } from './sendSpread';
 import { evaluateTrigger, recordAlreadyDone } from './stages';
@@ -1115,7 +1116,7 @@ export async function approveAndSend(
         await sync.pushOutbox().catch(() => undefined);
       }
       const personId = sync.serverIdOf(msg.personId);
-      const to = msg.toEmail ?? person.primaryEmail;
+      const to = msg.toEmail ?? mailAddress(person);
       const write: DraftWrite | undefined = personId
         ? {
             personId,
@@ -1142,8 +1143,9 @@ export async function approveAndSend(
   }
   // a draft the server wrote reaches this browser without an address: the person's own is the one it goes to
   if (msg.channel === 'gmail' && !msg.toEmail && person.primaryEmail) {
-    msg.toEmail = person.primaryEmail;
-    await db.outbound.update(msg.id, { toEmail: person.primaryEmail });
+    // as the student wrote it: the plain form is for matching only (a dropped dot or +tag is a different address)
+    msg.toEmail = mailAddress(person);
+    await db.outbound.update(msg.id, { toEmail: msg.toEmail });
   }
   // and with no address here either, without Gmail's send permission it cannot go from this browser
   if (!opts.via && msg.channel === 'gmail' && !msg.toEmail && isServerUser(user.id)) {
@@ -1427,7 +1429,7 @@ export async function switchDraftChannel(
     await db.outbound.update(messageId, {
       channel,
       subject,
-      toEmail: person?.primaryEmail ?? msg.toEmail,
+      toEmail: mailAddress(person) ?? msg.toEmail,
     });
   }
   return { undo: async () => void (await db.outbound.update(messageId, was)) };

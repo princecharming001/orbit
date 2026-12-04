@@ -2,6 +2,7 @@ import type { CalendarEvent, ChatStage, CoffeeChat, User } from '@orbit/core';
 import { newId } from '@orbit/core';
 import { db } from '../db/schema';
 import { evaluateImmediateSuggestions } from './brief';
+import { mailAddress } from './mailAddress';
 import { applyStage, MANUAL_EVENT_PREFIX } from './stages';
 
 /**
@@ -62,7 +63,7 @@ export async function scheduleChatAt(
     startAt: startAt.toISOString(),
     endAt: new Date(startAt.getTime() + minutes * 60_000).toISOString(),
     status: 'confirmed',
-    attendees: person?.primaryEmail ? [{ email: person.primaryEmail, displayName: person.displayName }] : [],
+    attendees: person?.primaryEmail ? [{ email: mailAddress(person)!, displayName: person.displayName }] : [],
     attendeePersonIds: [chat.personId],
     isCoffeeChat: true,
     coffeeChatConfidence: 1,

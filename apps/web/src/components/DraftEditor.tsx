@@ -26,6 +26,7 @@ import { saysAttached } from '../engine/files';
 import { enableGmailSend } from '../engine/integrations';
 import { linkedInSendWay } from '../engine/linkedinLive';
 import { LINKEDIN_BLOCKS, linkedinSendError, NOT_CONNECTED_CODE } from '../engine/linkedinSendWords';
+import { mailAddress } from '../engine/mailAddress';
 import {
   approveAndSend,
   canSendFromOrbit,
@@ -925,7 +926,7 @@ export function DraftEditor({
                 )}
                 <RecipientCard
                   name={person?.displayName ?? draft.toEmail ?? first}
-                  email={draft.toEmail ?? person?.primaryEmail}
+                  email={draft.toEmail ?? mailAddress(person)}
                   photo={person?.photoUrl}
                   personId={person?.id}
                   note={toNote}
@@ -1188,7 +1189,7 @@ export function DraftEditor({
             <span className="min-w-0 flex-1" data-testid="draft-to">
               <RecipientCard
                 name={person?.displayName ?? draft.toEmail ?? first}
-                email={isLinkedIn ? undefined : (draft.toEmail ?? person?.primaryEmail)}
+                email={isLinkedIn ? undefined : (draft.toEmail ?? mailAddress(person))}
                 photo={person?.photoUrl}
                 personId={person?.id}
                 linkedinUrl={person?.linkedinUrl}
@@ -1435,13 +1436,13 @@ function keptSendError(draft: OutboundMessage, linkedInSends: boolean): string |
  */
 export function whereLine(
   draft: Pick<OutboundMessage, 'channel' | 'toEmail'>,
-  person: Pick<Person, 'displayName' | 'firstName' | 'primaryEmail'> | undefined,
+  person: Pick<Person, 'displayName' | 'firstName' | 'primaryEmail' | 'primaryEmailAsWritten'> | undefined,
   opts: { connectionNote?: boolean } = {},
 ): string {
   const name = person?.displayName || person?.firstName || 'them';
   switch (draft.channel) {
     case 'gmail': {
-      const address = draft.toEmail ?? person?.primaryEmail;
+      const address = draft.toEmail ?? mailAddress(person);
       return address ? `Email to ${address}` : `Email to ${name}, no address yet`;
     }
     case 'linkedin':
@@ -1584,7 +1585,7 @@ export function OutboxStatus({
       ? undefined
       : handoffLine(draft, {
           name,
-          email: person?.primaryEmail,
+          email: mailAddress(person),
           connect: link?.via === 'linkedin_connect',
           coarse,
         });
@@ -1712,7 +1713,7 @@ export function OutboxStatus({
               toast.push({
                 text: (await copyText(text))
                   ? draft.channel === 'gmail'
-                    ? `Copied the message. Paste it into the email to ${person?.primaryEmail ?? name}.`
+                    ? `Copied the message. Paste it into the email to ${mailAddress(person) ?? name}.`
                     : 'Copied.'
                   : 'Select the text and copy it.',
               })

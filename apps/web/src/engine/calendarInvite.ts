@@ -15,6 +15,7 @@ import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { ensureCalendarWrite, gcalInsertEvent, googleClientId } from '../integrations/google';
 import { createZoomMeeting } from './callNotes';
+import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
 import { MANUAL_EVENT_PREFIX } from './stages';
 
@@ -60,7 +61,7 @@ export async function sendCalendarInvite(
 ): Promise<InviteResult> {
   const person = await db.people.get(chat.personId);
   const name = person?.displayName ?? 'them';
-  const email = person?.primaryEmail;
+  const email = mailAddress(person);
   if (!email)
     return {
       ok: false,
