@@ -5,7 +5,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResultEnvelope } from '../../types';
 import type { ToolBlock } from '../threadStore';
 import { ResultCard } from './ResultCard';
@@ -47,7 +47,14 @@ async function render(ui: ThreadData) {
   });
 }
 
+// the clock is pinned to the afternoon: "1 h ago" must not turn into "yesterday" when the suite runs in the first hour of a day
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-06-10T15:00:00Z'));
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   if (root) act(() => root!.unmount());
   root = undefined;
   host?.remove();
