@@ -145,10 +145,7 @@ describe('V-15: no column that says the same thing on every row', () => {
     await draw(true, { rows: people, criteria: [] });
     expect(heads()).toEqual(['Name', 'Paths', 'Connect or save']);
     expect($$('[data-testid="find-match"]')).toHaveLength(0);
-    expect($$('[data-testid="result-path"]').map((p) => p.textContent)).toEqual([
-      'A strong tie',
-      'A light tie',
-    ]);
+    expect($$('[data-testid="result-path"]').map((p) => p.textContent)).toEqual(['Strong tie', 'Light tie']);
     expect(host.textContent).not.toContain('You know them');
   });
 
