@@ -339,8 +339,10 @@ export function ProfileSetup({
               className="shrink-0 text-ink-3 transition-transform group-open:rotate-90"
               aria-hidden
             />
-            More about you
-            <span className="truncate font-normal text-ink-3">Stage, levels, skills, work authorization</span>
+            <span className="whitespace-nowrap">More about you</span>
+            <span className="hidden truncate font-normal text-ink-3 @[32rem]:inline">
+              Stage, levels, skills, work authorization
+            </span>
           </summary>
           <Field title="Where you are" testId="profile-where">
             <div className="settings-flat grid max-w-[460px] grid-cols-1 gap-4 @[32rem]:grid-cols-[1fr_1.3fr]">

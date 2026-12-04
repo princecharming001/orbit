@@ -99,7 +99,7 @@ import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
 import { introChainNote, introWay } from '../engine/warmIntros';
-import { isWarmTie, warmCount as warmPeopleCount, warmNote } from '../engine/warmWord';
+import { isWarmTie, warmNote, warmCount as warmPeopleCount } from '../engine/warmWord';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
