@@ -309,8 +309,6 @@ export function PersonPage() {
     [id],
   );
   const edges = edgesQ ?? [];
-  const affs =
-    useLiveQuery(() => (id ? db.affiliations.where('personId').equals(id).toArray() : []), [id]) ?? [];
   // a referral ask is offered only when something on record makes it fit: their offer to refer or pass the resume
   // along, or the student's application to their company
   const referralFits =
@@ -1458,30 +1456,7 @@ export function PersonPage() {
               </ul>
             </Card>
           )}
-          {affs.length > 0 && (
-            <Card>
-              <div className="font-medium mb-2">History</div>
-              <ul className="space-y-1.5 text-[13px]">
-                {affs
-                  .sort((a, b) => (b.startDate ?? '').localeCompare(a.startDate ?? ''))
-                  .map((a) => (
-                    <li key={a.id}>
-                      <span className="font-medium">
-                        {a.title ?? a.degree ?? (a.kind === 'education' ? 'Student' : 'Role')}
-                      </span>{' '}
-                      <span className="text-ink-2">· {a.nameRaw}</span>
-                      {a.startDate ? (
-                        <span className="text-ink-3">
-                          {' '}
-                          · {a.startDate.slice(0, 4)}
-                          {a.isCurrent ? ' to now' : a.endDate ? ` to ${a.endDate.slice(0, 4)}` : ''}
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-              </ul>
-            </Card>
-          )}
+          {/* no work and school history: LinkedIn already shows it, one tap away */}
           {chats.length > 1 && (
             <Card>
               <div className="font-medium mb-2">Past chats</div>
