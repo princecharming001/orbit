@@ -93,13 +93,22 @@ describe('B: tie inference leaves an unchanged tie alone', () => {
       select kind, last_seen_at::text as last, updated_at::text as updated, xmin::text as version
         from orbit.ties where user_id = ${u}::uuid order by a_person_id, b_person_id, kind`;
 
-  it('a second run with nothing new rewrites no same-city tie, and delta scoring finds nobody to rescore', async () => {
+  it('a second run with nothing new rewrites no undated tie, and delta scoring finds nobody to rescore', async () => {
     const u = await connectedUser(t.db);
-    for (const name of ['Ada Reyes', 'Bo Lind', 'Cy Marsh'])
-      await person(u, name, { location: 'Austin, TX' });
+    // three people at one small company now: undated same_current_company ties (same city writes none any more)
+    for (const name of ['Ada Reyes', 'Bo Lind', 'Cy Marsh']) {
+      const id = await person(u, name, { location: 'Austin, TX' });
+      await t.db.sql`
+        insert into orbit.affiliations (user_id, person_id, org_raw, kind, is_current, source)
+        values (${u}::uuid, ${id}::uuid, 'Quillwork', 'employment', true, 't')`;
+    }
     await refreshTies(t.db, u, new Date('2026-11-20T08:00:00Z'));
     const first = await tieState(u);
-    expect(first.map((r) => r.kind)).toEqual(['same_city', 'same_city', 'same_city']);
+    expect(first.map((r) => r.kind)).toEqual([
+      'same_current_company',
+      'same_current_company',
+      'same_current_company',
+    ]);
     await scorePeople(t.db, u, { now: new Date('2026-11-20T08:00:00Z') });
     expect(await changedPeople(t.db, u)).toEqual([]);
 

@@ -98,13 +98,14 @@ describe('optional sources (plan 43 §3.1)', () => {
     expect(keepProvider('instagram', none)).toBe(false);
   });
 
-  it('lists exactly what to leave out, and nothing when every source is in use', () => {
+  it('lists exactly what to leave out, and only the retired tie kinds when every source is in use', () => {
     const all = excludedBy(new Set(['instagram', 'x', 'imessage'] as const));
-    expect(all).toEqual({ touchKinds: [], tieKinds: [], providers: [], identityKinds: [] });
+    // same city is never a tie, whatever is in use: old rows of it are left out by every reader
+    expect(all).toEqual({ touchKinds: [], tieKinds: ['same_city'], providers: [], identityKinds: [] });
     const onlyIg = excludedBy(new Set(['instagram'] as const));
     expect(onlyIg.providers).toEqual(['x']);
     expect(onlyIg.touchKinds.sort()).toEqual(['text_in', 'text_out', 'x_in', 'x_out']);
-    expect(onlyIg.tieKinds.sort()).toEqual(['x_follow', 'x_mutual']);
+    expect(onlyIg.tieKinds.sort()).toEqual(['same_city', 'x_follow', 'x_mutual']);
     expect(onlyIg.identityKinds).toEqual(['x_id']);
   });
 });

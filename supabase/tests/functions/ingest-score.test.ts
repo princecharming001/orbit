@@ -1,6 +1,6 @@
 /**
  * Ties and tie scores through the worker handlers, on rows written straight to PGlite (§2.8, §3.8): routability of
- * same_city and email_cc rows, decay of old exchanges, A9 monotonicity, labels, calibration and the family floor.
+ * same_city (never written) and email_cc rows, decay of old exchanges, A9 monotonicity, labels, calibration and the family floor.
  */
 import { isRoutable, pairsFromEdges } from '@orbit/core/graph/ties';
 import { edgeFromTieRow, type Row } from '@orbit/core/server/mappers';
@@ -85,22 +85,23 @@ const tieRows = (u: string) =>
   t.db.sql<Record<string, unknown>>`select * from orbit.ties where user_id = ${u}::uuid`;
 
 describe('ties (§2.8)', () => {
-  it('2: same_city alone is not routable; email_cc alone is', async () => {
+  it('2: living in the same city writes no tie, an old one counts for nothing; email_cc alone is routable', async () => {
     const u = await connectedUser(t.db);
     const a = await addPerson(u, 'Ann Able', { location: 'New York, NY' });
     const b = await addPerson(u, 'Bo Baker', { location: 'new york' });
     const c = await addPerson(u, 'Cy Cole');
     const d = await addPerson(u, 'Di Dunn');
+    // a same_city row an earlier version wrote stays stored (nothing deletes it) and is read as nothing
+    const [x, y] = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
+    await t.db
+      .sql`insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence)
+      values (${u}::uuid, ${x}::uuid, ${y}::uuid, 'same_city', 0.05, 0.1, '{"text":"Live in the same city"}'::jsonb)`;
     // Cy wrote to the user with Di on Cc
     await addThread(u, NOW, [{ dir: 'in', from: c, to: [], cc: [d], daysAgo: 3 }]);
     await job('score.user', u);
     await drain(t, handlers, () => new Date(NOW));
     const rows = await tieRows(u);
-    const kinds = rows.map((r) => r.kind).sort();
-    expect(kinds).toEqual(['email_cc', 'same_city']);
-    const city = rows.find((r) => r.kind === 'same_city')!;
-    expect(new Set([city.a_person_id, city.b_person_id])).toEqual(new Set([a.id, b.id]));
-    expect(city).toMatchObject({ weight: expect.closeTo(0.05, 5), confidence: expect.closeTo(0.1, 5) });
+    expect(rows.map((r) => r.kind).sort()).toEqual(['email_cc', 'same_city']);
     const edges = rows.map((r) =>
       edgeFromTieRow({
         ...r,
@@ -109,8 +110,8 @@ describe('ties (§2.8)', () => {
       } as unknown as Row.Ties),
     );
     const pairs = pairsFromEdges(edges);
-    const key = (x: string, y: string) => (x < y ? `${x}|${y}` : `${y}|${x}`);
-    expect(isRoutable(pairs.get(key(a.id, b.id))!)).toBe(false);
+    const key = (p: string, q: string) => (p < q ? `${p}|${q}` : `${q}|${p}`);
+    expect(pairs.get(key(a.id, b.id))).toBeUndefined();
     expect(isRoutable(pairs.get(key(c.id, d.id))!)).toBe(true);
   });
 
@@ -148,7 +149,8 @@ describe('ties (§2.8)', () => {
     await job('score.user', u);
     await drain(t, handlers, () => new Date(NOW));
     const kinds = (await tieRows(u)).map((r) => r.kind).sort();
-    expect(kinds).toEqual(['linkedin_mutual', 'same_city']);
+    // both in Boston: no same_city row is written
+    expect(kinds).toEqual(['linkedin_mutual']);
   });
 });
 

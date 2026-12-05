@@ -6,6 +6,8 @@ import {
   inferTies,
   isRoutable,
   pairsFromEdges,
+  RETIRED_TIE_KINDS,
+  withoutRetiredTies,
   TIE_CONFIDENCE,
   type Tie,
   type TieInput,
@@ -274,6 +276,28 @@ describe('inferTies (§4.1)', () => {
     const edges = inferEdges(inp);
     expect(edges.map((e) => e.type)).toEqual(['email_cothread']);
     expect(edges[0]!.weight).toBe(0.5);
+  });
+});
+
+describe('retired tie kinds', () => {
+  it('a stored same-city edge never makes a pair, nor adds to one', () => {
+    expect(RETIRED_TIE_KINDS.has('same_city')).toBe(true);
+    const city = {
+      id: 'c',
+      userId: 'u',
+      personAId: 'a',
+      personBId: 'b',
+      type: 'same_city' as never,
+      weight: 0.005,
+      confidence: 0.1,
+      evidence: { text: 'Live in the same city' },
+    };
+    const school = { ...city, id: 's', type: 'same_school_cohort' as const, weight: 0.1, confidence: 0.45 };
+    expect(pairsFromEdges([city]).size).toBe(0);
+    const pair = pairsFromEdges([city, school]).get('a|b')!;
+    expect(pair.kinds).toEqual(['same_school_cohort']);
+    expect(pair.confidence).toBeCloseTo(0.45);
+    expect(withoutRetiredTies([city, school]).map((e) => e.id)).toEqual(['s']);
   });
 });
 

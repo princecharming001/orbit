@@ -8,6 +8,7 @@
  * The paid rungs (find_people, the web) are the chat model's next step, never run from here.
  */
 import type { Organization, Person, User } from '@orbit/core';
+import { withoutRetiredTies } from '@orbit/core';
 import { INDUSTRY_WORDS, industryTerms, type QuerySpec, runSpec } from '@orbit/core/search';
 import { db } from '../../db/schema';
 import { reachCompany } from '../graph';
@@ -330,6 +331,7 @@ async function connectors(
     .where('userId')
     .equals(userId)
     .toArray()
+    .then(withoutRetiredTies)
     .catch(() => []);
   const degree = new Map<string, number>();
   for (const e of edges) {

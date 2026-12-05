@@ -7,7 +7,7 @@
  * and an identity by their kind. `inUse` is the one answer every reader asks, and the `keep*` helpers apply it, so a
  * source that is off is left out everywhere without its rows being deleted (plan 43 §3.2).
  */
-import type { TieKind } from './graph/ties';
+import { RETIRED_TIE_KINDS, type TieKind } from './graph/ties';
 import type { IntegrationProvider, PersonSource, TouchpointKind } from './types';
 
 export type OptionalSource = 'instagram' | 'x' | 'imessage';
@@ -154,17 +154,18 @@ export const keepIdentity = (kind: string, inUse: ReadonlySet<OptionalSource>): 
 
 /**
  * The kinds and providers of every optional source not in use, for a reader that filters in SQL (`kind <> all(...)`).
- * Empty lists when everything is in use, so the filter is a no-op for a student with no optional source.
+ * The tie kinds always hold the retired ones (`RETIRED_TIE_KINDS`: same city), so every reader that filters ties by
+ * source drops old rows of them too; the other lists are empty when everything is in use.
  */
 export function excludedBy(inUse: ReadonlySet<OptionalSource>): {
   touchKinds: TouchpointKind[];
-  tieKinds: TieKind[];
+  tieKinds: string[];
   providers: string[];
   identityKinds: string[];
 } {
   const out = {
     touchKinds: [] as TouchpointKind[],
-    tieKinds: [] as TieKind[],
+    tieKinds: [...RETIRED_TIE_KINDS] as string[],
     providers: [] as string[],
     identityKinds: [] as string[],
   };

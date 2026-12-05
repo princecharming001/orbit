@@ -19,6 +19,7 @@ import {
   TIE_BAND_LABELS,
   TOUCHPOINT_LABELS,
   tieBand,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoints } from 'lucide-react';
@@ -305,7 +306,13 @@ export function PersonPage() {
   // a reply Orbit drafted for them waits in the Messages tab's box; elsewhere on the page one line points to it
   const replyWaiting = waiting.find(composesHere);
   const edgesQ = useLiveQuery(
-    () => (id ? db.edges.where('personAId').equals(id).or('personBId').equals(id).toArray() : []),
+    // living in the same city is no reason to list someone here: an old same-city row is left out
+    async () =>
+      id
+        ? withoutRetiredTies(
+            await db.edges.where('personAId').equals(id).or('personBId').equals(id).toArray(),
+          )
+        : [],
     [id],
   );
   const edges = edgesQ ?? [];

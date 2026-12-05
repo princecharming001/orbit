@@ -58,6 +58,7 @@ import {
   toReachPath,
   USER_NODE,
   type WeightedGraph,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { db, writeStamp } from '../db/schema';
 import { storedEvidence } from './hopEvidence';
@@ -229,7 +230,7 @@ export function resetReachGraphForTests(): void {
 async function buildReachGraphNow(userId: string, now: Date): Promise<ReachGraph> {
   const [people, allEdges, user, chats, asks, sources] = await Promise.all([
     db.people.where('userId').equals(userId).toArray(),
-    db.edges.where('userId').equals(userId).toArray(),
+    db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
     db.users.get(userId),
     db.chats.where('userId').equals(userId).toArray(),
     db.outbound

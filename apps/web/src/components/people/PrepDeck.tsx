@@ -6,6 +6,7 @@
  * suggested, and Log this chat. The card the student was on is kept for this tab's session.
  */
 import type { ActionItem, CalendarEvent, CoffeeChat, FactType, Person, ResumeFacet } from '@orbit/core';
+import { withoutRetiredTies } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -113,7 +114,8 @@ export function PrepDeck({
         .where('userId')
         .equals(userId)
         .filter((e) => e.personAId === person.id || e.personBId === person.id)
-        .toArray();
+        .toArray()
+        .then(withoutRetiredTies);
       const ids = [...new Set(edges.map((e) => (e.personAId === person.id ? e.personBId : e.personAId)))];
       if (!ids.length) return live && setMutuals([]);
       const { g, people } = await buildReachGraph(userId);

@@ -38,6 +38,7 @@ import {
   whyCard,
   whyThem,
   wordsIn,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { keysFor, kindOfOrg } from '@orbit/core/search';
 import { db } from '../../db/schema';
@@ -998,12 +999,9 @@ export const getPerson = defineTool({
           summary: wrapped(ctx, 'note', n.summary ?? n.rawText, 500),
         }));
     if (want.has('connections')) {
-      const edges = await db.edges
-        .where('personAId')
-        .equals(person.id)
-        .or('personBId')
-        .equals(person.id)
-        .toArray();
+      const edges = withoutRetiredTies(
+        await db.edges.where('personAId').equals(person.id).or('personBId').equals(person.id).toArray(),
+      );
       const ids = edges.map((e) => (e.personAId === person.id ? e.personBId : e.personAId));
       const others = await peopleById(ids);
       out.connections = edges
@@ -1899,7 +1897,7 @@ export const getIntroWeb = defineTool({
     const userId = ctx.user.id;
     const [people, edges, threads, chats, facts] = await Promise.all([
       userRows<Person>(db.people, userId),
-      db.edges.where('userId').equals(userId).toArray(),
+      db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
       db.threads.where('userId').equals(userId).toArray(),
       userRows<CoffeeChat>(db.chats, userId),
       db.facts

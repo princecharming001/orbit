@@ -3,7 +3,7 @@
  *
  *   refreshTies(db, user, now)                 every kind Orbit infers itself, for the whole network —
  *                                              email_exchange, email_cc, email_cothread, meeting_coattendee,
- *                                              co_tenure, same_school_cohort, same_current_company, same_city —
+ *                                              co_tenure, same_school_cohort, same_current_company —
  *                                              with interaction kinds decayed (w·0.5^(years/2)) and rows whose
  *                                              evidence is gone deleted
  *   refreshTies(db, user, now, {kinds})        the same for some kinds only: the nightly run (score.ties) infers
@@ -28,30 +28,28 @@ export const INTERACTION_KINDS: TieKind[] = [
   'email_cothread',
   'meeting_coattendee',
 ];
-const AFFILIATION_KINDS = ['co_tenure', 'same_school_cohort', 'same_current_company', 'same_city'];
+const AFFILIATION_KINDS = ['co_tenure', 'same_school_cohort', 'same_current_company'];
 /** what refreshTies owns; the other kinds are written by their own sources */
 export const INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
 /**
  * The nightly inference, one job per entry (plan 35 B1): each needs its own inputs only (mail and meetings; jobs;
- * schools; cities), and no kind's rows depend on another's, so the union is the whole-network inference.
+ * schools), and no kind's rows depend on another's, so the union is the whole-network inference. Living in the same
+ * city is no tie (core RETIRED_TIE_KINDS): nothing writes `same_city` any more, and every reader leaves old rows out.
  */
 export const TIE_GROUPS: readonly { name: string; kinds: readonly string[] }[] = [
   { name: 'interaction', kinds: INTERACTION_KINDS },
   { name: 'employment', kinds: ['co_tenure', 'same_current_company'] },
   { name: 'education', kinds: ['same_school_cohort'] },
-  { name: 'same_city', kinds: ['same_city'] },
 ];
 /**
- * the columns tie inference reads of a person (core inferTies, inferEdges, sameCityTies): no text it never reads. The
+ * the columns tie inference reads of a person (core inferTies, inferEdges): no text it never reads. The
  * headline stands in for a company only when a person has none ("Co-founder at Clean").
  */
 const TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at,
+  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.school, p.strength, p.hidden_at,
   p.merged_into, p.deleted_at`;
 
 const GROUP_MAX = 8;
-/** a city with more of the user's contacts than this says nothing about who knows whom */
-export const SAME_CITY_MAX = 60;
 
 export interface TieRow {
   a: string;
@@ -62,35 +60,6 @@ export interface TieRow {
   evidence: Record<string, unknown>;
   firstSeenAt?: string;
   lastSeenAt?: string;
-}
-
-/** `same_city` (§2.3): both currently in one normalized city, w 0.05, c 0.1; never routable on its own. */
-export function sameCityTies(people: { id: string; location?: string }[]): TieRow[] {
-  const byCity = new Map<string, string[]>();
-  for (const p of people) {
-    const city = (p.location ?? '').toLowerCase().split(',')[0]!.replace(/\s+/g, ' ').trim();
-    if (!city || city.length < 2) continue;
-    const arr = byCity.get(city) ?? [];
-    arr.push(p.id);
-    byCity.set(city, arr);
-  }
-  const out: TieRow[] = [];
-  for (const [city, ids] of byCity) {
-    // a whole metro of contacts is no evidence of anything: cap the pairs one city can produce
-    if (ids.length > SAME_CITY_MAX) continue;
-    const sorted = [...ids].sort();
-    for (let i = 0; i < sorted.length; i++)
-      for (let j = i + 1; j < sorted.length; j++)
-        out.push({
-          a: sorted[i]!,
-          b: sorted[j]!,
-          kind: 'same_city',
-          weight: 0.05,
-          confidence: 0.1,
-          evidence: { city, text: 'Live in the same city' },
-        });
-  }
-  return out;
 }
 
 export async function refreshTies(
@@ -204,7 +173,7 @@ export async function refreshTies(
   // people its threads and meetings can touch: those people, everyone on the threads and events read above, and the
   // owners of the addresses in them. Loading all 7,700 people and every address for one person's rescoring was most of
   // the job. The order is the same either way, so core meets them as the whole inference does.
-  const narrow = scoped && !employment && !education && !keep.has('same_city');
+  const narrow = scoped && !employment && !education;
   const near = new Set<string>(focus);
   const addrs = new Set<string>();
   if (narrow) {
@@ -331,7 +300,6 @@ export async function refreshTies(
       });
     }
   }
-  if (keep.has('same_city')) out.push(...sameCityTies(people.filter((p) => !p.hiddenAt)).filter(inFocus));
 
   for (const part of chunks(out, 500)) await upsertTies(db, userId, part, now);
   const upserted = out.length;
@@ -349,7 +317,7 @@ export async function refreshTies(
 
 /**
  * Many (pair, kind) rows in one statement; see upsertTie. A row that comes without a last-seen date (the affiliation
- * kinds and same_city: their evidence has no date) keeps the one it has: defaulting it to `now` made every such tie
+ * kinds: their evidence has no date) keeps the one it has: defaulting it to `now` made every such tie
  * differ on every run, so a score run rewrote 20,505 of 20,907 ties, every browser pulled them again, and delta
  * scoring (changedPeople reads ties.updated_at) rescored everyone. Only a new row takes `now`.
  */
