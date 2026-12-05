@@ -29,6 +29,7 @@ import {
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
+import { notVolunteeredAmong } from './coldPitch';
 import { draftLists, startedDrafts, todayCards } from './today';
 
 export interface WaitingBatch {
@@ -96,6 +97,11 @@ export function waitingFrom(input: {
   }[];
   /** the people the rows are for, so someone hidden or a cold pitch is left out */
   people?: ReadonlyMap<string, PersonKept>;
+  /**
+   * People Orbit never brings up on its own though not flagged yet (engine/coldPitch.ts `notVolunteeredAmong`): their
+   * questions are not things to decide. Pass it where it was read; the marks alone hold without it.
+   */
+  quiet?: ReadonlySet<string>;
   now?: Date;
 }): WaitingOnYou {
   const now = input.now ?? new Date();
@@ -130,7 +136,7 @@ export function waitingFrom(input: {
         kept: waitingIn(b.keptDraftIds ?? []),
       });
   }
-  const decisions = decisionCards(input.suggestions, input.latest, input.people, now);
+  const decisions = decisionCards(input.suggestions, input.latest, input.people, now, input.quiet);
   const people = new Set<string>();
   for (const s of forToday) if (s.personId) people.add(s.personId);
   for (const o of [...started, ...handedOff]) people.add(o.personId);
@@ -157,6 +163,7 @@ function decisionCards(
   latest: Pick<Brief, 'suggestionIds'> | undefined,
   people: ReadonlyMap<string, PersonKept & Partial<Person>> | undefined,
   now: Date,
+  quiet?: ReadonlySet<string>,
 ): Suggestion[] {
   const twoProfiles = (s: Suggestion) => {
     if (s.kind !== 'confirm_merge' || !s.personId) return false;
@@ -168,6 +175,7 @@ function decisionCards(
     (s) =>
       !isMessageSuggestion(s.kind) &&
       !(people && s.personId && keptOutOfSuggestions(people.get(s.personId))) &&
+      !(s.personId && quiet?.has(s.personId)) &&
       !twoProfiles(s) &&
       (s.status === 'pending' ||
         (s.status === 'snoozed' && !!s.snoozedUntil && new Date(s.snoozedUntil) <= now)),
@@ -207,8 +215,15 @@ export function waitingStatement(x: { messages: number; batches?: number }): str
   return `${waitingMessages(x)} ${singular ? 'is' : 'are'} waiting for you.`;
 }
 
-/** What is waiting on this student, read from this browser's data. */
+/**
+ * What is waiting on this student, read from this browser's data. The things to decide leave out a question from
+ * someone whose messages read as selling (`notVolunteeredAmong`), flagged or not; `count` never needs that read.
+ */
 export async function readWaiting(userId: string, now = new Date()): Promise<WaitingOnYou> {
+  return readWaitingRows(userId, now, true);
+}
+
+async function readWaitingRows(userId: string, now: Date, decisions: boolean): Promise<WaitingOnYou> {
   const [suggestions, outbound, briefs, batches] = await Promise.all([
     db.suggestions.where('userId').equals(userId).toArray(),
     db.outbound.where('userId').equals(userId).toArray(),
@@ -228,7 +243,12 @@ export async function readWaiting(userId: string, now = new Date()): Promise<Wai
   ];
   const found = await db.people.bulkGet(ids);
   const people = new Map(found.filter((p): p is Person => !!p).map((p) => [p.id, p]));
-  return waitingFrom({ suggestions, outbound, latest, batches, people, now });
+  const askers = live.filter((s) => s.kind === 'needs_you' && !s.payload.closed).map((s) => s.personId);
+  const quiet =
+    decisions && askers.length
+      ? await notVolunteeredAmong(userId, askers).catch(() => new Set<string>())
+      : undefined;
+  return waitingFrom({ suggestions, outbound, latest, batches, people, quiet, now });
 }
 
 /**
@@ -236,5 +256,5 @@ export async function readWaiting(userId: string, now = new Date()): Promise<Wai
  * brief and the home line (`waitingFrom(...).people` for "people are waiting").
  */
 export async function waitingCount(userId: string, now = new Date()): Promise<number> {
-  return (await readWaiting(userId, now)).count;
+  return (await readWaitingRows(userId, now, false)).count;
 }

@@ -498,6 +498,8 @@ export function readBriefExtras(d: unknown): {
    * that has no card in the list (a draft the student started, one opened and not marked sent, a batch)
    */
   toSend?: { messages: number; batches: number; extra: number };
+  /** people whose questions read as sales: left out of the rows and counts, named only on the collapsed line */
+  sales: { personId: string; name: string }[];
 } {
   const o = obj(unpack(d));
   const n = obj(o.nextUp);
@@ -515,6 +517,10 @@ export function readBriefExtras(d: unknown): {
       messages !== undefined
         ? { messages, batches: num(t.batches) ?? 0, extra: Math.max(0, num(t.extra) ?? 0) }
         : undefined,
+    sales: arr(o.sales)
+      .map((x) => obj(x))
+      .map((x) => ({ personId: str(x.personId) ?? '', name: str(x.name) ?? '' }))
+      .filter((x) => x.personId && x.name),
   };
 }
 

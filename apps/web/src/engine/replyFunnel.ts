@@ -29,6 +29,7 @@ import { classifyReply, extractProposedTimes, newId, REPLY_NEXT_ACTION, stripQuo
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { calendarInvitesAvailable, sendCalendarInvite } from './calendarInvite';
+import { notVolunteeredAmong } from './coldPitch';
 import { latestReply } from './conversation';
 import { mailAddress } from './mailAddress';
 import { bookCall, listReplies } from './replies';
@@ -574,6 +575,10 @@ async function bookLocal(
   return { ok: true };
 }
 
+/** Whether Orbit keeps this person out of what it raises: a cold pitch, or messages that read as selling. */
+const quietOne = async (userId: string, personId: string) =>
+  (await notVolunteeredAmong(userId, [personId]).catch(() => new Set<string>())).has(personId);
+
 /** Local mode: every chat whose newest reply has not been handled yet, through the table. */
 export async function runLocalFunnel(user: User, now = new Date()): Promise<FunnelSummary> {
   const out: FunnelSummary = { ...NONE };
@@ -596,6 +601,9 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
     done[reply.id] = now.toISOString();
     out.handled++;
     const company = person.currentOrganizationRaw ?? null;
+    // a sales message is never a question to answer or a no to act on (engine/coldPitch.ts), as on the server
+    if ((step.action === 'needs_you' || cls === 'decline' || cls === 'unsubscribe') && (await quietOne(user.id, person.id)))
+      continue;
     if (cls === 'decline' || cls === 'unsubscribe') {
       await closeOnReply(user, {
         cls,
@@ -746,6 +754,13 @@ export async function runAccountFunnel(user: User, now = new Date()): Promise<Fu
     const chat = r.personId
       ? (await db.chats.where('personId').equals(r.personId).toArray()).find((c) => !c.archivedAt)
       : undefined;
+    // a sales message is never a question to answer or a no to act on, flagged on the server yet or not
+    if (
+      r.personId &&
+      ['question', 'decline', 'unsubscribe'].includes(r.replyClass) &&
+      (await quietOne(user.id, r.personId))
+    )
+      continue;
     if (r.replyClass === 'question') {
       if (r.answer) continue;
       await raiseNeedsYou(user, {
