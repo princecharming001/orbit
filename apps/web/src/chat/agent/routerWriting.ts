@@ -520,6 +520,16 @@ export function routeWriting(
           );
         }
       }
+      // "email someone": who it goes to is the one thing missing
+      if (
+        /^(?:email|message|write to|text|dm|contact|reach out to) (?:someone|somebody|anyone|a person)[?.]*$/.test(
+          clean,
+        )
+      )
+        return {
+          kind: 'text',
+          text: 'Who should it go to? Say a name, like: email Maya. Or say: who should I meet.',
+        };
       // "message all my targets": targets are companies, so say which group to write to
       if (/\b(?:all |each of |every one of )?my (?:targets?|target (?:list|companies))\b/.test(clean)) {
         const names = (ctx.targets ?? [])

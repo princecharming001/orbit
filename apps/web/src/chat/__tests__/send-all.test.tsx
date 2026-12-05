@@ -261,7 +261,7 @@ describe('the approval for scheduling drafts (schedule_sends)', () => {
     expect(env.kind, env.summary).toBe('needs_confirmation');
     const data = env.data as { summary: string; lines?: string[]; approveLabel?: string };
     expect(data.summary).toBe(
-      "Schedule 3 emails in each person's morning, spaced out. Each is checked again before it goes, and held back if they replied.",
+      "Schedule 3 emails for each person's morning, their time, spaced out. The times below are yours. Each is checked again before it goes, and held back if they replied.",
     );
     expect(data.approveLabel).toBe('Schedule 3');
     expect(data.lines?.length).toBeGreaterThan(0);

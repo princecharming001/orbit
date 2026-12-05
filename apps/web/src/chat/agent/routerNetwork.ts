@@ -247,6 +247,20 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       );
     }
   }
+  // "find recruiters at Stripe", "find me 10 PMs at Figma I don't know yet": new people in a role at one company
+  {
+    const m = text.match(
+      /^(?:find|source|look for|search for|show) (?:me )?(?:\d+ |some |a few |more |new )?((?:university |technical |campus )?recruiters?|pms?|product managers?|(?:software )?engineers?|swes?|designers?|data scientists?|analysts?|hiring managers?|interns?|people|folks)\s+(?:who work )?at\s+(.+?)(?:\s+(?:i (?:don'?t|do not) know(?: yet)?|outside my network))?[?.!]*$/i,
+    );
+    const org = m ? organizationIn(`at ${m[2]!}`, h.companies) : undefined;
+    if (m && org && !/^people$/i.test(m[1]!))
+      return h.viaTool(
+        'find_people',
+        { purpose: kindFrom(text) ?? 'advice', query: `${m[1]} at ${org}`, organization: org },
+        undefined,
+        'find people',
+      );
+  }
   // people to email outside LinkedIn: the web and email search, warmest first
   if (
     /\b(?:outside (?:of )?(?:my )?linkedin|(?:people|someone|anyone|who) (?:i can|can i|to|i should|should i) (?:cold[- ])?email)\b/i.test(
@@ -273,7 +287,7 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
   // ---- introductions ----
   {
     const m = text.match(
-      /^ask (.+?) (?:for an intro(?:duction)? to|to introduce me to|to intro me to) (.+)$/i,
+      /^ask (.+?) (?:for an intro(?:duction)? to|to introduce me to|to intro me to) (?!(?:someone|somebody|anyone|people|a few people|the right person)\b)(.+)$/i,
     );
     if (m) {
       const via = m[1]!.toLowerCase();

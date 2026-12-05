@@ -1077,24 +1077,13 @@ export const listDrafts = defineTool({
   name: 'list_drafts',
   kind: 'read',
   description:
-    'Call this when the student asks what drafts they have to send, what is waiting on an "I sent it", what is snoozed, what they sent, or for the drafts of one person. Returns compact draft references with ids for get_draft, update_draft_body and send_draft. to_send is what is worth sending today, can_wait the rest, started the drafts the student began themselves, opened the messages handed to the mail app or LinkedIn and not yet confirmed sent (plus failed sends), snoozed the snoozed cards, sent the sent messages.',
+    'Call this when the student asks what drafts they have, what waits on an "I sent it", what is snoozed or sent, or one person\'s drafts. Ids work with get_draft, update_draft_body and send_draft. Lists: to_send (worth sending today), can_wait, started (begun by the student), opened (handed to the mail app or LinkedIn, unconfirmed, plus failed sends), snoozed, sent.',
   input: z.object({
     list: z.enum(DRAFT_LISTS).optional().describe('Which list (default to_send plus started).'),
     personId: z.string().optional().describe('Only drafts to this person.'),
     limit: z.number().int().min(1).max(50).optional().describe('At most this many (default 20).'),
-    draftIds: z
-      .array(z.string())
-      .max(50)
-      .optional()
-      .describe(
-        'Only these drafts (ids from a card just shown), for "send them all" about the drafts on it.',
-      ),
-    sendAll: z
-      .boolean()
-      .optional()
-      .describe(
-        'The student asked to send several at once ("send them all", "send all my drafts"): the card opens on the plan for the emails (a few a day, each person\'s morning and early afternoon) with one Schedule button. Nothing goes until they press it.',
-      ),
+    draftIds: z.array(z.string()).optional().describe('Only these draft ids.'),
+    sendAll: z.boolean().optional().describe('"Send them all": show the Schedule plan.'),
   }),
   capabilities: ['drafts_read_lists', 'badge_pending_count', 'draft_unsnooze'],
   progress: 'Looking at your drafts',
@@ -1151,7 +1140,7 @@ export const listDrafts = defineTool({
     });
     // the drafts on a card just shown, to send all of them: the same list, the plan open on the card
     if (input.draftIds?.length) {
-      const asked = new Set(input.draftIds);
+      const asked = new Set(input.draftIds.slice(0, 50));
       const rows = outbound
         .filter(
           (o) => asked.has(o.id) && ['draft', 'failed', 'queued', 'sent', 'handed_off'].includes(o.status),

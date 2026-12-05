@@ -3458,7 +3458,7 @@ test.describe('Scheduled sends', () => {
     await page.keyboard.press('Enter');
     const card = page.getByTestId('result-needs_confirmation').last();
     await expect(card.getByTestId('confirm-text')).toHaveText(
-      /^Schedule (\d+) emails in each person.s morning, spaced out\./,
+      /^Schedule (\d+) emails for each person.s morning, their time, spaced out\./,
       { timeout: 30_000 },
     );
     // who and when, a line a day, and the button says what it does

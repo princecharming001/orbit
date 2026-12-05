@@ -228,3 +228,50 @@ describe('people skipped for no email', () => {
     });
   });
 });
+
+describe('the second audit pass', () => {
+  it('"send Ethan a thank you note for the chat" drafts a thank-you to Ethan, or sends the one written', () => {
+    expect(run('send Ethan a thank you note for the chat yesterday')).toMatchObject({
+      kind: 'tool',
+      tool: 'create_draft',
+      input: { personId: 'p1', kind: 'thank_you' },
+    });
+    const drafts = [{ id: 'd1', personId: 'p1', status: 'draft', kind: 'thank_you' }];
+    expect(run('send Ethan a thank you note for the chat', { drafts })).toMatchObject({
+      kind: 'tool',
+      tool: 'send_draft',
+      input: { draftId: 'd1' },
+    });
+  });
+
+  it('"ask Daniel to intro me to someone on his team" drafts the intro ask to Daniel', () => {
+    expect(run('ask Daniel to intro me to someone on his team')).toMatchObject({
+      kind: 'tool',
+      tool: 'create_draft',
+      input: { personId: 'p2', kind: 'intro_request' },
+    });
+  });
+
+  it('"find recruiters at Stripe" searches for recruiters there', () => {
+    expect(run('find recruiters at Stripe')).toMatchObject({
+      kind: 'tool',
+      tool: 'find_people',
+      input: { organization: 'Stripe' },
+    });
+  });
+
+  it('"how many people at Stripe do I know" shows the company', () => {
+    expect(run('how many people at Stripe do I know')).toMatchObject({
+      kind: 'tool',
+      tool: 'find_routes',
+      input: { company: 'Stripe' },
+    });
+  });
+
+  it('"who are my targets" names them; "email someone" asks who', () => {
+    expect(said(run('who are my targets', { targets: [{ id: 't1', name: 'Stripe' }] }))).toMatch(/Stripe/);
+    expect(said(run('email someone'))).toBe(
+      'Who should it go to? Say a name, like: email Maya. Or say: who should I meet.',
+    );
+  });
+});

@@ -644,7 +644,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         lower,
       ) ||
         // "how am I doing this cycle", "how many emails did I send this week"
-        /^how am i doing(?: this (?:week|month|cycle|season)| so far| with (?:recruiting|outreach|networking))?[?.!]*$|^how many (?:emails|messages|people) (?:did|have) i (?:send|sent|write|written|email|emailed|message|messaged)(?: to)?(?: this week| so far)?[?.!]*$/i.test(
+        /^how am i doing (?:this (?:week|month|cycle|season)|so far|with (?:recruiting|outreach|networking))[?.!]*$|^how many (?:emails|messages|people) (?:did|have) i (?:send|sent|write|written|email|emailed|message|messaged)(?: to)?(?: this week| so far)?[?.!]*$/i.test(
           lower,
         )) &&
       has('week_review')
@@ -1102,6 +1102,10 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         text,
       ) ??
       /^(?:what(?:'s| is) )?(?:the )?(?:best|warmest|easiest) (?:(?:route|path|intro)(?: in)? (?:in ?to|to|at|for)|way in ?to) (.+?)[?.!]*$/i.exec(
+        text,
+      ) ??
+      // "how many people at Stripe do I know", "how many people do I know at Ramp": the company card counts them
+      /^how many (?:people|contacts|folks)(?: do i know)? (?:at|from) (.+?)(?: do i (?:know|have))?[?.!]*$/i.exec(
         text,
       );
     const name = m?.[1]?.replace(/[?.!]+$/, '').trim();
@@ -1661,6 +1665,35 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     );
   }
 
+  // "send Lena a thank you note for the chat yesterday": the person comes first, what follows the kind is the reason
+  {
+    const m = text.match(
+      /^(?:send|write|draft|shoot|drop)\s+(.+?)\s+(?:a|an|my)\s+(.*?\b(?:message|note|email|thank[- ]?you|follow[- ]?up|check[- ]?in|dm|text|update)\b.*?)(?:\s+(?:for|about|after|re|on|from)\s+.*)?[.!?]*$/i,
+    );
+    if (m && has('create_draft')) {
+      const r = person(m[1]!);
+      if (r.person) {
+        const kind = findKind(m[2]!);
+        // "send" with that draft already written sends it (Approve first), never a second draft
+        const d = /^send\b/i.test(text)
+          ? (ctx.drafts ?? []).find(
+              (x) =>
+                x.personId === r.person!.id &&
+                x.status !== 'handed_off' &&
+                (!kind || kind === 'outreach' || x.kind === kind),
+            )
+          : undefined;
+        if (d) return viaTool('send_draft', { draftId: d.id }, undefined, 'send a draft');
+        return viaTool(
+          'create_draft',
+          { personId: r.person.id, ...(kind && kind !== 'outreach' ? { kind } : {}) },
+          undefined,
+          'start a draft',
+        );
+      }
+      if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
+    }
+  }
   // send, or read, a draft that already exists
   {
     const send = text.match(
@@ -2019,6 +2052,25 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
           return nobody(names[at]!);
         }
       }
+    }
+  }
+
+  // "ask Daniel to intro me to someone on his team": an intro ask to Daniel, the person left to him
+  {
+    const m = text.match(
+      /^ask (.+?) (?:to intro(?:duce)?(?: me)?|for an? intro(?:duction)?) to (?:someone|somebody|anyone|people|a few people|the right person)\b.*$/i,
+    );
+    if (m && has('create_draft')) {
+      const r = person(m[1]!);
+      if (r.person)
+        return viaTool(
+          'create_draft',
+          { personId: r.person.id, kind: 'intro_request' },
+          undefined,
+          'draft an intro request',
+        );
+      if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
+      return nobody(m[1]!);
     }
   }
 
