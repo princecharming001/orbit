@@ -33,8 +33,8 @@ export function promises(google: boolean): { key: PromiseKey; title: string; tex
     google
       ? {
           key: 'pace',
-          title: 'LinkedIn-safe pace',
-          text: 'At most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and a warm-up before writing to a stranger.',
+          title: 'LinkedIn-safe limits',
+          text: 'At most 10 LinkedIn messages a day, three days between messages to one person, and a warm-up before writing to a stranger.',
         }
       : {
           key: 'pace',
@@ -59,7 +59,7 @@ export function faqItems(google: boolean): [string, string][] {
   const linkedinSafe: [string, string] = google
     ? [
         'Is it safe for my LinkedIn account?',
-        "Orbit keeps to a person's pace: at most 10 LinkedIn messages a day (you can set it lower), three days between messages to one person, and it slows down the moment LinkedIn asks.",
+        'Orbit keeps to LinkedIn limits: at most 10 LinkedIn messages a day, three days between messages to one person, and nothing goes until you press Send.',
       ]
     : [
         'Is it safe for my LinkedIn account?',

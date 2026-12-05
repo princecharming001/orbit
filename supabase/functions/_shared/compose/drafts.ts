@@ -66,6 +66,8 @@ export interface DraftMeta {
   answer?: string;
   /** the booked time this reply confirms (plan 29 §B2.3) */
   confirms?: { start: string; label: string };
+  /** 'student': approved for a send time the student picked themselves (Schedule send) */
+  send_time?: 'student';
 }
 
 export function toServerDraft(r: DraftRow): ServerDraft {
@@ -98,6 +100,8 @@ export function toServerDraft(r: DraftRow): ServerDraft {
       : {}),
     // plan 43 §4: what the draft box says first (an Instagram message to someone who does not follow the student)
     ...(typeof r.ask?.note === 'string' ? { note: r.ask.note } : {}),
+    // approved for a time the student picked themselves (Schedule send)
+    ...(r.status === 'approved' && r.ask?.send_time === 'student' ? { pickedTime: true } : {}),
     createdAt: iso(r.created_at)!,
     updatedAt: iso(r.updated_at)!,
   };

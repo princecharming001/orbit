@@ -207,7 +207,7 @@ export async function runApproval(
     });
     announceSent(toast, draft, name, until);
   } else if (r.status === 'scheduled') {
-    // an account's email, approved on the server (plan 29 §B2.1): it goes after the undo window, or in their morning
+    // an account's email, approved on the server (plan 29 §B2.1): it goes after the undo window (or at a picked time)
     const soon = Date.parse(r.sendAt) - Date.now() <= 60_000;
     const at = new Date(r.sendAt).toLocaleString('en-US', {
       weekday: 'short',

@@ -4,6 +4,25 @@
  */
 import { SCHEDULE_MAX_DAYS, SCHEDULE_MIN_LEAD_MS } from '@orbit/core';
 
+/** The question when the student asked to schedule without a time: Orbit never picks one itself. */
+export const ASK_SEND_TIME = 'When should they go? Say a day and a time, like Tuesday 9am.';
+
+/**
+ * A time named in words ("Tuesday 9am", "tomorrow morning"), read by the chat's own date reader: a day with
+ * "morning" and no hour is 8:00 am, a day alone is no time (the student is asked).
+ */
+export function pickedFromWords(
+  when: { at?: Date; dayOnly?: boolean } | undefined,
+  text: string,
+): Date | undefined {
+  if (!when?.at) return undefined;
+  if (!when.dayOnly) return when.at;
+  if (!/\bmorning\b/i.test(text)) return undefined;
+  const d = new Date(when.at);
+  d.setHours(MORNING_HOUR, 0, 0, 0);
+  return d;
+}
+
 /** The hour a "morning" pick goes at. */
 export const MORNING_HOUR = 8;
 

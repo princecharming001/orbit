@@ -1,6 +1,13 @@
 /** Drafts: create, edit, redraft, discard, send (through the same approval as the editor), undo, confirm. */
 import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
-import { afterAcceptState, CHANNEL_LABELS, MESSAGE_KIND_LABELS, relTime, WHY_THEM_GAP } from '@orbit/core';
+import {
+  afterAcceptState,
+  CHANNEL_LABELS,
+  MESSAGE_KIND_LABELS,
+  PACING_ENABLED,
+  relTime,
+  WHY_THEM_GAP,
+} from '@orbit/core';
 import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
 import { type DraftInputs, regenerateDraft } from '../../engine/brief';
@@ -21,8 +28,15 @@ import {
 import { saysAttached } from '../../engine/files';
 import { linkedInSendWay } from '../../engine/linkedinLive';
 import { requestTrouble } from '../../engine/linkedinSendWords';
+import { ASK_SEND_TIME } from '../../engine/pickTime';
 import { cancelSend, isScheduled } from '../../engine/queue';
-import { canPlanSend, LINKEDIN_WAITS, planSchedule, scheduleSends } from '../../engine/scheduledSends';
+import {
+  canPlanSend,
+  LINKEDIN_WAITS,
+  planSchedule,
+  type SchedulePlanItem,
+  scheduleSends,
+} from '../../engine/scheduledSends';
 import {
   approveAndSend,
   checkSendAllowed,
@@ -992,7 +1006,7 @@ export const sendDraft = defineTool({
     // The mailto summary already says it opened in the mail app, so drop the toast that only repeats that
     // (keep any other toast, e.g. the "browser blocked the tab" fallback).
     const extraNotes = notes.filter((n) => !/^opened in your mail app\.?$/i.test(n.trim())).join(' ');
-    // approved on the server (plan 29 §B2.1): soon after the undo window, or in their morning
+    // approved on the server (plan 29 §B2.1): soon after the undo window, or at a time the student picked
     const soon = !!fresh.sendAt && Date.parse(fresh.sendAt) - ctx.now.getTime() <= 60_000;
     const summary =
       fresh.status === 'approved' && fresh.channel === 'linkedin'
@@ -1001,7 +1015,7 @@ export const sendDraft = defineTool({
         : fresh.status === 'queued' || (fresh.status === 'approved' && soon)
           ? `Sending to ${person.firstName} in 10 seconds through Gmail. Say undo to stop it; after that it is sent.`
           : fresh.status === 'approved'
-            ? `Approved. Gmail sends it to ${person.firstName} ${fmtWhen(fresh.sendAt, ctx) ?? 'soon'}, in their morning. Say stop and Orbit holds it until then.`
+            ? `Scheduled for ${fmtWhen(fresh.sendAt, ctx) ?? 'later'}. Say stop and Orbit holds it.`
             : fresh.status === 'sent'
               ? `Sent to ${person.firstName}.`
               : fresh.status === 'handed_off'
@@ -1169,27 +1183,41 @@ async function sendPlan(input: z.infer<typeof scheduleInput>, ctx: ToolContext) 
     if (!Number.isNaN(when.getTime()) && when > ctx.now) at[t.draftId] = when;
   }
   const start = input.startAt ? new Date(input.startAt) : undefined;
+  const startOk = start && !Number.isNaN(start.getTime()) ? start : undefined;
+  const names = new Map<string, string>();
+  for (const d of drafts) names.set(d.personId, (await db.people.get(d.personId))?.displayName ?? 'them');
+  // pacing off (PACING_ENABLED in core): only the time the student named, every email listed at it together; with no
+  // time named there is nothing to plan, and the student is asked when
+  if (!PACING_ENABLED) {
+    const plan: SchedulePlanItem[] = able
+      .map((d) => ({ id: d.id, personId: d.personId, at: at[d.id] ?? startOk }))
+      .filter((p): p is SchedulePlanItem => !!p.at);
+    return { plan, unable, names, noTime: plan.length < able.length };
+  }
   const plan = await planSchedule(ctx.user, able, {
     perDay: input.perDay,
-    start: start && !Number.isNaN(start.getTime()) ? start : undefined,
+    start: startOk,
     at,
     now: ctx.now,
   });
-  const names = new Map<string, string>();
-  for (const d of drafts) names.set(d.personId, (await db.people.get(d.personId))?.displayName ?? 'them');
-  return { plan, unable, names };
+  return { plan, unable, names, noTime: false };
 }
+
 
 export const scheduleSendsTool = defineTool({
   name: 'schedule_sends',
   kind: 'risky',
-  description:
-    'Call this when the student wants to schedule their email drafts over time instead of sending them one by one ("spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap, or paced one at a time from Send to many (People, Select, Write to them). Needs Gmail with send permission and the student\'s approval of the plan.',
+  description: PACING_ENABLED
+    ? 'Call this when the student wants to schedule their email drafts over time instead of sending them one by one ("spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap, or paced one at a time from Send to many (People, Select, Write to them). Needs Gmail with send permission and the student\'s approval of the plan.'
+    : 'Call this when the student wants their email drafts sent at a time they name ("schedule my drafts for Tuesday 9am", "send Daniel\'s at 9 tomorrow"). Every email listed goes at that time, together: startAt for all of them, or times for one each. Orbit never picks a time itself and never spreads them out, so when the student names no time, ask them when instead of calling this. Each one is checked again when its time comes and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap. Needs Gmail with send permission and the student\'s approval.',
   input: scheduleInput,
   capabilities: ['draft_schedule'],
   progress: 'Planning the sends',
   async summarizeIntent(input, ctx) {
-    const { plan, unable, names } = await sendPlan(input, ctx);
+    const { plan, unable, names, noTime } = await sendPlan(input, ctx);
+    // asked to schedule with no time named: the student says when (Orbit never picks one)
+    if (!PACING_ENABLED && noTime && !plan.length)
+      return { text: ASK_SEND_TIME, blockedReason: ASK_SEND_TIME };
     const linkedin = unable.filter((d) => d.channel === 'linkedin').length;
     const noGmail = unable.length - linkedin;
     const skipped = [
@@ -1204,7 +1232,9 @@ export const scheduleSendsTool = defineTool({
     return {
       // one short sentence, then the sends by day: who and when, readable at a glance
       text: n
-        ? `Schedule ${n} ${n === 1 ? 'email' : 'emails'} for each person's morning, their time, spaced out. The times below are yours. Each is checked again before it goes, and held back if they replied.${skipped ? ` ${skipped}` : ''}`
+        ? PACING_ENABLED
+          ? `Schedule ${n} ${n === 1 ? 'email' : 'emails'} for each person's morning, their time, spaced out. The times below are yours. Each is checked again before it goes, and held back if they replied.${skipped ? ` ${skipped}` : ''}`
+          : `Schedule ${n} ${n === 1 ? 'email' : 'emails'} for the time you picked. Each is checked again before it goes, and held back if they replied.${skipped ? ` ${skipped}` : ''}`
         : `Nothing to schedule.${skipped ? ` ${skipped}` : ''}`,
       lines: n
         ? sendsByDay(
@@ -1224,7 +1254,8 @@ export const scheduleSendsTool = defineTool({
   },
   async execute(input, ctx) {
     const { plan, unable, names } = await sendPlan(input, ctx);
-    const results = await scheduleSends(ctx.user, plan, ctx.now);
+    // pacing off: every time here is one the student named
+    const results = await scheduleSends(ctx.user, plan, ctx.now, !PACING_ENABLED);
     const okOnes = results.filter((r) => r.ok);
     const failed = results.filter((r): r is Extract<typeof r, { ok: false }> => !r.ok);
     const items = results.map((r) => {
@@ -1241,7 +1272,9 @@ export const scheduleSendsTool = defineTool({
       cannotSendYet: unable.map((d) => d.id),
     };
     const summary = okOnes.length
-      ? `Scheduled ${okOnes.length} message${okOnes.length === 1 ? '' : 's'}: the first goes ${fmtWhen((okOnes[0] as { at: string }).at, ctx)}. They wait under Scheduled in Drafts, where you can cancel any of them. Orbit sends them while it is open in a tab; one it misses goes at the next free slot.${failed.length ? ` ${failed.length} could not be scheduled: ${failed[0]!.error}` : ''}`
+      ? PACING_ENABLED
+        ? `Scheduled ${okOnes.length} message${okOnes.length === 1 ? '' : 's'}: the first goes ${fmtWhen((okOnes[0] as { at: string }).at, ctx)}. They wait under Scheduled in Drafts, where you can cancel any of them. Orbit sends them while it is open in a tab; one it misses goes at the next free slot.${failed.length ? ` ${failed.length} could not be scheduled: ${failed[0]!.error}` : ''}`
+        : `Scheduled ${okOnes.length} ${okOnes.length === 1 ? 'email' : 'emails'} for ${fmtWhen((okOnes[0] as { at: string }).at, ctx)}. They wait under Scheduled in Drafts, where you can change or cancel any of them.${failed.length ? ` ${failed.length} could not be scheduled: ${failed[0]!.error}` : ''}`
       : `Nothing was scheduled.${failed.length ? ` ${failed[0]!.error}` : ''}`;
     return ok('list', { title: 'Scheduled', items }, model, summary, '/inbox?tab=scheduled');
   },

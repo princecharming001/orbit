@@ -23,6 +23,12 @@
  * pushes it to the next window. Afterwards: sent_at, provider_message_id, the chat moves, and the audit log records
  * it (`draft.sent`). A 429 or 5xx hands it back as approved for the queue to retry.
  *
+ * Pacing (PACING_ENABLED in core, docs/pacing.md) is off: Orbit never picks a send time itself. An approval with a
+ * later `sendAt` needs `pickedTime` (the student's own Schedule send, email only, kept as `ask.send_time`), a paced
+ * approval is refused, and at send time an approval Orbit timed (an older paced batch) goes back to a draft
+ * (`not_sent_later`) for the student's own Send, a paced LinkedIn message needs a fresh tap like any other, and a daily
+ * limit puts the message back as a draft with the reason instead of moving it to the next send window.
+ *
  * The owner's stop button (switches.ts, Settings → Launch): while `sends` is off nothing goes out at all. A held email
  * stays approved and queued (`sends_paused`), is looked at again every few minutes and at once when the owner turns
  * the switch back on, and is still claimed by one job only, so it is neither lost nor sent twice. A LinkedIn,
@@ -55,6 +61,11 @@ import {
   pacedApprovalHolds,
   pacedSlot,
 } from '@orbit/core/safety/linkedinPace';
+import {
+  PACING_ENABLED,
+  SCHEDULE_MAX_DAYS,
+  SCHEDULE_MIN_LEAD_MS,
+} from '@orbit/core/safety/pacing';
 import { checkSend, messageHash, type SafetyViolation, SEND_CAPS } from '@orbit/core/safety/rules';
 import type { DraftApproveRequest, ServerDraft } from '@orbit/core/server/api';
 import type { CoffeeChat } from '@orbit/core/types';
@@ -99,6 +110,24 @@ import {
   type SendOutcome,
 } from './transport.ts';
 
+/** A later `sendAt` than this is a planned time, not the undo window (which is at most 60 seconds). */
+const SOON_MS = 90_000;
+
+/** Why a send Orbit timed itself did not go, with pacing off: it waits for the student's own Send. */
+export const NOT_SENT_LATER = 'not_sent_later';
+
+/**
+ * With pacing off: the newest approval of these words was for a later time the student did not pick (Orbit planned
+ * it: a paced batch, the chat's plan, from an older build).
+ */
+export function orbitTimed(approvals: Approval[], hash: string): boolean {
+  const last = approvals.find((a) => a.action === 'draft.approve' && a.details?.hash === hash);
+  if (!last || last.details?.picked_time === true) return false;
+  const at = typeof last.details?.send_at === 'string' ? Date.parse(last.details.send_at) : Number.NaN;
+  if (!Number.isFinite(at)) return false;
+  return at - new Date(last.created_at).getTime() > SOON_MS;
+}
+
 /** A LinkedIn send needs the user's tap on that message within this window (a paced one: its own, longer). */
 export const LINKEDIN_CONFIRM_MS = 15 * 60_000;
 /** How far behind the server's clock a paced approval's click time may be and still be believed. */
@@ -140,8 +169,12 @@ async function loadUser(db: Db, userId: string): Promise<UserRow | undefined> {
   return u;
 }
 
-/** The student's own daily limit for a channel, never above the cap table. */
+/**
+ * The student's own daily limit for a channel, never above the cap table. Only pacing's controls set it, so with
+ * pacing off (PACING_ENABLED in core) the cap table alone holds.
+ */
 function ownCap(settings: Record<string, unknown>, key: string, tableCap: number): number {
+  if (!PACING_ENABLED) return tableCap;
   const v = Number(settings?.[key]);
   return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
 }
@@ -224,6 +257,13 @@ export async function approveDraft(
     );
   // Send to many's one click: only LinkedIn, always with the press (`confirm`) and the time it was paced for
   const paced = req.paced === true;
+  // pacing off: Orbit never times a send itself, and LinkedIn is never paced
+  if (paced && !PACING_ENABLED)
+    throw new HttpError(409, 'pacing_off', 'Orbit no longer paces messages: send each one yourself');
+  // a time the student picked (Schedule send): only an email, at least two minutes ahead, within the limit
+  const picked = req.pickedTime === true && typeof req.sendAt === 'string';
+  if (picked && isTap(d.channel))
+    throw new HttpError(409, 'schedule_email_only', 'only emails can be scheduled');
   if (paced && d.channel !== 'linkedin')
     throw new HttpError(409, 'not_paced', 'only LinkedIn messages are paced');
   if (paced && typeof req.sendAt !== 'string')
@@ -244,6 +284,13 @@ export async function approveDraft(
   else if (req.sendAt) {
     const t = new Date(req.sendAt);
     if (Number.isNaN(t.getTime())) throw new HttpError(400, 'bad_request', 'sendAt must be an ISO time');
+    if (picked && t.getTime() - now.getTime() < SCHEDULE_MIN_LEAD_MS)
+      throw new HttpError(400, 'bad_request', 'pick a time later than now');
+    if (picked && t.getTime() - now.getTime() > SCHEDULE_MAX_DAYS * 86_400_000)
+      throw new HttpError(400, 'bad_request', `pick a time in the next ${SCHEDULE_MAX_DAYS} days`);
+    // a later time Orbit chose (an older app's plan) is not taken: only the student's own pick waits
+    if (!PACING_ENABLED && !picked && t.getTime() - now.getTime() > SOON_MS)
+      throw new HttpError(409, 'pick_a_time', 'Orbit does not pick send times: send it now, or pick a time');
     if (paced && t.getTime() - now.getTime() > LINKEDIN_PACE.approvalDays * 86_400_000)
       throw new HttpError(400, 'bad_request', 'a paced message goes within two weeks of the click');
     sendAt = t.getTime() < now.getTime() ? now : t;
@@ -251,9 +298,12 @@ export async function approveDraft(
     const undoSec = Math.max(0, Math.min(60, Math.floor(Number(req.undoSec) || 0)));
     sendAt = new Date(now.getTime() + undoSec * 1000);
   }
+  // whose time it is, kept on the draft (`ask.send_time`): the student's own pick, or gone with any other approval
   const [row] = await db.sql<DraftRow>`
     update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
-                            cancel_reason = null, autonomy_level = ${level}::smallint
+                            cancel_reason = null, autonomy_level = ${level}::smallint,
+                            ask = case when ${picked} then coalesce(ask, '{}'::jsonb) || '{"send_time":"student"}'::jsonb
+                                       else ask - 'send_time' end
      where id = ${d.id}::uuid and user_id = ${userId}::uuid
        and (status in ('draft', 'approved', 'scheduled', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
     returning *`;
@@ -268,6 +318,7 @@ export async function approveDraft(
     channel: row.channel,
     level,
     ...clicked,
+    ...(picked ? { picked_time: true } : {}),
   });
   if (isTap(row.channel))
     await audit(db, userId, 'user', 'draft.confirm', row.id, {
@@ -628,7 +679,9 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     return { status: 'held', reason: 'not_approved' };
   }
   // Send to many's one click: the student's own confirmation of these exact words, paced, made at most two weeks ago
-  const paced = d.channel === 'linkedin' ? pacedApprovalOf(approvals, hash, now) : undefined;
+  // (pacing off: no paced approval counts, so a paced LinkedIn message needs a fresh tap like any other)
+  const paced =
+    PACING_ENABLED && d.channel === 'linkedin' ? pacedApprovalOf(approvals, hash, now) : undefined;
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) =>
@@ -647,6 +700,13 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   if (!userApproved) {
     await settle('draft', { error: 'not_approved' });
     return { status: 'held', reason: 'not_approved' };
+  }
+  // pacing off: a send whose time Orbit chose (an older paced batch or the chat's plan) is not sent on its own; it comes
+  // back as a draft for the student's own Send. A time the student picked themselves still goes.
+  if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
+    await settle('draft', { error: NOT_SENT_LATER });
+    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: NOT_SENT_LATER });
+    return { status: 'held', reason: NOT_SENT_LATER };
   }
 
   // 3. hard rules (§14.6)
@@ -699,6 +759,12 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   const cap = await capReached(db, userId, d, now, u);
   // a paced message over the day's limit goes the next morning, still approved
   if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
+  // pacing off: over the day's limit it is a draft again, with the reason; nothing is moved to another day
+  if (cap && !PACING_ENABLED) {
+    await settle('draft', { error: cap });
+    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: cap });
+    return { status: 'held', reason: cap };
+  }
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 86_400_000), u.timezone, d.channel, s.random).notBefore,
@@ -1144,7 +1210,7 @@ async function pacedInviteCapReached(
 type Approval = {
   actor: string;
   action: string;
-  details: { hash?: string; paced?: boolean; clicked_at?: string };
+  details: { hash?: string; paced?: boolean; clicked_at?: string; send_at?: string; picked_time?: boolean };
   created_at: Date;
 };
 

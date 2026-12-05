@@ -3,11 +3,14 @@
  *   POST /drafts/compose {personId, kind, goalId?, channel, replyToMessageId?}  → {draft}; channel gmail, linkedin,
  *                                                       instagram or x (plan 43: a tap to send; Instagram's `note`
  *                                                       when it will land in their requests)
- *   POST /drafts/approve {draftId, sendAt?, confirm?, body?, subject?, attachments?, write?, paced?, clickedAt?}
+ *   POST /drafts/approve {draftId, sendAt?, pickedTime?, confirm?, body?, subject?, attachments?, write?, paced?,
+ *                         clickedAt?}
  *                                                    → {draft}; no sendAt = the next send window; LinkedIn needs
  *                                                       confirm: true and goes at once, or with paced: true (Send to
  *                                                       many's one click) at its sendAt, paced after the others and
- *                                                       checked again right before it goes; due now = sent now; a body or
+ *                                                       checked again right before it goes (paced only with pacing on,
+ *                                                       PACING_ENABLED in core; off, a later sendAt needs pickedTime:
+ *                                                       the student's own Schedule send, email only); due now = sent now; a body or
  *                                                       subject approves the student's words and keeps the edit;
  *                                                       `write` {personId, kind, channel: 'linkedin'} with confirm
  *                                                       and body: a LinkedIn message the student wrote in the app
@@ -191,6 +194,7 @@ async function approve(ctx: Ctx): Promise<Response> {
     sendAt: typeof b.sendAt === 'string' ? b.sendAt : undefined,
     confirm: b.confirm === true,
     ...(b.paced === true ? { paced: true } : {}),
+    ...(b.pickedTime === true ? { pickedTime: true } : {}),
     ...(typeof b.clickedAt === 'string' ? { clickedAt: b.clickedAt } : {}),
     ...(typeof b.undoSec === 'number' ? { undoSec: b.undoSec } : {}),
     // the words as the student left them (plan 29 §B2.4)
