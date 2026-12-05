@@ -26,9 +26,7 @@ async function home(page: Page) {
 }
 
 test.describe('the people table in the chat column (CA-17)', () => {
-  test('fits the column at 1280 with the match and the button in view, and scrolls on a phone', async ({
-    page,
-  }) => {
+  test('fits the column at 1280 with the match and the button in view', async ({ page }) => {
     test.setTimeout(150_000);
     await home(page);
     await ask(page, 'Cornell alumni at Stripe');
@@ -63,17 +61,49 @@ test.describe('the people table in the chat column (CA-17)', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
   });
 
-  test('at 390 the table still says it goes on, and the button stays in reach', async ({ page }) => {
-    test.setTimeout(150_000);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await home(page);
-    await ask(page, 'Cornell alumni at Stripe');
-    const table = page.getByTestId('find-results');
-    await expect(table).toBeVisible({ timeout: 60_000 });
-    await expect(table).toHaveAttribute('data-more', 'true');
-    await shot(page, 'table-390');
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  });
+  // (changed on purpose: the card used to scroll sideways on a phone and fade its right edge to say so; it now lays
+  // its columns out for the room it has, so nothing is cut off and nothing scrolls)
+  for (const [width, height, layout] of [
+    [700, 800, 'column'],
+    [390, 844, 'under'],
+  ] as const)
+    test(`at ${width} every column fits the card: nothing is cut off and nothing scrolls sideways`, async ({
+      page,
+    }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width, height });
+      await home(page);
+      await ask(page, 'Cornell alumni at Stripe');
+      const table = page.getByTestId('find-results');
+      await expect(table).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('composer-stop')).toHaveCount(0);
+      await expect(table).toHaveAttribute('data-layout', new RegExp(`^${layout}`));
+      const fit = await table.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+      expect(fit.scroll, `table scrolls: ${JSON.stringify(fit)}`).toBeLessThanOrEqual(fit.client + 1);
+      await expect(table).not.toHaveAttribute('data-more', /.*/);
+      // every cell of the first row that is shown ends inside the box
+      const box = (await table.boundingBox())!;
+      const ends = await page
+        .getByTestId('find-result')
+        .first()
+        .evaluate((tr) =>
+          [...tr.children]
+            .map((c) => c.getBoundingClientRect())
+            .filter((r) => r.width > 0)
+            .map((r) => r.right),
+        );
+      for (const right of ends) expect(right).toBeLessThanOrEqual(box.x + box.width + 1);
+      const first = page.getByTestId('find-result').first();
+      // the way in is still said: in its column, or under the job when the card is narrow
+      const path =
+        layout === 'under'
+          ? first.getByTestId('find-path-under').getByTestId('result-path')
+          : first.getByTestId('result-path');
+      await expect(path).toBeVisible();
+      await expect(first.getByTestId('find-name')).toBeVisible();
+      await shot(page, `table-${width}`);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
 });
 
 test.describe('company cards', () => {

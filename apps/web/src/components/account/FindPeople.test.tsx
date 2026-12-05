@@ -2,7 +2,9 @@
  * Find people as a table: one sentence is read into filters and criteria, the results list the student's own people
  * and new ones together with a match, a path and an answer per criterion; the two dialogs change the search and run
  * it again; a new person is saved alone or with others, or, when the student's LinkedIn can send, asked to connect
- * with one click (the button says which); an address is looked up only when asked (plan 35 C3).
+ * with one click (the button says which); an address is looked up only when asked (plan 35 C3), and the mail mark
+ * opens Orbit's own draft to them over the table (never the computer's mail app). Under the table there is no count
+ * of who is known and who is new, and no line about how far the reading got: a "Show more" button reads on.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -25,6 +27,20 @@ const sourcing = vi.hoisted(() => ({
   requestsWaiting: vi.fn(),
 }));
 const hints = vi.hoisted(() => ({ suggestFilter: vi.fn() }));
+const mail = vi.hoisted(() => ({ emailDraftFor: vi.fn() }));
+vi.mock('../../engine/emailDraft', () => mail);
+// the draft panel is tested on its own (DraftDrawer.panel.test.tsx): here it only says which draft is open
+vi.mock('../DraftDrawer', async (orig) => ({
+  ...(await orig<typeof import('../DraftDrawer')>()),
+  DraftPanel: ({ id, onClose }: { id?: string; onClose: () => void }) =>
+    id ? (
+      <div data-testid="draft-panel" data-draft={id}>
+        <button type="button" data-testid="draft-panel-close" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    ) : null,
+}));
 const batch = vi.hoisted(() => ({ createBatch: vi.fn(), linkedInBatchReady: vi.fn() }));
 vi.mock('../../engine/batch', () => batch);
 const warm = vi.hoisted(() => ({
@@ -262,7 +278,12 @@ describe('Find people: the results table', () => {
     expect($('result-path', b!)!.textContent).toContain('Sam Warm');
     expect($('find-thumb', b!)!.dataset.answer).toBe('unknown');
     expect($('find-add', b!)).not.toBeNull();
-    expect($('find-split')!.textContent).toBe('1 you already know, 1 new.');
+    // nothing under the table counts who is known and who is new (the line was removed), and with nothing else to
+    // say there is nothing there at all
+    expect($('find-split')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/you already know/);
+    expect($('find-quiet')!.textContent).toBe('');
+    expect($('find-more')).toBeNull();
   });
 
   it('a row says who they are under their name, and the path names who to go through and why', async () => {
@@ -342,11 +363,11 @@ describe('Find people: the search is still there after the page was away', () =>
     root = createRoot(host);
   };
 
-  it('V-15: a card that lists the first rows says how many there are in all, the number the line under it splits', async () => {
-    // the chat keeps 3 of 60 people it knows: "3 matches" over "60 you already know" read as two different numbers
+  it('V-15: a card that lists the first rows says how many there are in all', async () => {
+    // the chat keeps 3 of 60 people it knows: the header says both numbers, and no line under the table says another
     await searchFor([own, fresh, other], { counts: { network: 60, outside: 0 } });
     expect($('find-count')?.textContent).toBe('3 of 60 matches');
-    expect($('find-split')?.textContent).toBe('60 you already know.');
+    expect($('find-split')).toBeNull();
     // nothing left out: the plain count
     leave();
     await searchFor([own, other], { counts: { network: 2, outside: 0 } });
@@ -1262,51 +1283,210 @@ describe('Find people: adding and emails', () => {
     expect($('find-add')).not.toBeNull();
   });
 
-  it('an address is looked up only on the tap, and the found one replaces the button', async () => {
+  it('an address is looked up only on the tap; found, they are saved and the draft to them opens over the table', async () => {
     sourcing.findEmail.mockResolvedValue({
       ok: true,
       value: { email: 'maya@seedfund.vc', emailConfidence: 'verified', emailStatus: 'found' },
     });
+    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p77' }] });
+    mail.emailDraftFor.mockResolvedValue({ kind: 'draft', draft: { id: 'd1' }, reopened: false });
     await searchFor([fresh]);
     expect(sourcing.findEmail).not.toHaveBeenCalled();
+    expect($('find-email-lookup')!.getAttribute('title')).toBe('Find their email and write to them');
     await click($('find-email-lookup'));
+    await until(() => !!$('draft-panel'), 'the draft to open');
     expect(sourcing.findEmail).toHaveBeenCalledWith({ id: 'u1' }, { recommendationId: 'r1' });
     expect($('find-email-lookup')).toBeNull();
-    expect($('find-email')!.getAttribute('href')).toBe('mailto:maya@seedfund.vc');
-    expect($('find-email')!.getAttribute('title')).toBe('maya@seedfund.vc');
+    // the mark is a button that opens the draft in Orbit, no longer a mailto link that opened the computer's mail app
+    const mark = $('find-email')!;
+    expect(mark.tagName).toBe('BUTTON');
+    expect(mark.getAttribute('href')).toBeNull();
+    expect(mark.getAttribute('title')).toBe('Write to maya@seedfund.vc');
+    expect(document.body.querySelector('a[href^="mailto:"]')).toBeNull();
+    // a draft is written to a person: someone new is saved on the way, with no "saved" toast of its own
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
+    expect(mail.emailDraftFor).toHaveBeenCalledTimes(1);
+    expect(mail.emailDraftFor.mock.calls[0]!.slice(0, 2)).toEqual([{ id: 'u1', school: 'Berkeley' }, 'p77']);
+    expect($('draft-panel')!.dataset.draft).toBe('d1');
+    // closing the panel leaves the table as it was
+    await click($('draft-panel-close'));
+    expect($('draft-panel')).toBeNull();
+    expect($$('find-result')).toHaveLength(1);
   });
 
-  it('someone already in Orbit with no address has the greyed logo too, and a click looks theirs up', async () => {
+  it('someone already in Orbit with no address has the greyed logo too; a click looks theirs up and opens the draft', async () => {
     sourcing.findEmail.mockResolvedValue({
       ok: true,
       value: { email: 'ana@accel.com', emailConfidence: 'pattern', emailStatus: 'found' },
     });
+    mail.emailDraftFor.mockResolvedValue({ kind: 'draft', draft: { id: 'd2' }, reopened: false });
     await searchFor([own]);
     const lookup = $('find-email-lookup')!;
-    expect(lookup.getAttribute('title')).toBe('Find their email');
+    expect(lookup.getAttribute('title')).toBe('Find their email and write to them');
     expect(lookup.querySelector('svg')!.getAttribute('class')).toContain('grayscale');
     await click(lookup);
+    await until(() => !!$('draft-panel'), 'the draft to open');
     expect(sourcing.findEmail).toHaveBeenCalledWith({ id: 'u1' }, { personId: 'p1' });
-    // found: the logo in colour, a link to write to them
-    expect($('find-email')!.getAttribute('href')).toBe('mailto:ana@accel.com');
+    // found: the logo in colour, a button that writes to them
+    expect($('find-email')!.tagName).toBe('BUTTON');
+    expect($('find-email')!.getAttribute('title')).toBe(
+      "Write to ana@accel.com (the company's usual pattern)",
+    );
     expect($('find-email')!.querySelector('svg')!.getAttribute('class')).not.toContain('grayscale');
+    // they are in People already: nobody is saved again
+    expect(sourcing.addSourced).not.toHaveBeenCalled();
+    expect(mail.emailDraftFor.mock.calls[0]![1]).toBe('p1');
+    expect($('draft-panel')!.dataset.draft).toBe('d2');
   });
 
-  it('a miss says no email was found; someone with an address shows no lookup', async () => {
+  it('a miss says no email was found and opens nothing; someone with an address needs no lookup', async () => {
     sourcing.findEmail.mockResolvedValue({ ok: true, value: { emailStatus: 'not found' } });
+    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p88' }] });
+    mail.emailDraftFor.mockResolvedValue({ kind: 'draft', draft: { id: 'd3' }, reopened: true });
     await searchFor([
       fresh,
       { ...other, email: 'leo@fund.vc', emailConfidence: 'guess', emailStatus: undefined },
     ]);
     expect($$('find-email-lookup')).toHaveLength(1);
-    expect($('find-email')!.getAttribute('title')).toBe('leo@fund.vc (a guess, not confirmed)');
+    expect($('find-email')!.getAttribute('title')).toBe('Write to leo@fund.vc (a guess, not confirmed)');
     await click($('find-email-lookup'));
+    await until(() => !!$('find-email-none'), 'the miss to show');
     // still the greyed logo, and a click looks again
     expect($('find-email-none')!.getAttribute('aria-label')).toBe(
       'No email found for Maya Chen yet. Look again',
     );
     expect($('find-email-none')!.querySelector('svg')!.getAttribute('class')).toContain('grayscale');
+    // the miss is said, nobody is saved, and no draft opens
+    expect($('toasts')!.textContent).toContain('No email found for Maya Chen yet.');
+    expect(sourcing.addSourced).not.toHaveBeenCalled();
+    expect(mail.emailDraftFor).not.toHaveBeenCalled();
+    expect($('draft-panel')).toBeNull();
     await click($('find-email-none'));
+    await until(() => sourcing.findEmail.mock.calls.length === 2, 'the second lookup');
+    // the one with an address: the draft opens, and nothing is looked up
+    await click($('find-email'));
+    await until(() => !!$('draft-panel'), 'the draft to open');
     expect(sourcing.findEmail).toHaveBeenCalledTimes(2);
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r2'], { pipeline: true });
+    expect(mail.emailDraftFor.mock.calls[0]![1]).toBe('p88');
+    expect($('draft-panel')!.dataset.draft).toBe('d3');
+  });
+
+  it('two fast presses on the mail mark write one draft, and the rest of the table stays in use meanwhile', async () => {
+    let done: (v: unknown) => void = () => {};
+    mail.emailDraftFor.mockReturnValue(new Promise((res) => (done = res)));
+    await searchFor([{ ...own, email: 'ana@accel.com', emailStatus: undefined }, fresh]);
+    await click($('find-email'));
+    await click($('find-email'));
+    expect(mail.emailDraftFor).toHaveBeenCalledTimes(1);
+    // only that mark waits: it spins, and the other rows can still be picked
+    expect($('find-email')!.hasAttribute('disabled')).toBe(true);
+    await click($('find-pick', $$('find-result')[1]!));
+    expect($('find-picked')!.textContent).toContain('1 picked');
+    await act(async () => done({ kind: 'draft', draft: { id: 'd4' }, reopened: false }));
+    await until(() => !!$('draft-panel'), 'the draft to open');
+    expect($('find-email')!.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('an email that could not be started says so, and nothing opens', async () => {
+    mail.emailDraftFor.mockResolvedValue({ kind: 'no_way_to_reach' });
+    await searchFor([{ ...own, email: 'ana@accel.com', emailStatus: undefined }]);
+    await click($('find-email'));
+    await until(() => !!$('toasts')?.textContent, 'the toast');
+    expect($('toasts')!.textContent).toContain('Orbit could not start an email to Ana Own.');
+    expect($('draft-panel')).toBeNull();
+  });
+});
+
+describe('Find people: under the table, and while it loads', () => {
+  const READ =
+    'Orbit has read 0 of 3 people who pass the filters against "woman name" so far. Search again to read more.';
+
+  it('how far the reading got is never said; "Show more" reads on with the same search and keeps the picks', async () => {
+    await searchFor([own, fresh], { notes: [READ, 'Not searched yet: Apollo.'], unread: 3 });
+    // the line is gone, and what else there is to say stays
+    expect(document.body.textContent).not.toContain('Orbit has read');
+    expect(document.body.textContent).not.toContain('Search again to read more');
+    expect($('find-quiet')!.textContent).toBe('Not searched yet: Apollo.');
+    expect($('find-more')!.textContent).toBe('Show more');
+    await click($('find-pick', $$('find-result')[1]!));
+    expect($('find-picked')!.textContent).toContain('1 picked');
+
+    search.runPeopleSearch.mockResolvedValue(result([own, fresh, other]));
+    await click($('find-more'));
+    await until(() => $$('find-result').length === 3, 'the longer list');
+    // the same filters and criteria, searched again: that is what reads more of them
+    expect(search.runPeopleSearch).toHaveBeenCalledTimes(2);
+    expect(search.runPeopleSearch.mock.calls[1]![1]).toEqual(search.runPeopleSearch.mock.calls[0]![1]);
+    expect(search.interpretAsk).toHaveBeenCalledTimes(1);
+    expect($('find-picked')!.textContent).toContain('1 picked');
+    // everyone has been read now: the button goes
+    expect($('find-more')).toBeNull();
+  });
+
+  it('a table kept in an older chat still has the line in its notes: it is not shown, and the button is', async () => {
+    const seed = { query: 'seed investors', result: result([own, fresh], { notes: [READ] }) };
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <FindPeople userId="u1" storeKey="chat-find:tool-old" seed={seed} embedded />
+          </ToastProvider>
+        </MemoryRouter>,
+      );
+    });
+    expect($$('find-result')).toHaveLength(2);
+    expect(document.body.textContent).not.toContain('Orbit has read');
+    expect($('find-quiet')!.textContent).toBe('');
+    expect($('find-more')!.textContent).toBe('Show more');
+  });
+
+  it('nobody found and only the reading line to say: the empty state keeps its own words', async () => {
+    await searchFor([], { notes: [READ] });
+    expect($('find-empty')!.textContent).toContain('No one found yet');
+    expect(document.body.textContent).not.toContain('Orbit has read');
+  });
+
+  it('the first search shows the comet beside its words; a search over rows keeps them, dimmed, under a comet', async () => {
+    let finish: (r: PeopleSearchResult) => void = () => {};
+    search.runPeopleSearch.mockReturnValue(new Promise<PeopleSearchResult>((res) => (finish = res)));
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <FindPeople userId="u1" />
+          </ToastProvider>
+        </MemoryRouter>,
+      );
+    });
+    await type($('find-query') as HTMLInputElement, 'seed investors');
+    await click($('find-search'));
+    // nothing to show yet: the words, with the comet, where the table will be
+    expect($('find-busy')!.tagName).toBe('P');
+    expect($('find-busy')!.textContent).toBe('Searching your network and beyond…');
+    expect($('find-comet', $('find-busy')!)!.tagName.toLowerCase()).toBe('svg');
+    expect($('find-comet-edge')).toBeNull();
+    await act(async () => finish(result([own, fresh], { unread: 2 })));
+    expect($('find-busy')).toBeNull();
+    expect($('find-count')!.textContent).toBe('2 matches');
+
+    // searching again over rows: they stay, the count's place says so, and nothing is put above the table
+    search.runPeopleSearch.mockReturnValue(new Promise<PeopleSearchResult>((res) => (finish = res)));
+    await click($('find-more'));
+    expect($$('find-result')).toHaveLength(2);
+    const busy = $('find-busy')!;
+    expect(busy.textContent).toBe('Searching…');
+    expect(busy.closest('[data-testid="find-tools"]')).not.toBeNull();
+    expect($('find-comet', busy)).not.toBeNull();
+    expect($('find-count')).toBeNull();
+    const edge = $('find-comet-edge')!;
+    expect(edge.parentElement).toBe($('find-results')!.parentElement);
+    expect(edge.parentElement!.className).toContain('opacity-70');
+    expect($('find-more')).toBeNull();
+    await act(async () => finish(result([own, fresh, other])));
+    expect($('find-busy')).toBeNull();
+    expect($('find-comet-edge')).toBeNull();
+    expect($('find-results')!.parentElement!.className).not.toContain('opacity-70');
+    expect($('find-count')!.textContent).toBe('3 matches');
   });
 });

@@ -40,6 +40,7 @@ import {
   formOf,
   INTERPRET_SYSTEM,
   interpretAsk,
+  isReadSoFarNote,
   matchOfChecks,
   matchOfSourced,
   newCriterion,
@@ -944,6 +945,9 @@ describe('one run: the network and beyond, as one list', () => {
         '1 more of your people pass the filters, but nothing Orbit has on them says "Works at a venture capital firm". Make it a nice to have to list them too.',
         'Orbit has read 2 of 3 people who pass the filters against "Works at a venture capital firm" so far. Search again to read more.',
       ]);
+      // the table does not show that last line: it has the count instead, for its "Show more" button
+      expect(r.unread).toBe(1);
+      expect(r.notes.map(isReadSoFarNote)).toEqual([false, true]);
       expect(r.unchecked).toBe(false);
       expect(net.runNetworkSearch.mock.calls[0]![2]).toMatchObject({ screen: true });
     });
@@ -1004,6 +1008,8 @@ describe('one run: the network and beyond, as one list', () => {
       expect(r.notes).toEqual([
         'Orbit has read 3 of your 4 people against all of your criteria so far. Search again to read more.',
       ]);
+      expect(r.unread).toBe(1);
+      expect(r.notes.every(isReadSoFarNote)).toBe(true);
     });
 
     it('a nice-to-have nobody read is a dash that says so, never a thumb, and keeps the person listed', async () => {

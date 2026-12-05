@@ -1,73 +1,77 @@
 /**
- * Orbit's own "working on it": a comet going round a thin orbit, the logo's tilted ring, with a soft tail behind it.
- * Flat, in ink and green, drawn in the page (no library, no image). It takes a fixed box, so nothing moves when it
- * appears. With reduced motion the comet rests on its orbit and nothing moves (styles: `.comet-*`).
+ * Orbit's own "working on it": a comet flying along a thin arc, a soft green tail behind an ink head, again and
+ * again. Flat, drawn in the page (no library, no image). It takes a fixed box, so nothing moves when it appears. With
+ * reduced motion the comet rests part of the way along its arc and nothing moves (styles: `.comet-*`).
  *
- * `CometLoader` is the small mark that sits beside a line of words ("Searching your network…"). `CometEdge` is the
- * same comet crossing the top edge of a box that is being filled again (a table whose rows stay, dimmed, while a new
- * search runs): put it inside a `relative` box.
+ * `CometLoader` is the small mark that sits beside a line of words ("Searching…"). `CometEdge` is the same comet
+ * crossing the top edge of a box that is being filled again (a table whose rows stay, dimmed, while a new search
+ * runs): put it inside a `relative` box.
  */
 import type { CSSProperties } from 'react';
 import { cx } from './index';
 
-/** The orbit's length, in the units the dashes are cut in. */
-const ORBIT = 100;
+/** The arc the comet flies: low at both ends, in a box twice as wide as it is tall. */
+const ARC = 'M2 13.5 C9 2.5, 23 2.5, 30 13.5';
+/** The arc's length, in the units the dashes are cut in. */
+const LENGTH = 100;
+/** A gap longer than the flight, so no dash comes round again while the comet is in view. */
+const GAP = 300;
 
 /** The tail, longest and faintest first: each ends where the comet's head is, so together they fade out behind it. */
-const TAIL: { length: number; width: number; opacity: number }[] = [
-  { length: 34, width: 1.4, opacity: 0.22 },
-  { length: 20, width: 1.8, opacity: 0.45 },
-  { length: 9, width: 2.2, opacity: 0.9 },
+const TAIL: { length: number; opacity: number }[] = [
+  { length: 40, opacity: 0.16 },
+  { length: 28, opacity: 0.3 },
+  { length: 17, opacity: 0.5 },
+  { length: 8, opacity: 0.9 },
 ];
 
 export function CometLoader({
-  size = 20,
+  size = 28,
   label,
   className,
   testId,
 }: {
+  /** how wide the mark is; it is half as tall */
   size?: number;
   /** said to a screen reader; without it the mark is decoration beside words that already say it */
   label?: string;
   className?: string;
   testId?: string;
 }) {
-  const ring = { cx: 16, cy: 16, rx: 13, ry: 6.2, transform: 'rotate(-25 16 16)', fill: 'none' };
+  const line = { d: ARC, fill: 'none', strokeLinecap: 'round' as const };
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox="0 0 32 16"
       width={size}
-      height={size}
+      height={size / 2}
       className={cx('comet-loader inline-block shrink-0 align-middle', className)}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
       data-testid={testId}
     >
-      <ellipse {...ring} stroke="var(--color-line)" strokeWidth={1.4} />
+      <path {...line} stroke="var(--color-line)" strokeWidth={1.2} />
       {TAIL.map((t) => (
-        <ellipse
+        <path
           key={t.length}
-          {...ring}
-          pathLength={ORBIT}
-          className="comet-orbit"
+          {...line}
+          pathLength={LENGTH}
+          className="comet-arc"
           stroke="var(--color-good)"
-          strokeWidth={t.width}
+          strokeWidth={2}
           strokeOpacity={t.opacity}
-          strokeLinecap="round"
-          strokeDasharray={`${t.length} ${ORBIT - t.length}`}
+          strokeDasharray={`${t.length} ${GAP}`}
           style={{ '--comet-from': `${t.length}px` } as CSSProperties}
         />
       ))}
-      {/* the head: a dash of no length with a round cap is a dot, and it rides the same orbit */}
-      <ellipse
-        {...ring}
-        pathLength={ORBIT}
-        className="comet-orbit"
+      {/* the head: a dash of no length with a round cap is a dot, and it flies the same arc */}
+      <path
+        {...line}
+        pathLength={LENGTH}
+        className="comet-arc"
         stroke="var(--color-ink)"
         strokeWidth={4}
-        strokeLinecap="round"
-        strokeDasharray={`0.01 ${ORBIT - 0.01}`}
+        strokeDasharray={`0.01 ${GAP}`}
         style={{ '--comet-from': '0px' } as CSSProperties}
       />
     </svg>

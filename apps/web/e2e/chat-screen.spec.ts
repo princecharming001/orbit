@@ -326,15 +326,17 @@ test.describe('the phone layout (CH-28)', () => {
     // in a conversation the fixed-commands line is gone, and the thread keeps the room
     await expect(page.getByTestId('router-note')).toBeHidden();
     await shot(page, 'ch28-after-drafts-390');
-    // a table wider than its card fades at its right edge until it is scrolled to the end
+    // (changed on purpose: the people table in a chat card used to be wider than a phone and fade at its right edge
+    // until it was scrolled; it now lays its columns out for the card, so there is nothing to scroll to and no fade)
     await page.getByTestId('mobile-new-chat').click();
     await ask(page, 'Cornell alumni at Stripe');
     const table = page.getByTestId('find-results');
     await expect(table).toBeVisible({ timeout: 60_000 });
-    await expect(table).toHaveAttribute('data-more', 'true');
-    await shot(page, 'ch28-after-table-390');
-    await table.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+    await expect(table).toHaveAttribute('data-layout', /^under/);
     await expect(table).not.toHaveAttribute('data-more', /.*/);
+    const fit = await table.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(fit.scroll, `table scrolls: ${JSON.stringify(fit)}`).toBeLessThanOrEqual(fit.client + 1);
+    await shot(page, 'ch28-after-table-390');
   });
 });
 
