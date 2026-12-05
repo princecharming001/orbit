@@ -33,6 +33,7 @@ import { copyText } from '../../../components/approve';
 import { InPanel } from '../../../components/BackLink';
 import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
 import { CompanyPeopleFound } from '../../../components/CompanyPeopleFound';
+import { ConversationPeek } from '../../../components/ConversationPeek';
 import {
   DraftEditor,
   OFFLINE_SEND,
@@ -1294,15 +1295,61 @@ function BriefReason({ s }: { s: Suggestion }) {
   );
 }
 
+/**
+ * The question, once: the row's second line. Hover (a tap on a phone) shows the last few messages with them, and a
+ * press inside opens the conversation. No title attribute: the browser's own tooltip lagged behind the pointer and
+ * showed another row's question.
+ */
 function AskedLine({ s }: { s: Suggestion }) {
   const q = useAskedQuestion(s);
-  return (
+  const line = (
     <div
-      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5"
-      title={q}
+      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5 cursor-default"
       data-testid="brief-asked"
     >
       Asked: "{q}"
+    </div>
+  );
+  return s.personId ? (
+    <ConversationPeek personId={s.personId} className="min-w-0">
+      {line}
+    </ConversationPeek>
+  ) : (
+    line
+  );
+}
+
+/**
+ * Questions from people whose messages read as sales: never a row or a count, one collapsed line at the end. Opening
+ * it names them, each a link to their page, in case one is a real person.
+ */
+function SalesLine({ people }: { people: { personId: string; name: string }[] }) {
+  const [open, setOpen] = useState(false);
+  if (!people.length) return null;
+  return (
+    <div className="mt-1.5 text-[12.5px] text-ink-3" data-testid="brief-sales">
+      <button
+        type="button"
+        className="inline-flex items-center gap-0.5 hover:text-ink"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        data-testid="brief-sales-toggle"
+      >
+        {people.length === 1 ? '1 sales message' : `${people.length} sales messages`}
+        <ChevronDown size={13} className={open ? 'rotate-180' : ''} aria-hidden />
+      </button>
+      {open && (
+        <p className="mt-0.5" data-testid="brief-sales-list">
+          {people.map((p, i) => (
+            <span key={p.personId}>
+              {i > 0 && ', '}
+              <Link to={`/people/${p.personId}`} className="text-ink-2 hover:underline">
+                {p.name}
+              </Link>
+            </span>
+          ))}
+        </p>
+      )}
     </div>
   );
 }
@@ -1415,7 +1462,7 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
     ...pending.filter((x) => x.kind !== 'needs_you' && !isMessageSuggestion(x.kind)),
   ];
   const messages = pending.filter((x) => isMessageSuggestion(x.kind));
-  const { nextUp, waiting, week, toSend } = readBriefExtras(env.data);
+  const { nextUp, waiting, week, toSend, sales } = readBriefExtras(env.data);
   // messages with no card here (one started, one opened, a batch) are in the title's count and in Drafts, not in rows
   const messageCount = messages.length + (toSend?.extra ?? 0);
   const shownMessages = messages.slice(0, Math.max(2, 3 - decisions.length));
@@ -1492,6 +1539,7 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
           )}
         </p>
       )}
+      <SalesLine people={sales} />
     </GlassCard>
   );
 }
