@@ -65,6 +65,8 @@ test.describe('Prep closes to the page underneath', () => {
     await expect(page).toHaveURL(/\/people\/[^/?]+$/);
     await page.getByTestId('prep-open').click();
     await expect(deck(page)).toBeVisible();
+    // Escape reaches the deck once it has built its first card and taken the focus
+    await expect(deck(page)).toHaveAttribute('data-step', /^[a-z_]+$/);
     await expect(page).toHaveURL(/prep=1/);
     await page.keyboard.press('Escape');
     await expect(deck(page)).toHaveCount(0);
@@ -81,6 +83,8 @@ test.describe('Prep closes to the page underneath', () => {
     await expect(brief).toBeVisible({ timeout: 30_000 });
     await brief.getByTestId('brief-open').filter({ hasText: 'Prep' }).first().click();
     await expect(deck(page)).toBeVisible();
+    // Escape reaches the deck once it has built its first card and taken the focus
+    await expect(deck(page)).toHaveAttribute('data-step', /^[a-z_]+$/);
     // still the chat's page: no profile was opened to show it
     await expect(page).not.toHaveURL(/\/people\//);
     await page.keyboard.press('Escape');
