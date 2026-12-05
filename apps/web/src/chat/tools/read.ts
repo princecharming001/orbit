@@ -312,11 +312,17 @@ export const getTodayBrief = defineTool({
     // questions from people whose messages read as sales: one quiet line at the end, never a row or a count
     const salesSeen = new Set<string>();
     const sales: { personId: string; name: string }[] = [];
+    // a question still open, or one put away this week because its sender was flagged as a cold pitch
+    const salesQuestion = (s: Suggestion) =>
+      s.status === 'pending' ||
+      (s.status === 'expired' &&
+        s.expiredReason === 'cold_pitch' &&
+        now.getTime() - new Date(s.decidedAt ?? s.createdAt).getTime() < 7 * DAY);
     for (const s of suggestions) {
       const pid = s.personId;
       if (
         s.kind !== 'needs_you' ||
-        s.status !== 'pending' ||
+        !salesQuestion(s) ||
         s.payload.closed ||
         !pid ||
         !quiet.has(pid) ||

@@ -187,6 +187,18 @@ describe('the today brief leaves sales questions out', () => {
     expect(JSON.stringify(model)).not.toMatch(/payroll|SEO|product discovery/);
   });
 
+  it('after the sweep flags them and puts their cards away, the line still names them', async () => {
+    const { refreshColdPitches } = await import('../../engine/coldPitch');
+    await refreshColdPitches(user.id, NOW);
+    const flagged = (await db.people.toArray()).filter((p) => p.coldPitch?.verdict === 'pitch');
+    expect(flagged.map((p) => p.displayName).sort()).toEqual(SALES);
+    const env = await execute('get_today_brief', {}, makeCtx(user, { now: NOW }));
+    const ui = (env.data as { ui: BriefUi }).ui;
+    expect(ui.cards.filter((c) => c.kind === 'needs_you')).toHaveLength(4);
+    expect(ui.sales.map((s) => s.name).sort()).toEqual(SALES);
+    expect(ui.toSend.decisions).toBe(4);
+  });
+
   it('every other count says the same: the shared waiting read and the morning deck', async () => {
     const w = await readWaiting(user.id, NOW);
     expect(
