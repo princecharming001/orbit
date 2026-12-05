@@ -40,6 +40,7 @@ import {
   formOf,
   INTERPRET_SYSTEM,
   interpretAsk,
+  isReadSoFarNote,
   matchOfChecks,
   matchOfSourced,
   newCriterion,
@@ -717,15 +718,23 @@ describe('one run: the network and beyond, as one list', () => {
   const people = new Map([
     [
       'p1',
-      { id: 'p1', currentTitle: 'Partner', currentOrganizationRaw: 'Accel', linkedinUrl: 'https://li/p1' },
+      {
+        id: 'p1',
+        currentTitle: 'Partner',
+        currentOrganizationRaw: 'Accel',
+        linkedinUrl: 'https://li/p1',
+        linkedinConnectedOn: '2025-03-01',
+      },
     ],
     ['p2', { id: 'p2', headline: 'Investing in climate' }],
+    // being warmed up: views and likes from the student, a request not yet accepted
+    ['p5', { id: 'p5', strengthBreakdown: { counts: { linkedin_reaction_out: 3, linkedin_out: 1 } } }],
   ]);
   const world = {
     people,
     ctx: {
       rel: (id: string) =>
-        id === 'p1'
+        id === 'p1' || id === 'p5'
           ? { band: 'strong', touches: {}, tags: [] }
           : { band: 'faint', touches: {}, tags: [], mutualFriends: ['Henry Allen'] },
     },
@@ -944,6 +953,9 @@ describe('one run: the network and beyond, as one list', () => {
         '1 more of your people pass the filters, but nothing Orbit has on them says "Works at a venture capital firm". Make it a nice to have to list them too.',
         'Orbit has read 2 of 3 people who pass the filters against "Works at a venture capital firm" so far. Search again to read more.',
       ]);
+      // the table does not show that last line: it has the count instead, for its "Show more" button
+      expect(r.unread).toBe(1);
+      expect(r.notes.map(isReadSoFarNote)).toEqual([false, true]);
       expect(r.unchecked).toBe(false);
       expect(net.runNetworkSearch.mock.calls[0]![2]).toMatchObject({ screen: true });
     });
@@ -1004,6 +1016,8 @@ describe('one run: the network and beyond, as one list', () => {
       expect(r.notes).toEqual([
         'Orbit has read 3 of your 4 people against all of your criteria so far. Search again to read more.',
       ]);
+      expect(r.unread).toBe(1);
+      expect(r.notes.every(isReadSoFarNote)).toBe(true);
     });
 
     it('a nice-to-have nobody read is a dash that says so, never a thumb, and keeps the person listed', async () => {
@@ -1074,8 +1088,27 @@ describe('one run: the network and beyond, as one list', () => {
       currentTitle: 'Partner',
       currentOrganizationRaw: 'Accel',
       linkedinUrl: 'https://li/p1',
+      linkedinConnectedOn: '2025-03-01',
     } as never);
     await db.organizations.clear();
+  });
+
+  it('someone in People the student is only warming up is never "You know them", and no path starts with them', async () => {
+    network([row('p5', 'Saum Warming', 'strong', [check('position:0', 'yes')])]);
+    src.searchPeople.mockResolvedValue({
+      ok: true,
+      value: {
+        batchId: 'b',
+        relaxed: [],
+        unconfigured: [],
+        // found outside too, in People but not known (no tier 1): no "You know them" either
+        results: [sourced({ id: 'r9', name: 'Lee Found', knownPersonId: 'p6', tier: 5 })],
+      },
+    });
+    const r = await runPeopleSearch({ id: 'u1', school: '' }, asked);
+    const saum = r.rows.find((x) => x.name === 'Saum Warming')!;
+    expect(saum.path).toBeUndefined();
+    expect(r.rows.find((x) => x.name === 'Lee Found')!.path).toBeUndefined();
   });
 
   it("joins both, the student's own first on a tie, and a known person found outside is listed once", async () => {

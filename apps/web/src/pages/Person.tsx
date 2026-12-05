@@ -19,6 +19,7 @@ import {
   TIE_BAND_LABELS,
   TOUCHPOINT_LABELS,
   tieBand,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoints } from 'lucide-react';
@@ -62,6 +63,7 @@ import {
 } from '../engine/calendarInvite';
 import { conversationWith } from '../engine/conversation';
 import { composeDraft, discardDraft as discardDraftRow, lastInboundOf, restoreDraft } from '../engine/drafts';
+import { emailDraftFor } from '../engine/emailDraft';
 import { enrichOnView } from '../engine/enrichment';
 import {
   addFact,
@@ -305,12 +307,16 @@ export function PersonPage() {
   // a reply Orbit drafted for them waits in the Messages tab's box; elsewhere on the page one line points to it
   const replyWaiting = waiting.find(composesHere);
   const edgesQ = useLiveQuery(
-    () => (id ? db.edges.where('personAId').equals(id).or('personBId').equals(id).toArray() : []),
+    // living in the same city is no reason to list someone here: an old same-city row is left out
+    async () =>
+      id
+        ? withoutRetiredTies(
+            await db.edges.where('personAId').equals(id).or('personBId').equals(id).toArray(),
+          )
+        : [],
     [id],
   );
   const edges = edgesQ ?? [];
-  const affs =
-    useLiveQuery(() => (id ? db.affiliations.where('personId').equals(id).toArray() : []), [id]) ?? [];
   // a referral ask is offered only when something on record makes it fit: their offer to refer or pass the resume
   // along, or the student's application to their company
   const referralFits =
@@ -548,6 +554,14 @@ export function PersonPage() {
       setComposing(r.draft.kind);
     });
   };
+  /** Their address on this page: Orbit's own email to them opens in the composer here, not the computer's mail app. */
+  const emailThem = () =>
+    drafting.run('compose:email', `Writing to ${person.firstName}…`, async () => {
+      const r = await emailDraftFor(user, person.id);
+      if (r.kind !== 'draft') return;
+      setDraftId(r.draft.id);
+      setComposing(r.draft.kind);
+    });
   const draft = drafts.find((d) => d.id === draftId);
   /** A stage set on this page is said, with Undo: a slip of the select never strands the chat in the wrong stage. */
   const saidMoved = (chatId: string, from: CoffeeChat['stage'], to: CoffeeChat['stage']) =>
@@ -698,12 +712,16 @@ export function PersonPage() {
               {person.location && <span>{person.location}</span>}
               {person.school && <span>{person.school}</span>}
               {person.primaryEmail && (
-                <a
-                  href={`mailto:${mailAddress(person)}`}
-                  className="inline-flex items-center gap-1 hover:text-ink"
+                <button
+                  type="button"
+                  onClick={() => void emailThem()}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-sm hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-wait"
+                  title={`Write an email to ${person.firstName}`}
+                  data-testid="person-email"
                 >
                   <Mail size={13} /> {mailAddress(person)}
-                </a>
+                </button>
               )}
               {person.linkedinUrl && (
                 <a
@@ -1458,30 +1476,7 @@ export function PersonPage() {
               </ul>
             </Card>
           )}
-          {affs.length > 0 && (
-            <Card>
-              <div className="font-medium mb-2">History</div>
-              <ul className="space-y-1.5 text-[13px]">
-                {affs
-                  .sort((a, b) => (b.startDate ?? '').localeCompare(a.startDate ?? ''))
-                  .map((a) => (
-                    <li key={a.id}>
-                      <span className="font-medium">
-                        {a.title ?? a.degree ?? (a.kind === 'education' ? 'Student' : 'Role')}
-                      </span>{' '}
-                      <span className="text-ink-2">· {a.nameRaw}</span>
-                      {a.startDate ? (
-                        <span className="text-ink-3">
-                          {' '}
-                          · {a.startDate.slice(0, 4)}
-                          {a.isCurrent ? ' to now' : a.endDate ? ` to ${a.endDate.slice(0, 4)}` : ''}
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-              </ul>
-            </Card>
-          )}
+          {/* no work and school history: LinkedIn already shows it, one tap away */}
           {chats.length > 1 && (
             <Card>
               <div className="font-medium mb-2">Past chats</div>

@@ -7,7 +7,7 @@
  *
  * Nothing in this file reaches the server or LinkedIn: it only copies what a run says into the chat.
  */
-import { type CoffeeChat, newId, planFromRun, type WarmUpRun } from '@orbit/core';
+import { AUTO_WARMUP_ENABLED, type CoffeeChat, newId, planFromRun, type WarmUpRun } from '@orbit/core';
 import { addTouchpoint } from '../db/repo';
 import { db } from '../db/schema';
 import { retireSuggestions } from './stages';
@@ -69,7 +69,13 @@ export async function applyWarmUpRuns(
     // a newer run on the same chat is the one it shows
     const shown = chat.warmUp?.auto;
     if (shown && shown.runId !== run.id && chat.warmUp!.startedAt > run.startedAt) continue;
-    const plan = planFromRun(run, person?.linkedinSlug ?? '');
+    // Orbit no longer runs warm-up steps itself (AUTO_WARMUP_ENABLED in core): a run its server still has as running
+    // shows as handed back, the steps left the student's to do; the server stops it at its next step ('by_hand')
+    const seen: WarmUpRun =
+      !AUTO_WARMUP_ENABLED && run.status === 'running'
+        ? { ...run, status: 'stopped', stopReason: 'by_hand' }
+        : run;
+    const plan = planFromRun(seen, person?.linkedinSlug ?? '');
     const at = now.toISOString();
     const cancelled = run.status === 'stopped' && run.stopReason === 'cancelled';
     if (cancelled) {
@@ -100,7 +106,7 @@ export async function applyWarmUpRuns(
     if (same(chat.warmUp, plan)) continue;
     await db.chats.update(chat.id, { warmUp: plan, updatedAt: at });
     // while Orbit runs it there is no step for the student: a card left from the manual plan goes
-    if (run.status !== 'stopped') await retireStepCards(chat.id, 'warmup:orbit_runs_it', now);
+    if (seen.status !== 'stopped') await retireStepCards(chat.id, 'warmup:orbit_runs_it', now);
     for (const a of plan.actions) {
       if (!a.doneAt) continue;
       await addTouchpoint({

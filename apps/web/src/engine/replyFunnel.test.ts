@@ -172,6 +172,21 @@ describe('the reply funnel in local mode', () => {
       'g1',
     );
   }
+  it('a sales question from a stranger raises no Needs you card; a real question does', async () => {
+    await chatWith('p_dan', 'Great to hear from you. Are you applying to the summer analyst program?');
+    // Chloe only ever wrote first, with a vendor's hook question, and the student never answered
+    await chatWith(
+      'p_chloe',
+      'Hi Ravi, was wondering if payroll is mostly automated for your team, or does it still take a lot of time?',
+    );
+    await db.messages.delete('m_out_p_chloe');
+    await db.chats.update('c_p_chloe', { source: 'detected', lastOutboundAt: undefined } as never);
+    const out = await runLocalFunnel(user, NOW);
+    const asks = (await funnelCards()).filter((s) => s.kind === 'needs_you');
+    expect(asks.map((s) => s.personId)).toEqual(['p_dan']);
+    expect(out.needsYou).toBe(1);
+  });
+
   it("a plain no moves the chat to Declined and nothing more: no do not contact, the student's draft stays", async () => {
     await chatWith('p_lena', 'Thanks for reaching out, but I will pass on this one.', 'g1');
     await readAs('p_lena', 'decline');

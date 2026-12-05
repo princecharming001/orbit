@@ -47,13 +47,14 @@ test.describe('a request for drafts', () => {
     await expect(turn.getByTestId('result-people')).toHaveCount(0);
     await expect(turn.getByTestId('result-draft')).toHaveCount(0);
     await expect(turn).not.toContainText(/No exact match|Closest in your network|3 matches|pulling/i);
-    // each draft in full: who (their name opens their profile), LinkedIn and the kind, the text, its own Send
+    // each draft in full: who (their name opens their profile) with the LinkedIn mark, the kind, the text, its own Send
     const items = card.getByTestId('send-list-item');
     await expect(items).toHaveCount(3);
     await expect(card.getByTestId('send-list-to')).toHaveText(['Diego Silva', 'Lucas Khan', 'Mei Volkov']);
     for (const how of await card.getByTestId('send-list-how').allTextContents())
-      expect(how).toMatch(/^LinkedIn( connection note)? · (First message|Check-in)$/);
-    await expect(card.getByTestId('send-list-how').first()).toHaveText('LinkedIn · Check-in');
+      expect(how).toMatch(/^(Connection note · )?(First message|Check-in)$/);
+    await expect(card.getByTestId('send-list-how').first()).toHaveText('Check-in');
+    await expect(items.first().getByTestId('draft-channel')).toHaveAttribute('data-channel', 'linkedin');
     await expect(card.getByTestId('send-list-to').first()).toHaveAttribute('href', /\/people\//);
     // three drafts start as rows, each with its first line; a row opens in place
     await expect(card.getByTestId('send-list-body')).toHaveCount(0);
@@ -67,10 +68,13 @@ test.describe('a request for drafts', () => {
     // an email has a subject line; none of these does
     await expect(card.getByTestId('send-list-subject')).toHaveCount(0);
     await expect(card.getByTestId('send-list-send')).toHaveCount(3);
-    // all of them on LinkedIn: paced in Send to many, never a burst from here
+    // all of them on one press, here, after one short question: nothing paced, nothing moved to another page
     const all = card.getByTestId('send-list-send-all');
-    await expect(all).toHaveText('Send all 3');
-    await expect(all).toHaveAttribute('href', /\/send\?drafts=[^,]+,[^,]+,[^,]+$/);
+    await expect(all).toHaveText('Send all 3 now');
+    expect(await all.getAttribute('href')).toBeNull();
+    // LinkedIn messages go when the student presses Send: no clock beside any of them
+    await expect(card.getByTestId('send-list-schedule')).toHaveCount(0);
+    await expect(card.getByTestId('send-list-schedule-all')).toHaveCount(0);
     await expect(card).not.toContainText(/[—–!]/);
     if (SHOTS) {
       await page.waitForTimeout(400);

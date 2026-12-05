@@ -8,7 +8,7 @@
 import type { Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { MessagesSquare, Send, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { sendRequestWithoutNote } from '../engine/blankRequest';
@@ -17,6 +17,8 @@ import { type ConversationItem, conversationWith, gmailThreadUrl, textInstead } 
 import { linkedInSendWay } from '../engine/linkedinLive';
 import { type LinkedInFix, requestTrouble } from '../engine/linkedinSendWords';
 import { canFill, fillStateOf, fillVersion, requestFill, subscribeFill } from '../engine/messageFill';
+import { whenWords } from '../engine/pickTime';
+import { scheduleOne } from '../engine/scheduledSends';
 import { canSendFromOrbit, dismissSuggestion, restoreSuggestion, switchDraftChannel } from '../engine/send';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
@@ -25,6 +27,8 @@ import { Button, cx, Skeleton, StateCard, Textarea, useToast } from '../ui';
 import { runApproval } from './approve';
 import { OutboxStatus } from './DraftEditor';
 import { RepliesChecked } from './RepliesChecked';
+import { ScheduleButton, useEmailSchedulable } from './ScheduleSend';
+import { useFitHeight } from './useFitHeight';
 
 type Filter = 'all' | ConversationItem['channel'];
 const CHANNEL_NAME: Record<ConversationItem['channel'], string> = {
@@ -149,6 +153,9 @@ export function Conversation({ person }: { person: Person }) {
       : undefined;
   const channel = picked ?? draftChannel ?? preferred;
   const [body, setBody] = useState('');
+  // the box grows with what is in it (a draft Orbit put there reads whole), with no scrolling inside it
+  const inputId = useId();
+  useFitHeight(inputId, [body]);
   // the student wrote here (typed, or sent what they typed): a draft that arrives after that is not put in the box,
   // where it would answer a message they already sent; Use it beside Orbit's draft puts it there
   const wroteOwn = useRef(false);
@@ -169,6 +176,8 @@ export function Conversation({ person }: { person: Person }) {
     [user?.id, channel, person.id, usable?.id],
     false,
   );
+  // Schedule send: an email Orbit sends itself gets the clock beside Send
+  const schedulable = useEmailSchedulable(channel);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // An account's LinkedIn message Orbit could not send itself: the draft it is kept in (the next try sends that one,
@@ -203,7 +212,8 @@ export function Conversation({ person }: { person: Person }) {
       </div>
     );
 
-  const send = async () => {
+  /** Send now, or (`at`) at a time the student picked: resolves to the error, if it did not go */
+  const send = async (at?: Date): Promise<string | undefined> => {
     const text = body.trim();
     if (!text || !channel) return;
     setBusy(true);
@@ -221,12 +231,23 @@ export function Conversation({ person }: { person: Person }) {
       const draft = usable
         ? ((await db.outbound.get(usable.id)) ?? usable)
         : (again ?? (await draftTypedMessage(user, person.id, channel, text)));
-      if (!draft) return setError('Orbit could not find this person.');
-      const err = await runApproval(user, draft, text, draft.subject, toast, person.firstName);
+      if (!draft) {
+        setError('Orbit could not find this person.');
+        return 'Orbit could not find this person.';
+      }
+      const err = at
+        ? await scheduleOne(user, draft.id, text, draft.subject, at).then((r) => (r.ok ? undefined : r.error))
+        : await runApproval(user, draft, text, draft.subject, toast, person.firstName);
       if (!err) {
+        if (at) toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
         setUnsent(undefined);
         setBody('');
         return;
+      }
+      // a time that could not be used is said in the picker; the draft stays as it was
+      if (at) {
+        await way?.undo();
+        return err;
       }
       // a send that failed leaves the draft on the way it was written for, unless LinkedIn's hand-off is waiting on it
       if (!(draft.channel === 'linkedin' && isServerUser(user.id))) await way?.undo();
@@ -235,6 +256,7 @@ export function Conversation({ person }: { person: Person }) {
         const way = await linkedInSendWay(user, person, draft.id);
         setUnsent({ draftId: draft.id, fix: way.inApp ? undefined : way.fix });
       }
+      return err;
     } finally {
       setBusy(false);
     }
@@ -414,15 +436,16 @@ export function Conversation({ person }: { person: Person }) {
             />
           )}
           <Textarea
+            id={inputId}
             value={body}
             onChange={(e) => {
               if (e.target.value.trim()) wroteOwn.current = true;
               setBody(e.target.value);
             }}
-            rows={usable && body ? Math.min(10, Math.max(3, body.split('\n').length + 1)) : 3}
+            rows={3}
             placeholder={drafting ? 'Orbit is writing a draft…' : `Write to ${person.firstName}`}
             aria-label={`Message to ${person.firstName}`}
-            className="border-0 focus:ring-0 px-1"
+            className="resize-none overflow-hidden border-0 focus:ring-0 px-1"
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -461,6 +484,13 @@ export function Conversation({ person }: { person: Person }) {
               {!busy && <Send size={13} aria-hidden />}{' '}
               {channel === 'linkedin' && !linkedinDirect ? 'Copy and open LinkedIn' : 'Send'}
             </Button>
+            {schedulable && (
+              <ScheduleButton
+                disabled={!body.trim() || busy}
+                onPick={(at) => send(at)}
+                testId="conversation-schedule"
+              />
+            )}
           </div>
           {error && (
             <p className="mt-1.5 text-[12.5px] text-bad" role="alert" data-testid="conversation-error">

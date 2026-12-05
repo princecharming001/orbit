@@ -50,7 +50,7 @@ describe('with Google sign-in set up, the page still says what connects', () => 
     expect(account).toMatch(/Gmail/);
     expect(account).toMatch(/Calendar/);
     expect(connectText(true)).toMatch(/^Sign in to LinkedIn/);
-    expect(promises(true)[1]!.title).toBe('LinkedIn-safe pace');
+    expect(promises(true)[1]!.title).toBe('LinkedIn-safe limits');
   });
 });
 

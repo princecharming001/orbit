@@ -21,6 +21,7 @@ import {
   storedConnector,
   TIE_BAND_LABELS,
   tieBand,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Building2, X } from 'lucide-react';
@@ -294,7 +295,7 @@ export function MapPage() {
   const pending = useMemo(() => pendingQ ?? [], [pendingQ]);
   const tcs = useMemo(() => tcsQ ?? [], [tcsQ]);
   const edges = useLiveQuery(
-    () => (userId ? db.edges.where('userId').equals(userId).toArray() : []),
+    async () => (userId ? withoutRetiredTies(await db.edges.where('userId').equals(userId).toArray()) : []),
     [userId],
   );
   // the records an introduction leaves: an intro email on a thread, a "suggested I talk with you" fact

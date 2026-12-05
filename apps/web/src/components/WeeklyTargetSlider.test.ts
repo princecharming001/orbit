@@ -16,7 +16,7 @@ const LIMITS = { perWeek: 125, perDay: 25 };
 describe('the pace slider and the limits line say the same thing', () => {
   it('says what a target means per weekday while it is within the limits', () => {
     expect(perDay(1, LIMITS)).toBe('one over the week');
-    expect(perDay(4, LIMITS)).toBe('4 spread over the week');
+    expect(perDay(4, LIMITS)).toBe('4 over the week');
     expect(perDay(100, LIMITS)).toBe('about 20 a weekday');
     expect(perDay(125, LIMITS)).toBe('about 25 a weekday');
   });

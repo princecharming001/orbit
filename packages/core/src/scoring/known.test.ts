@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contactedStage, hasHistoryWith, hasRealName, isKnownContact } from './known';
+import { contactedStage, hasHistoryWith, hasRealName, isKnownContact, reallyKnows } from './known';
 
 const person = (patch: Record<string, unknown> = {}) =>
   ({
@@ -82,5 +82,29 @@ describe('people the student knows', () => {
     expect(isKnownContact(counts({ linkedin_comment_in: 1, linkedin_comment_out: 1 }))).toBe(true);
     expect(isKnownContact(counts({ linkedin_reaction_in: 2, linkedin_out: 1 }))).toBe(true);
     expect(isKnownContact(counts({ linkedin_comment_out: 1, linkedin_in: 1 }))).toBe(true);
+  });
+});
+
+describe('someone the student really knows: the only start of a path', () => {
+  const counts = (c: Record<string, number>) => ({ strengthBreakdown: { counts: c } }) as never;
+  it('a contact being warmed up is not: views, likes and a request going one way', () => {
+    expect(reallyKnows(counts({ linkedin_reaction_out: 3, linkedin_out: 1 }))).toBe(false);
+  });
+  it('a LinkedIn request still waiting is not a connection; an accepted one is', () => {
+    expect(reallyKnows({ sources: ['linkedin_search'] } as never)).toBe(false);
+    expect(reallyKnows({ sources: ['linkedin_search'], linkedinConnectedOn: '2026-11-02' } as never)).toBe(
+      true,
+    );
+    expect(reallyKnows({ sources: ['linkedin_csv'] } as never)).toBe(true);
+  });
+  it('a reply, a meeting, an introduction, the pool or a friend in Orbit is', () => {
+    expect(reallyKnows(counts({ linkedin_out: 1, linkedin_in: 1 }))).toBe(true);
+    expect(reallyKnows(counts({ meeting: 1 }))).toBe(true);
+    expect(reallyKnows(counts({ intro_observed: 1 }))).toBe(true);
+    expect(reallyKnows({ connectorReason: 'coworker' } as never)).toBe(true);
+    expect(reallyKnows({} as never, { friend: true })).toBe(true);
+    // saved by hand, or only written to: not yet
+    expect(reallyKnows({ sources: ['manual'] } as never)).toBe(false);
+    expect(reallyKnows(counts({ email_out: 2 }))).toBe(false);
   });
 });

@@ -56,8 +56,11 @@ describe('the refusals, in plain words', () => {
     expect(COULD_NOT_START).toBe('Could not start it. Try again.');
   });
 
-  it('the setting off says so with Turn on; paused says so', () => {
-    expect(out('off')).toMatchObject({ action: 'turn_on' });
+  it('off (Orbit running warm-ups is switched off, docs/pacing.md): the steps are the student own, nothing to turn on; paused says so', () => {
+    expect(out('off')).toEqual({
+      text: 'Warm-up steps are yours to do, one a day in Drafts.',
+      tone: 'neutral',
+    });
     expect(out('paused').text).toBe('Warm-ups are paused for now.');
   });
 

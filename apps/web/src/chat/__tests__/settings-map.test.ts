@@ -35,7 +35,6 @@ describe('the map of settings', () => {
       ['change my weekly target', 'weekly-target'],
       ['change how many follow-ups you send', 'follow-ups'],
       ['change my sending days', 'send-days'],
-      ['change my daily limit', 'sending-limits'],
       ['turn off the morning brief', 'morning-brief'],
       ['edit my target companies', 'target-companies'],
       ['change my target roles', 'target-roles'],
@@ -49,6 +48,8 @@ describe('the map of settings', () => {
       ['where are the privacy settings', 'privacy'],
     ];
     for (const [said, id] of cases) expect(settingAsked(said)?.id, said).toBe(id);
+    // with every send the student's own press there are no daily caps to point at (PACING_ENABLED off)
+    expect(settingAsked('change my daily limit')?.id).not.toBe('sending-limits');
   });
 
   it('using a setting is not asking to change it', () => {

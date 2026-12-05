@@ -1,4 +1,4 @@
-import type { OutboundMessage, User } from '@orbit/core';
+import { type OutboundMessage, PACING_ENABLED, type User } from '@orbit/core';
 import { approveAndSend, type HandoffVia, UNDO_WINDOW_MS, undoQueued, withNote } from '../engine/send';
 import type { useToast } from '../ui';
 
@@ -145,8 +145,14 @@ export async function runApproval(
   const r = await approveAndSend(user, draft.id, body, subject, new Date(), via ? { via } : {});
   const copied = await copying;
   if (!r.ok) {
-    // plan 38 §D: a limit that only means "not today" or "not yet" offers the next time it can go
-    if ((r.code === 'daily_cap' || r.code === 'cooldown') && draft.channel === 'gmail' && !via) {
+    // plan 38 §D (pacing, PACING_ENABLED in core): a limit that only means "not today" or "not yet" offers the next
+    // time it can go. With pacing off a limit is said plainly and Orbit offers no time of its own.
+    if (
+      PACING_ENABLED &&
+      (r.code === 'daily_cap' || r.code === 'cooldown') &&
+      draft.channel === 'gmail' &&
+      !via
+    ) {
       const at = await laterTime(user, draft, r.retryAt);
       if (at) {
         const when = at.toLocaleString('en-US', {
@@ -206,7 +212,7 @@ export async function runApproval(
     });
     announceSent(toast, draft, name, until);
   } else if (r.status === 'scheduled') {
-    // an account's email, approved on the server (plan 29 §B2.1): it goes after the undo window, or in their morning
+    // an account's email, approved on the server (plan 29 §B2.1): it goes after the undo window (or at a picked time)
     const soon = Date.parse(r.sendAt) - Date.now() <= 60_000;
     const at = new Date(r.sendAt).toLocaleString('en-US', {
       weekday: 'short',
@@ -222,7 +228,7 @@ export async function runApproval(
         ? `LinkedIn is busy. Orbit sends it to ${name} in about a minute.`
         : soon
           ? sendingLine(name, Math.max(0, Math.ceil((until - Date.now()) / 1000)))
-          : `Approved. Gmail sends it to ${name} ${at}, in their morning.`,
+          : `Scheduled for ${at}.`,
       ...(soon && !busy
         ? { live: { until, text: (secs: number) => sendingLine(name, secs) }, about: sendAbout(draft.id) }
         : {}),

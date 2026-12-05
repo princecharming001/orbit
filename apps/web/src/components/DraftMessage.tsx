@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { discardDraft, restoreDraft } from '../engine/drafts';
 import { lastTouch } from '../engine/search';
 import { useSession } from '../state/session';
-import { Avatar, Chip, cx, relDate, useToast } from '../ui';
+import { Avatar, ChannelMark, Chip, cx, relDate, useToast } from '../ui';
 import { runApproval } from './approve';
 import { PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
@@ -52,7 +52,7 @@ function preview(o: OutboundMessage): string {
   return (o.bodyFinal ?? o.bodyDraft).replace(/\s+/g, ' ').trim();
 }
 
-/** The kind of message, and the channel where it is not email (where it goes changes what Send does). */
+/** The kind of message (where it goes is the mark beside the name). */
 function Chips({ o, person }: { o: OutboundMessage; person?: Person }) {
   return (
     <>
@@ -172,6 +172,8 @@ export function MessageRow({
             >
               {name}
             </Link>
+            {/* where it goes: the same mark is on Send */}
+            <ChannelMark channel={o.channel} size={13} />
             {person && <PersonCompanyLogo person={person} size={14} />}
             {/* open, a message waiting for I sent it says when it went in its own line below */}
             <span className="ml-auto pl-2 shrink-0 text-[12px] text-ink-3">
@@ -259,6 +261,7 @@ export function MessageOption({
             <span className={cx('text-[13.5px] truncate', active ? 'font-semibold' : 'font-medium')}>
               {person?.displayName ?? 'Unknown'}
             </span>
+            <ChannelMark channel={o.channel} size={13} />
             {person && <PersonCompanyLogo person={person} size={14} />}
             <span className="ml-auto pl-2 shrink-0 text-[11.5px] text-ink-3">{when(o, person)}</span>
           </span>

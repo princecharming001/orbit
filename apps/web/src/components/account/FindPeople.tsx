@@ -2,9 +2,10 @@ import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Search, SearchX, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { type BatchVia, createBatch, linkedInBatchReady } from '../../engine/batch';
+import { emailDraftFor } from '../../engine/emailDraft';
 import { hidePerson, unhidePerson } from '../../engine/people';
 import {
   type CriterionForm,
@@ -12,6 +13,7 @@ import {
   extraWords,
   type FilterForm,
   interpretAsk,
+  isReadSoFarNote,
   type PeopleSearchResult,
   type ResultRow,
   resultsCsv,
@@ -31,7 +33,9 @@ import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { readView, useViewState, writeView } from '../../state/viewState';
 import { Button, cx, EmptyState, Spinner, useToast } from '../../ui';
+import { CometEdge, CometLoader } from '../../ui/CometLoader';
 import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
+import { DraftPanel } from '../DraftDrawer';
 import { CriteriaDialog } from '../search/CriteriaDialog';
 import { FiltersDialog } from '../search/FiltersDialog';
 import { ResultsTable, type RowAction } from '../search/ResultsTable';
@@ -88,24 +92,34 @@ function savedWords(people: { displayName?: string }[]): string {
 
 /**
  * The one place the pick menu starts warm-ups: each person's plan is read and started as it is, with no comment (a
- * profile view and a like; nothing is written to them). A one-click start built elsewhere can take this call's place.
+ * profile view and a like; nothing is written to them). Three at a time: each plan reads the person's posts, and one
+ * after another kept the last person waiting for everyone before them. A one-click start built elsewhere can take this
+ * call's place.
  */
 async function startWarmUps(
   user: User,
   personIds: string[],
+  together = 3,
 ): Promise<{ started: string[]; refused: string[] }> {
   const started: string[] = [];
   const refused: string[] = [];
-  for (const id of personIds) {
+  const queue = [...personIds];
+  const one = async (id: string) => {
     const preview = await previewAutoWarmUp(user, id);
     if (!preview.ok) {
       refused.push(preview.message);
-      continue;
+      return;
     }
     const r = await startAutoWarmUp(user, preview.preview, null);
     if (r.ok) started.push(id);
     else refused.push(r.message);
-  }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(together, queue.length) }, async () => {
+      for (let id = queue.shift(); id; id = queue.shift())
+        await one(id).catch(() => refused.push('Could not start it. Try again.'));
+    }),
+  );
   return { started, refused };
 }
 
@@ -140,10 +154,12 @@ export function carryFindPeople(fromKey: string, userId: string, fallback?: Find
  * them to People, and the row reads "Request sent, open". Otherwise Save: they are saved to People and nothing is
  * sent, and the row reads "Saved, open".
  *
- * Picking several shows "6 picked" and one button, "Act on 6", with what can be done with them: add them to the
- * pipeline, write to them on LinkedIn or by email (Send to many, where each message is read before anything goes),
- * warm them up when Orbit runs warm-ups, save them to People, or export them. The menu says how many each one takes
- * when that is not everyone ("Email, 4 of 6"); nothing is sent from it, and a save or an add says what it did with Undo.
+ * Picking several shows one button, "Act on 6", with what can be done with them: add them to the pipeline, write to
+ * them on LinkedIn or by email (Send to many, where each message is read before anything goes), warm them up when
+ * Orbit runs warm-ups, save the new ones to People (only when someone picked is new), or export them. The menu says how
+ * many each one takes when that is not everyone ("Email, 4 of 6"); nothing is sent from it. Every item answers at once
+ * (the toast, or Send to many opening) and the slow part (saving someone new, looking up an address, reading their
+ * posts for a warm-up) goes on behind it, with one quiet line if it fails. Unticking a row, or Escape, clears the picks.
  */
 export function FindPeople({
   userId,
@@ -184,9 +200,16 @@ export function FindPeople({
   const busy = phase !== 'idle';
   const who = { id: userId, school: user?.school ?? '' };
 
-  const search = async (next: SearchForm) => {
+  const search = async (next: SearchForm, more = false) => {
     const mine = now().run + 1;
-    change({ run: mine, phase: 'searching', error: undefined, picked: new Set(), stopped: false });
+    // the same search read further (Show more) keeps what is picked: the rows are the same people
+    change({
+      run: mine,
+      phase: 'searching',
+      error: undefined,
+      ...(more ? {} : { picked: new Set<string>() }),
+      stopped: false,
+    });
     runningSearches.get(key)?.abort();
     const ctl = new AbortController();
     runningSearches.set(key, ctl);
@@ -242,14 +265,14 @@ export function FindPeople({
    * key -> the person they became, and the people made. `quiet`: a step on the way to something else (Send to many,
    * the pipeline), so the picks stay and the caller says what happened.
    */
-  const add = async (rows: ResultRow[], quiet = false): Promise<Saved | undefined> => {
+  const add = async (rows: ResultRow[], quiet = false, pipeline = quiet): Promise<Saved | undefined> => {
     const todo = rows.filter((r) => r.recommendationId && !now().added[r.key]);
     const ids = todo.map((r) => r.recommendationId!);
     if (!ids.length) return { made: {}, people: [] };
     setError(undefined);
     // Save is only a save: nobody goes on the pipeline for it. On the way to something else (`quiet`: the pipeline,
     // writing to them, a warm-up) each keeps the chat the send page works from
-    const r = await addSourced({ id: userId }, ids, { pipeline: quiet });
+    const r = await addSourced({ id: userId }, ids, { pipeline });
     if (!r.ok) {
       setError(r.message);
       return undefined;
@@ -353,31 +376,81 @@ export function FindPeople({
     }
   };
 
-  const lookUp = async (row: ResultRow) => {
+  /** Looks one row's address up and puts it on the row. True when the row has an address afterwards. */
+  const lookUp = async (row: ResultRow): Promise<boolean> => {
     const who = row.recommendationId
       ? { recommendationId: row.recommendationId }
       : row.personId
         ? { personId: row.personId }
         : undefined;
-    if (!who) return;
+    if (!who) return false;
     setFinding(row.key);
     setError(undefined);
     try {
       const r = await findEmail({ id: userId }, who);
       if (!r.ok) setError(r.message);
-      else if (r.value.email)
+      else if (r.value.email) {
         patch(row.key, {
           email: r.value.email,
           emailConfidence: r.value.emailConfidence,
           emailStatus: undefined,
         });
+        return true;
+      }
       // a lookup that could not ask its sources just now is not "no email": the row says so and can be tried again
       else
         patch(row.key, {
           emailStatus: r.value.emailStatus === 'could not check' ? 'could not check' : 'not found',
         });
+      return false;
     } finally {
-      setFinding(undefined);
+      setFinding((k) => (k === row.key ? undefined : k));
+    }
+  };
+
+  // the draft the mail mark opened, in a panel over the table; it closes when the student goes anywhere else
+  const [draftId, setDraftId] = useState<string>();
+  const at = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the address is the trigger; nothing of it is read
+  useEffect(() => {
+    setDraftId(undefined);
+  }, [at.pathname, at.search]);
+  /**
+   * The mail mark on a row: Orbit's own email draft to them opens here, in a panel over the table (never the
+   * computer's mail app). With no address yet it is looked up first, and the row says so when none is found. Someone
+   * new is saved to People on the way, since a draft is written to a person. Only that mark waits; the rest of the
+   * table stays in use.
+   */
+  const emailing = useRef(new Set<string>());
+  const email = async (row: ResultRow) => {
+    if (!user || emailing.current.has(row.key)) return;
+    emailing.current.add(row.key);
+    try {
+      if (!row.email && !(await lookUp(row))) {
+        const after = now().result?.rows.find((x) => x.key === row.key);
+        if (after?.emailStatus === 'not found')
+          toast.push({ text: `No email found for ${row.name} yet.`, ttl: 6000 });
+        return;
+      }
+      setFinding(row.key);
+      setError(undefined);
+      let personId = now().added[row.key] ?? row.personId;
+      if (!personId) {
+        const saved = await add([row], true);
+        personId = saved?.made[row.key];
+        if (!personId) return;
+      }
+      const r = await emailDraftFor(user as User, personId);
+      if (r.kind === 'draft') setDraftId(r.draft.id);
+      else if (r.kind === 'warmup_started')
+        toast.push({ text: `Warm-up started for ${row.name}. The first step is in Drafts.`, tone: 'good' });
+      else toast.push({ text: `Orbit could not start an email to ${row.name}.`, tone: 'bad' });
+    } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      toast.push({ text: m && m.length < 160 ? m : 'That did not work. Try again.', tone: 'bad' });
+    } finally {
+      emailing.current.delete(row.key);
+      setFinding((k) => (k === row.key ? undefined : k));
     }
   };
 
@@ -405,7 +478,14 @@ export function FindPeople({
   };
 
   const rows = result?.rows ?? [];
-  // everyone the search found: what the line under the table splits into the people the student knows and the new ones
+  // what is said under the table: how far the reading got is not (the button under the table reads more)
+  const quietNotes = (result?.notes ?? []).filter((n) => !isReadSoFarNote(n));
+  // people who pass the filters and are still to be read against the criteria: "Show more" reads on
+  const more = !!form && ((result?.unread ?? 0) > 0 || (result?.notes ?? []).some(isReadSoFarNote));
+  const showMore = async () => {
+    if (form && !busy) await search(form, true);
+  };
+  // everyone the search found, people the student knows and new ones together
   const total = result ? result.counts.network + result.counts.outside : 0;
   // Connect is offered only when Orbit can send a request from the student's own LinkedIn; until that is known,
   // and whenever it cannot, the button is Save
@@ -461,17 +541,54 @@ export function FindPeople({
     anchor.current = key;
   };
   const nav = useNavigate();
-  // what the pick menu is doing: its button waits until it is done
-  const [menuBusy, setMenuBusy] = useState(false);
-  const run = async (fn: () => Promise<unknown>) => {
-    if (menuBusy) return;
-    setMenuBusy(true);
-    try {
-      await fn();
-    } finally {
-      setMenuBusy(false);
+  // the new people whose save is under way: their row's button waits, and a second save of them is not started
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
+  const markSaving = (rows: ResultRow[], on: boolean) => {
+    for (const r of rows) {
+      if (on) acting.current.add(r.key);
+      else acting.current.delete(r.key);
     }
+    setSaving((s) => {
+      const next = new Set(s);
+      for (const r of rows) {
+        if (on) next.add(r.key);
+        else next.delete(r.key);
+      }
+      return next;
+    });
   };
+  // the saves under way, by row: a second action on someone still being saved waits on that save, never a second one
+  const inFlight = useRef(new Map<string, Promise<Saved | undefined>>());
+  /** Save someone new in the background, their rows waiting meanwhile. Undefined when the save failed. */
+  const saveLater = async (rows: ResultRow[], pipeline: boolean): Promise<Saved | undefined> => {
+    if (!rows.length) return { made: {}, people: [] };
+    const fresh = rows.filter((r) => !inFlight.current.has(r.key));
+    const waits = [...new Set(rows.map((r) => inFlight.current.get(r.key)).filter((w) => !!w))];
+    if (fresh.length) {
+      markSaving(fresh, true);
+      const run = add(fresh, true, pipeline)
+        .catch(() => undefined)
+        .finally(() => {
+          markSaving(fresh, false);
+          for (const r of fresh) inFlight.current.delete(r.key);
+        });
+      for (const r of fresh) inFlight.current.set(r.key, run);
+      waits.push(run);
+    }
+    const got = await Promise.all(waits);
+    if (got.some((g) => !g)) return undefined;
+    return {
+      made: Object.assign({}, ...got.map((g) => g!.made)),
+      people: got.flatMap((g) => g!.people),
+    };
+  };
+  const nameOf = (rows: ResultRow[]) => (rows.length === 1 ? rows[0]!.name : `${rows.length} people`);
+  const unpick = (rows: ResultRow[]) =>
+    setPicked((p) => {
+      const next = new Set(p);
+      for (const r of rows) next.delete(r.key);
+      return next;
+    });
   // the person a row is in Orbit, if it is: someone the student had, or someone saved from here
   const personOf = (r: ResultRow) => added[r.key] ?? r.personId;
   // who of the picked has a card on the pipeline already (an open one, at any stage)
@@ -511,9 +628,21 @@ export function FindPeople({
     };
   }, [anyPicked, user?.id]);
   const server = isServerUser(userId);
+  // the rows on their way to the pipeline now: the menu counts them as on it already
+  const [queued, setQueued] = useState<ReadonlySet<string>>(new Set());
+  const queue = (rows: ResultRow[], on: boolean) =>
+    setQueued((q) => {
+      const next = new Set(q);
+      for (const r of rows) {
+        if (on) next.add(r.key);
+        else next.delete(r.key);
+      }
+      return next;
+    });
   // the rows each action takes: a card for anyone not on the pipeline yet (someone new gets one as they are saved),
   // LinkedIn for those with a profile, email for those with an address or one Orbit can look up (an account's)
   const pipelineRows = pickedAll.filter((r) => {
+    if (queued.has(r.key)) return false;
     const id = personOf(r);
     return id ? !carded.has(id) : !!r.recommendationId;
   });
@@ -526,33 +655,75 @@ export function FindPeople({
   const withAddress = emailRows.filter((r) => !!r.email).length;
   const toFind = emailRows.length - withAddress;
 
-  /** Put everyone picked on the pipeline at To contact: someone new is saved first; someone with a card keeps it. */
-  const toPipeline = async () => {
+  /**
+   * Save the new ones picked to People. The toast says so at once, with Undo, and each row waits on its save; a save
+   * that fails says so in one line.
+   */
+  const saveToPeople = () => {
+    const rows = saveRows.filter((r) => !acting.current.has(r.key));
+    if (!rows.length) return;
+    unpick(rows);
+    const done = saveLater(rows, false);
+    toast.push({
+      text: savedWords(rows.map((r) => ({ displayName: r.name }))),
+      tone: 'good',
+      ttl: 8000,
+      action: {
+        label: 'Undo',
+        onClick: () =>
+          void done.then((saved) =>
+            saved
+              ? unsave(
+                  rows.filter((r) => saved.made[r.key]),
+                  saved.people,
+                )
+              : undefined,
+          ),
+      },
+    });
+    void done.then((saved) => {
+      if (!saved) toast.push({ text: `Could not save ${nameOf(rows)}. Try again.`, tone: 'bad', ttl: 9000 });
+    });
+  };
+
+  /**
+   * Put everyone picked who is not on the pipeline at To contact. The toast says so at once, with Undo: someone the
+   * student has gets a card here, and someone new is saved (with a card) behind it.
+   */
+  const toPipeline = () => {
     if (!user) return;
-    const rows = pickedAll;
-    const saved = await add(rows, true);
-    if (!saved) return;
-    const chatIds = saved.people.map((p) => p.chatId).filter((x): x is string => !!x);
-    // who got a card now: someone new (saved with one, or given one here when the save brought none), anyone else
-    // without one; someone with a card already keeps it
-    const names: string[] = [];
-    let already = 0;
-    for (const r of rows) {
-      const fresh = saved.made[r.key];
-      const id = fresh ?? personOf(r);
-      if (!id) continue;
-      const got = await addToPipeline(user, id);
-      if (got?.added) chatIds.push(got.chat.id);
-      if (fresh) names.push(saved.people.find((p) => p.id === fresh)?.displayName ?? r.name);
-      else if (got?.added) names.push(r.name);
-      else if (got) already++;
-    }
-    if (!names.length) {
+    const rows = pipelineRows;
+    if (!rows.length) {
       toast.push({ text: 'Everyone picked is on your pipeline already.' });
       return;
     }
+    const already = pickedAll.length - rows.length;
+    const fresh = rows.filter((r) => !personOf(r));
+    const work = (async () => {
+      const chatIds: string[] = [];
+      for (const r of rows) {
+        const id = personOf(r);
+        if (!id) continue;
+        const got = await addToPipeline(user, id);
+        if (got?.added) chatIds.push(got.chat.id);
+      }
+      const saved = await saveLater(fresh, true);
+      if (!saved) return { chatIds, saved, failed: true };
+      chatIds.push(...saved.people.map((p) => p.chatId).filter((x): x is string => !!x));
+      // someone new the save brought no card for gets one here
+      for (const r of fresh) {
+        const id = saved.made[r.key];
+        if (!id) continue;
+        const got = await addToPipeline(user, id);
+        if (got?.added) chatIds.push(got.chat.id);
+      }
+      return { chatIds, saved, failed: false };
+    })()
+      .catch(() => ({ chatIds: [] as string[], saved: undefined, failed: true }))
+      .finally(() => queue(rows, false));
+    queue(rows, true);
     toast.push({
-      text: `Added ${names.length === 1 ? names[0] : `${names.length} people`} to your pipeline, under To contact.${
+      text: `Added ${nameOf(rows)} to your pipeline, under To contact.${
         already ? ` ${already} ${already === 1 ? 'was' : 'were'} on it already.` : ''
       }`,
       tone: 'good',
@@ -560,66 +731,104 @@ export function FindPeople({
       action: {
         label: 'Undo',
         onClick: async () => {
+          const { chatIds, saved } = await work;
           const back = await removeFromPipeline(chatIds);
-          if (saved.people.length)
+          if (saved?.people.length)
             await unsave(
-              rows.filter((r) => saved.made[r.key]),
+              fresh.filter((r) => saved.made[r.key]),
               saved.people,
               false,
             );
           toast.push({
             text:
-              back || saved.people.length
+              back || saved?.people.length
                 ? 'Taken off your pipeline.'
                 : 'Those cards moved on already, so they stay.',
           });
         },
       },
     });
+    void work.then(({ failed, saved }) => {
+      if (failed)
+        toast.push({
+          text:
+            fresh.length && !saved
+              ? `Could not save ${nameOf(fresh)}, so they are not on your pipeline. Try again.`
+              : `Could not add ${nameOf(rows)} to your pipeline. Try again.`,
+          tone: 'bad',
+          ttl: 9000,
+        });
+    });
   };
 
   /**
    * Write to the picked who can be reached this way, in Send to many, where each message is written and read before
-   * anything goes: someone new is saved first, and someone already in Orbit with no address has one looked up now
-   * (someone new has theirs looked up as they are saved).
+   * anything goes. It opens at once with the people the student has; someone new joins it once saved, and someone
+   * with no address joins once Orbit found one (Send to many adds them as they arrive).
    */
   const writeTo = async (via: BatchVia) => {
     if (!user) return;
     const rows = via === 'linkedin' ? linkedInRows : emailRows;
     if (!rows.length) return;
-    const saved = await add(rows, true);
-    if (!saved) return;
-    if (via === 'email')
-      for (const r of rows)
-        if (!r.email && r.personId && r.emailStatus !== 'not found' && server) await lookUp(r);
-    const ids = rows
-      .map((r) => saved.made[r.key] ?? now().added[r.key] ?? r.personId)
-      .filter((x): x is string => !!x);
-    if (!ids.length) return;
+    const ids = rows.map(personOf).filter((x): x is string => !!x);
+    const fresh = rows.filter((r) => !personOf(r));
     const b = await createBatch(user, ids);
     nav(`/send?batch=${b.id}&via=${via}`);
+    const joining = saveLater(fresh, true).then(async (saved) => {
+      if (!saved) {
+        toast.push({
+          text: `Could not save ${nameOf(fresh)}, so Orbit cannot write to them yet. Try again.`,
+          tone: 'bad',
+          ttl: 9000,
+        });
+        return;
+      }
+      const more = fresh.map((r) => saved.made[r.key]).filter((x): x is string => !!x);
+      if (!more.length) return;
+      const cur = await db.batches.get(b.id);
+      if (cur) await db.batches.update(b.id, { personIds: [...new Set([...cur.personIds, ...more])] });
+    });
+    // an address to look up does not hold the page: each is looked up at once, side by side
+    const lookups =
+      via === 'email' && server
+        ? rows
+            .filter((r) => !r.email && r.personId && r.emailStatus !== 'not found')
+            .map((r) => lookUp(r).catch(() => undefined))
+        : [];
+    await Promise.all([joining, ...lookups]);
   };
 
-  /** Warm up the picked who are on LinkedIn: someone new is saved first. */
-  const warmUpPicked = async () => {
+  /**
+   * Warm up the picked who are on LinkedIn. The toast says so at once; someone new is saved first and the plans are
+   * read and started behind it, a few at a time, and anyone it could not start for is said in one line.
+   */
+  const warmUpPicked = () => {
     if (!user) return;
     const rows = linkedInRows;
-    const saved = await add(rows, true);
-    if (!saved) return;
-    const ids = rows
-      .map((r) => saved.made[r.key] ?? now().added[r.key] ?? r.personId)
-      .filter((x): x is string => !!x);
-    const r = await startWarmUps(user as User, ids);
-    const n = r.started.length;
+    if (!rows.length) return;
+    const n = rows.length;
     toast.push({
-      text: n
-        ? `Warming up ${n === 1 ? (rows.find((x) => personOf(x) === r.started[0])?.name ?? '1 person') : `${n} people`}. Orbit views ${n === 1 ? 'their profile' : 'each profile'} and likes a recent post over the next few days. No comment is posted.${
-            r.refused.length ? ` ${r.refused.length} could not start: ${r.refused[0]}` : ''
-          }`
-        : (r.refused[0] ?? 'No warm-up could start.'),
-      tone: n ? 'good' : 'bad',
+      text: `Warming up ${nameOf(rows)}. Orbit views ${n === 1 ? 'their profile' : 'each profile'} and likes a recent post over the next few days. No comment is posted.`,
+      tone: 'good',
       ttl: 9000,
     });
+    void (async () => {
+      const fresh = rows.filter((r) => !personOf(r));
+      const saved = await saveLater(fresh, true);
+      const ids = rows
+        .map((r) => saved?.made[r.key] ?? now().added[r.key] ?? r.personId)
+        .filter((x): x is string => !!x);
+      const r = await startWarmUps(user as User, ids);
+      const missed = r.refused.length + (saved ? 0 : fresh.length);
+      if (missed)
+        toast.push({
+          text: r.started.length
+            ? `${missed} could not start${r.refused[0] ? `: ${r.refused[0]}` : '.'}`
+            : (r.refused[0] ?? 'No warm-up could start.'),
+          tone: 'bad',
+          ttl: 9000,
+        });
+    })().catch(() => toast.push({ text: 'The warm-ups did not start. Try again.', tone: 'bad', ttl: 9000 }));
   };
 
   const ofN = (k: number) => (k < pickedAll.length ? `${k} of ${pickedAll.length}` : undefined);
@@ -632,7 +841,7 @@ export function FindPeople({
         ? 'Put them at To contact. Nothing is sent'
         : 'Everyone picked is on your pipeline already',
       testId: 'find-act-pipeline',
-      onSelect: () => void run(toPipeline),
+      onSelect: toPipeline,
     },
     {
       label: 'Message on LinkedIn',
@@ -646,7 +855,7 @@ export function FindPeople({
         ? 'Connect LinkedIn in Settings to send from Orbit'
         : 'Orbit writes each one, and you read them before anything is sent',
       testId: 'find-write-picked',
-      onSelect: () => void run(() => writeTo('linkedin')),
+      onSelect: () => void writeTo('linkedin'),
     },
     {
       label: 'Email',
@@ -660,7 +869,7 @@ export function FindPeople({
       disabled: !emailRows.length,
       title: 'Orbit writes each one, and you read them before anything is sent',
       testId: 'find-email-picked',
-      onSelect: () => void run(() => writeTo('email')),
+      onSelect: () => void writeTo('email'),
     },
     ...(warmMode
       ? [
@@ -670,20 +879,22 @@ export function FindPeople({
             disabled: !linkedInRows.length,
             title: 'Orbit views their profile and likes a recent post, over a few days. No comment is posted',
             testId: 'find-act-warmup',
-            onSelect: () => void run(warmUpPicked),
+            onSelect: warmUpPicked,
           },
         ]
       : []),
-    {
-      label: 'Save to People',
-      detail: saveRows.length ? ofN(saveRows.length) : 'In People',
-      disabled: !saveRows.length,
-      title: saveRows.length
-        ? 'Save them to People. Nothing is sent'
-        : 'Everyone picked is in People already',
-      testId: 'find-add-picked',
-      onSelect: () => void run(() => add(saveRows)),
-    },
+    // only when someone picked is new: everyone else is in People already, so there is nothing to save
+    ...(saveRows.length
+      ? [
+          {
+            label: 'Save to People',
+            detail: ofN(saveRows.length),
+            title: 'Save them to People. Nothing is sent',
+            testId: 'find-add-picked',
+            onSelect: saveToPeople,
+          },
+        ]
+      : []),
     {
       label: 'Export CSV',
       title: 'Download the picked as a spreadsheet',
@@ -691,6 +902,21 @@ export function FindPeople({
       onSelect: () => download(pickedAll),
     },
   ];
+  // Escape clears the picks (as unticking each row does), unless a menu, a dialog or a box has it
+  useEffect(() => {
+    if (!anyPicked) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]'))
+        return;
+      if (document.querySelector('[role="menu"], [role="dialog"]')) return;
+      setPicked(new Set());
+      anchor.current = undefined;
+    };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  }, [anyPicked]);
   const nFilters = form ? countFilters(form.filters) : 0;
   const extras = form ? extraWords(form) : [];
   const toolButton =
@@ -770,10 +996,21 @@ export function FindPeople({
                 {form.criteria.length}
               </span>
             </button>
-            {result && (
+            {busy && rows.length > 0 ? (
+              // a search over rows already here says so where the count is, so the table does not move down
+              <span
+                className="ml-2 flex items-center gap-2 text-[14px] text-ink-3"
+                aria-busy="true"
+                data-testid="find-busy"
+              >
+                <CometLoader testId="find-comet" />
+                {phase === 'reading' ? 'Reading…' : 'Searching…'}
+              </span>
+            ) : null}
+            {result && !(busy && rows.length > 0) && (
               <span className="ml-2 text-[14px] text-ink-3" data-testid="find-count" aria-live="polite">
-                {/* a card in the chat lists the first rows only: the header says how many there are in all, the same
-                    number the line under the table splits ("40 of 60 matches", "60 you already know") */}
+                {/* a card in the chat lists the first rows only: the header says how many there are in all
+                    ("40 of 60 matches") */}
                 {total > rows.length
                   ? `${rows.length} of ${total} matches`
                   : `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}`}
@@ -783,31 +1020,10 @@ export function FindPeople({
         )}
         <div className="ml-auto flex items-center gap-2">
           {pickedAll.length > 0 && (
-            <span className="flex items-center gap-2 text-[13px] text-ink-3" data-testid="find-picked">
-              <span className="tabular-nums">{pickedAll.length} picked</span>
-              <button
-                type="button"
-                className="rounded px-1 underline decoration-line underline-offset-4 hover:text-ink"
-                onClick={() => {
-                  setPicked(new Set());
-                  anchor.current = undefined;
-                }}
-                data-testid="find-pick-clear"
-              >
-                Clear
-              </button>
-            </span>
-          )}
-          {pickedAll.length > 0 && (
             <RowMenu
-              trigger={
-                <>
-                  {menuBusy ? <Spinner /> : null}Act on {pickedAll.length}
-                </>
-              }
+              trigger={<>Act on {pickedAll.length}</>}
               // the name a screen reader hears is the words on the button
               label={`Act on ${pickedAll.length}`}
-              disabled={menuBusy}
               items={menu}
               testId="find-act"
             />
@@ -815,8 +1031,13 @@ export function FindPeople({
         </div>
       </div>
 
-      {busy && (
-        <p className="mt-4 text-[13px] text-ink-3" aria-busy="true" data-testid="find-busy">
+      {busy && rows.length === 0 && (
+        <p
+          className="mt-4 flex items-center gap-2 text-[13px] text-ink-3"
+          aria-busy="true"
+          data-testid="find-busy"
+        >
+          <CometLoader testId="find-comet" />
           {phase === 'reading'
             ? 'Reading what you asked for…'
             : isServerUser(userId) && form?.filters.reach !== 'mine'
@@ -846,7 +1067,7 @@ export function FindPeople({
             icon={SearchX}
             title="No one found yet"
             body={
-              result.notes[0] ??
+              quietNotes[0] ??
               (nFilters + (form?.criteria.length ?? 0) > 1
                 ? 'Open the filters or the criteria and switch one to nice to have, or remove it.'
                 : 'Try fewer words, or a broader role or place.')
@@ -855,7 +1076,9 @@ export function FindPeople({
         </div>
       ) : null}
       {rows.length > 0 ? (
-        <div className={cx('mt-4', busy && 'opacity-60')}>
+        // while a search runs the rows already here stay, a little dimmed, and a comet crosses the table's top edge
+        <div className={cx('relative mt-4', busy && '[&>div]:opacity-70')}>
+          {busy && <CometEdge testId="find-comet-edge" />}
           <ResultsTable
             rows={rows}
             criteria={form?.criteria ?? []}
@@ -867,29 +1090,28 @@ export function FindPeople({
               anchor.current = undefined;
             }}
             added={added}
-            adding={adding}
+            adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
             onAdd={(row, action) => void act(row, action)}
             canConnect={canConnect}
             requested={requested}
             notes={notes}
             waiting={waiting}
             finding={finding}
-            onFindEmail={(row) => void lookUp(row)}
+            onEmail={(row) => void email(row)}
             compact={embedded}
           />
         </div>
       ) : null}
+      {more && !busy ? (
+        // Orbit has not read everyone who passes the filters yet: the same search again reads more of them
+        <div className="mt-3">
+          <Button size="sm" variant="secondary" onClick={() => void showMore()} data-testid="find-more">
+            Show more
+          </Button>
+        </div>
+      ) : null}
       {result && !busy ? (
-        <div className="mt-3 space-y-1 text-[12.5px] text-ink-3" data-testid="find-quiet">
-          {rows.length > 0 && (
-            <p data-testid="find-split">
-              {result.counts.network} you already know
-              {isServerUser(userId) && form?.filters.reach !== 'mine' && result.counts.outside > 0
-                ? `, ${result.counts.outside} new`
-                : ''}
-              .
-            </p>
-          )}
+        <div className="mt-3 space-y-1 text-[12.5px] text-ink-3 empty:hidden" data-testid="find-quiet">
           {result.unchecked && (form?.criteria.length ?? 0) > 0 && (
             <p data-testid="find-unchecked">
               Orbit could not read each person against the criteria just now, so those columns show what is
@@ -897,13 +1119,14 @@ export function FindPeople({
             </p>
           )}
           {extras.length > 0 && <p data-testid="find-extra">Also asked: {extras.join('; ')}.</p>}
-          {result.notes.map((n) => (
+          {quietNotes.map((n) => (
             <p key={n}>{n}</p>
           ))}
           {result.outsideMessage && <p data-testid="find-outside-error">{result.outsideMessage}</p>}
         </div>
       ) : null}
 
+      <DraftPanel id={draftId} onClose={() => setDraftId(undefined)} />
       {form && (
         <>
           <FiltersDialog

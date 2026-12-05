@@ -36,6 +36,7 @@ import {
 import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
 import { outreachFunnel } from './callsWeek';
+import { notVolunteeredAmong } from './coldPitch';
 import { loadPointContext, whySignalsFor } from './personPoints';
 import { reachOutCandidates, reachOutWorthIt } from './reachOut';
 import { introducerIdFor, isColdRecommendation, waitingOnThem } from './recommend';
@@ -337,8 +338,16 @@ export async function morningDeck(
       answersSince(user.id, new Date(now.getTime() - 30 * 86_400_000)),
     ]);
   const byId = new Map(people.map((p) => [p.id, p]));
+  // a question from someone whose messages read as sales is never a decision, flagged yet or not (engine/coldPitch.ts)
+  const askers = suggestions
+    .filter((s) => s.kind === 'needs_you' && s.status === 'pending' && !s.payload.closed)
+    .map((s) => s.personId);
+  const quiet = askers.length
+    ? await notVolunteeredAmong(user.id, askers).catch(() => new Set<string>())
+    : new Set<string>();
   // hidden people and cold pitches are never in the deck
-  const visible = (id?: string) => !id || (byId.has(id) && !keptOutOfSuggestions(byId.get(id)));
+  const visible = (id?: string) =>
+    !id || (byId.has(id) && !keptOutOfSuggestions(byId.get(id)) && !quiet.has(id));
   // the brief that picks the day's cards: the one the badge, the tab and the Home line use (engine/waiting.ts)
   const latest = newestCardsBrief(briefs);
   // two LinkedIn profiles are two people: a duplicate question about them is never asked
@@ -358,7 +367,7 @@ export async function morningDeck(
   const { cards } = todayCards(live, latest, now);
   // the messages waiting come from the one function the Drafts badge reads (audit PL-5): its count is the headline's
   // "messages to send", whether or not a card for each fits in the deck (a draft the student started has no card)
-  const waiting = waitingFrom({ suggestions, outbound, latest, batches, people: byId, now });
+  const waiting = waitingFrom({ suggestions, outbound, latest, batches, people: byId, quiet, now });
   const messages = waiting.cards.filter((s) => visible(s.personId));
   const nonMessages = cards.filter((s) => !isMessageSuggestion(s.kind));
   // a time today first (a chat to prep, someone waiting on a time), then the quick questions, then the messages,

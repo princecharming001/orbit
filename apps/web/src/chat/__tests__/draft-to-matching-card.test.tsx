@@ -95,10 +95,25 @@ describe('the drafts card of a request for drafts', () => {
       'Mei Volkov',
     ]);
     expect($('[data-testid="send-list-to"]')!.getAttribute('href')).toMatch(/^\/people\//);
+    // where each goes is the blue LinkedIn mark beside the name and on Send, not a grey line of words
     expect($$('[data-testid="send-list-how"]').map((d) => d.textContent)).toEqual([
-      'LinkedIn · Check-in',
-      'LinkedIn connection note · First message',
+      'Check-in',
+      'Connection note · First message',
     ]);
+    expect(
+      $$('[data-testid="send-list-item"] [data-testid="draft-channel"]').map((m) =>
+        m.getAttribute('data-channel'),
+      ),
+    ).toEqual(['linkedin', 'linkedin']);
+    expect($$('[data-testid="send-list-send"]').map((b) => b.textContent)).toEqual([
+      'Send on LinkedIn',
+      'Send request',
+    ]);
+    expect(
+      $$('[data-testid="send-list-send"] [data-testid="send-via"]').map((m) =>
+        m.getAttribute('data-channel'),
+      ),
+    ).toEqual(['linkedin', 'linkedin']);
     for (const box of $$('[data-testid="send-list-body"]') as HTMLTextAreaElement[])
       expect(box.value.length).toBeGreaterThan(40);
     expect($$('[data-testid="send-list-send"]')).toHaveLength(2);

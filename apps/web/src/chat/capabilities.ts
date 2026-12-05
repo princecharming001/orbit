@@ -690,12 +690,12 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     id: 'draft_schedule',
     area: 'Drafts and sending',
-    title: 'Schedule your email drafts to go out over the coming days',
+    title: 'Schedule your email drafts for a time you pick',
     kind: 'risky',
     utterances: [
-      'spread my emails over the week so they do not look like spam',
+      'schedule my drafts for tuesday 9am',
       "send Daniel's at 9 tomorrow",
-      'schedule my drafts, 4 a day',
+      'schedule my emails for tomorrow morning',
     ],
   },
   {

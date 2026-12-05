@@ -120,15 +120,33 @@ export function stillTrue(s: Suggestion, now: Date): boolean {
 }
 
 /**
+ * One question per person: of someone's open Needs you cards, only the newest. Two questions from the same person are
+ * one thing to answer, and one answer drafts one reply. A closed reply ("said no") is not a question and is kept.
+ */
+export function oneAskPerPerson<
+  T extends Pick<Suggestion, 'id' | 'kind' | 'personId' | 'createdAt' | 'payload'>,
+>(cards: T[]): T[] {
+  const ask = (s: T) => s.kind === 'needs_you' && !s.payload.closed && !!s.personId;
+  const newest = new Map<string, T>();
+  for (const s of cards) {
+    if (!ask(s)) continue;
+    const had = newest.get(s.personId!);
+    if (!had || s.createdAt > had.createdAt || (s.createdAt === had.createdAt && s.id > had.id))
+      newest.set(s.personId!, s);
+  }
+  return cards.filter((s) => !ask(s) || newest.get(s.personId!) === s);
+}
+
+/**
  * What Today shows: the cards (the brief's picks plus anything raised since, such as a stage to confirm) and the
- * deferred ones behind "N more suggestions".
+ * deferred ones behind "N more suggestions". A person's questions are one card, the newest (`oneAskPerPerson`).
  */
 export function todayCards(
   suggestions: Suggestion[],
   latest: Pick<Brief, 'suggestionIds'> | undefined,
   now: Date,
 ): { cards: Suggestion[]; more: Suggestion[] } {
-  const live = suggestions.filter((s) => stillTrue(s, now));
+  const live = oneAskPerPerson(suggestions.filter((s) => stillTrue(s, now)));
   const inBrief = latest ? live.filter((s) => latest.suggestionIds.includes(s.id)) : [];
   const rest = live.filter((s) => !s.deferred && !latest?.suggestionIds.includes(s.id));
   // ties keep one order from load to load (the card that was first stays first)

@@ -18,6 +18,13 @@ import { cancelSend, isScheduled, moveToNextDay, sendNow } from './queue';
 import { approveAndSend, sendDueQueued } from './send';
 import { refreshSyncStatus, writeFromServer } from './serverSync';
 
+// pacing is switched off in the live version (PACING_ENABLED in core, docs/pacing.md); these tests keep it working, with
+// the switch on, for when it comes back
+vi.mock('@orbit/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core')>()),
+  PACING_ENABLED: true,
+}));
+
 /**
  * Send to many's one click on LinkedIn in the app: the words of the pop-up and the progress line, the approvals the
  * click makes on an account (the server holds each for its time, and the queue's actions are the student's own press

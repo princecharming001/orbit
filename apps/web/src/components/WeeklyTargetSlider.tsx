@@ -42,7 +42,7 @@ export function stepIndexFor(value: number, steps: number[] = WEEKLY_TARGET_STEP
 
 /** A word for the pace, so the number reads as a choice and not a quota. */
 export function paceLabel(value: number): string {
-  if (value <= 3) return 'Steady';
+  if (value <= 3) return 'Easy';
   if (value <= 7) return 'Focused';
   if (value <= 30) return 'All in';
   return 'Full season push';
@@ -55,7 +55,7 @@ export function paceLabel(value: number): string {
 export function perDay(value: number, limits?: WeeklyLimits): string {
   if (limits && limits.perWeek > 0 && limits.perDay && value > limits.perWeek)
     return `at most ${limits.perDay} a weekday`;
-  if (value <= 5) return value === 1 ? 'one over the week' : `${value} spread over the week`;
+  if (value <= 5) return value === 1 ? 'one over the week' : `${value} over the week`;
   return `about ${Math.round(value / 5)} a weekday`;
 }
 

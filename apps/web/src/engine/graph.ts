@@ -48,6 +48,7 @@ import {
   pKnowDirected,
   rankCompanyTargets,
   rankWarmPaths,
+  reallyKnows,
   SOURCES,
   seniorityClass,
   socialFollowWeight,
@@ -58,6 +59,7 @@ import {
   toReachPath,
   USER_NODE,
   type WeightedGraph,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { db, writeStamp } from '../db/schema';
 import { storedEvidence } from './hopEvidence';
@@ -229,7 +231,7 @@ export function resetReachGraphForTests(): void {
 async function buildReachGraphNow(userId: string, now: Date): Promise<ReachGraph> {
   const [people, allEdges, user, chats, asks, sources] = await Promise.all([
     db.people.where('userId').equals(userId).toArray(),
-    db.edges.where('userId').equals(userId).toArray(),
+    db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
     db.users.get(userId),
     db.chats.where('userId').equals(userId).toArray(),
     db.outbound
@@ -355,7 +357,8 @@ export function userTieWeight(p: Person): number {
 /**
  * Which first hops a route may take. `close`: the warm-connector pool only (graph/connectors.ts), the people the
  * student has a real relationship with, read from what scoring stored on each person; every warm path in the app uses
- * it. `all`: anyone the student has a tie with, any first-degree connection (the Map's "All connections").
+ * it. `all`: anyone the student really knows (core reallyKnows: an accepted connection, a reply, a meeting), the Map's
+ * "All connections". Never someone only saved, on the pipeline, being warmed up, or with a request still waiting.
  */
 export type WarmPool = 'close' | 'all';
 
@@ -366,6 +369,8 @@ interface ReachContext {
   pairs: Map<string, TiePair>;
   /** the stored warm-connector pool: people who may be asked for an introduction */
   connectors: ReadonlySet<string>;
+  /** everyone the student really knows (the pool and the rest of reallyKnows): the widest a first hop may be */
+  known: ReadonlySet<string>;
   /** pairs the student said do not really know each other (plan 21 §3.5) */
   blocked: ReadonlySet<string>;
   user?: Pick<User, 'school' | 'majors' | 'graduationYear'>;
@@ -454,6 +459,7 @@ export function reachGraphFrom(
     pairs: mergeTies(pairsFromEdges(known, now), extra.evidence?.ties ?? [], now),
     // read, never worked out here: scoring stored it on each person (repo.ts locally, the server's people columns)
     connectors: new Set([...map.values()].filter((p) => storedConnector(p)).map((p) => p.id)),
+    known: new Set([...map.values()].filter((p) => storedConnector(p) || reallyKnows(p)).map((p) => p.id)),
     blocked: extra.evidence?.blocked ?? new Set(),
     user: extra.user,
     now,
@@ -489,11 +495,12 @@ export function bestPathStrength(g: WeightedGraph, personId: string, pool: WarmP
   tables.set(g, kept);
   let t = kept[key];
   if (!t) {
-    t = bestPathsFrom(close ? throughPool(g, ctx.connectors) : g, USER_NODE, 3);
+    // a route through someone starts with the pool, or with anyone the student really knows: never a warm-up
+    t = bestPathsFrom(ctx ? throughPool(g, close ? ctx.connectors : ctx.known) : g, USER_NODE, 3);
     kept[key] = t;
   }
   const s = t.score(personId);
-  return close ? Math.max(s, g.adj.get(USER_NODE)?.get(personId)?.weight ?? 0) : s;
+  return ctx ? Math.max(s, g.adj.get(USER_NODE)?.get(personId)?.weight ?? 0) : s;
 }
 
 /** A route as the Reach panels read it, with what the v2 ranking (plan 16 §4.2) says about it. */
@@ -773,7 +780,7 @@ export function reachPersonIn(
     candidates,
     blockedPairs: ctx.blocked,
     // the hard rule: only someone in the stored pool is asked for the intro, unless the student asked for everyone
-    connectors: (opts.pool ?? 'close') === 'close' ? ctx.connectors : undefined,
+    connectors: (opts.pool ?? 'close') === 'close' ? ctx.connectors : ctx.known,
     now: ctx.now,
     limit: Math.max(k, 5),
   });
@@ -1158,7 +1165,7 @@ export async function reachCompany(
     const ranked = rankCompanyTargets({
       people: ctx.routePeople,
       pairs: ctx.pairs,
-      connectors: pool === 'close' ? ctx.connectors : undefined,
+      connectors: pool === 'close' ? ctx.connectors : ctx.known,
       targets: reachable.map((d) => ({
         id: d.person.id,
         name: d.person.firstName,

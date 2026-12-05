@@ -525,6 +525,459 @@ async function checkSession(db2, cfg, claims) {
   if (!rows.length) throw unauthorized("the session has ended");
 }
 
+// packages/core/src/text/normalize.ts
+var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
+  "inc",
+  "incorporated",
+  "llc",
+  "ltd",
+  "limited",
+  "corp",
+  "corporation",
+  "co",
+  "plc",
+  "gmbh",
+  "llp",
+  "lp",
+  "sa",
+  "ag",
+  "pbc"
+]);
+var LATIN_LETTERS = {
+  ø: "o",
+  Ø: "O",
+  ł: "l",
+  Ł: "L",
+  ß: "ss",
+  "ẞ": "SS",
+  æ: "ae",
+  Æ: "Ae",
+  œ: "oe",
+  Œ: "Oe",
+  đ: "d",
+  Đ: "D",
+  ð: "d",
+  Ð: "D",
+  þ: "th",
+  Þ: "Th",
+  ı: "i",
+  ħ: "h",
+  Ħ: "H",
+  ŧ: "t",
+  Ŧ: "T",
+  ŀ: "l",
+  Ŀ: "L",
+  ĸ: "q",
+  ŋ: "ng",
+  Ŋ: "Ng",
+  ſ: "s"
+};
+function stripDiacritics(s) {
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
+}
+var NICKNAMES = {
+  bill: "william",
+  billy: "william",
+  will: "william",
+  willy: "william",
+  bob: "robert",
+  bobby: "robert",
+  rob: "robert",
+  robbie: "robert",
+  bert: "robert",
+  mike: "michael",
+  mikey: "michael",
+  mick: "michael",
+  jim: "james",
+  jimmy: "james",
+  dave: "david",
+  davey: "david",
+  dan: "daniel",
+  danny: "daniel",
+  matt: "matthew",
+  matty: "matthew",
+  topher: "christopher",
+  tom: "thomas",
+  tommy: "thomas",
+  joe: "joseph",
+  joey: "joseph",
+  jon: "jonathan",
+  johnny: "john",
+  nick: "nicholas",
+  nicky: "nicholas",
+  tony: "anthony",
+  ben: "benjamin",
+  benny: "benjamin",
+  andy: "andrew",
+  drew: "andrew",
+  ed: "edward",
+  eddie: "edward",
+  steve: "steven",
+  ken: "kenneth",
+  kenny: "kenneth",
+  josh: "joshua",
+  zach: "zachary",
+  zack: "zachary",
+  jeff: "jeffrey",
+  charlie: "charles",
+  chuck: "charles",
+  greg: "gregory",
+  jake: "jacob",
+  rick: "richard",
+  ricky: "richard",
+  rich: "richard",
+  tim: "timothy",
+  timmy: "timothy",
+  ron: "ronald",
+  don: "donald",
+  larry: "lawrence",
+  liz: "elizabeth",
+  lizzie: "elizabeth",
+  beth: "elizabeth",
+  betty: "elizabeth",
+  kate: "katherine",
+  katie: "katherine",
+  kathy: "katherine",
+  jen: "jennifer",
+  jenny: "jennifer",
+  jess: "jessica",
+  jessie: "jessica",
+  maggie: "margaret",
+  meg: "margaret",
+  peggy: "margaret",
+  sue: "susan",
+  susie: "susan",
+  abby: "abigail",
+  becky: "rebecca",
+  becca: "rebecca",
+  vicky: "victoria",
+  tori: "victoria",
+  mandy: "amanda",
+  patty: "patricia"
+};
+var AMBIGUOUS_NICKNAMES = {
+  alex: ["alexander", "alexandra", "alexis"],
+  sam: ["samuel", "samantha"],
+  chris: ["christopher", "christine", "christina"],
+  pat: ["patrick", "patricia"],
+  jamie: ["james"],
+  nat: ["natalie", "nathan", "nathaniel"],
+  nate: ["nathan", "nathaniel"],
+  ted: ["edward", "theodore"],
+  sasha: ["alexander", "alexandra"],
+  liam: ["william"],
+  john: ["jonathan"],
+  gail: ["abigail"],
+  eliza: ["elizabeth"],
+  max: ["maxwell", "maximilian"],
+  kat: ["katherine", "kathryn"],
+  lexi: ["alexandra", "alexis"],
+  frankie: ["frank", "francis", "francesca"]
+};
+var GENERIC_ORG_TAIL = /* @__PURE__ */ new Set([
+  "&",
+  "and",
+  "company",
+  "co",
+  "group",
+  "consulting",
+  "partners",
+  "holdings"
+]);
+var ORG_ALIASES = {
+  bcg: "boston consulting group",
+  "boston consulting group": "boston consulting group",
+  jpmorgan: "jpmorgan chase",
+  "jp morgan": "jpmorgan chase",
+  "j p morgan": "jpmorgan chase",
+  "jpmorgan chase": "jpmorgan chase",
+  "jp morgan chase": "jpmorgan chase",
+  "j p morgan chase": "jpmorgan chase",
+  jpmc: "jpmorgan chase",
+  chase: "jpmorgan chase",
+  pwc: "pwc",
+  pricewaterhousecoopers: "pwc",
+  "price waterhouse coopers": "pwc",
+  "pricewaterhouse coopers": "pwc",
+  ey: "ey",
+  "ernst & young": "ey",
+  "ernst and young": "ey",
+  aws: "amazon web services",
+  "amazon web services": "amazon web services",
+  gs: "goldman sachs",
+  goldman: "goldman sachs",
+  "goldman sachs": "goldman sachs",
+  facebook: "meta",
+  "meta platforms": "meta",
+  meta: "meta",
+  bofa: "bank of america",
+  "bank of america merrill lynch": "bank of america",
+  "bank of america": "bank of america",
+  citi: "citi",
+  citigroup: "citi",
+  citibank: "citi",
+  "morgan stanley": "morgan stanley"
+};
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels = m[1].split(".");
+  const tld = labels[labels.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
+  const at = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at];
+  if (!stem) return void 0;
+  const suffix = labels.slice(at + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyKeyOf(text) {
+  let s = stripDiacritics(text).toLowerCase().replace(/\([^)]*\)/g, " ");
+  s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
+  const tokens = s.split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && LEGAL_SUFFIXES.has(tokens[tokens.length - 1])) tokens.pop();
+  if (tokens[0] === "the" && tokens.length > 1) tokens.shift();
+  const legal = tokens.join(" ");
+  const alias = (k) => Object.hasOwn(ORG_ALIASES, k) ? ORG_ALIASES[k] : void 0;
+  const whole = alias(legal);
+  if (whole) return whole;
+  while (tokens.length > 1 && (GENERIC_ORG_TAIL.has(tokens[tokens.length - 1]) || LEGAL_SUFFIXES.has(tokens[tokens.length - 1])))
+    tokens.pop();
+  const core = tokens.join(" ");
+  return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+function companyIdentity(raw) {
+  if (!raw) return { key: "" };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key2 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key2, domain: site.domain, ...unprefixed && unprefixed !== key2 ? { unprefixed } : {} };
+  }
+  const key = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key);
+  return { key, ...ai && ai.index > 0 ? { withoutAi: key.slice(0, ai.index) } : {} };
+}
+function normalizeCompany(raw) {
+  return companyIdentity(raw).key;
+}
+for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
+  Object.setPrototypeOf(table, null);
+
+// packages/core/src/graph/orgSize.ts
+var KNOWN_SIZES = {};
+var add = (bucket, names) => {
+  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket;
+};
+add("10001+", [
+  "Google",
+  "Alphabet",
+  "Meta",
+  "Facebook",
+  "Amazon",
+  "Amazon Web Services",
+  "AWS",
+  "Microsoft",
+  "Apple",
+  "Netflix",
+  "Oracle",
+  "Salesforce",
+  "Adobe",
+  "IBM",
+  "Intel",
+  "NVIDIA",
+  "Cisco",
+  "Uber",
+  "Tesla",
+  "SpaceX",
+  "Qualcomm",
+  "Intuit",
+  "PayPal",
+  "ServiceNow",
+  "Workday",
+  "VMware",
+  "Dell",
+  "HP",
+  "Accenture",
+  "Deloitte",
+  "PwC",
+  "PricewaterhouseCoopers",
+  "EY",
+  "Ernst & Young",
+  "KPMG",
+  "McKinsey & Company",
+  "McKinsey",
+  "Boston Consulting Group",
+  "BCG",
+  "Bain & Company",
+  "Bain",
+  "Booz Allen Hamilton",
+  "Capgemini",
+  "Goldman Sachs",
+  "JPMorgan Chase",
+  "JP Morgan",
+  "J.P. Morgan",
+  "Morgan Stanley",
+  "Bank of America",
+  "Citi",
+  "Citigroup",
+  "Wells Fargo",
+  "Barclays",
+  "UBS",
+  "Deutsche Bank",
+  "HSBC",
+  "BlackRock",
+  "Fidelity Investments",
+  "Vanguard",
+  "Capital One",
+  "American Express",
+  "Visa",
+  "Mastercard",
+  "Charles Schwab",
+  "State Street",
+  "Procter & Gamble",
+  "PepsiCo",
+  "Coca-Cola",
+  "Johnson & Johnson",
+  "Pfizer",
+  "Walmart",
+  "Target",
+  "Nike",
+  "Disney",
+  "The Walt Disney Company",
+  "Comcast",
+  "Verizon",
+  "AT&T",
+  "Boeing",
+  "Lockheed Martin",
+  "General Electric",
+  "GE",
+  "General Motors",
+  "Ford",
+  "ByteDance",
+  "TikTok",
+  "Samsung",
+  "Bloomberg",
+  "LinkedIn",
+  "Shopify",
+  "Booking.com"
+]);
+add("5001-10000", [
+  "Stripe",
+  "Airbnb",
+  "Snap",
+  "Snapchat",
+  "Spotify",
+  "Block",
+  "Square",
+  "DoorDash",
+  "Lyft",
+  "Datadog",
+  "Atlassian",
+  "Palantir",
+  "Coinbase",
+  "Robinhood",
+  "Pinterest",
+  "Dropbox",
+  "Instacart",
+  "Lazard",
+  "Evercore",
+  "Jane Street",
+  "Citadel",
+  "Two Sigma",
+  "Oliver Wyman",
+  "LEK Consulting",
+  "Kearney"
+]);
+add("1001-5000", [
+  "Figma",
+  "Anthropic",
+  "OpenAI",
+  "Ramp",
+  "Brex",
+  "Databricks",
+  "Snowflake",
+  "Plaid",
+  "Notion",
+  "Duolingo",
+  "Reddit",
+  "Discord",
+  "Scale AI",
+  "Asana",
+  "Airtable",
+  "Hudson River Trading",
+  "DE Shaw",
+  "D. E. Shaw",
+  "Point72",
+  "Centerview Partners",
+  "PJT Partners",
+  "Moelis",
+  "Moelis & Company",
+  "Perella Weinberg",
+  "Guggenheim Partners",
+  "Blackstone",
+  "KKR",
+  "Apollo",
+  "Carlyle"
+]);
+add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
+add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
+for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/scoring/strength.ts
+var ENGAGEMENT = /* @__PURE__ */ new Set([
+  "linkedin_comment_in",
+  "linkedin_comment_out",
+  "linkedin_reaction_in"
+]);
+var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
+
+// packages/core/src/graph/ties.ts
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var DAY = 864e5;
+var YEAR = 365.25 * DAY;
+
 // packages/core/src/sources.ts
 var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
 var SOURCES = {
@@ -579,7 +1032,7 @@ for (const info of Object.values(SOURCES)) {
 function excludedBy(inUse) {
   const out = {
     touchKinds: [],
-    tieKinds: [],
+    tieKinds: [...RETIRED_TIE_KINDS],
     providers: [],
     identityKinds: []
   };
@@ -607,7 +1060,7 @@ var NO_SOURCES = {
 var WAIT_DAYS = 7;
 var LATE_HOURS = 12;
 var SWEEP_MAX = 200;
-var DAY = 864e5;
+var DAY2 = 864e5;
 var IMPORT_QUEUES = [
   "orbit_sync",
   "orbit_classify",
@@ -878,7 +1331,7 @@ async function sweepOne(deps, db2, userId, now) {
   return { userId, state: r.state, sent, errors };
 }
 async function sweep(deps, db2, now) {
-  const since = new Date(now.getTime() - WAIT_DAYS * DAY);
+  const since = new Date(now.getTime() - WAIT_DAYS * DAY2);
   const users = await db2.sql`
     select u.id from orbit.users u
      where u.deleted_at is null and u.created_at > ${since}

@@ -12,7 +12,7 @@
  *   refused   LinkedIn not connected or signed out ("Connect"), the person blocked, hidden or gone, or Orbit could not
  *             start it after one quiet retry ("Retry")
  */
-import { autoDayLabel, type CoffeeChat, type User, type WarmUpRun } from '@orbit/core';
+import { AUTO_WARMUP_ENABLED, autoDayLabel, type CoffeeChat, type User, type WarmUpRun } from '@orbit/core';
 import { db } from '../db/schema';
 import { startWarmUpOrOutreach } from './brief';
 import { goAutoWarmUp, type StartOutcome } from './warmupAuto';
@@ -90,7 +90,9 @@ export function refusalNotice(outcome: Extract<StartOutcome, { ok: false }>, fir
     case 'paused':
       return { text: 'Warm-ups are paused for now.', tone: 'neutral' };
     case 'off':
-      return { text: 'Run warm-ups for me is off in Settings.', tone: 'neutral', action: 'turn_on' };
+      return AUTO_WARMUP_ENABLED
+        ? { text: 'Run warm-ups for me is off in Settings.', tone: 'neutral', action: 'turn_on' }
+        : { text: 'Warm-up steps are yours to do, one a day in Drafts.', tone: 'neutral' };
     default:
       // busy, unknown_person, unconfigured, running without a run, a network or server failure: after the quiet
       // retry, one sentence and a Retry
@@ -139,19 +141,21 @@ export async function startWarmUpOneClick(
         kind: 'manual',
         ...(m.chat ? { chat: m.chat } : {}),
         notice:
-          r.reason === 'off'
-            ? {
-                text: 'Warm-up started. Automated warm-ups are off, so the steps are yours, one a day in Drafts.',
-                tone: 'good',
-                action: 'turn_on',
-              }
-            : {
-                text:
-                  r.reason === 'paused'
-                    ? 'Warm-up started. Warm-ups are paused for now, so the steps are yours, one a day in Drafts.'
-                    : 'Warm-up started. Orbit cannot reach LinkedIn right now, so the steps are yours, one a day in Drafts.',
-                tone: 'good',
-              },
+          r.reason === 'off' && !AUTO_WARMUP_ENABLED
+            ? { text: 'Warm-up started. The steps are yours, one a day in Drafts.', tone: 'good' }
+            : r.reason === 'off'
+              ? {
+                  text: 'Warm-up started. Automated warm-ups are off, so the steps are yours, one a day in Drafts.',
+                  tone: 'good',
+                  action: 'turn_on',
+                }
+              : {
+                  text:
+                    r.reason === 'paused'
+                      ? 'Warm-up started. Warm-ups are paused for now, so the steps are yours, one a day in Drafts.'
+                      : 'Warm-up started. Orbit cannot reach LinkedIn right now, so the steps are yours, one a day in Drafts.',
+                  tone: 'good',
+                },
       };
     } catch {
       return { kind: 'refused', notice: { text: COULD_NOT_START, tone: 'bad', action: 'retry' } };

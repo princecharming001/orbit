@@ -22,6 +22,8 @@
  * linkedin, status active), and only while its Unipile id is the one the run was started with. No other Unipile
  * account or webhook is listed, read or changed. The sequence never sends a message or a connection request.
  */
+
+import { AUTO_WARMUP_ENABLED } from '@orbit/core/safety/pacing';
 import {
   afterGap,
   approvedCommentError,
@@ -189,7 +191,7 @@ export async function previewWarmup(
   const db = s.db;
   const now = s.now();
   const u = await loadUserRow(db, userId);
-  if (u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
+  if (!AUTO_WARMUP_ENABLED || u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
   const acct = await ownLinkedin(db, userId);
   const noAccount = accountRefusal(acct);
   if (noAccount) return { ok: false, reason: noAccount };
@@ -329,7 +331,7 @@ export async function startWarmup(
     return goWarmup(s, userId, row.person_id, { source: input.source });
   }
   const u = await loadUserRow(db, userId);
-  if (u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
+  if (!AUTO_WARMUP_ENABLED || u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
   const acct = await ownLinkedin(db, userId);
   const noAccount = accountRefusal(acct);
   if (noAccount) return { ok: false, reason: noAccount };
@@ -604,6 +606,12 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
   //    no try counted, is looked at again in a few minutes, and carries on when the switch is on again.
   if (!(await actionOn(db, 'warmups')))
     return defer('paused', new Date(now.getTime() + SWITCH_RECHECK_SEC * 1000));
+  // 0b. Orbit no longer runs warm-up steps itself (AUTO_WARMUP_ENABLED in core): a run still under way stops here,
+  //     and the steps it never reached go back to the student, who does each one by hand
+  if (!AUTO_WARMUP_ENABLED) {
+    await stopRun(db, userId, st.warmup_id, 'by_hand', now);
+    return { kind: 'stopped', reason: 'by_hand' };
+  }
   // 1. should this run still go on at all?
   const [stop] = await db.sql<{ reason: string | null }>`
     select orbit.warmup_stop_reason(${st.warmup_id}::uuid) as reason`;

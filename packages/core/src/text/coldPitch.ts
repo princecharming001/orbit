@@ -146,6 +146,108 @@ const SALES_TITLE =
 const BRUSH_OFF =
   /\b(not interested|no thanks|no, thanks|not (a|the) (good )?fit|not looking|not at this time|not right now|unsubscribe|remove me|please stop|stop messaging|i(?:'?m| am) (just )?a student|we(?:'?re| are) all set|i'?ll pass|pass for now)\b/i;
 
+/**
+ * Prospecting: a stranger's first messages that sell without saying so. No "we help", no demo, no discount: a question
+ * about the student's "team" or "venture" and a vendor's topic (SEO, payroll, outreach tools, routing a form), asked
+ * to hook a reply ("How are you handling product discovery today?", "Worth comparing notes?"). Each sign alone is
+ * what real people say too, so they are weighed together (`prospectScore`) and only read for someone the student
+ * never wrote to first and has no exchange or tie with (the guards in `coldPitchVerdict`).
+ */
+const VENDOR_TOPICS: RegExp[] = [
+  // marketing and growth
+  /\b(seo|ppc|sem|roas|cac|ltv)\b|\bpaid (ads|social|search|media|acquisition|channels?)\b|\bpaid\s*(,|or)\s*(seo|organic|social)\b|\b(seo|organic)\s*(,|or)\s*paid\b|\b(ad|marketing) (spend|budget)\b|\b(marketing|acquisition) channels?\b|\bchannels? back to revenue\b|\battribution\b|\bconversion rates?\b|\bgo[- ]to[- ]market\b|\bgtm\b/i,
+  /\brevenue\b|\b(arr|mrr)\b|\bsales (pipeline|team|process|stack|cycle)\b|\bpipeline (generation|growth)\b|\b(building|growing) and scaling\b|\bscal(e|ing) (companies|startups|businesses|teams?|your)\b|\bgrowth (strategy|engine|loops?|channels?)\b/i,
+  // back office
+  /\bpayroll\b|\bbookkeeping\b|\b(accounting|invoicing|expense management|billing) (software|tools?|platform)\b|\bbenefits administration\b|\bemployer of record\b|\b(compliance|accounts payable|procurement) (process|workflow|tools?)\b/i,
+  // sales tooling and data
+  /\boutreach (tools?|stack|platform|software|campaigns?)\b|\b(spend|spending|budget) (more )?on (data|tools|outreach|ads|software)\b|\bdata (providers?|vendors?|enrichment|tools)\b|\b(lead|contact) (lists?|data|routing|enrichment|scoring)\b|\bcrm\b|\bintent data\b|\bdeliverability\b|\bsequenc(es|ing) tools?\b/i,
+  // inbound forms, and routing what comes in
+  /\b(get[- ]discovered|contact|demo|intake|inbound|lead|signup|sign-up) form\b|\bform (fills|submissions|entries)\b/i,
+  /\b(form|entry|submission|inquir(y|ies)|leads?|inbound)\b[^.?!\n]{0,80}\brout(ed|es|ing|e)\b|\blead routing\b/i,
+  // product and engineering for hire
+  /\bproduct discovery\b|\bacross (markets|regions|geographies)\b|\buser research\b|\b(dev|development|engineering|design) (team|partner|capacity|agency)\b|\btech stack\b|\bmvp\b|\bautomat(e|ion|ing) (your|workflows?|processes|operations)\b|\bai (agents?|automation) for\b/i,
+  // hiring for them
+  /\bgrow(ing)? (your|the) team\b|\b(build|scale|expand)(ing)? (your|the) team\b|\bhir(e|ing) (locally|remotely|offshore|nearshore|abroad|overseas)\b|\b(locally|offshore|nearshore|remote(ly)?) or\b|\bstaffing\b|\btalent (partner|pool|pipeline)\b/i,
+  // agencies, demos, operations advice
+  /\bdemo\b|\bagenc(y|ies)\b|\bconsult(ing|ancy) (services|firm|partner)\b|\b(keep|keeping) execution moving\b|\boperational (efficiency|bottlenecks?)\b/i,
+];
+
+/** Written to the student as a buyer, a founder or a team lead. */
+const BUYER_FRAMING =
+  /\b(your|ur) (team|company|startup|business|venture|org|organization|brand|agency|firm|product|platform|sales|marketing|pipeline|customers|clients|revenue|growth|hiring|ops|operations|roadmap|stack|channels|funnel)\b|\b(building|launching|starting|running|growing) (your|a) (new )?(venture|company|startup|business)\b|\b(founders?|leaders?|ceos?|operators?) like you\b|\b(teams|companies|startups|businesses) like yours\b|\bas (a|an|the) (founder|ceo|operator|business owner)\b|\b(building|growing) and scaling (companies|startups|businesses)\b/i;
+
+/** A generic opening question meant to get any answer. */
+const HOOK_STRONG =
+  /\bwould you be (against|opposed to|open to|up for) (taking|having|a) (a )?(quick )?(look|peek|chat|call)\b|\bworth (comparing notes|a (quick )?(look|chat|conversation)|exploring|connecting on)\b|\bcompar(e|ing) notes\b|\bhow are you (currently )?(handling|managing|tackling|approaching|thinking about|dealing with|solving)\b|\bwhat'?s (feeling|been|proving) (the )?hardest\b|\bwhat'?s (your|the) biggest (challenge|bottleneck|headache|priority)\b|\bis (this|that|it) on your radar\b|\bmind if i (share|send|show)\b|\bdoes (this|that|any of this) resonate\b|\bopen to (exploring|seeing|a quick)\b/i;
+const HOOK_WEAK =
+  /\bcurious\b|\b(was|i'?m|am) wondering (if|whether|how)\b|\bquick question\b|\bhow (do|does) (you|your|it|that|this) (currently |usually |typically )?(get|handle|manage|work|run|track)\b|\bwhat (has|have) helped you\b|\bare you (planning|currently|looking) to\b|\bdo you (currently|already) (use|have|work with)\b|\bhow does it get\b|\bwhen an? \w+ comes in\b/i;
+
+/** Their job is selling, growing or running a company: one more sign, never enough alone. */
+const PROSPECT_TITLE =
+  /\b(co-?founder|founder|ceo|owner|managing (director|partner)|sales|growth|partnerships?|business development|bd|bdr|sdr|account (executive|manager)|ae|consultant|consulting|agency|revenue|gtm|go[- ]to[- ]market|demand gen|marketing)\b/i;
+
+/** Talk about a job or a school thing: a student asking for a role, a recruiter offering one. Never read as prospecting. */
+const JOB_TALK =
+  /\b(job|jobs|job openings?|openings?|open (roles?|positions?)|internships?|intern|how (can|do|should) i apply|apply(ing)? (for|to)|referr(al|ed)|refer me|resume|cv|recruit(ing|er|ment)|new grad|summer (role|analyst|associate)|full[- ]time (role|offer))\b/i;
+const CASUAL =
+  /\b(yo|lol|lmao|haha+|bro|dude|hbu|wyd|sup|how'?s it going|what'?s up|long time)\b|\bis it true\b/i;
+
+export interface ProspectScore {
+  score: number;
+  /** a vendor topic or the buyer framing is in it (or a seller's title with stock questions asked into silence) */
+  aimed: boolean;
+  reasons: string[];
+}
+
+/**
+ * How much a stranger's opening messages read as prospecting. Vendor topics weigh 2 (3 for two or more kinds),
+ * writing to the student as a buyer or founder 2, a hook question 1 (2 for the stock ones), a sales or founder title
+ * 1, and two or more questions sent with no answer between them 1. Casual words take 2 off; talk about a job or an
+ * internship is never read this way. `coldPitchVerdict` flags at `PROSPECT_PITCH` when it is `aimed`.
+ */
+export function prospectScore(
+  inbound: Pick<PitchMessage, 'text'>[],
+  opts: { title?: string; headline?: string; unansweredQuestions?: number } = {},
+): ProspectScore {
+  const texts = inbound.slice(0, 8).map((m) => (m.text ?? '').slice(0, READ));
+  const all = texts.join('\n');
+  if (!all.trim() || JOB_TALK.test(all)) return { score: 0, aimed: false, reasons: [] };
+  const topics = VENDOR_TOPICS.filter((re) => re.test(all)).length;
+  const framed = BUYER_FRAMING.test(all);
+  const asks = texts.filter((x) => x.includes('?'));
+  const strong = asks.some((x) => HOOK_STRONG.test(x));
+  const weak = !strong && asks.some((x) => HOOK_WEAK.test(x));
+  const titled = PROSPECT_TITLE.test(`${opts.title ?? ''} | ${opts.headline ?? ''}`);
+  const repeated = (opts.unansweredQuestions ?? 0) >= 2;
+  const reasons: string[] = [];
+  let score = 0;
+  if (topics) {
+    score += topics >= 2 ? 3 : 2;
+    reasons.push('Asks about business tools or services');
+  }
+  if (framed) {
+    score += 2;
+    reasons.push('Writes to you as a buyer or founder');
+  }
+  if (strong || weak) {
+    score += strong ? 2 : 1;
+    reasons.push('Opens with a stock question');
+  }
+  if (titled) {
+    score += 1;
+    reasons.push('Works in sales or runs a company');
+  }
+  if (repeated) {
+    score += 1;
+    reasons.push('Kept asking with no answer');
+  }
+  if (CASUAL.test(all)) score -= 2;
+  return { score, aimed: topics > 0 || framed || (titled && repeated && strong), reasons };
+}
+
+/** A prospecting score at or past this, when `aimed`, flags a pitch; one less keeps them out of nudges only. */
+export const PROSPECT_PITCH = 4;
+
 /** Words in a message, for telling a brief reply from a real one. */
 const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
 
@@ -232,7 +334,19 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
   )
     add(support, 'Pitched right after connecting');
 
+  // a stranger's opening questions that sell without saying so (`prospectScore`)
+  let unansweredQuestions = 0;
+  let run = 0;
+  for (const m of msgs) {
+    if (m.direction === 'out') run = 0;
+    else if ((m.text ?? '').includes('?')) unansweredQuestions = Math.max(unansweredQuestions, ++run);
+  }
+  const prospect = prospectScore(inbound, { title: inp.title, headline: inp.headline, unansweredQuestions });
+  const prospecting = prospect.aimed && prospect.score >= PROSPECT_PITCH;
+  for (const why of prospecting ? prospect.reasons : []) add(selling, why);
+
   const pitch =
+    prospecting ||
     decisive.length > 0 ||
     selling.length >= 2 ||
     (selling.length === 1 && support.length >= 1) ||
@@ -244,12 +358,16 @@ export function coldPitchVerdict(inp: ColdPitchInput): ColdPitchVerdict {
   const reasons = [...decisive, ...selling, ...support].slice(0, 4);
   const sells = decisive.length + selling.length + weak.length > 0;
   if (pitch) return { pitch: true, unsure: false, reasons, sells };
-  const unsure = selling.length === 1 || weak.length > 0 || support.length >= 2;
+  // most of the way there: kept out of nudges and Needs you, never flagged on it
+  const leaning = prospect.aimed && prospect.score >= PROSPECT_PITCH - 1;
+  const unsure = selling.length === 1 || weak.length > 0 || support.length >= 2 || leaning;
   return {
     pitch: false,
     unsure,
-    reasons: unsure ? [...new Set([...reasons, ...weak])].slice(0, 4) : [],
-    sells,
+    reasons: unsure
+      ? [...new Set([...reasons, ...weak, ...(leaning ? prospect.reasons : [])])].slice(0, 4)
+      : [],
+    sells: sells || leaning,
   };
 }
 

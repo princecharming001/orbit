@@ -51,6 +51,7 @@ export async function answerReply(
     });
     if (!r.ok) return { ok: false, message: r.message };
     if (card) await db.suggestions.update(card.id, { status: 'done', decidedAt: now.toISOString() });
+    if (card) await settleOlderAsks(card, now);
     await keepServerDraft(r.value.draft, user.id);
     return { ok: true, draft: r.value.draft, local: false };
   }
@@ -87,5 +88,29 @@ export async function answerReply(
     outboundMessageId: draft.id,
     payload: { ...card.payload, answer },
   });
+  await settleOlderAsks(card, now);
   return { ok: true, draft, local: true };
+}
+
+/**
+ * The person's other open questions are answered with this one: the brief shows one row per person (their newest
+ * question, today.ts `oneAskPerPerson`), so an older one must not come up as a new row once it is answered.
+ */
+async function settleOlderAsks(
+  card: { id: string; userId: string; personId?: string },
+  now: Date,
+): Promise<void> {
+  if (!card.personId) return;
+  await db.suggestions
+    .where('userId')
+    .equals(card.userId)
+    .filter(
+      (s) =>
+        s.id !== card.id &&
+        s.kind === 'needs_you' &&
+        s.personId === card.personId &&
+        s.status === 'pending' &&
+        !s.payload.closed,
+    )
+    .modify({ status: 'done', decidedAt: now.toISOString() });
 }

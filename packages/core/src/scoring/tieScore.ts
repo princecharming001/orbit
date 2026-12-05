@@ -34,6 +34,8 @@ export const TIE_MODEL_VERSION = 'tie-v2';
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const YEAR_DAYS = 365;
+/** what living in the same city adds to f10 (shared context), and only beside a real reason (`computeTieFeatures`) */
+const CITY_SHARE = 0.25;
 
 export interface TieMessage {
   at: string;
@@ -557,10 +559,20 @@ export function computeTieFeatures(
   const med = median(latencies);
   const latency = med === undefined ? 0 : 1 - Math.min(1, Math.log(1 + med) / Math.log(169));
 
-  const sh = h.shared;
+  // Living in the same city is never a reason on its own: it adds a little only to a tie with a real one (a school,
+  // an employer, a message, a meeting, an introduction or a LinkedIn connection)
+  const cityCounts =
+    h.shared.sameCity &&
+    (h.shared.sameSchool ||
+      h.shared.overlappingEmployer ||
+      messages.length > 0 ||
+      meetings.length > 0 ||
+      h.intros > 0 ||
+      !!h.linkedinConnected);
+  const sh: TieShared = cityCounts || !h.shared.sameCity ? h.shared : { ...h.shared, sameCity: false };
   const shared = Math.min(
     2,
-    (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? 0.5 : 0),
+    (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? CITY_SHARE : 0),
   );
   const top = h.mutualScores
     .map((s, i) => ({ s: Math.max(0, Math.min(100, s)), name: h.mutualNames?.[i] }))
@@ -885,14 +897,13 @@ export function explainTie(
             : `${name} introduced you to someone`,
     });
   const sh = facts.shared;
-  if (sh.overlappingEmployer || sh.sameSchool || sh.sameCity)
+  // the city alone is never said as a reason: it only ever adds to one
+  if (sh.overlappingEmployer || sh.sameSchool)
     topics.push({
       value: c.shared,
       positive: sh.overlappingEmployer
         ? `You overlapped at ${sh.employer ?? 'the same company'}${sh.overlapYears ? ` (${sh.overlapYears})` : ''}`
-        : sh.sameSchool
-          ? `You both went to ${sh.school ?? 'the same school'}`
-          : `You both live in ${sh.city ?? 'the same city'}`,
+        : `You both went to ${sh.school ?? 'the same school'}`,
     });
   if (facts.mutualNames.length)
     topics.push({

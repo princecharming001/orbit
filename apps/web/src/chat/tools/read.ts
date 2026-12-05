@@ -26,6 +26,7 @@ import {
   MESSAGE_KIND_LABELS,
   normalizeCompany,
   ownWordsOf,
+  PACING_ENABLED,
   promiseText,
   REACH_BAND_LABELS,
   RELATIONSHIP_LABELS,
@@ -37,6 +38,7 @@ import {
   warmUpProgress,
   whyCard,
   whyThem,
+  withoutRetiredTies,
   wordsIn,
 } from '@orbit/core';
 import { keysFor, kindOfOrg } from '@orbit/core/search';
@@ -308,7 +310,31 @@ export const getTodayBrief = defineTool({
     const { more } = today;
     // what is waiting comes from the one definition the badge, the Home line and the morning brief read; the cards
     // listed are exactly the ones it counted (a message already opened in the mail app is counted as opened)
-    const waiting = waitingFrom({ suggestions, outbound, latest, batches, people: byId, now });
+    const waiting = waitingFrom({ suggestions, outbound, latest, batches, people: byId, quiet, now });
+    // questions from people whose messages read as sales: one quiet line at the end, never a row or a count
+    const salesSeen = new Set<string>();
+    const sales: { personId: string; name: string }[] = [];
+    // a question still open, or one put away this week because its sender was flagged as a cold pitch
+    const salesQuestion = (s: Suggestion) =>
+      s.status === 'pending' ||
+      (s.status === 'expired' &&
+        s.expiredReason === 'cold_pitch' &&
+        now.getTime() - new Date(s.decidedAt ?? s.createdAt).getTime() < 7 * DAY);
+    for (const s of suggestions) {
+      const pid = s.personId;
+      if (
+        s.kind !== 'needs_you' ||
+        !salesQuestion(s) ||
+        s.payload.closed ||
+        !pid ||
+        !quiet.has(pid) ||
+        salesSeen.has(pid)
+      )
+        continue;
+      salesSeen.add(pid);
+      const name = byId.get(pid)?.displayName ?? (s.payload.personName as string | undefined);
+      if (name && !byId.get(pid)?.hiddenAt) sales.push({ personId: pid, name });
+    }
     const counted = new Set([...waiting.cards, ...waiting.decisions].map((s) => s.id));
     const cards = today.cards.filter((s) => counted.has(s.id));
     const upcoming = events
@@ -427,6 +453,7 @@ export const getTodayBrief = defineTool({
       badge,
       // what is waiting, said once: messages (the badge), of them batches, and the things to decide; the card words it
       toSend: { ...toSend, extra: waiting.count - waiting.cards.length },
+      sales,
       isDemo: ctx.user.id === DEMO_USER_ID,
     };
     const model = {
@@ -464,6 +491,8 @@ export const getTodayBrief = defineTool({
       thisWeek: week,
       problems,
       draftsBadge: badge,
+      // sales messages phrased as questions: left out of the rows and counts, shown as one collapsed line
+      salesMessagesLeftOut: sales.length,
       waiting: {
         messagesToSend: toSend.messages,
         ofThemBatches: toSend.batches,
@@ -998,12 +1027,9 @@ export const getPerson = defineTool({
           summary: wrapped(ctx, 'note', n.summary ?? n.rawText, 500),
         }));
     if (want.has('connections')) {
-      const edges = await db.edges
-        .where('personAId')
-        .equals(person.id)
-        .or('personBId')
-        .equals(person.id)
-        .toArray();
+      const edges = withoutRetiredTies(
+        await db.edges.where('personAId').equals(person.id).or('personBId').equals(person.id).toArray(),
+      );
       const ids = edges.map((e) => (e.personAId === person.id ? e.personBId : e.personAId));
       const others = await peopleById(ids);
       out.connections = edges
@@ -1083,7 +1109,12 @@ export const listDrafts = defineTool({
     personId: z.string().optional().describe('Only drafts to this person.'),
     limit: z.number().int().min(1).max(50).optional().describe('At most this many (default 20).'),
     draftIds: z.array(z.string()).optional().describe('Only these draft ids.'),
-    sendAll: z.boolean().optional().describe('"Send them all": show the Schedule plan.'),
+    sendAll: z
+      .boolean()
+      .optional()
+      .describe(
+        PACING_ENABLED ? '"Send them all": show the Schedule plan.' : '"Send them all": open Send all.',
+      ),
   }),
   capabilities: ['drafts_read_lists', 'badge_pending_count', 'draft_unsnooze'],
   progress: 'Looking at your drafts',
@@ -1153,7 +1184,7 @@ export const listDrafts = defineTool({
         out,
         out,
         open.length
-          ? `${open.length === 1 ? 'One draft' : `${open.length} drafts`} ready. Nothing goes until you press Schedule.`
+          ? `${open.length === 1 ? 'One draft' : `${open.length} drafts`} ready. Nothing goes until you press ${PACING_ENABLED ? 'Schedule' : 'Send'}.`
           : 'Nothing left to send on that card.',
         '/inbox',
       );
@@ -1899,7 +1930,7 @@ export const getIntroWeb = defineTool({
     const userId = ctx.user.id;
     const [people, edges, threads, chats, facts] = await Promise.all([
       userRows<Person>(db.people, userId),
-      db.edges.where('userId').equals(userId).toArray(),
+      db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
       db.threads.where('userId').equals(userId).toArray(),
       userRows<CoffeeChat>(db.chats, userId),
       db.facts

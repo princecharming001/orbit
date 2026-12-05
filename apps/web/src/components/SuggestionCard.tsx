@@ -590,7 +590,9 @@ export function SuggestionCard({
   return (
     <div
       className={cx(
-        'fade-up min-w-0 max-w-full break-words',
+        // relative and raised while something in it has focus: an open menu or the Schedule send picker sits above the
+        // cards below it
+        'fade-up relative min-w-0 max-w-full break-words focus-within:z-10',
         !bare && 'bg-canvas border border-line rounded-[var(--radius-card)] p-4',
         highlight && 'ring-2 ring-accent/50 border-accent/50',
       )}

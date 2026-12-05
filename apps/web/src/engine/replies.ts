@@ -78,7 +78,7 @@ export function approvedText(d: ServerDraft, tz?: string): string {
   if (d.status === 'scheduled' || d.status === 'approved')
     return when
       ? `Approved. It goes out ${when}, and you can still cancel it until then.`
-      : 'Approved. It goes out in the next send window.';
+      : 'Approved. It is on its way.';
   if (d.status === 'failed') return 'It could not be sent. Open Drafts to try again.';
   return 'Saved.';
 }

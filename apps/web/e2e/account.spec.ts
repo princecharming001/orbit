@@ -432,6 +432,8 @@ test.describe('account mode (mocked orbit-api)', () => {
               headline: 'Partner at Gradient Ventures, a seed fund',
               linkedinUrl: 'https://www.linkedin.com/in/nadia-okoro',
               sources: ['linkedin'],
+              // a connection the student has (an accepted request): someone they really know
+              linkedinConnectedOn: '2025-04-01',
               tieScore: 62,
               tieBand: 'strong',
               createdAt: at,
@@ -510,7 +512,9 @@ test.describe('account mode (mocked orbit-api)', () => {
       const rows = page.getByTestId('find-result');
       await expect(rows).toHaveCount(5);
       await expect(page.getByTestId('find-count')).toHaveText('5 matches');
-      await expect(page.getByTestId('find-split')).toHaveText('2 you already know, 3 new.');
+      // no line under the table counts who is known and who is new (it was removed: the rows say it themselves)
+      await expect(page.getByTestId('find-split')).toHaveCount(0);
+      await expect(page.getByTestId('find-quiet')).not.toContainText('you already know');
       // the header is the reference's: who, profile, path, title, company, match
       await expect(page.locator('[data-testid="find-results"] thead th')).toHaveText([
         'Name',
@@ -537,7 +541,9 @@ test.describe('account mode (mocked orbit-api)', () => {
       const rhea = rows.filter({ hasText: 'Rhea Kapoor' });
       await expect(rhea.getByTestId('result-path')).toHaveAttribute('data-kind', 'intro');
       await expect(rhea.getByTestId('result-path')).toContainText('Priya Shah');
-      await expect(rhea.getByTestId('find-email')).toHaveAttribute('href', 'mailto:rhea@seedling.fund');
+      // the mail mark is a button that opens Orbit's own draft (pressed at the end of this test), not a mailto link
+      await expect(rhea.getByTestId('find-email')).toHaveAttribute('title', /^Write to rhea@seedling\.fund/);
+      await expect(page.locator('[data-testid="find-results"] a[href^="mailto:"]')).toHaveCount(0);
       await expect(rhea.getByTestId('find-match')).toHaveText('90%');
       // a second-degree stranger, and someone found outside whom the student already has
       await expect(rows.filter({ hasText: 'Jonas Weber' }).getByTestId('result-path')).toContainText(
@@ -572,7 +578,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       for (const box of await picks.all()) await expect(box).not.toBeChecked();
       await picks.nth(1).click();
       await picks.nth(3).click({ modifiers: ['Shift'] });
-      await expect(page.getByTestId('find-picked')).toContainText('3 picked');
+      await expect(page.getByTestId('find-act')).toHaveText('Act on 3');
       // a company opens its page in Orbit, or who the student knows there
       await expect(rhea.getByTestId('find-company')).toHaveAttribute(
         'href',
@@ -585,7 +591,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await page.goBack();
       await expect(page.getByTestId('find-query')).toHaveValue('investors');
       await expect(rows).toHaveCount(5);
-      await expect(page.getByTestId('find-picked')).toContainText('3 picked');
+      await expect(page.getByTestId('find-act')).toHaveText('Act on 3');
       // to Your network and back to Find people: still there
       await page
         .getByRole('tab', { name: 'Your network' })
@@ -601,7 +607,10 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(rows).toHaveCount(5);
       await expect(page.getByTestId('find-count')).toHaveText('5 matches');
       expect(api.state.sourceSearches.length).toBe(searches);
-      await page.getByTestId('find-pick-clear').click();
+      // no count and no Clear: Escape clears the picks (as does unticking each)
+      await expect(page.getByTestId('find-pick-clear')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('find-act')).toHaveCount(0);
       // LinkedIn is not connected on this account, so the button says Save and saving is all it does: the row then
       // opens their page, and nothing says "added" or "to contact"
       await expect(rhea.getByTestId('find-add')).toHaveText('Save');
@@ -617,6 +626,17 @@ test.describe('account mode (mocked orbit-api)', () => {
       // an address is looked up only when asked
       await rows.filter({ hasText: 'Jonas Weber' }).getByTestId('find-email-lookup').click();
       await expect(rows.filter({ hasText: 'Jonas Weber' }).getByTestId('find-email-none')).toBeVisible();
+      // the miss is said, and with no address no draft opens
+      await expect(page.getByTestId('toasts')).toContainText('No email found for Jonas Weber yet.');
+      await expect(page.getByTestId('draft-panel')).toHaveCount(0);
+      // someone with an address: the mark opens the email to them in Orbit, over the table, and the page stays
+      await rhea.getByTestId('find-email').click();
+      const panel = page.getByTestId('draft-panel');
+      await expect(panel).toBeVisible({ timeout: 20_000 });
+      await expect(panel.getByTestId('draft-panel-person')).toHaveText('Rhea');
+      await expect(panel).toContainText('Hi Rhea');
+      await expect(page).toHaveURL(/discover\?tab=find/);
+      await expect(rows).toHaveCount(5);
     });
 
     test('Discover, Find people: Connect sends one LinkedIn request and the row says so; Save only saves', async ({
@@ -799,18 +819,18 @@ test.describe('account mode (mocked orbit-api)', () => {
       // nothing picked: no button for the picked at all
       await expect(page.getByTestId('find-act')).toHaveCount(0);
       await page.getByTestId('find-pick-all').click();
-      // the bar stays calm: the count, Clear, and one button
-      await expect(page.getByTestId('find-picked')).toHaveText('4 pickedClear');
+      // the bar stays calm: one button, with no count or Clear beside it
+      await expect(page.getByTestId('find-picked')).toHaveCount(0);
       await expect(page.getByTestId('find-act')).toHaveText('Act on 4');
       await expect(page.getByTestId('find-write-picked')).toHaveCount(0);
       await expect(page.getByTestId('find-download')).toHaveCount(0);
       await page.getByTestId('find-act').click();
-      // what can be done with them, and how many each takes where that is not everyone
+      // what can be done with them, and how many each takes where that is not everyone (no Warm up: Orbit no
+      // longer views or likes from the student's LinkedIn, so a hand-run warm-up starts from the person instead)
       await expect(page.getByRole('menuitem')).toHaveText([
         'Add to pipeline',
         'Message on LinkedIn3 of 4',
         'Email1 of 4, 2 to look up',
-        'Warm up3 of 4',
         'Save to People2 of 4',
         'Export CSV',
       ]);

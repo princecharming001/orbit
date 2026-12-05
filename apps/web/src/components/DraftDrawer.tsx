@@ -74,12 +74,13 @@ export function useWriteHere(user: User | null | undefined, working?: ReturnType
   return { write, busy };
 }
 
-/** The open draft: the same row Drafts shows, already open, in a panel on the right. */
-export function DraftDrawer() {
-  const [params, setParams] = useSearchParams();
-  const location = useLocation();
-  const nav = useNavigate();
-  const id = params.get(COMPOSE_PARAM) ?? undefined;
+/**
+ * A draft open in a panel on the right, over whatever the student was looking at: the same row Drafts shows, already
+ * open, to read, edit and send. Whoever opens it says which draft and what closing does; the panel closes itself
+ * when the draft is sent, discarded or not there. `DraftDrawer` keeps the draft in the address; a table that lives
+ * inside another page (Find people, also in a chat card) keeps it itself.
+ */
+export function DraftPanel({ id, onClose }: { id: string | undefined; onClose: () => void }) {
   // undefined: still reading; `o: null`: looked and it is not there (discarded). The id comes back with the row.
   const read = useLiveQuery(
     async () => (id ? { id, o: (await db.outbound.get(id)) ?? null } : undefined),
@@ -90,26 +91,8 @@ export function DraftDrawer() {
     async () => (o?.personId ? db.people.get(o.personId) : undefined),
     [o?.personId],
   );
-
-  // one close per opening: a second one (Escape while it is closing itself) would go back twice
-  const closing = useRef(false);
-  const close = useCallback(() => {
-    if (closing.current) return;
-    closing.current = true;
-    if ((location.state as { composeHere?: boolean } | null)?.composeHere) {
-      nav(-1);
-      return;
-    }
-    const next = new URLSearchParams(params);
-    next.delete(COMPOSE_PARAM);
-    setParams(next, { replace: true });
-  }, [location.state, nav, params, setParams]);
-  const closeRef = useRef(close);
-  closeRef.current = close;
-  useEffect(() => {
-    void id;
-    closing.current = false;
-  }, [id]);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   // sent (the toast with Undo carries on from here), discarded, or never there: the panel gets out of the way
   const gone = !!id && o !== undefined && (o === null || DONE.includes(o.status));
   useEffect(() => {
@@ -120,7 +103,7 @@ export function DraftDrawer() {
   return (
     <Drawer
       open
-      onClose={close}
+      onClose={onClose}
       width={520}
       testId="draft-panel"
       title={
@@ -151,10 +134,37 @@ export function DraftDrawer() {
     >
       {/* a row is a list item: with no list round it the browser drew a bullet at the panel's left edge */}
       <ul>
-        <MessageRow o={o} person={person ?? undefined} open onOpenChange={(open) => !open && close()} />
+        <MessageRow o={o} person={person ?? undefined} open onOpenChange={(open) => !open && onClose()} />
       </ul>
     </Drawer>
   );
+}
+
+/** The open draft, kept in the address (`?compose=`): Back closes it, a reload reopens it. */
+export function DraftDrawer() {
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const nav = useNavigate();
+  const id = params.get(COMPOSE_PARAM) ?? undefined;
+
+  // one close per opening: a second one (Escape while it is closing itself) would go back twice
+  const closing = useRef(false);
+  const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    if ((location.state as { composeHere?: boolean } | null)?.composeHere) {
+      nav(-1);
+      return;
+    }
+    const next = new URLSearchParams(params);
+    next.delete(COMPOSE_PARAM);
+    setParams(next, { replace: true });
+  }, [location.state, nav, params, setParams]);
+  useEffect(() => {
+    void id;
+    closing.current = false;
+  }, [id]);
+  return <DraftPanel id={id} onClose={close} />;
 }
 
 /** Both panels a page needs to act on a draft where the student is: a next step (`?next=`) and a draft (`?compose=`). */

@@ -69,7 +69,7 @@ afterEach(async () => {
 });
 
 describe('an account approves email on the server (plan 29 §B2.1)', () => {
-  it('a send the student scheduled goes to the server with its planned time, not the undo window', async () => {
+  it('a send the student scheduled (Schedule send) goes to the server with the time they picked, not the undo window', async () => {
     api.state.status.google.scopes = [GMAIL_SEND_SCOPE];
     await refreshSyncStatus();
     const local = (await db.outbound.get(DRAFT_ID))!;
@@ -82,10 +82,12 @@ describe('an account approves email on the server (plan 29 §B2.1)', () => {
       new Date('2026-10-06T18:00:00Z'),
       {
         scheduleAt: at,
+        pickedTime: true,
       },
     );
     expect(r).toMatchObject({ ok: true, status: 'scheduled', sendAt: at.toISOString() });
     expect(api.state.drafts.get(DRAFT_ID)?.sendAt).toBe(at.toISOString());
+    expect(api.state.drafts.get(DRAFT_ID)?.pickedTime).toBe(true);
   });
 
   it('a server draft with no address here says what to connect, never that the person has no email', async () => {

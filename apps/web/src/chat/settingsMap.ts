@@ -6,6 +6,8 @@
  *
  * `target` is a CSS selector on the Settings page, the first match wins; `words` is how a student names it.
  */
+import { PACING_ENABLED } from '@orbit/core';
+
 export interface SettingSpot {
   id: string;
   /** what the card calls it: "Resume", "Writing style" */
@@ -196,15 +198,21 @@ export const SETTINGS: SettingSpot[] = [
     what: 'Which days messages may go out.',
     words: /\b(send(ing)? days|work days|weekends?|which days)\b/i,
   },
-  {
-    id: 'sending-limits',
-    label: 'Sending limits',
-    section: 'limits',
-    target: '#lim-gmail',
-    what: 'How many emails and LinkedIn messages may go out in a day.',
-    words:
-      /\b((daily|sending|send|email|linkedin) (limits?|caps?)|how many (emails|messages) (a|per) day)\b/i,
-  },
+  // the daily caps are shown only while Orbit paces sends (PACING_ENABLED in core); with every send the student's
+  // own press, Gmail's and LinkedIn's own limits hold and there is no field to point at
+  ...(PACING_ENABLED
+    ? [
+        {
+          id: 'sending-limits',
+          label: 'Sending limits',
+          section: 'limits' as const,
+          target: '#lim-gmail',
+          what: 'How many emails and LinkedIn messages may go out in a day.',
+          words:
+            /\b((daily|sending|send|email|linkedin) (limits?|caps?)|how many (emails|messages) (a|per) day)\b/i,
+        },
+      ]
+    : []),
   {
     id: 'morning-brief',
     label: 'Morning brief',

@@ -3449,36 +3449,48 @@ test.describe('Chat memory (plan 17 §G)', () => {
 });
 
 test.describe('Scheduled sends', () => {
-  test('the chat plans the sends, the student approves once, and Drafts lists them under Scheduled', async ({
+  test('asked with no time the chat asks when; with a time it schedules every email for it, once approved', async ({
     page,
   }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
+    // Orbit never picks a time or spreads them out: it asks
     await page.getByTestId('composer-input').fill('spread my emails over the week');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('turn-assistant').last()).toContainText(
+      'When should they go? Say a day and a time, like Tuesday 9am.',
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId('result-needs_confirmation')).toHaveCount(0);
+    await page.getByTestId('composer-input').fill('schedule my emails for Thursday 9am');
     await page.keyboard.press('Enter');
     const card = page.getByTestId('result-needs_confirmation').last();
     await expect(card.getByTestId('confirm-text')).toHaveText(
-      /^Schedule (\d+) emails for each person.s morning, their time, spaced out\./,
-      { timeout: 30_000 },
+      /^Schedule (\d+) emails? for the time you picked\./,
+      {
+        timeout: 30_000,
+      },
     );
-    // who and when, a line a day, and the button says what it does
     const planned = Number(
       (await card.getByTestId('confirm-text').textContent())!.match(/Schedule (\d+)/)![1],
     );
-    const days = card.getByTestId('confirm-lines').locator('li');
-    expect(await days.count()).toBeGreaterThan(0);
-    for (const d of await days.allTextContents())
-      expect(d).toMatch(/^(Today|Tomorrow|\w{3}, \w{3} \d+) · .+ \d+:\d\d [ap]m/);
+    // every line at the one time: Thursday 8 October, 9:00 am
+    for (const d of await card.getByTestId('confirm-lines').locator('li').allTextContents())
+      expect(d).toMatch(/^Thu, Oct 8 · .+ 9:00 am/);
     await expect(card.getByTestId('confirm-approve')).toHaveText(`Schedule ${planned}`);
     await card.getByTestId('confirm-approve').click();
-    // the result lists each one with its time
-    await expect(page.getByText('Scheduled', { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    // the answer lists each one at the time picked
+    await expect(page.getByTestId('turn-assistant').last()).toContainText('Thu, Oct 8, 9:00 AM', {
+      timeout: 30_000,
+    });
     await page.goto('inbox?tab=scheduled');
     const list = page.getByTestId('drafts-scheduled');
     await expect(list).toBeVisible();
     const items = list.getByTestId('scheduled-item');
     const n = await items.count();
-    expect(n).toBeGreaterThan(1);
+    expect(n).toBe(planned);
+    // one day, nothing spread
+    await expect(list.getByTestId('queue-day')).toHaveCount(1);
     // taken back, one goes to a draft again
     await items.first().getByTestId('scheduled-cancel').click();
     await expect(page.getByTestId('toasts')).toContainText('is a draft again');
@@ -3618,8 +3630,26 @@ test.describe('LinkedIn profiles fill in people (plan 17 E)', () => {
     const logo = header.getByTestId('company-logo').first();
     await expect(logo).toHaveAttribute('data-source', 'linkedin');
     await expect(logo).toHaveAttribute('src', /logos\/stripe\.png$/);
-    // their schools come from the profile's education section
-    await expect(page.getByText('University of Michigan').first()).toBeVisible();
+    // their schools come from the profile's education section (kept on the person; the page no longer lists their
+    // work and school history, since LinkedIn shows it one tap away)
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const db = (
+            window as unknown as {
+              __orbitDb: {
+                people: { toArray(): Promise<{ id: string; displayName: string }[]> };
+                affiliations: { toArray(): Promise<{ personId: string; kind: string; nameRaw: string }[]> };
+              };
+            }
+          ).__orbitDb;
+          const priya = (await db.people.toArray()).find((p) => p.displayName === 'Priya Raman');
+          return (await db.affiliations.toArray())
+            .filter((a) => a.personId === priya?.id && a.kind === 'education')
+            .map((a) => a.nameRaw);
+        }),
+      )
+      .toContain('University of Michigan');
   });
 });
 

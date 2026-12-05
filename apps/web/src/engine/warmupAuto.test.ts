@@ -1,5 +1,5 @@
 import { inWorkingHours, type Person, type User, WARMUP_REFUSAL_WORDS } from '@orbit/core';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
@@ -24,6 +24,13 @@ import {
   tickDemoWarmUps,
   warmUpsToTell,
 } from './warmupAuto';
+
+// Orbit running warm-up steps itself is switched off in the live version (AUTO_WARMUP_ENABLED in core,
+// docs/pacing.md); these tests keep it working, with the switch on, for when it comes back
+vi.mock('@orbit/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core')>()),
+  AUTO_WARMUP_ENABLED: true,
+}));
 
 /**
  * The automated warm-up in the browser: asking Orbit's server for the plan, starting it with the comment the student

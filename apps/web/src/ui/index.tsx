@@ -438,13 +438,7 @@ export function ChannelMark({
       {channel === 'gmail' ? (
         <GmailLogo size={size} />
       ) : channel === 'linkedin' ? (
-        <span
-          className="inline-flex items-center justify-center rounded-[3px] bg-[#0a66c2] font-bold leading-none text-white"
-          style={{ width: size, height: size, fontSize: Math.round(size * 0.58) }}
-          aria-hidden
-        >
-          in
-        </span>
+        <LinkedInGlyph size={size} />
       ) : channel === 'instagram' ? (
         <Instagram size={size} aria-hidden />
       ) : channel === 'x' ? (
@@ -452,6 +446,34 @@ export function ChannelMark({
       ) : (
         <MessageCircle size={size} aria-hidden />
       )}
+    </span>
+  );
+}
+
+/** The LinkedIn square as a picture, with no letters in the page's text: it can sit inside a button named by its words. */
+export function LinkedInGlyph({ size = 14 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden className="shrink-0">
+      <rect width="16" height="16" rx="3" fill="#0a66c2" />
+      <circle cx="4.7" cy="4.5" r="1.25" fill="#fff" />
+      <rect x="3.6" y="6.4" width="2.2" height="6.1" fill="#fff" />
+      <path
+        fill="#fff"
+        d="M7.4 6.4h2.1v.85c.35-.6 1.1-1.05 2.05-1.05 1.6 0 2.3 1 2.3 2.8v3.5h-2.2V9.3c0-.8-.3-1.3-1-1.3-.75 0-1.15.55-1.15 1.35v3.15H7.4z"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Where Send sends it, on the button itself: the blue LinkedIn square for a LinkedIn message, the Gmail logo for an
+ * email (ChannelMark is the same sign beside the person on the row). A picture only: the button's words name it.
+ */
+export function SendVia({ channel, size = 14 }: { channel: string; size?: number }) {
+  if (channel !== 'linkedin' && channel !== 'gmail') return null;
+  return (
+    <span className="inline-flex shrink-0" data-testid="send-via" data-channel={channel}>
+      {channel === 'linkedin' ? <LinkedInGlyph size={size} /> : <GmailLogo size={size} />}
     </span>
   );
 }

@@ -1,11 +1,10 @@
 /**
  * Needs you (plan 29 §B1): a reply asked something only the student knows. The card shows the question in the
  * person's words and one line to answer it; the answer drafts the reply, which then waits for the student to send it
- * like any other draft.
+ * like any other draft. The conversation is a hover (a tap on a phone) on the question, not a link of its own.
  */
 import type { Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -13,6 +12,9 @@ import { answerReply } from '../engine/answerReply';
 import { askedInTheirWords } from '../engine/replyFunnel';
 import { useSession } from '../state/session';
 import { Button, Chip, Input, useToast } from '../ui';
+import { ConversationPeek, conversationHref } from './ConversationPeek';
+
+export { conversationHref };
 
 /**
  * What the reply asked, in the person's words: the question in their message when this browser holds it (the card
@@ -28,10 +30,10 @@ export function useAskedQuestion(s: Suggestion): string {
   return askedInTheirWords(body || undefined, kept) || s.reasonText;
 }
 
-/** Where the conversation with them is, with the reply composer: their page's Messages tab. */
-export const conversationHref = (personId: string) => `/people/${personId}?tab=conversation`;
-
-/** One question with its answer box. `bare` leaves out the chip and the name (a row above already says them). */
+/**
+ * One question with its answer box. `bare` leaves out the chip, the name and the question: the row above already
+ * says them (the brief's "Asked: ..." line, which also shows the conversation on hover).
+ */
 export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: boolean; bare?: boolean }) {
   const { user } = useSession();
   const toast = useToast();
@@ -76,14 +78,20 @@ export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: bo
           {s.payload.company ? <span className="text-ink-3">{String(s.payload.company)}</span> : null}
         </div>
       )}
-      <p
-        className={bare ? 'text-[13px] text-ink-2' : 'text-[13.5px] text-ink-2 mt-1'}
-        data-testid="needs-you-question"
-      >
-        {name.split(' ')[0]} asked: "{question}"
-      </p>
+      {!bare &&
+        (s.personId ? (
+          <ConversationPeek personId={s.personId} className="mt-1">
+            <p className="text-[13.5px] text-ink-2 cursor-default" data-testid="needs-you-question">
+              {name.split(' ')[0]} asked: "{question}"
+            </p>
+          </ConversationPeek>
+        ) : (
+          <p className="text-[13.5px] text-ink-2 mt-1" data-testid="needs-you-question">
+            {name.split(' ')[0]} asked: "{question}"
+          </p>
+        ))}
       <form
-        className="mt-2 flex items-center gap-2"
+        className={bare ? 'flex items-center gap-2' : 'mt-2 flex items-center gap-2'}
         onSubmit={(e) => {
           e.preventDefault();
           void send();
@@ -101,15 +109,6 @@ export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: bo
           Draft the reply
         </Button>
       </form>
-      {s.personId && (
-        <Link
-          to={conversationHref(s.personId)}
-          className="mt-1.5 inline-flex items-center gap-0.5 text-[12.5px] font-medium text-ink-3 hover:text-ink"
-          data-testid="needs-you-conversation"
-        >
-          See the conversation <ArrowUpRight size={13} aria-hidden />
-        </Link>
-      )}
     </div>
   );
 }
