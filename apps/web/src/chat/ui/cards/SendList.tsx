@@ -8,7 +8,7 @@
  * already live in Drafts: one not sent simply stays there, with the edits made here.
  */
 import type { OutboundMessage } from '@orbit/core';
-import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
+import { MESSAGE_KIND_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown, Loader2, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
@@ -22,7 +22,7 @@ import { batchCanSend } from '../../../engine/batch';
 import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
 import { connectionNoteFor, draftEnvelope, withoutNote } from '../../../engine/send';
 import { useSession } from '../../../state/session';
-import { Avatar, Button, cx } from '../../../ui';
+import { Avatar, Button, ChannelMark, cx, SendVia } from '../../../ui';
 import type { CardActions } from './ResultCard';
 import { SendAll } from './SendAll';
 
@@ -172,12 +172,18 @@ export function DraftItem({
   const name = person?.displayName ?? draft.toEmail ?? 'Someone';
   const open = OPEN.has(draft.status) && draft.status !== 'cancelled';
   const sending = send?.state === 'sending';
-  const how = [
-    asNote ? `${CHANNEL_LABELS[draft.channel]} connection note` : CHANNEL_LABELS[draft.channel],
-    MESSAGE_KIND_LABELS[draft.kind],
-  ]
+  // where it goes is the mark beside the name and on Send; the line says what kind of message it is
+  const how = [asNote ? 'Connection note' : undefined, MESSAGE_KIND_LABELS[draft.kind]]
     .filter(Boolean)
     .join(' · ');
+  const sendLabel =
+    draft.channel === 'linkedin'
+      ? asNote
+        ? 'Send request'
+        : 'Send on LinkedIn'
+      : draft.channel === 'gmail'
+        ? 'Send email'
+        : 'Send';
   return (
     <li className="py-3 first:pt-0 last:pb-0 min-w-0" data-testid="send-list-item" data-status={draft.status}>
       <div className="flex items-center gap-2.5 min-w-0">
@@ -185,13 +191,16 @@ export function DraftItem({
           <Avatar name={name} src={person?.photoUrl} id={draft.personId} size={28} />
         </Link>
         <div className="min-w-0 flex-1">
-          <Link
-            to={`/people/${draft.personId}`}
-            className="block truncate font-medium text-[14px] leading-tight hover:underline underline-offset-2"
-            data-testid="send-list-to"
-          >
-            {name}
-          </Link>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Link
+              to={`/people/${draft.personId}`}
+              className="min-w-0 truncate font-medium text-[14px] leading-tight hover:underline underline-offset-2"
+              data-testid="send-list-to"
+            >
+              {name}
+            </Link>
+            <ChannelMark channel={draft.channel} size={13} />
+          </div>
           <div className="truncate text-[12px] text-ink-3" data-testid="send-list-how">
             {how}
             {draft.channel === 'gmail' && draft.toEmail ? ` · ${draft.toEmail}` : ''}
@@ -296,7 +305,8 @@ export function DraftItem({
               className="max-sm:min-h-11 max-sm:min-w-20 max-sm:px-5"
               data-testid="send-list-send"
             >
-              Send
+              {!sending && <SendVia channel={draft.channel} />}
+              {sendLabel}
             </Button>
           </div>
         </div>
