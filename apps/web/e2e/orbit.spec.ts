@@ -3618,8 +3618,26 @@ test.describe('LinkedIn profiles fill in people (plan 17 E)', () => {
     const logo = header.getByTestId('company-logo').first();
     await expect(logo).toHaveAttribute('data-source', 'linkedin');
     await expect(logo).toHaveAttribute('src', /logos\/stripe\.png$/);
-    // their schools come from the profile's education section
-    await expect(page.getByText('University of Michigan').first()).toBeVisible();
+    // their schools come from the profile's education section (kept on the person; the page no longer lists their
+    // work and school history, since LinkedIn shows it one tap away)
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const db = (
+            window as unknown as {
+              __orbitDb: {
+                people: { toArray(): Promise<{ id: string; displayName: string }[]> };
+                affiliations: { toArray(): Promise<{ personId: string; kind: string; nameRaw: string }[]> };
+              };
+            }
+          ).__orbitDb;
+          const priya = (await db.people.toArray()).find((p) => p.displayName === 'Priya Raman');
+          return (await db.affiliations.toArray())
+            .filter((a) => a.personId === priya?.id && a.kind === 'education')
+            .map((a) => a.nameRaw);
+        }),
+      )
+      .toContain('University of Michigan');
   });
 });
 

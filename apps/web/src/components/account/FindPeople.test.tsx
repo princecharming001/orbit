@@ -1422,7 +1422,7 @@ describe('Find people: adding and emails', () => {
     // only that mark waits: it spins, and the other rows can still be picked
     expect($('find-email')!.hasAttribute('disabled')).toBe(true);
     await click($('find-pick', $$('find-result')[1]!));
-    expect($('find-picked')!.textContent).toContain('1 picked');
+    expect($('find-act')!.textContent).toBe('Act on 1');
     await act(async () => done({ kind: 'draft', draft: { id: 'd4' }, reopened: false }));
     await until(() => !!$('draft-panel'), 'the draft to open');
     expect($('find-email')!.hasAttribute('disabled')).toBe(false);
@@ -1450,7 +1450,7 @@ describe('Find people: under the table, and while it loads', () => {
     expect($('find-quiet')!.textContent).toBe('Not searched yet: Apollo.');
     expect($('find-more')!.textContent).toBe('Show more');
     await click($('find-pick', $$('find-result')[1]!));
-    expect($('find-picked')!.textContent).toContain('1 picked');
+    expect($('find-act')!.textContent).toBe('Act on 1');
 
     search.runPeopleSearch.mockResolvedValue(result([own, fresh, other]));
     await click($('find-more'));
@@ -1459,7 +1459,7 @@ describe('Find people: under the table, and while it loads', () => {
     expect(search.runPeopleSearch).toHaveBeenCalledTimes(2);
     expect(search.runPeopleSearch.mock.calls[1]![1]).toEqual(search.runPeopleSearch.mock.calls[0]![1]);
     expect(search.interpretAsk).toHaveBeenCalledTimes(1);
-    expect($('find-picked')!.textContent).toContain('1 picked');
+    expect($('find-act')!.textContent).toBe('Act on 1');
     // everyone has been read now: the button goes
     expect($('find-more')).toBeNull();
   });
