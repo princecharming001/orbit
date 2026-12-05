@@ -825,12 +825,12 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('find-write-picked')).toHaveCount(0);
       await expect(page.getByTestId('find-download')).toHaveCount(0);
       await page.getByTestId('find-act').click();
-      // what can be done with them, and how many each takes where that is not everyone
+      // what can be done with them, and how many each takes where that is not everyone (no Warm up: Orbit no
+      // longer views or likes from the student's LinkedIn, so a hand-run warm-up starts from the person instead)
       await expect(page.getByRole('menuitem')).toHaveText([
         'Add to pipeline',
         'Message on LinkedIn3 of 4',
         'Email1 of 4, 2 to look up',
-        'Warm up3 of 4',
         'Save to People2 of 4',
         'Export CSV',
       ]);

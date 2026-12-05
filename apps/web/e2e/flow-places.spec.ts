@@ -184,10 +184,8 @@ test.describe('Stay where you are', () => {
     await page.getByRole('button', { name: /^Write to/ }).click();
     await expect(page).toHaveURL(/\/send\?batch=/);
     await expect(page.getByTestId('send-many')).toBeVisible();
-    await page
-      .getByRole('button', { name: /^(send|schedule) /i })
-      .last()
-      .click();
+    // the one press sends them all (the clock beside it schedules instead)
+    await page.getByRole('button', { name: /^Send all/ }).click();
     // the end screen names the page this was opened from, and goes back to it
     await expect(page.getByTestId('send-many-back')).toHaveText('Back to People', { timeout: 30_000 });
     await page.getByTestId('send-many-back').click();
