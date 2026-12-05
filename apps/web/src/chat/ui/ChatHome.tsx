@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowDown, CircleDashed } from 'lucide-react';
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
@@ -77,6 +77,21 @@ export function ChatHome() {
   // the thread lands on the question just asked, and holds there while the answer fills in under it
   const askId = useMemo(() => lastAsk(thread.turns), [thread.turns]);
   const { scrollRef, onScroll, more, jump } = useThreadScroll(thread.turns, thread.running, askId);
+  // The composer floats over the end of the thread. The thread keeps that much room under its last card, measured,
+  // so a card that ends the thread is never left behind a composer that grew (a long message, a note under it, a
+  // narrow window where its lines wrap).
+  const [dockHeight, setDockHeight] = useState<number>();
+  const dockWatch = useRef<ResizeObserver | undefined>(undefined);
+  const dockRef = useCallback((el: HTMLDivElement | null) => {
+    dockWatch.current?.disconnect();
+    dockWatch.current = undefined;
+    if (!el) return;
+    const measure = () => setDockHeight(el.offsetHeight || undefined);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    dockWatch.current = new ResizeObserver(measure);
+    dockWatch.current.observe(el);
+  }, []);
   const first = user?.firstName?.trim() || 'there';
   const chipFile = useRef<HTMLInputElement | null>(null);
   const cardActions = useMemo(
@@ -325,7 +340,11 @@ export function ChatHome() {
         className="flex-1 min-h-0 overflow-y-auto scroll-thin px-4 sm:px-6"
         data-testid="thread-scroll"
       >
-        <div className="@container max-w-[760px] mx-auto pt-2 pb-44">
+        <div
+          className="@container max-w-[760px] mx-auto pt-2 pb-44"
+          style={dockHeight ? { paddingBottom: threadEndRoom(dockHeight) } : undefined}
+          data-testid="thread-column"
+        >
           <Thread
             turns={thread.turns}
             actions={cardActions}
@@ -356,12 +375,25 @@ export function ChatHome() {
               </button>
             </div>
           )}
-          {composer('thread')}
-          {footer}
+          <div ref={dockRef} data-testid="composer-dock">
+            {composer('thread')}
+            {footer}
+          </div>
         </div>
       </div>
     </div>
   );
+}
+
+/** The room the thread always keeps under its last card, in px (the composer as it usually is, and air above it). */
+const THREAD_END_ROOM = 176;
+
+/**
+ * The room under the thread's last card for a composer of this height: the composer, the space under it and the
+ * fade above it, and never less than the usual room.
+ */
+export function threadEndRoom(dockHeight: number): number {
+  return Math.max(THREAD_END_ROOM, Math.ceil(dockHeight) + 56);
 }
 
 /**

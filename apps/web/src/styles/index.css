@@ -930,3 +930,63 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
     outline-offset: 4px;
   }
 }
+
+/* Orbit's loader (ui/CometLoader.tsx): a comet going round its orbit, a tail of dashes behind a round head. Each dash
+   starts ending at the orbit's first point and all move together, so the tail stays behind the head. */
+.comet-orbit {
+  stroke-dashoffset: var(--comet-from);
+  animation: comet-orbit 1.5s linear infinite;
+}
+@keyframes comet-orbit {
+  to {
+    stroke-dashoffset: calc(var(--comet-from) - 100px);
+  }
+}
+/* the same comet crossing the top edge of a box that is being filled again */
+.comet-edge {
+  overflow: hidden;
+}
+.comet-edge-run {
+  position: absolute;
+  inset: 0;
+  display: block;
+  animation: comet-cross 1.7s cubic-bezier(0.45, 0.05, 0.4, 1) infinite;
+  will-change: transform;
+}
+.comet-edge-tail {
+  position: absolute;
+  right: 2px;
+  top: 0.5px;
+  height: 2px;
+  width: 30%;
+  max-width: 200px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--color-good));
+}
+.comet-edge-head {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 5px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--color-ink);
+}
+@keyframes comet-cross {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(32%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* a still comet: it rests on its orbit, and part of the way across the edge */
+  .comet-orbit {
+    animation: none;
+  }
+  .comet-edge-run {
+    animation: none;
+    transform: translateX(-60%);
+  }
+}

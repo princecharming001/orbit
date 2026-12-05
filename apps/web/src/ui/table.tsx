@@ -4,7 +4,7 @@
  * `Bars` draws a strength out of four, `Thumb` an answer to a check.
  */
 import { Minus, ThumbsDown, ThumbsUp } from 'lucide-react';
-import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
+import type { HTMLAttributes, ReactNode, RefObject, TdHTMLAttributes, ThHTMLAttributes } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { cx } from './index';
 
@@ -16,9 +16,15 @@ import { cx } from './index';
 export function TableBox({
   children,
   className,
+  boxRef,
   ...rest
-}: { children: ReactNode } & HTMLAttributes<HTMLDivElement>) {
-  const ref = useRef<HTMLDivElement>(null);
+}: {
+  children: ReactNode;
+  /** the box itself, for a table that lays its columns out for the room it has */
+  boxRef?: RefObject<HTMLDivElement | null>;
+} & HTMLAttributes<HTMLDivElement>) {
+  const own = useRef<HTMLDivElement>(null);
+  const ref = boxRef ?? own;
   const [more, setMore] = useState(false);
   useEffect(() => {
     const el = ref.current;

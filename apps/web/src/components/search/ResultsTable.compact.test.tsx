@@ -74,7 +74,7 @@ async function draw(compact: boolean, over: { rows?: ResultRow[]; criteria?: (ty
           added={{}}
           onAdd={() => {}}
           canConnect
-          onFindEmail={() => {}}
+          onEmail={() => {}}
           compact={compact}
         />
       </MemoryRouter>,
