@@ -1,5 +1,12 @@
 /**
- * Scheduled sends in the browser (plan 29 §B2.1, local mode and the demo): the student approves a set of email drafts
+ * Scheduled sends. Two ways in:
+ *
+ * Schedule send (always on): the student picks the exact time for one email, or one time for several (`scheduleAt`).
+ * Each is approved for that time, waits (in this browser's outbox, or on the server for an account) and is checked
+ * again right before it goes. Nothing is spread out or moved by Orbit.
+ *
+ * Planned sends (pacing, only with PACING_ENABLED in core, docs/pacing.md), in the browser (plan 29 §B2.1, local mode
+ * and the demo): the student approves a set of email drafts
  * with the times Orbit planned for them, and they go out over the coming days, spaced the way a person writes: each
  * in its recipient's morning send window (core's `nextSendWindow`, the same one the server uses), a different gap
  * each time, never more in a day than the student's daily limits. Email only: a LinkedIn message gets a time only from
@@ -13,7 +20,7 @@ import type { OutboundMessage, User } from '@orbit/core';
 import { SEND_CAPS } from '@orbit/core';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
-import { approveAndSend, googleSendActive } from './send';
+import { approveAndSend, emailSendsFromOrbit } from './send';
 import { PLANNED_PER_DAY, planSpread } from './sendSpread';
 import { personZone } from './timezone';
 
@@ -25,7 +32,7 @@ export const LINKEDIN_WAITS =
 export async function canPlanSend(user: User, msg: OutboundMessage): Promise<boolean> {
   if (msg.channel !== 'gmail') return false;
   if (usesMockConnectors(user.id)) return true;
-  return googleSendActive(user.id);
+  return emailSendsFromOrbit(user, msg);
 }
 
 /** Sends already planned, soonest first. */
@@ -93,6 +100,8 @@ export async function scheduleSends(
   user: User,
   plan: SchedulePlanItem[],
   now = new Date(),
+  /** every time in the plan is one the student picked (Schedule send) */
+  pickedTime = false,
 ): Promise<ScheduleOutcome[]> {
   const out: ScheduleOutcome[] = [];
   for (const p of plan) {
@@ -116,10 +125,45 @@ export async function scheduleSends(
     }
     const r = await approveAndSend(user, msg.id, msg.bodyFinal ?? msg.bodyDraft, msg.subject, now, {
       scheduleAt: p.at,
+      ...(pickedTime ? { pickedTime: true } : {}),
     });
     out.push(r.ok ? { id: p.id, ok: true, at: p.at.toISOString() } : { id: p.id, ok: false, error: r.error });
   }
   return out;
+}
+
+/** Schedule send for one draft: approved as written now, for the time the student picked. */
+export function scheduleOne(
+  user: User,
+  draftId: string,
+  body: string,
+  subject: string | undefined,
+  at: Date,
+  now = new Date(),
+) {
+  return approveAndSend(user, draftId, body, subject, now, { scheduleAt: at, pickedTime: true });
+}
+
+/** The one reason a LinkedIn draft cannot be scheduled by the student, said the same way everywhere. */
+export const LINKEDIN_NOW_ONLY = 'Only emails can be scheduled. LinkedIn messages go when you press Send.';
+
+/**
+ * Schedule send: every draft listed goes at the one time the student picked, together, each checked again right
+ * before it goes. A LinkedIn draft is refused with the reason (it stays a draft); so is one Orbit cannot send itself.
+ */
+export async function scheduleAt(
+  user: User,
+  drafts: OutboundMessage[],
+  at: Date,
+  now = new Date(),
+): Promise<ScheduleOutcome[]> {
+  const out: ScheduleOutcome[] = [];
+  const emails: SchedulePlanItem[] = [];
+  for (const d of drafts) {
+    if (d.channel !== 'gmail') out.push({ id: d.id, ok: false, error: LINKEDIN_NOW_ONLY });
+    else emails.push({ id: d.id, personId: d.personId, at });
+  }
+  return [...(await scheduleSends(user, emails, now, true)), ...out];
 }
 
 /** Take a planned send off the schedule: it goes back to a draft, untouched. */
@@ -132,6 +176,7 @@ export async function cancelScheduled(userId: string, id: string): Promise<boole
       sendAt: undefined,
       queuedAt: undefined,
       autopilot: undefined,
+      pickedTime: undefined,
     });
     return true;
   });
