@@ -939,7 +939,7 @@ function ToolView({ block, actions }: { block: ToolBlock; actions: CardActions }
         data-testid="tool-status"
         role="status"
       >
-        {isSearchTool(block.toolName) && <CometLoader size={24} testId="tool-comet" />}
+        {isSearchTool(block.toolName) && <CometLoader testId="tool-comet" />}
         <div className="min-w-0">
           <div className="shimmer text-[15px] font-medium">{block.progress ?? humanTool(block.toolName)}</div>
           <div className="text-[13px] text-ink-3 mt-0.5">{humanTool(block.toolName)}</div>

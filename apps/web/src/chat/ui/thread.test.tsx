@@ -11,7 +11,7 @@ import { ChatEngineProvider } from '../engineContext';
 import { createFakeChatEngine, type FakeChatEngine } from '../testing/fakeEngine';
 import { fixturePerson } from '../testing/fixtures';
 import type { ResultKind } from '../types';
-import { ChatHome } from './ChatHome';
+import { ChatHome, threadEndRoom } from './ChatHome';
 import { plainError } from './cards/ResultCard';
 import { dayLabel, inReadingOrder, plainMessage, Thread, type TurnPiece, turnLayout } from './Thread';
 import {
@@ -316,6 +316,8 @@ describe('the chat thread', () => {
     );
     await settle(2);
     expect($('[data-testid="tool-status"]')?.textContent).toMatch(/Looking at your pipeline/);
+    // reading the pipeline is not a search: no comet
+    expect($('[data-testid="tool-comet"]')).toBeNull();
     act(() =>
       applyEvent(turn.id, {
         type: 'tool_result',
@@ -326,6 +328,54 @@ describe('the chat thread', () => {
     await settle(2);
     expect($('[data-testid="tool-status"]')).toBeNull();
     expect($('[data-testid="turn-assistant"]')?.textContent).toMatch(/Nothing moving today/);
+  });
+
+  it("a search that is running waits under Orbit's comet, beside the words that say what it is doing", async () => {
+    await mount();
+    await act(() => threadActions(engine).send('hi'));
+    await settle();
+    const turn = getThread().turns.find((t) => t.role === 'assistant')!;
+    for (const [i, toolName] of ['find_people', 'search_people'].entries()) {
+      act(() =>
+        applyEvent(turn.id, {
+          type: 'tool_start',
+          toolUseId: `tu_s${i}`,
+          toolName,
+          progress: 'Searching your network',
+        }),
+      );
+      await settle(2);
+      const status = $$('[data-testid="tool-status"]').at(-1)!;
+      expect(status.textContent).toMatch(/Searching your network/);
+      const comet = status.querySelector('[data-testid="tool-comet"]')!;
+      expect(comet.tagName.toLowerCase()).toBe('svg');
+      // decoration: the words beside it are what a screen reader hears
+      expect(comet.getAttribute('aria-hidden')).toBe('true');
+      act(() =>
+        applyEvent(turn.id, {
+          type: 'tool_result',
+          toolUseId: `tu_s${i}`,
+          envelope: { kind: 'text', data: {}, summary: 'Nobody yet.' },
+        }),
+      );
+      await settle(2);
+      expect($('[data-testid="tool-comet"]')).toBeNull();
+    }
+  });
+
+  it('the thread keeps room under its last message for the composer, however tall the composer is', async () => {
+    // never less than before (pb-44), and a taller composer (a second line of hints, a phone) gets more
+    expect(threadEndRoom(0)).toBe(176);
+    expect(threadEndRoom(110)).toBe(176);
+    expect(threadEndRoom(179)).toBe(235);
+    expect(threadEndRoom(211.4)).toBe(268);
+    for (const h of [0, 90, 150, 179, 212, 300]) expect(threadEndRoom(h)).toBeGreaterThanOrEqual(h + 56);
+    // and the thread uses it: the column that scrolls has the composer's box measured beside it
+    await mount();
+    await act(() => threadActions(engine).send('hi'));
+    await settle();
+    expect($('[data-testid="thread-column"]')).not.toBeNull();
+    expect($('[data-testid="composer-dock"] [data-testid="composer-input"]')).not.toBeNull();
   });
 
   it('approves a send with the text as edited in the card, and cancels through the engine', async () => {

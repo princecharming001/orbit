@@ -931,15 +931,17 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   }
 }
 
-/* Orbit's loader (ui/CometLoader.tsx): a comet going round its orbit, a tail of dashes behind a round head. Each dash
-   starts ending at the orbit's first point and all move together, so the tail stays behind the head. */
-.comet-orbit {
+/* Orbit's loader (ui/CometLoader.tsx): a comet flying along an arc, a tail of dashes behind a round head. Each dash
+   starts ending at the arc's first point and all move together, so the tail stays behind the head; the flight ends
+   once the longest dash has left the far end, and a short rest follows before the next one. */
+.comet-arc {
   stroke-dashoffset: var(--comet-from);
-  animation: comet-orbit 1.5s linear infinite;
+  animation: comet-arc 1.6s cubic-bezier(0.4, 0.1, 0.5, 1) infinite;
 }
-@keyframes comet-orbit {
-  to {
-    stroke-dashoffset: calc(var(--comet-from) - 100px);
+@keyframes comet-arc {
+  80%,
+  100% {
+    stroke-dashoffset: calc(var(--comet-from) - 140px);
   }
 }
 /* the same comet crossing the top edge of a box that is being filled again */
@@ -981,9 +983,10 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  /* a still comet: it rests on its orbit, and part of the way across the edge */
-  .comet-orbit {
+  /* a still comet: it rests part of the way along its arc, and part of the way across the edge */
+  .comet-arc {
     animation: none;
+    stroke-dashoffset: calc(var(--comet-from) - 62px);
   }
   .comet-edge-run {
     animation: none;

@@ -838,7 +838,18 @@ export function FindPeople({
                 {form.criteria.length}
               </span>
             </button>
-            {result && (
+            {busy && rows.length > 0 ? (
+              // a search over rows already here says so where the count is, so the table does not move down
+              <span
+                className="ml-2 flex items-center gap-2 text-[14px] text-ink-3"
+                aria-busy="true"
+                data-testid="find-busy"
+              >
+                <CometLoader testId="find-comet" />
+                {phase === 'reading' ? 'Reading…' : 'Searching…'}
+              </span>
+            ) : null}
+            {result && !(busy && rows.length > 0) && (
               <span className="ml-2 text-[14px] text-ink-3" data-testid="find-count" aria-live="polite">
                 {/* a card in the chat lists the first rows only: the header says how many there are in all
                     ("40 of 60 matches") */}
@@ -883,7 +894,7 @@ export function FindPeople({
         </div>
       </div>
 
-      {busy && (
+      {busy && rows.length === 0 && (
         <p
           className="mt-4 flex items-center gap-2 text-[13px] text-ink-3"
           aria-busy="true"

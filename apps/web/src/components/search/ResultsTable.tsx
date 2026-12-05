@@ -169,11 +169,16 @@ export interface CompactLayout {
   widths: { paths: number; match: number; checks: number; action: number };
 }
 
+/** The path's column in a chat card: never narrower than a name and its bars, never wider than a short line. */
+const PATHS_MIN = 150;
+const PATHS_MAX = 280;
+
 /**
  * Fit the chat card's table to the room it has, so nothing is ever pushed out of the card: the name takes what is
- * left and cuts with an ellipsis, the path has a set width, and the match and the button always show. When room runs
- * short the path narrows, then the small answers go, then the path moves under the name. `width` is the table's box
- * in px (unknown before it is measured: everything is in its column).
+ * left and cuts with an ellipsis, the path has a set width (a little under half of what the match and the button
+ * leave, within a least and a most), and the match and the button always show. When room runs short the small
+ * answers go first, then the path moves under the name. `width` is the table's box in px (unknown before it is
+ * measured: everything is in its column).
  */
 export function compactLayout(
   width: number | undefined,
@@ -183,13 +188,16 @@ export function compactLayout(
   const match = has.match ? (tight ? 58 : 68) : 0;
   const action = has.action ? (tight ? 98 : 112) : 0;
   const checks = has.checks ? Math.min(has.checks, CHECKS_SHOWN + 1) * 28 + 20 : 0;
-  const fits = (paths: number, withChecks: boolean) =>
-    width === undefined || width - paths - match - action - (withChecks ? checks : 0) >= NAME_ROOM;
-  const widths = (paths: number) => ({ paths, match, checks, action });
-  if (fits(190, true)) return { paths: 'column', checks: checks > 0, tight, widths: widths(190) };
-  if (fits(150, true)) return { paths: 'column', checks: checks > 0, tight, widths: widths(150) };
-  if (fits(150, false)) return { paths: 'column', checks: false, tight, widths: widths(150) };
-  return { paths: 'under', checks: false, tight, widths: widths(0) };
+  if (width === undefined)
+    return { paths: 'column', checks: checks > 0, tight, widths: { paths: 190, match, checks, action } };
+  for (const withChecks of checks ? [true, false] : [false]) {
+    // what the name and the path share
+    const room = width - match - action - (withChecks ? checks : 0);
+    if (room - PATHS_MIN < NAME_ROOM) continue;
+    const paths = Math.min(PATHS_MAX, room - NAME_ROOM, Math.max(PATHS_MIN, Math.round(room * 0.45)));
+    return { paths: 'column', checks: withChecks, tight, widths: { paths, match, checks, action } };
+  }
+  return { paths: 'under', checks: false, tight, widths: { paths: 0, match, checks, action } };
 }
 
 /**
