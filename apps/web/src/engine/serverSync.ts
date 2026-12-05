@@ -1566,7 +1566,7 @@ export async function refreshSyncStatus(): Promise<SyncStatus | undefined> {
 
 /** The Google integration as the server sees it. */
 export function googleStatus(s: SyncStatus | undefined = lastStatus) {
-  return s?.integrations.find((i) => i.provider === 'google');
+  return s?.integrations?.find((i) => i.provider === 'google');
 }
 
 /**

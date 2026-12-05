@@ -314,7 +314,8 @@ export function ScheduledLine({
 export function useCanSchedule(draft: Pick<OutboundMessage, 'id' | 'channel'> | undefined): boolean {
   const { user } = useSession();
   return !!useLiveQuery(
-    async () => (user && draft && draft.channel === 'gmail' ? canPlanSend(user, draft as OutboundMessage) : false),
+    async () =>
+      user && draft && draft.channel === 'gmail' ? canPlanSend(user, draft as OutboundMessage) : false,
     [user?.id, draft?.id, draft?.channel],
   );
 }
@@ -338,7 +339,9 @@ export function DraftScheduledLine({ draft, className }: { draft: OutboundMessag
   if (!user || !draft.sendAt) return null;
   const cancel = async () => {
     const ok = await cancelSend(user, draft);
-    toast.push(ok ? { text: 'Not scheduled. It is a draft again.' } : { text: 'Too late, it already went out.' });
+    toast.push(
+      ok ? { text: 'Not scheduled. It is a draft again.' } : { text: 'Too late, it already went out.' },
+    );
   };
   if (waitsForYou(draft))
     return (
@@ -354,7 +357,9 @@ export function DraftScheduledLine({ draft, className }: { draft: OutboundMessag
             type="button"
             onClick={async () => {
               const ok = await sendNow(user, draft);
-              toast.push(ok ? { text: 'Sent.', tone: 'good' } : { text: 'Not sent. The reason is on the draft.' });
+              toast.push(
+                ok ? { text: 'Sent.', tone: 'good' } : { text: 'Not sent. The reason is on the draft.' },
+              );
             }}
             className="rounded-[6px] px-2 h-7 pointer-coarse:min-h-11 font-medium text-ink hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
             data-testid="scheduled-send-now-line"

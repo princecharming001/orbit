@@ -10,7 +10,6 @@ import type {
 } from '@orbit/core';
 import {
   ACTIVE_STAGES,
-  PACING_ENABLED,
   buildIntroWeb,
   CLOSED_STAGES,
   conflictingFacts,
@@ -27,6 +26,7 @@ import {
   MESSAGE_KIND_LABELS,
   normalizeCompany,
   ownWordsOf,
+  PACING_ENABLED,
   promiseText,
   REACH_BAND_LABELS,
   RELATIONSHIP_LABELS,
@@ -1088,7 +1088,7 @@ export const listDrafts = defineTool({
       .boolean()
       .optional()
       .describe(
-        PACING_ENABLED ? '"Send them all": show the Schedule plan.' : '"Send them all": open Send all, asking once.',
+        PACING_ENABLED ? '"Send them all": show the Schedule plan.' : '"Send them all": open Send all.',
       ),
   }),
   capabilities: ['drafts_read_lists', 'badge_pending_count', 'draft_unsnooze'],

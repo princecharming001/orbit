@@ -147,7 +147,12 @@ export async function runApproval(
   if (!r.ok) {
     // plan 38 §D (pacing, PACING_ENABLED in core): a limit that only means "not today" or "not yet" offers the next
     // time it can go. With pacing off a limit is said plainly and Orbit offers no time of its own.
-    if (PACING_ENABLED && (r.code === 'daily_cap' || r.code === 'cooldown') && draft.channel === 'gmail' && !via) {
+    if (
+      PACING_ENABLED &&
+      (r.code === 'daily_cap' || r.code === 'cooldown') &&
+      draft.channel === 'gmail' &&
+      !via
+    ) {
       const at = await laterTime(user, draft, r.retryAt);
       if (at) {
         const when = at.toLocaleString('en-US', {

@@ -885,24 +885,20 @@ export function DraftEditor({
       </Button>
     );
   // the clock beside Send: the same checks hold it back as Send
-  const scheduleButton = canSchedule &&
-    !!primaryButton &&
-    !offerBlank &&
-    !fixIsMain &&
-    user && (
-      <ScheduleButton
-        disabled={busy || !body.trim() || blocked || offline}
-        align={compact ? 'left' : 'right'}
-        onPick={async (at) => {
-          setError(undefined);
-          const r = await scheduleOne(user, draft.id, body, subject || undefined, at);
-          if (!r.ok) return r.error;
-          toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
-          return undefined;
-        }}
-        testId="draft-schedule"
-      />
-    );
+  const scheduleButton = canSchedule && !!primaryButton && !offerBlank && !fixIsMain && user && (
+    <ScheduleButton
+      disabled={busy || !body.trim() || blocked || offline}
+      align={compact ? 'left' : 'right'}
+      onPick={async (at) => {
+        setError(undefined);
+        const r = await scheduleOne(user, draft.id, body, subject || undefined, at);
+        if (!r.ok) return r.error;
+        toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
+        return undefined;
+      }}
+      testId="draft-schedule"
+    />
+  );
   if (compact) {
     // one status line: the most urgent of what the full editor lists one under another
     const lines: { key: string; tone: 'bad' | 'warn' | 'muted'; node: ReactNode; testId?: string }[] = [];

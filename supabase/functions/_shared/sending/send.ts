@@ -61,11 +61,7 @@ import {
   pacedApprovalHolds,
   pacedSlot,
 } from '@orbit/core/safety/linkedinPace';
-import {
-  PACING_ENABLED,
-  SCHEDULE_MAX_DAYS,
-  SCHEDULE_MIN_LEAD_MS,
-} from '@orbit/core/safety/pacing';
+import { PACING_ENABLED, SCHEDULE_MAX_DAYS, SCHEDULE_MIN_LEAD_MS } from '@orbit/core/safety/pacing';
 import { checkSend, messageHash, type SafetyViolation, SEND_CAPS } from '@orbit/core/safety/rules';
 import type { DraftApproveRequest, ServerDraft } from '@orbit/core/server/api';
 import type { CoffeeChat } from '@orbit/core/types';
@@ -169,12 +165,12 @@ async function loadUser(db: Db, userId: string): Promise<UserRow | undefined> {
   return u;
 }
 
-/**
- * The student's own daily limit for a channel, never above the cap table. Only pacing's controls set it, so with
- * pacing off (PACING_ENABLED in core) the cap table alone holds.
- */
+/** The daily limits only pacing's controls set (Settings, Sending limits): with pacing off the cap table alone holds. */
+const PACING_CAPS = new Set(['daily_send_cap_gmail', 'daily_send_cap_linkedin']);
+
+/** The student's own daily limit for a channel, never above the cap table. */
 function ownCap(settings: Record<string, unknown>, key: string, tableCap: number): number {
-  if (!PACING_ENABLED) return tableCap;
+  if (!PACING_ENABLED && PACING_CAPS.has(key)) return tableCap;
   const v = Number(settings?.[key]);
   return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
 }

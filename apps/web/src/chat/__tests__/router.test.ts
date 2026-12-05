@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod/v4';
+import { ASK_SEND_TIME } from '../../engine/pickTime';
 import type { MatchablePerson } from '../agent/people-match';
 import { matchPeople, rankPerson, resolvePerson } from '../agent/people-match';
 import { NOT_FOLLOWED_LEAD, type RouterContext, routeUtterance } from '../agent/router';
@@ -66,8 +67,6 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['today', 'get_today_brief', {}],
   ['brief', 'get_today_brief', {}],
   // scheduling the student's own drafts
-  ['spread my emails over the week so they do not look like spam', 'schedule_sends', {}],
-  ['schedule my drafts, 4 a day', 'schedule_sends', { perDay: 4 }],
   ['What should I do today?', 'get_today_brief', {}],
   ['start my day', 'get_today_brief', {}],
   ['my day', 'get_today_brief', {}],
@@ -315,6 +314,31 @@ describe('people matching (lifted from the command palette)', () => {
     expect(resolvePerson(c.people, 'Sam').candidates.map((p) => p.id)).toEqual(['p8', 'p9']);
     expect(resolvePerson(c.people, 'Nobody').candidates).toEqual([]);
     expect(resolvePerson(c.people, 'stripe').person).toBeUndefined();
+  });
+});
+
+describe('router: scheduling drafts, with pacing off (Orbit never picks a time)', () => {
+  // Saturday 5 December 2026, 3:12 pm on the test's own clock
+  const now = new Date(2026, 11, 5, 15, 12);
+  it.each([
+    'spread my emails over the week so they do not look like spam',
+    'schedule my drafts, 4 a day',
+    'schedule my drafts',
+    'schedule my emails for tuesday',
+  ])('%s -> asks when', (utterance) => {
+    expect(routeUtterance(utterance, ctx({ now }))).toEqual({ kind: 'text', text: ASK_SEND_TIME });
+  });
+
+  it.each([
+    ['schedule my drafts for tuesday 9am', new Date(2026, 11, 8, 9, 0)],
+    ['schedule my emails for tomorrow at 10:30am', new Date(2026, 11, 6, 10, 30)],
+    ['schedule my drafts for monday morning', new Date(2026, 11, 7, 8, 0)],
+  ] as const)('%s -> schedule_sends at that one time', (utterance, at) => {
+    const r = routeUtterance(utterance, ctx({ now }));
+    expect(r.kind).toBe('tool');
+    if (r.kind !== 'tool') return;
+    expect(r.tool).toBe('schedule_sends');
+    expect(r.input).toEqual({ startAt: at.toISOString() });
   });
 });
 

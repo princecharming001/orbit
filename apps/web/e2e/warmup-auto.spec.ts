@@ -6,8 +6,8 @@ import { loadDemo } from './helpers';
 /**
  * LinkedIn warm-ups are the student's own now. Orbit used to run the steps itself from the student's LinkedIn (view the
  * profile, like a post, leave a comment); that is switched off (AUTO_WARMUP_ENABLED in core, docs/pacing.md). A
- * student signed in with LinkedIn connected gets no "Start warm-up" that hands the steps to Orbit and no "Run warm-ups
- * for me" setting: the warm-up is the plan of steps they do by hand, each in Drafts on its day, with a link to
+ * student signed in with LinkedIn connected gets nothing that hands the steps to Orbit and no "Run warm-ups for me"
+ * setting: "Start warm-up" starts the plan of steps they do by hand, each in Drafts on its day, with a link to
  * LinkedIn. A run Orbit had started before the switch shows as handed back, the steps left the student's. The server
  * is the in-memory fake: nothing here reaches LinkedIn.
  */
@@ -16,6 +16,7 @@ const PRIYA = '5c2a9e74-3b1f-4d86-a0c7-91e4f2b6d899';
 /** the browser's clock in these tests (helpers.ts): a Tuesday morning */
 const BROWSER_NOW = new Date('2026-10-06T10:00:00').getTime();
 const HANDED_BACK = 'Orbit no longer does warm-up steps for you. The steps left are yours to do.';
+const STARTED_BY_HAND = 'Warm-up started. The steps are yours, one a day in Drafts.';
 
 async function signedIn(page: Page, linkedin: 'active' | 'not_connected' = 'active'): Promise<FakeOrbitApi> {
   const api = await withFakeApi(page);
@@ -78,25 +79,41 @@ const noShouting = async (page: Page, testId: string) => {
 };
 
 test.describe('Warm-ups are done by hand', () => {
-  test('LinkedIn connected: no Start warm-up and no setting to hand it to Orbit; Write to starts the steps by hand', async ({
+  test('LinkedIn connected: Start warm-up starts the steps by hand, no setting hands them to Orbit; so does Write to', async ({
     page,
   }) => {
     test.setTimeout(180_000);
     const api = await signedIn(page);
     await openPriya(page);
-    // the page asks again after 2 and 5 seconds whether Orbit could run it: still nothing after both
-    await page.waitForTimeout(6_000);
-    await expect(page.getByTestId('person-start-warmup')).toHaveCount(0);
-    await warmUpByHand(page);
-    // no call to the server's warm-up runner, and the first step is the student's, with its link to LinkedIn
+    // one click, in place, no dialog: the plan of steps starts, and they are the student's
+    const start = page.getByTestId('person-start-warmup');
+    await expect(start).toBeVisible({ timeout: 45_000 });
+    await expect(start).toHaveText('Start warm-up');
+    await start.click();
+    await expect(page.getByTestId('toasts')).toContainText(STARTED_BY_HAND, { timeout: 20_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    const card = page.getByTestId('warmup-card');
+    await expect(card).toContainText('LinkedIn warm-up');
+    await expect(card.getByTestId('warmup-running')).toHaveCount(0);
+    await expect(card.getByTestId('warmup-hand-over')).toHaveCount(0);
+    // no call to the server's warm-up runner
     expect(api.calls.filter((c) => c.route.startsWith('/warmups/'))).toHaveLength(0);
-    await expect(page.getByText('Open on LinkedIn').first()).toBeVisible({ timeout: 20_000 });
     // Settings: the warm-ups stay in LinkedIn's panel, without "Run warm-ups for me"
-    await page.goto('settings/integrations#warm-ups');
+    await page.goto('settings/warm-ups');
     await expect(
       page.getByTestId('settings-linkedin-live-panel').getByTestId('settings-warmups'),
     ).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('settings-warmup-auto')).toHaveCount(0);
+  });
+
+  test('Write to, then Warm up first: the steps by hand, with their links; Orbit calls nothing', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const api = await signedIn(page);
+    await warmUpByHand(page);
+    expect(api.calls.filter((c) => c.route.startsWith('/warmups/'))).toHaveLength(0);
+    await expect(page.getByText('Open on LinkedIn').first()).toBeVisible({ timeout: 20_000 });
   });
 
   test('the person page and the pipeline card: the steps by hand, each with its day; no Start, nothing Orbit runs', async ({

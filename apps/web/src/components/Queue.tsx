@@ -126,11 +126,11 @@ export function Queue({
               <h3 className="text-[13.5px] font-semibold">{d.label}</h3>
               {PACING_ENABLED &&
                 (d.rows.filter((o) => o.channel !== 'linkedin').length >= cap ||
-                d.rows.filter((o) => o.channel === 'linkedin').length >= liCap) && (
-                <span className="text-[12px] text-ink-3" data-testid="queue-day-full">
-                  Daily limit reached
-                </span>
-              )}
+                  d.rows.filter((o) => o.channel === 'linkedin').length >= liCap) && (
+                  <span className="text-[12px] text-ink-3" data-testid="queue-day-full">
+                    Daily limit reached
+                  </span>
+                )}
             </div>
             <ul className="divide-y divide-line-2 border-y border-line-2">
               {d.rows.map((o) => {
@@ -200,24 +200,24 @@ export function Queue({
                         />
                       )}
                       {PACING_ENABLED && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className={TAP}
-                        loading={busy === `move:${o.id}`}
-                        onClick={() =>
-                          void act(
-                            `move:${o.id}`,
-                            () => moveToNextDay(user, o),
-                            `Moved to the next working day for ${p?.firstName ?? 'them'}.`,
-                          )
-                        }
-                        aria-label={`Move ${p?.firstName ?? 'it'} to the next day`}
-                        title="Move to the next day"
-                        data-testid="scheduled-move"
-                      >
-                        <ArrowRight size={14} aria-hidden />
-                      </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className={TAP}
+                          loading={busy === `move:${o.id}`}
+                          onClick={() =>
+                            void act(
+                              `move:${o.id}`,
+                              () => moveToNextDay(user, o),
+                              `Moved to the next working day for ${p?.firstName ?? 'them'}.`,
+                            )
+                          }
+                          aria-label={`Move ${p?.firstName ?? 'it'} to the next day`}
+                          title="Move to the next day"
+                          data-testid="scheduled-move"
+                        >
+                          <ArrowRight size={14} aria-hidden />
+                        </Button>
                       )}
                       <Button
                         size="sm"

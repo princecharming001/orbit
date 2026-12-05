@@ -548,7 +548,10 @@ export type SendNowOutcome =
   | { draftId: string; ok: false; error: string; channel: OutboundMessage['channel']; overLimit?: true };
 
 /** How many messages on each way fit in the student's day now (Gmail's and LinkedIn's own daily limits). */
-export async function batchRoom(userId: string, now = new Date()): Promise<{ gmail: number; linkedin: number }> {
+export async function batchRoom(
+  userId: string,
+  now = new Date(),
+): Promise<{ gmail: number; linkedin: number }> {
   return { gmail: await roomToday(userId, 'gmail', now), linkedin: await roomToday(userId, 'linkedin', now) };
 }
 

@@ -7,8 +7,8 @@ import {
   PACING_ENABLED,
 } from '@orbit/core';
 import { isMessageSuggestion } from '../../engine/brief';
-import { ASK_SEND_TIME, pickedFromWords } from '../../engine/pickTime';
 import { flagOffInCode } from '../../engine/flags';
+import { ASK_SEND_TIME, pickedFromWords } from '../../engine/pickTime';
 import { waitingLine, waitingStatement } from '../../engine/waiting';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';

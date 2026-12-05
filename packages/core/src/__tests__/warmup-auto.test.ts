@@ -755,6 +755,7 @@ describe('why a run stopped, in words', () => {
     linkedin_sign_in: true,
     linkedin_changed: true,
     setting_off: true,
+    by_hand: true,
   };
   it('has its own plain sentence for every reason, never the fallback', () => {
     const fallback = warmUpStopWords('something else', 'Priya');

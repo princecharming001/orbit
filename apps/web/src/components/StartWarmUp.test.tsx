@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { pullNow, refreshSyncStatus } from '../engine/serverSync';
@@ -18,6 +18,13 @@ import { StartWarmUpButton } from './StartWarmUp';
 import { STOP_WARMUP_GRACE_MS, WarmUpCard } from './WarmUpCard';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WarmUpWatch } from './WarmUpWatch';
+
+// Orbit running warm-up steps itself is switched off in the live version (AUTO_WARMUP_ENABLED in core,
+// docs/pacing.md); these tests keep it working, with the switch on, for when it comes back
+vi.mock('@orbit/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core')>()),
+  AUTO_WARMUP_ENABLED: true,
+}));
 
 /**
  * A warm-up starts in one click: the button works in place, no dialog opens, the toast says what happens today with

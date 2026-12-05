@@ -35,7 +35,9 @@ export function isScheduled(
 }
 
 /** A scheduled row whose time the student picked themselves (Schedule send). */
-export function isPicked(o: Parameters<typeof isScheduled>[0] & Pick<OutboundMessage, 'pickedTime'>): boolean {
+export function isPicked(
+  o: Parameters<typeof isScheduled>[0] & Pick<OutboundMessage, 'pickedTime'>,
+): boolean {
   return !!o.pickedTime && isScheduled(o);
 }
 
@@ -164,8 +166,9 @@ export async function moveToNextDay(user: User, o: OutboundMessage): Promise<Dat
 export async function cancelSend(user: User, o: OutboundMessage): Promise<boolean> {
   if (o.status === 'approved' && isServerUser(user.id)) {
     const ok = await undoQueued(user, o.id);
-    // stopped on the server by the student: here it is their draft again (the server keeps it approvable)
-    if (ok)
+    // stopped on the server by the student: here it is their draft again (the server keeps it approvable). With
+    // pacing on (PACING_ENABLED in core) it stays cancelled, as it did then
+    if (ok && !PACING_ENABLED)
       await db.outbound.update(o.id, {
         status: 'draft',
         sendAt: undefined,

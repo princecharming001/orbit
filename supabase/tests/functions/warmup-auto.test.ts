@@ -6,7 +6,7 @@
  * here reaches LinkedIn.
  */
 import { inWorkingHours, WARMUP_AUTO_CAPS, type WarmUpRun } from '@orbit/core/warmup/auto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { forgetSwitches, SWITCH_RECHECK_SEC } from '../../functions/_shared/switches.ts';
 import { finishIfOver, runWarmupStep, type StepOutcome } from '../../functions/_shared/warmup/warmup.ts';
@@ -27,6 +27,13 @@ import {
   userText,
 } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
+
+// Orbit running warm-up steps itself is switched off in the live version (AUTO_WARMUP_ENABLED in core,
+// docs/pacing.md); these tests keep it working, with the switch on, for when it comes back
+vi.mock('@orbit/core/safety/pacing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core/safety/pacing')>()),
+  AUTO_WARMUP_ENABLED: true,
+}));
 
 let t: TestDb;
 beforeAll(async () => {

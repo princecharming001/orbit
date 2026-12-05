@@ -23,6 +23,13 @@ import { firstLineOf } from '../ui/cards/SendList';
 import type { ToolBlock } from '../ui/threadStore';
 import { makeCtx, NOW } from './helpers';
 
+// pacing is switched off in the live version (PACING_ENABLED in core, docs/pacing.md); these tests keep it working, with
+// the switch on, for when it comes back
+vi.mock('@orbit/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core')>()),
+  PACING_ENABLED: true,
+}));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let user: User;

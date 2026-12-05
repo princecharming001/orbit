@@ -19,8 +19,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
-import { ScheduleButton, useCanSchedule } from '../components/ScheduleSend';
 import { previewText } from '../components/previewText';
+import { ScheduleButton, useCanSchedule } from '../components/ScheduleSend';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
@@ -36,8 +36,8 @@ import {
   linkedInBatchReady,
   type RecipientState,
   recipientState,
-  sendBatchNow,
   type SendNowOutcome,
+  sendBatchNow,
   stateWords,
   templateMayWrite,
   undoDiscard,
@@ -45,11 +45,10 @@ import {
 import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
+import { mailAddress } from '../engine/mailAddress';
 import { whenWords } from '../engine/pickTime';
 import { LINKEDIN_NOW_ONLY, scheduleAt } from '../engine/scheduledSends';
-import { mailAddress } from '../engine/mailAddress';
 import { useSession } from '../state/session';
-import { SendManyPacedPage } from './SendManyPaced';
 import {
   Avatar,
   Button,
@@ -64,6 +63,7 @@ import {
   useToast,
   Working,
 } from '../ui';
+import { SendManyPacedPage } from './SendManyPaced';
 
 const TAP = 'pointer-coarse:min-h-11';
 

@@ -15,8 +15,8 @@ import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { InPanel } from '../../../components/BackLink';
 import { OutboxStatus } from '../../../components/DraftEditor';
-import { DraftScheduledLine, ScheduleButton, useCanSchedule } from '../../../components/ScheduleSend';
 import { previewText } from '../../../components/previewText';
+import { DraftScheduledLine, ScheduleButton, useCanSchedule } from '../../../components/ScheduleSend';
 import { useFitHeight } from '../../../components/useFitHeight';
 import { db } from '../../../db/schema';
 import { batchCanSend } from '../../../engine/batch';
@@ -527,87 +527,89 @@ export function SendList({
   const sendingNow = Object.values(sender.states).some((x) => x.state === 'sending');
   return (
     <div data-testid="send-list">
-      {(!PACING_ENABLED || !user || canSchedule === false) && (sendable.length > 1 || sender.busy || done || planned) && (
-        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {(sendable.length > 1 || sender.busy) && !confirming && (
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setConfirming(true)}
-              disabled={sender.busy || sendable.length === 0}
-              className="max-sm:min-h-11"
-              data-testid="send-list-send-all"
-            >
-              {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
-              {sender.busy
-                ? progress
-                  ? `Sending ${progress.n} of ${progress.total}`
-                  : 'Sending'
-                : `Send all ${sendable.length} now`}
-            </Button>
-          )}
-          {!PACING_ENABLED && user && emailsCanSchedule && sendable.length > 1 && !confirming && !sender.busy && emailsToSchedule.length > 0 && (
-            <ScheduleButton
-              size="md"
-              align="left"
-              onPick={scheduleAll}
-              testId="send-list-schedule-all"
-            />
-          )}
-          {confirming && !sender.busy && sendable.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="send-list-confirm">
-              <p className="text-[13px] text-ink-2">
-                Send these {sendable.length} messages now? Each can be undone for a few seconds.
-              </p>
+      {(!PACING_ENABLED || !user || canSchedule === false) &&
+        (sendable.length > 1 || sender.busy || done || planned) && (
+          <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {(sendable.length > 1 || sender.busy) && !confirming && (
               <Button
                 variant="primary"
                 size="md"
-                onClick={() => void sendAll()}
+                onClick={() => setConfirming(true)}
+                disabled={sender.busy || sendable.length === 0}
                 className="max-sm:min-h-11"
-                data-testid="send-list-send-all-yes"
+                data-testid="send-list-send-all"
               >
-                Yes, send {sendable.length}
+                {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
+                {sender.busy
+                  ? progress
+                    ? `Sending ${progress.n} of ${progress.total}`
+                    : 'Sending'
+                  : `Send all ${sendable.length} now`}
               </Button>
-              <Button
-                variant="ghost"
-                size="md"
-                onClick={() => setConfirming(false)}
-                className="max-sm:min-h-11"
-                data-testid="send-list-send-all-no"
+            )}
+            {!PACING_ENABLED &&
+              user &&
+              emailsCanSchedule &&
+              sendable.length > 1 &&
+              !confirming &&
+              !sender.busy &&
+              emailsToSchedule.length > 0 && (
+                <ScheduleButton size="md" align="left" onPick={scheduleAll} testId="send-list-schedule-all" />
+              )}
+            {confirming && !sender.busy && sendable.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="send-list-confirm">
+                <p className="text-[13px] text-ink-2">
+                  Send these {sendable.length} messages now? Each can be undone for a few seconds.
+                </p>
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => void sendAll()}
+                  className="max-sm:min-h-11"
+                  data-testid="send-list-send-all-yes"
+                >
+                  Yes, send {sendable.length}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="md"
+                  onClick={() => setConfirming(false)}
+                  className="max-sm:min-h-11"
+                  data-testid="send-list-send-all-no"
+                >
+                  Not yet
+                </Button>
+              </div>
+            )}
+            {planned && !sender.busy && (
+              <p className="text-[12.5px] text-ink-2" data-testid="send-list-scheduled" aria-live="polite">
+                Scheduled {planned.ok} for {whenWords(planned.at)}.
+                {planned.stayed
+                  ? ` ${planned.stayed} ${planned.stayed === 1 ? 'stays a draft' : 'stay drafts'}: only emails can be scheduled.`
+                  : ''}
+              </p>
+            )}
+            {done && !sender.busy && (
+              <p
+                className={cx('text-[12.5px]', done.failed || done.byHand ? 'text-ink-2' : 'text-good')}
+                data-testid="send-list-done"
+                aria-live="polite"
               >
-                Not yet
-              </Button>
-            </div>
-          )}
-          {planned && !sender.busy && (
-            <p className="text-[12.5px] text-ink-2" data-testid="send-list-scheduled" aria-live="polite">
-              Scheduled {planned.ok} for {whenWords(planned.at)}.
-              {planned.stayed
-                ? ` ${planned.stayed} ${planned.stayed === 1 ? 'stays a draft' : 'stay drafts'}: only emails can be scheduled.`
-                : ''}
-            </p>
-          )}
-          {done && !sender.busy && (
-            <p
-              className={cx('text-[12.5px]', done.failed || done.byHand ? 'text-ink-2' : 'text-good')}
-              data-testid="send-list-done"
-              aria-live="polite"
-            >
-              {[
-                done.sent ? `Sent ${done.sent}.` : '',
-                done.byHand
-                  ? `${done.byHand === 1 ? 'One is' : `${done.byHand} are`} ready to send where ${done.byHand === 1 ? 'it' : 'they'} opened; mark ${done.byHand === 1 ? 'it' : 'each'} sent once ${done.byHand === 1 ? 'it is' : 'they are'}.`
-                  : '',
-                done.failed
-                  ? `${done.failed} not sent, the reason is under ${done.failed === 1 ? 'it' : 'each'}. Unsent drafts stay in Drafts.`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            </p>
-          )}
-        </div>
-      )}
+                {[
+                  done.sent ? `Sent ${done.sent}.` : '',
+                  done.byHand
+                    ? `${done.byHand === 1 ? 'One is' : `${done.byHand} are`} ready to send where ${done.byHand === 1 ? 'it' : 'they'} opened; mark ${done.byHand === 1 ? 'it' : 'each'} sent once ${done.byHand === 1 ? 'it is' : 'they are'}.`
+                    : '',
+                  done.failed
+                    ? `${done.failed} not sent, the reason is under ${done.failed === 1 ? 'it' : 'each'}. Unsent drafts stay in Drafts.`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              </p>
+            )}
+          </div>
+        )}
       {drafts.length > 0 && (
         <ul className="divide-y divide-line-2">
           {drafts.map((d) =>

@@ -144,18 +144,18 @@ export async function startWarmUpOneClick(
           r.reason === 'off' && !AUTO_WARMUP_ENABLED
             ? { text: 'Warm-up started. The steps are yours, one a day in Drafts.', tone: 'good' }
             : r.reason === 'off'
-            ? {
-                text: 'Warm-up started. Automated warm-ups are off, so the steps are yours, one a day in Drafts.',
-                tone: 'good',
-                action: 'turn_on',
-              }
-            : {
-                text:
-                  r.reason === 'paused'
-                    ? 'Warm-up started. Warm-ups are paused for now, so the steps are yours, one a day in Drafts.'
-                    : 'Warm-up started. Orbit cannot reach LinkedIn right now, so the steps are yours, one a day in Drafts.',
-                tone: 'good',
-              },
+              ? {
+                  text: 'Warm-up started. Automated warm-ups are off, so the steps are yours, one a day in Drafts.',
+                  tone: 'good',
+                  action: 'turn_on',
+                }
+              : {
+                  text:
+                    r.reason === 'paused'
+                      ? 'Warm-up started. Warm-ups are paused for now, so the steps are yours, one a day in Drafts.'
+                      : 'Warm-up started. Orbit cannot reach LinkedIn right now, so the steps are yours, one a day in Drafts.',
+                  tone: 'good',
+                },
       };
     } catch {
       return { kind: 'refused', notice: { text: COULD_NOT_START, tone: 'bad', action: 'retry' } };

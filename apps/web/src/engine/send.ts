@@ -26,10 +26,10 @@ import {
   newId,
   nextPaceMorning,
   normalizeEmail,
+  PACING_ENABLED,
   paceDay,
   pacedApprovalHolds,
   pacedSlot,
-  PACING_ENABLED,
   reengageDueAt,
   SCHEDULE_MAX_DAYS,
   SCHEDULE_MIN_LEAD_MS,
@@ -678,11 +678,12 @@ export async function emailSendsFromOrbit(
  * demo): what Schedule send needs before there is a draft to ask about (the conversation's box).
  */
 export async function orbitSendsEmail(user: Pick<User, 'id'>): Promise<boolean> {
-  if (usesMockConnectors(user.id) || demoSendsFromOrbit(user.id) || (await googleSendActive(user.id))) return true;
+  if (usesMockConnectors(user.id) || demoSendsFromOrbit(user.id) || (await googleSendActive(user.id)))
+    return true;
   if (!isServerUser(user.id)) return false;
   const sync = await import('./serverSync');
-  const status = sync.syncStatusNow() ?? (await sync.refreshSyncStatus().catch(() => undefined));
-  const g = sync.googleStatus(status);
+  // the status the app already has (it asks the server itself): this check never adds a call of its own
+  const g = sync.googleStatus(sync.syncStatusNow());
   return !!g && g.status === 'active' && g.scopes.includes(GMAIL_SEND_SCOPE);
 }
 
@@ -698,8 +699,8 @@ export async function serverEmailId(
   const sync = await import('./serverSync');
   const id = sync.serverIdOf(msg.id);
   if (!id) return undefined;
-  const status = sync.syncStatusNow() ?? (await sync.refreshSyncStatus().catch(() => undefined));
-  const g = sync.googleStatus(status);
+  // the status the app already has (it asks the server itself): this check never adds a call of its own
+  const g = sync.googleStatus(sync.syncStatusNow());
   return g && g.status === 'active' && g.scopes.includes(GMAIL_SEND_SCOPE) ? id : undefined;
 }
 
@@ -1076,7 +1077,8 @@ export function pickedTimeProblem(
   now = new Date(),
 ): string | undefined {
   if (!picked) return 'Orbit does not pick send times. Send it now, or pick a time.';
-  if (msg.channel !== 'gmail') return 'Only emails can be scheduled. A LinkedIn message goes when you press Send.';
+  if (msg.channel !== 'gmail')
+    return 'Only emails can be scheduled. A LinkedIn message goes when you press Send.';
   if (Number.isNaN(at.getTime()) || at.getTime() - now.getTime() < SCHEDULE_MIN_LEAD_MS)
     return 'Pick a time later than now.';
   if (at.getTime() - now.getTime() > SCHEDULE_MAX_DAYS * 86_400_000)

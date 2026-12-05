@@ -1203,13 +1203,12 @@ async function sendPlan(input: z.infer<typeof scheduleInput>, ctx: ToolContext) 
   return { plan, unable, names, noTime: false };
 }
 
-
 export const scheduleSendsTool = defineTool({
   name: 'schedule_sends',
   kind: 'risky',
   description: PACING_ENABLED
     ? 'Call this when the student wants to schedule their email drafts over time instead of sending them one by one ("spread my emails over the week so they do not look like spam", "send Daniel\'s at 9 tomorrow"). Orbit plans a time for each: the recipient\'s Tuesday to Thursday morning (8:00 to 10:30 their time, never a holiday), a different 25 to 70 minute gap between sends, at most a few a day under their limits. Each one is checked again when its time comes and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap, or paced one at a time from Send to many (People, Select, Write to them). Needs Gmail with send permission and the student\'s approval of the plan.'
-    : 'Call this when the student wants their email drafts sent at a time they name ("schedule my drafts for Tuesday 9am", "send Daniel\'s at 9 tomorrow"). Every email listed goes at that time, together: startAt for all of them, or times for one each. Orbit never picks a time itself and never spreads them out, so when the student names no time, ask them when instead of calling this. Each one is checked again when its time comes and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap. Needs Gmail with send permission and the student\'s approval.',
+    : 'Call this when the student wants their email drafts sent at a time they name ("schedule my drafts for Tuesday 9am", "send Daniel\'s at 9 tomorrow"). Every email listed goes at that time, together: startAt for all of them, or times for one each. Orbit never picks a time itself and never spreads them out, so when the student names no time, ask them when instead of calling this. Each is checked again at its time and held back if they replied. Email only: a LinkedIn message goes on the student\'s own tap. Needs Gmail with send permission and the student\'s approval.',
   input: scheduleInput,
   capabilities: ['draft_schedule'],
   progress: 'Planning the sends',
@@ -1217,7 +1216,7 @@ export const scheduleSendsTool = defineTool({
     const { plan, unable, names, noTime } = await sendPlan(input, ctx);
     // asked to schedule with no time named: the student says when (Orbit never picks one)
     if (!PACING_ENABLED && noTime && !plan.length)
-      return { text: ASK_SEND_TIME, blockedReason: ASK_SEND_TIME };
+      return { text: ASK_SEND_TIME, blockedReason: ASK_SEND_TIME, nothingToDo: true };
     const linkedin = unable.filter((d) => d.channel === 'linkedin').length;
     const noGmail = unable.length - linkedin;
     const skipped = [

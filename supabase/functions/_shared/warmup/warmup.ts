@@ -22,6 +22,8 @@
  * linkedin, status active), and only while its Unipile id is the one the run was started with. No other Unipile
  * account or webhook is listed, read or changed. The sequence never sends a message or a connection request.
  */
+
+import { AUTO_WARMUP_ENABLED } from '@orbit/core/safety/pacing';
 import {
   afterGap,
   approvedCommentError,
@@ -41,7 +43,6 @@ import {
   warmUpPostCandidates,
   whenWorking,
 } from '@orbit/core/warmup/auto';
-import { AUTO_WARMUP_ENABLED } from '@orbit/core/safety/pacing';
 import { checkBudget, recordUsage } from '../budget.ts';
 import {
   buildUserContext,

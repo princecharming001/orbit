@@ -9899,6 +9899,12 @@ function pacedApprovalHolds(clickedAt, now) {
   return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
 }
 
+// packages/core/src/safety/pacing.ts
+var PACING_ENABLED = false;
+var AUTO_WARMUP_ENABLED = false;
+var SCHEDULE_MAX_DAYS = 60;
+var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
+
 // packages/core/src/drafts/typing.ts
 var TYPING_SAMPLES = 40;
 var MIN_SAMPLES = 5;
@@ -12524,6 +12530,8 @@ ${r.body}`),
     ...Array.isArray(r.attachments) && r.attachments.length ? { attachments: r.attachments } : {},
     // plan 43 §4: what the draft box says first (an Instagram message to someone who does not follow the student)
     ...typeof r.ask?.note === "string" ? { note: r.ask.note } : {},
+    // approved for a time the student picked themselves (Schedule send)
+    ...r.status === "approved" && r.ask?.send_time === "student" ? { pickedTime: true } : {},
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at)
   };
@@ -18158,6 +18166,15 @@ async function linkedinInvite(s, p2) {
 }
 
 // supabase/functions/_shared/sending/send.ts
+var SOON_MS = 9e4;
+var NOT_SENT_LATER = "not_sent_later";
+function orbitTimed(approvals, hash) {
+  const last = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash);
+  if (!last || last.details?.picked_time === true) return false;
+  const at2 = typeof last.details?.send_at === "string" ? Date.parse(last.details.send_at) : Number.NaN;
+  if (!Number.isFinite(at2)) return false;
+  return at2 - new Date(last.created_at).getTime() > SOON_MS;
+}
 var LINKEDIN_CONFIRM_MS = 15 * 6e4;
 var PACED_CLICK_SKEW_MS = 10 * 6e4;
 var PACED_ROLL_CODES = /* @__PURE__ */ new Set([
@@ -18178,7 +18195,9 @@ async function loadUser(db2, userId) {
     select email, full_name, first_name, timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
   return u2;
 }
+var PACING_CAPS = /* @__PURE__ */ new Set(["daily_send_cap_gmail", "daily_send_cap_linkedin"]);
 function ownCap(settings4, key2, tableCap) {
+  if (!PACING_ENABLED && PACING_CAPS.has(key2)) return tableCap;
   const v = Number(settings4?.[key2]);
   return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
 }
@@ -18232,6 +18251,11 @@ ${d.body}`;
       `every ${channelName(d.channel)} message needs your tap to send`
     );
   const paced = req.paced === true;
+  if (paced && !PACING_ENABLED)
+    throw new HttpError(409, "pacing_off", "Orbit no longer paces messages: send each one yourself");
+  const picked = req.pickedTime === true && typeof req.sendAt === "string";
+  if (picked && isTap(d.channel))
+    throw new HttpError(409, "schedule_email_only", "only emails can be scheduled");
   if (paced && d.channel !== "linkedin")
     throw new HttpError(409, "not_paced", "only LinkedIn messages are paced");
   if (paced && typeof req.sendAt !== "string")
@@ -18249,6 +18273,12 @@ ${d.body}`;
   else if (req.sendAt) {
     const t = new Date(req.sendAt);
     if (Number.isNaN(t.getTime())) throw new HttpError(400, "bad_request", "sendAt must be an ISO time");
+    if (picked && t.getTime() - now.getTime() < SCHEDULE_MIN_LEAD_MS)
+      throw new HttpError(400, "bad_request", "pick a time later than now");
+    if (picked && t.getTime() - now.getTime() > SCHEDULE_MAX_DAYS * 864e5)
+      throw new HttpError(400, "bad_request", `pick a time in the next ${SCHEDULE_MAX_DAYS} days`);
+    if (!PACING_ENABLED && !picked && t.getTime() - now.getTime() > SOON_MS)
+      throw new HttpError(409, "pick_a_time", "Orbit does not pick send times: send it now, or pick a time");
     if (paced && t.getTime() - now.getTime() > LINKEDIN_PACE.approvalDays * 864e5)
       throw new HttpError(400, "bad_request", "a paced message goes within two weeks of the click");
     sendAt = t.getTime() < now.getTime() ? now : t;
@@ -18258,7 +18288,9 @@ ${d.body}`;
   }
   const [row] = await db2.sql`
     update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
-                            cancel_reason = null, autonomy_level = ${level}::smallint
+                            cancel_reason = null, autonomy_level = ${level}::smallint,
+                            ask = case when ${picked} then coalesce(ask, '{}'::jsonb) || '{"send_time":"student"}'::jsonb
+                                       else ask - 'send_time' end
      where id = ${d.id}::uuid and user_id = ${userId}::uuid
        and (status in ('draft', 'approved', 'scheduled', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
     returning *`;
@@ -18271,7 +18303,8 @@ ${d.body}`;
     send_at: iso(sendAt),
     channel: row.channel,
     level,
-    ...clicked
+    ...clicked,
+    ...picked ? { picked_time: true } : {}
   });
   if (isTap(row.channel))
     await audit2(db2, userId, "user", "draft.confirm", row.id, {
@@ -18533,7 +18566,7 @@ ${d.body}`)) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "not_approved", was: "agent_approval" });
     return { status: "held", reason: "not_approved" };
   }
-  const paced = d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
+  const paced = PACING_ENABLED && d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
@@ -18548,6 +18581,11 @@ ${d.body}`)) {
   if (!userApproved) {
     await settle("draft", { error: "not_approved" });
     return { status: "held", reason: "not_approved" };
+  }
+  if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
+    await settle("draft", { error: NOT_SENT_LATER });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: NOT_SENT_LATER });
+    return { status: "held", reason: NOT_SENT_LATER };
   }
   const meta2 = d.ask ?? {};
   const violations = checkSend(
@@ -18593,6 +18631,11 @@ ${d.body}`)) {
   const zone = validZone(u2.timezone) ?? "America/New_York";
   const cap2 = await capReached(db2, userId, d, now, u2);
   if (cap2 && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap2);
+  if (cap2 && !PACING_ENABLED) {
+    await settle("draft", { error: cap2 });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap2 });
+    return { status: "held", reason: cap2 };
+  }
   if (cap2) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
@@ -21154,6 +21197,7 @@ async function approve(ctx) {
     sendAt: typeof b.sendAt === "string" ? b.sendAt : void 0,
     confirm: b.confirm === true,
     ...b.paced === true ? { paced: true } : {},
+    ...b.pickedTime === true ? { pickedTime: true } : {},
     ...typeof b.clickedAt === "string" ? { clickedAt: b.clickedAt } : {},
     ...typeof b.undoSec === "number" ? { undoSec: b.undoSec } : {},
     // the words as the student left them (plan 29 §B2.4)
@@ -26910,7 +26954,9 @@ var PULL_TABLES = [
     map: (r) => ({
       ...r,
       ...r.threadExternalId ? { externalThreadId: r.threadExternalId } : {},
-      ...r.inReplyTo ? { inReplyToMessageId: r.inReplyTo } : {}
+      ...r.inReplyTo ? { inReplyToMessageId: r.inReplyTo } : {},
+      // approved for a time the student picked themselves (Schedule send)
+      ...r.status === "approved" && r.ask?.send_time === "student" ? { pickedTime: true } : {}
     })
   },
   { table: "notes", key: "id", cursor: "updated_at" },
@@ -49580,7 +49626,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
   const db2 = s.db;
   const now = s.now();
   const u2 = await loadUserRow(db2, userId);
-  if (u2.settings.warmup_auto === false) return { ok: false, reason: "off" };
+  if (!AUTO_WARMUP_ENABLED || u2.settings.warmup_auto === false) return { ok: false, reason: "off" };
   const acct = await ownLinkedin(db2, userId);
   const noAccount = accountRefusal(acct);
   if (noAccount) return { ok: false, reason: noAccount };
@@ -49689,7 +49735,7 @@ async function startWarmup(s, userId, input) {
     return goWarmup(s, userId, row.person_id, { source: input.source });
   }
   const u2 = await loadUserRow(db2, userId);
-  if (u2.settings.warmup_auto === false) return { ok: false, reason: "off" };
+  if (!AUTO_WARMUP_ENABLED || u2.settings.warmup_auto === false) return { ok: false, reason: "off" };
   const acct = await ownLinkedin(db2, userId);
   const noAccount = accountRefusal(acct);
   if (noAccount) return { ok: false, reason: noAccount };

@@ -182,7 +182,9 @@ export async function previewAutoWarmUp(
   if (!person) return refused('gone');
   if (!mode)
     return refused(
-      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected',
+      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false
+        ? 'off'
+        : 'not_connected',
     );
   if (person.doNotContact || person.hiddenAt) return refused('blocked');
   if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');
@@ -248,7 +250,9 @@ export async function startAutoWarmUp(
   const mode = await autoWarmUpMode(user);
   if (!mode)
     return refused(
-      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected',
+      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false
+        ? 'off'
+        : 'not_connected',
     );
   let run: WarmUpRun;
   if (mode === 'demo') {
@@ -360,7 +364,9 @@ export async function goAutoWarmUp(
   const mode = await autoWarmUpMode(user);
   if (!mode)
     return refused(
-      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected',
+      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false
+        ? 'off'
+        : 'not_connected',
     );
   if (person.doNotContact || person.hiddenAt) return refused('blocked');
   if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');

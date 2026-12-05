@@ -163,6 +163,7 @@ describe('sending (§8.5, §14.6, §16)', () => {
     const r = await call<{ draft: { status: string; sendAt: string } }>('/drafts/approve', token, {
       draftId: c.body.draft.id,
       sendAt: when.toISOString(),
+      pickedTime: true,
     });
     expect(r.body.draft.status).toBe('approved');
     expect(new Date(r.body.draft.sendAt).getTime()).toBe(when.getTime());
@@ -183,7 +184,11 @@ describe('sending (§8.5, §14.6, §16)', () => {
       channel: 'gmail',
     });
     // set for later, so there is time to take it back
-    await call('/drafts/approve', token, { draftId: c2.body.draft.id, sendAt: when.toISOString() });
+    await call('/drafts/approve', token, {
+      draftId: c2.body.draft.id,
+      sendAt: when.toISOString(),
+      pickedTime: true,
+    });
     expect(
       (await call<{ draft: { status: string } }>('/drafts/cancel', token, { draftId: c2.body.draft.id })).body
         .draft.status,
@@ -338,7 +343,11 @@ describe('sending (§8.5, §14.6, §16)', () => {
       channel: 'gmail',
     });
     const id = c.body.draft.id;
-    await call('/drafts/approve', token, { draftId: id, sendAt: new Date(Date.now() + DAY).toISOString() });
+    await call('/drafts/approve', token, {
+      draftId: id,
+      sendAt: new Date(Date.now() + DAY).toISOString(),
+      pickedTime: true,
+    });
     await t.db.sql`update orbit.drafts set send_at = now() - interval '1 minute', autonomy_level = 1,
                    review_until = ${new Date(Date.now() + 8 * 3_600_000)}::timestamptz where id = ${id}::uuid`;
     const s = makeServices(agentConfig(net, {}), { db: t.db });
@@ -391,12 +400,13 @@ describe('sending (§8.5, §14.6, §16)', () => {
     expect(s.settings.quiet_until).toBeUndefined();
   });
 
-  it('plan 29 §B2.1: emails by hand stop at the table’s 15 a day, or the student’s own lower limit', async () => {
+  it('plan 29 §B2.1: emails by hand stop at the table’s daily limit, and stay a draft with the reason', async () => {
     const net = fakeNet(google());
     const call = api(t, net, { env: {} });
+    // the student's own lower limit came from pacing's controls: with pacing off it is not a limit
     const { userId, token } = await signedInUser(t, { settings: { daily_send_cap_gmail: 3 } });
     const p = await addPerson(t, userId, { name: 'Cap Lee', email: 'cap@example.com' });
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < SEND_CAPS.gmailPerDay; i++)
       await t.db.sql`
         insert into orbit.drafts (user_id, person_id, channel, kind, body, status, sent_at)
         values (${userId}::uuid, ${p}::uuid, 'gmail', 'thank_you', 'x', 'sent', now())`;
@@ -409,7 +419,7 @@ describe('sending (§8.5, §14.6, §16)', () => {
     await call('/drafts/approve', token, { draftId: c.body.draft.id, sendAt: new Date().toISOString() });
     const [d] = await t.db.sql<{ status: string; error: string }>`
       select status, error from orbit.drafts where id = ${c.body.draft.id}::uuid`;
-    expect(d).toEqual({ status: 'approved', error: 'gmail_daily_cap' });
+    expect(d).toEqual({ status: 'draft', error: 'gmail_daily_cap' });
     expect(sends(net)).toHaveLength(0);
   });
 
@@ -545,6 +555,7 @@ describe('sending (§8.5, §14.6, §16)', () => {
     await call('/drafts/approve', token, {
       draftId: c.body.draft.id,
       sendAt: new Date(Date.now() + DAY).toISOString(),
+      pickedTime: true,
     });
     await t.db.sql`update orbit.people set do_not_contact = true where id = ${p}::uuid`;
     await t.db.sql`update orbit.drafts set send_at = now() where id = ${c.body.draft.id}::uuid`;
@@ -607,9 +618,9 @@ describe('sending (§8.5, §14.6, §16)', () => {
     await call('/drafts/approve', token, { draftId: c.body.draft.id, sendAt: new Date().toISOString() });
     const [d] = await t.db.sql<{ status: string; error: string; send_at: Date }>`
       select status, error, send_at from orbit.drafts where id = ${c.body.draft.id}::uuid`;
-    expect(d!.status).toBe('approved');
+    // pacing off (docs/pacing.md): a draft again with the reason, never moved to another day
+    expect(d!.status).toBe('draft');
     expect(d!.error).toBe('gmail_sales_daily_cap');
-    expect(new Date(d!.send_at).getTime()).toBeGreaterThan(Date.now() + 6 * 3_600_000);
     expect(sends(net)).toHaveLength(0);
 
     await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)

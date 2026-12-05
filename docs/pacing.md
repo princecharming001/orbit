@@ -61,11 +61,40 @@ Every place reads `PACING_ENABLED` (search for it). With it off:
 1. Set `PACING_ENABLED = true` in `packages/core/src/safety/pacing.ts`.
 2. Rebuild the functions (`pnpm build:functions`, commit `supabase/functions/**/dist`), deploy them, and ship the web
    app. Nothing in the database changes; no migration.
-3. Run the pacing tests as they are (they force the switch on) and the e2e specs for Send to many with pacing
-   (`git log -- apps/web/e2e/send-many.spec.ts` has the pace-chip version from before this change).
+3. Run the pacing tests as they are: they force the switch on with `vi.mock` (`apps/web/src/engine/batch.test.ts`,
+   `scheduledSends.test.ts`, `linkedinPace.test.ts`, `apps/web/src/chat/__tests__/send-all.test.tsx`,
+   `supabase/tests/functions/linkedin-paced.test.ts`). The tests for the switch off (`scheduleSend.test.ts`,
+   `send-all-manual.test.tsx`, `supabase/tests/functions/manual-sends.test.ts`) then need the mock the other way. The
+   e2e specs for Send to many with pacing are in git history (`git log -- apps/web/e2e/send-many.spec.ts`, the
+   version before this change, and `apps/web/e2e/warmup-auto.spec.ts` likewise for Orbit's own warm-ups).
 
-Schedule send (the student's own time) keeps working either way.
+## Schedule send (kept either way)
 
-For warm-ups, set `AUTO_WARMUP_ENABLED = true` the same way: the "Run warm-ups for me" setting comes back, the
-server's warm-up step job runs steps again, and new one-click warm-ups are run by Orbit. Runs stopped while it was off
-(`by_hand`) stay stopped; their steps were handed back to the student.
+The student's own time, for emails: a clock beside every Send (the draft editor in Drafts, the chat's draft card, the
+conversation composer, "Send all" in the chat and on Send to many) opens a small picker, Tomorrow morning and Monday
+morning (8:00 am) and a date and time, with one Schedule button (`apps/web/src/components/ScheduleSend.tsx`, times in
+`apps/web/src/engine/pickTime.ts`). Several drafts go at the one time picked, together. A scheduled draft says
+"Scheduled for Tue, Dec 8, 9:00 am" with Change and Cancel, and is listed under Drafts > Scheduled.
+
+- Browser outbox: the row is `queued` with `sendAt` and `pickedTime: true`; `sendDueQueued` sends it at its time,
+  checked again (limits, a reply since, do-not-contact). A picked time missed by more than 12 hours waits for Send now.
+- Server: `/drafts/approve` with `sendAt` and `pickedTime: true` keeps `ask.send_time = 'student'` on the draft and
+  `picked_time` on the approval in the audit log (no migration); the send job sends it at its time.
+- LinkedIn is never scheduled: the server needs a fresh tap within minutes of a LinkedIn send, outside the paced path.
+- In the chat, "schedule my drafts for Tuesday 9am" schedules every email listed for that time once approved; with no
+  time named, Orbit asks when.
+
+## Warm-ups
+
+`AUTO_WARMUP_ENABLED` off: Orbit no longer views profiles, likes posts or comments from the student's LinkedIn.
+"Start warm-up" starts the plan of steps the student does by hand, one a day in Drafts with a link to LinkedIn; the
+"Run warm-ups for me" setting and every "hand it to Orbit" button are hidden; `/warmups/preview`, `/warmups/start` and
+`/warmups/go` answer `off`. A run the server still has as running stops at its next due step (`by_hand`,
+`runWarmupStep` in `supabase/functions/_shared/warmup/warmup.ts`), and the browser shows it handed back at once
+(`apps/web/src/engine/warmupMirror.ts`): the steps it never reached are the student's.
+
+Set `AUTO_WARMUP_ENABLED = true` the same way to bring it back: the setting returns, the server's step job runs steps
+again, and one-click warm-ups are run by Orbit. Runs stopped while it was off (`by_hand`) stay stopped; their steps were
+handed back to the student. The tests for Orbit's own warm-ups force the switch on (`vi.mock` of the pacing module in
+`apps/web/src/engine/warmupAuto.test.ts`, `apps/web/src/components/StartWarmUp.test.tsx`,
+`supabase/tests/functions/warmup-auto.test.ts`).

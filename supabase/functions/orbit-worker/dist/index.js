@@ -25018,6 +25018,11 @@ function pacedApprovalHolds(clickedAt, now) {
   return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
 }
 
+// packages/core/src/safety/pacing.ts
+var PACING_ENABLED = false;
+var AUTO_WARMUP_ENABLED = false;
+var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
+
 // packages/core/src/linkedin/headline.ts
 var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
 var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
@@ -33441,6 +33446,15 @@ function inviteRefusal(status, body2, opts = {}) {
 }
 
 // supabase/functions/_shared/sending/send.ts
+var SOON_MS = 9e4;
+var NOT_SENT_LATER = "not_sent_later";
+function orbitTimed(approvals, hash) {
+  const last = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash);
+  if (!last || last.details?.picked_time === true) return false;
+  const at2 = typeof last.details?.send_at === "string" ? Date.parse(last.details.send_at) : Number.NaN;
+  if (!Number.isFinite(at2)) return false;
+  return at2 - new Date(last.created_at).getTime() > SOON_MS;
+}
 var LINKEDIN_CONFIRM_MS = 15 * 6e4;
 var PACED_CLICK_SKEW_MS = 10 * 6e4;
 var PACED_ROLL_CODES = /* @__PURE__ */ new Set([
@@ -33459,7 +33473,9 @@ async function loadUser(db2, userId) {
     select email, full_name, first_name, timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
   return u2;
 }
+var PACING_CAPS = /* @__PURE__ */ new Set(["daily_send_cap_gmail", "daily_send_cap_linkedin"]);
 function ownCap(settings, key2, tableCap) {
+  if (!PACING_ENABLED && PACING_CAPS.has(key2)) return tableCap;
   const v = Number(settings?.[key2]);
   return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
 }
@@ -33607,7 +33623,7 @@ ${d.body}`)) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "not_approved", was: "agent_approval" });
     return { status: "held", reason: "not_approved" };
   }
-  const paced = d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
+  const paced = PACING_ENABLED && d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
@@ -33622,6 +33638,11 @@ ${d.body}`)) {
   if (!userApproved) {
     await settle2("draft", { error: "not_approved" });
     return { status: "held", reason: "not_approved" };
+  }
+  if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
+    await settle2("draft", { error: NOT_SENT_LATER });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: NOT_SENT_LATER });
+    return { status: "held", reason: NOT_SENT_LATER };
   }
   const meta2 = d.ask ?? {};
   const violations = checkSend(
@@ -33667,6 +33688,11 @@ ${d.body}`)) {
   const zone = validZone(u2.timezone) ?? "America/New_York";
   const cap = await capReached(db2, userId, d, now, u2);
   if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
+  if (cap && !PACING_ENABLED) {
+    await settle2("draft", { error: cap });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap });
+    return { status: "held", reason: cap };
+  }
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
@@ -44048,6 +44074,10 @@ async function runWarmupStep(s, userId, stepId) {
   const tomorrow = () => nextWorkingDaySlot(now, tz, s.random);
   if (!await actionOn(db2, "warmups"))
     return defer("paused", new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3));
+  if (!AUTO_WARMUP_ENABLED) {
+    await stopRun(db2, userId, st.warmup_id, "by_hand", now);
+    return { kind: "stopped", reason: "by_hand" };
+  }
   const [stop] = await db2.sql`
     select orbit.warmup_stop_reason(${st.warmup_id}::uuid) as reason`;
   if (stop?.reason) {

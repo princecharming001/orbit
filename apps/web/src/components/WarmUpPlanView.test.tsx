@@ -228,7 +228,7 @@ describe('the warm-up plan', () => {
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
   });
 
-  it("a warm-up done by hand: the steps are the student's, the comment is not written yet, and Orbit can take over", async () => {
+  it("a warm-up done by hand: the steps are the student's, the comment is not written yet, and nothing is handed to Orbit", async () => {
     await putChat(buildWarmUpPlan('priya-rao', new Date(Date.now() - 60_000), 4, TZ));
     await openPlan();
     expect(q('warmup-plan-status')?.textContent).toBe('By hand');
@@ -248,15 +248,10 @@ describe('the warm-up plan', () => {
       'Your connection request and first message are ready for you to send',
     );
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
-    // Orbit can run warm-ups for this student: "Start warm-up" hands it over in one click, with no sheet first
-    await until(() => !!q('warmup-plan-hand-over'), 'Start warm-up');
-    expect(q('warmup-plan-hand-over')?.textContent).toBe('Start warm-up');
-    expect(q('warmup-plan-stop')).not.toBeNull();
-    await click(q('warmup-plan-hand-over'));
-    await until(() => q('warmup-plan-status')?.textContent === 'Orbit is running it', 'Orbit running it');
-    expect(api.calls.filter((c) => c.route === '/warmups/go')).toHaveLength(1);
-    expect(document.body.querySelectorAll('[role="dialog"]')).toHaveLength(1);
-    expect(document.body.textContent).toContain("Warm-up started. Orbit views Priya's profile");
+    // Orbit running warm-ups is switched off (AUTO_WARMUP_ENABLED, docs/pacing.md): nothing to hand over
+    await settle(5);
+    expect(q('warmup-plan-hand-over')).toBeNull();
+    expect(api.calls.filter((c) => c.route.startsWith('/warmups/'))).toHaveLength(0);
   });
 
   it('a comment step with no words yet says so, and a run with the comment left out has no comment step', async () => {

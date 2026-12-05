@@ -76,6 +76,7 @@ describe('cadence.user (§9)', () => {
     await call('/drafts/approve', token, {
       draftId: c.body.draft.id,
       sendAt: new Date(Date.now() + DAY).toISOString(),
+      pickedTime: true,
     });
     // they answer after the bump was drafted
     await t.db

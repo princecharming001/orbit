@@ -177,6 +177,7 @@ describe('edits, typed, whichever way they arrive', () => {
       draftId: d.id,
       body: SAM_SENT,
       sendAt: later,
+      pickedTime: true,
     });
     expect(r.status).toBe(200);
     expect(r.body.draft.body).toBe(SAM_SENT);
@@ -190,7 +191,7 @@ describe('edits, typed, whichever way they arrive', () => {
     });
     expect(edits[0]!.distance).toBeGreaterThan(3);
     // approving again, unchanged, writes nothing new
-    await call('/drafts/approve', token, { draftId: d.id, sendAt: later });
+    await call('/drafts/approve', token, { draftId: d.id, sendAt: later, pickedTime: true });
     expect(await editsOf(userId)).toHaveLength(1);
   });
 
@@ -202,6 +203,7 @@ describe('edits, typed, whichever way they arrive', () => {
     await call('/drafts/approve', token, {
       draftId: d.id,
       sendAt: new Date(Date.now() + 86_400_000).toISOString(),
+      pickedTime: true,
     });
     expect(await editsOf(userId)).toHaveLength(0);
   });

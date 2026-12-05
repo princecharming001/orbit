@@ -1822,20 +1822,22 @@ function LinkedInWarmUps() {
           }
         />
         {/* Orbit running the steps itself is off (AUTO_WARMUP_ENABLED in core): every step is the student's to do */}
-        {AUTO_WARMUP_ENABLED && settings.warmUpEnabled && (isServerUser(user.id) || usesMockConnectors(user.id)) && (
-          <PanelRow
-            label="Run warm-ups for me"
-            description="Orbit does the steps you approved, from your LinkedIn. Off, it reminds you to do each one."
-            control={
-              <Switch
-                checked={settings.warmUpAuto !== false}
-                onChange={(on) => upd({ warmUpAuto: on })}
-                label="Run warm-ups for me"
-                data-testid="settings-warmup-auto"
-              />
-            }
-          />
-        )}
+        {AUTO_WARMUP_ENABLED &&
+          settings.warmUpEnabled &&
+          (isServerUser(user.id) || usesMockConnectors(user.id)) && (
+            <PanelRow
+              label="Run warm-ups for me"
+              description="Orbit does the steps you approved, from your LinkedIn. Off, it reminds you to do each one."
+              control={
+                <Switch
+                  checked={settings.warmUpAuto !== false}
+                  onChange={(on) => upd({ warmUpAuto: on })}
+                  label="Run warm-ups for me"
+                  data-testid="settings-warmup-auto"
+                />
+              }
+            />
+          )}
       </div>
     </PanelSection>
   );
@@ -1911,26 +1913,26 @@ function SendingLimits() {
           {/* the daily caps fed pacing's plans; with pacing off (PACING_ENABLED in core) Gmail's and LinkedIn's own
               limits hold and these stay stored but unshown */}
           {PACING_ENABLED && (
-          <LimitRow
-            id="lim-gmail"
-            label="Emails a day"
-            range={LIMIT_RANGES.dailySendCapGmail}
-            help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapGmail)}
-            value={settings.dailySendCapGmail}
-            onChange={(v) => upd({ dailySendCapGmail: v })}
-            className={LIMIT_FIELD}
-          />
+            <LimitRow
+              id="lim-gmail"
+              label="Emails a day"
+              range={LIMIT_RANGES.dailySendCapGmail}
+              help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapGmail)}
+              value={settings.dailySendCapGmail}
+              onChange={(v) => upd({ dailySendCapGmail: v })}
+              className={LIMIT_FIELD}
+            />
           )}
           {PACING_ENABLED && (
-          <LimitRow
-            id="lim-li"
-            label="LinkedIn messages a day"
-            range={LIMIT_RANGES.dailySendCapLinkedin}
-            help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapLinkedin)}
-            value={settings.dailySendCapLinkedin}
-            onChange={(v) => upd({ dailySendCapLinkedin: v })}
-            className={LIMIT_FIELD}
-          />
+            <LimitRow
+              id="lim-li"
+              label="LinkedIn messages a day"
+              range={LIMIT_RANGES.dailySendCapLinkedin}
+              help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapLinkedin)}
+              value={settings.dailySendCapLinkedin}
+              onChange={(v) => upd({ dailySendCapLinkedin: v })}
+              className={LIMIT_FIELD}
+            />
           )}
           <LimitRow
             id="lim-bumps"
