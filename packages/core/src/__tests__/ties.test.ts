@@ -7,11 +7,11 @@ import {
   isRoutable,
   pairsFromEdges,
   RETIRED_TIE_KINDS,
-  withoutRetiredTies,
   TIE_CONFIDENCE,
   type Tie,
   type TieInput,
   tiesToEdges,
+  withoutRetiredTies,
 } from '../graph/ties';
 import type { Affiliation, CalendarEvent, EmailMessage, EmailThread, Organization, Person } from '../types';
 

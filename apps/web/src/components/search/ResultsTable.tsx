@@ -146,6 +146,9 @@ export function rowAction(row: ResultRow, canConnect: boolean | undefined): RowA
   return canConnect && row.linkedinUrl && !row.connected ? 'connect' : 'save';
 }
 
+const isAdding = (adding: string | ReadonlySet<string> | undefined, key: string) =>
+  typeof adding === 'string' ? adding === key : !!adding?.has(key);
+
 /**
  * Search results as one sheet: who, their profile, the warm path, title, company, how well they match, and a column
  * for each criterion. Someone the student already has links to their page; someone new has one button, Connect (a
@@ -180,7 +183,8 @@ export function ResultsTable({
   onPickAll: (on: boolean) => void;
   /** row key → the person they became */
   added: Record<string, string>;
-  adding?: string;
+  /** the rows whose save is under way: their button waits */
+  adding?: string | ReadonlySet<string>;
   /** the button on someone new was pressed: `action` is what it said it would do */
   onAdd: (row: ResultRow, action: RowAction) => void;
   /** Orbit can send a connection request from the student's own LinkedIn: the button on someone new is Connect */
@@ -444,7 +448,7 @@ export function ResultsTable({
                     <Button
                       size="sm"
                       onClick={() => onAdd(r, action)}
-                      disabled={adding === r.key}
+                      disabled={isAdding(adding, r.key)}
                       title={
                         action === 'connect'
                           ? 'Send a LinkedIn connection request from your account and save them to People'
@@ -453,7 +457,8 @@ export function ResultsTable({
                       data-testid="find-add"
                       data-action={action}
                     >
-                      {adding === r.key ? <Spinner /> : null} {action === 'connect' ? 'Connect' : 'Save'}
+                      {isAdding(adding, r.key) ? <Spinner /> : null}{' '}
+                      {action === 'connect' ? 'Connect' : 'Save'}
                     </Button>
                   ) : added[r.key] ? (
                     <Link

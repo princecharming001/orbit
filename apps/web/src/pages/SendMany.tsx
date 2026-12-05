@@ -75,6 +75,7 @@ import {
   useToast,
   Working,
 } from '../ui';
+import { useLateRecipients } from './sendManyLate';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -178,6 +179,8 @@ export function SendManyPage() {
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
   const userId = user?.id ?? '';
+  // someone saved or given an address after the page opened (Find people's pick menu) joins it as they arrive
+  useLateRecipients(user, batch?.id, rows, via, setRows, !!outcomes);
   const nav = useNavigate();
   // the student's own goal for first messages in a week (Settings > Goals): a batch above it asks before it goes
   const settings = useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]);

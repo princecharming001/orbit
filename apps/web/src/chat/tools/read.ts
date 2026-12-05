@@ -37,8 +37,8 @@ import {
   warmUpProgress,
   whyCard,
   whyThem,
-  wordsIn,
   withoutRetiredTies,
+  wordsIn,
 } from '@orbit/core';
 import { keysFor, kindOfOrg } from '@orbit/core/search';
 import { db } from '../../db/schema';
