@@ -456,7 +456,7 @@ describe('every kind of card of the day', () => {
 });
 
 describe('the brief card', () => {
-  it('opens the Needs you row to the answer box and the conversation, in the person words, never an empty space', async () => {
+  it('opens the Needs you row to the answer box, the question said once, the conversation on hover', async () => {
     const { block } = await run('get_today_brief', {});
     const m = await mountCard(block);
     const row = m.host.querySelector<HTMLElement>('[data-testid="suggestion-needs_you"]')!;
@@ -472,7 +472,22 @@ describe('the brief card', () => {
     await settle();
     const body = row.querySelector<HTMLElement>('[data-testid="brief-body"]')!;
     expect(body.querySelector('[data-testid="needs-you-answer"]')).not.toBeNull();
-    const conv = body.querySelector<HTMLAnchorElement>('[data-testid="needs-you-conversation"]')!;
+    // the question is said once, in the row; the body has no second copy and no link of its own
+    expect(body.querySelector('[data-testid="needs-you-question"]')).toBeNull();
+    expect(body.querySelector('[data-testid="needs-you-conversation"]')).toBeNull();
+    expect(row.textContent!.split('How much is rent near the office?').length - 1).toBe(1);
+    // no browser tooltip on the row: it showed another row's question
+    expect(row.querySelector('[title]')).toBeNull();
+    // the conversation is a hover on the question; a press inside it opens the whole conversation
+    const line = row.querySelector<HTMLElement>('[data-testid="conversation-peek-anchor"]')!;
+    await act(async () => {
+      line.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+    });
+    await settle(120);
+    const peek = document.querySelector<HTMLElement>('[data-testid="conversation-peek"]')!;
+    expect(peek).not.toBeNull();
+    expect(peek.querySelectorAll('[data-testid="conversation-peek-message"]').length).toBeGreaterThan(0);
+    const conv = peek.querySelector<HTMLAnchorElement>('[data-testid="conversation-peek-open"]')!;
     expect(conv.getAttribute('href')).toBe(`/people/${ids.chatPerson}?tab=conversation`);
     await act(async () => conv.click());
     await settle();

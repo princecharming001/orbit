@@ -261,3 +261,56 @@ describe('kept out of what the server raises', () => {
     expect(due.some((d) => d.personId === real && d.kind === 'went_quiet')).toBe(true);
   });
 });
+
+describe('prospecting questions with no selling words (the "Who should I message today?" rows)', () => {
+  it('a stranger’s hook questions raise no Needs you card, even after a short reply; a real question does', async () => {
+    const { userId } = await signedInUser(t, { firstName: 'Dee' });
+    const s = makeServices({ env: {} }, { db: t.db, now: () => NOW });
+    const seller = await addPerson(t, userId, { name: 'Hook Seller', title: 'Co-founder' });
+    const ids = await convo(
+      userId,
+      seller,
+      [
+        ['in', 'How are you handling product discovery across markets today?', 6],
+        ['out', 'Thanks!', 5],
+        ['in', 'Worth comparing notes on this?', 1],
+      ],
+      { replyClass: 'question' },
+    );
+    const payroll = await addPerson(t, userId, { name: 'Payroll Seller' });
+    await convo(userId, payroll, [
+      [
+        'in',
+        'Was wondering if payroll is mostly automated for your team, or does it still take a lot of time?',
+        3,
+      ],
+    ]);
+    // the student wrote first: their question is a real one
+    const friend = await addPerson(t, userId, { name: 'Real Friend' });
+    const fids = await convo(
+      userId,
+      friend,
+      [
+        ['out', 'Hey, are you around this weekend?', 3],
+        ['in', 'Yes. Is it true you can skip school in Washington?', 1],
+      ],
+      { replyClass: 'question' },
+    );
+    expect(await maybeAutoReply(t.db, userId, ids[2]!, { services: s })).toEqual({
+      action: 'none',
+      reason: 'cold_pitch',
+    });
+    expect(await maybeAutoReply(t.db, userId, fids[1]!, { services: s })).toMatchObject({
+      action: 'needs_you',
+    });
+    await markColdPitches(t.db, userId, NOW);
+    expect(await marks(userId)).toMatchObject({
+      'Hook Seller': 'pitch:orbit',
+      'Payroll Seller': 'pitch:orbit',
+      'Real Friend': null,
+    });
+    const asks = await t.db.sql<{ person_id: string }>`
+      select person_id from orbit.suggestions where user_id = ${userId}::uuid and kind = 'needs_you' and status = 'pending'`;
+    expect(asks.map((r) => r.person_id)).toEqual([friend]);
+  });
+});
