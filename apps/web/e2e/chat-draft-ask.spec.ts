@@ -4,7 +4,8 @@ import { loadDemo } from './helpers';
 /**
  * A request for drafts gets drafts. "draft linkedin messages to people in my network who would be best to talk to land
  * me a 2028 ib internship" answers with one line and one card: a LinkedIn draft for each banker the student knows,
- * written out in full with its own Send and "Send all 3 now". No table of matches, no "Closest in your network" card,
+ * each a row with its first line that opens in place to read, change and Send, and "Send all 3", which paces them in
+ * Send to many (LinkedIn never goes in one burst from the chat). No table of matches, no "Closest in your network" card,
  * no word about searching. A plain "who" question still shows the people. The real engine on the demo account.
  * DRAFT_SHOTS_DIR, when set, receives drafts-1280.png, drafts-390.png and drafts-390-more.png.
  */
@@ -54,12 +55,22 @@ test.describe('a request for drafts', () => {
       expect(how).toMatch(/^LinkedIn( connection note)? · (First message|Check-in)$/);
     await expect(card.getByTestId('send-list-how').first()).toHaveText('LinkedIn · Check-in');
     await expect(card.getByTestId('send-list-to').first()).toHaveAttribute('href', /\/people\//);
+    // three drafts start as rows, each with its first line; a row opens in place
+    await expect(card.getByTestId('send-list-body')).toHaveCount(0);
+    await expect(card.getByTestId('send-list-open')).toHaveCount(3);
+    for (const row of await card.getByTestId('send-list-open').all())
+      expect(((await row.textContent()) ?? '').length).toBeGreaterThan(20);
+    for (let i = 0; i < 3; i++) await card.getByTestId('send-list-open').first().click();
+    await expect(card.getByTestId('send-list-body')).toHaveCount(3);
     for (const body of await card.getByTestId('send-list-body').all())
       expect((await body.inputValue()).length).toBeGreaterThan(40);
     // an email has a subject line; none of these does
     await expect(card.getByTestId('send-list-subject')).toHaveCount(0);
     await expect(card.getByTestId('send-list-send')).toHaveCount(3);
-    await expect(card.getByTestId('send-list-send-all')).toHaveText('Send all 3 now');
+    // all of them on LinkedIn: paced in Send to many, never a burst from here
+    const all = card.getByTestId('send-list-send-all');
+    await expect(all).toHaveText('Send all 3');
+    await expect(all).toHaveAttribute('href', /\/send\?drafts=[^,]+,[^,]+,[^,]+$/);
     await expect(card).not.toContainText(/[—–!]/);
     if (SHOTS) {
       await page.waitForTimeout(400);
@@ -81,7 +92,9 @@ test.describe('a request for drafts', () => {
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    // each message is written out whole: its box grows with it, nothing scrolls inside
+    // each message, opened, is written out whole: its box grows with it, nothing scrolls inside
+    for (let i = 0; i < 3; i++) await card.getByTestId('send-list-open').first().click();
+    await expect(card.getByTestId('send-list-body')).toHaveCount(3);
     for (const body of await card.getByTestId('send-list-body').all())
       expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(2);
     if (SHOTS) {

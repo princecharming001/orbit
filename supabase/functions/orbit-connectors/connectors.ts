@@ -2573,6 +2573,16 @@ async function ledgerReport(
   return json(200, out, h);
 }
 
+/**
+ * LinkedIn's id for a company, school or place never changes and is the same for every account, so it is asked once:
+ * kept in this process and in the shared store, 30 days (a name LinkedIn does not know, 1 day). Before, every /search
+ * with a company filter cost two LinkedIn reads, and every page of it again; now the filter costs nothing after the
+ * first time anyone asked for that name. A failed lookup is never kept.
+ */
+const PARAM_DAYS = 30;
+const PARAM_MISS_DAYS = 1;
+const paramIds = new WeakMap<ConnectorDeps, Map<string, { id?: string; until: number }>>();
+
 /** The first LinkedIn search-parameter id for a name ("Goldman Sachs" -> its company id), if LinkedIn knows it. */
 async function searchParameterId(
   deps: ConnectorDeps,
@@ -2581,14 +2591,31 @@ async function searchParameterId(
   keywords: string,
   doFetch: typeof fetch,
 ): Promise<string | undefined> {
+  const key = `li_param:${type}:${keywords.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  const nowMs = Date.now();
+  let mem = paramIds.get(deps);
+  if (!mem) paramIds.set(deps, (mem = new Map()));
+  const known = mem.get(key);
+  if (known && known.until > nowMs) return known.id;
+  const keep = (id: string | undefined) =>
+    mem.set(key, { id, until: nowMs + (id ? PARAM_DAYS : PARAM_MISS_DAYS) * 86_400_000 });
+  const kept = await sharedGet(deps, key);
+  if (kept && 'id' in kept) {
+    const id = typeof kept.id === 'string' && kept.id ? kept.id : undefined;
+    keep(id);
+    return id;
+  }
   const q = new URLSearchParams({ account_id: accountId, type, keywords, limit: '1' });
   const res = await doFetch(`${deps.unipileBase}/api/v1/linkedin/search/parameters?${q}`, {
     headers: uHeaders(deps),
   });
   if (!res.ok) return undefined;
   const b = (await res.json()) as { items?: { id?: string | number }[] };
-  const id = b.items?.[0]?.id;
-  return id === undefined || id === null || id === '' ? undefined : String(id);
+  const raw = b.items?.[0]?.id;
+  const id = raw === undefined || raw === null || raw === '' ? undefined : String(raw);
+  keep(id);
+  await sharedPut(deps, key, { id: id ?? null }, id ? PARAM_DAYS : PARAM_MISS_DAYS);
+  return id;
 }
 
 const text = (v: unknown, max = 120) =>

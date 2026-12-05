@@ -1077,11 +1077,13 @@ export const listDrafts = defineTool({
   name: 'list_drafts',
   kind: 'read',
   description:
-    'Call this when the student asks what drafts they have to send, what is waiting on an "I sent it", what is snoozed, what they sent, or for the drafts of one person. Returns compact draft references with ids for get_draft, update_draft_body and send_draft. to_send is what is worth sending today, can_wait the rest, started the drafts the student began themselves, opened the messages handed to the mail app or LinkedIn and not yet confirmed sent (plus failed sends), snoozed the snoozed cards, sent the sent messages.',
+    'Call this when the student asks what drafts they have, what waits on an "I sent it", what is snoozed or sent, or one person\'s drafts. Ids work with get_draft, update_draft_body and send_draft. Lists: to_send (worth sending today), can_wait, started (begun by the student), opened (handed to the mail app or LinkedIn, unconfirmed, plus failed sends), snoozed, sent.',
   input: z.object({
     list: z.enum(DRAFT_LISTS).optional().describe('Which list (default to_send plus started).'),
     personId: z.string().optional().describe('Only drafts to this person.'),
     limit: z.number().int().min(1).max(50).optional().describe('At most this many (default 20).'),
+    draftIds: z.array(z.string()).optional().describe('Only these draft ids.'),
+    sendAll: z.boolean().optional().describe('"Send them all": show the Schedule plan.'),
   }),
   capabilities: ['drafts_read_lists', 'badge_pending_count', 'draft_unsnooze'],
   progress: 'Looking at your drafts',
@@ -1136,6 +1138,26 @@ export const listDrafts = defineTool({
       error: o.error,
       startedAt: fmtDay(o.createdAt, ctx),
     });
+    // the drafts on a card just shown, to send all of them: the same list, the plan open on the card
+    if (input.draftIds?.length) {
+      const asked = new Set(input.draftIds.slice(0, 50));
+      const rows = outbound
+        .filter(
+          (o) => asked.has(o.id) && ['draft', 'failed', 'queued', 'sent', 'handed_off'].includes(o.status),
+        )
+        .map(draftRow);
+      const open = outbound.filter((o) => asked.has(o.id) && (o.status === 'draft' || o.status === 'failed'));
+      const out = { started: rows, sendAll: !!input.sendAll };
+      return ok(
+        'drafts',
+        out,
+        out,
+        open.length
+          ? `${open.length === 1 ? 'One draft' : `${open.length} drafts`} ready. Nothing goes until you press Schedule.`
+          : 'Nothing left to send on that card.',
+        '/inbox',
+      );
+    }
     const list = input.list ?? 'to_send';
     const sections: Record<string, unknown[]> = {};
     if (list === 'to_send' || list === 'all') {
@@ -1176,7 +1198,8 @@ export const listDrafts = defineTool({
         : parts.length
           ? `Drafts: ${parts.join(', ')}.`
           : 'No drafts in that list.';
-    return ok('drafts', { ...sections, counts }, { ...sections, counts }, summary, '/inbox');
+    const all = { ...sections, counts, ...(input.sendAll ? { sendAll: true } : {}) };
+    return ok('drafts', all, all, summary, '/inbox');
   },
   toModel,
 });

@@ -115,6 +115,62 @@ export function fmtWhen(iso: string | undefined, ctx: Pick<ToolContext, 'user'>)
   }
 }
 
+/**
+ * Sends planned over days, one line a day in the student's zone: "Today · Lena Novak 9:10 am, Daniel Okafor 9:55 am".
+ * At most `max` days are written out; the rest are counted on a last line.
+ */
+export function sendsByDay(
+  sends: { name: string; at: Date }[],
+  ctx: Pick<ToolContext, 'user' | 'now'>,
+  max = 7,
+): string[] {
+  const zone = ctx.user.timezone || undefined;
+  const key = (d: Date) => {
+    try {
+      return d.toLocaleDateString('en-CA', { timeZone: zone });
+    } catch {
+      return d.toISOString().slice(0, 10);
+    }
+  };
+  const label = (d: Date) => {
+    const k = key(d);
+    if (k === key(ctx.now)) return 'Today';
+    if (k === key(new Date(ctx.now.getTime() + 86_400_000))) return 'Tomorrow';
+    try {
+      return d.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        timeZone: zone,
+      });
+    } catch {
+      return k;
+    }
+  };
+  const time = (d: Date) => {
+    try {
+      return d
+        .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })
+        .replace(/\s?([AP])M$/i, (_, x: string) => ` ${x.toLowerCase()}m`);
+    } catch {
+      return d.toISOString().slice(11, 16);
+    }
+  };
+  const days = new Map<string, { label: string; sends: { name: string; at: Date }[] }>();
+  for (const s of [...sends].sort((a, b) => a.at.getTime() - b.at.getTime())) {
+    const k = key(s.at);
+    if (!days.has(k)) days.set(k, { label: label(s.at), sends: [] });
+    days.get(k)!.sends.push(s);
+  }
+  const all = [...days.values()];
+  const lines = all
+    .slice(0, max)
+    .map((d) => `${d.label} · ${d.sends.map((s) => `${s.name} ${time(s.at)}`).join(', ')}`);
+  const rest = all.slice(max).reduce((n, d) => n + d.sends.length, 0);
+  if (rest) lines.push(`and ${rest} more after that`);
+  return lines;
+}
+
 export function fmtDay(iso: string | undefined, ctx: Pick<ToolContext, 'user'>): string | undefined {
   if (!iso) return undefined;
   const d = new Date(iso);

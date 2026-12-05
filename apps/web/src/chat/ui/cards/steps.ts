@@ -10,6 +10,7 @@ import {
   afterStage,
   askForIntro,
   introTo,
+  nameList,
   prepFor,
   showDrafts,
   warmUpFirst,
@@ -129,8 +130,27 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
       return [];
     }
     case 'drafts': {
-      const warmUp = readSkipped(d).find((s) => /linkedin only/i.test(s.why));
-      return warmUp ? [writeTo(warmUp.name, undefined, warmUp.id)] : [];
+      const skipped = readSkipped(d);
+      const warmUp = skipped.find((s) => /linkedin only/i.test(s.why));
+      // no email on file: the same message on LinkedIn, one tap, instead of a dead end
+      const noEmail = [
+        ...new Set(skipped.filter((s) => /no email on file/i.test(s.why)).map((s) => s.name)),
+      ].slice(0, 5);
+      const onLinkedIn: NextStep[] = noEmail.length
+        ? [
+            {
+              label:
+                noEmail.length === 1
+                  ? `Write to ${noEmail[0]!.split(' ')[0]} on LinkedIn`
+                  : 'Write to the others on LinkedIn',
+              message:
+                noEmail.length === 1
+                  ? `Draft a LinkedIn message to ${noEmail[0]}`
+                  : `Draft a LinkedIn message to each of: ${nameList(noEmail)}`,
+            },
+          ]
+        : [];
+      return [...(warmUp ? [writeTo(warmUp.name, undefined, warmUp.id)] : []), ...onLinkedIn];
     }
     case 'pipeline': {
       const { items } = readPipeline(d);

@@ -58,6 +58,7 @@ import {
   personRef,
   requireDraft,
   requirePerson,
+  sendsByDay,
   toModel,
   wrapped,
 } from './_shared';
@@ -566,7 +567,7 @@ export const createDraft = defineTool({
         'draft',
         out,
         out,
-        `${r.reopened ? 'Reopened the' : 'Drafted a'} ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} to ${person.firstName} (${CHANNEL_LABELS[draft.channel]}).${kindNote}${how}${needs} Nothing is sent until approved.`,
+        `${r.reopened ? 'Reopened the' : /^[aeiou]/i.test(MESSAGE_KIND_LABELS[draft.kind]) ? 'Drafted an' : 'Drafted a'} ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} to ${person.firstName} (${CHANNEL_LABELS[draft.channel]}).${kindNote}${how}${needs} Nothing is sent until approved.`,
         `/people/${person.id}`,
       ),
     );
@@ -842,17 +843,17 @@ async function sendIntent(
   const how =
     draft.channel === 'gmail'
       ? copy
-        ? 'copied for you to paste into Gmail, then marked as waiting for your I sent it'
+        ? 'copied for you to paste into Gmail, then marked sent when you press I sent it'
         : fromServer
           ? 'sent by Gmail from your account, and you can stop it until it goes'
           : direct
             ? 'sent by Gmail after a 10 second undo window'
-            : `opened in your mail app addressed to ${draft.toEmail ?? person.firstName}, then marked as waiting for your I sent it`
+            : `opened in your mail app addressed to ${draft.toEmail ?? person.firstName}, then marked sent when you press I sent it`
       : linkedin?.inApp
         ? account
           ? 'sent by Orbit from your own LinkedIn account as soon as you approve'
           : 'sent from your LinkedIn after a 10 second undo window'
-        : 'copied and opened on LinkedIn, then marked as waiting for your I sent it';
+        : 'copied and opened on LinkedIn, then marked sent when you press I sent it';
   const subj =
     draft.channel === 'gmail'
       ? env.threaded
@@ -1189,24 +1190,30 @@ export const scheduleSendsTool = defineTool({
   progress: 'Planning the sends',
   async summarizeIntent(input, ctx) {
     const { plan, unable, names } = await sendPlan(input, ctx);
-    const lines = plan
-      .slice(0, 8)
-      .map((p) => `${names.get(p.personId)}: ${fmtWhen(p.at.toISOString(), ctx)}`)
-      .join('; ');
-    const more = plan.length > 8 ? ` and ${plan.length - 8} more` : '';
     const linkedin = unable.filter((d) => d.channel === 'linkedin').length;
     const noGmail = unable.length - linkedin;
     const skipped = [
       linkedin
-        ? ` ${linkedin} LinkedIn ${linkedin === 1 ? 'message stays' : 'messages stay'} for your own tap.`
+        ? `${linkedin} LinkedIn ${linkedin === 1 ? 'message stays' : 'messages stay'} for your own tap.`
         : '',
-      noGmail ? ` ${noGmail} cannot be scheduled until Gmail can send.` : '',
-    ].join('');
+      noGmail ? `${noGmail} cannot be scheduled until Gmail can send.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const n = plan.length;
     return {
-      text: plan.length
-        ? `Schedule ${plan.length} message${plan.length === 1 ? '' : 's'}, each in the recipient's morning window, spaced out so they read like you wrote them one at a time: ${lines}${more}. Each is checked again before it goes, and held back if they replied.${skipped}`
-        : `Nothing to schedule.${skipped}`,
-      blockedReason: plan.length
+      // one short sentence, then the sends by day: who and when, readable at a glance
+      text: n
+        ? `Schedule ${n} ${n === 1 ? 'email' : 'emails'} for each person's morning, their time, spaced out. The times below are yours. Each is checked again before it goes, and held back if they replied.${skipped ? ` ${skipped}` : ''}`
+        : `Nothing to schedule.${skipped ? ` ${skipped}` : ''}`,
+      lines: n
+        ? sendsByDay(
+            plan.map((p) => ({ name: names.get(p.personId) ?? 'them', at: p.at })),
+            ctx,
+          )
+        : undefined,
+      approveLabel: n ? `Schedule ${n}` : undefined,
+      blockedReason: n
         ? undefined
         : unable.length
           ? noGmail

@@ -178,14 +178,14 @@ export function asksWhoIsWaiting(lower: string): boolean {
 
 /** "who is the closest", "my closest people": the strongest ties, with no list to pick from. */
 export function asksClosest(lower: string): boolean {
-  return /^(?:who(?:'s| is| are) (?:my |the )?(?:closest|strongest|best)(?: (?:people|ones|contacts|connections|ties|to me))?|(?:my |the )?(?:closest|strongest) (?:people|contacts|connections|ties)|who do i know (?:the )?best)$/.test(
+  return /^(?:who(?:'s| is| are) (?:my |the )?(?:closest|strongest|best)(?: (?:people|ones|contacts|connections|ties|to me))?|(?:(?:show|list|see)(?: me)? )?(?:my |the )?(?:closest|strongest) (?:people|contacts|connections|ties)|who do i know (?:the )?best)$/.test(
     lower,
   );
 }
 
 /** "send all my drafts", "send to everyone": sending many at once happens with buttons, one tap each. */
 export function asksSendMany(lower: string): boolean {
-  return /^(?:send|approve|ship|fire off|blast)\s+(?:out\s+)?(?:(?:all|every|each|the rest)(?: of)?(?: my| the| these| those)?\s*(?:drafts?|messages?|emails?|notes?|them|of them|one)?|everything|to (?:everyone|everybody|all|all of them|all of my people|everyone on (?:the|my) list)|(?:all )?my (?:drafts|messages|emails)(?: at once)?|them all|(?:the )?drafts? (?:to )?(?:all|everyone))(?:\s+(?:now|at once|in one go|together))?$/.test(
+  return /^(?:send|approve|ship|fire off|blast)\s+(?:out\s+)?(?:(?:all|every|each|the rest)(?: of)?(?: my| the| these| those)?\s*(?:drafts?|messages?|emails?|notes?|them|of them|one)?|everything|to (?:everyone|everybody|all|all of them|all of my people|everyone on (?:the|my) list)|(?:all )?my (?:drafts|messages|emails)(?: at once)?|them all|(?:the )?drafts? (?:to )?(?:all|everyone)|to many)(?:\s+(?:now|at once|in one go|together))?$/.test(
     lower,
   );
 }

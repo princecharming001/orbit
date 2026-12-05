@@ -24,14 +24,13 @@ async function ask(page: Page, text: string) {
 
 const panel = (page: Page) => page.getByTestId('panel');
 
-/** Drafts to three people, and the card's button that opens them all in full beside the chat. */
+/** Drafts to three people: the card in the thread, each draft a row that opens in place. */
 async function followUpEach(page: Page) {
   await ask(page, 'Draft a message to each of: Hannah Brooks, Lena Novak and Maya Chen');
   const card = page.getByTestId('result-drafts').last();
   await expect(card).toBeVisible({ timeout: 30_000 });
-  const step = card.getByTestId('drafts-review-send');
-  await expect(step).toBeVisible();
-  return step;
+  await expect(card.getByTestId('send-list-item').first()).toBeVisible({ timeout: 30_000 });
+  return card;
 }
 
 /** A LinkedIn search for mentors (the demo's live LinkedIn), with its first two people picked. */
@@ -174,37 +173,42 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     }
   });
 
-  test('drafts to several people open in full beside the chat, and Send all sends them now', async ({
+  test('drafts to several people open in place in the thread, and Send all plans the emails for one press', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await home(page);
-    const write = await followUpEach(page);
+    const card = await followUpEach(page);
     const before = await turns(page).count();
-    await write.click();
-    const result = panel(page).getByTestId('panel-result');
-    await expect(result).toHaveAttribute('data-kind', 'drafts', { timeout: 10_000 });
-    const items = result.getByTestId('send-list-item');
-    await expect(items.first()).toBeVisible({ timeout: 30_000 });
+    const items = card.getByTestId('send-list-item');
     const n = await items.count();
-    // every draft written out to change; nothing sends anyone to the Drafts page or Send to many
-    await expect(result.getByTestId('send-list-body')).toHaveCount(n);
-    await expect(result).not.toContainText(/Review and schedule/);
-    await expect(result.locator('a[href*="/send"]')).toHaveCount(0);
+    expect(n).toBe(3);
+    // each a row with its first line; one opens in place to read and change, with no new message and no panel
+    await expect(card.getByTestId('send-list-body')).toHaveCount(0);
+    await card.getByTestId('send-list-open').first().click();
+    await expect(card.getByTestId('send-list-body')).toHaveCount(1);
+    await expect(card.getByTestId('send-list-body')).not.toHaveValue('');
+    await expect(card.getByTestId('send-list-toggle').first()).toHaveAttribute('aria-expanded', 'true');
+    await expect(panel(page)).toHaveCount(0);
     expect(await turns(page).count()).toBe(before);
     await shot(page, 'drafts');
-    if (n > 1) {
-      const all = result.getByTestId('send-list-send-all');
-      await expect(all).toHaveText(`Send all ${n} now`);
-      await all.click();
-      // it asks once before it sends several with one press
-      await expect(result.getByTestId('send-list-confirm')).toContainText(`Send these ${n} messages now?`);
-      await result.getByTestId('send-list-send-all-yes').click();
-      await expect(result.getByTestId('send-list-done')).toBeVisible({ timeout: 30_000 });
-      await shot(page, 'drafts-sent');
-    }
-    // still beside the chat, and still no new message in the thread
-    await expect(result).toHaveAttribute('data-kind', 'drafts');
+    // Send all: the plan as days first, then one Schedule for every email; nothing goes before that press
+    const all = card.getByTestId('send-list-send-all');
+    await expect(all).toHaveText(/^Send all \d+$/);
+    await all.click();
+    const plan = card.getByTestId('send-all-plan');
+    await expect(plan).toBeVisible();
+    await expect(plan.getByTestId('send-all-days').locator('li').first()).toHaveText(
+      /^(Today|Tomorrow|\w{3}, \w{3} \d+) · \d+ emails?, /,
+    );
+    await expect(card.getByTestId('send-list-confirm')).toHaveCount(0);
+    await shot(page, 'drafts-plan');
+    await plan.getByTestId('send-all-schedule').click();
+    await expect(card.getByTestId('send-all-done')).toHaveText(/^Scheduled \d+\. First: .+\. Scheduled$/, {
+      timeout: 30_000,
+    });
+    await expect(card.getByTestId('send-all-queue')).toHaveAttribute('href', /\/inbox\?tab=scheduled$/);
+    await shot(page, 'drafts-scheduled');
     expect(await turns(page).count()).toBe(before);
   });
 
@@ -224,9 +228,9 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     expect(await wide()).toBeLessThanOrEqual(1);
     await shot(page, 'phone-routes-draft');
     await page.getByTestId('panel-close').click();
-    await (await followUpEach(page)).click();
-    const drafts = panel(page).getByTestId('panel-result');
-    await expect(drafts.getByTestId('send-list-item').first()).toBeVisible({ timeout: 30_000 });
+    const drafts = await followUpEach(page);
+    await drafts.getByTestId('send-list-open').first().click();
+    await expect(drafts.getByTestId('send-list-body')).toHaveCount(1);
     expect(await wide()).toBeLessThanOrEqual(1);
     await shot(page, 'phone-drafts');
   });

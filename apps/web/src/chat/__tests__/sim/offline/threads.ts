@@ -194,7 +194,7 @@ export const THREADS: Thread[] = [
   ]),
   T('drafts-send-all', 'student', 'drafts', 'show drafts, send them all', [
     { say: 'unsent drafts', expect: { tool: 'list_drafts' } },
-    { say: 'send them all', expect: { tool: ['send_draft', 'schedule_sends'] } },
+    { say: 'send them all', expect: { tool: 'list_drafts' } },
   ]),
   T('notes-list-person', 'student', 'notes', 'notes about Tomás, then write to him', [
     { say: 'show my notes about Tomás', expect: { tool: 'list_notes' } },

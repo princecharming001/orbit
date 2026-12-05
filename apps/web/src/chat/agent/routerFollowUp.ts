@@ -309,11 +309,12 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
       /^(?:send|approve) (?:them|these|all|all of them|them all|both|all \w+)(?: now)?$/.test(lower) &&
       drafts.length > 1
     )
+      // all of them on one press: the emails at a safe pace, planned on the card, one Schedule for all (plan 38)
       return h.viaTool(
-        'send_draft',
-        { draftId: drafts[0]!.id },
-        'One at a time, so you can read each before it goes. Here is the first.',
-        'send a draft',
+        'list_drafts',
+        { draftIds: drafts.map((d) => d.id), sendAll: true },
+        'Here is the plan. Nothing goes until you press Schedule.',
+        'send them all',
       );
     const shorten =
       /^(?:(?:can|could) you )?(?:make (?:it|this|that|them|these|the (?:draft|message|email|note)s?) )?(?:a (?:bit|little|lot) )?(?:shorter|more concise|briefer|tighter|less wordy)(?: please)?$|^(?:shorten|trim|tighten|cut)(?: it| this| that| them| these| the (?:draft|message|email|note)s?)?(?: down| a bit| up)?$|^(?:too long|it'?s too long|that'?s too long|they'?re too long)$/.test(

@@ -180,6 +180,8 @@ describe('the message box is as tall as its text', () => {
       },
     );
     await mountDrafts();
+    // three drafts start as rows; the first one opens in place
+    await act(async () => $('[data-testid="send-list-open"]')!.click());
     const box = $('[data-testid="send-list-body"]') as HTMLTextAreaElement;
     expect(box.style.height).toBe(`${5 * 24 + 2}px`);
     // the panel narrows: the lines wrap onto more rows, so the box grows with them

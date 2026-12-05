@@ -43934,7 +43934,18 @@ var LOOKUP_PAGES = 3;
 var SCAN_FRESH_DAYS = 7;
 var PARAM_TYPE = { place: "LOCATION", school: "SCHOOL", company: "COMPANY" };
 var FILTER_KEY = { place: "location", school: "school", company: "company" };
+var PARAM_IDS = /* @__PURE__ */ new Map();
+var PARAM_TTL_MS = 30 * 864e5;
+var PARAM_MISS_TTL_MS = 864e5;
 async function parameterId(deps2, accountId, kind, value) {
+  const key2 = `${PARAM_TYPE[kind]}:${value.trim().toLowerCase().replace(/\s+/g, " ")}`;
+  const known = PARAM_IDS.get(key2);
+  if (known && known.until > Date.now()) return known.id;
+  const id = await askParameterId(deps2, accountId, kind, value);
+  if (id !== null) PARAM_IDS.set(key2, { id, until: Date.now() + (id ? PARAM_TTL_MS : PARAM_MISS_TTL_MS) });
+  return id ?? void 0;
+}
+async function askParameterId(deps2, accountId, kind, value) {
   const q = new URLSearchParams({
     account_id: accountId,
     type: PARAM_TYPE[kind],
@@ -43945,7 +43956,7 @@ async function parameterId(deps2, accountId, kind, value) {
     headers: { "X-API-KEY": deps2.apiKey, accept: "application/json" },
     signal: AbortSignal.timeout(LINKEDIN_TIMEOUT_MS)
   });
-  if (!res.ok) return void 0;
+  if (!res.ok) return null;
   const b = await res.json();
   const id = b.items?.[0]?.id;
   return id === void 0 || id === null || id === "" ? void 0 : String(id);

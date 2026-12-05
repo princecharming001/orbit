@@ -934,9 +934,12 @@ export function readConfirm(d: unknown): {
   draft?: OutboundMessage;
   draftId?: string;
   person?: Person;
+  lines?: string[];
+  approveLabel?: string;
 } {
   const o = obj(d);
   const toolName = str(o.toolName);
+  const lines = arr(o.lines).filter((l): l is string => typeof l === 'string' && !!l);
   const input = obj(o.input);
   return {
     toolName,
@@ -945,6 +948,8 @@ export function readConfirm(d: unknown): {
     draft: isDraft(o.draft) ? o.draft : undefined,
     draftId: toolName === 'send_draft' ? str(input.draftId) : undefined,
     person: isPerson(o.person) ? o.person : undefined,
+    lines: lines.length ? lines : undefined,
+    approveLabel: str(o.approveLabel),
   };
 }
 

@@ -247,6 +247,20 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
       );
     }
   }
+  // "find recruiters at Stripe", "find me 10 PMs at Figma I don't know yet": new people in a role at one company
+  {
+    const m = text.match(
+      /^(?:find|source|look for|search for|show) (?:me )?(?:\d+ |some |a few |more |new )?((?:university |technical |campus )?recruiters?|pms?|product managers?|(?:software )?engineers?|swes?|designers?|data scientists?|analysts?|hiring managers?|interns?|people|folks)\s+(?:who work )?at\s+(.+?)(?:\s+(?:i (?:don'?t|do not) know(?: yet)?|outside my network))?[?.!]*$/i,
+    );
+    const org = m ? organizationIn(`at ${m[2]!}`, h.companies) : undefined;
+    if (m && org && !/^people$/i.test(m[1]!))
+      return h.viaTool(
+        'find_people',
+        { purpose: kindFrom(text) ?? 'advice', query: `${m[1]} at ${org}`, organization: org },
+        undefined,
+        'find people',
+      );
+  }
   // people to email outside LinkedIn: the web and email search, warmest first
   if (
     /\b(?:outside (?:of )?(?:my )?linkedin|(?:people|someone|anyone|who) (?:i can|can i|to|i should|should i) (?:cold[- ])?email)\b/i.test(
@@ -273,7 +287,7 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
   // ---- introductions ----
   {
     const m = text.match(
-      /^ask (.+?) (?:for an intro(?:duction)? to|to introduce me to|to intro me to) (.+)$/i,
+      /^ask (.+?) (?:for an intro(?:duction)? to|to introduce me to|to intro me to) (?!(?:someone|somebody|anyone|people|a few people|the right person)\b)(.+)$/i,
     );
     if (m) {
       const via = m[1]!.toLowerCase();
@@ -358,9 +372,14 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
           undefined,
           'invite a friend',
         );
+      // "invite my friend to Orbit" names nobody: ask for the address, never for "to Orbit"'s
+      const who = (m[2] ?? m[3] ?? '').replace(/\s+to orbit$/i, '').trim();
+      const named = !!who && !/^(?:to orbit|(?:my |a )?friends?|someone|somebody|people|them)$/i.test(who);
       return {
         kind: 'text',
-        text: `What is ${(m[2] ?? m[3] ?? 'their').trim()}'s email? The invite goes there, or you can send a link from Friends.`,
+        text: named
+          ? `What is ${who}'s email? The invite goes there, or you can send a link from Friends.`
+          : 'What is their email? The invite goes there, or you can send a link from Friends.',
         href: '/friends',
       };
     }
@@ -576,6 +595,18 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
           'recall',
         );
       return h.viaTool('recall', { query: about ?? 'preferences and goals' }, undefined, 'recall');
+    }
+  }
+  {
+    // "delete what you remember about my schedule": a person is forgotten (with Approve); anything else shows what is
+    // kept about it, each with its own delete
+    const what = text.match(
+      /^(?:delete|erase|clear|remove|forget|wipe) (?:what|everything|all) (?:you|orbit) (?:remember|know|kept|saved)s? about (.+?)[.?!]*$/i,
+    );
+    if (what) {
+      const p = h.person(what[1]!);
+      if (p.person) return h.viaTool('forget', { personId: p.person.id }, undefined, 'forget');
+      return h.viaTool('recall', { query: what[1]!.replace(/^my\s+/i, '') }, undefined, 'recall');
     }
   }
   {

@@ -38,12 +38,40 @@ export interface LookupResult {
 const PARAM_TYPE: Record<LookupKind, string> = { place: 'LOCATION', school: 'SCHOOL', company: 'COMPANY' };
 const FILTER_KEY: Record<LookupKind, string> = { place: 'location', school: 'school', company: 'company' };
 
+/**
+ * LinkedIn's id for a company, school or place is the same for every account and never changes: kept in this process
+ * for 30 days (a name LinkedIn does not know, 1 day), so a second lookup of the same facet costs no read for it.
+ */
+const PARAM_IDS = new Map<string, { id?: string; until: number }>();
+const PARAM_TTL_MS = 30 * 86_400_000;
+const PARAM_MISS_TTL_MS = 86_400_000;
+
+/** Tests only: forget the kept ids. */
+export function resetParameterIdsForTests(): void {
+  PARAM_IDS.clear();
+}
+
 async function parameterId(
   deps: LookupDeps,
   accountId: string,
   kind: LookupKind,
   value: string,
 ): Promise<string | undefined> {
+  const key = `${PARAM_TYPE[kind]}:${value.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  const known = PARAM_IDS.get(key);
+  if (known && known.until > Date.now()) return known.id;
+  const id = await askParameterId(deps, accountId, kind, value);
+  if (id !== null) PARAM_IDS.set(key, { id, until: Date.now() + (id ? PARAM_TTL_MS : PARAM_MISS_TTL_MS) });
+  return id ?? undefined;
+}
+
+/** null: LinkedIn did not answer (never kept); undefined: it does not know the name. */
+async function askParameterId(
+  deps: LookupDeps,
+  accountId: string,
+  kind: LookupKind,
+  value: string,
+): Promise<string | undefined | null> {
   const q = new URLSearchParams({
     account_id: accountId,
     type: PARAM_TYPE[kind],
@@ -54,7 +82,7 @@ async function parameterId(
     headers: { 'X-API-KEY': deps.apiKey, accept: 'application/json' },
     signal: AbortSignal.timeout(LINKEDIN_TIMEOUT_MS),
   });
-  if (!res.ok) return undefined;
+  if (!res.ok) return null;
   const b = (await res.json()) as { items?: { id?: string | number }[] };
   const id = b.items?.[0]?.id;
   return id === undefined || id === null || id === '' ? undefined : String(id);

@@ -183,7 +183,15 @@ export interface ToolSpec<I extends z.ZodObject = z.ZodObject, D = unknown> {
   summarizeIntent?: (
     input: z.infer<I>,
     ctx: ToolContext,
-  ) => Promise<{ text: string; blockedReason?: string; nothingToDo?: boolean }>;
+  ) => Promise<{
+    text: string;
+    blockedReason?: string;
+    nothingToDo?: boolean;
+    /** the approval read as a short list under the sentence (sends by day), instead of one long sentence */
+    lines?: string[];
+    /** the Approve button's words when "Approve" says less ("Schedule 6") */
+    approveLabel?: string;
+  }>;
   /** short labels the UI shows while the tool runs ("Looking at your pipeline") */
   progress?: string;
 }

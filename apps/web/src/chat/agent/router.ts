@@ -207,7 +207,12 @@ export const KIND_ALIASES: Record<MessageKind, string[]> = {
   ],
 };
 
-const SETTINGS_TOPICS: { re: RegExp; section: string; text: string }[] = [
+/**
+ * Where a setting lives. `re` reads a question that already says settings ("change my tone in settings"); `bare`, when
+ * set, is what a question without that word must say for the topic to be the answer, so "ask my friends for intros to
+ * Google" or "how am I doing this cycle" is never answered with a page of Settings.
+ */
+const SETTINGS_TOPICS: { re: RegExp; bare?: RegExp; section: string; text: string }[] = [
   {
     re: /\b(claude|anthropic|api key|openai|chatgpt)\b/i,
     section: 'integrations',
@@ -215,6 +220,7 @@ const SETTINGS_TOPICS: { re: RegExp; section: string; text: string }[] = [
   },
   {
     re: /\b(google|gmail|calendar|connect|sync)\b/i,
+    bare: /\b(connect|connected|connecting|disconnect|link|linked|sync|synced|syncing|integrations?|permissions?)\b.*\b(google|gmail|calendar|linkedin|resume|accounts?)\b|\b(google|gmail|calendar|linkedin)\b.*\b(connect|connected|disconnect|linked|sync|synced|syncing|integrations?|permissions?)\b/i,
     section: 'integrations',
     text: 'Google, LinkedIn and the resume are connected under Settings, Integrations.',
   },
@@ -225,16 +231,19 @@ const SETTINGS_TOPICS: { re: RegExp; section: string; text: string }[] = [
   },
   {
     re: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|cooldown|quiet days?|bumps?|how many (emails|messages))\b/i,
+    bare: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|cooldown|quiet days?)\b|\bhow many (emails|messages|requests) (can|should|may|could) i send\b/i,
     section: 'limits',
     text: 'Sending limits, cooldowns, quiet days and the daily Claude budget are under Settings, Limits and schedule.',
   },
   {
     re: /\b(export|delete|erase|wipe|privacy|my data|everything)\b/i,
+    bare: /\b(export|delete|erase|wipe)\b.*\b(data|account|everything)\b|\bprivacy\b|\bmy data\b/i,
     section: 'privacy',
     text: 'Export everything or delete everything under Settings, Data and privacy.',
   },
   {
     re: /\b(goals?|target (roles?|companies|functions|industries)|cycle)\b/i,
+    bare: /\b(change|set|update|edit)\b.*\b(goals?|target (roles?|companies|functions|industries))\b/i,
     section: 'goals',
     text: 'Your goals and target companies are under Settings, Goals.',
   },
@@ -336,6 +345,35 @@ function stripChatter(text: string): string {
   let t = text.replace(/^(?:yes|yeah|yep|sure|ok|okay|alright),\s+(?=\w)/i, '');
   for (let i = 0; i < 6 && CHATTY_PREFIX.test(t); i++) t = t.replace(CHATTY_PREFIX, '');
   return t.trim();
+}
+
+/**
+ * "Tomas for the chat", "Priya, wrong role", "Priya's stage", "Lena directly", "Priya asking about her team": the
+ * name, without what follows it.
+ */
+const NAME_CUTS = [
+  /^(.+?)\s*,/,
+  /^(.+?)\s+(?:for|about|after|from|on|at|re|regarding|to say|to ask|asking|saying|telling|that|and|with|before|since|because|this|next|tomorrow|today|back)\b/i,
+  /^(.+?)(?:'s)?\s+(?:follow-?up|thank-?you|check-?in|card|chat|call|draft|message|email|note|stage|post|dot|page|profile|linkedin|summary|score|research|deadline|directly|myself|now|first|again|instead|anyway|please|too)\b/i,
+];
+
+/** The name alone, when what was said starts with one or two capitalised words and goes on ("Zain about the internship"). */
+function nameAlone(said: string): string {
+  const n = stripName(said);
+  for (const re of NAME_CUTS) {
+    const cut = n.match(re)?.[1]?.trim();
+    if (cut && cut.split(/\s+/).length <= 3 && /^\p{Lu}/u.test(cut)) return cut;
+  }
+  return said;
+}
+
+/** LinkedIn, when a message names it for a draft: "on LinkedIn", "a LinkedIn message", "DM". */
+export function saidChannel(text: string): 'linkedin' | undefined {
+  return /\b(?:on|via|over|through|by|in)\s+linkedin\b|\blinkedin\s+(?:message|msg|dm|note|inmail)\b|\b(?:dm|inmail)\b/i.test(
+    text,
+  )
+    ? 'linkedin'
+    : undefined;
 }
 
 function stripName(raw: string): string {
@@ -492,8 +530,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   ): RouterIntent => {
     const spec = ctx.registry.get(tool);
     if (!spec) return missing(what ?? `do that`);
+    // the channel they named ("message Daniel on LinkedIn", "email them instead"), when the draft has none yet
+    const channel =
+      (tool === 'create_draft' || tool === 'create_drafts') && !('channel' in input) && saidChannel(raw);
     // strict: an input the tool would silently strip means the router's table is out of step with the tool
-    const parsed = spec.input.strict().safeParse(input);
+    const parsed = spec.input.strict().safeParse(channel ? { ...input, channel } : input);
     if (!parsed.success)
       return {
         kind: 'refuse',
@@ -546,7 +587,18 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         ) ||
         /\b(jobs?|roles?|internships?|positions?)\s+(that\s+)?(fit|suit|match)\s+(me|my)\b/i.test(lower) ||
         /\b(jobs?|roles?|internships?)\s+(should\s+i|i\s+should)\s+apply\b/i.test(lower) ||
-        /\b(find|show)\s+(me\s+)?(new grad roles|internships|roles|jobs)\s+(for me|that fit)\b/i.test(lower);
+        /\b(find|show)\s+(me\s+)?(new grad roles|internships|roles|jobs)\s+(for me|that fit)\b/i.test(
+          lower,
+        ) ||
+        // "show my roles", "my saved roles", "find PM internships", "software engineering internships in NYC"
+        /^(?:show|list|open|see)\s+(?:me\s+)?my\s+(?:saved\s+)?(?:roles|jobs|internships)\b/i.test(lower) ||
+        /^(?:find|search|look for|show)\s+(?:me\s+)?(?:some\s+)?(?:[a-z&/+ -]{2,40}\s+)?(?:internships?|new grad roles|summer analyst roles|co-?ops?)(?:\s+(?:in|near|for)\s+[a-z .,]{2,40})?[?.]*$/i.test(
+          lower,
+        ) ||
+        (/^[a-z&/+ -]{2,40}\s+(?:internships|new grad roles)(?:\s+(?:in|near)\s+[a-z .,]{2,40})?[?.]*$/i.test(
+          lower,
+        ) &&
+          !/\b(my|me|i|to|change|set|update|add|remove|delete|about|deadlines?)\b/i.test(lower));
       if (at || fits) {
         const level = /\bintern/i.test(lower)
           ? 'internship'
@@ -576,17 +628,25 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       return { kind: 'text', text: NO_AUTO_SEND };
     // plan 23 §4.4: the week's chats
     if (
-      /\b(upcoming|next|this week'?s?|today'?s?)\s+(coffee\s+)?chats\b|\bmy coffee chats\b|\bwho am i (meeting|talking to)\b|\bchats? (coming up|this week|today)\b|\b(did|have) the notes from my (chat|call|meeting)\b/i.test(
+      (/\b(upcoming|next|this week'?s?|today'?s?)\s+(coffee\s+)?chats\b|\bmy coffee chats\b|\bwho am i (meeting|talking to)\b|\bchats? (coming up|this week|today)\b|\b(did|have) the notes from my (chat|call|meeting)\b/i.test(
         lower,
-      ) &&
+      ) ||
+        // "what does my week look like", "what's on my calendar this week", "when is my next chat"
+        /\bwhat does my (week|calendar|schedule) look like\b|\bwhat'?s on my (calendar|schedule)\b|\bwhen(?:'s| is) my next (coffee chat|chat|call|meeting)\b|\bmy (calendar|schedule) (this|next) week\b/i.test(
+          lower,
+        )) &&
       has('list_upcoming_chats')
     )
       return viaTool('list_upcoming_chats', {}, undefined, 'list your chats');
     // plan 23 §4.8: the week in review
     if (
-      /\bhow (did|was) my week\b|\b(weekly|week'?s?) (review|recap)\b|\bwhat moved this week\b/i.test(
+      (/\bhow (did|was) my week\b|\b(weekly|week'?s?) (review|recap)\b|\bwhat moved this week\b/i.test(
         lower,
-      ) &&
+      ) ||
+        // "how am I doing this cycle", "how many emails did I send this week"
+        /^how am i doing (?:this (?:week|month|cycle|season)|so far|with (?:recruiting|outreach|networking))[?.!]*$|^how many (?:emails|messages|people) (?:did|have) i (?:send|sent|write|written|email|emailed|message|messaged)(?: to)?(?: this week| so far)?[?.!]*$/i.test(
+          lower,
+        )) &&
       has('week_review')
     )
       return viaTool('week_review', {}, undefined, 'review your week');
@@ -601,13 +661,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     if (NOT_A_NAME.has(n.toLowerCase()) && !r.candidates.some((p) => rankPerson(p, n) === 0))
       return { candidates: [] };
     if (r.person || r.candidates.length) return r;
-    // "Tomas for the chat", "Priya, wrong role", "Priya's stage", "Lena directly": the name, without what follows it
-    const cuts = [
-      /^(.+?)\s*,/,
-      /^(.+?)\s+(?:for|about|after|from|on|at|re|regarding|to say|and|with|before|since|because|this|next|tomorrow|today|back)\b/i,
-      /^(.+?)(?:'s)?\s+(?:follow-?up|thank-?you|check-?in|card|chat|call|draft|message|email|note|stage|post|dot|page|profile|linkedin|summary|score|research|deadline|directly|myself|now|first|again|instead|anyway|please|too)\b/i,
-    ];
-    for (const re of cuts) {
+    for (const re of NAME_CUTS) {
       const cut = n.match(re);
       if (!cut) continue;
       const hit = resolvePerson(ctx.people, stripName(cut[1]!));
@@ -615,10 +669,12 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     }
     return r;
   };
-  const nobody = (name: string): RouterIntent =>
+  const nobody = (said: string): RouterIntent => {
+    // "Zain about the internship", "Priya asking about her team": the name asked for, without what follows it
+    const name = nameAlone(said);
     // a run of words or a sentence is not a name: "scope projects, ship features" is something pasted, never "someone"
-    !REFERENCE.test(stripName(name)) &&
-    (stripName(name).split(/\s+/).length > 4 || /[.;:!?]/.test(stripName(name)))
+    return !REFERENCE.test(stripName(name)) &&
+      (stripName(name).split(/\s+/).length > 4 || /[.;:!?]/.test(stripName(name)))
       ? {
           kind: 'text',
           text: 'I can\'t tell who that is about. Say a name, like: write to {name}. To keep text as a note, start it with "note:".',
@@ -635,6 +691,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
             text: `I could not find anyone called "${stripName(name)}" in your people. Check the spelling, or add them from the People page.`,
             href: '/people?view=list',
           };
+  };
   const ambiguous = (name: string, candidates: MatchablePerson[]): RouterIntent => {
     // "the Priya follow-up" with two Priyas asks which Priya, never for a person called "Priya follow-up"
     const asked = stripName(name);
@@ -976,14 +1033,14 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     };
   }
 
-  // "send all my drafts", "send to everyone": sending many happens with buttons on the drafts card, a tap each
+  // "send all my drafts", "send to everyone": the drafts card with the plan already open, one Schedule for the emails
   if (asksSendMany(lower)) {
     const open = unsent;
     if (open > 0 && has('list_drafts'))
       return viaTool(
         'list_drafts',
-        { list: 'to_send' },
-        'Sending is done with the buttons on the drafts, not by typing: each draft has its own Send, and a card of several drafts has Send all. Nothing goes out before you press one. Here are your drafts.',
+        { list: 'to_send', sendAll: true },
+        'Here is the plan. Nothing goes until you press Schedule.',
         'list drafts',
       );
     return {
@@ -1036,6 +1093,27 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     )
   )
     return viaTool('list_recommendations', {}, undefined, 'list recommendations');
+
+  // "who at Stripe should I talk to first", "best route into Figma": the people there and the ways in, before the
+  // network search reads "Stripe should" as a company
+  {
+    const m =
+      /^who (?:at|from) (.+?) should i (?:reach out to|talk to|contact|email|message|write to|start with|ask)\b/i.exec(
+        text,
+      ) ??
+      /^(?:what(?:'s| is) )?(?:the )?(?:best|warmest|easiest) (?:(?:route|path|intro)(?: in)? (?:in ?to|to|at|for)|way in ?to) (.+?)[?.!]*$/i.exec(
+        text,
+      ) ??
+      // "how many people at Stripe do I know", "how many people do I know at Ramp": the company card counts them
+      /^how many (?:people|contacts|folks)(?: do i know)? (?:at|from) (.+?)(?: do i (?:know|have))?[?.!]*$/i.exec(
+        text,
+      );
+    const name = m?.[1]?.replace(/[?.!]+$/, '').trim();
+    if (name && usableCompany(name) && has('find_routes')) {
+      const company = companyIn(name, ctx.companies) ?? name;
+      return viaTool('find_routes', { company }, undefined, 'find people at a company');
+    }
+  }
 
   // network search (plan 32): "YC founders in my network", "Berkeley alums at Stripe", "PMs I haven't talked to"
   if (ctx.registry.has('search_network_spec') && !flagOffInCode('networkSearch')) {
@@ -1587,6 +1665,35 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     );
   }
 
+  // "send Lena a thank you note for the chat yesterday": the person comes first, what follows the kind is the reason
+  {
+    const m = text.match(
+      /^(?:send|write|draft|shoot|drop)\s+(.+?)\s+(?:a|an|my)\s+(.*?\b(?:message|note|email|thank[- ]?you|follow[- ]?up|check[- ]?in|dm|text|update)\b.*?)(?:\s+(?:for|about|after|re|on|from)\s+.*)?[.!?]*$/i,
+    );
+    if (m && has('create_draft')) {
+      const r = person(m[1]!);
+      if (r.person) {
+        const kind = findKind(m[2]!);
+        // "send" with that draft already written sends it (Approve first), never a second draft
+        const d = /^send\b/i.test(text)
+          ? (ctx.drafts ?? []).find(
+              (x) =>
+                x.personId === r.person!.id &&
+                x.status !== 'handed_off' &&
+                (!kind || kind === 'outreach' || x.kind === kind),
+            )
+          : undefined;
+        if (d) return viaTool('send_draft', { draftId: d.id }, undefined, 'send a draft');
+        return viaTool(
+          'create_draft',
+          { personId: r.person.id, ...(kind && kind !== 'outreach' ? { kind } : {}) },
+          undefined,
+          'start a draft',
+        );
+      }
+      if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
+    }
+  }
   // send, or read, a draft that already exists
   {
     const send = text.match(
@@ -1731,10 +1838,17 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // note about <name>: <text>
   {
     const m = text.match(
-      /^(?:add |save |take |write |log |new )?(?:an? |quick )?(?:quick )?note(?: about| for| on| re)?\s*(?:[:-]\s*(.*)|\s+(.+?)\s*[:-]\s*(.*)|\s+(.+))?$/i,
+      /^(?:add |save |take |write |log |new )?(?:an? |quick )?(?:quick )?notes?(?: about| for| on| re)?\s*(?:[:-]\s*(.*)|\s+(.+?)\s*[:-]\s*(.*)|\s+(.+))?$/i,
     );
     if (m) {
-      const [, onlyText, who, body, rest] = m;
+      const [, onlyText, said, body, rest] = m;
+      // "notes from my chat with Ethan: ...": the person is the one the chat was with
+      const who = said
+        ?.replace(
+          /^(?:from|after|on)\s+(?:my|our|the)\s+(?:coffee\s+)?(?:chat|call|meeting|conversation|talk)\s+with\s+/i,
+          '',
+        )
+        .trim();
       if (who && body) {
         const r = person(who);
         if (r.person)
@@ -1908,7 +2022,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // several people at once: "draft a first message to each of: Priya Ahmed, Elena Garcia and Yuki Lopez"
   {
     const m = text.match(
-      /^(?:draft|write)\s+(?:a |an )?(.*?)\s*(?:messages?\s+|notes?\s+|emails?\s+)?to\s+(each of(?: them)?[:,]?\s+|all of[:,]?\s+)?(.+)$/i,
+      /^(?:(?:draft|write)\s+(?:a |an )?(.*?)\s*(?:messages?\s+|notes?\s+|emails?\s+)?to|email|message|dm|contact|reach out to)\s+(each of(?: them)?[:,]?\s+|all of[:,]?\s+)?(.+)$/i,
     );
     if (m && has('create_drafts')) {
       const names = m[3]!
@@ -1931,9 +2045,32 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
           );
         }
         const at = found.findIndex((r) => !r.person);
-        if (found[at]!.candidates.length) return ambiguous(names[at]!, found[at]!.candidates);
-        return nobody(names[at]!);
+        // "message Maya about the internship and the role": a bare verb with words that are not names is one message
+        const loose = !/^(?:draft|write)\b/i.test(text) && !m[2];
+        if (!loose || found.every((r) => r.person || r.candidates.length)) {
+          if (found[at]!.candidates.length) return ambiguous(names[at]!, found[at]!.candidates);
+          return nobody(names[at]!);
+        }
       }
+    }
+  }
+
+  // "ask Daniel to intro me to someone on his team": an intro ask to Daniel, the person left to him
+  {
+    const m = text.match(
+      /^ask (.+?) (?:to intro(?:duce)?(?: me)?|for an? intro(?:duction)?) to (?:someone|somebody|anyone|people|a few people|the right person)\b.*$/i,
+    );
+    if (m && has('create_draft')) {
+      const r = person(m[1]!);
+      if (r.person)
+        return viaTool(
+          'create_draft',
+          { personId: r.person.id, kind: 'intro_request' },
+          undefined,
+          'draft an intro request',
+        );
+      if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
+      return nobody(m[1]!);
     }
   }
 
@@ -2044,7 +2181,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
         };
   }
   {
-    const topic = SETTINGS_TOPICS.find((t) => t.re.test(lower));
+    const topic = SETTINGS_TOPICS.find((t) => (t.bare ?? t.re).test(lower));
     if (
       topic &&
       /\b(how|where|what|which|is|are|do|does|can|my)\b/i.test(lower) &&
@@ -2053,6 +2190,20 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       const spot = settingAsked(text);
       if (spot && has('open_page'))
         return viaTool('open_page', { page: 'settings', setting: spot.id }, undefined, `open ${spot.label}`);
+      // "is my gmail connected", "is LinkedIn synced": the widget, which shows where it stands and how to connect
+      const service =
+        topic.section === 'integrations'
+          ? /\b(google|gmail|calendar)\b/i.test(lower)
+            ? 'google'
+            : /\blinkedin\b/i.test(lower)
+              ? 'linkedin'
+              : undefined
+          : undefined;
+      if (service && has('show_setup'))
+        return setupWidget(
+          service,
+          service === 'google' ? 'Here is Gmail and Calendar.' : 'Here is LinkedIn.',
+        );
       return { kind: 'text', text: topic.text, href: `/settings/${topic.section}` };
     }
   }

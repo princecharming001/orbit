@@ -2,7 +2,7 @@
  * Answers the no-key router gives in words (CH-04, CH-19, CH-26, CH-31, CH-32, CH-33): a how-it-works question is
  * answered with the short version itself (the thread draws a playbook lookup as one quiet line), "what is my weekly
  * target" gives the number, "which companies am I targeting" lists them, small talk nudges once, Friends without an
- * account says so and opens its own page, typing "send all my drafts" explains the buttons, and a refusal uses plain
+ * account says so and opens its own page, typing "send all my drafts" opens the plan on the drafts card, and a refusal uses plain
  * words.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -140,7 +140,7 @@ describe('Friends without an account says so and opens its own page', () => {
   });
 });
 
-describe('typing "send all my drafts" explains the buttons', () => {
+describe('typing "send all my drafts" opens the plan on the drafts card', () => {
   const drafts = [
     { id: 'd1', personId: 'p1', status: 'draft', kind: 'outreach', body: 'Hi', suggestionId: undefined },
     { id: 'd2', personId: 'p2', status: 'draft', kind: 'outreach', body: 'Hi', suggestionId: undefined },
@@ -149,8 +149,8 @@ describe('typing "send all my drafts" explains the buttons', () => {
   it.each(['send all my drafts', 'send to everyone', 'send them all'])('%s', (say) => {
     const i = run(say, { drafts: drafts as RouterContext['drafts'] });
     expect(i).toMatchObject({ kind: 'tool', tool: 'list_drafts' });
-    expect(lead(i)).toMatch(/buttons on the drafts/);
-    expect(lead(i)).toMatch(/Send all/);
+    expect((i as { input?: { sendAll?: boolean } }).input?.sendAll).toBe(true);
+    expect(lead(i)).toMatch(/Nothing goes until you press Schedule/);
   });
 
   it('with no drafts, says there are none', () => {
@@ -229,4 +229,28 @@ describe('in a real thread', () => {
     expect(steps[6]!.lead).toMatch(/^Your weekly target is \d+ first messages?\./);
     expect(steps[7]!.lead).toMatch(/^You are targeting /);
   });
+});
+
+describe('"send them all" after drafts to several people', () => {
+  it('answers with those drafts and the plan, one press away, instead of one approval at a time', async () => {
+    await clearPrefs();
+    window.open = () => null;
+    const s = new Session('demo');
+    await s.open();
+    const r = await s.runThread({
+      id: 'send-them-all',
+      account: 'demo',
+      area: 'drafts',
+      title: 'send them all',
+      steps: ['who do I know at Ramp', 'draft a message to each of them', 'send them all'].map((say) => ({
+        say,
+      })),
+    });
+    const [, drafted, all] = r.steps;
+    expect(drafted!.tools).toEqual(['create_drafts']);
+    expect(all!.tools).toEqual(['list_drafts']);
+    expect(all!.pending).toBeUndefined();
+    expect(all!.lead).toBe('Here is the plan. Nothing goes until you press Schedule.');
+    expect(all!.summary).toMatch(/^\d+ drafts ready\. Nothing goes until you press Schedule\.$/);
+  }, 300_000);
 });
