@@ -375,7 +375,9 @@ export type WarmUpStopReason =
   | 'linkedin_parked'
   | 'linkedin_sign_in'
   | 'linkedin_changed'
-  | 'setting_off';
+  | 'setting_off'
+  /** Orbit no longer runs warm-up steps itself (AUTO_WARMUP_ENABLED): the steps left are the student's */
+  | 'by_hand';
 
 /** Why a step did not run, or how it ended. */
 export type WarmUpStepNote =
@@ -544,6 +546,8 @@ export function warmUpStopWords(reason: string | undefined, first: string): stri
       return 'LinkedIn is not connected, so Orbit stopped the warm-up. The steps left are yours to do.';
     case 'setting_off':
       return 'You turned off "Run warm-ups for me". The steps left are yours to do.';
+    case 'by_hand':
+      return 'Orbit no longer does warm-up steps for you. The steps left are yours to do.';
     default:
       return 'Orbit stopped this warm-up.';
   }

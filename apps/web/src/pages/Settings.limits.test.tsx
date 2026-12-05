@@ -81,11 +81,12 @@ afterEach(() => {
 });
 
 describe('Settings, Sending limits', () => {
-  it('is its own section with the weekly pace and the three daily limits', async () => {
+  it('is its own section with the weekly number and the follow-ups; the daily send limits are hidden with pacing off', async () => {
     await mount('/settings/limits');
     expect(q('[data-testid="limits-advanced"]')).not.toBeNull();
-    expect(q('#lim-gmail')).not.toBeNull();
-    expect(q('#lim-li')).not.toBeNull();
+    // Emails a day and LinkedIn messages a day only fed pacing (PACING_ENABLED, docs/pacing.md)
+    expect(q('#lim-gmail')).toBeNull();
+    expect(q('#lim-li')).toBeNull();
     expect(q('#lim-bumps')).not.toBeNull();
     expect(q('[data-testid="settings-weekly"]')).not.toBeNull();
     expect(host.textContent).toContain('Sending limits');

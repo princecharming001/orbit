@@ -479,6 +479,8 @@ export interface ServerDraft {
   attachments?: { id: string; name: string; mimeType: string; size: number }[];
   /** plan 43 §4: what the draft box says before it goes, e.g. an Instagram message that lands in their requests */
   note?: string;
+  /** approved for a `sendAt` the student picked themselves (Schedule send) */
+  pickedTime?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -527,6 +529,11 @@ export interface DraftApproveRequest {
   paced?: boolean;
   /** when the student clicked, for a paced approval (the server's own time when it is missing or not believable) */
   clickedAt?: string;
+  /**
+   * `sendAt` is a time the student picked themselves (Schedule send, email only). With pacing off (PACING_ENABLED in
+   * core) a later `sendAt` needs this: Orbit never picks a send time itself.
+   */
+  pickedTime?: boolean;
 }
 /** Who a message the student wrote in the app is for and what kind it is (POST /drafts/approve `write`). */
 export interface DraftWrite {

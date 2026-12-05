@@ -8,7 +8,7 @@
  * already live in Drafts: one not sent simply stays there, with the edits made here.
  */
 import type { OutboundMessage } from '@orbit/core';
-import { MESSAGE_KIND_LABELS } from '@orbit/core';
+import { MESSAGE_KIND_LABELS, PACING_ENABLED } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown, Loader2, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
@@ -16,13 +16,17 @@ import { Link } from 'react-router-dom';
 import { InPanel } from '../../../components/BackLink';
 import { OutboxStatus } from '../../../components/DraftEditor';
 import { previewText } from '../../../components/previewText';
+import { DraftScheduledLine, ScheduleButton, useCanSchedule } from '../../../components/ScheduleSend';
 import { useFitHeight } from '../../../components/useFitHeight';
 import { db } from '../../../db/schema';
 import { batchCanSend } from '../../../engine/batch';
 import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
+import { whenWords } from '../../../engine/pickTime';
+import { isScheduled } from '../../../engine/queue';
+import { scheduleAt, scheduleOne } from '../../../engine/scheduledSends';
 import { connectionNoteFor, draftEnvelope, withoutNote } from '../../../engine/send';
 import { useSession } from '../../../state/session';
-import { Avatar, Button, ChannelMark, cx, SendVia } from '../../../ui';
+import { Avatar, Button, ChannelMark, cx, SendVia, useToast } from '../../../ui';
 import type { CardActions } from './ResultCard';
 import { SendAll } from './SendAll';
 
@@ -169,6 +173,9 @@ export function DraftItem({
     [draft.id, draft.channel, person?.id, person?.linkedinConnectedOn],
   );
   useSaveEdits(draft, text);
+  const { user } = useSession();
+  const toast = useToast();
+  const canSchedule = useCanSchedule(draft);
   const name = person?.displayName ?? draft.toEmail ?? 'Someone';
   const open = OPEN.has(draft.status) && draft.status !== 'cancelled';
   const sending = send?.state === 'sending';
@@ -308,6 +315,24 @@ export function DraftItem({
               {!sending && <SendVia channel={draft.channel} />}
               {sendLabel}
             </Button>
+            {canSchedule && user && (
+              <ScheduleButton
+                disabled={locked || sending || !text.body.trim()}
+                onPick={async (at) => {
+                  const r = await scheduleOne(
+                    user,
+                    draft.id,
+                    text.body,
+                    hasSubject(draft) ? text.subject || undefined : undefined,
+                    at,
+                  );
+                  if (!r.ok) return r.error;
+                  toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
+                  return undefined;
+                }}
+                testId="send-list-schedule"
+              />
+            )}
           </div>
         </div>
       ) : (
@@ -343,6 +368,8 @@ function RemovedRow({ draft, onUndo }: { draft: OutboundMessage; onUndo: () => v
 /** What happened to a draft once Send was pressed: sent, on its way (with Undo), or waiting to be sent by hand. */
 function SentLine({ draft }: { draft: OutboundMessage }) {
   if (draft.status === 'cancelled') return <p className="mt-1.5 text-[12.5px] text-ink-3">Discarded</p>;
+  // waiting for a time the student picked: the line says when, with Change and Cancel
+  if (isScheduled(draft)) return <DraftScheduledLine draft={draft} className="mt-1.5" />;
   if (draft.status === 'sent' || draft.status === 'sending' || draft.status === 'approved')
     return (
       <p
@@ -405,10 +432,11 @@ export function useDraftSender(origin: string, actions: CardActions) {
 export const FOLD_FROM = 3;
 
 /**
- * The drafts create_drafts wrote, each to read and change in place with its own Send, and one "Send all" that plans
- * the emails at Send to many's pace for one Schedule press (SendAll.tsx). Where Orbit cannot send email itself, "Send
- * all N now" sends each through its own approval instead. Nothing moves to another page; what is not sent stays in
- * Drafts.
+ * The drafts create_drafts wrote, each to read and change in place with its own Send, and one "Send all N now" that
+ * sends each through its own approval, one after another, on that press ("Sending 3 of 10"). The clock beside it
+ * schedules every email for one time the student picks, all together. With pacing on (PACING_ENABLED in core,
+ * docs/pacing.md) "Send all" plans the emails at Send to many's pace for one Schedule press instead (SendAll.tsx).
+ * Nothing moves to another page; what is not sent stays in Drafts.
  */
 
 export function SendList({
@@ -421,7 +449,7 @@ export function SendList({
   /** the run that wrote them, which the sends name */
   origin: string;
   actions: CardActions;
-  /** the student asked to send them all: the plan opens at once, waiting on the one press */
+  /** the student asked to send them all: the confirm (with pacing on, the plan) opens at once, waiting on the press */
   sendAll?: boolean;
 }) {
   const drafts = useLiveDrafts(ids);
@@ -431,15 +459,20 @@ export function SendList({
   const [texts, setTexts] = useState<Record<string, DraftText>>({});
   const [removed, setRemoved] = useState<string[]>([]);
   const [done, setDone] = useState<{ sent: number; failed: number; byHand: number }>();
-  // "Send all" asks once before it sends several messages with one press (CA-21)
-  const [confirming, setConfirming] = useState(false);
+  // "Send all" asks once before it sends several messages with one press (CA-21); asked in words, it is open at once
+  const [confirming, setConfirming] = useState(!PACING_ENABLED && !!askedAll);
+  // "Sending 3 of 10" while the press goes
+  const [progress, setProgress] = useState<{ n: number; total: number }>();
+  // the clock beside Send all: how many emails it scheduled, for when, and how many stayed (LinkedIn)
+  const [planned, setPlanned] = useState<{ at: Date; ok: number; stayed: number }>();
+  const toast = useToast();
   // the rows the student opened (a long list starts folded)
   const [unfolded, setUnfolded] = useState<string[]>([]);
   // emails can be planned and sent from Orbit (Gmail's send permission, an account's server, or the demo): "Send all"
   // schedules them at Send to many's pace. Without it, the old way stays: each one, now, through its own approval
   const [canSchedule, setCanSchedule] = useState<boolean>();
   useEffect(() => {
-    if (!user) return;
+    if (!user || !PACING_ENABLED) return;
     let live = true;
     void batchCanSend(user)
       .then((ok) => live && setCanSchedule(ok))
@@ -449,6 +482,7 @@ export function SendList({
     };
   }, [user?.id]);
   const sender = useDraftSender(origin, actions);
+  const emailsCanSchedule = useCanSchedule(drafts?.find((d) => d.channel === 'gmail' && OPEN.has(d.status)));
   if (!drafts) return null;
   const fold = !inPanel && drafts.length >= FOLD_FROM;
   const flush = async () => {
@@ -467,7 +501,8 @@ export function SendList({
       let failed = 0;
       let byHand = 0;
       // one after another, at once: no spacing, no schedule. A limit that stops one says so on that draft.
-      for (const d of sendable) {
+      for (const [i, d] of sendable.entries()) {
+        setProgress({ n: i + 1, total: sendable.length });
         if (!(await sender.sendOne(d, textFor(d)))) failed++;
         // a send Orbit could not make itself opened the mail app (or LinkedIn) for the student to send it there
         else if ((await db.outbound.get(d.id))?.status === 'handed_off') byHand++;
@@ -475,6 +510,21 @@ export function SendList({
       }
       setDone({ sent, failed, byHand });
     });
+  };
+  const emailsToSchedule = sendable.filter((d) => d.channel === 'gmail');
+  // one time for every email listed, sent together then; a LinkedIn draft stays a draft (it goes on a tap)
+  const scheduleAll = async (at: Date): Promise<string | undefined> => {
+    if (!user) return undefined;
+    await flush();
+    const out = await scheduleAt(user, sendable, at);
+    const ok = out.filter((o) => o.ok).length;
+    if (!ok) {
+      const bad = out.find((o): o is Extract<typeof o, { ok: false }> => !o.ok);
+      return bad?.error ?? 'Nothing could be scheduled.';
+    }
+    setPlanned({ at, ok, stayed: out.length - ok });
+    toast.push({ text: `Scheduled ${ok} for ${whenWords(at)}.`, tone: 'good' });
+    return undefined;
   };
   const remove = async (d: OutboundMessage) => {
     setRemoved((r) => [...r, d.id]);
@@ -487,67 +537,89 @@ export function SendList({
   const sendingNow = Object.values(sender.states).some((x) => x.state === 'sending');
   return (
     <div data-testid="send-list">
-      {(!user || canSchedule === false) && (sendable.length > 1 || sender.busy || done) && (
-        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {(sendable.length > 1 || sender.busy) && !confirming && (
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => setConfirming(true)}
-              disabled={sender.busy || sendable.length === 0}
-              className="max-sm:min-h-11"
-              data-testid="send-list-send-all"
-            >
-              {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
-              {sender.busy ? 'Sending' : `Send all ${sendable.length} now`}
-            </Button>
-          )}
-          {confirming && !sender.busy && sendable.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="send-list-confirm">
-              <p className="text-[13px] text-ink-2">
-                Send these {sendable.length} messages now? Each can be undone for a few seconds.
-              </p>
+      {(!PACING_ENABLED || !user || canSchedule === false) &&
+        (sendable.length > 1 || sender.busy || done || planned) && (
+          <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            {(sendable.length > 1 || sender.busy) && !confirming && (
               <Button
                 variant="primary"
                 size="md"
-                onClick={() => void sendAll()}
+                onClick={() => setConfirming(true)}
+                disabled={sender.busy || sendable.length === 0}
                 className="max-sm:min-h-11"
-                data-testid="send-list-send-all-yes"
+                data-testid="send-list-send-all"
               >
-                Yes, send {sendable.length}
+                {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
+                {sender.busy
+                  ? progress
+                    ? `Sending ${progress.n} of ${progress.total}`
+                    : 'Sending'
+                  : `Send all ${sendable.length} now`}
               </Button>
-              <Button
-                variant="ghost"
-                size="md"
-                onClick={() => setConfirming(false)}
-                className="max-sm:min-h-11"
-                data-testid="send-list-send-all-no"
+            )}
+            {!PACING_ENABLED &&
+              user &&
+              emailsCanSchedule &&
+              sendable.length > 1 &&
+              !confirming &&
+              !sender.busy &&
+              emailsToSchedule.length > 0 && (
+                <ScheduleButton size="md" align="left" onPick={scheduleAll} testId="send-list-schedule-all" />
+              )}
+            {confirming && !sender.busy && sendable.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="send-list-confirm">
+                <p className="text-[13px] text-ink-2">
+                  Send these {sendable.length} messages now? Each can be undone for a few seconds.
+                </p>
+                <Button
+                  variant="primary"
+                  size="md"
+                  onClick={() => void sendAll()}
+                  className="max-sm:min-h-11"
+                  data-testid="send-list-send-all-yes"
+                >
+                  Yes, send {sendable.length}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="md"
+                  onClick={() => setConfirming(false)}
+                  className="max-sm:min-h-11"
+                  data-testid="send-list-send-all-no"
+                >
+                  Not yet
+                </Button>
+              </div>
+            )}
+            {planned && !sender.busy && (
+              <p className="text-[12.5px] text-ink-2" data-testid="send-list-scheduled" aria-live="polite">
+                Scheduled {planned.ok} for {whenWords(planned.at)}.
+                {planned.stayed
+                  ? ` ${planned.stayed} ${planned.stayed === 1 ? 'stays a draft' : 'stay drafts'}: only emails can be scheduled.`
+                  : ''}
+              </p>
+            )}
+            {done && !sender.busy && (
+              <p
+                className={cx('text-[12.5px]', done.failed || done.byHand ? 'text-ink-2' : 'text-good')}
+                data-testid="send-list-done"
+                aria-live="polite"
               >
-                Not yet
-              </Button>
-            </div>
-          )}
-          {done && !sender.busy && (
-            <p
-              className={cx('text-[12.5px]', done.failed || done.byHand ? 'text-ink-2' : 'text-good')}
-              data-testid="send-list-done"
-              aria-live="polite"
-            >
-              {[
-                done.sent ? `Sent ${done.sent}.` : '',
-                done.byHand
-                  ? `${done.byHand === 1 ? 'One is' : `${done.byHand} are`} ready to send where ${done.byHand === 1 ? 'it' : 'they'} opened; mark ${done.byHand === 1 ? 'it' : 'each'} sent once ${done.byHand === 1 ? 'it is' : 'they are'}.`
-                  : '',
-                done.failed
-                  ? `${done.failed} not sent, the reason is under ${done.failed === 1 ? 'it' : 'each'}. Unsent drafts stay in Drafts.`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            </p>
-          )}
-        </div>
-      )}
+                {[
+                  done.sent ? `Sent ${done.sent}.` : '',
+                  done.byHand
+                    ? `${done.byHand === 1 ? 'One is' : `${done.byHand} are`} ready to send where ${done.byHand === 1 ? 'it' : 'they'} opened; mark ${done.byHand === 1 ? 'it' : 'each'} sent once ${done.byHand === 1 ? 'it is' : 'they are'}.`
+                    : '',
+                  done.failed
+                    ? `${done.failed} not sent, the reason is under ${done.failed === 1 ? 'it' : 'each'}. Unsent drafts stay in Drafts.`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              </p>
+            )}
+          </div>
+        )}
       {drafts.length > 0 && (
         <ul className="divide-y divide-line-2">
           {drafts.map((d) =>
@@ -576,7 +648,9 @@ export function SendList({
           )}
         </ul>
       )}
-      {canSchedule && user && <SendAll user={user} drafts={shown} autoOpen={askedAll} flush={flush} />}
+      {PACING_ENABLED && canSchedule && user && (
+        <SendAll user={user} drafts={shown} autoOpen={askedAll} flush={flush} />
+      )}
     </div>
   );
 }

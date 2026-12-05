@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ASK_SEND_TIME } from '../../engine/pickTime';
 import type { MatchablePerson } from '../agent/people-match';
 import { type RouterContext, routeUtterance } from '../agent/router';
 import { dateFrom, kindFrom } from '../agent/routerNetwork';
@@ -153,8 +154,12 @@ describe('router: an ask for Orbit to send on its own', () => {
     }
   });
 
-  it('still schedules what the student asks to spread out, and still pauses outreach', () => {
-    expect(routeUtterance('spread my emails over the week', ctx())).toMatchObject({
+  it('asked to spread emails out it asks when (Orbit never picks a time), and still pauses outreach', () => {
+    expect(routeUtterance('spread my emails over the week', ctx())).toEqual({
+      kind: 'text',
+      text: ASK_SEND_TIME,
+    });
+    expect(routeUtterance('schedule my emails for tomorrow at 9am', ctx())).toMatchObject({
       kind: 'tool',
       tool: 'schedule_sends',
     });

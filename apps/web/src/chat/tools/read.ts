@@ -26,6 +26,7 @@ import {
   MESSAGE_KIND_LABELS,
   normalizeCompany,
   ownWordsOf,
+  PACING_ENABLED,
   promiseText,
   REACH_BAND_LABELS,
   RELATIONSHIP_LABELS,
@@ -1108,7 +1109,12 @@ export const listDrafts = defineTool({
     personId: z.string().optional().describe('Only drafts to this person.'),
     limit: z.number().int().min(1).max(50).optional().describe('At most this many (default 20).'),
     draftIds: z.array(z.string()).optional().describe('Only these draft ids.'),
-    sendAll: z.boolean().optional().describe('"Send them all": show the Schedule plan.'),
+    sendAll: z
+      .boolean()
+      .optional()
+      .describe(
+        PACING_ENABLED ? '"Send them all": show the Schedule plan.' : '"Send them all": open Send all.',
+      ),
   }),
   capabilities: ['drafts_read_lists', 'badge_pending_count', 'draft_unsnooze'],
   progress: 'Looking at your drafts',
@@ -1178,7 +1184,7 @@ export const listDrafts = defineTool({
         out,
         out,
         open.length
-          ? `${open.length === 1 ? 'One draft' : `${open.length} drafts`} ready. Nothing goes until you press Schedule.`
+          ? `${open.length === 1 ? 'One draft' : `${open.length} drafts`} ready. Nothing goes until you press ${PACING_ENABLED ? 'Schedule' : 'Send'}.`
           : 'Nothing left to send on that card.',
         '/inbox',
       );

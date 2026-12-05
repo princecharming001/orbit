@@ -10,7 +10,7 @@
  */
 import { LINKEDIN_PACE } from '@orbit/core/safety/linkedinPace';
 import { messageHash, SEND_CAPS } from '@orbit/core/safety/rules';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { approveDraft, sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { zonedTime } from '../../functions/_shared/zones.ts';
@@ -28,6 +28,13 @@ import {
   UNIPILE,
 } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
+
+// pacing is switched off in the live version (PACING_ENABLED in core, docs/pacing.md); these tests keep the paced
+// path working, with the switch on, for when it comes back
+vi.mock('@orbit/core/safety/pacing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core/safety/pacing')>()),
+  PACING_ENABLED: true,
+}));
 
 let t: TestDb;
 beforeAll(async () => {

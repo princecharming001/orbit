@@ -1100,6 +1100,11 @@ export interface OutboundMessage {
    * sends it then, after checking it again. The name is older than the feature it now marks.
    */
   autopilot?: boolean;
+  /**
+   * The student picked `sendAt` themselves (Schedule send). With pacing off (PACING_ENABLED in core) only such a
+   * planned send goes at its time; one Orbit timed waits for the student's Send now.
+   */
+  pickedTime?: boolean;
   sentAt?: string;
   providerMessageId?: string;
   error?: string;

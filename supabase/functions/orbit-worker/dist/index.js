@@ -2498,1915 +2498,6 @@ function agentEnvFrom(get) {
   };
 }
 
-// packages/core/src/text/normalize.ts
-var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
-var CREDENTIALS = /* @__PURE__ */ new Set([
-  "phd",
-  "mba",
-  "cfa",
-  "cpa",
-  "md",
-  "jd",
-  "pmp",
-  "msc",
-  "bsc",
-  "ba",
-  "bs",
-  "ms",
-  "mfa",
-  "esq",
-  "pe",
-  "rn",
-  "mph",
-  "cfp",
-  "frm",
-  "caia",
-  "dds",
-  "dvm"
-]);
-var isCredentialToken = (t, k) => CREDENTIALS.has(k) && !(k.length <= 2 && /^\p{Lu}\p{Ll}+$/u.test(t));
-var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
-  "inc",
-  "incorporated",
-  "llc",
-  "ltd",
-  "limited",
-  "corp",
-  "corporation",
-  "co",
-  "plc",
-  "gmbh",
-  "llp",
-  "lp",
-  "sa",
-  "ag",
-  "pbc"
-]);
-var LATIN_LETTERS = {
-  ø: "o",
-  Ø: "O",
-  ł: "l",
-  Ł: "L",
-  ß: "ss",
-  "ẞ": "SS",
-  æ: "ae",
-  Æ: "Ae",
-  œ: "oe",
-  Œ: "Oe",
-  đ: "d",
-  Đ: "D",
-  ð: "d",
-  Ð: "D",
-  þ: "th",
-  Þ: "Th",
-  ı: "i",
-  ħ: "h",
-  Ħ: "H",
-  ŧ: "t",
-  Ŧ: "T",
-  ŀ: "l",
-  Ŀ: "L",
-  ĸ: "q",
-  ŋ: "ng",
-  Ŋ: "Ng",
-  ſ: "s"
-};
-function stripDiacritics(s) {
-  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
-}
-function normalizeEmail(raw) {
-  let e = raw.trim().toLowerCase();
-  const m = e.match(/<([^>]+)>/);
-  if (m?.[1]) e = m[1].trim().toLowerCase();
-  const at2 = e.lastIndexOf("@");
-  if (at2 < 0) return e;
-  let local = e.slice(0, at2);
-  let domain = e.slice(at2 + 1);
-  if (domain === "googlemail.com") domain = "gmail.com";
-  if (domain === "gmail.com") {
-    local = local.split("+")[0].replace(/\./g, "");
-  }
-  return `${local}@${domain}`;
-}
-function emailDomain(email) {
-  const e = normalizeEmail(email);
-  return e.slice(e.lastIndexOf("@") + 1);
-}
-function emailLocalPart(email) {
-  const e = normalizeEmail(email);
-  return e.slice(0, e.lastIndexOf("@"));
-}
-var GENERATIONAL = /* @__PURE__ */ new Set(["jr", "sr", "ii", "iii", "iv"]);
-var NAME_PARTICLES = /* @__PURE__ */ new Set([
-  "de",
-  "da",
-  "del",
-  "della",
-  "der",
-  "den",
-  "di",
-  "du",
-  "la",
-  "le",
-  "van",
-  "von",
-  "ter",
-  "bin",
-  "binti",
-  "al",
-  "st"
-]);
-var tokenKey = (t) => stripDiacritics(t).toLowerCase().replace(/[.,]/g, "");
-function isTagPart(part2) {
-  const toks = part2.split(/\s+/).filter(Boolean);
-  return toks.length > 0 && toks.every((t) => {
-    const k = tokenKey(t);
-    return !k || GENERATIONAL.has(k) || isCredentialToken(t, k) || HONORIFICS.has(k);
-  });
-}
-function capitalizeToken(t, isFirst) {
-  const lower = t.toLowerCase();
-  if (!isFirst && NAME_PARTICLES.has(lower)) return lower;
-  return lower.replace(/(^|[-'’])(\p{L})/gu, (_, sep, c) => sep + c.toUpperCase());
-}
-function fixCase(tokens2, offset = 0) {
-  const letters = tokens2.join("");
-  const allUpper = letters === letters.toUpperCase() && letters !== letters.toLowerCase();
-  return tokens2.map((t, i) => {
-    if (t === t.toLowerCase() && t !== t.toUpperCase()) return capitalizeToken(t, i + offset === 0);
-    if (allUpper && t.length > 1) return capitalizeToken(t, i + offset === 0);
-    return t;
-  });
-}
-function cleanTokens(s) {
-  return s.split(/\s+/).map((t) => t.replace(/^['‘’]+|['‘’]+$/g, "").replace(/[.,]+$/g, "")).filter((t) => {
-    const k = tokenKey(t);
-    return !!k && !HONORIFICS.has(k) && !isCredentialToken(t, k) && !GENERATIONAL.has(k) && /\p{L}/u.test(t);
-  });
-}
-function partsFromTokens(tokens2) {
-  const fixed = fixCase(tokens2);
-  const first = fixed[0] ?? "";
-  let lastStart = fixed.length - 1;
-  while (lastStart > 1 && NAME_PARTICLES.has(fixed[lastStart - 1].toLowerCase())) lastStart--;
-  const last = fixed.length > 1 ? fixed.slice(lastStart).join(" ") : "";
-  const full = fixed.join(" ");
-  return { first, last, full, normalized: nameKey(first, last) };
-}
-function nameKey(first, last) {
-  return stripDiacritics([first, last].filter(Boolean).join(" ")).toLowerCase().replace(/['‘’]/g, "");
-}
-function cleanRaw(raw) {
-  return raw.normalize("NFC").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, " ").replace(/["“”]/g, "").replace(/\s[|•·/].*$/, "").replace(/[|•·].*$/, "").replace(/\s+[-–—]\s+.*$/, "").replace(/\s+/g, " ").trim();
-}
-function parseName(raw) {
-  if (!raw) return { first: "", last: "", full: "", normalized: "" };
-  const s = cleanRaw(raw);
-  const parts = s.split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
-  let tokens2;
-  if (parts.length >= 2) {
-    const head = cleanTokens(parts[0]);
-    const tail = cleanTokens(parts[1]);
-    const headIsSurname = head.length === 1 || head.length > 1 && head.slice(0, -1).every((t) => NAME_PARTICLES.has(t.toLowerCase()));
-    tokens2 = headIsSurname && tail.length >= 1 && tail.length <= 2 ? [...tail, ...head] : head;
-  } else tokens2 = cleanTokens(parts[0] ?? "");
-  return partsFromTokens(tokens2);
-}
-function nameFromParts(firstRaw, lastRaw) {
-  const f = (firstRaw ?? "").trim();
-  const l = (lastRaw ?? "").trim();
-  if (!l) return parseName(f);
-  if (!f) return parseName(l);
-  const clean4 = (x) => {
-    const parts = cleanRaw(x).split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
-    return cleanTokens(parts[0] ?? "");
-  };
-  const ft = clean4(f);
-  const lt = clean4(l);
-  if (!lt.length) return partsFromTokens(ft);
-  if (!ft.length) return partsFromTokens(lt);
-  const fixedFirst = fixCase(ft);
-  const fixedLast = fixCase(lt, ft.length);
-  const first = fixedFirst[0];
-  const last = fixedLast.join(" ");
-  return { first, last, full: [...fixedFirst, ...fixedLast].join(" "), normalized: nameKey(first, last) };
-}
-var NICKNAMES = {
-  bill: "william",
-  billy: "william",
-  will: "william",
-  willy: "william",
-  bob: "robert",
-  bobby: "robert",
-  rob: "robert",
-  robbie: "robert",
-  bert: "robert",
-  mike: "michael",
-  mikey: "michael",
-  mick: "michael",
-  jim: "james",
-  jimmy: "james",
-  dave: "david",
-  davey: "david",
-  dan: "daniel",
-  danny: "daniel",
-  matt: "matthew",
-  matty: "matthew",
-  topher: "christopher",
-  tom: "thomas",
-  tommy: "thomas",
-  joe: "joseph",
-  joey: "joseph",
-  jon: "jonathan",
-  johnny: "john",
-  nick: "nicholas",
-  nicky: "nicholas",
-  tony: "anthony",
-  ben: "benjamin",
-  benny: "benjamin",
-  andy: "andrew",
-  drew: "andrew",
-  ed: "edward",
-  eddie: "edward",
-  steve: "steven",
-  ken: "kenneth",
-  kenny: "kenneth",
-  josh: "joshua",
-  zach: "zachary",
-  zack: "zachary",
-  jeff: "jeffrey",
-  charlie: "charles",
-  chuck: "charles",
-  greg: "gregory",
-  jake: "jacob",
-  rick: "richard",
-  ricky: "richard",
-  rich: "richard",
-  tim: "timothy",
-  timmy: "timothy",
-  ron: "ronald",
-  don: "donald",
-  larry: "lawrence",
-  liz: "elizabeth",
-  lizzie: "elizabeth",
-  beth: "elizabeth",
-  betty: "elizabeth",
-  kate: "katherine",
-  katie: "katherine",
-  kathy: "katherine",
-  jen: "jennifer",
-  jenny: "jennifer",
-  jess: "jessica",
-  jessie: "jessica",
-  maggie: "margaret",
-  meg: "margaret",
-  peggy: "margaret",
-  sue: "susan",
-  susie: "susan",
-  abby: "abigail",
-  becky: "rebecca",
-  becca: "rebecca",
-  vicky: "victoria",
-  tori: "victoria",
-  mandy: "amanda",
-  patty: "patricia"
-};
-var AMBIGUOUS_NICKNAMES = {
-  alex: ["alexander", "alexandra", "alexis"],
-  sam: ["samuel", "samantha"],
-  chris: ["christopher", "christine", "christina"],
-  pat: ["patrick", "patricia"],
-  jamie: ["james"],
-  nat: ["natalie", "nathan", "nathaniel"],
-  nate: ["nathan", "nathaniel"],
-  ted: ["edward", "theodore"],
-  sasha: ["alexander", "alexandra"],
-  liam: ["william"],
-  john: ["jonathan"],
-  gail: ["abigail"],
-  eliza: ["elizabeth"],
-  max: ["maxwell", "maximilian"],
-  kat: ["katherine", "kathryn"],
-  lexi: ["alexandra", "alexis"],
-  frankie: ["frank", "francis", "francesca"]
-};
-function canonicalFirstName(first) {
-  const f = stripDiacritics(first).toLowerCase();
-  return NICKNAMES[f] ?? f;
-}
-function firstNameRelation(a, b) {
-  const x = stripDiacritics(a).toLowerCase();
-  const y = stripDiacritics(b).toLowerCase();
-  if (!x || !y) return "different";
-  if (x === y) return "same";
-  if (canonicalFirstName(x) === canonicalFirstName(y)) return "nickname";
-  const amb = (s, t) => (AMBIGUOUS_NICKNAMES[s] ?? []).some((n) => n === t || n === canonicalFirstName(t));
-  if (amb(x, y) || amb(y, x)) return "ambiguous";
-  return "different";
-}
-function normalizeLinkedInUrl(raw) {
-  if (!raw) return void 0;
-  let s = raw.trim();
-  if (!s) return void 0;
-  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
-  try {
-    const u2 = new URL(s);
-    if (!/(^|\.)linkedin\.com$/i.test(u2.hostname)) return void 0;
-    const m = u2.pathname.match(/\/in\/([^/?#]+)/i);
-    if (!m?.[1]) return void 0;
-    const raw2 = decodeURIComponent(m[1]).replace(/\/+$/, "");
-    const slug = isLinkedInMemberId(raw2) ? raw2 : raw2.toLowerCase();
-    return `https://www.linkedin.com/in/${slug}`;
-  } catch {
-    return void 0;
-  }
-}
-function isLinkedInMemberId(s) {
-  return !!s && /^ACoAA[A-Za-z0-9_-]{20,}$/.test(s);
-}
-function linkedInSlug(url) {
-  const n = normalizeLinkedInUrl(url);
-  return n ? n.slice(n.lastIndexOf("/") + 1).toLowerCase() : void 0;
-}
-function linkedInProfileUrl(url, memberId) {
-  const n = normalizeLinkedInUrl(url);
-  const id = isLinkedInMemberId(memberId) ? memberId : void 0;
-  if (!n) return id ? `https://www.linkedin.com/in/${id}` : url || void 0;
-  const slug = n.slice(n.lastIndexOf("/") + 1);
-  if (id && slug.toLowerCase() === id.toLowerCase()) return `https://www.linkedin.com/in/${id}`;
-  return n;
-}
-var GENERIC_ORG_TAIL = /* @__PURE__ */ new Set([
-  "&",
-  "and",
-  "company",
-  "co",
-  "group",
-  "consulting",
-  "partners",
-  "holdings"
-]);
-var ORG_ALIASES = {
-  bcg: "boston consulting group",
-  "boston consulting group": "boston consulting group",
-  jpmorgan: "jpmorgan chase",
-  "jp morgan": "jpmorgan chase",
-  "j p morgan": "jpmorgan chase",
-  "jpmorgan chase": "jpmorgan chase",
-  "jp morgan chase": "jpmorgan chase",
-  "j p morgan chase": "jpmorgan chase",
-  jpmc: "jpmorgan chase",
-  chase: "jpmorgan chase",
-  pwc: "pwc",
-  pricewaterhousecoopers: "pwc",
-  "price waterhouse coopers": "pwc",
-  "pricewaterhouse coopers": "pwc",
-  ey: "ey",
-  "ernst & young": "ey",
-  "ernst and young": "ey",
-  aws: "amazon web services",
-  "amazon web services": "amazon web services",
-  gs: "goldman sachs",
-  goldman: "goldman sachs",
-  "goldman sachs": "goldman sachs",
-  facebook: "meta",
-  "meta platforms": "meta",
-  meta: "meta",
-  bofa: "bank of america",
-  "bank of america merrill lynch": "bank of america",
-  "bank of america": "bank of america",
-  citi: "citi",
-  citigroup: "citi",
-  citibank: "citi",
-  "morgan stanley": "morgan stanley"
-};
-var PLACEHOLDER_COMPANY = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
-function isPlaceholderCompany(raw) {
-  const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-  return !!t && PLACEHOLDER_COMPANY.test(t);
-}
-var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
-var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
-var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
-var PROGRAM_SEGMENT = new RegExp(
-  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
-);
-var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
-var BARE_PROGRAM_TAIL = new RegExp(
-  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
-);
-var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
-var isProgramSegment = (seg) => {
-  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
-  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
-};
-var COMPANY_TLDS = new Set(
-  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
-);
-var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
-var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
-var UNJOINABLE = /* @__PURE__ */ new Set([
-  "ai",
-  "app",
-  "apps",
-  "lab",
-  "labs",
-  "hq",
-  "team",
-  "group",
-  "company",
-  "studio",
-  "studios",
-  "capital",
-  "ventures",
-  "partners",
-  "health",
-  "data",
-  "tech",
-  "cloud",
-  "the",
-  "one",
-  "inc",
-  "co"
-]);
-function bareDomain(s) {
-  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
-  if (!m) return void 0;
-  const labels = m[1].split(".");
-  const tld = labels[labels.length - 1];
-  if (!COMPANY_TLDS.has(tld)) return void 0;
-  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
-  const at2 = labels.length - (twoLevel ? 3 : 2);
-  const stem = labels[at2];
-  if (!stem) return void 0;
-  const suffix = labels.slice(at2 + 1).join(".");
-  return { domain: `${stem}.${suffix}`, stem, suffix };
-}
-function dropProgramSegments(s) {
-  for (; ; ) {
-    const breaks = [...s.matchAll(SEGMENT_BREAK)];
-    const last = breaks[breaks.length - 1];
-    if (!last || last.index === 0) return s;
-    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
-    s = s.slice(0, last.index);
-  }
-}
-function companyCore(raw) {
-  let s = dropProgramSegments(
-    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
-  );
-  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
-  const tail = BARE_PROGRAM_TAIL.exec(lower);
-  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
-  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
-}
-function companyDisplayName(raw) {
-  if (!raw) return "";
-  return companyCore(raw) || raw.trim();
-}
-function companyKeyOf(text4) {
-  let s = stripDiacritics(text4).toLowerCase().replace(/\([^)]*\)/g, " ");
-  s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
-  const tokens2 = s.split(/\s+/).filter(Boolean);
-  while (tokens2.length > 1 && LEGAL_SUFFIXES.has(tokens2[tokens2.length - 1])) tokens2.pop();
-  if (tokens2[0] === "the" && tokens2.length > 1) tokens2.shift();
-  const legal = tokens2.join(" ");
-  const alias = (k) => Object.hasOwn(ORG_ALIASES, k) ? ORG_ALIASES[k] : void 0;
-  const whole = alias(legal);
-  if (whole) return whole;
-  while (tokens2.length > 1 && (GENERIC_ORG_TAIL.has(tokens2[tokens2.length - 1]) || LEGAL_SUFFIXES.has(tokens2[tokens2.length - 1])))
-    tokens2.pop();
-  const core = tokens2.join(" ");
-  return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
-}
-function companyIdentity(raw) {
-  if (!raw) return { key: "" };
-  const core = stripDiacritics(companyCore(raw)).toLowerCase();
-  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
-  if (site) {
-    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
-    const key3 = companyKeyOf(stem.replace(/-/g, " "));
-    const pre = SITE_PREFIX.exec(site.stem);
-    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
-    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
-  }
-  const key2 = companyKeyOf(core) || companyKeyOf(raw);
-  const ai = / ai$/.exec(key2);
-  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
-}
-function normalizeCompany(raw) {
-  return companyIdentity(raw).key;
-}
-var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
-function companyKeyAlternatives(id) {
-  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
-}
-function companyKeyResolver(names) {
-  const all = /* @__PURE__ */ new Set();
-  const plain4 = /* @__PURE__ */ new Set();
-  const bySite = /* @__PURE__ */ new Map();
-  const ids = /* @__PURE__ */ new Map();
-  const identity = (raw) => {
-    let id = ids.get(raw);
-    if (!id) ids.set(raw, id = companyIdentity(raw));
-    return id;
-  };
-  for (const n of names) {
-    const name = typeof n === "string" ? n : n?.name;
-    if (!name) continue;
-    const id = identity(name);
-    if (!id.key) continue;
-    all.add(id.key);
-    if (!id.domain) plain4.add(id.key);
-    if (n && typeof n === "object")
-      for (const d of n.domains ?? []) {
-        const site = bareDomain(d.toLowerCase());
-        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
-      }
-  }
-  const canonical = (id) => {
-    if (!id.key) return "";
-    const listed = id.domain ? bySite.get(id.domain) : void 0;
-    if (listed) return listed;
-    for (const alt of companyKeyAlternatives(id)) {
-      if (alt === id.unprefixed && plain4.has(id.key)) continue;
-      if (all.has(alt)) return alt;
-    }
-    return id.key;
-  };
-  const out = /* @__PURE__ */ new Map();
-  return (raw) => {
-    if (!raw) return "";
-    let k = out.get(raw);
-    if (k === void 0) out.set(raw, k = canonical(identity(raw)));
-    return k;
-  };
-}
-for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
-  Object.setPrototypeOf(table, null);
-
-// packages/core/src/linkedin/headline.ts
-var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
-var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
-var LEAD_OF = /^((?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|cmo|president|chair(?:man|woman|person)?|managing (?:director|partner)|general partner|partner|owner|principal)(?:\s*(?:&|and|,|\/)\s*(?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|president|chair))*)\s+of\s+(.+)$/i;
-var SENTENCE = /(?<!\b(?:Sr|Jr|Snr|Dr|Mr|Mrs|Ms|St|Prof|Mgr|Asst|Assoc|Eng|Gen|Corp|Co|Inc|Ltd|No|vs|prev|Prev|ex|Ex|approx|U\.S|e\.g|i\.e))\.\s+(?=\p{Lu})/u;
-var NOT_NOW = /^(?:former(?:ly)?|ex[\s-]|ex$|previously|prev\.?|past|retired|incoming|future|soon[\s-]to[\s-]be|aspiring|seeking|looking\s+for|open\s+to)\b/i;
-function roleFromHeadline(headline) {
-  const first = headline?.trim().split(PARTS)[0]?.split(SENTENCE)[0]?.trim();
-  if (!first) return {};
-  if (NOT_NOW.test(first)) return { notCurrent: true };
-  const lead = LEAD_OF.exec(first);
-  if (lead) {
-    const org2 = lead[2].split(/\s*[,;]\s+/)[0].replace(/[.,;!]+$/, "").trim();
-    if (org2 && org2.length <= 60) return { title: lead[1].trim(), org: org2 };
-  }
-  const m = AT.exec(first);
-  if (!m) return { title: first.length <= 80 ? first : void 0 };
-  const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
-  const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
-  return { title: title || void 0, org: org || void 0 };
-}
-
-// packages/core/src/graph/orgSize.ts
-var KNOWN_SIZES = {};
-var add = (bucket2, names) => {
-  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket2;
-};
-add("10001+", [
-  "Google",
-  "Alphabet",
-  "Meta",
-  "Facebook",
-  "Amazon",
-  "Amazon Web Services",
-  "AWS",
-  "Microsoft",
-  "Apple",
-  "Netflix",
-  "Oracle",
-  "Salesforce",
-  "Adobe",
-  "IBM",
-  "Intel",
-  "NVIDIA",
-  "Cisco",
-  "Uber",
-  "Tesla",
-  "SpaceX",
-  "Qualcomm",
-  "Intuit",
-  "PayPal",
-  "ServiceNow",
-  "Workday",
-  "VMware",
-  "Dell",
-  "HP",
-  "Accenture",
-  "Deloitte",
-  "PwC",
-  "PricewaterhouseCoopers",
-  "EY",
-  "Ernst & Young",
-  "KPMG",
-  "McKinsey & Company",
-  "McKinsey",
-  "Boston Consulting Group",
-  "BCG",
-  "Bain & Company",
-  "Bain",
-  "Booz Allen Hamilton",
-  "Capgemini",
-  "Goldman Sachs",
-  "JPMorgan Chase",
-  "JP Morgan",
-  "J.P. Morgan",
-  "Morgan Stanley",
-  "Bank of America",
-  "Citi",
-  "Citigroup",
-  "Wells Fargo",
-  "Barclays",
-  "UBS",
-  "Deutsche Bank",
-  "HSBC",
-  "BlackRock",
-  "Fidelity Investments",
-  "Vanguard",
-  "Capital One",
-  "American Express",
-  "Visa",
-  "Mastercard",
-  "Charles Schwab",
-  "State Street",
-  "Procter & Gamble",
-  "PepsiCo",
-  "Coca-Cola",
-  "Johnson & Johnson",
-  "Pfizer",
-  "Walmart",
-  "Target",
-  "Nike",
-  "Disney",
-  "The Walt Disney Company",
-  "Comcast",
-  "Verizon",
-  "AT&T",
-  "Boeing",
-  "Lockheed Martin",
-  "General Electric",
-  "GE",
-  "General Motors",
-  "Ford",
-  "ByteDance",
-  "TikTok",
-  "Samsung",
-  "Bloomberg",
-  "LinkedIn",
-  "Shopify",
-  "Booking.com"
-]);
-add("5001-10000", [
-  "Stripe",
-  "Airbnb",
-  "Snap",
-  "Snapchat",
-  "Spotify",
-  "Block",
-  "Square",
-  "DoorDash",
-  "Lyft",
-  "Datadog",
-  "Atlassian",
-  "Palantir",
-  "Coinbase",
-  "Robinhood",
-  "Pinterest",
-  "Dropbox",
-  "Instacart",
-  "Lazard",
-  "Evercore",
-  "Jane Street",
-  "Citadel",
-  "Two Sigma",
-  "Oliver Wyman",
-  "LEK Consulting",
-  "Kearney"
-]);
-add("1001-5000", [
-  "Figma",
-  "Anthropic",
-  "OpenAI",
-  "Ramp",
-  "Brex",
-  "Databricks",
-  "Snowflake",
-  "Plaid",
-  "Notion",
-  "Duolingo",
-  "Reddit",
-  "Discord",
-  "Scale AI",
-  "Asana",
-  "Airtable",
-  "Hudson River Trading",
-  "DE Shaw",
-  "D. E. Shaw",
-  "Point72",
-  "Centerview Partners",
-  "PJT Partners",
-  "Moelis",
-  "Moelis & Company",
-  "Perella Weinberg",
-  "Guggenheim Partners",
-  "Blackstone",
-  "KKR",
-  "Apollo",
-  "Carlyle"
-]);
-add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
-add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
-function knownSizeBucket(name) {
-  const n = normalizeCompany(name);
-  return n ? KNOWN_SIZES[n] : void 0;
-}
-function sizeFactor(sizeBucket, name, networkCount = 0) {
-  const b = sizeBucket ?? knownSizeBucket(name);
-  if (b) {
-    if (["1-10", "2-10", "11-50", "51-200"].includes(b)) return 1;
-    if (["201-500", "501-1000", "1001-5000"].includes(b)) return 0.7;
-    return 0.4;
-  }
-  if (networkCount >= 30) return 0.4;
-  if (networkCount >= 12) return 0.6;
-  return 0.5;
-}
-for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/graph/titles.ts
-var C_LEVEL = /\b(ceo|cfo|coo|cto|cmo|cpo|cio|ciso|chief|president|partner|managing director|founder|co-founder|cofounder)\b/i;
-var SENIOR = /\b(director|vp|vice president|head of|principal|general manager|svp|evp)\b/i;
-var JUNIOR_OR_MANAGER = /\b(intern|analyst|associate|engineer|developer|designer|scientist|researcher|manager|coordinator|specialist|consultant|representative|recruiter|assistant|lead|student|fellow)\b/i;
-function seniorityClass(title) {
-  const t = title ?? "";
-  if (!t.trim()) return void 0;
-  if (C_LEVEL.test(t)) return 2;
-  if (SENIOR.test(t)) return 1;
-  if (JUNIOR_OR_MANAGER.test(t)) return 0;
-  return void 0;
-}
-var FUNCTIONS = [
-  ["engineering", /\b(engineer\w*|developer|software|swe|devops|sre|programmer)\b/i],
-  ["product", /\b(product manager|product lead|head of product|pm|product owner)\b/i],
-  ["design", /\b(design\w*|ux|ui)\b/i],
-  ["data", /\b(data|machine learning|ml|analytics)\b/i],
-  ["research", /\b(research\w*|scientist|phd)\b/i],
-  ["sales", /\b(sales|account executive|business development|bdr|sdr)\b/i],
-  ["marketing", /\b(marketing|growth|brand|content)\b/i],
-  [
-    "finance",
-    /\b(finance|financial|investment|investor|banking|banker|private equity|venture|vc|trader|accountant)\b/i
-  ],
-  ["operations", /\b(operations|ops|supply chain|logistics)\b/i],
-  ["recruiting", /\b(recruit\w*|talent|people ops|hr)\b/i],
-  ["legal", /\b(legal|counsel|attorney|lawyer|paralegal)\b/i],
-  ["consulting", /\b(consult\w*)\b/i]
-];
-function functionOf(title) {
-  const t = title ?? "";
-  for (const [name, re] of FUNCTIONS) if (re.test(t)) return name;
-  return void 0;
-}
-function seniorityFit(a, b) {
-  const x = seniorityClass(a);
-  const y = seniorityClass(b);
-  if (x === void 0 || y === void 0) return void 0;
-  if (x === y) return "same";
-  return Math.abs(x - y) >= 2 ? "gap" : void 0;
-}
-var FOUNDER = /\b(?:co[-\s]?founder|founder|founding\s+(?:partner|ceo|cto))\b/i;
-var NOT_FOUNDER = /\bfounders?[-\s]+in[-\s]+residence\b|\bfounder\s+(?:program|fellow|community)\b|\bformer\b|\bex[-\s]/i;
-var RUNS = /\b(?:ceo|cto|coo|cpo|chief\s+\w+\s+officer|president)\b/i;
-function isFounderTitle(title) {
-  const t = title ?? "";
-  return FOUNDER.test(t) && !NOT_FOUNDER.test(t);
-}
-function foundingPair(a, b) {
-  const fa = isFounderTitle(a);
-  const fb = isFounderTitle(b);
-  if (fa && fb) return "cofounders";
-  if (fa && RUNS.test(b ?? "") || fb && RUNS.test(a ?? "")) return "leaders";
-  return void 0;
-}
-
-// packages/core/src/scoring/strength.ts
-var ENGAGEMENT = /* @__PURE__ */ new Set([
-  "linkedin_comment_in",
-  "linkedin_comment_out",
-  "linkedin_reaction_in"
-]);
-var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
-
-// packages/core/src/graph/edges.ts
-var DAY = 864e5;
-var BIG_BUCKETS = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
-var TINY_COMPANY = 3;
-var INSTITUTION = /\b(?:universit(?:y|ies)|college|school|institute|hospital|health(?:care)?|clinic|medical|government|department|ministry|county|city of|state of|army|navy|air force|marines|bank|police|public schools?)\b/i;
-function plainestName(key2, names) {
-  const count3 = /* @__PURE__ */ new Map();
-  for (const n of names) {
-    const shown2 = companyDisplayName(n);
-    if (shown2) count3.set(shown2, (count3.get(shown2) ?? 0) + 1);
-  }
-  const shown = [...count3.keys()];
-  const own = shown.filter((n) => normalizeCompany(n) === key2);
-  return (own.length ? own : shown).sort(
-    (a, b) => count3.get(b) - count3.get(a) || a.length - b.length || a.localeCompare(b)
-  )[0] ?? "";
-}
-var FULL_PAIRING_MAX = 150;
-var CONNECTORS_PER_LARGE_GROUP = 20;
-function time(d) {
-  if (!d) return void 0;
-  const t = new Date(d).getTime();
-  return Number.isNaN(t) ? void 0 : t;
-}
-function utcYear(t) {
-  return new Date(t).getUTCFullYear();
-}
-function monthsOverlap(a, b, now) {
-  const aStart = time(a.startDate) ?? Number.NEGATIVE_INFINITY;
-  const bStart = time(b.startDate) ?? Number.NEGATIVE_INFINITY;
-  const aEnd = a.isCurrent || !a.endDate ? now.getTime() : time(a.endDate) ?? Number.NaN;
-  const bEnd = b.isCurrent || !b.endDate ? now.getTime() : time(b.endDate) ?? Number.NaN;
-  const start = Math.max(aStart, bStart);
-  const end = Math.min(aEnd, bEnd);
-  if (!Number.isFinite(start)) return a.isCurrent && b.isCurrent ? 12 : 0;
-  if (Number.isNaN(end)) return 0;
-  return Math.max(0, (end - start) / (30 * DAY));
-}
-var badDate = (a) => !!a.startDate && time(a.startDate) === void 0 || !!a.endDate && time(a.endDate) === void 0;
-function provablyDisjoint(a, b) {
-  const aStart = time(a.startDate);
-  const bStart = time(b.startDate);
-  const aEnd = a.isCurrent ? void 0 : time(a.endDate);
-  const bEnd = b.isCurrent ? void 0 : time(b.endDate);
-  if (aEnd !== void 0 && bStart !== void 0 && aEnd < bStart) return true;
-  if (bEnd !== void 0 && aStart !== void 0 && bEnd < aStart) return true;
-  if (a.startDate && aStart === void 0 || b.startDate && bStart === void 0) return true;
-  return false;
-}
-function yearRange(a) {
-  const st = time(a.startDate);
-  const et = time(a.endDate);
-  const s = st === void 0 ? void 0 : utcYear(st);
-  const e = et === void 0 ? void 0 : utcYear(et);
-  if (s === void 0 && e === void 0) return void 0;
-  return [s ?? e - 4, e ?? s + 4];
-}
-function inferEdges(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const people = input.people.filter((p2) => p2.isHuman && !p2.hiddenAt);
-  const peopleIds = new Set(people.map((p2) => p2.id));
-  const strengthOf = new Map(people.map((p2) => [p2.id, p2.strength ?? 0]));
-  const titleOf = new Map(people.map((p2) => [p2.id, p2.currentTitle]));
-  const byPerson = /* @__PURE__ */ new Map();
-  for (const a of input.affiliations) {
-    if (!peopleIds.has(a.personId)) continue;
-    const arr2 = byPerson.get(a.personId) ?? [];
-    arr2.push(a);
-    byPerson.set(a.personId, arr2);
-  }
-  const companyKey2 = companyKeyResolver(
-    (function* () {
-      for (const o of input.organizations.values()) yield { name: o.name, domains: o.domains };
-      for (const a of input.affiliations) if (a.kind === "employment") yield a.nameRaw;
-      for (const p2 of people) yield p2.currentOrganizationRaw;
-    })()
-  );
-  const orgName = (id) => id ? input.organizations.get(id)?.name : void 0;
-  const employerKey = (a) => {
-    const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
-    return companyKey2(org?.name || a.nameRaw) || org?.nameNormalized || "";
-  };
-  for (const p2 of people) {
-    const arr2 = byPerson.get(p2.id) ?? [];
-    const current = arr2.filter((a) => a.kind === "employment" && a.isCurrent);
-    const name = p2.currentOrganizationRaw || orgName(p2.currentOrganizationId);
-    const here = { organizationId: p2.currentOrganizationId, nameRaw: name ?? "" };
-    if (name && !current.some((a) => employerKey(a) === employerKey(here))) {
-      arr2.push({
-        id: `virt-${p2.id}`,
-        userId: input.userId,
-        personId: p2.id,
-        kind: "employment",
-        organizationId: p2.currentOrganizationId,
-        nameRaw: name,
-        title: p2.currentTitle,
-        isCurrent: true,
-        source: "manual"
-      });
-    } else if (!name && !current.length && p2.headline) {
-      const role = roleFromHeadline(p2.headline);
-      if (role.org)
-        arr2.push({
-          id: `virth-${p2.id}`,
-          userId: input.userId,
-          personId: p2.id,
-          kind: "employment",
-          nameRaw: role.org,
-          title: p2.currentTitle ?? role.title,
-          isCurrent: true,
-          source: "manual"
-        });
-    }
-    if (p2.school && !arr2.some((a) => a.kind === "education")) {
-      arr2.push({
-        id: `virts-${p2.id}`,
-        userId: input.userId,
-        personId: p2.id,
-        kind: "education",
-        nameRaw: p2.school,
-        isCurrent: false,
-        source: "manual"
-      });
-    }
-    byPerson.set(p2.id, arr2);
-  }
-  const edges = /* @__PURE__ */ new Map();
-  const put = (a, b, type, weight, evidence) => {
-    if (a === b) return;
-    const [x, y] = a < b ? [a, b] : [b, a];
-    const key2 = `${x}|${y}|${type}`;
-    const existing = edges.get(key2);
-    if (existing && existing.weight >= weight) return;
-    edges.set(key2, {
-      id: key2,
-      userId: input.userId,
-      personAId: x,
-      personBId: y,
-      type,
-      weight: Math.min(1, weight),
-      evidence
-    });
-  };
-  const groups = /* @__PURE__ */ new Map();
-  for (const [pid, affs] of byPerson) {
-    for (const a of affs) {
-      const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
-      const norm3 = a.kind === "employment" ? employerKey(a) : org?.nameNormalized || normalizeCompany(a.nameRaw);
-      if (!norm3) continue;
-      if (a.kind === "employment" && isPlaceholderCompany(org?.name ?? a.nameRaw)) continue;
-      const key2 = `${a.kind}:${norm3}`;
-      const arr2 = groups.get(key2) ?? [];
-      arr2.push({ personId: pid, aff: a });
-      groups.set(key2, arr2);
-    }
-  }
-  for (const [key2, members] of groups) {
-    if (members.length < 2) continue;
-    const isEmployment = key2.startsWith("employment:");
-    const pairs = groupPairs(members, strengthOf);
-    const orgs = members.map((m) => m.aff.organizationId ? input.organizations.get(m.aff.organizationId) : void 0).filter((o) => !!o);
-    const org = orgs.find((o) => o.sizeBucket) ?? orgs[0];
-    const distinct = new Set(members.map((m) => m.personId)).size;
-    const groupName = isEmployment ? plainestName(
-      key2.slice("employment:".length),
-      members.map((m) => orgName(m.aff.organizationId) ?? m.aff.nameRaw)
-    ) : "";
-    const best = /* @__PURE__ */ new Map();
-    const offer = (a, b, type, weight, ev) => {
-      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
-      const cur = best.get(k);
-      if (!cur || weight > cur.weight) best.set(k, { a, b, type, weight, ev });
-    };
-    for (const [A, B] of pairs) {
-      if (A.personId === B.personId) continue;
-      if (isEmployment) {
-        const orgName2 = groupName || org?.name || A.aff.nameRaw;
-        const sf = sizeFactor(org?.sizeBucket, orgName2, distinct);
-        const sizeBucket = org?.sizeBucket ?? knownSizeBucket(orgName2);
-        const titleA = A.aff.title ?? (A.aff.isCurrent ? titleOf.get(A.personId) : void 0);
-        const titleB = B.aff.title ?? (B.aff.isCurrent ? titleOf.get(B.personId) : void 0);
-        const peers = seniorityFit(titleA, titleB);
-        const fa = functionOf(titleA);
-        const sameFunction = !!fa && fa === functionOf(titleB);
-        const founding = !BIG_BUCKETS.has(sizeBucket ?? "") ? foundingPair(titleA, titleB) : void 0;
-        const base2 = {
-          ...sizeBucket ? { sizeBucket } : {},
-          ...peers ? { peers } : {},
-          ...sameFunction ? { sameFunction } : {}
-        };
-        const shape = { ...base2, ...founding ? { [founding]: true } : {} };
-        const foundingWeight = founding === "cofounders" ? 0.85 : founding === "leaders" ? 0.75 : 0;
-        const foundingText = founding === "cofounders" ? `Co-founders at ${orgName2}` : `Run ${orgName2} together`;
-        const apart = () => offer(A.personId, B.personId, "co_tenure", 0.12 * sf, {
-          orgName: orgName2,
-          apart: true,
-          current: [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId),
-          ...base2,
-          text: `Both worked at ${orgName2}, at different times`
-        });
-        const bothCurrent = A.aff.isCurrent && B.aff.isCurrent;
-        const current = [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId);
-        const spanKnown = (a) => !!a.startDate && (a.isCurrent || !!a.endDate);
-        if (bothCurrent && !(spanKnown(A.aff) && spanKnown(B.aff))) {
-          const size = sizeClass(sizeBucket);
-          const tiny = !size && distinct <= TINY_COMPANY && !INSTITUTION.test(orgName2);
-          const w = size === "small" ? 0.7 : size === "mid" ? 0.45 : tiny ? 0.45 : 0.35 * sf;
-          offer(A.personId, B.personId, "same_current_company", Math.max(w, foundingWeight), {
-            orgName: orgName2,
-            current,
-            ...shape,
-            ...tiny ? { tiny: true } : {},
-            text: founding ? foundingText : `Both currently at ${orgName2}`
-          });
-        } else if (!spanKnown(A.aff) || !spanKnown(B.aff)) {
-          if (provablyDisjoint(A.aff, B.aff)) {
-            if (!badDate(A.aff) && !badDate(B.aff)) apart();
-            continue;
-          }
-          offer(A.personId, B.personId, "co_tenure", Math.max(0.15 * sf, foundingWeight * 0.9), {
-            orgName: orgName2,
-            datesUnknown: true,
-            current,
-            ...shape,
-            text: founding ? foundingText : current.length ? `Both have worked at ${orgName2}` : `Both previously at ${orgName2}`
-          });
-        } else {
-          const overlap = monthsOverlap(A.aff, B.aff, now);
-          if (overlap <= 0) {
-            apart();
-            continue;
-          }
-          const starts = [time(A.aff.startDate), time(B.aff.startDate)].filter((t) => t !== void 0);
-          const ends = [A.aff, B.aff].map((a) => a.isCurrent || !a.endDate ? void 0 : time(a.endDate));
-          const fromYear = starts.length ? utcYear(Math.max(...starts)) : void 0;
-          const ongoing = bothCurrent;
-          const endKnown = ends.filter((t) => t !== void 0);
-          const toYear = ongoing ? void 0 : endKnown.length ? utcYear(Math.min(...endKnown)) : void 0;
-          offer(
-            A.personId,
-            B.personId,
-            "co_tenure",
-            Math.max(Math.min(1, 0.25 + 0.05 * overlap) * sf, foundingWeight),
-            {
-              orgName: orgName2,
-              overlapMonths: Math.round(overlap),
-              fromYear,
-              toYear,
-              ongoing,
-              current,
-              ...shape,
-              text: founding ? `${foundingText}${yearSpan(fromYear, toYear, ongoing)}` : `Worked together at ${orgName2}${yearSpan(fromYear, toYear, ongoing)}`
-            }
-          );
-        }
-      } else {
-        const ra = yearRange(A.aff);
-        const rb = yearRange(B.aff);
-        const school = A.aff.nameRaw;
-        if (ra && rb) {
-          const overlap = Math.min(ra[1], rb[1]) - Math.max(ra[0], rb[0]);
-          if (overlap >= 0)
-            put(A.personId, B.personId, "same_school_cohort", 0.3, {
-              school,
-              year: Math.max(ra[0], rb[0]),
-              text: `Both at ${school} around ${Math.max(ra[0], rb[0])}`
-            });
-          else if (Math.abs(ra[1] - rb[1]) <= 2)
-            put(A.personId, B.personId, "same_school_cohort", 0.15, {
-              school,
-              withinTwoYears: true,
-              text: `Both went to ${school}, graduating within two years of each other`
-            });
-        } else {
-          put(A.personId, B.personId, "same_school_cohort", 0.12, {
-            school,
-            text: `Both went to ${school}`
-          });
-        }
-      }
-    }
-    for (const o of best.values()) put(o.a, o.b, o.type, o.weight, o.ev);
-  }
-  const threadCount = /* @__PURE__ */ new Map();
-  for (const t of input.threads) {
-    const ids = [...new Set(t.participantPersonIds.filter((id) => peopleIds.has(id)))];
-    if (ids.length < 2 || ids.length > 8) continue;
-    for (let i = 0; i < ids.length; i++)
-      for (let j = i + 1; j < ids.length; j++) {
-        const [x, y] = ids[i] < ids[j] ? [ids[i], ids[j]] : [ids[j], ids[i]];
-        const cur = threadCount.get(`${x}|${y}`) ?? { n: 0 };
-        cur.n++;
-        if (t.lastMessageAt && (!cur.last || t.lastMessageAt > cur.last)) cur.last = t.lastMessageAt;
-        threadCount.set(`${x}|${y}`, cur);
-      }
-  }
-  for (const [k, { n, last }] of threadCount) {
-    const [x, y] = k.split("|");
-    put(x, y, "email_cothread", Math.min(0.8, 0.5 + 0.1 * (n - 1)), {
-      threads: n,
-      lastAt: last,
-      text: n === 1 ? "On the same email thread with you" : `On ${n} email threads with you`
-    });
-  }
-  const byId = new Map(people.map((p2) => [p2.id, p2]));
-  for (const t of input.threads) {
-    const intro2 = t.introduction;
-    if (!intro2) continue;
-    const from = byId.get(intro2.introducerId);
-    if (!from) continue;
-    for (const id of intro2.introducedIds) {
-      const to = byId.get(id);
-      if (!to) continue;
-      put(from.id, to.id, "introduced_by", 0.85, {
-        introducerId: from.id,
-        at: intro2.at,
-        text: `${from.firstName} introduced you to ${to.firstName}`
-      });
-    }
-  }
-  const eventCount = /* @__PURE__ */ new Map();
-  for (const e of input.events) {
-    const ids = [...new Set(e.attendeePersonIds.filter((id) => peopleIds.has(id)))];
-    if (ids.length < 2 || ids.length > 8) continue;
-    for (let i = 0; i < ids.length; i++)
-      for (let j = i + 1; j < ids.length; j++) {
-        const [x, y] = ids[i] < ids[j] ? [ids[i], ids[j]] : [ids[j], ids[i]];
-        const cur = eventCount.get(`${x}|${y}`) ?? { n: 0 };
-        cur.n++;
-        if (e.startAt && (!cur.last || e.startAt > cur.last)) cur.last = e.startAt;
-        eventCount.set(`${x}|${y}`, cur);
-      }
-  }
-  for (const [k, { n, last }] of eventCount) {
-    const [x, y] = k.split("|");
-    put(x, y, "meeting_coattendee", Math.min(0.9, 0.6 + 0.1 * (n - 1)), {
-      events: n,
-      lastAt: last,
-      text: n === 1 ? "In a meeting with you together" : `In ${n} meetings with you together`
-    });
-  }
-  return [...edges.values()];
-}
-function yearSpan(from, to, ongoing) {
-  if (from === void 0) return "";
-  if (ongoing) return ` since ${from}`;
-  if (to === void 0 || to === from) return ` in ${from}`;
-  return ` from ${from} to ${to}`;
-}
-function sizeClass(bucket2) {
-  if (!bucket2) return void 0;
-  if (["1-10", "2-10", "11-50"].includes(bucket2)) return "small";
-  if (["51-200", "201-500"].includes(bucket2)) return "mid";
-  return "large";
-}
-function groupPairs(members, strengthOf) {
-  const out = [];
-  if (members.length <= FULL_PAIRING_MAX) {
-    for (let i = 0; i < members.length; i++)
-      for (let j = i + 1; j < members.length; j++) out.push([members[i], members[j]]);
-    return out;
-  }
-  const ranked = [...members].sort(
-    (a, b) => (strengthOf.get(b.personId) ?? 0) - (strengthOf.get(a.personId) ?? 0) || (a.personId < b.personId ? -1 : 1)
-  );
-  const connectors = /* @__PURE__ */ new Set();
-  const seenPeople = /* @__PURE__ */ new Set();
-  for (const m of ranked) {
-    if (connectors.size >= CONNECTORS_PER_LARGE_GROUP) break;
-    if (seenPeople.has(m.personId)) continue;
-    seenPeople.add(m.personId);
-    connectors.add(m);
-  }
-  const list3 = [...connectors];
-  for (let i = 0; i < list3.length; i++)
-    for (let j = i + 1; j < list3.length; j++) out.push([list3[i], list3[j]]);
-  for (const m of members) {
-    if (connectors.has(m)) continue;
-    for (const c of list3) out.push([c, m]);
-  }
-  return out;
-}
-
-// packages/core/src/graph/ties.ts
-var TIE_KINDS = [
-  "email_exchange",
-  "email_cc",
-  "email_cothread",
-  "meeting_coattendee",
-  "introduced_by",
-  "linkedin_mutual",
-  "village_path",
-  "co_tenure",
-  "same_school_cohort",
-  "same_current_company",
-  "linkedin_recommendation",
-  "linkedin_engagement",
-  "linkedin_mention",
-  "common_contacts",
-  "student_says_close",
-  "instagram_mutual",
-  "instagram_follow",
-  "x_mutual",
-  "x_follow"
-];
-var HOP_WEIGHTS = {
-  /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
-  mutual: 0.3,
-  /**
-   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
-   * as the less selective of the two follows more accounts (`socialFollowWeight`).
-   */
-  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
-  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
-  socialFollow: 0.1,
-  recommendation: 0.85,
-  /** divided by (people tagged − 1) beyond two */
-  mention: 0.6,
-  studentSaysClose: 0.8,
-  engagement: {
-    /** kind weights in E */
-    comment: 1,
-    reply: 1.5,
-    repost: 1,
-    reaction: 0.1,
-    /** w = scale · (1 − e^(−E/saturation)), then capped */
-    scale: 0.75,
-    saturation: 3,
-    /**
-     * one-way engagement counts only toward a hop whose second person did the engaging (they know the first, so the
-     * intro lands), never the other way, which is how fans look (`pKnowDirected`)
-     */
-    oneWayCap: 0.25,
-    reciprocalCap: 0.5,
-    /** reactions alone add at most this much E */
-    reactionCap: 1,
-    /** below this audience, no popularity discount */
-    audience: 2e3,
-    /** popularity when the post author's followers are not known yet */
-    unknownPopularity: 0.25,
-    /** a reactions page this full marks a serial liker, whose reactions count this much */
-    serialLiker: 60,
-    serialLikerFactor: 0.5,
-    /** recency of an item: within 12 months, within 24, older or undated */
-    recent: 1,
-    lastYear: 0.6,
-    old: 0.35
-  },
-  /** w = scale · (1 − e^(−S/saturation)), S = Σ the weaker tie of each common contact */
-  commonContacts: { scale: 0.5, saturation: 2 },
-  /** a pair is "fading" when its newest evidence is older than this many times its usual gap (and 90 days) */
-  fadingGaps: 8
-};
-var TIE_HALF_LIFE_YEARS = {
-  email_exchange: 2,
-  email_cc: 2,
-  email_cothread: 2,
-  meeting_coattendee: 2,
-  introduced_by: 2,
-  linkedin_recommendation: 5
-  // a mention in a post counts however old the post is: naming someone publicly says the two know each other
-};
-var ROUTABLE_TIE_KINDS = /* @__PURE__ */ new Set([
-  "email_exchange",
-  "email_cc",
-  "meeting_coattendee",
-  "introduced_by",
-  "linkedin_mutual",
-  "linkedin_recommendation",
-  "student_says_close",
-  "instagram_mutual",
-  "x_mutual"
-]);
-var SUPPORT_ONLY_TIE_KINDS = /* @__PURE__ */ new Set([
-  "linkedin_engagement",
-  "linkedin_mention",
-  "common_contacts",
-  "instagram_follow",
-  "x_follow"
-]);
-var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
-var TIE_CONFIDENCE = {
-  email_exchange: 0.95,
-  email_cc: 0.85,
-  email_cothread: 0.5,
-  meeting_coattendee: 0.8,
-  introduced_by: 0.95,
-  linkedin_mutual: 0.95,
-  village_path: 0.7,
-  // the affiliation kinds depend on the overlap and the employer's size; these are their typical values, used for
-  // edges stored before confidences existed
-  co_tenure: 0.5,
-  same_school_cohort: 0.25,
-  same_current_company: 0.35,
-  linkedin_recommendation: 0.95,
-  linkedin_engagement: 0.9,
-  linkedin_mention: 0.9,
-  common_contacts: 0.6,
-  student_says_close: 0.9,
-  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
-  instagram_mutual: 0.9,
-  instagram_follow: 0.9,
-  x_mutual: 0.9,
-  x_follow: 0.9
-};
-var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set([
-  "linkedin_mutual",
-  "instagram_mutual",
-  "x_mutual"
-]);
-function socialFollowWeight(followingA, followingB) {
-  const { base: base2, selective, floor } = HOP_WEIGHTS.socialMutual;
-  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
-  if (!known.length) return base2;
-  const busiest = Math.max(...known);
-  if (busiest <= selective) return base2;
-  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
-}
-function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOrg) {
-  const bucket2 = typeof ev.sizeBucket === "string" ? ev.sizeBucket : void 0;
-  const size = sizeClass(bucket2);
-  const big = bigOrg ?? (!!bucket2 && BIG_ORG.has(bucket2));
-  const together = kind === "same_current_company" || kind === "co_tenure" && !ev.apart;
-  if (together && !big && ev.cofounders === true) return 0.9;
-  if (together && !big && ev.leaders === true) return 0.8;
-  if (kind === "co_tenure") {
-    const months = typeof ev.overlapMonths === "number" ? ev.overlapMonths : 0;
-    let c = Math.min(0.8, 0.3 + 0.05 * months);
-    if (big) c *= 0.5;
-    if (bucket2 === "10001+") c *= 0.7;
-    if (size === "small") c *= 1.3;
-    else if (bucket2 === "51-200") c *= 1.1;
-    if (typeof ev.toYear === "number" && ev.toYear < now.getUTCFullYear() - 10) c *= 0.6;
-    if (ev.peers === "same") c *= 1.15;
-    else if (ev.peers === "gap") c *= 0.8;
-    if (ev.sameFunction === true) c *= 1.1;
-    return Math.min(0.9, c);
-  }
-  if (kind === "same_current_company") {
-    if (size === "small") return 0.8;
-    if (size === "mid") return 0.45;
-    if (!bucket2 && !big && ev.tiny === true) return 0.45;
-    return big ? 0.175 : 0.35;
-  }
-  if (kind === "same_school_cohort")
-    return typeof ev.year === "number" ? 0.4 : ev.withinTwoYears ? 0.25 : 0.1;
-  return TIE_CONFIDENCE[kind];
-}
-var DAY2 = 864e5;
-var YEAR = 365.25 * DAY2;
-var GROUP_MAX = 8;
-var BIG_ORG = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
-var pairKey = (a, b) => a < b ? [a, b] : [b, a];
-function maxIso(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return a > b ? a : b;
-}
-function minIso(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return a < b ? a : b;
-}
-function inferTies(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const people = input.people.filter((p2) => p2.isHuman && !p2.hiddenAt);
-  const ids = new Set(people.map((p2) => p2.id));
-  const byEmail = /* @__PURE__ */ new Map();
-  for (const p2 of people)
-    for (const e of [p2.primaryEmail, ...p2.emails]) if (e) byEmail.set(normalizeEmail(e), p2.id);
-  const ties = /* @__PURE__ */ new Map();
-  const put = (a, b, kind, weight, confidence, evidence, firstSeenAt, lastSeenAt2) => {
-    if (a === b || !ids.has(a) || !ids.has(b)) return;
-    const [x, y] = pairKey(a, b);
-    const id = `${x}|${y}|${kind}`;
-    const cur = ties.get(id);
-    if (cur && cur.weight * cur.confidence >= weight * confidence) return;
-    ties.set(id, {
-      id,
-      userId: input.userId,
-      aId: x,
-      bId: y,
-      kind,
-      weight: Math.min(1, Math.max(0, weight)),
-      confidence: Math.min(1, Math.max(0, confidence)),
-      evidence,
-      firstSeenAt,
-      lastSeenAt: lastSeenAt2
-    });
-  };
-  const orgByName = /* @__PURE__ */ new Map();
-  for (const o of input.organizations.values())
-    orgByName.set(o.nameNormalized || normalizeCompany(o.name), o.sizeBucket);
-  const big = (orgName) => {
-    const name = typeof orgName === "string" ? orgName : "";
-    const bucket2 = orgByName.get(normalizeCompany(name)) ?? knownSizeBucket(name);
-    return !!bucket2 && BIG_ORG.has(bucket2);
-  };
-  for (const e of inferEdges({ ...input, threads: [], events: [] })) {
-    const ev = e.evidence;
-    if (e.type === "co_tenure" || e.type === "same_current_company") {
-      const isBig = typeof ev.sizeBucket === "string" ? void 0 : big(ev.orgName);
-      put(e.personAId, e.personBId, e.type, e.weight, affiliationConfidence(e.type, ev, now, isBig), ev);
-    } else if (e.type === "same_school_cohort") {
-      put(
-        e.personAId,
-        e.personBId,
-        "same_school_cohort",
-        e.weight,
-        affiliationConfidence(e.type, ev, now),
-        ev
-      );
-    }
-  }
-  const msgsByThread = /* @__PURE__ */ new Map();
-  for (const m of input.messages ?? []) {
-    if (m.isAutomated) continue;
-    const arr2 = msgsByThread.get(m.threadId) ?? [];
-    arr2.push(m);
-    msgsByThread.set(m.threadId, arr2);
-  }
-  const bump = (map, a, b, at2, thread) => {
-    if (a === b || !ids.has(a) || !ids.has(b)) return;
-    const [x, y] = pairKey(a, b);
-    const k = `${x}|${y}`;
-    const c = map.get(k) ?? { n: 0, threads: /* @__PURE__ */ new Set() };
-    if (thread) {
-      if (c.threads.has(thread)) {
-        c.last = maxIso(c.last, at2);
-        return;
-      }
-      c.threads.add(thread);
-    }
-    c.n++;
-    c.first = minIso(c.first, at2);
-    c.last = maxIso(c.last, at2);
-    map.set(k, c);
-  };
-  const exchange = /* @__PURE__ */ new Map();
-  const cc = /* @__PURE__ */ new Map();
-  const cothread = /* @__PURE__ */ new Map();
-  for (const t of input.threads) {
-    const parts = [...new Set(t.participantPersonIds.filter((id) => ids.has(id)))];
-    if (parts.length > GROUP_MAX) continue;
-    const msgs = msgsByThread.get(t.id);
-    if (!msgs?.length) {
-      for (let i = 0; i < parts.length; i++)
-        for (let j = i + 1; j < parts.length; j++)
-          bump(cothread, parts[i], parts[j], t.lastMessageAt, t.id);
-      continue;
-    }
-    const senders = /* @__PURE__ */ new Set();
-    for (const m of msgs) {
-      if (m.direction !== "inbound") continue;
-      const from = m.fromPersonId ?? byEmail.get(normalizeEmail(m.fromEmail));
-      if (!from || !ids.has(from)) continue;
-      senders.add(from);
-      const recipients = [...m.toEmails, ...m.ccEmails];
-      if (recipients.length > GROUP_MAX) continue;
-      for (const r of recipients) {
-        const to = byEmail.get(normalizeEmail(r));
-        if (to) bump(cc, from, to, m.sentAt);
-      }
-    }
-    const lastAt = msgs.reduce((a, m) => maxIso(a, m.sentAt), t.lastMessageAt);
-    const s = [...senders];
-    for (let i = 0; i < s.length; i++)
-      for (let j = i + 1; j < s.length; j++) bump(exchange, s[i], s[j], lastAt, t.id);
-    const receivers = parts.filter((p2) => !senders.has(p2));
-    for (let i = 0; i < receivers.length; i++)
-      for (let j = i + 1; j < receivers.length; j++)
-        bump(cothread, receivers[i], receivers[j], lastAt, t.id);
-  }
-  for (const [k, c] of exchange) {
-    const [x, y] = k.split("|");
-    put(
-      x,
-      y,
-      "email_exchange",
-      Math.min(0.9, 0.6 + 0.1 * (c.n - 1)),
-      TIE_CONFIDENCE.email_exchange,
-      {
-        threads: c.n,
-        lastAt: c.last,
-        text: c.n === 1 ? "Both wrote on an email thread with you" : `Both wrote on ${c.n} email threads with you`
-      },
-      c.first,
-      c.last
-    );
-  }
-  for (const [k, c] of cc) {
-    const [x, y] = k.split("|");
-    put(
-      x,
-      y,
-      "email_cc",
-      Math.min(0.7, 0.45 + 0.05 * (c.n - 1)),
-      TIE_CONFIDENCE.email_cc,
-      {
-        messages: c.n,
-        lastAt: c.last,
-        text: c.n === 1 ? "Copied on an email to you" : `Copied on ${c.n} emails to you`
-      },
-      c.first,
-      c.last
-    );
-  }
-  for (const [k, c] of cothread) {
-    const [x, y] = k.split("|");
-    put(
-      x,
-      y,
-      "email_cothread",
-      Math.min(0.5, 0.3 + 0.1 * (c.n - 1)),
-      TIE_CONFIDENCE.email_cothread,
-      {
-        threads: c.n,
-        lastAt: c.last,
-        text: c.n === 1 ? "On the same email thread with you" : `On ${c.n} email threads with you`
-      },
-      c.first,
-      c.last
-    );
-  }
-  const byId = new Map(people.map((p2) => [p2.id, p2]));
-  for (const t of input.threads) {
-    const intro2 = t.introduction;
-    if (!intro2) continue;
-    const from = byId.get(intro2.introducerId);
-    if (!from) continue;
-    for (const id of intro2.introducedIds) {
-      const to = byId.get(id);
-      if (!to) continue;
-      put(
-        from.id,
-        to.id,
-        "introduced_by",
-        0.85,
-        TIE_CONFIDENCE.introduced_by,
-        {
-          introducerId: from.id,
-          at: intro2.at,
-          lastAt: intro2.at,
-          text: `${from.firstName} introduced you to ${to.firstName}`
-        },
-        intro2.at,
-        intro2.at
-      );
-    }
-  }
-  const meetings = /* @__PURE__ */ new Map();
-  for (const e of input.events) {
-    if (e.status === "cancelled") continue;
-    const size = e.attendees.length || e.attendeePersonIds.length;
-    if (size > GROUP_MAX) continue;
-    const declined = new Set(
-      e.attendees.filter((a) => a.responseStatus === "declined").map((a) => byEmail.get(normalizeEmail(a.email))).filter((x) => !!x)
-    );
-    const att = [...new Set(e.attendeePersonIds.filter((id) => ids.has(id) && !declined.has(id)))];
-    for (let i = 0; i < att.length; i++)
-      for (let j = i + 1; j < att.length; j++) bump(meetings, att[i], att[j], e.startAt, e.id);
-  }
-  for (const [k, c] of meetings) {
-    const [x, y] = k.split("|");
-    put(
-      x,
-      y,
-      "meeting_coattendee",
-      Math.min(0.9, 0.6 + 0.1 * (c.n - 1)),
-      TIE_CONFIDENCE.meeting_coattendee,
-      {
-        events: c.n,
-        lastAt: c.last,
-        text: c.n === 1 ? "In a meeting with you together" : `In ${c.n} meetings with you together`
-      },
-      c.first,
-      c.last
-    );
-  }
-  for (const m of input.mutuals ?? [])
-    put(
-      m.aId,
-      m.bId,
-      "linkedin_mutual",
-      HOP_WEIGHTS.mutual,
-      TIE_CONFIDENCE.linkedin_mutual,
-      {
-        source: "unipile",
-        text: "Connected on LinkedIn"
-      },
-      m.seenAt,
-      m.seenAt
-    );
-  for (const v of input.villagePaths ?? [])
-    put(
-      v.introducerId,
-      v.targetId,
-      "village_path",
-      Math.min(1, Math.max(0, v.warmth)),
-      TIE_CONFIDENCE.village_path,
-      {
-        source: "village",
-        introducerId: v.introducerId,
-        warmth: v.warmth,
-        text: "Know each other (via the Warm-intro service)"
-      },
-      v.seenAt,
-      v.seenAt
-    );
-  if (input.evidence)
-    for (const t of pairEvidenceTies({ ...input.evidence, userId: input.userId, people: ids, now }))
-      put(t.aId, t.bId, t.kind, t.weight, t.confidence, t.evidence, t.firstSeenAt, t.lastSeenAt);
-  return [...ties.values()];
-}
-function decayedTieWeight(t, now = /* @__PURE__ */ new Date()) {
-  const halfLife = TIE_HALF_LIFE_YEARS[t.kind];
-  if (!halfLife || !t.lastSeenAt) return t.weight;
-  const at2 = new Date(t.lastSeenAt).getTime();
-  if (Number.isNaN(at2)) return t.weight;
-  const years = Math.max(0, now.getTime() - at2) / YEAR;
-  return t.weight * 0.5 ** (years / halfLife);
-}
-var zeroCounts = () => ({ comments: 0, replies: 0, reposts: 0, reactions: 0 });
-function engagementScore(items, ctx = {}) {
-  const W = HOP_WEIGHTS.engagement;
-  const now = (ctx.now ?? /* @__PURE__ */ new Date()).getTime();
-  const seen = /* @__PURE__ */ new Set();
-  const counts = {};
-  const reactionsE = {};
-  const otherE = {};
-  let popularityKnown = true;
-  let newestAt;
-  let firstAt;
-  let dated = 0;
-  const writers = /* @__PURE__ */ new Set();
-  for (const it of items) {
-    const ref = `${it.actorId}|${it.kind}|${it.commentId ?? it.postId}`;
-    if (seen.has(ref) || it.actorId === it.otherId) continue;
-    seen.add(ref);
-    const followers = ctx.followers?.get(it.postAuthorId);
-    if (followers === void 0) popularityKnown = false;
-    const share = followers === void 0 ? W.unknownPopularity : W.audience / Math.max(W.audience, followers);
-    const t = it.at ? Date.parse(it.at) : Number.NaN;
-    const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY2) : Number.POSITIVE_INFINITY;
-    const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
-    if (Number.isFinite(t)) {
-      dated++;
-      const iso5 = new Date(t).toISOString();
-      newestAt = maxIso(newestAt, iso5);
-      firstAt = minIso(firstAt, iso5);
-    }
-    const c = counts[it.actorId] ??= zeroCounts();
-    if (it.kind === "reaction") {
-      c.reactions++;
-      const volume = ctx.reactionVolume?.get(it.actorId) ?? 0;
-      const liker = volume >= W.serialLiker ? W.serialLikerFactor : 1;
-      reactionsE[it.actorId] = (reactionsE[it.actorId] ?? 0) + W.reaction * share * recency2 * liker;
-      continue;
-    }
-    if (it.kind === "comment") c.comments++;
-    else if (it.kind === "reply") c.replies++;
-    else c.reposts++;
-    writers.add(it.actorId);
-    otherE[it.actorId] = (otherE[it.actorId] ?? 0) + W[it.kind] * Math.sqrt(share) * recency2;
-  }
-  const curve = (e) => W.scale * (1 - Math.exp(-e / W.saturation));
-  const eBy = {};
-  const wBy = {};
-  for (const a of Object.keys(counts)) {
-    eBy[a] = (otherE[a] ?? 0) + Math.min(W.reactionCap, reactionsE[a] ?? 0);
-    wBy[a] = Math.min(W.oneWayCap, curve(eBy[a]));
-  }
-  const E = Object.values(eBy).reduce((acc, e) => acc + e, 0);
-  const reciprocal = writers.size >= 2;
-  const w = reciprocal ? Math.min(popularityKnown ? W.reciprocalCap : W.oneWayCap, curve(E)) : 0;
-  return { E, w, wBy, reciprocal, popularityKnown, counts, newestAt, firstAt, dated };
-}
-function pKnowDirected(pair, _fromId, toId) {
-  let p2 = Math.max(0, Math.min(1, pair.weight));
-  for (const t of pair.ties) {
-    if (t.kind === "instagram_follow" || t.kind === "x_follow") {
-      const ev2 = t.evidence;
-      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
-      continue;
-    }
-    if (t.kind !== "linkedin_engagement") continue;
-    const ev = t.evidence;
-    if (ev.reciprocal) continue;
-    const w = ev.wBy?.[toId] ?? 0;
-    if (w > 0) p2 = 1 - (1 - p2) * (1 - Math.min(1, w * t.confidence));
-  }
-  return p2;
-}
-function pairEvidenceTies(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const out = /* @__PURE__ */ new Map();
-  const ok = (a, b) => a !== b && input.people.has(a) && input.people.has(b);
-  const put = (t, a, b) => {
-    if (!ok(a, b)) return;
-    const [x, y] = pairKey(a, b);
-    const id = `${x}|${y}|${t.kind}`;
-    const cur = out.get(id);
-    if (cur && cur.weight * cur.confidence >= t.weight * t.confidence) return;
-    out.set(id, { ...t, id, userId: input.userId, aId: x, bId: y });
-  };
-  const byPair = /* @__PURE__ */ new Map();
-  for (const it of input.engagement ?? []) {
-    if (!ok(it.actorId, it.otherId)) continue;
-    const [x, y] = pairKey(it.actorId, it.otherId);
-    const k = `${x}|${y}`;
-    const arr2 = byPair.get(k) ?? [];
-    arr2.push(it);
-    byPair.set(k, arr2);
-  }
-  for (const [k, items] of byPair) {
-    const [x, y] = k.split("|");
-    const sc = engagementScore(items, {
-      followers: input.followers,
-      reactionVolume: input.reactionVolume,
-      now
-    });
-    if (sc.E <= 0) continue;
-    put(
-      {
-        kind: "linkedin_engagement",
-        // the pair as a whole: reciprocal engagement only; one-way acts count per direction (pKnowDirected)
-        weight: sc.w,
-        confidence: TIE_CONFIDENCE.linkedin_engagement,
-        evidence: {
-          source: "linkedin",
-          counts: sc.counts,
-          wBy: Object.fromEntries(Object.entries(sc.wBy).map(([id, w]) => [id, Math.round(w * 1e4) / 1e4])),
-          reciprocal: sc.reciprocal,
-          popularityKnown: sc.popularityKnown,
-          E: Math.round(sc.E * 1e3) / 1e3,
-          items: sc.dated,
-          firstAt: sc.firstAt,
-          lastAt: sc.newestAt,
-          text: sc.reciprocal ? "Comment on each other’s LinkedIn posts" : "Engage with each other on LinkedIn"
-        },
-        firstSeenAt: sc.firstAt,
-        lastSeenAt: sc.newestAt
-      },
-      x,
-      y
-    );
-  }
-  for (const r of input.recommendations ?? []) {
-    const at2 = r.year ? `${r.year}-07-01T00:00:00.000Z` : void 0;
-    put(
-      {
-        kind: "linkedin_recommendation",
-        weight: HOP_WEIGHTS.recommendation,
-        confidence: TIE_CONFIDENCE.linkedin_recommendation,
-        evidence: {
-          source: "linkedin",
-          authorId: r.authorId,
-          subjectId: r.subjectId,
-          ...r.year ? { year: r.year } : {},
-          ...r.caption ? { caption: r.caption.slice(0, 80) } : {},
-          text: "Recommended on LinkedIn"
-        },
-        firstSeenAt: at2,
-        lastSeenAt: at2
-      },
-      r.authorId,
-      r.subjectId
-    );
-  }
-  for (const m of input.mentions ?? []) {
-    const tagged = Math.max(1, m.tagged);
-    put(
-      {
-        kind: "linkedin_mention",
-        weight: HOP_WEIGHTS.mention / Math.max(1, tagged - 1),
-        confidence: TIE_CONFIDENCE.linkedin_mention,
-        evidence: {
-          source: "linkedin",
-          authorId: m.authorId,
-          mentionedId: m.mentionedId,
-          postId: m.postId,
-          tagged,
-          lastAt: m.at,
-          text: "Mentioned in a LinkedIn post"
-        },
-        firstSeenAt: m.at,
-        lastSeenAt: m.at
-      },
-      m.authorId,
-      m.mentionedId
-    );
-  }
-  for (const s of input.studentSays ?? [])
-    put(
-      {
-        kind: "student_says_close",
-        weight: HOP_WEIGHTS.studentSaysClose,
-        confidence: TIE_CONFIDENCE.student_says_close,
-        evidence: { source: "student", at: s.at, text: "You said they’re close" },
-        firstSeenAt: s.at,
-        lastSeenAt: s.at
-      },
-      s.aId,
-      s.bId
-    );
-  return [...out.values()];
-}
-function combineTies(ties, now = /* @__PURE__ */ new Date()) {
-  return mergeTies(/* @__PURE__ */ new Map(), ties, now);
-}
-function mergeTies(pairs, ties, now = /* @__PURE__ */ new Date()) {
-  const out = new Map(pairs);
-  for (const t of ties) {
-    const [a, b] = pairKey(t.aId, t.bId);
-    const k = `${a}|${b}`;
-    const prev = out.get(k);
-    if (prev?.ties.some((x) => x.id === t.id)) continue;
-    const cur = prev ? { ...prev, kinds: [...prev.kinds], ties: [...prev.ties] } : { aId: a, bId: b, weight: 0, confidence: 0, kinds: [], ties: [] };
-    const wc = Math.min(1, decayedTieWeight(t, now) * t.confidence);
-    cur.weight = 1 - (1 - cur.weight) * (1 - wc);
-    cur.confidence = 1 - (1 - cur.confidence) * (1 - t.confidence);
-    if (!cur.kinds.includes(t.kind)) cur.kinds.push(t.kind);
-    cur.ties.push(t);
-    cur.lastSeenAt = maxIso(cur.lastSeenAt, t.lastSeenAt);
-    out.set(k, cur);
-  }
-  return out;
-}
-function withCommonContacts(pairs, now = /* @__PURE__ */ new Date()) {
-  const adj = /* @__PURE__ */ new Map();
-  const link = (a, b, w) => {
-    let m = adj.get(a);
-    if (!m) adj.set(a, m = /* @__PURE__ */ new Map());
-    m.set(b, w);
-  };
-  for (const p2 of pairs.values()) {
-    const real = p2.ties.filter((t) => ROUTABLE_TIE_KINDS.has(t.kind));
-    if (!real.length) continue;
-    const w = 1 - real.reduce((acc, t) => acc * (1 - Math.min(1, decayedTieWeight(t, now) * t.confidence)), 1);
-    link(p2.aId, p2.bId, w);
-    link(p2.bId, p2.aId, w);
-  }
-  const C2 = HOP_WEIGHTS.commonContacts;
-  const add2 = [];
-  for (const p2 of pairs.values()) {
-    if (p2.kinds.includes("common_contacts") || !isRoutable(p2)) continue;
-    const na = adj.get(p2.aId);
-    const nb = adj.get(p2.bId);
-    if (!na || !nb) continue;
-    const [small, big] = na.size <= nb.size ? [na, nb] : [nb, na];
-    const common = [];
-    for (const [c, wa] of small) {
-      if (c === p2.aId || c === p2.bId) continue;
-      const wb = big.get(c);
-      if (wb !== void 0) common.push({ id: c, w: Math.min(wa, wb) });
-    }
-    if (!common.length) continue;
-    const S = common.reduce((acc, c) => acc + c.w, 0);
-    common.sort((x, y) => y.w - x.w || x.id.localeCompare(y.id));
-    add2.push({
-      id: `${p2.aId}|${p2.bId}|common_contacts`,
-      userId: p2.ties[0]?.userId ?? "",
-      aId: p2.aId,
-      bId: p2.bId,
-      kind: "common_contacts",
-      weight: C2.scale * (1 - Math.exp(-S / C2.saturation)),
-      confidence: TIE_CONFIDENCE.common_contacts,
-      evidence: {
-        n: common.length,
-        ids: common.slice(0, 5).map((c) => c.id),
-        S: Math.round(S * 1e3) / 1e3,
-        text: common.length === 1 ? "One contact in common" : `${common.length} contacts in common`
-      }
-    });
-  }
-  return add2.length ? mergeTies(pairs, add2, now) : pairs;
-}
-function pairFading(pair, now = /* @__PURE__ */ new Date()) {
-  let fading = false;
-  for (const t of pair.ties) {
-    if (!TIE_HALF_LIFE_YEARS[t.kind] && t.kind !== "linkedin_engagement") continue;
-    const ev = t.evidence;
-    const n = [ev.threads, ev.events, ev.messages, ev.items].find((x) => typeof x === "number");
-    const first = Date.parse(t.firstSeenAt ?? (typeof ev.firstAt === "string" ? ev.firstAt : ""));
-    const last = Date.parse(t.lastSeenAt ?? (typeof ev.lastAt === "string" ? ev.lastAt : ""));
-    if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
-    const gap2 = (last - first) / (n - 1);
-    const quiet = now.getTime() - last;
-    if (quiet <= Math.max(90 * DAY2, HOP_WEIGHTS.fadingGaps * gap2)) return false;
-    fading = true;
-  }
-  return fading;
-}
-function isRoutable(pair) {
-  if (pair.kinds.some((k) => ROUTABLE_TIE_KINDS.has(k))) return true;
-  if (!pair.kinds.some((k) => SUPPORT_ONLY_TIE_KINDS.has(k))) return pair.confidence >= 0.5;
-  if (!pair.ties) return false;
-  const c = pair.ties.filter((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)).reduce((acc, t) => acc * (1 - t.confidence), 1);
-  return 1 - c >= 0.5;
-}
-
 // packages/core/src/sources.ts
 var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
 var SOURCES = {
@@ -4478,7 +2569,7 @@ var sourceOfProvider = (provider) => provider ? PROVIDER_SOURCE.get(provider) : 
 function excludedBy(inUse) {
   const out = {
     touchKinds: [],
-    tieKinds: [...RETIRED_TIE_KINDS],
+    tieKinds: [],
     providers: [],
     identityKinds: []
   };
@@ -12687,6 +10778,553 @@ function tokenJaccard(a, b) {
   return inter / (A.size + B.size - inter);
 }
 
+// packages/core/src/text/normalize.ts
+var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
+var CREDENTIALS = /* @__PURE__ */ new Set([
+  "phd",
+  "mba",
+  "cfa",
+  "cpa",
+  "md",
+  "jd",
+  "pmp",
+  "msc",
+  "bsc",
+  "ba",
+  "bs",
+  "ms",
+  "mfa",
+  "esq",
+  "pe",
+  "rn",
+  "mph",
+  "cfp",
+  "frm",
+  "caia",
+  "dds",
+  "dvm"
+]);
+var isCredentialToken = (t, k) => CREDENTIALS.has(k) && !(k.length <= 2 && /^\p{Lu}\p{Ll}+$/u.test(t));
+var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
+  "inc",
+  "incorporated",
+  "llc",
+  "ltd",
+  "limited",
+  "corp",
+  "corporation",
+  "co",
+  "plc",
+  "gmbh",
+  "llp",
+  "lp",
+  "sa",
+  "ag",
+  "pbc"
+]);
+var LATIN_LETTERS = {
+  ø: "o",
+  Ø: "O",
+  ł: "l",
+  Ł: "L",
+  ß: "ss",
+  "ẞ": "SS",
+  æ: "ae",
+  Æ: "Ae",
+  œ: "oe",
+  Œ: "Oe",
+  đ: "d",
+  Đ: "D",
+  ð: "d",
+  Ð: "D",
+  þ: "th",
+  Þ: "Th",
+  ı: "i",
+  ħ: "h",
+  Ħ: "H",
+  ŧ: "t",
+  Ŧ: "T",
+  ŀ: "l",
+  Ŀ: "L",
+  ĸ: "q",
+  ŋ: "ng",
+  Ŋ: "Ng",
+  ſ: "s"
+};
+function stripDiacritics(s) {
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
+}
+function normalizeEmail(raw) {
+  let e = raw.trim().toLowerCase();
+  const m = e.match(/<([^>]+)>/);
+  if (m?.[1]) e = m[1].trim().toLowerCase();
+  const at2 = e.lastIndexOf("@");
+  if (at2 < 0) return e;
+  let local = e.slice(0, at2);
+  let domain = e.slice(at2 + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") {
+    local = local.split("+")[0].replace(/\./g, "");
+  }
+  return `${local}@${domain}`;
+}
+function emailDomain(email) {
+  const e = normalizeEmail(email);
+  return e.slice(e.lastIndexOf("@") + 1);
+}
+function emailLocalPart(email) {
+  const e = normalizeEmail(email);
+  return e.slice(0, e.lastIndexOf("@"));
+}
+var GENERATIONAL = /* @__PURE__ */ new Set(["jr", "sr", "ii", "iii", "iv"]);
+var NAME_PARTICLES = /* @__PURE__ */ new Set([
+  "de",
+  "da",
+  "del",
+  "della",
+  "der",
+  "den",
+  "di",
+  "du",
+  "la",
+  "le",
+  "van",
+  "von",
+  "ter",
+  "bin",
+  "binti",
+  "al",
+  "st"
+]);
+var tokenKey = (t) => stripDiacritics(t).toLowerCase().replace(/[.,]/g, "");
+function isTagPart(part2) {
+  const toks = part2.split(/\s+/).filter(Boolean);
+  return toks.length > 0 && toks.every((t) => {
+    const k = tokenKey(t);
+    return !k || GENERATIONAL.has(k) || isCredentialToken(t, k) || HONORIFICS.has(k);
+  });
+}
+function capitalizeToken(t, isFirst) {
+  const lower = t.toLowerCase();
+  if (!isFirst && NAME_PARTICLES.has(lower)) return lower;
+  return lower.replace(/(^|[-'’])(\p{L})/gu, (_, sep, c) => sep + c.toUpperCase());
+}
+function fixCase(tokens2, offset = 0) {
+  const letters = tokens2.join("");
+  const allUpper = letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+  return tokens2.map((t, i) => {
+    if (t === t.toLowerCase() && t !== t.toUpperCase()) return capitalizeToken(t, i + offset === 0);
+    if (allUpper && t.length > 1) return capitalizeToken(t, i + offset === 0);
+    return t;
+  });
+}
+function cleanTokens(s) {
+  return s.split(/\s+/).map((t) => t.replace(/^['‘’]+|['‘’]+$/g, "").replace(/[.,]+$/g, "")).filter((t) => {
+    const k = tokenKey(t);
+    return !!k && !HONORIFICS.has(k) && !isCredentialToken(t, k) && !GENERATIONAL.has(k) && /\p{L}/u.test(t);
+  });
+}
+function partsFromTokens(tokens2) {
+  const fixed = fixCase(tokens2);
+  const first = fixed[0] ?? "";
+  let lastStart = fixed.length - 1;
+  while (lastStart > 1 && NAME_PARTICLES.has(fixed[lastStart - 1].toLowerCase())) lastStart--;
+  const last = fixed.length > 1 ? fixed.slice(lastStart).join(" ") : "";
+  const full = fixed.join(" ");
+  return { first, last, full, normalized: nameKey(first, last) };
+}
+function nameKey(first, last) {
+  return stripDiacritics([first, last].filter(Boolean).join(" ")).toLowerCase().replace(/['‘’]/g, "");
+}
+function cleanRaw(raw) {
+  return raw.normalize("NFC").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, " ").replace(/["“”]/g, "").replace(/\s[|•·/].*$/, "").replace(/[|•·].*$/, "").replace(/\s+[-–—]\s+.*$/, "").replace(/\s+/g, " ").trim();
+}
+function parseName(raw) {
+  if (!raw) return { first: "", last: "", full: "", normalized: "" };
+  const s = cleanRaw(raw);
+  const parts = s.split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
+  let tokens2;
+  if (parts.length >= 2) {
+    const head = cleanTokens(parts[0]);
+    const tail = cleanTokens(parts[1]);
+    const headIsSurname = head.length === 1 || head.length > 1 && head.slice(0, -1).every((t) => NAME_PARTICLES.has(t.toLowerCase()));
+    tokens2 = headIsSurname && tail.length >= 1 && tail.length <= 2 ? [...tail, ...head] : head;
+  } else tokens2 = cleanTokens(parts[0] ?? "");
+  return partsFromTokens(tokens2);
+}
+function nameFromParts(firstRaw, lastRaw) {
+  const f = (firstRaw ?? "").trim();
+  const l = (lastRaw ?? "").trim();
+  if (!l) return parseName(f);
+  if (!f) return parseName(l);
+  const clean4 = (x) => {
+    const parts = cleanRaw(x).split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
+    return cleanTokens(parts[0] ?? "");
+  };
+  const ft = clean4(f);
+  const lt = clean4(l);
+  if (!lt.length) return partsFromTokens(ft);
+  if (!ft.length) return partsFromTokens(lt);
+  const fixedFirst = fixCase(ft);
+  const fixedLast = fixCase(lt, ft.length);
+  const first = fixedFirst[0];
+  const last = fixedLast.join(" ");
+  return { first, last, full: [...fixedFirst, ...fixedLast].join(" "), normalized: nameKey(first, last) };
+}
+var NICKNAMES = {
+  bill: "william",
+  billy: "william",
+  will: "william",
+  willy: "william",
+  bob: "robert",
+  bobby: "robert",
+  rob: "robert",
+  robbie: "robert",
+  bert: "robert",
+  mike: "michael",
+  mikey: "michael",
+  mick: "michael",
+  jim: "james",
+  jimmy: "james",
+  dave: "david",
+  davey: "david",
+  dan: "daniel",
+  danny: "daniel",
+  matt: "matthew",
+  matty: "matthew",
+  topher: "christopher",
+  tom: "thomas",
+  tommy: "thomas",
+  joe: "joseph",
+  joey: "joseph",
+  jon: "jonathan",
+  johnny: "john",
+  nick: "nicholas",
+  nicky: "nicholas",
+  tony: "anthony",
+  ben: "benjamin",
+  benny: "benjamin",
+  andy: "andrew",
+  drew: "andrew",
+  ed: "edward",
+  eddie: "edward",
+  steve: "steven",
+  ken: "kenneth",
+  kenny: "kenneth",
+  josh: "joshua",
+  zach: "zachary",
+  zack: "zachary",
+  jeff: "jeffrey",
+  charlie: "charles",
+  chuck: "charles",
+  greg: "gregory",
+  jake: "jacob",
+  rick: "richard",
+  ricky: "richard",
+  rich: "richard",
+  tim: "timothy",
+  timmy: "timothy",
+  ron: "ronald",
+  don: "donald",
+  larry: "lawrence",
+  liz: "elizabeth",
+  lizzie: "elizabeth",
+  beth: "elizabeth",
+  betty: "elizabeth",
+  kate: "katherine",
+  katie: "katherine",
+  kathy: "katherine",
+  jen: "jennifer",
+  jenny: "jennifer",
+  jess: "jessica",
+  jessie: "jessica",
+  maggie: "margaret",
+  meg: "margaret",
+  peggy: "margaret",
+  sue: "susan",
+  susie: "susan",
+  abby: "abigail",
+  becky: "rebecca",
+  becca: "rebecca",
+  vicky: "victoria",
+  tori: "victoria",
+  mandy: "amanda",
+  patty: "patricia"
+};
+var AMBIGUOUS_NICKNAMES = {
+  alex: ["alexander", "alexandra", "alexis"],
+  sam: ["samuel", "samantha"],
+  chris: ["christopher", "christine", "christina"],
+  pat: ["patrick", "patricia"],
+  jamie: ["james"],
+  nat: ["natalie", "nathan", "nathaniel"],
+  nate: ["nathan", "nathaniel"],
+  ted: ["edward", "theodore"],
+  sasha: ["alexander", "alexandra"],
+  liam: ["william"],
+  john: ["jonathan"],
+  gail: ["abigail"],
+  eliza: ["elizabeth"],
+  max: ["maxwell", "maximilian"],
+  kat: ["katherine", "kathryn"],
+  lexi: ["alexandra", "alexis"],
+  frankie: ["frank", "francis", "francesca"]
+};
+function canonicalFirstName(first) {
+  const f = stripDiacritics(first).toLowerCase();
+  return NICKNAMES[f] ?? f;
+}
+function firstNameRelation(a, b) {
+  const x = stripDiacritics(a).toLowerCase();
+  const y = stripDiacritics(b).toLowerCase();
+  if (!x || !y) return "different";
+  if (x === y) return "same";
+  if (canonicalFirstName(x) === canonicalFirstName(y)) return "nickname";
+  const amb = (s, t) => (AMBIGUOUS_NICKNAMES[s] ?? []).some((n) => n === t || n === canonicalFirstName(t));
+  if (amb(x, y) || amb(y, x)) return "ambiguous";
+  return "different";
+}
+function normalizeLinkedInUrl(raw) {
+  if (!raw) return void 0;
+  let s = raw.trim();
+  if (!s) return void 0;
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
+  try {
+    const u2 = new URL(s);
+    if (!/(^|\.)linkedin\.com$/i.test(u2.hostname)) return void 0;
+    const m = u2.pathname.match(/\/in\/([^/?#]+)/i);
+    if (!m?.[1]) return void 0;
+    const raw2 = decodeURIComponent(m[1]).replace(/\/+$/, "");
+    const slug = isLinkedInMemberId(raw2) ? raw2 : raw2.toLowerCase();
+    return `https://www.linkedin.com/in/${slug}`;
+  } catch {
+    return void 0;
+  }
+}
+function isLinkedInMemberId(s) {
+  return !!s && /^ACoAA[A-Za-z0-9_-]{20,}$/.test(s);
+}
+function linkedInSlug(url) {
+  const n = normalizeLinkedInUrl(url);
+  return n ? n.slice(n.lastIndexOf("/") + 1).toLowerCase() : void 0;
+}
+function linkedInProfileUrl(url, memberId) {
+  const n = normalizeLinkedInUrl(url);
+  const id = isLinkedInMemberId(memberId) ? memberId : void 0;
+  if (!n) return id ? `https://www.linkedin.com/in/${id}` : url || void 0;
+  const slug = n.slice(n.lastIndexOf("/") + 1);
+  if (id && slug.toLowerCase() === id.toLowerCase()) return `https://www.linkedin.com/in/${id}`;
+  return n;
+}
+var GENERIC_ORG_TAIL = /* @__PURE__ */ new Set([
+  "&",
+  "and",
+  "company",
+  "co",
+  "group",
+  "consulting",
+  "partners",
+  "holdings"
+]);
+var ORG_ALIASES = {
+  bcg: "boston consulting group",
+  "boston consulting group": "boston consulting group",
+  jpmorgan: "jpmorgan chase",
+  "jp morgan": "jpmorgan chase",
+  "j p morgan": "jpmorgan chase",
+  "jpmorgan chase": "jpmorgan chase",
+  "jp morgan chase": "jpmorgan chase",
+  "j p morgan chase": "jpmorgan chase",
+  jpmc: "jpmorgan chase",
+  chase: "jpmorgan chase",
+  pwc: "pwc",
+  pricewaterhousecoopers: "pwc",
+  "price waterhouse coopers": "pwc",
+  "pricewaterhouse coopers": "pwc",
+  ey: "ey",
+  "ernst & young": "ey",
+  "ernst and young": "ey",
+  aws: "amazon web services",
+  "amazon web services": "amazon web services",
+  gs: "goldman sachs",
+  goldman: "goldman sachs",
+  "goldman sachs": "goldman sachs",
+  facebook: "meta",
+  "meta platforms": "meta",
+  meta: "meta",
+  bofa: "bank of america",
+  "bank of america merrill lynch": "bank of america",
+  "bank of america": "bank of america",
+  citi: "citi",
+  citigroup: "citi",
+  citibank: "citi",
+  "morgan stanley": "morgan stanley"
+};
+var PLACEHOLDER_COMPANY = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
+function isPlaceholderCompany(raw) {
+  const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  return !!t && PLACEHOLDER_COMPANY.test(t);
+}
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+var UNJOINABLE = /* @__PURE__ */ new Set([
+  "ai",
+  "app",
+  "apps",
+  "lab",
+  "labs",
+  "hq",
+  "team",
+  "group",
+  "company",
+  "studio",
+  "studios",
+  "capital",
+  "ventures",
+  "partners",
+  "health",
+  "data",
+  "tech",
+  "cloud",
+  "the",
+  "one",
+  "inc",
+  "co"
+]);
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels = m[1].split(".");
+  const tld = labels[labels.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
+  const at2 = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at2];
+  if (!stem) return void 0;
+  const suffix = labels.slice(at2 + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyDisplayName(raw) {
+  if (!raw) return "";
+  return companyCore(raw) || raw.trim();
+}
+function companyKeyOf(text4) {
+  let s = stripDiacritics(text4).toLowerCase().replace(/\([^)]*\)/g, " ");
+  s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
+  const tokens2 = s.split(/\s+/).filter(Boolean);
+  while (tokens2.length > 1 && LEGAL_SUFFIXES.has(tokens2[tokens2.length - 1])) tokens2.pop();
+  if (tokens2[0] === "the" && tokens2.length > 1) tokens2.shift();
+  const legal = tokens2.join(" ");
+  const alias = (k) => Object.hasOwn(ORG_ALIASES, k) ? ORG_ALIASES[k] : void 0;
+  const whole = alias(legal);
+  if (whole) return whole;
+  while (tokens2.length > 1 && (GENERIC_ORG_TAIL.has(tokens2[tokens2.length - 1]) || LEGAL_SUFFIXES.has(tokens2[tokens2.length - 1])))
+    tokens2.pop();
+  const core = tokens2.join(" ");
+  return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+function companyIdentity(raw) {
+  if (!raw) return { key: "" };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key3 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
+  }
+  const key2 = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key2);
+  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
+}
+function normalizeCompany(raw) {
+  return companyIdentity(raw).key;
+}
+var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
+function companyKeyAlternatives(id) {
+  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
+}
+function companyKeyResolver(names) {
+  const all = /* @__PURE__ */ new Set();
+  const plain4 = /* @__PURE__ */ new Set();
+  const bySite = /* @__PURE__ */ new Map();
+  const ids = /* @__PURE__ */ new Map();
+  const identity = (raw) => {
+    let id = ids.get(raw);
+    if (!id) ids.set(raw, id = companyIdentity(raw));
+    return id;
+  };
+  for (const n of names) {
+    const name = typeof n === "string" ? n : n?.name;
+    if (!name) continue;
+    const id = identity(name);
+    if (!id.key) continue;
+    all.add(id.key);
+    if (!id.domain) plain4.add(id.key);
+    if (n && typeof n === "object")
+      for (const d of n.domains ?? []) {
+        const site = bareDomain(d.toLowerCase());
+        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
+      }
+  }
+  const canonical = (id) => {
+    if (!id.key) return "";
+    const listed = id.domain ? bySite.get(id.domain) : void 0;
+    if (listed) return listed;
+    for (const alt of companyKeyAlternatives(id)) {
+      if (alt === id.unprefixed && plain4.has(id.key)) continue;
+      if (all.has(alt)) return alt;
+    }
+    return id.key;
+  };
+  const out = /* @__PURE__ */ new Map();
+  return (raw) => {
+    if (!raw) return "";
+    let k = out.get(raw);
+    if (k === void 0) out.set(raw, k = canonical(identity(raw)));
+    return k;
+  };
+}
+for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
+  Object.setPrototypeOf(table, null);
+
 // packages/core/src/recommend/title.ts
 var FUNCTION_TITLE = {
   swe: /\b(software|engineer|developer|swe|sde|backend|frontend|full[- ]?stack|ml engineer|infrastructure|platform)\b/i,
@@ -14977,14 +13615,14 @@ async function setMark(db2, now, kind, n) {
 
 // supabase/functions/_shared/roles/boards.ts
 var BOARD_COLUMNS = "id, service, token, company_key, company_name, company_domain, status, failures, last_size_bytes, rate_limited_at, rate_limited_days";
-var DAY3 = 864e5;
+var DAY = 864e5;
 var FAILURES_TO_STOP = 3;
 var RATE_LIMIT_RETRY_MS = 3 * 36e5;
 var RATE_LIMIT_DAYS_TO_STOP = 5;
 var WORKDAY_PAUSE_MIN = 60;
 var LARGE_BOARD_BYTES = 2e6;
 var BOARD_BYTES_PER_TICK = ASHBY_MAX_BYTES;
-var UNSEEN_CLOSE_MS = 7 * DAY3;
+var UNSEEN_CLOSE_MS = 7 * DAY;
 var WORKDAY_PER_TICK = 2;
 var WORKDAY_PAGE_MS = 1300;
 var READ_MS = {
@@ -15009,7 +13647,7 @@ function minuteOf(id) {
 }
 var startOfDay = (now) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 function nextReadAt(id, now, days = 1) {
-  return new Date(startOfDay(now).getTime() + days * DAY3 + minuteOf(id) * 6e4);
+  return new Date(startOfDay(now).getTime() + days * DAY + minuteOf(id) * 6e4);
 }
 function nameFromToken(token2) {
   const last = token2.replace(/^eu:/, "").split("/").pop() ?? token2;
@@ -15102,7 +13740,7 @@ async function readBoard(db2, net, b, now, o = {}) {
       if (b.service === "workday")
         await setMark(db2, now, "workday_pause_until", minuteOfDay(now) + WORKDAY_PAUSE_MIN);
       await count(db2, now, "boards_rate_limited");
-      if (firstToday && retryAt.getTime() < today.getTime() + DAY3) {
+      if (firstToday && retryAt.getTime() < today.getTime() + DAY) {
         await db2.sql`
           update orbit_private.job_boards
              set rate_limited_at = ${now}::timestamptz, last_error = ${error}, next_read_at = ${retryAt}::timestamptz
@@ -16401,11 +15039,11 @@ function todayKey(d, tz) {
 }
 
 // packages/core/src/suggestions/calendar.ts
-var DAY4 = 864e5;
+var DAY2 = 864e5;
 var pad = (n) => String(n).padStart(2, "0");
 var keyOf = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
-var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY4);
-var keyOfDay = (n) => new Date(n * DAY4).toISOString().slice(0, 10);
+var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY2);
+var keyOfDay = (n) => new Date(n * DAY2).toISOString().slice(0, 10);
 function nthWeekday(year, month, weekday, n) {
   if (n > 0) {
     const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
@@ -16473,7 +15111,7 @@ function addBusinessDays(d, n, tz) {
     k++;
     if (isBusinessDayKey(keyOfDay(k))) left--;
   }
-  return new Date(d.getTime() + (k - from) * DAY4);
+  return new Date(d.getTime() + (k - from) * DAY2);
 }
 var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
 var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
@@ -17694,67 +16332,6 @@ var PUSHING_MORE = [
 ];
 var SALES_TITLE = /\b(sdr|bdr|sales development|business development (rep|representative|manager|executive|associate)|account executive|sales (manager|director|lead|rep|representative|executive|consultant|specialist)|head of sales|vp,? (of )?sales|growth (hacker|marketer|consultant|partner|strategist|expert)|lead gen(eration)?|demand gen(eration)?|appointment setter|outbound (specialist|expert|consultant)|helping (b2b|saas|founders|companies|businesses|brands|coaches|agencies|startups)|(founder|ceo|owner|director|partner)\b[^|,]{0,40}\b(agency|outsourcing|lead gen\w*|marketing studio|dev shop))\b/i;
 var BRUSH_OFF = /\b(not interested|no thanks|no, thanks|not (a|the) (good )?fit|not looking|not at this time|not right now|unsubscribe|remove me|please stop|stop messaging|i(?:'?m| am) (just )?a student|we(?:'?re| are) all set|i'?ll pass|pass for now)\b/i;
-var VENDOR_TOPICS = [
-  // marketing and growth
-  /\b(seo|ppc|sem|roas|cac|ltv)\b|\bpaid (ads|social|search|media|acquisition|channels?)\b|\bpaid\s*(,|or)\s*(seo|organic|social)\b|\b(seo|organic)\s*(,|or)\s*paid\b|\b(ad|marketing) (spend|budget)\b|\b(marketing|acquisition) channels?\b|\bchannels? back to revenue\b|\battribution\b|\bconversion rates?\b|\bgo[- ]to[- ]market\b|\bgtm\b/i,
-  /\brevenue\b|\b(arr|mrr)\b|\bsales (pipeline|team|process|stack|cycle)\b|\bpipeline (generation|growth)\b|\b(building|growing) and scaling\b|\bscal(e|ing) (companies|startups|businesses|teams?|your)\b|\bgrowth (strategy|engine|loops?|channels?)\b/i,
-  // back office
-  /\bpayroll\b|\bbookkeeping\b|\b(accounting|invoicing|expense management|billing) (software|tools?|platform)\b|\bbenefits administration\b|\bemployer of record\b|\b(compliance|accounts payable|procurement) (process|workflow|tools?)\b/i,
-  // sales tooling and data
-  /\boutreach (tools?|stack|platform|software|campaigns?)\b|\b(spend|spending|budget) (more )?on (data|tools|outreach|ads|software)\b|\bdata (providers?|vendors?|enrichment|tools)\b|\b(lead|contact) (lists?|data|routing|enrichment|scoring)\b|\bcrm\b|\bintent data\b|\bdeliverability\b|\bsequenc(es|ing) tools?\b/i,
-  // inbound forms, and routing what comes in
-  /\b(get[- ]discovered|contact|demo|intake|inbound|lead|signup|sign-up) form\b|\bform (fills|submissions|entries)\b/i,
-  /\b(form|entry|submission|inquir(y|ies)|leads?|inbound)\b[^.?!\n]{0,80}\brout(ed|es|ing|e)\b|\blead routing\b/i,
-  // product and engineering for hire
-  /\bproduct discovery\b|\bacross (markets|regions|geographies)\b|\buser research\b|\b(dev|development|engineering|design) (team|partner|capacity|agency)\b|\btech stack\b|\bmvp\b|\bautomat(e|ion|ing) (your|workflows?|processes|operations)\b|\bai (agents?|automation) for\b/i,
-  // hiring for them
-  /\bgrow(ing)? (your|the) team\b|\b(build|scale|expand)(ing)? (your|the) team\b|\bhir(e|ing) (locally|remotely|offshore|nearshore|abroad|overseas)\b|\b(locally|offshore|nearshore|remote(ly)?) or\b|\bstaffing\b|\btalent (partner|pool|pipeline)\b/i,
-  // agencies, demos, operations advice
-  /\bdemo\b|\bagenc(y|ies)\b|\bconsult(ing|ancy) (services|firm|partner)\b|\b(keep|keeping) execution moving\b|\boperational (efficiency|bottlenecks?)\b/i
-];
-var BUYER_FRAMING = /\b(your|ur) (team|company|startup|business|venture|org|organization|brand|agency|firm|product|platform|sales|marketing|pipeline|customers|clients|revenue|growth|hiring|ops|operations|roadmap|stack|channels|funnel)\b|\b(building|launching|starting|running|growing) (your|a) (new )?(venture|company|startup|business)\b|\b(founders?|leaders?|ceos?|operators?) like you\b|\b(teams|companies|startups|businesses) like yours\b|\bas (a|an|the) (founder|ceo|operator|business owner)\b|\b(building|growing) and scaling (companies|startups|businesses)\b/i;
-var HOOK_STRONG = /\bwould you be (against|opposed to|open to|up for) (taking|having|a) (a )?(quick )?(look|peek|chat|call)\b|\bworth (comparing notes|a (quick )?(look|chat|conversation)|exploring|connecting on)\b|\bcompar(e|ing) notes\b|\bhow are you (currently )?(handling|managing|tackling|approaching|thinking about|dealing with|solving)\b|\bwhat'?s (feeling|been|proving) (the )?hardest\b|\bwhat'?s (your|the) biggest (challenge|bottleneck|headache|priority)\b|\bis (this|that|it) on your radar\b|\bmind if i (share|send|show)\b|\bdoes (this|that|any of this) resonate\b|\bopen to (exploring|seeing|a quick)\b/i;
-var HOOK_WEAK = /\bcurious\b|\b(was|i'?m|am) wondering (if|whether|how)\b|\bquick question\b|\bhow (do|does) (you|your|it|that|this) (currently |usually |typically )?(get|handle|manage|work|run|track)\b|\bwhat (has|have) helped you\b|\bare you (planning|currently|looking) to\b|\bdo you (currently|already) (use|have|work with)\b|\bhow does it get\b|\bwhen an? \w+ comes in\b/i;
-var PROSPECT_TITLE = /\b(co-?founder|founder|ceo|owner|managing (director|partner)|sales|growth|partnerships?|business development|bd|bdr|sdr|account (executive|manager)|ae|consultant|consulting|agency|revenue|gtm|go[- ]to[- ]market|demand gen|marketing)\b/i;
-var JOB_TALK = /\b(job|jobs|job openings?|openings?|open (roles?|positions?)|internships?|intern|how (can|do|should) i apply|apply(ing)? (for|to)|referr(al|ed)|refer me|resume|cv|recruit(ing|er|ment)|new grad|summer (role|analyst|associate)|full[- ]time (role|offer))\b/i;
-var CASUAL = /\b(yo|lol|lmao|haha+|bro|dude|hbu|wyd|sup|how'?s it going|what'?s up|long time)\b|\bis it true\b/i;
-function prospectScore(inbound, opts = {}) {
-  const texts = inbound.slice(0, 8).map((m) => (m.text ?? "").slice(0, READ2));
-  const all = texts.join("\n");
-  if (!all.trim() || JOB_TALK.test(all)) return { score: 0, aimed: false, reasons: [] };
-  const topics = VENDOR_TOPICS.filter((re) => re.test(all)).length;
-  const framed = BUYER_FRAMING.test(all);
-  const asks = texts.filter((x) => x.includes("?"));
-  const strong = asks.some((x) => HOOK_STRONG.test(x));
-  const weak = !strong && asks.some((x) => HOOK_WEAK.test(x));
-  const titled = PROSPECT_TITLE.test(`${opts.title ?? ""} | ${opts.headline ?? ""}`);
-  const repeated = (opts.unansweredQuestions ?? 0) >= 2;
-  const reasons = [];
-  let score = 0;
-  if (topics) {
-    score += topics >= 2 ? 3 : 2;
-    reasons.push("Asks about business tools or services");
-  }
-  if (framed) {
-    score += 2;
-    reasons.push("Writes to you as a buyer or founder");
-  }
-  if (strong || weak) {
-    score += strong ? 2 : 1;
-    reasons.push("Opens with a stock question");
-  }
-  if (titled) {
-    score += 1;
-    reasons.push("Works in sales or runs a company");
-  }
-  if (repeated) {
-    score += 1;
-    reasons.push("Kept asking with no answer");
-  }
-  if (CASUAL.test(all)) score -= 2;
-  return { score, aimed: topics > 0 || framed || titled && repeated && strong, reasons };
-}
-var PROSPECT_PITCH = 4;
 var words = (t) => t.split(/\s+/).filter(Boolean).length;
 function isBriefReply(text4) {
   const n = words(text4);
@@ -17808,27 +16385,17 @@ function coldPitchVerdict(inp) {
     for (const why of weak) add2(selling, why);
   if (inp.connectedAt && selling.length && new Date(inbound[0].at).getTime() - new Date(inp.connectedAt).getTime() < 2 * 864e5 && new Date(inbound[0].at).getTime() >= new Date(inp.connectedAt).getTime() - 36e5)
     add2(support, "Pitched right after connecting");
-  let unansweredQuestions = 0;
-  let run = 0;
-  for (const m of msgs) {
-    if (m.direction === "out") run = 0;
-    else if ((m.text ?? "").includes("?")) unansweredQuestions = Math.max(unansweredQuestions, ++run);
-  }
-  const prospect = prospectScore(inbound, { title: inp.title, headline: inp.headline, unansweredQuestions });
-  const prospecting = prospect.aimed && prospect.score >= PROSPECT_PITCH;
-  for (const why of prospecting ? prospect.reasons : []) add2(selling, why);
-  const pitch = prospecting || decisive.length > 0 || selling.length >= 2 || selling.length === 1 && support.length >= 1 || // no selling words, but every other sign: a sales title, a call pushed, bumps or a template
+  const pitch = decisive.length > 0 || selling.length >= 2 || selling.length === 1 && support.length >= 1 || // no selling words, but every other sign: a sales title, a call pushed, bumps or a template
   support.includes("Works in sales") && pushing && (support.includes("Kept writing with no answer") || support.includes("Sent the same words to other people"));
   const reasons = [...decisive, ...selling, ...support].slice(0, 4);
   const sells = decisive.length + selling.length + weak.length > 0;
   if (pitch) return { pitch: true, unsure: false, reasons, sells };
-  const leaning = prospect.aimed && prospect.score >= PROSPECT_PITCH - 1;
-  const unsure = selling.length === 1 || weak.length > 0 || support.length >= 2 || leaning;
+  const unsure = selling.length === 1 || weak.length > 0 || support.length >= 2;
   return {
     pitch: false,
     unsure,
-    reasons: unsure ? [.../* @__PURE__ */ new Set([...reasons, ...weak, ...leaning ? prospect.reasons : []])].slice(0, 4) : [],
-    sells: sells || leaning
+    reasons: unsure ? [.../* @__PURE__ */ new Set([...reasons, ...weak])].slice(0, 4) : [],
+    sells
   };
 }
 function isColdPitch(p2) {
@@ -17877,7 +16444,7 @@ function wallKey(d, tz) {
 }
 
 // packages/core/src/suggestions/rules.ts
-var DAY5 = 864e5;
+var DAY3 = 864e5;
 var THANK_YOU_WINDOW_DAYS = 3;
 var BUMP_AFTER_BUSINESS_DAYS = { gmail: [5, 8], linkedin: [10, 12] };
 function bumpDue(chat, person, inp) {
@@ -17905,7 +16472,7 @@ function bumpDue(chat, person, inp) {
 function thankYouDue(chat, now) {
   if (!chat.completedAt) return false;
   const completed = new Date(chat.completedAt).getTime();
-  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY5) return false;
+  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY3) return false;
   if (chat.lastOutboundAt && new Date(chat.lastOutboundAt).getTime() > completed) return false;
   return true;
 }
@@ -17937,14 +16504,14 @@ var QUIET_DAY_KINDS = [
 for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/pipeline/cadence.ts
-var DAY6 = 864e5;
+var DAY4 = 864e5;
 var QUIET_DAYS = 7;
 var WAITING_STAGES = ["outreach_sent", "replied", "scheduling"];
 function wentQuiet(chat, now = /* @__PURE__ */ new Date()) {
   if (!WAITING_STAGES.includes(chat.stage) || !chat.lastOutboundAt) return false;
   if (chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) return false;
   if (chat.stage !== "outreach_sent" && chat.stageEnteredAt > chat.lastOutboundAt) return false;
-  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY6;
+  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY4;
 }
 var SECOND_BUMP_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring"]);
 var SECOND_BUMP_AFTER_BUSINESS_DAYS = 7;
@@ -18062,7 +16629,7 @@ function cadenceActions(inp) {
       out.push({
         kind: "went_quiet",
         ...base2,
-        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY6)} days`,
+        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY4)} days`,
         dueAt: now.toISOString()
       });
     if ((chat.stage === "completed" || chat.stage === "scheduled") && thankYouDue(chat, now) && !blocked(chat.personId))
@@ -18083,7 +16650,7 @@ function cadenceActions(inp) {
         dueAt: now.toISOString()
       });
   }
-  const weekAgo = now.getTime() - 7 * DAY6;
+  const weekAgo = now.getTime() - 7 * DAY4;
   const used = (inp.recentNurtureAt ?? []).filter((t) => new Date(t).getTime() > weekAgo).length;
   const left = Math.max(0, NURTURE_PER_WEEK - used);
   if (left > 0) {
@@ -18106,12 +16673,12 @@ function cadenceActions(inp) {
       const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
       if (!days) continue;
       const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
-      if (now.getTime() - last < days * DAY6) continue;
+      if (now.getTime() - last < days * DAY4) continue;
       candidates.push({
         kind: "nurture",
         personId: id,
         ...goal ? { goalId: goal.id } : {},
-        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY6 ? "reengage" : "nurture",
+        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY4 ? "reengage" : "nurture",
         reason: p2.nurtureReason,
         dueAt: due(id),
         score: p2.score + (goal ? 100 : 0)
@@ -18140,9 +16707,9 @@ function cadenceActions(inp) {
 function stageTimer(chat, person, settings, now) {
   if (!ACTIVE_STAGES.includes(chat.stage)) return void 0;
   const entered = new Date(chat.stageEnteredAt).getTime();
-  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY6)
+  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY4)
     return decideTransition("followed_up", { type: "timer_followed_up_14d" });
-  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY6)
+  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY4)
     return decideTransition("completed", { type: "timer_completed_14d" });
   if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
   if (chat.lastInboundAt && chat.lastInboundAt > chat.lastOutboundAt) return void 0;
@@ -18157,7 +16724,7 @@ function stageTimer(chat, person, settings, now) {
     type: "timer_no_response",
     bumps: chat.bumpCount,
     maxBumps,
-    daysSilent: (now.getTime() - from.getTime()) / DAY6,
+    daysSilent: (now.getTime() - from.getTime()) / DAY4,
     businessDaysSilent: businessDaysBetween(from, now, settings.timezone)
   });
 }
@@ -22030,7 +20597,7 @@ var LATER_INVITE = new RegExp(
   `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
   "i"
 );
-var NOT_NOW2 = [
+var NOT_NOW = [
   LATER_INVITE,
   /\b(slammed|swamped|underwater|crazy busy|super busy|really busy|so busy|hectic|heads[- ]down|stretched (too |pretty |a bit )?thin)\b/i,
   /\b(don'?t|do not) (really |currently |actually |quite )?have (much |the |any )?(bandwidth|capacity)\b|\bno bandwidth\b/i,
@@ -22141,11 +20708,11 @@ var WEAK_CONFIRM = /\blooking forward to (speaking|chatting|our (call|chat|conve
 var FIND_TIME = /\b(find|set up|schedule|pick|figure out|nail down|sort out|book) (a|some|the|a good) (time|slot|date)\b|\bhelp (us )?(find|schedule|set up|coordinate|book)\b/i;
 var SCHED_CUE = /\b(does .{1,40} work|free (on|at|this|next)|available (on|at|this|next)|(do you have|are you|would you be|is there) (anything|any ?time|time|a (slot|window)|something|an opening|free|available|around|open)( free| open| available)?( on| later| earlier)?( this| next)? ((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow)|here are (a few|some) times|my availability|pick a (time|slot)|grab (a|any) (time|slot)|calendly|cal\.com|booking link|how about|what about (mon|tue|wed|thu|fri)|would (any of )?(these|those|the following) (times )?work)\b/i;
 var SCHEDULING_QUESTION = /\b(does|do|would|will|could|can|might) [^?]{0,40}\b(work|suit)( for (you|u))?\s*\?|\b(free|available|open) (on|at|this|next|then|that|[a-z]+day)\b|\bwhat (time|day)s?\b|\bwhich (time|day|slot)s?\b|\bhow about\b|\bwhat about\b|\byour (schedule|calendar|availability)\b|\bwhen (works|is good|is best|are you free)\b/i;
-var DAY7 = /\b((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow)\b/i;
+var DAY5 = /\b((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow)\b/i;
 var DAY_NOT_OFFERED = /\b(not|no|never|can'?t|cannot|won'?t|don'?t|doesn'?t|isn'?t|out|busy|booked|slammed|was|were|did|had|last|still|what|which)\b/i;
 function offersDay(sentences4) {
   return sentences4.some(
-    (s) => s.question && s.text.split(/[,;:]|\s[-–—]+\s|[–—]|\b(?=but\b)/).some((c) => DAY7.test(c) && !DAY_NOT_OFFERED.test(c))
+    (s) => s.question && s.text.split(/[,;:]|\s[-–—]+\s|[–—]|\b(?=but\b)/).some((c) => DAY5.test(c) && !DAY_NOT_OFFERED.test(c))
   );
 }
 var CHECK_QUESTION = /^(still (useful|helpful|interested)|make sense|sound good|sounds good|ok|okay|right|deal)\?$/i;
@@ -22233,7 +20800,7 @@ function clauseStance(clause2, noCallCounts) {
   const no2 = anyOf(HARD_NO, clause2) || refusingPass(clause2) || BARE_NO.test(clause2);
   const scoped = no2 && NOW_SCOPE.test(clause2);
   const hardNo = (no2 && !scoped ? 3 : 0) + (noCallCounts && anyOf(NO_CALL, clause2) ? 2 : 0);
-  const notNow = scoped ? 2 : anyOf(NOT_NOW2, clause2) ? SHORT_SCOPE.test(clause2) ? 1 : 2 : 0;
+  const notNow = scoped ? 2 : anyOf(NOT_NOW, clause2) ? SHORT_SCOPE.test(clause2) ? 1 : 2 : 0;
   return { yes, hardNo, notNow };
 }
 function stanceOf(sentences4, noCallCounts) {
@@ -25732,7 +24299,7 @@ function nextSendWindow(now, tz, channel, random = Math.random) {
 // supabase/functions/_shared/compose/compose.ts
 var OPT_OUT_LINE = "If this isn't relevant, just say so and I won't follow up.";
 var DECLINE_COOLDOWN_DAYS = 180;
-var DAY8 = 864e5;
+var DAY6 = 864e5;
 async function runComposeModel(s, p2, first) {
   const run = { attempts: 0, lastIssues: [] };
   if (!p2.useModel) return run;
@@ -25825,7 +24392,7 @@ async function prepareCompose(s, req, frozen) {
     const [declined] = await db2.sql`
       select count(*)::int as n from orbit.chats
        where user_id = ${req.userId}::uuid and person_id = ${person.id}::uuid and stage = 'declined'
-         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY8)}::timestamptz`;
+         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY6)}::timestamptz`;
     if ((declined?.n ?? 0) > 0)
       throw new HttpError(409, "declined_recently", "they declined in the last 180 days");
   }
@@ -26449,6 +25016,33 @@ function pacedSlot(opts) {
 }
 function pacedApprovalHolds(clickedAt, now) {
   return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
+}
+
+// packages/core/src/safety/pacing.ts
+var PACING_ENABLED = false;
+var AUTO_WARMUP_ENABLED = false;
+var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
+
+// packages/core/src/linkedin/headline.ts
+var PARTS = /\s+[|·•]\s+|\s+[–—-]\s+/;
+var AT = /^(.+?)\s+(?:at|@)\s*(.+)$|^(.+?)\s*@\s*(.+)$/i;
+var LEAD_OF = /^((?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|cmo|president|chair(?:man|woman|person)?|managing (?:director|partner)|general partner|partner|owner|principal)(?:\s*(?:&|and|,|\/)\s*(?:(?:co-?)?founder|ceo|cto|coo|cfo|cpo|president|chair))*)\s+of\s+(.+)$/i;
+var SENTENCE = /(?<!\b(?:Sr|Jr|Snr|Dr|Mr|Mrs|Ms|St|Prof|Mgr|Asst|Assoc|Eng|Gen|Corp|Co|Inc|Ltd|No|vs|prev|Prev|ex|Ex|approx|U\.S|e\.g|i\.e))\.\s+(?=\p{Lu})/u;
+var NOT_NOW2 = /^(?:former(?:ly)?|ex[\s-]|ex$|previously|prev\.?|past|retired|incoming|future|soon[\s-]to[\s-]be|aspiring|seeking|looking\s+for|open\s+to)\b/i;
+function roleFromHeadline(headline) {
+  const first = headline?.trim().split(PARTS)[0]?.split(SENTENCE)[0]?.trim();
+  if (!first) return {};
+  if (NOT_NOW2.test(first)) return { notCurrent: true };
+  const lead = LEAD_OF.exec(first);
+  if (lead) {
+    const org2 = lead[2].split(/\s*[,;]\s+/)[0].replace(/[.,;!]+$/, "").trim();
+    if (org2 && org2.length <= 60) return { title: lead[1].trim(), org: org2 };
+  }
+  const m = AT.exec(first);
+  if (!m) return { title: first.length <= 80 ? first : void 0 };
+  const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
+  const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
+  return { title: title || void 0, org: org || void 0 };
 }
 
 // supabase/functions/_shared/providers/unipileSync.ts
@@ -27915,9 +26509,9 @@ function nextLookupStep(s) {
 }
 
 // supabase/functions/_shared/social/graph.ts
-var DAY9 = 864e5;
-var GRAPH_KEEP_MS = 30 * DAY9;
-var LIST_FRESH_MS = 7 * DAY9;
+var DAY7 = 864e5;
+var GRAPH_KEEP_MS = 30 * DAY7;
+var LIST_FRESH_MS = 7 * DAY7;
 var NO_OWNER = "00000000-0000-0000-0000-000000000000";
 async function suppressedOf(db2, platform, ids) {
   if (!ids.length) return /* @__PURE__ */ new Set();
@@ -28127,6 +26721,1345 @@ async function touchLinks(db2, userId, platform) {
   await db2.sql`
     update orbit.social_links set refreshed_at = clock_timestamp()
      where user_id = ${userId}::uuid and platform = ${platform}`;
+}
+
+// packages/core/src/graph/orgSize.ts
+var KNOWN_SIZES = {};
+var add = (bucket2, names) => {
+  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket2;
+};
+add("10001+", [
+  "Google",
+  "Alphabet",
+  "Meta",
+  "Facebook",
+  "Amazon",
+  "Amazon Web Services",
+  "AWS",
+  "Microsoft",
+  "Apple",
+  "Netflix",
+  "Oracle",
+  "Salesforce",
+  "Adobe",
+  "IBM",
+  "Intel",
+  "NVIDIA",
+  "Cisco",
+  "Uber",
+  "Tesla",
+  "SpaceX",
+  "Qualcomm",
+  "Intuit",
+  "PayPal",
+  "ServiceNow",
+  "Workday",
+  "VMware",
+  "Dell",
+  "HP",
+  "Accenture",
+  "Deloitte",
+  "PwC",
+  "PricewaterhouseCoopers",
+  "EY",
+  "Ernst & Young",
+  "KPMG",
+  "McKinsey & Company",
+  "McKinsey",
+  "Boston Consulting Group",
+  "BCG",
+  "Bain & Company",
+  "Bain",
+  "Booz Allen Hamilton",
+  "Capgemini",
+  "Goldman Sachs",
+  "JPMorgan Chase",
+  "JP Morgan",
+  "J.P. Morgan",
+  "Morgan Stanley",
+  "Bank of America",
+  "Citi",
+  "Citigroup",
+  "Wells Fargo",
+  "Barclays",
+  "UBS",
+  "Deutsche Bank",
+  "HSBC",
+  "BlackRock",
+  "Fidelity Investments",
+  "Vanguard",
+  "Capital One",
+  "American Express",
+  "Visa",
+  "Mastercard",
+  "Charles Schwab",
+  "State Street",
+  "Procter & Gamble",
+  "PepsiCo",
+  "Coca-Cola",
+  "Johnson & Johnson",
+  "Pfizer",
+  "Walmart",
+  "Target",
+  "Nike",
+  "Disney",
+  "The Walt Disney Company",
+  "Comcast",
+  "Verizon",
+  "AT&T",
+  "Boeing",
+  "Lockheed Martin",
+  "General Electric",
+  "GE",
+  "General Motors",
+  "Ford",
+  "ByteDance",
+  "TikTok",
+  "Samsung",
+  "Bloomberg",
+  "LinkedIn",
+  "Shopify",
+  "Booking.com"
+]);
+add("5001-10000", [
+  "Stripe",
+  "Airbnb",
+  "Snap",
+  "Snapchat",
+  "Spotify",
+  "Block",
+  "Square",
+  "DoorDash",
+  "Lyft",
+  "Datadog",
+  "Atlassian",
+  "Palantir",
+  "Coinbase",
+  "Robinhood",
+  "Pinterest",
+  "Dropbox",
+  "Instacart",
+  "Lazard",
+  "Evercore",
+  "Jane Street",
+  "Citadel",
+  "Two Sigma",
+  "Oliver Wyman",
+  "LEK Consulting",
+  "Kearney"
+]);
+add("1001-5000", [
+  "Figma",
+  "Anthropic",
+  "OpenAI",
+  "Ramp",
+  "Brex",
+  "Databricks",
+  "Snowflake",
+  "Plaid",
+  "Notion",
+  "Duolingo",
+  "Reddit",
+  "Discord",
+  "Scale AI",
+  "Asana",
+  "Airtable",
+  "Hudson River Trading",
+  "DE Shaw",
+  "D. E. Shaw",
+  "Point72",
+  "Centerview Partners",
+  "PJT Partners",
+  "Moelis",
+  "Moelis & Company",
+  "Perella Weinberg",
+  "Guggenheim Partners",
+  "Blackstone",
+  "KKR",
+  "Apollo",
+  "Carlyle"
+]);
+add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
+add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
+function knownSizeBucket(name) {
+  const n = normalizeCompany(name);
+  return n ? KNOWN_SIZES[n] : void 0;
+}
+function sizeFactor(sizeBucket, name, networkCount = 0) {
+  const b = sizeBucket ?? knownSizeBucket(name);
+  if (b) {
+    if (["1-10", "2-10", "11-50", "51-200"].includes(b)) return 1;
+    if (["201-500", "501-1000", "1001-5000"].includes(b)) return 0.7;
+    return 0.4;
+  }
+  if (networkCount >= 30) return 0.4;
+  if (networkCount >= 12) return 0.6;
+  return 0.5;
+}
+for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/graph/titles.ts
+var C_LEVEL = /\b(ceo|cfo|coo|cto|cmo|cpo|cio|ciso|chief|president|partner|managing director|founder|co-founder|cofounder)\b/i;
+var SENIOR = /\b(director|vp|vice president|head of|principal|general manager|svp|evp)\b/i;
+var JUNIOR_OR_MANAGER = /\b(intern|analyst|associate|engineer|developer|designer|scientist|researcher|manager|coordinator|specialist|consultant|representative|recruiter|assistant|lead|student|fellow)\b/i;
+function seniorityClass(title) {
+  const t = title ?? "";
+  if (!t.trim()) return void 0;
+  if (C_LEVEL.test(t)) return 2;
+  if (SENIOR.test(t)) return 1;
+  if (JUNIOR_OR_MANAGER.test(t)) return 0;
+  return void 0;
+}
+var FUNCTIONS = [
+  ["engineering", /\b(engineer\w*|developer|software|swe|devops|sre|programmer)\b/i],
+  ["product", /\b(product manager|product lead|head of product|pm|product owner)\b/i],
+  ["design", /\b(design\w*|ux|ui)\b/i],
+  ["data", /\b(data|machine learning|ml|analytics)\b/i],
+  ["research", /\b(research\w*|scientist|phd)\b/i],
+  ["sales", /\b(sales|account executive|business development|bdr|sdr)\b/i],
+  ["marketing", /\b(marketing|growth|brand|content)\b/i],
+  [
+    "finance",
+    /\b(finance|financial|investment|investor|banking|banker|private equity|venture|vc|trader|accountant)\b/i
+  ],
+  ["operations", /\b(operations|ops|supply chain|logistics)\b/i],
+  ["recruiting", /\b(recruit\w*|talent|people ops|hr)\b/i],
+  ["legal", /\b(legal|counsel|attorney|lawyer|paralegal)\b/i],
+  ["consulting", /\b(consult\w*)\b/i]
+];
+function functionOf(title) {
+  const t = title ?? "";
+  for (const [name, re] of FUNCTIONS) if (re.test(t)) return name;
+  return void 0;
+}
+function seniorityFit(a, b) {
+  const x = seniorityClass(a);
+  const y = seniorityClass(b);
+  if (x === void 0 || y === void 0) return void 0;
+  if (x === y) return "same";
+  return Math.abs(x - y) >= 2 ? "gap" : void 0;
+}
+var FOUNDER = /\b(?:co[-\s]?founder|founder|founding\s+(?:partner|ceo|cto))\b/i;
+var NOT_FOUNDER = /\bfounders?[-\s]+in[-\s]+residence\b|\bfounder\s+(?:program|fellow|community)\b|\bformer\b|\bex[-\s]/i;
+var RUNS = /\b(?:ceo|cto|coo|cpo|chief\s+\w+\s+officer|president)\b/i;
+function isFounderTitle(title) {
+  const t = title ?? "";
+  return FOUNDER.test(t) && !NOT_FOUNDER.test(t);
+}
+function foundingPair(a, b) {
+  const fa = isFounderTitle(a);
+  const fb = isFounderTitle(b);
+  if (fa && fb) return "cofounders";
+  if (fa && RUNS.test(b ?? "") || fb && RUNS.test(a ?? "")) return "leaders";
+  return void 0;
+}
+
+// packages/core/src/scoring/strength.ts
+var ENGAGEMENT = /* @__PURE__ */ new Set([
+  "linkedin_comment_in",
+  "linkedin_comment_out",
+  "linkedin_reaction_in"
+]);
+var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
+
+// packages/core/src/graph/edges.ts
+var DAY8 = 864e5;
+var BIG_BUCKETS = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
+var TINY_COMPANY = 3;
+var INSTITUTION = /\b(?:universit(?:y|ies)|college|school|institute|hospital|health(?:care)?|clinic|medical|government|department|ministry|county|city of|state of|army|navy|air force|marines|bank|police|public schools?)\b/i;
+function plainestName(key2, names) {
+  const count3 = /* @__PURE__ */ new Map();
+  for (const n of names) {
+    const shown2 = companyDisplayName(n);
+    if (shown2) count3.set(shown2, (count3.get(shown2) ?? 0) + 1);
+  }
+  const shown = [...count3.keys()];
+  const own = shown.filter((n) => normalizeCompany(n) === key2);
+  return (own.length ? own : shown).sort(
+    (a, b) => count3.get(b) - count3.get(a) || a.length - b.length || a.localeCompare(b)
+  )[0] ?? "";
+}
+var FULL_PAIRING_MAX = 150;
+var CONNECTORS_PER_LARGE_GROUP = 20;
+function time(d) {
+  if (!d) return void 0;
+  const t = new Date(d).getTime();
+  return Number.isNaN(t) ? void 0 : t;
+}
+function utcYear(t) {
+  return new Date(t).getUTCFullYear();
+}
+function monthsOverlap(a, b, now) {
+  const aStart = time(a.startDate) ?? Number.NEGATIVE_INFINITY;
+  const bStart = time(b.startDate) ?? Number.NEGATIVE_INFINITY;
+  const aEnd = a.isCurrent || !a.endDate ? now.getTime() : time(a.endDate) ?? Number.NaN;
+  const bEnd = b.isCurrent || !b.endDate ? now.getTime() : time(b.endDate) ?? Number.NaN;
+  const start = Math.max(aStart, bStart);
+  const end = Math.min(aEnd, bEnd);
+  if (!Number.isFinite(start)) return a.isCurrent && b.isCurrent ? 12 : 0;
+  if (Number.isNaN(end)) return 0;
+  return Math.max(0, (end - start) / (30 * DAY8));
+}
+var badDate = (a) => !!a.startDate && time(a.startDate) === void 0 || !!a.endDate && time(a.endDate) === void 0;
+function provablyDisjoint(a, b) {
+  const aStart = time(a.startDate);
+  const bStart = time(b.startDate);
+  const aEnd = a.isCurrent ? void 0 : time(a.endDate);
+  const bEnd = b.isCurrent ? void 0 : time(b.endDate);
+  if (aEnd !== void 0 && bStart !== void 0 && aEnd < bStart) return true;
+  if (bEnd !== void 0 && aStart !== void 0 && bEnd < aStart) return true;
+  if (a.startDate && aStart === void 0 || b.startDate && bStart === void 0) return true;
+  return false;
+}
+function yearRange(a) {
+  const st = time(a.startDate);
+  const et = time(a.endDate);
+  const s = st === void 0 ? void 0 : utcYear(st);
+  const e = et === void 0 ? void 0 : utcYear(et);
+  if (s === void 0 && e === void 0) return void 0;
+  return [s ?? e - 4, e ?? s + 4];
+}
+function inferEdges(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const people = input.people.filter((p2) => p2.isHuman && !p2.hiddenAt);
+  const peopleIds = new Set(people.map((p2) => p2.id));
+  const strengthOf = new Map(people.map((p2) => [p2.id, p2.strength ?? 0]));
+  const titleOf = new Map(people.map((p2) => [p2.id, p2.currentTitle]));
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const a of input.affiliations) {
+    if (!peopleIds.has(a.personId)) continue;
+    const arr2 = byPerson.get(a.personId) ?? [];
+    arr2.push(a);
+    byPerson.set(a.personId, arr2);
+  }
+  const companyKey2 = companyKeyResolver(
+    (function* () {
+      for (const o of input.organizations.values()) yield { name: o.name, domains: o.domains };
+      for (const a of input.affiliations) if (a.kind === "employment") yield a.nameRaw;
+      for (const p2 of people) yield p2.currentOrganizationRaw;
+    })()
+  );
+  const orgName = (id) => id ? input.organizations.get(id)?.name : void 0;
+  const employerKey = (a) => {
+    const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
+    return companyKey2(org?.name || a.nameRaw) || org?.nameNormalized || "";
+  };
+  for (const p2 of people) {
+    const arr2 = byPerson.get(p2.id) ?? [];
+    const current = arr2.filter((a) => a.kind === "employment" && a.isCurrent);
+    const name = p2.currentOrganizationRaw || orgName(p2.currentOrganizationId);
+    const here = { organizationId: p2.currentOrganizationId, nameRaw: name ?? "" };
+    if (name && !current.some((a) => employerKey(a) === employerKey(here))) {
+      arr2.push({
+        id: `virt-${p2.id}`,
+        userId: input.userId,
+        personId: p2.id,
+        kind: "employment",
+        organizationId: p2.currentOrganizationId,
+        nameRaw: name,
+        title: p2.currentTitle,
+        isCurrent: true,
+        source: "manual"
+      });
+    } else if (!name && !current.length && p2.headline) {
+      const role = roleFromHeadline(p2.headline);
+      if (role.org)
+        arr2.push({
+          id: `virth-${p2.id}`,
+          userId: input.userId,
+          personId: p2.id,
+          kind: "employment",
+          nameRaw: role.org,
+          title: p2.currentTitle ?? role.title,
+          isCurrent: true,
+          source: "manual"
+        });
+    }
+    if (p2.school && !arr2.some((a) => a.kind === "education")) {
+      arr2.push({
+        id: `virts-${p2.id}`,
+        userId: input.userId,
+        personId: p2.id,
+        kind: "education",
+        nameRaw: p2.school,
+        isCurrent: false,
+        source: "manual"
+      });
+    }
+    byPerson.set(p2.id, arr2);
+  }
+  const edges = /* @__PURE__ */ new Map();
+  const put = (a, b, type, weight, evidence) => {
+    if (a === b) return;
+    const [x, y] = a < b ? [a, b] : [b, a];
+    const key2 = `${x}|${y}|${type}`;
+    const existing = edges.get(key2);
+    if (existing && existing.weight >= weight) return;
+    edges.set(key2, {
+      id: key2,
+      userId: input.userId,
+      personAId: x,
+      personBId: y,
+      type,
+      weight: Math.min(1, weight),
+      evidence
+    });
+  };
+  const groups = /* @__PURE__ */ new Map();
+  for (const [pid, affs] of byPerson) {
+    for (const a of affs) {
+      const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
+      const norm3 = a.kind === "employment" ? employerKey(a) : org?.nameNormalized || normalizeCompany(a.nameRaw);
+      if (!norm3) continue;
+      if (a.kind === "employment" && isPlaceholderCompany(org?.name ?? a.nameRaw)) continue;
+      const key2 = `${a.kind}:${norm3}`;
+      const arr2 = groups.get(key2) ?? [];
+      arr2.push({ personId: pid, aff: a });
+      groups.set(key2, arr2);
+    }
+  }
+  for (const [key2, members] of groups) {
+    if (members.length < 2) continue;
+    const isEmployment = key2.startsWith("employment:");
+    const pairs = groupPairs(members, strengthOf);
+    const orgs = members.map((m) => m.aff.organizationId ? input.organizations.get(m.aff.organizationId) : void 0).filter((o) => !!o);
+    const org = orgs.find((o) => o.sizeBucket) ?? orgs[0];
+    const distinct = new Set(members.map((m) => m.personId)).size;
+    const groupName = isEmployment ? plainestName(
+      key2.slice("employment:".length),
+      members.map((m) => orgName(m.aff.organizationId) ?? m.aff.nameRaw)
+    ) : "";
+    const best = /* @__PURE__ */ new Map();
+    const offer = (a, b, type, weight, ev) => {
+      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const cur = best.get(k);
+      if (!cur || weight > cur.weight) best.set(k, { a, b, type, weight, ev });
+    };
+    for (const [A, B] of pairs) {
+      if (A.personId === B.personId) continue;
+      if (isEmployment) {
+        const orgName2 = groupName || org?.name || A.aff.nameRaw;
+        const sf = sizeFactor(org?.sizeBucket, orgName2, distinct);
+        const sizeBucket = org?.sizeBucket ?? knownSizeBucket(orgName2);
+        const titleA = A.aff.title ?? (A.aff.isCurrent ? titleOf.get(A.personId) : void 0);
+        const titleB = B.aff.title ?? (B.aff.isCurrent ? titleOf.get(B.personId) : void 0);
+        const peers = seniorityFit(titleA, titleB);
+        const fa = functionOf(titleA);
+        const sameFunction = !!fa && fa === functionOf(titleB);
+        const founding = !BIG_BUCKETS.has(sizeBucket ?? "") ? foundingPair(titleA, titleB) : void 0;
+        const base2 = {
+          ...sizeBucket ? { sizeBucket } : {},
+          ...peers ? { peers } : {},
+          ...sameFunction ? { sameFunction } : {}
+        };
+        const shape = { ...base2, ...founding ? { [founding]: true } : {} };
+        const foundingWeight = founding === "cofounders" ? 0.85 : founding === "leaders" ? 0.75 : 0;
+        const foundingText = founding === "cofounders" ? `Co-founders at ${orgName2}` : `Run ${orgName2} together`;
+        const apart = () => offer(A.personId, B.personId, "co_tenure", 0.12 * sf, {
+          orgName: orgName2,
+          apart: true,
+          current: [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId),
+          ...base2,
+          text: `Both worked at ${orgName2}, at different times`
+        });
+        const bothCurrent = A.aff.isCurrent && B.aff.isCurrent;
+        const current = [A, B].filter((m) => m.aff.isCurrent).map((m) => m.personId);
+        const spanKnown = (a) => !!a.startDate && (a.isCurrent || !!a.endDate);
+        if (bothCurrent && !(spanKnown(A.aff) && spanKnown(B.aff))) {
+          const size = sizeClass(sizeBucket);
+          const tiny = !size && distinct <= TINY_COMPANY && !INSTITUTION.test(orgName2);
+          const w = size === "small" ? 0.7 : size === "mid" ? 0.45 : tiny ? 0.45 : 0.35 * sf;
+          offer(A.personId, B.personId, "same_current_company", Math.max(w, foundingWeight), {
+            orgName: orgName2,
+            current,
+            ...shape,
+            ...tiny ? { tiny: true } : {},
+            text: founding ? foundingText : `Both currently at ${orgName2}`
+          });
+        } else if (!spanKnown(A.aff) || !spanKnown(B.aff)) {
+          if (provablyDisjoint(A.aff, B.aff)) {
+            if (!badDate(A.aff) && !badDate(B.aff)) apart();
+            continue;
+          }
+          offer(A.personId, B.personId, "co_tenure", Math.max(0.15 * sf, foundingWeight * 0.9), {
+            orgName: orgName2,
+            datesUnknown: true,
+            current,
+            ...shape,
+            text: founding ? foundingText : current.length ? `Both have worked at ${orgName2}` : `Both previously at ${orgName2}`
+          });
+        } else {
+          const overlap = monthsOverlap(A.aff, B.aff, now);
+          if (overlap <= 0) {
+            apart();
+            continue;
+          }
+          const starts = [time(A.aff.startDate), time(B.aff.startDate)].filter((t) => t !== void 0);
+          const ends = [A.aff, B.aff].map((a) => a.isCurrent || !a.endDate ? void 0 : time(a.endDate));
+          const fromYear = starts.length ? utcYear(Math.max(...starts)) : void 0;
+          const ongoing = bothCurrent;
+          const endKnown = ends.filter((t) => t !== void 0);
+          const toYear = ongoing ? void 0 : endKnown.length ? utcYear(Math.min(...endKnown)) : void 0;
+          offer(
+            A.personId,
+            B.personId,
+            "co_tenure",
+            Math.max(Math.min(1, 0.25 + 0.05 * overlap) * sf, foundingWeight),
+            {
+              orgName: orgName2,
+              overlapMonths: Math.round(overlap),
+              fromYear,
+              toYear,
+              ongoing,
+              current,
+              ...shape,
+              text: founding ? `${foundingText}${yearSpan(fromYear, toYear, ongoing)}` : `Worked together at ${orgName2}${yearSpan(fromYear, toYear, ongoing)}`
+            }
+          );
+        }
+      } else {
+        const ra = yearRange(A.aff);
+        const rb = yearRange(B.aff);
+        const school = A.aff.nameRaw;
+        if (ra && rb) {
+          const overlap = Math.min(ra[1], rb[1]) - Math.max(ra[0], rb[0]);
+          if (overlap >= 0)
+            put(A.personId, B.personId, "same_school_cohort", 0.3, {
+              school,
+              year: Math.max(ra[0], rb[0]),
+              text: `Both at ${school} around ${Math.max(ra[0], rb[0])}`
+            });
+          else if (Math.abs(ra[1] - rb[1]) <= 2)
+            put(A.personId, B.personId, "same_school_cohort", 0.15, {
+              school,
+              withinTwoYears: true,
+              text: `Both went to ${school}, graduating within two years of each other`
+            });
+        } else {
+          put(A.personId, B.personId, "same_school_cohort", 0.12, {
+            school,
+            text: `Both went to ${school}`
+          });
+        }
+      }
+    }
+    for (const o of best.values()) put(o.a, o.b, o.type, o.weight, o.ev);
+  }
+  const threadCount = /* @__PURE__ */ new Map();
+  for (const t of input.threads) {
+    const ids = [...new Set(t.participantPersonIds.filter((id) => peopleIds.has(id)))];
+    if (ids.length < 2 || ids.length > 8) continue;
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) {
+        const [x, y] = ids[i] < ids[j] ? [ids[i], ids[j]] : [ids[j], ids[i]];
+        const cur = threadCount.get(`${x}|${y}`) ?? { n: 0 };
+        cur.n++;
+        if (t.lastMessageAt && (!cur.last || t.lastMessageAt > cur.last)) cur.last = t.lastMessageAt;
+        threadCount.set(`${x}|${y}`, cur);
+      }
+  }
+  for (const [k, { n, last }] of threadCount) {
+    const [x, y] = k.split("|");
+    put(x, y, "email_cothread", Math.min(0.8, 0.5 + 0.1 * (n - 1)), {
+      threads: n,
+      lastAt: last,
+      text: n === 1 ? "On the same email thread with you" : `On ${n} email threads with you`
+    });
+  }
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
+  for (const t of input.threads) {
+    const intro2 = t.introduction;
+    if (!intro2) continue;
+    const from = byId.get(intro2.introducerId);
+    if (!from) continue;
+    for (const id of intro2.introducedIds) {
+      const to = byId.get(id);
+      if (!to) continue;
+      put(from.id, to.id, "introduced_by", 0.85, {
+        introducerId: from.id,
+        at: intro2.at,
+        text: `${from.firstName} introduced you to ${to.firstName}`
+      });
+    }
+  }
+  const eventCount = /* @__PURE__ */ new Map();
+  for (const e of input.events) {
+    const ids = [...new Set(e.attendeePersonIds.filter((id) => peopleIds.has(id)))];
+    if (ids.length < 2 || ids.length > 8) continue;
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) {
+        const [x, y] = ids[i] < ids[j] ? [ids[i], ids[j]] : [ids[j], ids[i]];
+        const cur = eventCount.get(`${x}|${y}`) ?? { n: 0 };
+        cur.n++;
+        if (e.startAt && (!cur.last || e.startAt > cur.last)) cur.last = e.startAt;
+        eventCount.set(`${x}|${y}`, cur);
+      }
+  }
+  for (const [k, { n, last }] of eventCount) {
+    const [x, y] = k.split("|");
+    put(x, y, "meeting_coattendee", Math.min(0.9, 0.6 + 0.1 * (n - 1)), {
+      events: n,
+      lastAt: last,
+      text: n === 1 ? "In a meeting with you together" : `In ${n} meetings with you together`
+    });
+  }
+  return [...edges.values()];
+}
+function yearSpan(from, to, ongoing) {
+  if (from === void 0) return "";
+  if (ongoing) return ` since ${from}`;
+  if (to === void 0 || to === from) return ` in ${from}`;
+  return ` from ${from} to ${to}`;
+}
+function sizeClass(bucket2) {
+  if (!bucket2) return void 0;
+  if (["1-10", "2-10", "11-50"].includes(bucket2)) return "small";
+  if (["51-200", "201-500"].includes(bucket2)) return "mid";
+  return "large";
+}
+function groupPairs(members, strengthOf) {
+  const out = [];
+  if (members.length <= FULL_PAIRING_MAX) {
+    for (let i = 0; i < members.length; i++)
+      for (let j = i + 1; j < members.length; j++) out.push([members[i], members[j]]);
+    return out;
+  }
+  const ranked = [...members].sort(
+    (a, b) => (strengthOf.get(b.personId) ?? 0) - (strengthOf.get(a.personId) ?? 0) || (a.personId < b.personId ? -1 : 1)
+  );
+  const connectors = /* @__PURE__ */ new Set();
+  const seenPeople = /* @__PURE__ */ new Set();
+  for (const m of ranked) {
+    if (connectors.size >= CONNECTORS_PER_LARGE_GROUP) break;
+    if (seenPeople.has(m.personId)) continue;
+    seenPeople.add(m.personId);
+    connectors.add(m);
+  }
+  const list3 = [...connectors];
+  for (let i = 0; i < list3.length; i++)
+    for (let j = i + 1; j < list3.length; j++) out.push([list3[i], list3[j]]);
+  for (const m of members) {
+    if (connectors.has(m)) continue;
+    for (const c of list3) out.push([c, m]);
+  }
+  return out;
+}
+
+// packages/core/src/graph/ties.ts
+var TIE_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee",
+  "introduced_by",
+  "linkedin_mutual",
+  "village_path",
+  "co_tenure",
+  "same_school_cohort",
+  "same_current_company",
+  "linkedin_recommendation",
+  "linkedin_engagement",
+  "linkedin_mention",
+  "common_contacts",
+  "student_says_close",
+  "instagram_mutual",
+  "instagram_follow",
+  "x_mutual",
+  "x_follow"
+];
+var HOP_WEIGHTS = {
+  /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
+  mutual: 0.3,
+  /**
+   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
+   * as the less selective of the two follows more accounts (`socialFollowWeight`).
+   */
+  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
+  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
+  socialFollow: 0.1,
+  recommendation: 0.85,
+  /** divided by (people tagged − 1) beyond two */
+  mention: 0.6,
+  studentSaysClose: 0.8,
+  engagement: {
+    /** kind weights in E */
+    comment: 1,
+    reply: 1.5,
+    repost: 1,
+    reaction: 0.1,
+    /** w = scale · (1 − e^(−E/saturation)), then capped */
+    scale: 0.75,
+    saturation: 3,
+    /**
+     * one-way engagement counts only toward a hop whose second person did the engaging (they know the first, so the
+     * intro lands), never the other way, which is how fans look (`pKnowDirected`)
+     */
+    oneWayCap: 0.25,
+    reciprocalCap: 0.5,
+    /** reactions alone add at most this much E */
+    reactionCap: 1,
+    /** below this audience, no popularity discount */
+    audience: 2e3,
+    /** popularity when the post author's followers are not known yet */
+    unknownPopularity: 0.25,
+    /** a reactions page this full marks a serial liker, whose reactions count this much */
+    serialLiker: 60,
+    serialLikerFactor: 0.5,
+    /** recency of an item: within 12 months, within 24, older or undated */
+    recent: 1,
+    lastYear: 0.6,
+    old: 0.35
+  },
+  /** w = scale · (1 − e^(−S/saturation)), S = Σ the weaker tie of each common contact */
+  commonContacts: { scale: 0.5, saturation: 2 },
+  /** a pair is "fading" when its newest evidence is older than this many times its usual gap (and 90 days) */
+  fadingGaps: 8
+};
+var TIE_HALF_LIFE_YEARS = {
+  email_exchange: 2,
+  email_cc: 2,
+  email_cothread: 2,
+  meeting_coattendee: 2,
+  introduced_by: 2,
+  linkedin_recommendation: 5
+  // a mention in a post counts however old the post is: naming someone publicly says the two know each other
+};
+var ROUTABLE_TIE_KINDS = /* @__PURE__ */ new Set([
+  "email_exchange",
+  "email_cc",
+  "meeting_coattendee",
+  "introduced_by",
+  "linkedin_mutual",
+  "linkedin_recommendation",
+  "student_says_close",
+  "instagram_mutual",
+  "x_mutual"
+]);
+var SUPPORT_ONLY_TIE_KINDS = /* @__PURE__ */ new Set([
+  "linkedin_engagement",
+  "linkedin_mention",
+  "common_contacts",
+  "instagram_follow",
+  "x_follow"
+]);
+var TIE_CONFIDENCE = {
+  email_exchange: 0.95,
+  email_cc: 0.85,
+  email_cothread: 0.5,
+  meeting_coattendee: 0.8,
+  introduced_by: 0.95,
+  linkedin_mutual: 0.95,
+  village_path: 0.7,
+  // the affiliation kinds depend on the overlap and the employer's size; these are their typical values, used for
+  // edges stored before confidences existed
+  co_tenure: 0.5,
+  same_school_cohort: 0.25,
+  same_current_company: 0.35,
+  linkedin_recommendation: 0.95,
+  linkedin_engagement: 0.9,
+  linkedin_mention: 0.9,
+  common_contacts: 0.6,
+  student_says_close: 0.9,
+  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
+  instagram_mutual: 0.9,
+  instagram_follow: 0.9,
+  x_mutual: 0.9,
+  x_follow: 0.9
+};
+var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set([
+  "linkedin_mutual",
+  "instagram_mutual",
+  "x_mutual"
+]);
+function socialFollowWeight(followingA, followingB) {
+  const { base: base2, selective, floor } = HOP_WEIGHTS.socialMutual;
+  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
+  if (!known.length) return base2;
+  const busiest = Math.max(...known);
+  if (busiest <= selective) return base2;
+  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
+}
+function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOrg) {
+  const bucket2 = typeof ev.sizeBucket === "string" ? ev.sizeBucket : void 0;
+  const size = sizeClass(bucket2);
+  const big = bigOrg ?? (!!bucket2 && BIG_ORG.has(bucket2));
+  const together = kind === "same_current_company" || kind === "co_tenure" && !ev.apart;
+  if (together && !big && ev.cofounders === true) return 0.9;
+  if (together && !big && ev.leaders === true) return 0.8;
+  if (kind === "co_tenure") {
+    const months = typeof ev.overlapMonths === "number" ? ev.overlapMonths : 0;
+    let c = Math.min(0.8, 0.3 + 0.05 * months);
+    if (big) c *= 0.5;
+    if (bucket2 === "10001+") c *= 0.7;
+    if (size === "small") c *= 1.3;
+    else if (bucket2 === "51-200") c *= 1.1;
+    if (typeof ev.toYear === "number" && ev.toYear < now.getUTCFullYear() - 10) c *= 0.6;
+    if (ev.peers === "same") c *= 1.15;
+    else if (ev.peers === "gap") c *= 0.8;
+    if (ev.sameFunction === true) c *= 1.1;
+    return Math.min(0.9, c);
+  }
+  if (kind === "same_current_company") {
+    if (size === "small") return 0.8;
+    if (size === "mid") return 0.45;
+    if (!bucket2 && !big && ev.tiny === true) return 0.45;
+    return big ? 0.175 : 0.35;
+  }
+  if (kind === "same_school_cohort")
+    return typeof ev.year === "number" ? 0.4 : ev.withinTwoYears ? 0.25 : 0.1;
+  return TIE_CONFIDENCE[kind];
+}
+var DAY9 = 864e5;
+var YEAR = 365.25 * DAY9;
+var GROUP_MAX = 8;
+var BIG_ORG = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
+var pairKey = (a, b) => a < b ? [a, b] : [b, a];
+function maxIso(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return a > b ? a : b;
+}
+function minIso(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return a < b ? a : b;
+}
+function inferTies(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const people = input.people.filter((p2) => p2.isHuman && !p2.hiddenAt);
+  const ids = new Set(people.map((p2) => p2.id));
+  const byEmail = /* @__PURE__ */ new Map();
+  for (const p2 of people)
+    for (const e of [p2.primaryEmail, ...p2.emails]) if (e) byEmail.set(normalizeEmail(e), p2.id);
+  const ties = /* @__PURE__ */ new Map();
+  const put = (a, b, kind, weight, confidence, evidence, firstSeenAt, lastSeenAt2) => {
+    if (a === b || !ids.has(a) || !ids.has(b)) return;
+    const [x, y] = pairKey(a, b);
+    const id = `${x}|${y}|${kind}`;
+    const cur = ties.get(id);
+    if (cur && cur.weight * cur.confidence >= weight * confidence) return;
+    ties.set(id, {
+      id,
+      userId: input.userId,
+      aId: x,
+      bId: y,
+      kind,
+      weight: Math.min(1, Math.max(0, weight)),
+      confidence: Math.min(1, Math.max(0, confidence)),
+      evidence,
+      firstSeenAt,
+      lastSeenAt: lastSeenAt2
+    });
+  };
+  const orgByName = /* @__PURE__ */ new Map();
+  for (const o of input.organizations.values())
+    orgByName.set(o.nameNormalized || normalizeCompany(o.name), o.sizeBucket);
+  const big = (orgName) => {
+    const name = typeof orgName === "string" ? orgName : "";
+    const bucket2 = orgByName.get(normalizeCompany(name)) ?? knownSizeBucket(name);
+    return !!bucket2 && BIG_ORG.has(bucket2);
+  };
+  for (const e of inferEdges({ ...input, threads: [], events: [] })) {
+    const ev = e.evidence;
+    if (e.type === "co_tenure" || e.type === "same_current_company") {
+      const isBig = typeof ev.sizeBucket === "string" ? void 0 : big(ev.orgName);
+      put(e.personAId, e.personBId, e.type, e.weight, affiliationConfidence(e.type, ev, now, isBig), ev);
+    } else if (e.type === "same_school_cohort") {
+      put(
+        e.personAId,
+        e.personBId,
+        "same_school_cohort",
+        e.weight,
+        affiliationConfidence(e.type, ev, now),
+        ev
+      );
+    }
+  }
+  const msgsByThread = /* @__PURE__ */ new Map();
+  for (const m of input.messages ?? []) {
+    if (m.isAutomated) continue;
+    const arr2 = msgsByThread.get(m.threadId) ?? [];
+    arr2.push(m);
+    msgsByThread.set(m.threadId, arr2);
+  }
+  const bump = (map, a, b, at2, thread) => {
+    if (a === b || !ids.has(a) || !ids.has(b)) return;
+    const [x, y] = pairKey(a, b);
+    const k = `${x}|${y}`;
+    const c = map.get(k) ?? { n: 0, threads: /* @__PURE__ */ new Set() };
+    if (thread) {
+      if (c.threads.has(thread)) {
+        c.last = maxIso(c.last, at2);
+        return;
+      }
+      c.threads.add(thread);
+    }
+    c.n++;
+    c.first = minIso(c.first, at2);
+    c.last = maxIso(c.last, at2);
+    map.set(k, c);
+  };
+  const exchange = /* @__PURE__ */ new Map();
+  const cc = /* @__PURE__ */ new Map();
+  const cothread = /* @__PURE__ */ new Map();
+  for (const t of input.threads) {
+    const parts = [...new Set(t.participantPersonIds.filter((id) => ids.has(id)))];
+    if (parts.length > GROUP_MAX) continue;
+    const msgs = msgsByThread.get(t.id);
+    if (!msgs?.length) {
+      for (let i = 0; i < parts.length; i++)
+        for (let j = i + 1; j < parts.length; j++)
+          bump(cothread, parts[i], parts[j], t.lastMessageAt, t.id);
+      continue;
+    }
+    const senders = /* @__PURE__ */ new Set();
+    for (const m of msgs) {
+      if (m.direction !== "inbound") continue;
+      const from = m.fromPersonId ?? byEmail.get(normalizeEmail(m.fromEmail));
+      if (!from || !ids.has(from)) continue;
+      senders.add(from);
+      const recipients = [...m.toEmails, ...m.ccEmails];
+      if (recipients.length > GROUP_MAX) continue;
+      for (const r of recipients) {
+        const to = byEmail.get(normalizeEmail(r));
+        if (to) bump(cc, from, to, m.sentAt);
+      }
+    }
+    const lastAt = msgs.reduce((a, m) => maxIso(a, m.sentAt), t.lastMessageAt);
+    const s = [...senders];
+    for (let i = 0; i < s.length; i++)
+      for (let j = i + 1; j < s.length; j++) bump(exchange, s[i], s[j], lastAt, t.id);
+    const receivers = parts.filter((p2) => !senders.has(p2));
+    for (let i = 0; i < receivers.length; i++)
+      for (let j = i + 1; j < receivers.length; j++)
+        bump(cothread, receivers[i], receivers[j], lastAt, t.id);
+  }
+  for (const [k, c] of exchange) {
+    const [x, y] = k.split("|");
+    put(
+      x,
+      y,
+      "email_exchange",
+      Math.min(0.9, 0.6 + 0.1 * (c.n - 1)),
+      TIE_CONFIDENCE.email_exchange,
+      {
+        threads: c.n,
+        lastAt: c.last,
+        text: c.n === 1 ? "Both wrote on an email thread with you" : `Both wrote on ${c.n} email threads with you`
+      },
+      c.first,
+      c.last
+    );
+  }
+  for (const [k, c] of cc) {
+    const [x, y] = k.split("|");
+    put(
+      x,
+      y,
+      "email_cc",
+      Math.min(0.7, 0.45 + 0.05 * (c.n - 1)),
+      TIE_CONFIDENCE.email_cc,
+      {
+        messages: c.n,
+        lastAt: c.last,
+        text: c.n === 1 ? "Copied on an email to you" : `Copied on ${c.n} emails to you`
+      },
+      c.first,
+      c.last
+    );
+  }
+  for (const [k, c] of cothread) {
+    const [x, y] = k.split("|");
+    put(
+      x,
+      y,
+      "email_cothread",
+      Math.min(0.5, 0.3 + 0.1 * (c.n - 1)),
+      TIE_CONFIDENCE.email_cothread,
+      {
+        threads: c.n,
+        lastAt: c.last,
+        text: c.n === 1 ? "On the same email thread with you" : `On ${c.n} email threads with you`
+      },
+      c.first,
+      c.last
+    );
+  }
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
+  for (const t of input.threads) {
+    const intro2 = t.introduction;
+    if (!intro2) continue;
+    const from = byId.get(intro2.introducerId);
+    if (!from) continue;
+    for (const id of intro2.introducedIds) {
+      const to = byId.get(id);
+      if (!to) continue;
+      put(
+        from.id,
+        to.id,
+        "introduced_by",
+        0.85,
+        TIE_CONFIDENCE.introduced_by,
+        {
+          introducerId: from.id,
+          at: intro2.at,
+          lastAt: intro2.at,
+          text: `${from.firstName} introduced you to ${to.firstName}`
+        },
+        intro2.at,
+        intro2.at
+      );
+    }
+  }
+  const meetings = /* @__PURE__ */ new Map();
+  for (const e of input.events) {
+    if (e.status === "cancelled") continue;
+    const size = e.attendees.length || e.attendeePersonIds.length;
+    if (size > GROUP_MAX) continue;
+    const declined = new Set(
+      e.attendees.filter((a) => a.responseStatus === "declined").map((a) => byEmail.get(normalizeEmail(a.email))).filter((x) => !!x)
+    );
+    const att = [...new Set(e.attendeePersonIds.filter((id) => ids.has(id) && !declined.has(id)))];
+    for (let i = 0; i < att.length; i++)
+      for (let j = i + 1; j < att.length; j++) bump(meetings, att[i], att[j], e.startAt, e.id);
+  }
+  for (const [k, c] of meetings) {
+    const [x, y] = k.split("|");
+    put(
+      x,
+      y,
+      "meeting_coattendee",
+      Math.min(0.9, 0.6 + 0.1 * (c.n - 1)),
+      TIE_CONFIDENCE.meeting_coattendee,
+      {
+        events: c.n,
+        lastAt: c.last,
+        text: c.n === 1 ? "In a meeting with you together" : `In ${c.n} meetings with you together`
+      },
+      c.first,
+      c.last
+    );
+  }
+  for (const m of input.mutuals ?? [])
+    put(
+      m.aId,
+      m.bId,
+      "linkedin_mutual",
+      HOP_WEIGHTS.mutual,
+      TIE_CONFIDENCE.linkedin_mutual,
+      {
+        source: "unipile",
+        text: "Connected on LinkedIn"
+      },
+      m.seenAt,
+      m.seenAt
+    );
+  for (const v of input.villagePaths ?? [])
+    put(
+      v.introducerId,
+      v.targetId,
+      "village_path",
+      Math.min(1, Math.max(0, v.warmth)),
+      TIE_CONFIDENCE.village_path,
+      {
+        source: "village",
+        introducerId: v.introducerId,
+        warmth: v.warmth,
+        text: "Know each other (via the Warm-intro service)"
+      },
+      v.seenAt,
+      v.seenAt
+    );
+  if (input.evidence)
+    for (const t of pairEvidenceTies({ ...input.evidence, userId: input.userId, people: ids, now }))
+      put(t.aId, t.bId, t.kind, t.weight, t.confidence, t.evidence, t.firstSeenAt, t.lastSeenAt);
+  return [...ties.values()];
+}
+function decayedTieWeight(t, now = /* @__PURE__ */ new Date()) {
+  const halfLife = TIE_HALF_LIFE_YEARS[t.kind];
+  if (!halfLife || !t.lastSeenAt) return t.weight;
+  const at2 = new Date(t.lastSeenAt).getTime();
+  if (Number.isNaN(at2)) return t.weight;
+  const years = Math.max(0, now.getTime() - at2) / YEAR;
+  return t.weight * 0.5 ** (years / halfLife);
+}
+var zeroCounts = () => ({ comments: 0, replies: 0, reposts: 0, reactions: 0 });
+function engagementScore(items, ctx = {}) {
+  const W = HOP_WEIGHTS.engagement;
+  const now = (ctx.now ?? /* @__PURE__ */ new Date()).getTime();
+  const seen = /* @__PURE__ */ new Set();
+  const counts = {};
+  const reactionsE = {};
+  const otherE = {};
+  let popularityKnown = true;
+  let newestAt;
+  let firstAt;
+  let dated = 0;
+  const writers = /* @__PURE__ */ new Set();
+  for (const it of items) {
+    const ref = `${it.actorId}|${it.kind}|${it.commentId ?? it.postId}`;
+    if (seen.has(ref) || it.actorId === it.otherId) continue;
+    seen.add(ref);
+    const followers = ctx.followers?.get(it.postAuthorId);
+    if (followers === void 0) popularityKnown = false;
+    const share = followers === void 0 ? W.unknownPopularity : W.audience / Math.max(W.audience, followers);
+    const t = it.at ? Date.parse(it.at) : Number.NaN;
+    const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY9) : Number.POSITIVE_INFINITY;
+    const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
+    if (Number.isFinite(t)) {
+      dated++;
+      const iso5 = new Date(t).toISOString();
+      newestAt = maxIso(newestAt, iso5);
+      firstAt = minIso(firstAt, iso5);
+    }
+    const c = counts[it.actorId] ??= zeroCounts();
+    if (it.kind === "reaction") {
+      c.reactions++;
+      const volume = ctx.reactionVolume?.get(it.actorId) ?? 0;
+      const liker = volume >= W.serialLiker ? W.serialLikerFactor : 1;
+      reactionsE[it.actorId] = (reactionsE[it.actorId] ?? 0) + W.reaction * share * recency2 * liker;
+      continue;
+    }
+    if (it.kind === "comment") c.comments++;
+    else if (it.kind === "reply") c.replies++;
+    else c.reposts++;
+    writers.add(it.actorId);
+    otherE[it.actorId] = (otherE[it.actorId] ?? 0) + W[it.kind] * Math.sqrt(share) * recency2;
+  }
+  const curve = (e) => W.scale * (1 - Math.exp(-e / W.saturation));
+  const eBy = {};
+  const wBy = {};
+  for (const a of Object.keys(counts)) {
+    eBy[a] = (otherE[a] ?? 0) + Math.min(W.reactionCap, reactionsE[a] ?? 0);
+    wBy[a] = Math.min(W.oneWayCap, curve(eBy[a]));
+  }
+  const E = Object.values(eBy).reduce((acc, e) => acc + e, 0);
+  const reciprocal = writers.size >= 2;
+  const w = reciprocal ? Math.min(popularityKnown ? W.reciprocalCap : W.oneWayCap, curve(E)) : 0;
+  return { E, w, wBy, reciprocal, popularityKnown, counts, newestAt, firstAt, dated };
+}
+function pKnowDirected(pair, _fromId, toId) {
+  let p2 = Math.max(0, Math.min(1, pair.weight));
+  for (const t of pair.ties) {
+    if (t.kind === "instagram_follow" || t.kind === "x_follow") {
+      const ev2 = t.evidence;
+      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
+      continue;
+    }
+    if (t.kind !== "linkedin_engagement") continue;
+    const ev = t.evidence;
+    if (ev.reciprocal) continue;
+    const w = ev.wBy?.[toId] ?? 0;
+    if (w > 0) p2 = 1 - (1 - p2) * (1 - Math.min(1, w * t.confidence));
+  }
+  return p2;
+}
+function pairEvidenceTies(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const out = /* @__PURE__ */ new Map();
+  const ok = (a, b) => a !== b && input.people.has(a) && input.people.has(b);
+  const put = (t, a, b) => {
+    if (!ok(a, b)) return;
+    const [x, y] = pairKey(a, b);
+    const id = `${x}|${y}|${t.kind}`;
+    const cur = out.get(id);
+    if (cur && cur.weight * cur.confidence >= t.weight * t.confidence) return;
+    out.set(id, { ...t, id, userId: input.userId, aId: x, bId: y });
+  };
+  const byPair = /* @__PURE__ */ new Map();
+  for (const it of input.engagement ?? []) {
+    if (!ok(it.actorId, it.otherId)) continue;
+    const [x, y] = pairKey(it.actorId, it.otherId);
+    const k = `${x}|${y}`;
+    const arr2 = byPair.get(k) ?? [];
+    arr2.push(it);
+    byPair.set(k, arr2);
+  }
+  for (const [k, items] of byPair) {
+    const [x, y] = k.split("|");
+    const sc = engagementScore(items, {
+      followers: input.followers,
+      reactionVolume: input.reactionVolume,
+      now
+    });
+    if (sc.E <= 0) continue;
+    put(
+      {
+        kind: "linkedin_engagement",
+        // the pair as a whole: reciprocal engagement only; one-way acts count per direction (pKnowDirected)
+        weight: sc.w,
+        confidence: TIE_CONFIDENCE.linkedin_engagement,
+        evidence: {
+          source: "linkedin",
+          counts: sc.counts,
+          wBy: Object.fromEntries(Object.entries(sc.wBy).map(([id, w]) => [id, Math.round(w * 1e4) / 1e4])),
+          reciprocal: sc.reciprocal,
+          popularityKnown: sc.popularityKnown,
+          E: Math.round(sc.E * 1e3) / 1e3,
+          items: sc.dated,
+          firstAt: sc.firstAt,
+          lastAt: sc.newestAt,
+          text: sc.reciprocal ? "Comment on each other’s LinkedIn posts" : "Engage with each other on LinkedIn"
+        },
+        firstSeenAt: sc.firstAt,
+        lastSeenAt: sc.newestAt
+      },
+      x,
+      y
+    );
+  }
+  for (const r of input.recommendations ?? []) {
+    const at2 = r.year ? `${r.year}-07-01T00:00:00.000Z` : void 0;
+    put(
+      {
+        kind: "linkedin_recommendation",
+        weight: HOP_WEIGHTS.recommendation,
+        confidence: TIE_CONFIDENCE.linkedin_recommendation,
+        evidence: {
+          source: "linkedin",
+          authorId: r.authorId,
+          subjectId: r.subjectId,
+          ...r.year ? { year: r.year } : {},
+          ...r.caption ? { caption: r.caption.slice(0, 80) } : {},
+          text: "Recommended on LinkedIn"
+        },
+        firstSeenAt: at2,
+        lastSeenAt: at2
+      },
+      r.authorId,
+      r.subjectId
+    );
+  }
+  for (const m of input.mentions ?? []) {
+    const tagged = Math.max(1, m.tagged);
+    put(
+      {
+        kind: "linkedin_mention",
+        weight: HOP_WEIGHTS.mention / Math.max(1, tagged - 1),
+        confidence: TIE_CONFIDENCE.linkedin_mention,
+        evidence: {
+          source: "linkedin",
+          authorId: m.authorId,
+          mentionedId: m.mentionedId,
+          postId: m.postId,
+          tagged,
+          lastAt: m.at,
+          text: "Mentioned in a LinkedIn post"
+        },
+        firstSeenAt: m.at,
+        lastSeenAt: m.at
+      },
+      m.authorId,
+      m.mentionedId
+    );
+  }
+  for (const s of input.studentSays ?? [])
+    put(
+      {
+        kind: "student_says_close",
+        weight: HOP_WEIGHTS.studentSaysClose,
+        confidence: TIE_CONFIDENCE.student_says_close,
+        evidence: { source: "student", at: s.at, text: "You said they’re close" },
+        firstSeenAt: s.at,
+        lastSeenAt: s.at
+      },
+      s.aId,
+      s.bId
+    );
+  return [...out.values()];
+}
+function combineTies(ties, now = /* @__PURE__ */ new Date()) {
+  return mergeTies(/* @__PURE__ */ new Map(), ties, now);
+}
+function mergeTies(pairs, ties, now = /* @__PURE__ */ new Date()) {
+  const out = new Map(pairs);
+  for (const t of ties) {
+    const [a, b] = pairKey(t.aId, t.bId);
+    const k = `${a}|${b}`;
+    const prev = out.get(k);
+    if (prev?.ties.some((x) => x.id === t.id)) continue;
+    const cur = prev ? { ...prev, kinds: [...prev.kinds], ties: [...prev.ties] } : { aId: a, bId: b, weight: 0, confidence: 0, kinds: [], ties: [] };
+    const wc = Math.min(1, decayedTieWeight(t, now) * t.confidence);
+    cur.weight = 1 - (1 - cur.weight) * (1 - wc);
+    cur.confidence = 1 - (1 - cur.confidence) * (1 - t.confidence);
+    if (!cur.kinds.includes(t.kind)) cur.kinds.push(t.kind);
+    cur.ties.push(t);
+    cur.lastSeenAt = maxIso(cur.lastSeenAt, t.lastSeenAt);
+    out.set(k, cur);
+  }
+  return out;
+}
+function withCommonContacts(pairs, now = /* @__PURE__ */ new Date()) {
+  const adj = /* @__PURE__ */ new Map();
+  const link = (a, b, w) => {
+    let m = adj.get(a);
+    if (!m) adj.set(a, m = /* @__PURE__ */ new Map());
+    m.set(b, w);
+  };
+  for (const p2 of pairs.values()) {
+    const real = p2.ties.filter((t) => ROUTABLE_TIE_KINDS.has(t.kind));
+    if (!real.length) continue;
+    const w = 1 - real.reduce((acc, t) => acc * (1 - Math.min(1, decayedTieWeight(t, now) * t.confidence)), 1);
+    link(p2.aId, p2.bId, w);
+    link(p2.bId, p2.aId, w);
+  }
+  const C2 = HOP_WEIGHTS.commonContacts;
+  const add2 = [];
+  for (const p2 of pairs.values()) {
+    if (p2.kinds.includes("common_contacts") || !isRoutable(p2)) continue;
+    const na = adj.get(p2.aId);
+    const nb = adj.get(p2.bId);
+    if (!na || !nb) continue;
+    const [small, big] = na.size <= nb.size ? [na, nb] : [nb, na];
+    const common = [];
+    for (const [c, wa] of small) {
+      if (c === p2.aId || c === p2.bId) continue;
+      const wb = big.get(c);
+      if (wb !== void 0) common.push({ id: c, w: Math.min(wa, wb) });
+    }
+    if (!common.length) continue;
+    const S = common.reduce((acc, c) => acc + c.w, 0);
+    common.sort((x, y) => y.w - x.w || x.id.localeCompare(y.id));
+    add2.push({
+      id: `${p2.aId}|${p2.bId}|common_contacts`,
+      userId: p2.ties[0]?.userId ?? "",
+      aId: p2.aId,
+      bId: p2.bId,
+      kind: "common_contacts",
+      weight: C2.scale * (1 - Math.exp(-S / C2.saturation)),
+      confidence: TIE_CONFIDENCE.common_contacts,
+      evidence: {
+        n: common.length,
+        ids: common.slice(0, 5).map((c) => c.id),
+        S: Math.round(S * 1e3) / 1e3,
+        text: common.length === 1 ? "One contact in common" : `${common.length} contacts in common`
+      }
+    });
+  }
+  return add2.length ? mergeTies(pairs, add2, now) : pairs;
+}
+function pairFading(pair, now = /* @__PURE__ */ new Date()) {
+  let fading = false;
+  for (const t of pair.ties) {
+    if (!TIE_HALF_LIFE_YEARS[t.kind] && t.kind !== "linkedin_engagement") continue;
+    const ev = t.evidence;
+    const n = [ev.threads, ev.events, ev.messages, ev.items].find((x) => typeof x === "number");
+    const first = Date.parse(t.firstSeenAt ?? (typeof ev.firstAt === "string" ? ev.firstAt : ""));
+    const last = Date.parse(t.lastSeenAt ?? (typeof ev.lastAt === "string" ? ev.lastAt : ""));
+    if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
+    const gap2 = (last - first) / (n - 1);
+    const quiet = now.getTime() - last;
+    if (quiet <= Math.max(90 * DAY9, HOP_WEIGHTS.fadingGaps * gap2)) return false;
+    fading = true;
+  }
+  return fading;
+}
+function isRoutable(pair) {
+  if (pair.kinds.some((k) => ROUTABLE_TIE_KINDS.has(k))) return true;
+  if (!pair.kinds.some((k) => SUPPORT_ONLY_TIE_KINDS.has(k))) return pair.confidence >= 0.5;
+  if (!pair.ties) return false;
+  const c = pair.ties.filter((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)).reduce((acc, t) => acc * (1 - t.confidence), 1);
+  return 1 - c >= 0.5;
 }
 
 // supabase/functions/_shared/social/ties.ts
@@ -29054,17 +28987,45 @@ var INTERACTION_KINDS = [
   "email_cothread",
   "meeting_coattendee"
 ];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
 var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
 var TIE_GROUPS = [
   { name: "interaction", kinds: INTERACTION_KINDS },
   { name: "employment", kinds: ["co_tenure", "same_current_company"] },
-  { name: "education", kinds: ["same_school_cohort"] }
+  { name: "education", kinds: ["same_school_cohort"] },
+  { name: "same_city", kinds: ["same_city"] }
 ];
 var TIE_PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.school, p.strength, p.hidden_at,
+  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.school, p.strength, p.hidden_at,
   p.merged_into, p.deleted_at`;
 var GROUP_MAX2 = 8;
+var SAME_CITY_MAX = 60;
+function sameCityTies(people) {
+  const byCity = /* @__PURE__ */ new Map();
+  for (const p2 of people) {
+    const city = (p2.location ?? "").toLowerCase().split(",")[0].replace(/\s+/g, " ").trim();
+    if (!city || city.length < 2) continue;
+    const arr2 = byCity.get(city) ?? [];
+    arr2.push(p2.id);
+    byCity.set(city, arr2);
+  }
+  const out = [];
+  for (const [city, ids] of byCity) {
+    if (ids.length > SAME_CITY_MAX) continue;
+    const sorted = [...ids].sort();
+    for (let i = 0; i < sorted.length; i++)
+      for (let j = i + 1; j < sorted.length; j++)
+        out.push({
+          a: sorted[i],
+          b: sorted[j],
+          kind: "same_city",
+          weight: 0.05,
+          confidence: 0.1,
+          evidence: { city, text: "Live in the same city" }
+        });
+  }
+  return out;
+}
 async function refreshTies(db2, userId, now, scope = {}) {
   const scoped = !!scope.personIds;
   const focus = scope.personIds ?? [];
@@ -29130,7 +29091,7 @@ async function refreshTies(db2, userId, now, scope = {}) {
     })),
     attendeePersonIds: e.attendee_person_ids
   }));
-  const narrow = scoped && !employment && !education;
+  const narrow = scoped && !employment && !education && !keep2.has("same_city");
   const near = new Set(focus);
   const addrs2 = /* @__PURE__ */ new Set();
   if (narrow) {
@@ -29230,6 +29191,7 @@ async function refreshTies(db2, userId, now, scope = {}) {
       });
     }
   }
+  if (keep2.has("same_city")) out.push(...sameCityTies(people.filter((p2) => !p2.hiddenAt)).filter(inFocus));
   for (const part2 of chunks(out, 500)) await upsertTies(db2, userId, part2, now);
   const upserted = out.length;
   const kinds = [...keep2];
@@ -32307,8 +32269,6 @@ async function gatherFrom(sources, plan2, ctx) {
 
 // supabase/functions/_shared/sourcing/warmth.ts
 var WARM_SCORE = 40;
-var MAX_BRIDGE_USES = 3;
-var BIG_EMPLOYER_PEOPLE = 15;
 var KNOWN_SCORE = 20;
 var TIER_BONUS = { 1: 0.6, 2: 0.45, 3: 0.3, 4: 0.15, 5: 0 };
 var PUBLIC_MAIL = /^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|mac|aol|proton|protonmail|msn|comcast|ymail|gmx|hey)\./i;
@@ -32532,24 +32492,17 @@ function recentGrad(text4, year) {
   }
   return false;
 }
-function bridgeUse(w, uses) {
-  if (w.bridge && uses) uses.set(w.bridge.personId, (uses.get(w.bridge.personId) ?? 0) + 1);
-  return w;
-}
 function warmthOf(c, input) {
   const { student, known, warm } = input;
   const text4 = candidateText(c);
   const name = c.firstName ?? c.name.split(/\s+/).find((w) => !/^(dr|prof|professor|mr|ms|mrs|mx)\.?$/i.test(w)) ?? c.name;
-  const knows = (id) => !input.really || input.really.has(id);
-  const free = (id) => (input.uses?.get(id) ?? 0) < MAX_BRIDGE_USES;
-  const big = (o) => (input.connections?.get(orgBase(o))?.length ?? 0) >= BIG_EMPLOYER_PEOPLE;
-  if (known && (known.score ?? 0) >= KNOWN_SCORE && knows(known.personId))
+  if (known && (known.score ?? 0) >= KNOWN_SCORE)
     return { tier: 1, why: `You've talked with ${name} before` };
   const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));
   const bigOrg = (o) => isSchoolOrg(o, student.school);
   const theirOrgs = orgsOf(c).filter((o) => !bigOrg(o));
   let where;
-  const bridge = [...warm].filter((w) => w.score >= WARM_SCORE && knows(w.personId) && free(w.personId)).sort((a, b) => b.score - a.score).find((w) => {
+  const bridge = [...warm].filter((w) => w.score >= WARM_SCORE).sort((a, b) => b.score - a.score).find((w) => {
     for (const mine of orgNames(w.org).filter((o) => !bigOrg(o))) {
       const hit = theirOrgs.find((o) => sameOrg(mine, o));
       if (hit) {
@@ -32566,15 +32519,13 @@ function warmthOf(c, input) {
     return {
       tier: 2,
       why: `${bridgeFirst} is close to you and also at ${where}, so ask for an intro`,
-      bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score },
-      // close to the student, but at a big employer: knowing someone there is far from sure
-      ...big(where) ? { weak: true } : {}
+      bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score }
     };
   }
   if (input.connections) {
     for (const o of theirOrgs) {
       const there = (input.connections.get(orgBase(o)) ?? []).find(
-        (w) => w.personId !== known?.personId && knows(w.personId) && free(w.personId) && orgNames(w.org).some((mine) => sameOrg(mine, o))
+        (w) => w.personId !== known?.personId && orgNames(w.org).some((mine) => sameOrg(mine, o))
       );
       if (!there) continue;
       const first = there.name.split(/\s+/)[0] ?? there.name;
@@ -33495,6 +33446,15 @@ function inviteRefusal(status, body2, opts = {}) {
 }
 
 // supabase/functions/_shared/sending/send.ts
+var SOON_MS = 9e4;
+var NOT_SENT_LATER = "not_sent_later";
+function orbitTimed(approvals, hash) {
+  const last = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash);
+  if (!last || last.details?.picked_time === true) return false;
+  const at2 = typeof last.details?.send_at === "string" ? Date.parse(last.details.send_at) : Number.NaN;
+  if (!Number.isFinite(at2)) return false;
+  return at2 - new Date(last.created_at).getTime() > SOON_MS;
+}
 var LINKEDIN_CONFIRM_MS = 15 * 6e4;
 var PACED_CLICK_SKEW_MS = 10 * 6e4;
 var PACED_ROLL_CODES = /* @__PURE__ */ new Set([
@@ -33513,7 +33473,9 @@ async function loadUser(db2, userId) {
     select email, full_name, first_name, timezone, autonomy_level, settings from orbit.users where id = ${userId}::uuid`;
   return u2;
 }
+var PACING_CAPS = /* @__PURE__ */ new Set(["daily_send_cap_gmail", "daily_send_cap_linkedin"]);
 function ownCap(settings, key2, tableCap) {
+  if (!PACING_ENABLED && PACING_CAPS.has(key2)) return tableCap;
   const v = Number(settings?.[key2]);
   return Number.isFinite(v) && v >= 1 ? Math.min(Math.floor(v), tableCap) : tableCap;
 }
@@ -33661,7 +33623,7 @@ ${d.body}`)) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "not_approved", was: "agent_approval" });
     return { status: "held", reason: "not_approved" };
   }
-  const paced = d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
+  const paced = PACING_ENABLED && d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
@@ -33676,6 +33638,11 @@ ${d.body}`)) {
   if (!userApproved) {
     await settle2("draft", { error: "not_approved" });
     return { status: "held", reason: "not_approved" };
+  }
+  if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
+    await settle2("draft", { error: NOT_SENT_LATER });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: NOT_SENT_LATER });
+    return { status: "held", reason: NOT_SENT_LATER };
   }
   const meta2 = d.ask ?? {};
   const violations = checkSend(
@@ -33721,6 +33688,11 @@ ${d.body}`)) {
   const zone = validZone(u2.timezone) ?? "America/New_York";
   const cap = await capReached(db2, userId, d, now, u2);
   if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
+  if (cap && !PACING_ENABLED) {
+    await settle2("draft", { error: cap });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap });
+    return { status: "held", reason: cap };
+  }
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
@@ -39347,7 +39319,6 @@ for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
 var TIE_MODEL_VERSION = "tie-v2";
 var DAY14 = 864e5;
 var YEAR_DAYS = 365;
-var CITY_SHARE = 0.25;
 var TIE_FEATURES = [
   "log_days_last",
   "log_days_first",
@@ -39589,11 +39560,10 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   const latencies = messages.filter((m) => m.direction === "in" && m.isReplyLatencyHours !== void 0 && m.isReplyLatencyHours >= 0).map((m) => m.isReplyLatencyHours);
   const med = median(latencies);
   const latency = med === void 0 ? 0 : 1 - Math.min(1, Math.log(1 + med) / Math.log(169));
-  const cityCounts = h.shared.sameCity && (h.shared.sameSchool || h.shared.overlappingEmployer || messages.length > 0 || meetings.length > 0 || h.intros > 0 || !!h.linkedinConnected);
-  const sh = cityCounts || !h.shared.sameCity ? h.shared : { ...h.shared, sameCity: false };
+  const sh = h.shared;
   const shared2 = Math.min(
     2,
-    (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? CITY_SHARE : 0)
+    (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? 0.5 : 0)
   );
   const top = h.mutualScores.map((s, i) => ({ s: Math.max(0, Math.min(100, s)), name: h.mutualNames?.[i] })).sort((a, b) => b.s - a.s).slice(0, 5);
   const structural = top.length ? top.reduce((a, b) => a + b.s, 0) / top.length / 100 : 0;
@@ -39811,10 +39781,10 @@ function explainTie(features, facts, weights = TIE_WEIGHTS) {
       positive: facts.introRole === "you_introduced_them" ? "You introduced them to someone" : facts.introRole === "introduced_to_you" ? "Someone you know introduced you" : `${name} introduced you to someone`
     });
   const sh = facts.shared;
-  if (sh.overlappingEmployer || sh.sameSchool)
+  if (sh.overlappingEmployer || sh.sameSchool || sh.sameCity)
     topics.push({
       value: c.shared,
-      positive: sh.overlappingEmployer ? `You overlapped at ${sh.employer ?? "the same company"}${sh.overlapYears ? ` (${sh.overlapYears})` : ""}` : `You both went to ${sh.school ?? "the same school"}`
+      positive: sh.overlappingEmployer ? `You overlapped at ${sh.employer ?? "the same company"}${sh.overlapYears ? ` (${sh.overlapYears})` : ""}` : sh.sameSchool ? `You both went to ${sh.school ?? "the same school"}` : `You both live in ${sh.city ?? "the same city"}`
     });
   if (facts.mutualNames.length)
     topics.push({
@@ -43261,7 +43231,7 @@ async function rank(ctx, cands, batchId) {
     const warmth = deps.warmthOf?.(c, known);
     if (warmth) c.warmth = warmth;
     if (warmth?.why) reasons.unshift(warmth.why);
-    else if (known && !warmth)
+    else if (known)
       reasons.unshift(known.score !== void 0 ? `You know them (${known.score})` : "You know them");
     else if (c.networkDistance === 2) reasons.push("2nd-degree on LinkedIn");
     const fitted = asked.length ? f.fit * (0.5 + 0.5 * checkScore(c)) : f.fit;
@@ -43435,7 +43405,6 @@ async function runSourcing(s, userId, req) {
   });
   ctxP.catch(() => void 0);
   let ctx;
-  const bridgeUses = /* @__PURE__ */ new Map();
   const ready = async () => {
     ctx ??= await ctxP;
   };
@@ -43573,22 +43542,14 @@ async function runSourcing(s, userId, req) {
         await domainBatch(todo);
         await knownBatch(todo);
       },
-      // asked best fit first: the people who fit best get a way in, and one person is the way to a few at most
-      warmthOf: (c, known2) => bridgeUse(
-        warmthOf(c, {
-          student: ctx.student,
-          known: known2,
-          warm: ctx.warm,
-          connections: ctx.connections,
-          really: ctx.really,
-          uses: bridgeUses,
-          domains: [workDomain(c.email), ...orgDomainsOf(c, ctx.orgDomains)].filter(
-            (d) => !!d
-          ),
-          year
-        }),
-        bridgeUses
-      ),
+      warmthOf: (c, known2) => warmthOf(c, {
+        student: ctx.student,
+        known: known2,
+        warm: ctx.warm,
+        connections: ctx.connections,
+        domains: [workDomain(c.email), ...orgDomainsOf(c, ctx.orgDomains)].filter((d) => !!d),
+        year
+      }),
       fillEmails: async (cands) => {
         await ready();
         return withDeadline(emailsFor(cands), EMAIL_DEADLINE_MS);
@@ -43673,16 +43634,8 @@ function webSourcesFor(s) {
     );
   return out;
 }
-function reallyKnownIds(people, connected) {
-  const out = /* @__PURE__ */ new Set();
-  for (const p2 of people) {
-    if (p2.hidden) continue;
-    if (p2.connector || connected.has(p2.id) || (p2.reciprocity ?? 0) > 0) out.add(p2.id);
-  }
-  return out;
-}
 async function warmContext(db2, userId, u2, homeCity, graph) {
-  const [[resume], emails, gr, heads, linked] = await Promise.all([
+  const [[resume], emails, gr, heads] = await Promise.all([
     db2.sql`
       select parsed from orbit.uploads
        where user_id = ${userId}::uuid and kind = 'resume' and is_current order by created_at desc limit 1`,
@@ -43696,15 +43649,8 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
       select id, headline from orbit.people
        where user_id = ${userId}::uuid and org_raw is null and headline is not null and deleted_at is null
          and not is_self and merged_into is null
-       limit 20000`,
-    // connected on LinkedIn (an accepted request, or the student's export): a request still waiting is not
-    db2.sql`
-      select id from orbit.people
-       where user_id = ${userId}::uuid and deleted_at is null and not is_self and merged_into is null
-         and (linkedin_connected_on is not null or 'linkedin_csv' = any(sources))
-       limit 50000`
+       limit 20000`
   ]);
-  const really = reallyKnownIds(gr.people.values(), new Set(linked.map((r) => r.id)));
   const student = studentFromResume(resume?.parsed, {
     school: u2?.school,
     currentOrg: u2?.current_org,
@@ -43728,7 +43674,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     const best = [...t.domains].sort((a, b) => b[1] - a[1]).find(([d, count3]) => isCompanyDomain(d, t.org, { count: count3 }));
     if (best) orgDomains.set(k, best[0]);
   }
-  const warm = [...gr.people.values()].filter((p2) => p2.score >= WARM_SCORE && !p2.hidden && !p2.doNotContact && really.has(p2.id)).sort((a, b) => b.score - a.score).map((p2) => ({
+  const warm = [...gr.people.values()].filter((p2) => p2.score >= WARM_SCORE && !p2.hidden && !p2.doNotContact).sort((a, b) => b.score - a.score).map((p2) => ({
     personId: p2.id,
     name: p2.displayName,
     score: p2.score,
@@ -43741,7 +43687,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     if (o) headOrg.set(h.id, o);
   }
   const connections = connectionsByOrg(
-    [...gr.people.values()].filter((p2) => !p2.hidden && !p2.doNotContact && p2.id !== gr.selfId && really.has(p2.id)).map((p2) => ({
+    [...gr.people.values()].filter((p2) => !p2.hidden && !p2.doNotContact && p2.id !== gr.selfId).map((p2) => ({
       personId: p2.id,
       name: p2.displayName,
       score: p2.score,
@@ -43749,7 +43695,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
       email: emailOf.get(p2.id)
     })).filter((p2) => !!p2.org)
   );
-  return { student, warm, known, orgDomains, connections, really };
+  return { student, warm, known, orgDomains, connections };
 }
 
 // supabase/functions/orbit-worker/handlers/source.ts
@@ -44128,6 +44074,10 @@ async function runWarmupStep(s, userId, stepId) {
   const tomorrow = () => nextWorkingDaySlot(now, tz, s.random);
   if (!await actionOn(db2, "warmups"))
     return defer("paused", new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3));
+  if (!AUTO_WARMUP_ENABLED) {
+    await stopRun(db2, userId, st.warmup_id, "by_hand", now);
+    return { kind: "stopped", reason: "by_hand" };
+  }
   const [stop] = await db2.sql`
     select orbit.warmup_stop_reason(${st.warmup_id}::uuid) as reason`;
   if (stop?.reason) {
@@ -49831,12 +49781,12 @@ function scoreHandlers(deps) {
     "score.ties": async (job, ctx) => {
       if (!job.userId) throw new JobSkipped("no_user");
       const step = Number(job.payload.step ?? 0);
-      if (!Number.isInteger(step) || step < 0) return;
       const group = TIE_GROUPS[step];
+      if (!Number.isInteger(step) || !group) return;
       const full = job.payload.full === true;
       const runKey = typeof job.payload.runKey === "string" ? job.payload.runKey : `score.ties:${job.msgId}`;
       const now = ctx.now();
-      if (group) await refreshTies(ctx.db, job.userId, now, { kinds: group.kinds });
+      await refreshTies(ctx.db, job.userId, now, { kinds: group.kinds });
       if (step + 1 < TIE_GROUPS.length) {
         await ctx.queue.enqueue({
           kind: "score.ties",

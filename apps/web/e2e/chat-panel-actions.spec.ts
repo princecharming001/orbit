@@ -173,7 +173,7 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     }
   });
 
-  test('drafts to several people open in place in the thread, and Send all plans the emails for one press', async ({
+  test('drafts to several people open in place in the thread; Send all asks once, the clock schedules them for one time', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
@@ -192,23 +192,33 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     await expect(panel(page)).toHaveCount(0);
     expect(await turns(page).count()).toBe(before);
     await shot(page, 'drafts');
-    // Send all: the plan as days first, then one Schedule for every email; nothing goes before that press
+    // Send all: one short question, then every one goes on that press; no plan, no pace
     const all = card.getByTestId('send-list-send-all');
-    await expect(all).toHaveText(/^Send all \d+$/);
+    await expect(all).toHaveText(`Send all ${n} now`);
+    await expect(card.getByTestId('send-all-plan')).toHaveCount(0);
     await all.click();
-    const plan = card.getByTestId('send-all-plan');
-    await expect(plan).toBeVisible();
-    await expect(plan.getByTestId('send-all-days').locator('li').first()).toHaveText(
-      /^(Today|Tomorrow|\w{3}, \w{3} \d+) · \d+ emails?, /,
-    );
+    await expect(card.getByTestId('send-list-confirm')).toContainText(`Send these ${n} messages now?`);
+    await card.getByTestId('send-list-send-all-no').click();
     await expect(card.getByTestId('send-list-confirm')).toHaveCount(0);
-    await shot(page, 'drafts-plan');
-    await plan.getByTestId('send-all-schedule').click();
-    await expect(card.getByTestId('send-all-done')).toHaveText(/^Scheduled \d+\. First: .+\. Scheduled$/, {
-      timeout: 30_000,
-    });
-    await expect(card.getByTestId('send-all-queue')).toHaveAttribute('href', /\/inbox\?tab=scheduled$/);
+    // the clock beside it: every email at one time the student picks, together
+    await card.getByTestId('send-list-schedule-all').click();
+    const picker = card.getByTestId('send-list-schedule-all-picker');
+    await expect(picker.getByTestId('schedule-pick-tomorrow')).toBeVisible();
+    await shot(page, 'drafts-schedule-picker');
+    await picker.getByTestId('schedule-pick-tomorrow').click();
+    await expect(card.getByTestId('send-list-scheduled')).toHaveText(
+      /^Scheduled \d+ for \w{3}, \w{3} \d+, 8:00 am\./,
+      { timeout: 30_000 },
+    );
+    // each scheduled draft says when, with Change and Cancel
+    const when = card.getByTestId('scheduled-when');
+    await expect(when.first()).toHaveText(/^Scheduled for \w{3}, \w{3} \d+, 8:00 am$/);
+    await expect(card.getByTestId('scheduled-change').first()).toBeVisible();
     await shot(page, 'drafts-scheduled');
+    // Cancel makes it a draft again
+    const scheduledBefore = await when.count();
+    await card.getByTestId('scheduled-cancel-send').first().click();
+    await expect(when).toHaveCount(scheduledBefore - 1);
     expect(await turns(page).count()).toBe(before);
   });
 

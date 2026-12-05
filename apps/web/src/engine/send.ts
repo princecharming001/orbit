@@ -26,10 +26,13 @@ import {
   newId,
   nextPaceMorning,
   normalizeEmail,
+  PACING_ENABLED,
   paceDay,
   pacedApprovalHolds,
   pacedSlot,
   reengageDueAt,
+  SCHEDULE_MAX_DAYS,
+  SCHEDULE_MIN_LEAD_MS,
   SEND_CAPS,
   sectorOf,
   sha256Hex,
@@ -71,6 +74,11 @@ import { personZone } from './timezone';
 export const UNDO_WINDOW_MS = 10_000;
 /** A queued send found this long after its `sendAt` (Orbit was closed) is not sent blindly; it goes back to draft. */
 const STALE_QUEUE_MS = 10 * 60_000;
+/**
+ * A send the student scheduled themselves, found this long after its time (Orbit was closed): it is not sent late on
+ * its own; it waits under Drafts, Scheduled, for their Send now or Cancel. Within it, it goes when Orbit opens.
+ */
+export const MISSED_PICKED_MS = 12 * 3_600_000;
 
 const HOUR = 3_600_000;
 /**
@@ -157,6 +165,42 @@ async function declineWindowPassed(chat: CoffeeChat, now: Date): Promise<boolean
  * Whether a message may go at `now`. A refusal that only means "not today" (`daily_cap`) or "not yet" (`cooldown`,
  * with `retryAt`) carries a code, so the caller can offer the next time it can go instead of a no.
  */
+/** The day's limit for a channel: the provider's own (the cap table). */
+export function dailyCapFor(channel: OutboundMessage['channel']): number {
+  if (isSocial(channel)) return SOCIAL_SENDS_PER_DAY;
+  return channel === 'linkedin' ? SEND_CAPS.linkedinPerDay : SEND_CAPS.gmailPerDay;
+}
+
+/**
+ * How many more messages on this channel fit in the student's day, counted the way `checkSendAllowed` counts them
+ * (everything sent or on its way today).
+ */
+export async function roomToday(
+  userId: string,
+  channel: OutboundMessage['channel'],
+  now = new Date(),
+): Promise<number> {
+  const dayStart = new Date(now);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  const used = await db.outbound
+    .where('userId')
+    .equals(userId)
+    .filter((o) => {
+      const at = committedAt(o);
+      return (
+        COMMITTED.includes(o.status) &&
+        o.channel === channel &&
+        !!at &&
+        new Date(at) >= dayStart &&
+        new Date(at) < dayEnd
+      );
+    })
+    .count();
+  return Math.max(0, dailyCapFor(channel) - used);
+}
+
 export interface SendAllowed {
   allowed: boolean;
   reason?: string;
@@ -204,14 +248,20 @@ export async function checkSendAllowed(
       return salesGoalIds ? FIRST_TOUCH_KINDS.has(o.kind) && !!o.goalId && salesGoalIds.has(o.goalId) : true;
     })
     .count();
-  // the cap table, or the student's own lower limit
+  // the cap table, or (with pacing on) the student's own lower limit, which only pacing's controls set
   const cap = salesGoalIds
     ? SEND_CAPS.gmailSalesFirstTouchesPerDay
     : isSocial(channel)
       ? SOCIAL_SENDS_PER_DAY
       : channel === 'linkedin'
-        ? Math.min(settings?.dailySendCapLinkedin ?? SEND_CAPS.linkedinPerDay, SEND_CAPS.linkedinPerDay)
-        : Math.min(settings?.dailySendCapGmail ?? SEND_CAPS.gmailPerDay, SEND_CAPS.gmailPerDay);
+        ? Math.min(
+            (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
+            SEND_CAPS.linkedinPerDay,
+          )
+        : Math.min(
+            (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
+            SEND_CAPS.gmailPerDay,
+          );
   if (sentToday >= cap)
     return {
       allowed: false,
@@ -624,6 +674,20 @@ export async function emailSendsFromOrbit(
 }
 
 /**
+ * Whether email goes out from Orbit for this student at all (Gmail's send permission here or on the server, or the
+ * demo): what Schedule send needs before there is a draft to ask about (the conversation's box).
+ */
+export async function orbitSendsEmail(user: Pick<User, 'id'>): Promise<boolean> {
+  if (usesMockConnectors(user.id) || demoSendsFromOrbit(user.id) || (await googleSendActive(user.id)))
+    return true;
+  if (!isServerUser(user.id)) return false;
+  const sync = await import('./serverSync');
+  // the status the app already has (it asks the server itself): this check never adds a call of its own
+  const g = sync.googleStatus(sync.syncStatusNow());
+  return !!g && g.status === 'active' && g.scopes.includes(GMAIL_SEND_SCOPE);
+}
+
+/**
  * Plan 29 §B2.1: for an account, the server is the sender (the worker, with the Gmail token in the Vault) whenever its
  * Google connection may send. The id the draft has there, or undefined when this message goes out from the browser.
  */
@@ -635,8 +699,8 @@ export async function serverEmailId(
   const sync = await import('./serverSync');
   const id = sync.serverIdOf(msg.id);
   if (!id) return undefined;
-  const status = sync.syncStatusNow() ?? (await sync.refreshSyncStatus().catch(() => undefined));
-  const g = sync.googleStatus(status);
+  // the status the app already has (it asks the server itself): this check never adds a call of its own
+  const g = sync.googleStatus(sync.syncStatusNow());
   return g && g.status === 'active' && g.scopes.includes(GMAIL_SEND_SCOPE) ? id : undefined;
 }
 
@@ -660,6 +724,8 @@ async function approveOnServer(
    * under this draft's id and sends it like one it composed, instead of a "not found" that opened the mail app
    */
   write?: DraftWrite,
+  /** `sendAt` is a time the student picked themselves (Schedule send) */
+  pickedTime = false,
 ): Promise<ApproveResult | undefined> {
   const sync = await import('./serverSync');
   // a draft made in this browser goes up first
@@ -677,6 +743,7 @@ async function approveOnServer(
     ...(attachments ? { attachments } : {}),
     ...(subject !== undefined ? { subject } : {}),
     ...(sendAt ? { sendAt: sendAt.toISOString() } : { undoSec: Math.round(undoMs / 1000) }),
+    ...(sendAt && pickedTime ? { pickedTime: true } : {}),
     ...(confirm ? { confirm: true } : {}),
     ...(write ? { write } : {}),
   });
@@ -999,6 +1066,26 @@ function alreadyText(status?: OutboundStatus): string {
  * LinkedIn (status `handed_off` until the student confirms). A blocked approval changes nothing, and the suggestion is
  * only closed once the message has really gone out.
  */
+/**
+ * Why a time the student picked cannot be used, if it cannot (Schedule send): only email, a time at least two
+ * minutes ahead and within SCHEDULE_MAX_DAYS. With pacing off, a time that is not the student's own is refused too.
+ */
+export function pickedTimeProblem(
+  msg: Pick<OutboundMessage, 'channel'>,
+  at: Date,
+  picked: boolean,
+  now = new Date(),
+): string | undefined {
+  if (!picked) return 'Orbit does not pick send times. Send it now, or pick a time.';
+  if (msg.channel !== 'gmail')
+    return 'Only emails can be scheduled. A LinkedIn message goes when you press Send.';
+  if (Number.isNaN(at.getTime()) || at.getTime() - now.getTime() < SCHEDULE_MIN_LEAD_MS)
+    return 'Pick a time later than now.';
+  if (at.getTime() - now.getTime() > SCHEDULE_MAX_DAYS * 86_400_000)
+    return `Pick a time in the next ${SCHEDULE_MAX_DAYS} days.`;
+  return undefined;
+}
+
 export async function approveAndSend(
   user: User,
   messageId: string,
@@ -1019,6 +1106,8 @@ export async function approveAndSend(
      * time Orbit paced it for (`scheduleAt`). The only way a LinkedIn message gets a time.
      */
     paced?: { clickedAt: Date };
+    /** `scheduleAt` is a time the student picked themselves (Schedule send): email only */
+    pickedTime?: boolean;
   } = {},
 ): Promise<ApproveResult> {
   const msg = await db.outbound.get(messageId);
@@ -1035,8 +1124,14 @@ export async function approveAndSend(
       ok: false,
       error: `Your request to ${person.firstName || person.displayName} is still waiting. Send this once they accept.`,
     };
+  // with pacing off (core PACING_ENABLED) a time is only ever one the student picked, and only for an email
+  if (opts.scheduleAt && !PACING_ENABLED) {
+    const refused = pickedTimeProblem(msg, opts.scheduleAt, !!opts.pickedTime, now);
+    if (refused) return { ok: false, error: refused };
+  }
   // a LinkedIn message gets a time only from Send to many's one click, never otherwise
-  const paced = msg.channel === 'linkedin' && opts.scheduleAt && !opts.via ? opts.paced : undefined;
+  const paced =
+    PACING_ENABLED && msg.channel === 'linkedin' && opts.scheduleAt && !opts.via ? opts.paced : undefined;
   if (msg.channel === 'linkedin' && opts.scheduleAt && !paced)
     return {
       ok: false,
@@ -1156,6 +1251,7 @@ export async function approveAndSend(
         opts.scheduleAt,
         false,
         write,
+        !!opts.pickedTime,
       );
       if (viaServer) return viaServer;
     }
@@ -1226,6 +1322,7 @@ export async function approveAndSend(
       queuedAt: sendAt,
       sendAt,
       autopilot: true,
+      ...(opts.pickedTime ? { pickedTime: true } : {}),
     });
     if (!claimed) return { ok: false, error: alreadyText((await db.outbound.get(msg.id))?.status) };
     await audit(user.id, 'message.approved', {
@@ -1237,6 +1334,7 @@ export async function approveAndSend(
         hash,
         sendAt,
         autopilot: true,
+        ...(opts.pickedTime ? { pickedTime: true } : {}),
         ...(paced ? { paced: true, clickedAt: paced.clickedAt.toISOString() } : {}),
       },
     });
@@ -1355,6 +1453,8 @@ export async function undoQueued(user: User, messageId: string): Promise<boolean
     sendAt: undefined,
     queuedAt: undefined,
     approvedAt: undefined,
+    autopilot: undefined,
+    pickedTime: undefined,
   });
   if (m) await audit(user.id, 'message.undone', { objectTable: 'outbound', objectId: messageId });
   return !!m;
@@ -1672,6 +1772,9 @@ export async function sendDueQueued(
           });
           continue;
         }
+        // pacing off (core PACING_ENABLED): only a time the student picked goes on its own. One Orbit timed (a paced
+        // batch, the chat's plan, from before) waits under Drafts, Scheduled, for the student's Send now or Cancel
+        if (!PACING_ENABLED && !o.pickedTime) continue;
         // Send to many's one click on LinkedIn: one at a time at the pace, checked again right before it goes
         if (o.channel === 'linkedin') {
           const r = await duePacedLinkedIn(user, o, now, cursor);
@@ -1680,8 +1783,10 @@ export async function sendDueQueued(
           out.push(r);
           continue;
         }
+        // a picked time missed by a long way (Orbit was closed): not sent late on its own, and never moved by Orbit
+        if (!PACING_ENABLED && late > MISSED_PICKED_MS) continue;
         // missed while Orbit was closed: the next slot, never a burst
-        if (late > STALE_QUEUE_MS) {
+        if (PACING_ENABLED && late > STALE_QUEUE_MS) {
           // each one moved goes a gap after the one before it, in the recipient's window
           const person = await db.people.get(o.personId);
           const zone = (person && personZone(person)) || user.timezone;

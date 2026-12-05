@@ -229,6 +229,10 @@ export const PULL_TABLES: PullTable[] = [
       ...r,
       ...(r.threadExternalId ? { externalThreadId: r.threadExternalId } : {}),
       ...(r.inReplyTo ? { inReplyToMessageId: r.inReplyTo } : {}),
+      // approved for a time the student picked themselves (Schedule send)
+      ...(r.status === 'approved' && (r.ask as { send_time?: string } | null)?.send_time === 'student'
+        ? { pickedTime: true }
+        : {}),
     }),
   },
   { table: 'notes', key: 'id', cursor: 'updated_at' },

@@ -112,9 +112,10 @@ describe('risky tools never run without a valid token (property style)', () => {
         runs++;
         const base = { conversationId: `conv_${round % 3}` };
         const noToken = await execute(t.name, input, makeCtx(user, { ...base, toolUseId: nextToolUseId() }));
-        // disconnecting Google with none connected has nothing to approve: it says so (CA-22)
+        // disconnecting Google with none connected has nothing to approve: it says so (CA-22); scheduling with no time
+        // named asks when (Orbit never picks one, docs/pacing.md)
         const kinds =
-          t.name === 'disconnect_google'
+          t.name === 'disconnect_google' || t.name === 'schedule_sends'
             ? ['needs_confirmation', 'error', 'text']
             : ['needs_confirmation', 'error'];
         expect(kinds, `${t.name} without a token: ${noToken.summary}`).toContain(noToken.kind);

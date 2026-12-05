@@ -1,7 +1,14 @@
 import type { ChatStage, MessageKind, SuggestionKind } from '@orbit/core';
-import { extractStatements, findPlaybookSection, isColdPitch, mayHoldFacts } from '@orbit/core';
+import {
+  extractStatements,
+  findPlaybookSection,
+  isColdPitch,
+  mayHoldFacts,
+  PACING_ENABLED,
+} from '@orbit/core';
 import { isMessageSuggestion } from '../../engine/brief';
 import { flagOffInCode } from '../../engine/flags';
+import { ASK_SEND_TIME, pickedFromWords } from '../../engine/pickTime';
 import { waitingLine, waitingStatement } from '../../engine/waiting';
 import { isJobBoardLink, linkedInProfileLink, linkIn, saysApplying } from '../../integrations/postings';
 import { findSetting, settingAsked } from '../settingsMap';
@@ -31,7 +38,7 @@ import {
 import { routeFind } from './routerFind';
 import { routeFirstDay } from './routerFirstDay';
 import { followUp, pronounChoices, resolveReferences } from './routerFollowUp';
-import { mentioned, NOT_A_NAME, routeEarly, routeMore } from './routerMore';
+import { mentioned, NOT_A_NAME, routeEarly, routeMore, whenFrom } from './routerMore';
 import { asksToSendOnItsOwn, NO_AUTO_SEND, routeNetwork } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
 import { routeWriting } from './routerWriting';
@@ -1033,14 +1040,17 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     };
   }
 
-  // "send all my drafts", "send to everyone": the drafts card with the plan already open, one Schedule for the emails
+  // "send all my drafts", "send to everyone": the drafts card with Send all already asking (with pacing on, the plan
+  // already open, one Schedule for the emails)
   if (asksSendMany(lower)) {
     const open = unsent;
     if (open > 0 && has('list_drafts'))
       return viaTool(
         'list_drafts',
         { list: 'to_send', sendAll: true },
-        'Here is the plan. Nothing goes until you press Schedule.',
+        PACING_ENABLED
+          ? 'Here is the plan. Nothing goes until you press Schedule.'
+          : 'Here they are. Nothing goes until you press Send.',
         'list drafts',
       );
     return {
@@ -1656,6 +1666,12 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
       text,
     )
   ) {
+    // pacing off (PACING_ENABLED in core): every email at the one time the student names, or they are asked when
+    if (!PACING_ENABLED) {
+      const at = pickedFromWords(whenFrom(text, ctx.now ?? new Date()), text);
+      if (!at) return { kind: 'text', text: ASK_SEND_TIME };
+      return viaTool('schedule_sends', { startAt: at.toISOString() }, undefined, 'schedule your drafts');
+    }
     const perDay = text.match(/\b(\d{1,2}) (?:a|per) day\b/i);
     return viaTool(
       'schedule_sends',

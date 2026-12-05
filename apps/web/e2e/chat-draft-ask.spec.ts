@@ -68,10 +68,13 @@ test.describe('a request for drafts', () => {
     // an email has a subject line; none of these does
     await expect(card.getByTestId('send-list-subject')).toHaveCount(0);
     await expect(card.getByTestId('send-list-send')).toHaveCount(3);
-    // all of them on LinkedIn: paced in Send to many, never a burst from here
+    // all of them on one press, here, after one short question: nothing paced, nothing moved to another page
     const all = card.getByTestId('send-list-send-all');
-    await expect(all).toHaveText('Send all 3');
-    await expect(all).toHaveAttribute('href', /\/send\?drafts=[^,]+,[^,]+,[^,]+$/);
+    await expect(all).toHaveText('Send all 3 now');
+    expect(await all.getAttribute('href')).toBeNull();
+    // LinkedIn messages go when the student presses Send: no clock beside any of them
+    await expect(card.getByTestId('send-list-schedule')).toHaveCount(0);
+    await expect(card.getByTestId('send-list-schedule-all')).toHaveCount(0);
     await expect(card).not.toContainText(/[—–!]/);
     if (SHOTS) {
       await page.waitForTimeout(400);

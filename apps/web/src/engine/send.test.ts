@@ -1,5 +1,5 @@
 import type { CoffeeChat, OutboundMessage, Suggestion, User } from '@orbit/core';
-import { newId } from '@orbit/core';
+import { newId, SEND_CAPS } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openHandoff, runApproval } from '../components/approve';
 import { db } from '../db/schema';
@@ -29,10 +29,12 @@ import {
   approveAndSend,
   checkSendAllowed,
   confirmHandoff,
+  dailyCapFor,
   handoffLink,
   openInMessages,
   revertHandoff,
   reviewDraft,
+  roomToday,
   sendDueQueued,
   smsLink,
   UNDO_WINDOW_MS,
@@ -446,13 +448,48 @@ describe('recommendation outreach and Gmail threads (SND-02, SND-03, SND-11)', (
   });
 });
 
+/**
+ * Today's sends on a channel, filled up to `upTo` with sent rows to someone else (the cap table counts everything sent
+ * today); returns their ids so the test can take them away again.
+ */
+async function fillToday(u: User, channel: 'gmail' | 'linkedin', upTo: number): Promise<string[]> {
+  const room = await roomToday(u.id, channel);
+  const used = dailyCapFor(channel) - room;
+  const other = (await db.people.where('userId').equals(u.id).first())!;
+  const at = new Date().toISOString();
+  const ids = Array.from({ length: Math.max(0, upTo - used) }, () => newId('out'));
+  await db.outbound.bulkAdd(
+    ids.map(
+      (id) =>
+        ({
+          id,
+          userId: u.id,
+          personId: other.id,
+          channel,
+          kind: 'outreach',
+          status: 'sent',
+          bodyDraft: 'Earlier today.',
+          generatedBy: 'template',
+          createdAt: at,
+          approvedAt: at,
+          sentAt: at,
+        }) as OutboundMessage,
+    ),
+  );
+  return ids;
+}
+
 describe('approval ordering and idempotency (SND-04, SND-06)', () => {
   it('a send blocked by the daily cap changes nothing: draft editable, suggestion pending, no feedback', async () => {
-    await db.settings.update(user.id, { dailySendCapGmail: 0 });
+    // Gmail's own limit (the cap table) reached today
+    const filled = await fillToday(user, 'gmail', SEND_CAPS.gmailPerDay);
     const { s, d } = await pendingDraft(user, 'schedule_confirm');
     const r = await approveAndSend(user, d.id, d.bodyDraft);
+    await db.outbound.bulkDelete(filled);
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.error).toMatch(/Daily limit reached: 0 emails today/);
+    expect(!r.ok && r.error).toMatch(
+      new RegExp(`Daily limit reached: ${SEND_CAPS.gmailPerDay} emails today`),
+    );
     expect((await db.outbound.get(d.id))!.status).toBe('draft');
     expect((await db.suggestions.get(s.id))!.status).toBe('pending');
     expect(
@@ -863,8 +900,17 @@ describe('hand-offs (SND-07, SND-12, SND-14, UI-09)', () => {
     ).toBe(true);
   });
 
+  it("with pacing off the student's own lower daily limit is not a limit: only the cap table holds", async () => {
+    // set by an older build's pacing controls, kept in settings, no longer read (docs/pacing.md)
+    await db.settings.update(user.id, { dailySendCapGmail: 0 });
+    const { d } = await pendingDraft(user, 'schedule_confirm');
+    const r = await approveAndSend(user, d.id, d.bodyDraft);
+    expect(r.ok).toBe(true);
+  });
+
   it('hand-offs count toward the daily cap from the moment they open', async () => {
-    await db.settings.update(user.id, { dailySendCapLinkedin: 1 });
+    // one LinkedIn message left under LinkedIn's own limit today
+    const filled = await fillToday(user, 'linkedin', SEND_CAPS.linkedinPerDay - 1);
     const a = await freshPerson(user, { email: false, linkedin: true, connected: false });
     const d1 = await draftMessage(user, a.id, 'outreach', 'linkedin');
     expect(
@@ -874,7 +920,10 @@ describe('hand-offs (SND-07, SND-12, SND-14, UI-09)', () => {
     const d2 = await draftMessage(user, b.id, 'outreach', 'linkedin');
     const r = await approveAndSend(user, d2.id, `Hi ${b.firstName}, could I ask you 3 questions? Sam`);
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.error).toMatch(/Daily limit reached: 1 LinkedIn messages today/);
+    await db.outbound.bulkDelete(filled);
+    expect(!r.ok && r.error).toMatch(
+      new RegExp(`Daily limit reached: ${SEND_CAPS.linkedinPerDay} LinkedIn messages today`),
+    );
     expect((await db.outbound.get(d2.id))!.status).toBe('draft');
   });
 

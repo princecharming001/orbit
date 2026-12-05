@@ -3,6 +3,7 @@
  * message, a retry, a worker that died between claiming a draft and recording it, two sends racing one cap. The rule
  * under test everywhere: the recipient never gets the same message twice, and the student always sees where it stands.
  */
+import { SEND_CAPS } from '@orbit/core/safety/rules';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { runCadence } from '../../functions/_shared/cadence/cadence.ts';
 import { fromBase64url } from '../../functions/_shared/crypto.ts';
@@ -141,6 +142,7 @@ async function dueDraft(net: ReturnType<typeof fakeNet>, name: string, email: st
   const a = await call('/drafts/approve', token, {
     draftId: id,
     sendAt: new Date(Date.now() + DAY).toISOString(),
+    pickedTime: true,
   });
   expect(a.status).toBe(200);
   await t.db.sql`update orbit.drafts set send_at = now() - interval '1 minute' where id = ${id}::uuid`;
@@ -403,7 +405,13 @@ describe('caps when sends race', () => {
     const g = gmail();
     const net = fakeNet(g.answer);
     const call = api(t, net, { env: {} });
-    const { userId, token } = await signedInUser(t, { settings: { daily_send_cap_gmail: 2 } });
+    const { userId, token } = await signedInUser(t);
+    // the day's limit, less the two the test sends
+    const before = await addPerson(t, userId, { name: 'Cap Before', email: 'cap-before@example.com' });
+    for (let i = 0; i < SEND_CAPS.gmailPerDay - 2; i++)
+      await t.db.sql`
+        insert into orbit.drafts (user_id, person_id, channel, kind, body, status, sent_at)
+        values (${userId}::uuid, ${before}::uuid, 'gmail', 'thank_you', 'x', 'sent', now())`;
     const ids: string[] = [];
     for (const n of ['One', 'Two', 'Three', 'Four']) {
       const p = await addPerson(t, userId, { name: `Cap ${n}`, email: `cap-${n.toLowerCase()}@example.com` });
@@ -415,6 +423,7 @@ describe('caps when sends race', () => {
       await call('/drafts/approve', token, {
         draftId: c.body.draft.id,
         sendAt: new Date(Date.now() + DAY).toISOString(),
+        pickedTime: true,
       });
       ids.push(c.body.draft.id);
     }

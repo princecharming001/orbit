@@ -609,6 +609,8 @@ function ownDraftAfterServer(
       ...rest,
       status: 'approved',
       sendAt: server.sendAt ?? mine.sendAt,
+      // a time the student picked themselves (Schedule send), or none: only such a time goes on its own with pacing off
+      pickedTime: server.pickedTime === true ? true : undefined,
       approvedAt: mine.approvedAt ?? new Date().toISOString(),
       ...(typeof words === 'string' ? { bodyFinal: words } : {}),
       ...(typeof server.subject === 'string' ? { subject: server.subject } : {}),
@@ -1582,7 +1584,7 @@ export async function refreshSyncStatus(): Promise<SyncStatus | undefined> {
 
 /** The Google integration as the server sees it. */
 export function googleStatus(s: SyncStatus | undefined = lastStatus) {
-  return s?.integrations.find((i) => i.provider === 'google');
+  return s?.integrations?.find((i) => i.provider === 'google');
 }
 
 /**

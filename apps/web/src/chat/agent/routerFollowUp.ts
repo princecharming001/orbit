@@ -1,4 +1,5 @@
 import type { MessageKind } from '@orbit/core';
+import { PACING_ENABLED } from '@orbit/core';
 import type { ChoiceOption } from '../types';
 import { ADD_SOMEONE, bareNewPerson, isMetStatement, isWhereMetAnswer, metNote } from './metNote';
 import type { MatchablePerson } from './people-match';
@@ -309,11 +310,13 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
       /^(?:send|approve) (?:them|these|all|all of them|them all|both|all \w+)(?: now)?$/.test(lower) &&
       drafts.length > 1
     )
-      // all of them on one press: the emails at a safe pace, planned on the card, one Schedule for all (plan 38)
+      // all of them on one press (with pacing on: the emails at a safe pace, planned on the card, one Schedule, plan 38)
       return h.viaTool(
         'list_drafts',
         { draftIds: drafts.map((d) => d.id), sendAll: true },
-        'Here is the plan. Nothing goes until you press Schedule.',
+        PACING_ENABLED
+          ? 'Here is the plan. Nothing goes until you press Schedule.'
+          : 'Here they are. Nothing goes until you press Send.',
         'send them all',
       );
     const shorten =
