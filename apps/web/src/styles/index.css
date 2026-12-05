@@ -939,7 +939,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   animation: comet-arc 1.6s cubic-bezier(0.4, 0.1, 0.5, 1) infinite;
 }
 @keyframes comet-arc {
-  80%,
+  90%,
   100% {
     stroke-dashoffset: calc(var(--comet-from) - 140px);
   }
