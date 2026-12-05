@@ -53,6 +53,16 @@ export interface WarmContact {
 
 /** The student's contacts with a 40+ tie score count as warm (tieScore.ts: 40 is "warm"). */
 export const WARM_SCORE = 40;
+/**
+ * One person is the way in to this many people in one search at most: sharing an employer with many of them does not
+ * make them the way to each (the next person there, or the next reason, says it for the rest).
+ */
+export const MAX_BRIDGE_USES = 3;
+/**
+ * With this many of the student's people at one company, it is a big employer: working there too says little about
+ * knowing someone, so a way in there is a weak one, ranked low.
+ */
+export const BIG_EMPLOYER_PEOPLE = 15;
 /** A known person this close or closer is "in your world"; below it they are a name Orbit has seen. */
 export const KNOWN_SCORE = 20;
 
@@ -403,8 +413,22 @@ export interface WarmthInput {
   domains?: string[];
   /** everyone the student is connected to, by company (connectionsByOrg): a way in through someone not yet close */
   connections?: Map<string, WarmContact[]>;
+  /**
+   * The people the student really knows (core reallyKnows: an accepted connection, a reply, a meeting, the connector
+   * pool). Only they are "in your world" or a way in: someone saved, on the pipeline, being warmed up or with a
+   * LinkedIn request still waiting is none. Left out (tests), every contact given counts.
+   */
+  really?: ReadonlySet<string>;
+  /** how many people each way in was already given for, in this search (bridgeUse): MAX_BRIDGE_USES at most */
+  uses?: Map<string, number>;
   /** today's year (tests) */
   year: number;
+}
+
+/** Count one more person this way in was given for, in this search. */
+export function bridgeUse(w: Warmth, uses: Map<string, number> | undefined): Warmth {
+  if (w.bridge && uses) uses.set(w.bridge.personId, (uses.get(w.bridge.personId) ?? 0) + 1);
+  return w;
 }
 
 /** The tier and the one reason, warmest first. */
@@ -416,8 +440,14 @@ export function warmthOf(c: Candidate, input: WarmthInput): Warmth {
     c.name.split(/\s+/).find((w) => !/^(dr|prof|professor|mr|ms|mrs|mx)\.?$/i.test(w)) ??
     c.name;
 
-  // 1. already in the student's world
-  if (known && (known.score ?? 0) >= KNOWN_SCORE)
+  const knows = (id: string) => !input.really || input.really.has(id);
+  // a way in still free in this search: one person is not the way to everyone at their company
+  const free = (id: string) => (input.uses?.get(id) ?? 0) < MAX_BRIDGE_USES;
+  // a company where the student has many people is a big employer: a way in there is weak
+  const big = (o: string) => (input.connections?.get(orgBase(o))?.length ?? 0) >= BIG_EMPLOYER_PEOPLE;
+
+  // 1. already in the student's world: someone they really know (a request waiting or a warm-up is not)
+  if (known && (known.score ?? 0) >= KNOWN_SCORE && knows(known.personId))
     return { tier: 1, why: `You've talked with ${name} before` };
 
   // 2. one hop: a warm contact at the same company or school, by org name or by work email domain
@@ -427,7 +457,7 @@ export function warmthOf(c: Candidate, input: WarmthInput): Warmth {
   const theirOrgs = orgsOf(c).filter((o) => !bigOrg(o));
   let where: string | undefined;
   const bridge = [...warm]
-    .filter((w) => w.score >= WARM_SCORE)
+    .filter((w) => w.score >= WARM_SCORE && knows(w.personId) && free(w.personId))
     .sort((a, b) => b.score - a.score)
     .find((w) => {
       for (const mine of orgNames(w.org).filter((o) => !bigOrg(o))) {
@@ -448,13 +478,19 @@ export function warmthOf(c: Candidate, input: WarmthInput): Warmth {
       tier: 2,
       why: `${bridgeFirst} is close to you and also at ${where}, so ask for an intro`,
       bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score },
+      // close to the student, but at a big employer: knowing someone there is far from sure
+      ...(big(where) ? { weak: true } : {}),
     };
   }
   // 2b. someone the student is connected to works there, close or not: still a person to ask
   if (input.connections) {
     for (const o of theirOrgs) {
       const there = (input.connections.get(orgBase(o)) ?? []).find(
-        (w) => w.personId !== known?.personId && orgNames(w.org).some((mine) => sameOrg(mine, o)),
+        (w) =>
+          w.personId !== known?.personId &&
+          knows(w.personId) &&
+          free(w.personId) &&
+          orgNames(w.org).some((mine) => sameOrg(mine, o)),
       );
       if (!there) continue;
       const first = there.name.split(/\s+/)[0] ?? there.name;

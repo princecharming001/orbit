@@ -132,6 +132,24 @@ export const SUPPORT_ONLY_TIE_KINDS: ReadonlySet<TieKind> = new Set([
   'x_follow',
 ]);
 
+/**
+ * Kinds Orbit no longer counts as a tie between two people, though older rows of them may still be stored. Living in
+ * the same city says nothing about whether two people know each other: 60 people in one city are not 60 people
+ * someone knows. Every reader drops them (`withoutRetiredTies`), so a stored row never shows or routes.
+ */
+export const RETIRED_TIE_KINDS: ReadonlySet<string> = new Set(['same_city']);
+
+/** Whether a stored tie or edge kind is one Orbit no longer counts. */
+export const isRetiredTieKind = (kind: unknown): boolean =>
+  typeof kind === 'string' && RETIRED_TIE_KINDS.has(kind);
+
+/** The edges (or ties) whose kind still counts: a retired kind's row is left out. */
+export function withoutRetiredTies<T extends { type?: unknown; kind?: unknown }>(rows: T[]): T[] {
+  return rows.some((r) => isRetiredTieKind(r.type ?? r.kind))
+    ? rows.filter((r) => !isRetiredTieKind(r.type ?? r.kind))
+    : rows;
+}
+
 /** Confidence of kinds whose confidence does not depend on the evidence (§4.1). */
 export const TIE_CONFIDENCE: Record<TieKind, number> = {
   email_exchange: 0.95,
@@ -1039,6 +1057,8 @@ export function tiesToEdges(ties: Tie[], now: Date = new Date()): Edge[] {
 export function pairsFromEdges(edges: Edge[], now: Date = new Date()): Map<string, TiePair> {
   const out = new Map<string, TiePair>();
   for (const e of edges) {
+    // a stored same-city row (or any retired kind) is no evidence the two know each other, not even support
+    if (isRetiredTieKind(e.type)) continue;
     const [a, b] = pairKey(e.personAId, e.personBId);
     const k = `${a}|${b}`;
     const cur = out.get(k) ?? { aId: a, bId: b, weight: 0, confidence: 0, kinds: [], ties: [] };

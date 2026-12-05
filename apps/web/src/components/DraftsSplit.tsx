@@ -2,7 +2,7 @@ import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { type CSSProperties, useEffect, useRef } from 'react';
 import { db } from '../db/schema';
-import { Avatar, cx } from '../ui';
+import { Avatar, ChannelMark, cx } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
 import { MessageOption, MessagePane } from './DraftMessage';
 import { ResizeHandle, useResizableWidth } from './ResizeHandle';
@@ -174,6 +174,7 @@ function DraftRow({
             <span className={cx('text-[13.5px] truncate', active ? 'font-semibold' : 'font-medium')}>
               {person?.displayName ?? meta.label}
             </span>
+            {draft && <ChannelMark channel={draft.channel} size={13} />}
             {person && <PersonCompanyLogo person={person} size={14} />}
           </span>
           <span className="flex items-center gap-1.5 mt-0.5">

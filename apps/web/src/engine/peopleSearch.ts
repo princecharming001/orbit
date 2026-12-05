@@ -9,7 +9,7 @@
  * places, keywords and criteria. Must-haves decide who fits; nice-to-haves rank people higher.
  */
 import type { GoalKind, Person, SourcedCandidate, User } from '@orbit/core';
-import { normalizeCompany, unnamedProfile } from '@orbit/core';
+import { normalizeCompany, reallyKnows, unnamedProfile } from '@orbit/core';
 import {
   type Answer,
   type Need,
@@ -690,7 +690,8 @@ export function barsOfScore(score: number | undefined): number {
 
 /** The way in to someone found outside: a person to go through first, then LinkedIn's degree, then what is shared. */
 export function pathOfSourced(c: SourcedCandidate): PathView | undefined {
-  if (c.knownPersonId) return { kind: 'direct', label: 'You know them', level: c.tier === 1 ? 3 : 1 };
+  // someone in People is known only when the server said so (tier 1): saved, on the pipeline or warming up is not
+  if (c.knownPersonId && c.tier === 1) return { kind: 'direct', label: 'You know them', level: 3 };
   if (c.bridge)
     return {
       kind: 'intro',
@@ -800,10 +801,14 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
       // the headline as a second line, when it says more than the title beside it
       ...(p?.headline && p.headline !== title && (title || company) ? { headline: p.headline } : {}),
       location: p?.location,
+      // "You know them" only for someone the student really knows (a connection, a reply, a meeting): someone saved,
+      // on the pipeline or being warmed up is in People, and still a stranger
       path:
-        level === 0 && friend
-          ? { kind: 'friend', label: friend, level: 2 }
-          : { kind: 'direct', label: 'You know them', level: Math.max(1, level) },
+        p && reallyKnows(p) && !(level === 0 && friend)
+          ? { kind: 'direct', label: 'You know them', level: Math.max(1, level) }
+          : friend
+            ? { kind: 'friend', label: friend, level: 2 }
+            : undefined,
       // only someone every must-have is confirmed for is a full match: a "likely" stays under the confirmed
       match: r.band === 'strong' ? match : Math.min(match, 85),
       ...(asked.length ? { lead: asked.every((c) => c.role!.lead) } : {}),

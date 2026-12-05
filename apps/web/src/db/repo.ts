@@ -29,6 +29,7 @@ import {
   type TieRapport,
   tieStrength,
   warmthValue,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { inUseNow } from '../engine/sources';
 import { isServerUser } from '../integrations/orbitApi';
@@ -346,7 +347,7 @@ export async function recomputeAllStrengths(userId: string, now = new Date()): P
     db.people.where('userId').equals(userId).toArray(),
     db.touchpoints.where('userId').equals(userId).toArray(),
     db.affiliations.where('userId').equals(userId).toArray(),
-    db.edges.where('userId').equals(userId).toArray(),
+    db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
     db.notes.where('userId').equals(userId).toArray(),
     loadTieContext(userId),
   ]);

@@ -130,13 +130,18 @@ afterEach(async () => {
 });
 
 describe('a LinkedIn message written in Orbit, on an Orbit account', () => {
-  it('no sign for where it goes: an email has a subject line, a LinkedIn message does not', async () => {
+  it('where it goes is the mark on Send: the blue LinkedIn square, or the Gmail logo, and no grey line for LinkedIn', async () => {
+    api.state.linkedin.status = 'active';
+    await refreshSyncStatus();
     const ui = await mount();
-    expect(ui.q('draft-channel')).toBeNull();
+    expect(ui.q('send-via')!.getAttribute('data-channel')).toBe('linkedin');
+    expect(ui.q('draft-send')!.contains(ui.q('send-via'))).toBe(true);
+    // the words stay for a screen reader only
+    expect(ui.q('draft-where')!.className).toContain('sr-only');
     ui.unmount();
     await db.outbound.update(draftId, { channel: 'gmail', subject: 'Hello' });
     const mail = await mount();
-    expect(mail.q('draft-channel')).toBeNull();
+    expect(mail.q('send-via')!.getAttribute('data-channel')).toBe('gmail');
     mail.unmount();
   });
 

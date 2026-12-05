@@ -21,13 +21,14 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
 import { previewText } from '../components/previewText';
+import { useFitHeight } from '../components/useFitHeight';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
@@ -75,6 +76,7 @@ import {
   useToast,
   Working,
 } from '../ui';
+import { useLateRecipients } from './sendManyLate';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -178,6 +180,8 @@ export function SendManyPage() {
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
   const userId = user?.id ?? '';
+  // someone saved or given an address after the page opened (Find people's pick menu) joins it as they arrive
+  useLateRecipients(user, batch?.id, rows, via, setRows, !!outcomes);
   const nav = useNavigate();
   // the student's own goal for first messages in a week (Settings > Goals): a batch above it asks before it goes
   const settings = useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]);
@@ -1045,14 +1049,17 @@ function MessageRow({
     }
   }, [body, draft?.subject, editing]);
   const gap = draft ? gapIn(draft) : false;
+  // the box is as tall as the message, on open and as it is typed: the whole draft reads with no scrolling inside it
+  const bodyId = useId();
+  useFitHeight(bodyId, [text, editing]);
   const save = async () => {
     if (!draft) return;
     if (text === body && subject === (draft.subject ?? '')) return;
     await setDraftText(draft.id, { body: text, subject });
     onEdited();
   };
-  const where =
-    channel === 'linkedin' ? 'on LinkedIn' : `to ${draft?.toEmail ?? mailAddress(p) ?? 'their email'}`;
+  // an email names its address under the box; where a message goes is the mark beside the name
+  const address = channel === 'gmail' ? (draft?.toEmail ?? mailAddress(p)) : undefined;
   return (
     <li
       className="flex items-start gap-3 py-3.5"
@@ -1106,7 +1113,8 @@ function MessageRow({
               />
             )}
             <Textarea
-              rows={Math.min(10, Math.max(4, text.split('\n').length + 1))}
+              id={bodyId}
+              rows={4}
               value={text}
               autoFocus
               onChange={(e) => setText(e.target.value)}
@@ -1118,11 +1126,13 @@ function MessageRow({
                 }
               }}
               aria-label={`Message to ${p.firstName}`}
-              className="text-[13.5px]"
+              className="resize-none overflow-hidden text-[13.5px]"
               data-testid="send-many-editor-body"
             />
             <div className="flex items-center justify-between gap-2 text-[12px] text-ink-3">
-              <span className="truncate">Goes {where}</span>
+              <span className="truncate" data-testid="send-many-editor-to">
+                {address ? `To ${address}` : ''}
+              </span>
               <button
                 type="button"
                 className="shrink-0 font-medium text-ink-2 hover:text-ink"

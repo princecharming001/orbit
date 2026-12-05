@@ -93,8 +93,9 @@ describe('score.user (plan 35 B1)', () => {
     const ran = await kindsRun();
     expect(ran.filter((k) => k === 'score.ties')).toHaveLength(TIE_GROUPS.length);
     expect(ran.filter((k) => k === 'score.page')).toHaveLength(Math.ceil(ids.length / SCORE_PAGE));
-    // interaction, employment and education run core's inference; same_city needs none; no page runs it
-    expect(inferTies).toHaveBeenCalledTimes(TIE_GROUPS.filter((g) => g.name !== 'same_city').length);
+    // interaction, employment and education each run core's inference once (same city is no group); no page runs it
+    expect(TIE_GROUPS.map((g) => g.name)).toEqual(['interaction', 'employment', 'education']);
+    expect(inferTies).toHaveBeenCalledTimes(TIE_GROUPS.length);
     const viaJobs = { ties: await tieRows(), scores: await scoreRows(), people: await peopleRows() };
     expect(viaJobs.ties.length).toBeGreaterThan(100);
     expect(viaJobs.scores).toHaveLength(ids.length);

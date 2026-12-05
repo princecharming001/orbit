@@ -36,6 +36,7 @@ import {
   titleFunctions,
   titleLevel,
   whyThem,
+  withoutRetiredTies,
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { dossierView } from './research';
@@ -635,7 +636,7 @@ export async function loadPointContext(
     known ?? db.people.where('userId').equals(user.id).toArray(),
     db.affiliations.where('personId').anyOf(list).toArray(),
     db.facts.where('personId').anyOf(list).toArray(),
-    db.edges.where('userId').equals(user.id).toArray(),
+    db.edges.where('userId').equals(user.id).toArray().then(withoutRetiredTies),
     db.dossiers.where('personId').anyOf(list).toArray(),
     db.resumes.where('userId').equals(user.id).toArray(),
     db.threads.where('userId').equals(user.id).toArray(),

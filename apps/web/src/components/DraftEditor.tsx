@@ -67,7 +67,7 @@ import { isServerUser } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';
 import { useOnline } from '../state/useOnline';
-import { Avatar, Button, ButtonLink, cx, Input, relDate, Textarea, useToast } from '../ui';
+import { Avatar, Button, ButtonLink, cx, Input, relDate, SendVia, Textarea, useToast } from '../ui';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { copyText, handoffToast, openHandoff, runApproval, sendingLine } from './approve';
 import { DraftFiles } from './DraftFiles';
@@ -396,10 +396,11 @@ export function DraftEditor({
   // Either way it is a message, not a note: no note cap, and never a second request.
   const afterAccept = afterAcceptState(draft, person ?? undefined);
   const connectionNote = !afterAccept && isConnectionNote(draft, person ?? undefined, chats ?? []);
-  // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person)
+  // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
+  // A LinkedIn message shows it as the blue mark on Send instead of a grey line; the words stay for a screen reader.
   const whereNote = (
     <p
-      className="mb-2 min-w-0 truncate text-[12.5px] text-ink-3"
+      className={cx('mb-2 min-w-0 truncate text-[12.5px] text-ink-3', isLinkedIn && 'sr-only')}
       title={whereLine(draft, person ?? undefined, { connectionNote })}
       data-testid="draft-where"
     >
@@ -874,7 +875,10 @@ export function DraftEditor({
           const e = await onApprove(body, subject || undefined);
           if (e) setError(e);
         }}
+        data-testid="draft-send"
       >
+        {/* where it goes, at a glance: the blue LinkedIn square, or the Gmail logo */}
+        <SendVia channel={draft.channel} />
         {approveLabel ?? defaultLabel}
       </Button>
     );
@@ -2052,6 +2056,8 @@ function AfterAcceptSteps({
     if (kept === false) void saveFollowUp(draft.personId, shown, draft.id);
   }, [kept === false, draft.id]);
   const she = first;
+  // the follow-up reads whole as well, like the note above it
+  useFitHeight(`${bodyId}-follow`, [shown]);
   return (
     <ol className="divide-y divide-line-2 border-y border-line-2 -mx-1" data-testid="draft-after-accept">
       <li className="flex gap-3 px-1 py-3">
@@ -2094,7 +2100,7 @@ function AfterAcceptSteps({
             onChange={(e) => setFollow(e.target.value)}
             onBlur={() => void saveFollowUp(draft.personId, shown, draft.id)}
             rows={3}
-            className="mt-1 resize-y !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0"
+            className="mt-1 resize-none !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0"
             aria-label="Follow up after they accept"
             data-testid="draft-follow-up"
           />

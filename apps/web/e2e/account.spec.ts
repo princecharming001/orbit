@@ -432,6 +432,8 @@ test.describe('account mode (mocked orbit-api)', () => {
               headline: 'Partner at Gradient Ventures, a seed fund',
               linkedinUrl: 'https://www.linkedin.com/in/nadia-okoro',
               sources: ['linkedin'],
+              // a connection the student has (an accepted request): someone they really know
+              linkedinConnectedOn: '2025-04-01',
               tieScore: 62,
               tieBand: 'strong',
               createdAt: at,
@@ -572,7 +574,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       for (const box of await picks.all()) await expect(box).not.toBeChecked();
       await picks.nth(1).click();
       await picks.nth(3).click({ modifiers: ['Shift'] });
-      await expect(page.getByTestId('find-picked')).toContainText('3 picked');
+      await expect(page.getByTestId('find-act')).toHaveText('Act on 3');
       // a company opens its page in Orbit, or who the student knows there
       await expect(rhea.getByTestId('find-company')).toHaveAttribute(
         'href',
@@ -585,7 +587,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await page.goBack();
       await expect(page.getByTestId('find-query')).toHaveValue('investors');
       await expect(rows).toHaveCount(5);
-      await expect(page.getByTestId('find-picked')).toContainText('3 picked');
+      await expect(page.getByTestId('find-act')).toHaveText('Act on 3');
       // to Your network and back to Find people: still there
       await page
         .getByRole('tab', { name: 'Your network' })
@@ -601,7 +603,10 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(rows).toHaveCount(5);
       await expect(page.getByTestId('find-count')).toHaveText('5 matches');
       expect(api.state.sourceSearches.length).toBe(searches);
-      await page.getByTestId('find-pick-clear').click();
+      // no count and no Clear: Escape clears the picks (as does unticking each)
+      await expect(page.getByTestId('find-pick-clear')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('find-act')).toHaveCount(0);
       // LinkedIn is not connected on this account, so the button says Save and saving is all it does: the row then
       // opens their page, and nothing says "added" or "to contact"
       await expect(rhea.getByTestId('find-add')).toHaveText('Save');
@@ -799,8 +804,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       // nothing picked: no button for the picked at all
       await expect(page.getByTestId('find-act')).toHaveCount(0);
       await page.getByTestId('find-pick-all').click();
-      // the bar stays calm: the count, Clear, and one button
-      await expect(page.getByTestId('find-picked')).toHaveText('4 pickedClear');
+      // the bar stays calm: one button, with no count or Clear beside it
+      await expect(page.getByTestId('find-picked')).toHaveCount(0);
       await expect(page.getByTestId('find-act')).toHaveText('Act on 4');
       await expect(page.getByTestId('find-write-picked')).toHaveCount(0);
       await expect(page.getByTestId('find-download')).toHaveCount(0);

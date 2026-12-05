@@ -2720,6 +2720,1124 @@ function agentEnvFrom(get2) {
   };
 }
 
+// packages/core/src/text/normalize.ts
+var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
+var CREDENTIALS = /* @__PURE__ */ new Set([
+  "phd",
+  "mba",
+  "cfa",
+  "cpa",
+  "md",
+  "jd",
+  "pmp",
+  "msc",
+  "bsc",
+  "ba",
+  "bs",
+  "ms",
+  "mfa",
+  "esq",
+  "pe",
+  "rn",
+  "mph",
+  "cfp",
+  "frm",
+  "caia",
+  "dds",
+  "dvm"
+]);
+var isCredentialToken = (t, k) => CREDENTIALS.has(k) && !(k.length <= 2 && /^\p{Lu}\p{Ll}+$/u.test(t));
+var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
+  "inc",
+  "incorporated",
+  "llc",
+  "ltd",
+  "limited",
+  "corp",
+  "corporation",
+  "co",
+  "plc",
+  "gmbh",
+  "llp",
+  "lp",
+  "sa",
+  "ag",
+  "pbc"
+]);
+var LATIN_LETTERS = {
+  ø: "o",
+  Ø: "O",
+  ł: "l",
+  Ł: "L",
+  ß: "ss",
+  "ẞ": "SS",
+  æ: "ae",
+  Æ: "Ae",
+  œ: "oe",
+  Œ: "Oe",
+  đ: "d",
+  Đ: "D",
+  ð: "d",
+  Ð: "D",
+  þ: "th",
+  Þ: "Th",
+  ı: "i",
+  ħ: "h",
+  Ħ: "H",
+  ŧ: "t",
+  Ŧ: "T",
+  ŀ: "l",
+  Ŀ: "L",
+  ĸ: "q",
+  ŋ: "ng",
+  Ŋ: "Ng",
+  ſ: "s"
+};
+function stripDiacritics(s) {
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
+}
+function normalizeEmail(raw) {
+  let e = raw.trim().toLowerCase();
+  const m = e.match(/<([^>]+)>/);
+  if (m?.[1]) e = m[1].trim().toLowerCase();
+  const at2 = e.lastIndexOf("@");
+  if (at2 < 0) return e;
+  let local = e.slice(0, at2);
+  let domain = e.slice(at2 + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") {
+    local = local.split("+")[0].replace(/\./g, "");
+  }
+  return `${local}@${domain}`;
+}
+function emailDomain(email2) {
+  const e = normalizeEmail(email2);
+  return e.slice(e.lastIndexOf("@") + 1);
+}
+function emailLocalPart(email2) {
+  const e = normalizeEmail(email2);
+  return e.slice(0, e.lastIndexOf("@"));
+}
+var GENERATIONAL = /* @__PURE__ */ new Set(["jr", "sr", "ii", "iii", "iv"]);
+var NAME_PARTICLES = /* @__PURE__ */ new Set([
+  "de",
+  "da",
+  "del",
+  "della",
+  "der",
+  "den",
+  "di",
+  "du",
+  "la",
+  "le",
+  "van",
+  "von",
+  "ter",
+  "bin",
+  "binti",
+  "al",
+  "st"
+]);
+var tokenKey = (t) => stripDiacritics(t).toLowerCase().replace(/[.,]/g, "");
+function isTagPart(part2) {
+  const toks = part2.split(/\s+/).filter(Boolean);
+  return toks.length > 0 && toks.every((t) => {
+    const k = tokenKey(t);
+    return !k || GENERATIONAL.has(k) || isCredentialToken(t, k) || HONORIFICS.has(k);
+  });
+}
+function capitalizeToken(t, isFirst) {
+  const lower = t.toLowerCase();
+  if (!isFirst && NAME_PARTICLES.has(lower)) return lower;
+  return lower.replace(/(^|[-'’])(\p{L})/gu, (_, sep, c) => sep + c.toUpperCase());
+}
+function fixCase(tokens3, offset = 0) {
+  const letters = tokens3.join("");
+  const allUpper = letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+  return tokens3.map((t, i) => {
+    if (t === t.toLowerCase() && t !== t.toUpperCase()) return capitalizeToken(t, i + offset === 0);
+    if (allUpper && t.length > 1) return capitalizeToken(t, i + offset === 0);
+    return t;
+  });
+}
+function cleanTokens(s) {
+  return s.split(/\s+/).map((t) => t.replace(/^['‘’]+|['‘’]+$/g, "").replace(/[.,]+$/g, "")).filter((t) => {
+    const k = tokenKey(t);
+    return !!k && !HONORIFICS.has(k) && !isCredentialToken(t, k) && !GENERATIONAL.has(k) && /\p{L}/u.test(t);
+  });
+}
+function partsFromTokens(tokens3) {
+  const fixed = fixCase(tokens3);
+  const first = fixed[0] ?? "";
+  let lastStart = fixed.length - 1;
+  while (lastStart > 1 && NAME_PARTICLES.has(fixed[lastStart - 1].toLowerCase())) lastStart--;
+  const last = fixed.length > 1 ? fixed.slice(lastStart).join(" ") : "";
+  const full = fixed.join(" ");
+  return { first, last, full, normalized: nameKey(first, last) };
+}
+function nameKey(first, last) {
+  return stripDiacritics([first, last].filter(Boolean).join(" ")).toLowerCase().replace(/['‘’]/g, "");
+}
+function cleanRaw(raw) {
+  return raw.normalize("NFC").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, " ").replace(/["“”]/g, "").replace(/\s[|•·/].*$/, "").replace(/[|•·].*$/, "").replace(/\s+[-–—]\s+.*$/, "").replace(/\s+/g, " ").trim();
+}
+function parseName(raw) {
+  if (!raw) return { first: "", last: "", full: "", normalized: "" };
+  const s = cleanRaw(raw);
+  const parts = s.split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
+  let tokens3;
+  if (parts.length >= 2) {
+    const head = cleanTokens(parts[0]);
+    const tail = cleanTokens(parts[1]);
+    const headIsSurname = head.length === 1 || head.length > 1 && head.slice(0, -1).every((t) => NAME_PARTICLES.has(t.toLowerCase()));
+    tokens3 = headIsSurname && tail.length >= 1 && tail.length <= 2 ? [...tail, ...head] : head;
+  } else tokens3 = cleanTokens(parts[0] ?? "");
+  return partsFromTokens(tokens3);
+}
+var NICKNAMES = {
+  bill: "william",
+  billy: "william",
+  will: "william",
+  willy: "william",
+  bob: "robert",
+  bobby: "robert",
+  rob: "robert",
+  robbie: "robert",
+  bert: "robert",
+  mike: "michael",
+  mikey: "michael",
+  mick: "michael",
+  jim: "james",
+  jimmy: "james",
+  dave: "david",
+  davey: "david",
+  dan: "daniel",
+  danny: "daniel",
+  matt: "matthew",
+  matty: "matthew",
+  topher: "christopher",
+  tom: "thomas",
+  tommy: "thomas",
+  joe: "joseph",
+  joey: "joseph",
+  jon: "jonathan",
+  johnny: "john",
+  nick: "nicholas",
+  nicky: "nicholas",
+  tony: "anthony",
+  ben: "benjamin",
+  benny: "benjamin",
+  andy: "andrew",
+  drew: "andrew",
+  ed: "edward",
+  eddie: "edward",
+  steve: "steven",
+  ken: "kenneth",
+  kenny: "kenneth",
+  josh: "joshua",
+  zach: "zachary",
+  zack: "zachary",
+  jeff: "jeffrey",
+  charlie: "charles",
+  chuck: "charles",
+  greg: "gregory",
+  jake: "jacob",
+  rick: "richard",
+  ricky: "richard",
+  rich: "richard",
+  tim: "timothy",
+  timmy: "timothy",
+  ron: "ronald",
+  don: "donald",
+  larry: "lawrence",
+  liz: "elizabeth",
+  lizzie: "elizabeth",
+  beth: "elizabeth",
+  betty: "elizabeth",
+  kate: "katherine",
+  katie: "katherine",
+  kathy: "katherine",
+  jen: "jennifer",
+  jenny: "jennifer",
+  jess: "jessica",
+  jessie: "jessica",
+  maggie: "margaret",
+  meg: "margaret",
+  peggy: "margaret",
+  sue: "susan",
+  susie: "susan",
+  abby: "abigail",
+  becky: "rebecca",
+  becca: "rebecca",
+  vicky: "victoria",
+  tori: "victoria",
+  mandy: "amanda",
+  patty: "patricia"
+};
+var AMBIGUOUS_NICKNAMES = {
+  alex: ["alexander", "alexandra", "alexis"],
+  sam: ["samuel", "samantha"],
+  chris: ["christopher", "christine", "christina"],
+  pat: ["patrick", "patricia"],
+  jamie: ["james"],
+  nat: ["natalie", "nathan", "nathaniel"],
+  nate: ["nathan", "nathaniel"],
+  ted: ["edward", "theodore"],
+  sasha: ["alexander", "alexandra"],
+  liam: ["william"],
+  john: ["jonathan"],
+  gail: ["abigail"],
+  eliza: ["elizabeth"],
+  max: ["maxwell", "maximilian"],
+  kat: ["katherine", "kathryn"],
+  lexi: ["alexandra", "alexis"],
+  frankie: ["frank", "francis", "francesca"]
+};
+function normalizeLinkedInUrl(raw) {
+  if (!raw) return void 0;
+  let s = raw.trim();
+  if (!s) return void 0;
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
+  try {
+    const u2 = new URL(s);
+    if (!/(^|\.)linkedin\.com$/i.test(u2.hostname)) return void 0;
+    const m = u2.pathname.match(/\/in\/([^/?#]+)/i);
+    if (!m?.[1]) return void 0;
+    const raw2 = decodeURIComponent(m[1]).replace(/\/+$/, "");
+    const slug = isLinkedInMemberId(raw2) ? raw2 : raw2.toLowerCase();
+    return `https://www.linkedin.com/in/${slug}`;
+  } catch {
+    return void 0;
+  }
+}
+function isLinkedInMemberId(s) {
+  return !!s && /^ACoAA[A-Za-z0-9_-]{20,}$/.test(s);
+}
+function linkedInSlug(url) {
+  const n = normalizeLinkedInUrl(url);
+  return n ? n.slice(n.lastIndexOf("/") + 1).toLowerCase() : void 0;
+}
+var GENERIC_ORG_TAIL = /* @__PURE__ */ new Set([
+  "&",
+  "and",
+  "company",
+  "co",
+  "group",
+  "consulting",
+  "partners",
+  "holdings"
+]);
+var ORG_ALIASES = {
+  bcg: "boston consulting group",
+  "boston consulting group": "boston consulting group",
+  jpmorgan: "jpmorgan chase",
+  "jp morgan": "jpmorgan chase",
+  "j p morgan": "jpmorgan chase",
+  "jpmorgan chase": "jpmorgan chase",
+  "jp morgan chase": "jpmorgan chase",
+  "j p morgan chase": "jpmorgan chase",
+  jpmc: "jpmorgan chase",
+  chase: "jpmorgan chase",
+  pwc: "pwc",
+  pricewaterhousecoopers: "pwc",
+  "price waterhouse coopers": "pwc",
+  "pricewaterhouse coopers": "pwc",
+  ey: "ey",
+  "ernst & young": "ey",
+  "ernst and young": "ey",
+  aws: "amazon web services",
+  "amazon web services": "amazon web services",
+  gs: "goldman sachs",
+  goldman: "goldman sachs",
+  "goldman sachs": "goldman sachs",
+  facebook: "meta",
+  "meta platforms": "meta",
+  meta: "meta",
+  bofa: "bank of america",
+  "bank of america merrill lynch": "bank of america",
+  "bank of america": "bank of america",
+  citi: "citi",
+  citigroup: "citi",
+  citibank: "citi",
+  "morgan stanley": "morgan stanley"
+};
+var PLACEHOLDER_COMPANY = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
+function isPlaceholderCompany(raw) {
+  const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  return !!t && PLACEHOLDER_COMPANY.test(t);
+}
+var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
+var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
+var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
+var PROGRAM_SEGMENT = new RegExp(
+  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
+);
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
+var BARE_PROGRAM_TAIL = new RegExp(
+  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
+);
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
+var COMPANY_TLDS = new Set(
+  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
+);
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+var UNJOINABLE = /* @__PURE__ */ new Set([
+  "ai",
+  "app",
+  "apps",
+  "lab",
+  "labs",
+  "hq",
+  "team",
+  "group",
+  "company",
+  "studio",
+  "studios",
+  "capital",
+  "ventures",
+  "partners",
+  "health",
+  "data",
+  "tech",
+  "cloud",
+  "the",
+  "one",
+  "inc",
+  "co"
+]);
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels2 = m[1].split(".");
+  const tld = labels2[labels2.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels2.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels2[labels2.length - 2]);
+  const at2 = labels2.length - (twoLevel ? 3 : 2);
+  const stem = labels2[at2];
+  if (!stem) return void 0;
+  const suffix = labels2.slice(at2 + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyKeyOf(text5) {
+  let s = stripDiacritics(text5).toLowerCase().replace(/\([^)]*\)/g, " ");
+  s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
+  const tokens3 = s.split(/\s+/).filter(Boolean);
+  while (tokens3.length > 1 && LEGAL_SUFFIXES.has(tokens3[tokens3.length - 1])) tokens3.pop();
+  if (tokens3[0] === "the" && tokens3.length > 1) tokens3.shift();
+  const legal = tokens3.join(" ");
+  const alias = (k) => Object.hasOwn(ORG_ALIASES, k) ? ORG_ALIASES[k] : void 0;
+  const whole = alias(legal);
+  if (whole) return whole;
+  while (tokens3.length > 1 && (GENERIC_ORG_TAIL.has(tokens3[tokens3.length - 1]) || LEGAL_SUFFIXES.has(tokens3[tokens3.length - 1])))
+    tokens3.pop();
+  const core = tokens3.join(" ");
+  return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+function companyIdentity(raw) {
+  if (!raw) return { key: "" };
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key3 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
+  }
+  const key2 = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key2);
+  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
+}
+function normalizeCompany(raw) {
+  return companyIdentity(raw).key;
+}
+var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
+function companyKeyAlternatives(id) {
+  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
+}
+function companyKeyResolver(names) {
+  const all = /* @__PURE__ */ new Set();
+  const plain4 = /* @__PURE__ */ new Set();
+  const bySite = /* @__PURE__ */ new Map();
+  const ids = /* @__PURE__ */ new Map();
+  const identity = (raw) => {
+    let id = ids.get(raw);
+    if (!id) ids.set(raw, id = companyIdentity(raw));
+    return id;
+  };
+  for (const n of names) {
+    const name = typeof n === "string" ? n : n?.name;
+    if (!name) continue;
+    const id = identity(name);
+    if (!id.key) continue;
+    all.add(id.key);
+    if (!id.domain) plain4.add(id.key);
+    if (n && typeof n === "object")
+      for (const d of n.domains ?? []) {
+        const site = bareDomain(d.toLowerCase());
+        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
+      }
+  }
+  const canonical = (id) => {
+    if (!id.key) return "";
+    const listed = id.domain ? bySite.get(id.domain) : void 0;
+    if (listed) return listed;
+    for (const alt of companyKeyAlternatives(id)) {
+      if (alt === id.unprefixed && plain4.has(id.key)) continue;
+      if (all.has(alt)) return alt;
+    }
+    return id.key;
+  };
+  const out = /* @__PURE__ */ new Map();
+  return (raw) => {
+    if (!raw) return "";
+    let k = out.get(raw);
+    if (k === void 0) out.set(raw, k = canonical(identity(raw)));
+    return k;
+  };
+}
+for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
+  Object.setPrototypeOf(table, null);
+
+// packages/core/src/graph/orgSize.ts
+var KNOWN_SIZES = {};
+var add = (bucket2, names) => {
+  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket2;
+};
+add("10001+", [
+  "Google",
+  "Alphabet",
+  "Meta",
+  "Facebook",
+  "Amazon",
+  "Amazon Web Services",
+  "AWS",
+  "Microsoft",
+  "Apple",
+  "Netflix",
+  "Oracle",
+  "Salesforce",
+  "Adobe",
+  "IBM",
+  "Intel",
+  "NVIDIA",
+  "Cisco",
+  "Uber",
+  "Tesla",
+  "SpaceX",
+  "Qualcomm",
+  "Intuit",
+  "PayPal",
+  "ServiceNow",
+  "Workday",
+  "VMware",
+  "Dell",
+  "HP",
+  "Accenture",
+  "Deloitte",
+  "PwC",
+  "PricewaterhouseCoopers",
+  "EY",
+  "Ernst & Young",
+  "KPMG",
+  "McKinsey & Company",
+  "McKinsey",
+  "Boston Consulting Group",
+  "BCG",
+  "Bain & Company",
+  "Bain",
+  "Booz Allen Hamilton",
+  "Capgemini",
+  "Goldman Sachs",
+  "JPMorgan Chase",
+  "JP Morgan",
+  "J.P. Morgan",
+  "Morgan Stanley",
+  "Bank of America",
+  "Citi",
+  "Citigroup",
+  "Wells Fargo",
+  "Barclays",
+  "UBS",
+  "Deutsche Bank",
+  "HSBC",
+  "BlackRock",
+  "Fidelity Investments",
+  "Vanguard",
+  "Capital One",
+  "American Express",
+  "Visa",
+  "Mastercard",
+  "Charles Schwab",
+  "State Street",
+  "Procter & Gamble",
+  "PepsiCo",
+  "Coca-Cola",
+  "Johnson & Johnson",
+  "Pfizer",
+  "Walmart",
+  "Target",
+  "Nike",
+  "Disney",
+  "The Walt Disney Company",
+  "Comcast",
+  "Verizon",
+  "AT&T",
+  "Boeing",
+  "Lockheed Martin",
+  "General Electric",
+  "GE",
+  "General Motors",
+  "Ford",
+  "ByteDance",
+  "TikTok",
+  "Samsung",
+  "Bloomberg",
+  "LinkedIn",
+  "Shopify",
+  "Booking.com"
+]);
+add("5001-10000", [
+  "Stripe",
+  "Airbnb",
+  "Snap",
+  "Snapchat",
+  "Spotify",
+  "Block",
+  "Square",
+  "DoorDash",
+  "Lyft",
+  "Datadog",
+  "Atlassian",
+  "Palantir",
+  "Coinbase",
+  "Robinhood",
+  "Pinterest",
+  "Dropbox",
+  "Instacart",
+  "Lazard",
+  "Evercore",
+  "Jane Street",
+  "Citadel",
+  "Two Sigma",
+  "Oliver Wyman",
+  "LEK Consulting",
+  "Kearney"
+]);
+add("1001-5000", [
+  "Figma",
+  "Anthropic",
+  "OpenAI",
+  "Ramp",
+  "Brex",
+  "Databricks",
+  "Snowflake",
+  "Plaid",
+  "Notion",
+  "Duolingo",
+  "Reddit",
+  "Discord",
+  "Scale AI",
+  "Asana",
+  "Airtable",
+  "Hudson River Trading",
+  "DE Shaw",
+  "D. E. Shaw",
+  "Point72",
+  "Centerview Partners",
+  "PJT Partners",
+  "Moelis",
+  "Moelis & Company",
+  "Perella Weinberg",
+  "Guggenheim Partners",
+  "Blackstone",
+  "KKR",
+  "Apollo",
+  "Carlyle"
+]);
+add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
+add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
+for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/graph/titles.ts
+var C_LEVEL = /\b(ceo|cfo|coo|cto|cmo|cpo|cio|ciso|chief|president|partner|managing director|founder|co-founder|cofounder)\b/i;
+var SENIOR = /\b(director|vp|vice president|head of|principal|general manager|svp|evp)\b/i;
+var JUNIOR_OR_MANAGER = /\b(intern|analyst|associate|engineer|developer|designer|scientist|researcher|manager|coordinator|specialist|consultant|representative|recruiter|assistant|lead|student|fellow)\b/i;
+function seniorityClass(title) {
+  const t = title ?? "";
+  if (!t.trim()) return void 0;
+  if (C_LEVEL.test(t)) return 2;
+  if (SENIOR.test(t)) return 1;
+  if (JUNIOR_OR_MANAGER.test(t)) return 0;
+  return void 0;
+}
+
+// packages/core/src/scoring/strength.ts
+var ENGAGEMENT = /* @__PURE__ */ new Set([
+  "linkedin_comment_in",
+  "linkedin_comment_out",
+  "linkedin_reaction_in"
+]);
+var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
+
+// packages/core/src/graph/ties.ts
+var TIE_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee",
+  "introduced_by",
+  "linkedin_mutual",
+  "village_path",
+  "co_tenure",
+  "same_school_cohort",
+  "same_current_company",
+  "linkedin_recommendation",
+  "linkedin_engagement",
+  "linkedin_mention",
+  "common_contacts",
+  "student_says_close",
+  "instagram_mutual",
+  "instagram_follow",
+  "x_mutual",
+  "x_follow"
+];
+var HOP_WEIGHTS = {
+  /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
+  mutual: 0.3,
+  /**
+   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
+   * as the less selective of the two follows more accounts (`socialFollowWeight`).
+   */
+  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
+  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
+  socialFollow: 0.1,
+  recommendation: 0.85,
+  /** divided by (people tagged − 1) beyond two */
+  mention: 0.6,
+  studentSaysClose: 0.8,
+  engagement: {
+    /** kind weights in E */
+    comment: 1,
+    reply: 1.5,
+    repost: 1,
+    reaction: 0.1,
+    /** w = scale · (1 − e^(−E/saturation)), then capped */
+    scale: 0.75,
+    saturation: 3,
+    /**
+     * one-way engagement counts only toward a hop whose second person did the engaging (they know the first, so the
+     * intro lands), never the other way, which is how fans look (`pKnowDirected`)
+     */
+    oneWayCap: 0.25,
+    reciprocalCap: 0.5,
+    /** reactions alone add at most this much E */
+    reactionCap: 1,
+    /** below this audience, no popularity discount */
+    audience: 2e3,
+    /** popularity when the post author's followers are not known yet */
+    unknownPopularity: 0.25,
+    /** a reactions page this full marks a serial liker, whose reactions count this much */
+    serialLiker: 60,
+    serialLikerFactor: 0.5,
+    /** recency of an item: within 12 months, within 24, older or undated */
+    recent: 1,
+    lastYear: 0.6,
+    old: 0.35
+  },
+  /** w = scale · (1 − e^(−S/saturation)), S = Σ the weaker tie of each common contact */
+  commonContacts: { scale: 0.5, saturation: 2 },
+  /** a pair is "fading" when its newest evidence is older than this many times its usual gap (and 90 days) */
+  fadingGaps: 8
+};
+var TIE_HALF_LIFE_YEARS = {
+  email_exchange: 2,
+  email_cc: 2,
+  email_cothread: 2,
+  meeting_coattendee: 2,
+  introduced_by: 2,
+  linkedin_recommendation: 5
+  // a mention in a post counts however old the post is: naming someone publicly says the two know each other
+};
+var ROUTABLE_TIE_KINDS = /* @__PURE__ */ new Set([
+  "email_exchange",
+  "email_cc",
+  "meeting_coattendee",
+  "introduced_by",
+  "linkedin_mutual",
+  "linkedin_recommendation",
+  "student_says_close",
+  "instagram_mutual",
+  "x_mutual"
+]);
+var SUPPORT_ONLY_TIE_KINDS = /* @__PURE__ */ new Set([
+  "linkedin_engagement",
+  "linkedin_mention",
+  "common_contacts",
+  "instagram_follow",
+  "x_follow"
+]);
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var TIE_CONFIDENCE = {
+  email_exchange: 0.95,
+  email_cc: 0.85,
+  email_cothread: 0.5,
+  meeting_coattendee: 0.8,
+  introduced_by: 0.95,
+  linkedin_mutual: 0.95,
+  village_path: 0.7,
+  // the affiliation kinds depend on the overlap and the employer's size; these are their typical values, used for
+  // edges stored before confidences existed
+  co_tenure: 0.5,
+  same_school_cohort: 0.25,
+  same_current_company: 0.35,
+  linkedin_recommendation: 0.95,
+  linkedin_engagement: 0.9,
+  linkedin_mention: 0.9,
+  common_contacts: 0.6,
+  student_says_close: 0.9,
+  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
+  instagram_mutual: 0.9,
+  instagram_follow: 0.9,
+  x_mutual: 0.9,
+  x_follow: 0.9
+};
+var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set([
+  "linkedin_mutual",
+  "instagram_mutual",
+  "x_mutual"
+]);
+function socialFollowWeight(followingA, followingB) {
+  const { base: base2, selective, floor } = HOP_WEIGHTS.socialMutual;
+  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
+  if (!known.length) return base2;
+  const busiest = Math.max(...known);
+  if (busiest <= selective) return base2;
+  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
+}
+var DAY = 864e5;
+var YEAR = 365.25 * DAY;
+var pairKey = (a, b) => a < b ? [a, b] : [b, a];
+function maxIso(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return a > b ? a : b;
+}
+function minIso(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return a < b ? a : b;
+}
+function decayedTieWeight(t, now = /* @__PURE__ */ new Date()) {
+  const halfLife = TIE_HALF_LIFE_YEARS[t.kind];
+  if (!halfLife || !t.lastSeenAt) return t.weight;
+  const at2 = new Date(t.lastSeenAt).getTime();
+  if (Number.isNaN(at2)) return t.weight;
+  const years = Math.max(0, now.getTime() - at2) / YEAR;
+  return t.weight * 0.5 ** (years / halfLife);
+}
+var zeroCounts = () => ({ comments: 0, replies: 0, reposts: 0, reactions: 0 });
+function engagementScore(items, ctx = {}) {
+  const W = HOP_WEIGHTS.engagement;
+  const now = (ctx.now ?? /* @__PURE__ */ new Date()).getTime();
+  const seen = /* @__PURE__ */ new Set();
+  const counts2 = {};
+  const reactionsE = {};
+  const otherE = {};
+  let popularityKnown = true;
+  let newestAt;
+  let firstAt;
+  let dated = 0;
+  const writers = /* @__PURE__ */ new Set();
+  for (const it of items) {
+    const ref = `${it.actorId}|${it.kind}|${it.commentId ?? it.postId}`;
+    if (seen.has(ref) || it.actorId === it.otherId) continue;
+    seen.add(ref);
+    const followers = ctx.followers?.get(it.postAuthorId);
+    if (followers === void 0) popularityKnown = false;
+    const share = followers === void 0 ? W.unknownPopularity : W.audience / Math.max(W.audience, followers);
+    const t = it.at ? Date.parse(it.at) : Number.NaN;
+    const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY) : Number.POSITIVE_INFINITY;
+    const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
+    if (Number.isFinite(t)) {
+      dated++;
+      const iso5 = new Date(t).toISOString();
+      newestAt = maxIso(newestAt, iso5);
+      firstAt = minIso(firstAt, iso5);
+    }
+    const c = counts2[it.actorId] ??= zeroCounts();
+    if (it.kind === "reaction") {
+      c.reactions++;
+      const volume = ctx.reactionVolume?.get(it.actorId) ?? 0;
+      const liker = volume >= W.serialLiker ? W.serialLikerFactor : 1;
+      reactionsE[it.actorId] = (reactionsE[it.actorId] ?? 0) + W.reaction * share * recency2 * liker;
+      continue;
+    }
+    if (it.kind === "comment") c.comments++;
+    else if (it.kind === "reply") c.replies++;
+    else c.reposts++;
+    writers.add(it.actorId);
+    otherE[it.actorId] = (otherE[it.actorId] ?? 0) + W[it.kind] * Math.sqrt(share) * recency2;
+  }
+  const curve = (e) => W.scale * (1 - Math.exp(-e / W.saturation));
+  const eBy = {};
+  const wBy = {};
+  for (const a of Object.keys(counts2)) {
+    eBy[a] = (otherE[a] ?? 0) + Math.min(W.reactionCap, reactionsE[a] ?? 0);
+    wBy[a] = Math.min(W.oneWayCap, curve(eBy[a]));
+  }
+  const E = Object.values(eBy).reduce((acc, e) => acc + e, 0);
+  const reciprocal = writers.size >= 2;
+  const w = reciprocal ? Math.min(popularityKnown ? W.reciprocalCap : W.oneWayCap, curve(E)) : 0;
+  return { E, w, wBy, reciprocal, popularityKnown, counts: counts2, newestAt, firstAt, dated };
+}
+function pKnowDirected(pair, _fromId, toId) {
+  let p2 = Math.max(0, Math.min(1, pair.weight));
+  for (const t of pair.ties) {
+    if (t.kind === "instagram_follow" || t.kind === "x_follow") {
+      const ev2 = t.evidence;
+      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
+      continue;
+    }
+    if (t.kind !== "linkedin_engagement") continue;
+    const ev = t.evidence;
+    if (ev.reciprocal) continue;
+    const w = ev.wBy?.[toId] ?? 0;
+    if (w > 0) p2 = 1 - (1 - p2) * (1 - Math.min(1, w * t.confidence));
+  }
+  return p2;
+}
+function pairEvidenceTies(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const out = /* @__PURE__ */ new Map();
+  const ok = (a, b) => a !== b && input.people.has(a) && input.people.has(b);
+  const put2 = (t, a, b) => {
+    if (!ok(a, b)) return;
+    const [x, y] = pairKey(a, b);
+    const id = `${x}|${y}|${t.kind}`;
+    const cur = out.get(id);
+    if (cur && cur.weight * cur.confidence >= t.weight * t.confidence) return;
+    out.set(id, { ...t, id, userId: input.userId, aId: x, bId: y });
+  };
+  const byPair = /* @__PURE__ */ new Map();
+  for (const it of input.engagement ?? []) {
+    if (!ok(it.actorId, it.otherId)) continue;
+    const [x, y] = pairKey(it.actorId, it.otherId);
+    const k = `${x}|${y}`;
+    const arr2 = byPair.get(k) ?? [];
+    arr2.push(it);
+    byPair.set(k, arr2);
+  }
+  for (const [k, items] of byPair) {
+    const [x, y] = k.split("|");
+    const sc = engagementScore(items, {
+      followers: input.followers,
+      reactionVolume: input.reactionVolume,
+      now
+    });
+    if (sc.E <= 0) continue;
+    put2(
+      {
+        kind: "linkedin_engagement",
+        // the pair as a whole: reciprocal engagement only; one-way acts count per direction (pKnowDirected)
+        weight: sc.w,
+        confidence: TIE_CONFIDENCE.linkedin_engagement,
+        evidence: {
+          source: "linkedin",
+          counts: sc.counts,
+          wBy: Object.fromEntries(Object.entries(sc.wBy).map(([id, w]) => [id, Math.round(w * 1e4) / 1e4])),
+          reciprocal: sc.reciprocal,
+          popularityKnown: sc.popularityKnown,
+          E: Math.round(sc.E * 1e3) / 1e3,
+          items: sc.dated,
+          firstAt: sc.firstAt,
+          lastAt: sc.newestAt,
+          text: sc.reciprocal ? "Comment on each other’s LinkedIn posts" : "Engage with each other on LinkedIn"
+        },
+        firstSeenAt: sc.firstAt,
+        lastSeenAt: sc.newestAt
+      },
+      x,
+      y
+    );
+  }
+  for (const r of input.recommendations ?? []) {
+    const at2 = r.year ? `${r.year}-07-01T00:00:00.000Z` : void 0;
+    put2(
+      {
+        kind: "linkedin_recommendation",
+        weight: HOP_WEIGHTS.recommendation,
+        confidence: TIE_CONFIDENCE.linkedin_recommendation,
+        evidence: {
+          source: "linkedin",
+          authorId: r.authorId,
+          subjectId: r.subjectId,
+          ...r.year ? { year: r.year } : {},
+          ...r.caption ? { caption: r.caption.slice(0, 80) } : {},
+          text: "Recommended on LinkedIn"
+        },
+        firstSeenAt: at2,
+        lastSeenAt: at2
+      },
+      r.authorId,
+      r.subjectId
+    );
+  }
+  for (const m of input.mentions ?? []) {
+    const tagged = Math.max(1, m.tagged);
+    put2(
+      {
+        kind: "linkedin_mention",
+        weight: HOP_WEIGHTS.mention / Math.max(1, tagged - 1),
+        confidence: TIE_CONFIDENCE.linkedin_mention,
+        evidence: {
+          source: "linkedin",
+          authorId: m.authorId,
+          mentionedId: m.mentionedId,
+          postId: m.postId,
+          tagged,
+          lastAt: m.at,
+          text: "Mentioned in a LinkedIn post"
+        },
+        firstSeenAt: m.at,
+        lastSeenAt: m.at
+      },
+      m.authorId,
+      m.mentionedId
+    );
+  }
+  for (const s of input.studentSays ?? [])
+    put2(
+      {
+        kind: "student_says_close",
+        weight: HOP_WEIGHTS.studentSaysClose,
+        confidence: TIE_CONFIDENCE.student_says_close,
+        evidence: { source: "student", at: s.at, text: "You said they’re close" },
+        firstSeenAt: s.at,
+        lastSeenAt: s.at
+      },
+      s.aId,
+      s.bId
+    );
+  return [...out.values()];
+}
+function combineTies(ties, now = /* @__PURE__ */ new Date()) {
+  return mergeTies(/* @__PURE__ */ new Map(), ties, now);
+}
+function mergeTies(pairs, ties, now = /* @__PURE__ */ new Date()) {
+  const out = new Map(pairs);
+  for (const t of ties) {
+    const [a, b] = pairKey(t.aId, t.bId);
+    const k = `${a}|${b}`;
+    const prev = out.get(k);
+    if (prev?.ties.some((x) => x.id === t.id)) continue;
+    const cur = prev ? { ...prev, kinds: [...prev.kinds], ties: [...prev.ties] } : { aId: a, bId: b, weight: 0, confidence: 0, kinds: [], ties: [] };
+    const wc = Math.min(1, decayedTieWeight(t, now) * t.confidence);
+    cur.weight = 1 - (1 - cur.weight) * (1 - wc);
+    cur.confidence = 1 - (1 - cur.confidence) * (1 - t.confidence);
+    if (!cur.kinds.includes(t.kind)) cur.kinds.push(t.kind);
+    cur.ties.push(t);
+    cur.lastSeenAt = maxIso(cur.lastSeenAt, t.lastSeenAt);
+    out.set(k, cur);
+  }
+  return out;
+}
+function withCommonContacts(pairs, now = /* @__PURE__ */ new Date()) {
+  const adj = /* @__PURE__ */ new Map();
+  const link2 = (a, b, w) => {
+    let m = adj.get(a);
+    if (!m) adj.set(a, m = /* @__PURE__ */ new Map());
+    m.set(b, w);
+  };
+  for (const p2 of pairs.values()) {
+    const real = p2.ties.filter((t) => ROUTABLE_TIE_KINDS.has(t.kind));
+    if (!real.length) continue;
+    const w = 1 - real.reduce((acc, t) => acc * (1 - Math.min(1, decayedTieWeight(t, now) * t.confidence)), 1);
+    link2(p2.aId, p2.bId, w);
+    link2(p2.bId, p2.aId, w);
+  }
+  const C2 = HOP_WEIGHTS.commonContacts;
+  const add4 = [];
+  for (const p2 of pairs.values()) {
+    if (p2.kinds.includes("common_contacts") || !isRoutable(p2)) continue;
+    const na = adj.get(p2.aId);
+    const nb = adj.get(p2.bId);
+    if (!na || !nb) continue;
+    const [small, big] = na.size <= nb.size ? [na, nb] : [nb, na];
+    const common = [];
+    for (const [c, wa] of small) {
+      if (c === p2.aId || c === p2.bId) continue;
+      const wb = big.get(c);
+      if (wb !== void 0) common.push({ id: c, w: Math.min(wa, wb) });
+    }
+    if (!common.length) continue;
+    const S = common.reduce((acc, c) => acc + c.w, 0);
+    common.sort((x, y) => y.w - x.w || x.id.localeCompare(y.id));
+    add4.push({
+      id: `${p2.aId}|${p2.bId}|common_contacts`,
+      userId: p2.ties[0]?.userId ?? "",
+      aId: p2.aId,
+      bId: p2.bId,
+      kind: "common_contacts",
+      weight: C2.scale * (1 - Math.exp(-S / C2.saturation)),
+      confidence: TIE_CONFIDENCE.common_contacts,
+      evidence: {
+        n: common.length,
+        ids: common.slice(0, 5).map((c) => c.id),
+        S: Math.round(S * 1e3) / 1e3,
+        text: common.length === 1 ? "One contact in common" : `${common.length} contacts in common`
+      }
+    });
+  }
+  return add4.length ? mergeTies(pairs, add4, now) : pairs;
+}
+function pairFading(pair, now = /* @__PURE__ */ new Date()) {
+  let fading = false;
+  for (const t of pair.ties) {
+    if (!TIE_HALF_LIFE_YEARS[t.kind] && t.kind !== "linkedin_engagement") continue;
+    const ev = t.evidence;
+    const n = [ev.threads, ev.events, ev.messages, ev.items].find((x) => typeof x === "number");
+    const first = Date.parse(t.firstSeenAt ?? (typeof ev.firstAt === "string" ? ev.firstAt : ""));
+    const last = Date.parse(t.lastSeenAt ?? (typeof ev.lastAt === "string" ? ev.lastAt : ""));
+    if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
+    const gap2 = (last - first) / (n - 1);
+    const quiet = now.getTime() - last;
+    if (quiet <= Math.max(90 * DAY, HOP_WEIGHTS.fadingGaps * gap2)) return false;
+    fading = true;
+  }
+  return fading;
+}
+function isRoutable(pair) {
+  if (pair.kinds.some((k) => ROUTABLE_TIE_KINDS.has(k))) return true;
+  if (!pair.kinds.some((k) => SUPPORT_ONLY_TIE_KINDS.has(k))) return pair.confidence >= 0.5;
+  if (!pair.ties) return false;
+  const c = pair.ties.filter((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)).reduce((acc, t) => acc * (1 - t.confidence), 1);
+  return 1 - c >= 0.5;
+}
+
 // packages/core/src/sources.ts
 var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
 var SOURCES = {
@@ -2790,7 +3908,7 @@ for (const info of Object.values(SOURCES)) {
 function excludedBy(inUse) {
   const out = {
     touchKinds: [],
-    tieKinds: [],
+    tieKinds: [...RETIRED_TIE_KINDS],
     providers: [],
     identityKinds: []
   };
@@ -3948,508 +5066,6 @@ async function accountDelete(ctx) {
   await ctx.db.sql`select orbit.delete_user(${ctx.userId}::uuid)`;
   return json(200, { deleted: true, cleanup });
 }
-
-// packages/core/src/text/normalize.ts
-var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
-var CREDENTIALS = /* @__PURE__ */ new Set([
-  "phd",
-  "mba",
-  "cfa",
-  "cpa",
-  "md",
-  "jd",
-  "pmp",
-  "msc",
-  "bsc",
-  "ba",
-  "bs",
-  "ms",
-  "mfa",
-  "esq",
-  "pe",
-  "rn",
-  "mph",
-  "cfp",
-  "frm",
-  "caia",
-  "dds",
-  "dvm"
-]);
-var isCredentialToken = (t, k) => CREDENTIALS.has(k) && !(k.length <= 2 && /^\p{Lu}\p{Ll}+$/u.test(t));
-var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
-  "inc",
-  "incorporated",
-  "llc",
-  "ltd",
-  "limited",
-  "corp",
-  "corporation",
-  "co",
-  "plc",
-  "gmbh",
-  "llp",
-  "lp",
-  "sa",
-  "ag",
-  "pbc"
-]);
-var LATIN_LETTERS = {
-  ø: "o",
-  Ø: "O",
-  ł: "l",
-  Ł: "L",
-  ß: "ss",
-  "ẞ": "SS",
-  æ: "ae",
-  Æ: "Ae",
-  œ: "oe",
-  Œ: "Oe",
-  đ: "d",
-  Đ: "D",
-  ð: "d",
-  Ð: "D",
-  þ: "th",
-  Þ: "Th",
-  ı: "i",
-  ħ: "h",
-  Ħ: "H",
-  ŧ: "t",
-  Ŧ: "T",
-  ŀ: "l",
-  Ŀ: "L",
-  ĸ: "q",
-  ŋ: "ng",
-  Ŋ: "Ng",
-  ſ: "s"
-};
-function stripDiacritics(s) {
-  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
-}
-function normalizeEmail(raw) {
-  let e = raw.trim().toLowerCase();
-  const m = e.match(/<([^>]+)>/);
-  if (m?.[1]) e = m[1].trim().toLowerCase();
-  const at2 = e.lastIndexOf("@");
-  if (at2 < 0) return e;
-  let local = e.slice(0, at2);
-  let domain = e.slice(at2 + 1);
-  if (domain === "googlemail.com") domain = "gmail.com";
-  if (domain === "gmail.com") {
-    local = local.split("+")[0].replace(/\./g, "");
-  }
-  return `${local}@${domain}`;
-}
-function emailDomain(email2) {
-  const e = normalizeEmail(email2);
-  return e.slice(e.lastIndexOf("@") + 1);
-}
-function emailLocalPart(email2) {
-  const e = normalizeEmail(email2);
-  return e.slice(0, e.lastIndexOf("@"));
-}
-var GENERATIONAL = /* @__PURE__ */ new Set(["jr", "sr", "ii", "iii", "iv"]);
-var NAME_PARTICLES = /* @__PURE__ */ new Set([
-  "de",
-  "da",
-  "del",
-  "della",
-  "der",
-  "den",
-  "di",
-  "du",
-  "la",
-  "le",
-  "van",
-  "von",
-  "ter",
-  "bin",
-  "binti",
-  "al",
-  "st"
-]);
-var tokenKey = (t) => stripDiacritics(t).toLowerCase().replace(/[.,]/g, "");
-function isTagPart(part2) {
-  const toks = part2.split(/\s+/).filter(Boolean);
-  return toks.length > 0 && toks.every((t) => {
-    const k = tokenKey(t);
-    return !k || GENERATIONAL.has(k) || isCredentialToken(t, k) || HONORIFICS.has(k);
-  });
-}
-function capitalizeToken(t, isFirst) {
-  const lower = t.toLowerCase();
-  if (!isFirst && NAME_PARTICLES.has(lower)) return lower;
-  return lower.replace(/(^|[-'’])(\p{L})/gu, (_, sep, c) => sep + c.toUpperCase());
-}
-function fixCase(tokens3, offset = 0) {
-  const letters = tokens3.join("");
-  const allUpper = letters === letters.toUpperCase() && letters !== letters.toLowerCase();
-  return tokens3.map((t, i) => {
-    if (t === t.toLowerCase() && t !== t.toUpperCase()) return capitalizeToken(t, i + offset === 0);
-    if (allUpper && t.length > 1) return capitalizeToken(t, i + offset === 0);
-    return t;
-  });
-}
-function cleanTokens(s) {
-  return s.split(/\s+/).map((t) => t.replace(/^['‘’]+|['‘’]+$/g, "").replace(/[.,]+$/g, "")).filter((t) => {
-    const k = tokenKey(t);
-    return !!k && !HONORIFICS.has(k) && !isCredentialToken(t, k) && !GENERATIONAL.has(k) && /\p{L}/u.test(t);
-  });
-}
-function partsFromTokens(tokens3) {
-  const fixed = fixCase(tokens3);
-  const first = fixed[0] ?? "";
-  let lastStart = fixed.length - 1;
-  while (lastStart > 1 && NAME_PARTICLES.has(fixed[lastStart - 1].toLowerCase())) lastStart--;
-  const last = fixed.length > 1 ? fixed.slice(lastStart).join(" ") : "";
-  const full = fixed.join(" ");
-  return { first, last, full, normalized: nameKey(first, last) };
-}
-function nameKey(first, last) {
-  return stripDiacritics([first, last].filter(Boolean).join(" ")).toLowerCase().replace(/['‘’]/g, "");
-}
-function cleanRaw(raw) {
-  return raw.normalize("NFC").replace(/\([^)]*\)|\[[^\]]*\]/g, " ").replace(/\p{Extended_Pictographic}|\u{FE0F}|\u{200D}/gu, " ").replace(/["“”]/g, "").replace(/\s[|•·/].*$/, "").replace(/[|•·].*$/, "").replace(/\s+[-–—]\s+.*$/, "").replace(/\s+/g, " ").trim();
-}
-function parseName(raw) {
-  if (!raw) return { first: "", last: "", full: "", normalized: "" };
-  const s = cleanRaw(raw);
-  const parts = s.split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
-  let tokens3;
-  if (parts.length >= 2) {
-    const head = cleanTokens(parts[0]);
-    const tail = cleanTokens(parts[1]);
-    const headIsSurname = head.length === 1 || head.length > 1 && head.slice(0, -1).every((t) => NAME_PARTICLES.has(t.toLowerCase()));
-    tokens3 = headIsSurname && tail.length >= 1 && tail.length <= 2 ? [...tail, ...head] : head;
-  } else tokens3 = cleanTokens(parts[0] ?? "");
-  return partsFromTokens(tokens3);
-}
-var NICKNAMES = {
-  bill: "william",
-  billy: "william",
-  will: "william",
-  willy: "william",
-  bob: "robert",
-  bobby: "robert",
-  rob: "robert",
-  robbie: "robert",
-  bert: "robert",
-  mike: "michael",
-  mikey: "michael",
-  mick: "michael",
-  jim: "james",
-  jimmy: "james",
-  dave: "david",
-  davey: "david",
-  dan: "daniel",
-  danny: "daniel",
-  matt: "matthew",
-  matty: "matthew",
-  topher: "christopher",
-  tom: "thomas",
-  tommy: "thomas",
-  joe: "joseph",
-  joey: "joseph",
-  jon: "jonathan",
-  johnny: "john",
-  nick: "nicholas",
-  nicky: "nicholas",
-  tony: "anthony",
-  ben: "benjamin",
-  benny: "benjamin",
-  andy: "andrew",
-  drew: "andrew",
-  ed: "edward",
-  eddie: "edward",
-  steve: "steven",
-  ken: "kenneth",
-  kenny: "kenneth",
-  josh: "joshua",
-  zach: "zachary",
-  zack: "zachary",
-  jeff: "jeffrey",
-  charlie: "charles",
-  chuck: "charles",
-  greg: "gregory",
-  jake: "jacob",
-  rick: "richard",
-  ricky: "richard",
-  rich: "richard",
-  tim: "timothy",
-  timmy: "timothy",
-  ron: "ronald",
-  don: "donald",
-  larry: "lawrence",
-  liz: "elizabeth",
-  lizzie: "elizabeth",
-  beth: "elizabeth",
-  betty: "elizabeth",
-  kate: "katherine",
-  katie: "katherine",
-  kathy: "katherine",
-  jen: "jennifer",
-  jenny: "jennifer",
-  jess: "jessica",
-  jessie: "jessica",
-  maggie: "margaret",
-  meg: "margaret",
-  peggy: "margaret",
-  sue: "susan",
-  susie: "susan",
-  abby: "abigail",
-  becky: "rebecca",
-  becca: "rebecca",
-  vicky: "victoria",
-  tori: "victoria",
-  mandy: "amanda",
-  patty: "patricia"
-};
-var AMBIGUOUS_NICKNAMES = {
-  alex: ["alexander", "alexandra", "alexis"],
-  sam: ["samuel", "samantha"],
-  chris: ["christopher", "christine", "christina"],
-  pat: ["patrick", "patricia"],
-  jamie: ["james"],
-  nat: ["natalie", "nathan", "nathaniel"],
-  nate: ["nathan", "nathaniel"],
-  ted: ["edward", "theodore"],
-  sasha: ["alexander", "alexandra"],
-  liam: ["william"],
-  john: ["jonathan"],
-  gail: ["abigail"],
-  eliza: ["elizabeth"],
-  max: ["maxwell", "maximilian"],
-  kat: ["katherine", "kathryn"],
-  lexi: ["alexandra", "alexis"],
-  frankie: ["frank", "francis", "francesca"]
-};
-function normalizeLinkedInUrl(raw) {
-  if (!raw) return void 0;
-  let s = raw.trim();
-  if (!s) return void 0;
-  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
-  try {
-    const u2 = new URL(s);
-    if (!/(^|\.)linkedin\.com$/i.test(u2.hostname)) return void 0;
-    const m = u2.pathname.match(/\/in\/([^/?#]+)/i);
-    if (!m?.[1]) return void 0;
-    const raw2 = decodeURIComponent(m[1]).replace(/\/+$/, "");
-    const slug = isLinkedInMemberId(raw2) ? raw2 : raw2.toLowerCase();
-    return `https://www.linkedin.com/in/${slug}`;
-  } catch {
-    return void 0;
-  }
-}
-function isLinkedInMemberId(s) {
-  return !!s && /^ACoAA[A-Za-z0-9_-]{20,}$/.test(s);
-}
-function linkedInSlug(url) {
-  const n = normalizeLinkedInUrl(url);
-  return n ? n.slice(n.lastIndexOf("/") + 1).toLowerCase() : void 0;
-}
-var GENERIC_ORG_TAIL = /* @__PURE__ */ new Set([
-  "&",
-  "and",
-  "company",
-  "co",
-  "group",
-  "consulting",
-  "partners",
-  "holdings"
-]);
-var ORG_ALIASES = {
-  bcg: "boston consulting group",
-  "boston consulting group": "boston consulting group",
-  jpmorgan: "jpmorgan chase",
-  "jp morgan": "jpmorgan chase",
-  "j p morgan": "jpmorgan chase",
-  "jpmorgan chase": "jpmorgan chase",
-  "jp morgan chase": "jpmorgan chase",
-  "j p morgan chase": "jpmorgan chase",
-  jpmc: "jpmorgan chase",
-  chase: "jpmorgan chase",
-  pwc: "pwc",
-  pricewaterhousecoopers: "pwc",
-  "price waterhouse coopers": "pwc",
-  "pricewaterhouse coopers": "pwc",
-  ey: "ey",
-  "ernst & young": "ey",
-  "ernst and young": "ey",
-  aws: "amazon web services",
-  "amazon web services": "amazon web services",
-  gs: "goldman sachs",
-  goldman: "goldman sachs",
-  "goldman sachs": "goldman sachs",
-  facebook: "meta",
-  "meta platforms": "meta",
-  meta: "meta",
-  bofa: "bank of america",
-  "bank of america merrill lynch": "bank of america",
-  "bank of america": "bank of america",
-  citi: "citi",
-  citigroup: "citi",
-  citibank: "citi",
-  "morgan stanley": "morgan stanley"
-};
-var PLACEHOLDER_COMPANY = /\bstealth\b|^(?:a |an |my |the )?(?:new |early[- ]stage |ai |tech )*(?:startup|start-up|company|venture|project|business)s?$|^(?:various|multiple|several|many)\b|^(?:self[- ]?employed|freelanc\w*|independent(?: consultant| contractor)?|confidential|undisclosed|private|n\/?a|none|tbd|tba|unemployed|open to work|career break|sabbatical|student|retired)$/i;
-function isPlaceholderCompany(raw) {
-  const t = (raw ?? "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-  return !!t && PLACEHOLDER_COMPANY.test(t);
-}
-var PROGRAMS = "y\\s*combinator|ycombinator|yc|techstars|500\\s*(?:startups|global)|antler|entrepreneur\\s*first|ef|south\\s*park\\s*commons|spc|pear\\s*vc|pearx|a16z\\s*(?:speedrun|css|crypto(?:\\s*startup\\s*school)?)|speedrun|hf0|neo(?:\\s*scholars?)?|on\\s*deck|odf|z\\s*fellows|thiel\\s*fellow(?:s|ship)?|alchemist(?:\\s*accelerator)?|plug\\s*and\\s*play|mass\\s*challenge|seedcamp|founders\\s*inc|buildspace|startx|skydeck|launch\\s*accelerator";
-var SEASON = "(?:[wsfx]|winter|summer|fall|spring|autumn)\\s*'?\\s*\\d{2}(?:\\d{2})?";
-var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
-var PROGRAM_SEGMENT = new RegExp(
-  `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
-);
-var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
-var BARE_PROGRAM_TAIL = new RegExp(
-  `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
-);
-var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
-var isProgramSegment = (seg) => {
-  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
-  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
-};
-var COMPANY_TLDS = new Set(
-  "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
-);
-var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
-var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
-var UNJOINABLE = /* @__PURE__ */ new Set([
-  "ai",
-  "app",
-  "apps",
-  "lab",
-  "labs",
-  "hq",
-  "team",
-  "group",
-  "company",
-  "studio",
-  "studios",
-  "capital",
-  "ventures",
-  "partners",
-  "health",
-  "data",
-  "tech",
-  "cloud",
-  "the",
-  "one",
-  "inc",
-  "co"
-]);
-function bareDomain(s) {
-  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
-  if (!m) return void 0;
-  const labels2 = m[1].split(".");
-  const tld = labels2[labels2.length - 1];
-  if (!COMPANY_TLDS.has(tld)) return void 0;
-  const twoLevel = labels2.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels2[labels2.length - 2]);
-  const at2 = labels2.length - (twoLevel ? 3 : 2);
-  const stem = labels2[at2];
-  if (!stem) return void 0;
-  const suffix = labels2.slice(at2 + 1).join(".");
-  return { domain: `${stem}.${suffix}`, stem, suffix };
-}
-function dropProgramSegments(s) {
-  for (; ; ) {
-    const breaks = [...s.matchAll(SEGMENT_BREAK)];
-    const last = breaks[breaks.length - 1];
-    if (!last || last.index === 0) return s;
-    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
-    s = s.slice(0, last.index);
-  }
-}
-function companyCore(raw) {
-  let s = dropProgramSegments(
-    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
-  );
-  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
-  const tail = BARE_PROGRAM_TAIL.exec(lower);
-  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
-  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
-}
-function companyKeyOf(text5) {
-  let s = stripDiacritics(text5).toLowerCase().replace(/\([^)]*\)/g, " ");
-  s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
-  const tokens3 = s.split(/\s+/).filter(Boolean);
-  while (tokens3.length > 1 && LEGAL_SUFFIXES.has(tokens3[tokens3.length - 1])) tokens3.pop();
-  if (tokens3[0] === "the" && tokens3.length > 1) tokens3.shift();
-  const legal = tokens3.join(" ");
-  const alias = (k) => Object.hasOwn(ORG_ALIASES, k) ? ORG_ALIASES[k] : void 0;
-  const whole = alias(legal);
-  if (whole) return whole;
-  while (tokens3.length > 1 && (GENERIC_ORG_TAIL.has(tokens3[tokens3.length - 1]) || LEGAL_SUFFIXES.has(tokens3[tokens3.length - 1])))
-    tokens3.pop();
-  const core = tokens3.join(" ");
-  return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
-}
-function companyIdentity(raw) {
-  if (!raw) return { key: "" };
-  const core = stripDiacritics(companyCore(raw)).toLowerCase();
-  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
-  if (site) {
-    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
-    const key3 = companyKeyOf(stem.replace(/-/g, " "));
-    const pre = SITE_PREFIX.exec(site.stem);
-    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
-    return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
-  }
-  const key2 = companyKeyOf(core) || companyKeyOf(raw);
-  const ai = / ai$/.exec(key2);
-  return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
-}
-function normalizeCompany(raw) {
-  return companyIdentity(raw).key;
-}
-var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
-function companyKeyAlternatives(id) {
-  return [id.unprefixed, id.withoutAi].filter((k) => !!k && joinable(k));
-}
-function companyKeyResolver(names) {
-  const all = /* @__PURE__ */ new Set();
-  const plain4 = /* @__PURE__ */ new Set();
-  const bySite = /* @__PURE__ */ new Map();
-  const ids = /* @__PURE__ */ new Map();
-  const identity = (raw) => {
-    let id = ids.get(raw);
-    if (!id) ids.set(raw, id = companyIdentity(raw));
-    return id;
-  };
-  for (const n of names) {
-    const name = typeof n === "string" ? n : n?.name;
-    if (!name) continue;
-    const id = identity(name);
-    if (!id.key) continue;
-    all.add(id.key);
-    if (!id.domain) plain4.add(id.key);
-    if (n && typeof n === "object")
-      for (const d of n.domains ?? []) {
-        const site = bareDomain(d.toLowerCase());
-        if (site && !bySite.has(site.domain)) bySite.set(site.domain, id.key);
-      }
-  }
-  const canonical = (id) => {
-    if (!id.key) return "";
-    const listed = id.domain ? bySite.get(id.domain) : void 0;
-    if (listed) return listed;
-    for (const alt of companyKeyAlternatives(id)) {
-      if (alt === id.unprefixed && plain4.has(id.key)) continue;
-      if (all.has(alt)) return alt;
-    }
-    return id.key;
-  };
-  const out = /* @__PURE__ */ new Map();
-  return (raw) => {
-    if (!raw) return "";
-    let k = out.get(raw);
-    if (k === void 0) out.set(raw, k = canonical(identity(raw)));
-    return k;
-  };
-}
-for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
-  Object.setPrototypeOf(table, null);
 
 // packages/core/src/knowledge/index.ts
 var ASK_RULES = {
@@ -7906,11 +8522,11 @@ function todayKey(d, tz) {
 }
 
 // packages/core/src/suggestions/calendar.ts
-var DAY = 864e5;
+var DAY2 = 864e5;
 var pad = (n) => String(n).padStart(2, "0");
 var keyOf = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
-var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY);
-var keyOfDay = (n) => new Date(n * DAY).toISOString().slice(0, 10);
+var dayOfKey = (key2) => Math.round(Date.parse(`${key2}T00:00:00Z`) / DAY2);
+var keyOfDay = (n) => new Date(n * DAY2).toISOString().slice(0, 10);
 function nthWeekday(year, month, weekday, n) {
   if (n > 0) {
     const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
@@ -7978,7 +8594,7 @@ function addBusinessDays(d, n, tz) {
     k++;
     if (isBusinessDayKey(keyOfDay(k))) left--;
   }
-  return new Date(d.getTime() + (k - from) * DAY);
+  return new Date(d.getTime() + (k - from) * DAY2);
 }
 var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
 var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
@@ -9299,7 +9915,7 @@ function wallKey(d, tz) {
 }
 
 // packages/core/src/suggestions/rules.ts
-var DAY2 = 864e5;
+var DAY3 = 864e5;
 var THANK_YOU_WINDOW_DAYS = 3;
 var BUMP_AFTER_BUSINESS_DAYS = { gmail: [5, 8], linkedin: [10, 12] };
 function bumpDue(chat, person2, inp) {
@@ -9327,7 +9943,7 @@ function bumpDue(chat, person2, inp) {
 function thankYouDue(chat, now) {
   if (!chat.completedAt) return false;
   const completed = new Date(chat.completedAt).getTime();
-  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY2) return false;
+  if (now.getTime() - completed >= THANK_YOU_WINDOW_DAYS * DAY3) return false;
   if (chat.lastOutboundAt && new Date(chat.lastOutboundAt).getTime() > completed) return false;
   return true;
 }
@@ -9359,14 +9975,14 @@ var QUIET_DAY_KINDS = [
 for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/pipeline/cadence.ts
-var DAY3 = 864e5;
+var DAY4 = 864e5;
 var QUIET_DAYS = 7;
 var WAITING_STAGES = ["outreach_sent", "replied", "scheduling"];
 function wentQuiet(chat, now = /* @__PURE__ */ new Date()) {
   if (!WAITING_STAGES.includes(chat.stage) || !chat.lastOutboundAt) return false;
   if (chat.lastInboundAt && chat.lastInboundAt >= chat.lastOutboundAt) return false;
   if (chat.stage !== "outreach_sent" && chat.stageEnteredAt > chat.lastOutboundAt) return false;
-  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY3;
+  return now.getTime() - new Date(chat.lastOutboundAt).getTime() >= QUIET_DAYS * DAY4;
 }
 var SECOND_BUMP_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring"]);
 var SECOND_BUMP_AFTER_BUSINESS_DAYS = 7;
@@ -9484,7 +10100,7 @@ function cadenceActions(inp) {
       out.push({
         kind: "went_quiet",
         ...base2,
-        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY3)} days`,
+        reason: `No answer for ${Math.floor((now.getTime() - new Date(chat.lastOutboundAt).getTime()) / DAY4)} days`,
         dueAt: now.toISOString()
       });
     if ((chat.stage === "completed" || chat.stage === "scheduled") && thankYouDue(chat, now) && !blocked(chat.personId))
@@ -9505,7 +10121,7 @@ function cadenceActions(inp) {
         dueAt: now.toISOString()
       });
   }
-  const weekAgo = now.getTime() - 7 * DAY3;
+  const weekAgo = now.getTime() - 7 * DAY4;
   const used = (inp.recentNurtureAt ?? []).filter((t) => new Date(t).getTime() > weekAgo).length;
   const left = Math.max(0, NURTURE_PER_WEEK - used);
   if (left > 0) {
@@ -9528,12 +10144,12 @@ function cadenceActions(inp) {
       const days = goal ? NURTURE_DAYS.goal : p2.score >= 80 ? NURTURE_DAYS.close : p2.score >= 60 ? NURTURE_DAYS.strong : 0;
       if (!days) continue;
       const last = p2.lastContactAt ? new Date(p2.lastContactAt).getTime() : Number.NEGATIVE_INFINITY;
-      if (now.getTime() - last < days * DAY3) continue;
+      if (now.getTime() - last < days * DAY4) continue;
       candidates2.push({
         kind: "nurture",
         personId: id,
         ...goal ? { goalId: goal.id } : {},
-        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY3 ? "reengage" : "nurture",
+        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY4 ? "reengage" : "nurture",
         reason: p2.nurtureReason,
         dueAt: due2(id),
         score: p2.score + (goal ? 100 : 0)
@@ -9562,9 +10178,9 @@ function cadenceActions(inp) {
 function stageTimer(chat, person2, settings4, now) {
   if (!ACTIVE_STAGES.includes(chat.stage)) return void 0;
   const entered = new Date(chat.stageEnteredAt).getTime();
-  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY3)
+  if (chat.stage === "followed_up" && now.getTime() - entered >= 14 * DAY4)
     return decideTransition("followed_up", { type: "timer_followed_up_14d" });
-  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY3)
+  if (chat.stage === "completed" && now.getTime() - entered >= 14 * DAY4)
     return decideTransition("completed", { type: "timer_completed_14d" });
   if (chat.stage !== "outreach_sent" || !chat.lastOutboundAt) return void 0;
   if (chat.lastInboundAt && chat.lastInboundAt > chat.lastOutboundAt) return void 0;
@@ -9579,7 +10195,7 @@ function stageTimer(chat, person2, settings4, now) {
     type: "timer_no_response",
     bumps: chat.bumpCount,
     maxBumps,
-    daysSilent: (now.getTime() - from.getTime()) / DAY3,
+    daysSilent: (now.getTime() - from.getTime()) / DAY4,
     businessDaysSilent: businessDaysBetween(from, now, settings4.timezone)
   });
 }
@@ -11841,7 +12457,7 @@ function nextSendWindow(now, tz, channel, random = Math.random) {
 // supabase/functions/_shared/compose/compose.ts
 var OPT_OUT_LINE = "If this isn't relevant, just say so and I won't follow up.";
 var DECLINE_COOLDOWN_DAYS = 180;
-var DAY4 = 864e5;
+var DAY5 = 864e5;
 async function composeDraft(s, req) {
   const p2 = await prepareCompose(s, req);
   return p2.finish(await runComposeModel(s, p2));
@@ -11979,7 +12595,7 @@ async function prepareCompose(s, req, frozen) {
     const [declined] = await db2.sql`
       select count(*)::int as n from orbit.chats
        where user_id = ${req.userId}::uuid and person_id = ${person2.id}::uuid and stage = 'declined'
-         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY4)}::timestamptz`;
+         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY5)}::timestamptz`;
     if ((declined?.n ?? 0) > 0)
       throw new HttpError(409, "declined_recently", "they declined in the last 180 days");
   }
@@ -13316,9 +13932,9 @@ var CONTACT_DETACHED_LINES = {
 };
 
 // supabase/functions/_shared/social/graph.ts
-var DAY5 = 864e5;
-var GRAPH_KEEP_MS = 30 * DAY5;
-var LIST_FRESH_MS = 7 * DAY5;
+var DAY6 = 864e5;
+var GRAPH_KEEP_MS = 30 * DAY6;
+var LIST_FRESH_MS = 7 * DAY6;
 async function loadAccounts(db2, platform, ids) {
   if (!ids.length) return /* @__PURE__ */ new Map();
   const rows = await db2.sql`
@@ -13326,621 +13942,6 @@ async function loadAccounts(db2, platform, ids) {
            category, picture_hash, default_picture, kind, read_at
       from orbit.social_accounts where platform = ${platform} and account_id = any(${ids}::text[])`;
   return new Map(rows.map((r) => [r.account_id, r]));
-}
-
-// packages/core/src/graph/orgSize.ts
-var KNOWN_SIZES = {};
-var add = (bucket2, names) => {
-  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket2;
-};
-add("10001+", [
-  "Google",
-  "Alphabet",
-  "Meta",
-  "Facebook",
-  "Amazon",
-  "Amazon Web Services",
-  "AWS",
-  "Microsoft",
-  "Apple",
-  "Netflix",
-  "Oracle",
-  "Salesforce",
-  "Adobe",
-  "IBM",
-  "Intel",
-  "NVIDIA",
-  "Cisco",
-  "Uber",
-  "Tesla",
-  "SpaceX",
-  "Qualcomm",
-  "Intuit",
-  "PayPal",
-  "ServiceNow",
-  "Workday",
-  "VMware",
-  "Dell",
-  "HP",
-  "Accenture",
-  "Deloitte",
-  "PwC",
-  "PricewaterhouseCoopers",
-  "EY",
-  "Ernst & Young",
-  "KPMG",
-  "McKinsey & Company",
-  "McKinsey",
-  "Boston Consulting Group",
-  "BCG",
-  "Bain & Company",
-  "Bain",
-  "Booz Allen Hamilton",
-  "Capgemini",
-  "Goldman Sachs",
-  "JPMorgan Chase",
-  "JP Morgan",
-  "J.P. Morgan",
-  "Morgan Stanley",
-  "Bank of America",
-  "Citi",
-  "Citigroup",
-  "Wells Fargo",
-  "Barclays",
-  "UBS",
-  "Deutsche Bank",
-  "HSBC",
-  "BlackRock",
-  "Fidelity Investments",
-  "Vanguard",
-  "Capital One",
-  "American Express",
-  "Visa",
-  "Mastercard",
-  "Charles Schwab",
-  "State Street",
-  "Procter & Gamble",
-  "PepsiCo",
-  "Coca-Cola",
-  "Johnson & Johnson",
-  "Pfizer",
-  "Walmart",
-  "Target",
-  "Nike",
-  "Disney",
-  "The Walt Disney Company",
-  "Comcast",
-  "Verizon",
-  "AT&T",
-  "Boeing",
-  "Lockheed Martin",
-  "General Electric",
-  "GE",
-  "General Motors",
-  "Ford",
-  "ByteDance",
-  "TikTok",
-  "Samsung",
-  "Bloomberg",
-  "LinkedIn",
-  "Shopify",
-  "Booking.com"
-]);
-add("5001-10000", [
-  "Stripe",
-  "Airbnb",
-  "Snap",
-  "Snapchat",
-  "Spotify",
-  "Block",
-  "Square",
-  "DoorDash",
-  "Lyft",
-  "Datadog",
-  "Atlassian",
-  "Palantir",
-  "Coinbase",
-  "Robinhood",
-  "Pinterest",
-  "Dropbox",
-  "Instacart",
-  "Lazard",
-  "Evercore",
-  "Jane Street",
-  "Citadel",
-  "Two Sigma",
-  "Oliver Wyman",
-  "LEK Consulting",
-  "Kearney"
-]);
-add("1001-5000", [
-  "Figma",
-  "Anthropic",
-  "OpenAI",
-  "Ramp",
-  "Brex",
-  "Databricks",
-  "Snowflake",
-  "Plaid",
-  "Notion",
-  "Duolingo",
-  "Reddit",
-  "Discord",
-  "Scale AI",
-  "Asana",
-  "Airtable",
-  "Hudson River Trading",
-  "DE Shaw",
-  "D. E. Shaw",
-  "Point72",
-  "Centerview Partners",
-  "PJT Partners",
-  "Moelis",
-  "Moelis & Company",
-  "Perella Weinberg",
-  "Guggenheim Partners",
-  "Blackstone",
-  "KKR",
-  "Apollo",
-  "Carlyle"
-]);
-add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
-add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
-for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/graph/titles.ts
-var C_LEVEL = /\b(ceo|cfo|coo|cto|cmo|cpo|cio|ciso|chief|president|partner|managing director|founder|co-founder|cofounder)\b/i;
-var SENIOR = /\b(director|vp|vice president|head of|principal|general manager|svp|evp)\b/i;
-var JUNIOR_OR_MANAGER = /\b(intern|analyst|associate|engineer|developer|designer|scientist|researcher|manager|coordinator|specialist|consultant|representative|recruiter|assistant|lead|student|fellow)\b/i;
-function seniorityClass(title) {
-  const t = title ?? "";
-  if (!t.trim()) return void 0;
-  if (C_LEVEL.test(t)) return 2;
-  if (SENIOR.test(t)) return 1;
-  if (JUNIOR_OR_MANAGER.test(t)) return 0;
-  return void 0;
-}
-
-// packages/core/src/scoring/strength.ts
-var ENGAGEMENT = /* @__PURE__ */ new Set([
-  "linkedin_comment_in",
-  "linkedin_comment_out",
-  "linkedin_reaction_in"
-]);
-var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
-
-// packages/core/src/graph/ties.ts
-var TIE_KINDS = [
-  "email_exchange",
-  "email_cc",
-  "email_cothread",
-  "meeting_coattendee",
-  "introduced_by",
-  "linkedin_mutual",
-  "village_path",
-  "co_tenure",
-  "same_school_cohort",
-  "same_current_company",
-  "linkedin_recommendation",
-  "linkedin_engagement",
-  "linkedin_mention",
-  "common_contacts",
-  "student_says_close",
-  "instagram_mutual",
-  "instagram_follow",
-  "x_mutual",
-  "x_follow"
-];
-var HOP_WEIGHTS = {
-  /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
-  mutual: 0.3,
-  /**
-   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
-   * as the less selective of the two follows more accounts (`socialFollowWeight`).
-   */
-  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
-  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
-  socialFollow: 0.1,
-  recommendation: 0.85,
-  /** divided by (people tagged − 1) beyond two */
-  mention: 0.6,
-  studentSaysClose: 0.8,
-  engagement: {
-    /** kind weights in E */
-    comment: 1,
-    reply: 1.5,
-    repost: 1,
-    reaction: 0.1,
-    /** w = scale · (1 − e^(−E/saturation)), then capped */
-    scale: 0.75,
-    saturation: 3,
-    /**
-     * one-way engagement counts only toward a hop whose second person did the engaging (they know the first, so the
-     * intro lands), never the other way, which is how fans look (`pKnowDirected`)
-     */
-    oneWayCap: 0.25,
-    reciprocalCap: 0.5,
-    /** reactions alone add at most this much E */
-    reactionCap: 1,
-    /** below this audience, no popularity discount */
-    audience: 2e3,
-    /** popularity when the post author's followers are not known yet */
-    unknownPopularity: 0.25,
-    /** a reactions page this full marks a serial liker, whose reactions count this much */
-    serialLiker: 60,
-    serialLikerFactor: 0.5,
-    /** recency of an item: within 12 months, within 24, older or undated */
-    recent: 1,
-    lastYear: 0.6,
-    old: 0.35
-  },
-  /** w = scale · (1 − e^(−S/saturation)), S = Σ the weaker tie of each common contact */
-  commonContacts: { scale: 0.5, saturation: 2 },
-  /** a pair is "fading" when its newest evidence is older than this many times its usual gap (and 90 days) */
-  fadingGaps: 8
-};
-var TIE_HALF_LIFE_YEARS = {
-  email_exchange: 2,
-  email_cc: 2,
-  email_cothread: 2,
-  meeting_coattendee: 2,
-  introduced_by: 2,
-  linkedin_recommendation: 5
-  // a mention in a post counts however old the post is: naming someone publicly says the two know each other
-};
-var ROUTABLE_TIE_KINDS = /* @__PURE__ */ new Set([
-  "email_exchange",
-  "email_cc",
-  "meeting_coattendee",
-  "introduced_by",
-  "linkedin_mutual",
-  "linkedin_recommendation",
-  "student_says_close",
-  "instagram_mutual",
-  "x_mutual"
-]);
-var SUPPORT_ONLY_TIE_KINDS = /* @__PURE__ */ new Set([
-  "linkedin_engagement",
-  "linkedin_mention",
-  "common_contacts",
-  "instagram_follow",
-  "x_follow"
-]);
-var TIE_CONFIDENCE = {
-  email_exchange: 0.95,
-  email_cc: 0.85,
-  email_cothread: 0.5,
-  meeting_coattendee: 0.8,
-  introduced_by: 0.95,
-  linkedin_mutual: 0.95,
-  village_path: 0.7,
-  // the affiliation kinds depend on the overlap and the employer's size; these are their typical values, used for
-  // edges stored before confidences existed
-  co_tenure: 0.5,
-  same_school_cohort: 0.25,
-  same_current_company: 0.35,
-  linkedin_recommendation: 0.95,
-  linkedin_engagement: 0.9,
-  linkedin_mention: 0.9,
-  common_contacts: 0.6,
-  student_says_close: 0.9,
-  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
-  instagram_mutual: 0.9,
-  instagram_follow: 0.9,
-  x_mutual: 0.9,
-  x_follow: 0.9
-};
-var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set([
-  "linkedin_mutual",
-  "instagram_mutual",
-  "x_mutual"
-]);
-function socialFollowWeight(followingA, followingB) {
-  const { base: base2, selective, floor } = HOP_WEIGHTS.socialMutual;
-  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
-  if (!known.length) return base2;
-  const busiest = Math.max(...known);
-  if (busiest <= selective) return base2;
-  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
-}
-var DAY6 = 864e5;
-var YEAR = 365.25 * DAY6;
-var pairKey = (a, b) => a < b ? [a, b] : [b, a];
-function maxIso(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return a > b ? a : b;
-}
-function minIso(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  return a < b ? a : b;
-}
-function decayedTieWeight(t, now = /* @__PURE__ */ new Date()) {
-  const halfLife = TIE_HALF_LIFE_YEARS[t.kind];
-  if (!halfLife || !t.lastSeenAt) return t.weight;
-  const at2 = new Date(t.lastSeenAt).getTime();
-  if (Number.isNaN(at2)) return t.weight;
-  const years = Math.max(0, now.getTime() - at2) / YEAR;
-  return t.weight * 0.5 ** (years / halfLife);
-}
-var zeroCounts = () => ({ comments: 0, replies: 0, reposts: 0, reactions: 0 });
-function engagementScore(items, ctx = {}) {
-  const W = HOP_WEIGHTS.engagement;
-  const now = (ctx.now ?? /* @__PURE__ */ new Date()).getTime();
-  const seen = /* @__PURE__ */ new Set();
-  const counts2 = {};
-  const reactionsE = {};
-  const otherE = {};
-  let popularityKnown = true;
-  let newestAt;
-  let firstAt;
-  let dated = 0;
-  const writers = /* @__PURE__ */ new Set();
-  for (const it of items) {
-    const ref = `${it.actorId}|${it.kind}|${it.commentId ?? it.postId}`;
-    if (seen.has(ref) || it.actorId === it.otherId) continue;
-    seen.add(ref);
-    const followers = ctx.followers?.get(it.postAuthorId);
-    if (followers === void 0) popularityKnown = false;
-    const share = followers === void 0 ? W.unknownPopularity : W.audience / Math.max(W.audience, followers);
-    const t = it.at ? Date.parse(it.at) : Number.NaN;
-    const months = Number.isFinite(t) ? (now - t) / (30.44 * DAY6) : Number.POSITIVE_INFINITY;
-    const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
-    if (Number.isFinite(t)) {
-      dated++;
-      const iso5 = new Date(t).toISOString();
-      newestAt = maxIso(newestAt, iso5);
-      firstAt = minIso(firstAt, iso5);
-    }
-    const c = counts2[it.actorId] ??= zeroCounts();
-    if (it.kind === "reaction") {
-      c.reactions++;
-      const volume = ctx.reactionVolume?.get(it.actorId) ?? 0;
-      const liker = volume >= W.serialLiker ? W.serialLikerFactor : 1;
-      reactionsE[it.actorId] = (reactionsE[it.actorId] ?? 0) + W.reaction * share * recency2 * liker;
-      continue;
-    }
-    if (it.kind === "comment") c.comments++;
-    else if (it.kind === "reply") c.replies++;
-    else c.reposts++;
-    writers.add(it.actorId);
-    otherE[it.actorId] = (otherE[it.actorId] ?? 0) + W[it.kind] * Math.sqrt(share) * recency2;
-  }
-  const curve = (e) => W.scale * (1 - Math.exp(-e / W.saturation));
-  const eBy = {};
-  const wBy = {};
-  for (const a of Object.keys(counts2)) {
-    eBy[a] = (otherE[a] ?? 0) + Math.min(W.reactionCap, reactionsE[a] ?? 0);
-    wBy[a] = Math.min(W.oneWayCap, curve(eBy[a]));
-  }
-  const E = Object.values(eBy).reduce((acc, e) => acc + e, 0);
-  const reciprocal = writers.size >= 2;
-  const w = reciprocal ? Math.min(popularityKnown ? W.reciprocalCap : W.oneWayCap, curve(E)) : 0;
-  return { E, w, wBy, reciprocal, popularityKnown, counts: counts2, newestAt, firstAt, dated };
-}
-function pKnowDirected(pair, _fromId, toId) {
-  let p2 = Math.max(0, Math.min(1, pair.weight));
-  for (const t of pair.ties) {
-    if (t.kind === "instagram_follow" || t.kind === "x_follow") {
-      const ev2 = t.evidence;
-      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
-      continue;
-    }
-    if (t.kind !== "linkedin_engagement") continue;
-    const ev = t.evidence;
-    if (ev.reciprocal) continue;
-    const w = ev.wBy?.[toId] ?? 0;
-    if (w > 0) p2 = 1 - (1 - p2) * (1 - Math.min(1, w * t.confidence));
-  }
-  return p2;
-}
-function pairEvidenceTies(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const out = /* @__PURE__ */ new Map();
-  const ok = (a, b) => a !== b && input.people.has(a) && input.people.has(b);
-  const put2 = (t, a, b) => {
-    if (!ok(a, b)) return;
-    const [x, y] = pairKey(a, b);
-    const id = `${x}|${y}|${t.kind}`;
-    const cur = out.get(id);
-    if (cur && cur.weight * cur.confidence >= t.weight * t.confidence) return;
-    out.set(id, { ...t, id, userId: input.userId, aId: x, bId: y });
-  };
-  const byPair = /* @__PURE__ */ new Map();
-  for (const it of input.engagement ?? []) {
-    if (!ok(it.actorId, it.otherId)) continue;
-    const [x, y] = pairKey(it.actorId, it.otherId);
-    const k = `${x}|${y}`;
-    const arr2 = byPair.get(k) ?? [];
-    arr2.push(it);
-    byPair.set(k, arr2);
-  }
-  for (const [k, items] of byPair) {
-    const [x, y] = k.split("|");
-    const sc = engagementScore(items, {
-      followers: input.followers,
-      reactionVolume: input.reactionVolume,
-      now
-    });
-    if (sc.E <= 0) continue;
-    put2(
-      {
-        kind: "linkedin_engagement",
-        // the pair as a whole: reciprocal engagement only; one-way acts count per direction (pKnowDirected)
-        weight: sc.w,
-        confidence: TIE_CONFIDENCE.linkedin_engagement,
-        evidence: {
-          source: "linkedin",
-          counts: sc.counts,
-          wBy: Object.fromEntries(Object.entries(sc.wBy).map(([id, w]) => [id, Math.round(w * 1e4) / 1e4])),
-          reciprocal: sc.reciprocal,
-          popularityKnown: sc.popularityKnown,
-          E: Math.round(sc.E * 1e3) / 1e3,
-          items: sc.dated,
-          firstAt: sc.firstAt,
-          lastAt: sc.newestAt,
-          text: sc.reciprocal ? "Comment on each other’s LinkedIn posts" : "Engage with each other on LinkedIn"
-        },
-        firstSeenAt: sc.firstAt,
-        lastSeenAt: sc.newestAt
-      },
-      x,
-      y
-    );
-  }
-  for (const r of input.recommendations ?? []) {
-    const at2 = r.year ? `${r.year}-07-01T00:00:00.000Z` : void 0;
-    put2(
-      {
-        kind: "linkedin_recommendation",
-        weight: HOP_WEIGHTS.recommendation,
-        confidence: TIE_CONFIDENCE.linkedin_recommendation,
-        evidence: {
-          source: "linkedin",
-          authorId: r.authorId,
-          subjectId: r.subjectId,
-          ...r.year ? { year: r.year } : {},
-          ...r.caption ? { caption: r.caption.slice(0, 80) } : {},
-          text: "Recommended on LinkedIn"
-        },
-        firstSeenAt: at2,
-        lastSeenAt: at2
-      },
-      r.authorId,
-      r.subjectId
-    );
-  }
-  for (const m of input.mentions ?? []) {
-    const tagged = Math.max(1, m.tagged);
-    put2(
-      {
-        kind: "linkedin_mention",
-        weight: HOP_WEIGHTS.mention / Math.max(1, tagged - 1),
-        confidence: TIE_CONFIDENCE.linkedin_mention,
-        evidence: {
-          source: "linkedin",
-          authorId: m.authorId,
-          mentionedId: m.mentionedId,
-          postId: m.postId,
-          tagged,
-          lastAt: m.at,
-          text: "Mentioned in a LinkedIn post"
-        },
-        firstSeenAt: m.at,
-        lastSeenAt: m.at
-      },
-      m.authorId,
-      m.mentionedId
-    );
-  }
-  for (const s of input.studentSays ?? [])
-    put2(
-      {
-        kind: "student_says_close",
-        weight: HOP_WEIGHTS.studentSaysClose,
-        confidence: TIE_CONFIDENCE.student_says_close,
-        evidence: { source: "student", at: s.at, text: "You said they’re close" },
-        firstSeenAt: s.at,
-        lastSeenAt: s.at
-      },
-      s.aId,
-      s.bId
-    );
-  return [...out.values()];
-}
-function combineTies(ties, now = /* @__PURE__ */ new Date()) {
-  return mergeTies(/* @__PURE__ */ new Map(), ties, now);
-}
-function mergeTies(pairs, ties, now = /* @__PURE__ */ new Date()) {
-  const out = new Map(pairs);
-  for (const t of ties) {
-    const [a, b] = pairKey(t.aId, t.bId);
-    const k = `${a}|${b}`;
-    const prev = out.get(k);
-    if (prev?.ties.some((x) => x.id === t.id)) continue;
-    const cur = prev ? { ...prev, kinds: [...prev.kinds], ties: [...prev.ties] } : { aId: a, bId: b, weight: 0, confidence: 0, kinds: [], ties: [] };
-    const wc = Math.min(1, decayedTieWeight(t, now) * t.confidence);
-    cur.weight = 1 - (1 - cur.weight) * (1 - wc);
-    cur.confidence = 1 - (1 - cur.confidence) * (1 - t.confidence);
-    if (!cur.kinds.includes(t.kind)) cur.kinds.push(t.kind);
-    cur.ties.push(t);
-    cur.lastSeenAt = maxIso(cur.lastSeenAt, t.lastSeenAt);
-    out.set(k, cur);
-  }
-  return out;
-}
-function withCommonContacts(pairs, now = /* @__PURE__ */ new Date()) {
-  const adj = /* @__PURE__ */ new Map();
-  const link2 = (a, b, w) => {
-    let m = adj.get(a);
-    if (!m) adj.set(a, m = /* @__PURE__ */ new Map());
-    m.set(b, w);
-  };
-  for (const p2 of pairs.values()) {
-    const real = p2.ties.filter((t) => ROUTABLE_TIE_KINDS.has(t.kind));
-    if (!real.length) continue;
-    const w = 1 - real.reduce((acc, t) => acc * (1 - Math.min(1, decayedTieWeight(t, now) * t.confidence)), 1);
-    link2(p2.aId, p2.bId, w);
-    link2(p2.bId, p2.aId, w);
-  }
-  const C2 = HOP_WEIGHTS.commonContacts;
-  const add4 = [];
-  for (const p2 of pairs.values()) {
-    if (p2.kinds.includes("common_contacts") || !isRoutable(p2)) continue;
-    const na = adj.get(p2.aId);
-    const nb = adj.get(p2.bId);
-    if (!na || !nb) continue;
-    const [small, big] = na.size <= nb.size ? [na, nb] : [nb, na];
-    const common = [];
-    for (const [c, wa] of small) {
-      if (c === p2.aId || c === p2.bId) continue;
-      const wb = big.get(c);
-      if (wb !== void 0) common.push({ id: c, w: Math.min(wa, wb) });
-    }
-    if (!common.length) continue;
-    const S = common.reduce((acc, c) => acc + c.w, 0);
-    common.sort((x, y) => y.w - x.w || x.id.localeCompare(y.id));
-    add4.push({
-      id: `${p2.aId}|${p2.bId}|common_contacts`,
-      userId: p2.ties[0]?.userId ?? "",
-      aId: p2.aId,
-      bId: p2.bId,
-      kind: "common_contacts",
-      weight: C2.scale * (1 - Math.exp(-S / C2.saturation)),
-      confidence: TIE_CONFIDENCE.common_contacts,
-      evidence: {
-        n: common.length,
-        ids: common.slice(0, 5).map((c) => c.id),
-        S: Math.round(S * 1e3) / 1e3,
-        text: common.length === 1 ? "One contact in common" : `${common.length} contacts in common`
-      }
-    });
-  }
-  return add4.length ? mergeTies(pairs, add4, now) : pairs;
-}
-function pairFading(pair, now = /* @__PURE__ */ new Date()) {
-  let fading = false;
-  for (const t of pair.ties) {
-    if (!TIE_HALF_LIFE_YEARS[t.kind] && t.kind !== "linkedin_engagement") continue;
-    const ev = t.evidence;
-    const n = [ev.threads, ev.events, ev.messages, ev.items].find((x) => typeof x === "number");
-    const first = Date.parse(t.firstSeenAt ?? (typeof ev.firstAt === "string" ? ev.firstAt : ""));
-    const last = Date.parse(t.lastSeenAt ?? (typeof ev.lastAt === "string" ? ev.lastAt : ""));
-    if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
-    const gap2 = (last - first) / (n - 1);
-    const quiet = now.getTime() - last;
-    if (quiet <= Math.max(90 * DAY6, HOP_WEIGHTS.fadingGaps * gap2)) return false;
-    fading = true;
-  }
-  return fading;
-}
-function isRoutable(pair) {
-  if (pair.kinds.some((k) => ROUTABLE_TIE_KINDS.has(k))) return true;
-  if (!pair.kinds.some((k) => SUPPORT_ONLY_TIE_KINDS.has(k))) return pair.confidence >= 0.5;
-  if (!pair.ties) return false;
-  const c = pair.ties.filter((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)).reduce((acc, t) => acc * (1 - t.confidence), 1);
-  return 1 - c >= 0.5;
 }
 
 // supabase/functions/_shared/social/ties.ts
@@ -14763,7 +14764,7 @@ var INTERACTION_KINDS = [
   "email_cothread",
   "meeting_coattendee"
 ];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
 var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
 async function upsertTie(db2, userId, t, now) {
   const [a, b] = t.a < t.b ? [t.a, t.b] : [t.b, t.a];
@@ -16670,6 +16671,8 @@ async function gatherFrom(sources, plan2, ctx) {
 
 // supabase/functions/_shared/sourcing/warmth.ts
 var WARM_SCORE = 40;
+var MAX_BRIDGE_USES = 3;
+var BIG_EMPLOYER_PEOPLE = 15;
 var KNOWN_SCORE = 20;
 var TIER_BONUS = { 1: 0.6, 2: 0.45, 3: 0.3, 4: 0.15, 5: 0 };
 var PUBLIC_MAIL = /^(gmail|googlemail|yahoo|hotmail|outlook|live|icloud|me|mac|aol|proton|protonmail|msn|comcast|ymail|gmx|hey)\./i;
@@ -16893,17 +16896,24 @@ function recentGrad(text5, year) {
   }
   return false;
 }
+function bridgeUse(w, uses) {
+  if (w.bridge && uses) uses.set(w.bridge.personId, (uses.get(w.bridge.personId) ?? 0) + 1);
+  return w;
+}
 function warmthOf(c, input) {
   const { student, known, warm } = input;
   const text5 = candidateText(c);
   const name = c.firstName ?? c.name.split(/\s+/).find((w) => !/^(dr|prof|professor|mr|ms|mrs|mx)\.?$/i.test(w)) ?? c.name;
-  if (known && (known.score ?? 0) >= KNOWN_SCORE)
+  const knows = (id) => !input.really || input.really.has(id);
+  const free = (id) => (input.uses?.get(id) ?? 0) < MAX_BRIDGE_USES;
+  const big = (o) => (input.connections?.get(orgBase(o))?.length ?? 0) >= BIG_EMPLOYER_PEOPLE;
+  if (known && (known.score ?? 0) >= KNOWN_SCORE && knows(known.personId))
     return { tier: 1, why: `You've talked with ${name} before` };
   const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));
   const bigOrg = (o) => isSchoolOrg(o, student.school);
   const theirOrgs = orgsOf(c).filter((o) => !bigOrg(o));
   let where;
-  const bridge = [...warm].filter((w) => w.score >= WARM_SCORE).sort((a, b) => b.score - a.score).find((w) => {
+  const bridge = [...warm].filter((w) => w.score >= WARM_SCORE && knows(w.personId) && free(w.personId)).sort((a, b) => b.score - a.score).find((w) => {
     for (const mine of orgNames(w.org).filter((o) => !bigOrg(o))) {
       const hit = theirOrgs.find((o) => sameOrg(mine, o));
       if (hit) {
@@ -16920,13 +16930,15 @@ function warmthOf(c, input) {
     return {
       tier: 2,
       why: `${bridgeFirst} is close to you and also at ${where}, so ask for an intro`,
-      bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score }
+      bridge: { personId: bridge.personId, name: bridge.name, score: bridge.score },
+      // close to the student, but at a big employer: knowing someone there is far from sure
+      ...big(where) ? { weak: true } : {}
     };
   }
   if (input.connections) {
     for (const o of theirOrgs) {
       const there = (input.connections.get(orgBase(o)) ?? []).find(
-        (w) => w.personId !== known?.personId && orgNames(w.org).some((mine) => sameOrg(mine, o))
+        (w) => w.personId !== known?.personId && knows(w.personId) && free(w.personId) && orgNames(w.org).some((mine) => sameOrg(mine, o))
       );
       if (!there) continue;
       const first = there.name.split(/\s+/)[0] ?? there.name;
@@ -46873,7 +46885,7 @@ async function rank(ctx, cands, batchId) {
     const warmth = deps2.warmthOf?.(c, known);
     if (warmth) c.warmth = warmth;
     if (warmth?.why) reasons.unshift(warmth.why);
-    else if (known)
+    else if (known && !warmth)
       reasons.unshift(known.score !== void 0 ? `You know them (${known.score})` : "You know them");
     else if (c.networkDistance === 2) reasons.push("2nd-degree on LinkedIn");
     const fitted = asked.length ? f2.fit * (0.5 + 0.5 * checkScore(c)) : f2.fit;
@@ -47047,6 +47059,7 @@ async function runSourcing(s, userId, req) {
   });
   ctxP.catch(() => void 0);
   let ctx;
+  const bridgeUses = /* @__PURE__ */ new Map();
   const ready = async () => {
     ctx ??= await ctxP;
   };
@@ -47184,14 +47197,22 @@ async function runSourcing(s, userId, req) {
         await domainBatch(todo);
         await knownBatch(todo);
       },
-      warmthOf: (c, known2) => warmthOf(c, {
-        student: ctx.student,
-        known: known2,
-        warm: ctx.warm,
-        connections: ctx.connections,
-        domains: [workDomain(c.email), ...orgDomainsOf(c, ctx.orgDomains)].filter((d) => !!d),
-        year
-      }),
+      // asked best fit first: the people who fit best get a way in, and one person is the way to a few at most
+      warmthOf: (c, known2) => bridgeUse(
+        warmthOf(c, {
+          student: ctx.student,
+          known: known2,
+          warm: ctx.warm,
+          connections: ctx.connections,
+          really: ctx.really,
+          uses: bridgeUses,
+          domains: [workDomain(c.email), ...orgDomainsOf(c, ctx.orgDomains)].filter(
+            (d) => !!d
+          ),
+          year
+        }),
+        bridgeUses
+      ),
       fillEmails: async (cands) => {
         await ready();
         return withDeadline(emailsFor(cands), EMAIL_DEADLINE_MS);
@@ -47413,8 +47434,16 @@ function webSourcesFor(s) {
     );
   return out;
 }
+function reallyKnownIds(people, connected) {
+  const out = /* @__PURE__ */ new Set();
+  for (const p2 of people) {
+    if (p2.hidden) continue;
+    if (p2.connector || connected.has(p2.id) || (p2.reciprocity ?? 0) > 0) out.add(p2.id);
+  }
+  return out;
+}
 async function warmContext(db2, userId, u2, homeCity, graph) {
-  const [[resume], emails, gr, heads] = await Promise.all([
+  const [[resume], emails, gr, heads, linked] = await Promise.all([
     db2.sql`
       select parsed from orbit.uploads
        where user_id = ${userId}::uuid and kind = 'resume' and is_current order by created_at desc limit 1`,
@@ -47428,8 +47457,15 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
       select id, headline from orbit.people
        where user_id = ${userId}::uuid and org_raw is null and headline is not null and deleted_at is null
          and not is_self and merged_into is null
-       limit 20000`
+       limit 20000`,
+    // connected on LinkedIn (an accepted request, or the student's export): a request still waiting is not
+    db2.sql`
+      select id from orbit.people
+       where user_id = ${userId}::uuid and deleted_at is null and not is_self and merged_into is null
+         and (linkedin_connected_on is not null or 'linkedin_csv' = any(sources))
+       limit 50000`
   ]);
+  const really = reallyKnownIds(gr.people.values(), new Set(linked.map((r) => r.id)));
   const student = studentFromResume(resume?.parsed, {
     school: u2?.school,
     currentOrg: u2?.current_org,
@@ -47453,7 +47489,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     const best = [...t.domains].sort((a, b) => b[1] - a[1]).find(([d, count3]) => isCompanyDomain(d, t.org, { count: count3 }));
     if (best) orgDomains.set(k, best[0]);
   }
-  const warm = [...gr.people.values()].filter((p2) => p2.score >= WARM_SCORE && !p2.hidden && !p2.doNotContact).sort((a, b) => b.score - a.score).map((p2) => ({
+  const warm = [...gr.people.values()].filter((p2) => p2.score >= WARM_SCORE && !p2.hidden && !p2.doNotContact && really.has(p2.id)).sort((a, b) => b.score - a.score).map((p2) => ({
     personId: p2.id,
     name: p2.displayName,
     score: p2.score,
@@ -47466,7 +47502,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     if (o) headOrg.set(h.id, o);
   }
   const connections = connectionsByOrg(
-    [...gr.people.values()].filter((p2) => !p2.hidden && !p2.doNotContact && p2.id !== gr.selfId).map((p2) => ({
+    [...gr.people.values()].filter((p2) => !p2.hidden && !p2.doNotContact && p2.id !== gr.selfId && really.has(p2.id)).map((p2) => ({
       personId: p2.id,
       name: p2.displayName,
       score: p2.score,
@@ -47474,7 +47510,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
       email: emailOf.get(p2.id)
     })).filter((p2) => !!p2.org)
   );
-  return { student, warm, known, orgDomains, connections };
+  return { student, warm, known, orgDomains, connections, really };
 }
 
 // supabase/functions/_shared/sourcing/connect.ts

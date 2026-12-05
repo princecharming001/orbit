@@ -307,7 +307,7 @@ describe('Find people: the results table', () => {
 
   it('someone with no way in says so instead of an empty cell', async () => {
     await searchFor([other]);
-    expect($$('find-result')[0]!.textContent).toContain('No path yet');
+    expect($$('find-result')[0]!.textContent).toContain('No one yet');
   });
 
   it('nobody found: says so with what to try; the notes and a failed outside search are said under the table', async () => {
@@ -374,7 +374,7 @@ describe('Find people: the search is still there after the page was away', () =>
     expect($('find-count')?.textContent).toBe('3 matches');
     expect($('find-tools')).not.toBeNull();
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
-    expect($('find-picked')?.textContent).toContain('1 picked');
+    expect($('find-act')?.textContent).toBe('Act on 1');
     await click($('find-act'));
     expect($('find-add-picked')?.textContent).toBe('Save to People');
   });
@@ -452,7 +452,7 @@ describe('Find people inside a chat card: a search that already ran', () => {
     await click($('find-add', $$('find-result')[1]!));
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
     await click($$('find-pick')[0]!);
-    expect($('find-picked')!.textContent).toContain('1 picked');
+    expect($('find-act')!.textContent).toBe('Act on 1');
     await click($('find-criteria'));
     await click($('criteria-save'));
     expect(search.runPeopleSearch).toHaveBeenCalledTimes(1);
@@ -499,7 +499,7 @@ describe('Find people inside a chat card: a search that already ran', () => {
     expect(($('find-query') as HTMLInputElement).closest('form')!.className).not.toContain('hidden');
     expect($$('find-result')).toHaveLength(3);
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
-    expect($('find-picked')!.textContent).toContain('1 picked');
+    expect($('find-act')!.textContent).toBe('Act on 1');
     expect(search.runPeopleSearch).not.toHaveBeenCalled();
   });
 
@@ -956,29 +956,49 @@ describe('Find people: adding and emails', () => {
     expect($('find-add-picked')!.textContent).toBe('Save to People2 of 3');
     await click($('find-add-picked'));
     expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2'], { pipeline: false });
+    await until(() => $$('find-open').length === 2, 'the saved rows');
     expect($$('find-open').map((a) => a.getAttribute('href'))).toEqual(['/people/n1', '/people/n2']);
-    // the one still picked is in People already: Save is there, greyed, and says so
+    // the one still picked is in People already: there is nothing to save, so the menu does not offer it
     await click($('find-act'));
-    expect(($('find-add-picked') as HTMLButtonElement).disabled).toBe(true);
-    expect($('find-add-picked')!.textContent).toBe('Save to PeopleIn People');
+    expect($('find-add-picked')).toBeNull();
+    expect($('find-act-pipeline')).not.toBeNull();
   });
 
   it('nobody starts picked, whoever they are; any row can be picked and the count says how many', async () => {
     await searchFor([own, { ...own, key: 'p:p2', personId: 'p2', name: 'Bo Own', companyId: 'o1' }, fresh]);
     expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([false, false, false]);
     expect(($('find-pick-all') as HTMLInputElement).checked).toBe(false);
-    expect($('find-picked')).toBeNull();
+    expect($('find-act')).toBeNull();
     // nothing in the first column looks like a tick until the student makes one
     expect($$('find-result').every((r) => r.querySelector('td svg.lucide-check') === null)).toBe(true);
     expect($('find-company', $$('find-result')[1]!)!.getAttribute('href')).toBe('/companies/o1');
     await click($$('find-pick')[0]!);
     expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([true, false, false]);
-    expect($('find-picked')!.textContent).toContain('1 picked');
+    // one button and no count or Clear beside it
+    expect($('find-act')!.textContent).toBe('Act on 1');
+    expect($('find-picked')).toBeNull();
+    expect($('find-pick-clear')).toBeNull();
     // someone already in Orbit is never offered Save, picked or not
     await click($('find-act'));
-    expect(($('find-add-picked') as HTMLButtonElement).disabled).toBe(true);
-    await click($('find-pick-clear'));
+    expect($('find-add-picked')).toBeNull();
+    // the first Escape closes the menu only; the next clears the picks
+    const pressEscape = () =>
+      act(async () => {
+        (document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        );
+      });
+    await pressEscape();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([true, false, false]);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await pressEscape();
     expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([false, false, false]);
+    expect($('find-act')).toBeNull();
+    // unticking clears one as well
+    await click($$('find-pick')[2]!);
+    await click($$('find-pick')[2]!);
+    expect($('find-act')).toBeNull();
   });
 
   it('Shift-click picks everyone from the last row clicked to this one, and unpicks a range the same way', async () => {
@@ -994,7 +1014,7 @@ describe('Find people: adding and emails', () => {
     await click($$('find-pick')[1]!);
     await shiftClick($$('find-pick')[3]!);
     expect(picks()).toEqual([false, true, true, true, false]);
-    expect($('find-picked')!.textContent).toContain('3 picked');
+    expect($('find-act')!.textContent).toBe('Act on 3');
     // upward works too, from the row last clicked
     await shiftClick($$('find-pick')[0]!);
     expect(picks()).toEqual([true, true, true, true, false]);
@@ -1012,7 +1032,11 @@ describe('Find people: adding and emails', () => {
   it('Message on LinkedIn: those on LinkedIn are saved first and go to Send to many for review; nothing is sent', async () => {
     batch.linkedInBatchReady.mockResolvedValue(true);
     sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'n1', displayName: 'Maya Chen' }] });
-    batch.createBatch.mockResolvedValue({ id: 'b7' });
+    batch.createBatch.mockImplementation(async (_u: unknown, personIds: string[]) => {
+      const b = { id: 'b7', userId: 'u1', name: 'x', createdAt: '', personIds, draftIds: [], pace: 'steady' };
+      await db.batches.put(b as never);
+      return b;
+    });
     await searchFor([own, li(fresh, 'maya-chen'), other]);
     await click($('find-pick-all'));
     expect($('find-act')!.textContent).toBe('Act on 3');
@@ -1021,9 +1045,13 @@ describe('Find people: adding and emails', () => {
     expect($('find-write-picked')!.textContent).toBe('Message on LinkedIn2 of 3');
     await click($('find-write-picked'));
     // on the way to writing to them, each keeps the chat the send page works from
+    await until(() => sourcing.addSourced.mock.calls.length > 0, 'the save');
     expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
-    expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1', 'n1']);
+    // Send to many opens at once with the people the student has; Maya joins it once she is saved
+    expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1']);
     expect($('where')!.textContent).toBe('/send?batch=b7&via=linkedin');
+    await until(async () => (await db.batches.get('b7'))?.personIds.includes('n1') ?? false, 'Maya joins');
+    expect((await db.batches.get('b7'))!.personIds).toEqual(['p1', 'n1']);
     // nothing went anywhere: no connection request, no message
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
   });
@@ -1051,19 +1079,25 @@ describe('Find people: adding and emails', () => {
     await click($('find-email-picked'));
     expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
     expect(sourcing.findEmail).toHaveBeenCalledWith({ id: 'u1' }, { personId: 'p1' });
-    expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1', 'n1']);
+    // the lookups never hold the page: it opens with the people the student has, before any address is back
+    expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1']);
     expect($('where')!.textContent).toBe('/send?batch=b8&via=email');
   });
 
-  it('Write to the picked stops when a new person could not be added, and says why', async () => {
+  it('Write to the picked says so when a new person could not be added, and they do not join', async () => {
     batch.linkedInBatchReady.mockResolvedValue(true);
+    batch.createBatch.mockResolvedValue({ id: 'b9' });
     sourcing.addSourced.mockResolvedValue({ ok: false, message: 'Orbit could not add them just now.' });
     await searchFor([li(fresh, 'maya-chen')]);
     await click($$('find-pick')[0]!);
     await click($('find-act'));
     await click($('find-write-picked'));
+    await until(() => /Could not save/.test($('toasts')?.textContent ?? ''), 'the failure');
+    expect($('toasts')!.textContent).toContain(
+      'Could not save Maya Chen, so Orbit cannot write to them yet.',
+    );
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('Orbit could not add them just now.');
-    expect(batch.createBatch).not.toHaveBeenCalled();
+    expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, []);
   });
 
   describe('the pick menu', () => {
@@ -1095,8 +1129,9 @@ describe('Find people: adding and emails', () => {
       batch.linkedInBatchReady.mockResolvedValue(true);
       await searchFor([li(own, 'ana'), li(fresh, 'maya-chen'), other]);
       await click($('find-pick-all'));
-      expect($('find-picked')!.textContent).toBe('3 pickedClear');
-      // one button in the bar, nothing else to press beside it
+      // one button in the bar, with no count or Clear beside it
+      expect($('find-act')!.textContent).toBe('Act on 3');
+      expect($('find-picked')).toBeNull();
       expect($('find-write-picked')).toBeNull();
       expect($('find-add-picked')).toBeNull();
       expect($('find-download')).toBeNull();
@@ -1140,7 +1175,9 @@ describe('Find people: adding and emails', () => {
       // Bo is on the pipeline already
       await until(() => $('find-act-pipeline')!.textContent === 'Add to pipeline2 of 3', 'the count');
       await click($('find-act-pipeline'));
+      // the toast answers at once; the saves and cards follow
       await until(() => /Added/.test($('toasts')!.textContent ?? ''), 'the toast');
+      await until(async () => (await db.chats.where('personId').equals('p1').count()) > 0, 'the cards');
       expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
       const ana = await db.chats.where('personId').equals('p1').toArray();
       expect(ana.map((c) => c.stage)).toEqual(['identified']);
@@ -1185,6 +1222,9 @@ describe('Find people: adding and emails', () => {
       await click($('find-pick-all'));
       await click($('find-act'));
       await click($('find-add-picked'));
+      // the toast answers at once; the row opens their page once the save is back
+      expect($('toasts')!.textContent).toContain('Saved Maya Chen to People.');
+      await until(() => !!$('find-open', $$('find-result')[1]!), 'the saved row');
       expect($('find-open', $$('find-result')[1]!)!.textContent).toBe('Saved, open');
       const toast = $('toasts')!;
       expect(toast.textContent).toContain('Saved Maya Chen to People.');

@@ -31,6 +31,7 @@ import {
   chatToRow,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
+  isRetiredTieKind,
   linkedInProfileUrl,
   normalizeCompany,
   noteToRow,
@@ -358,6 +359,18 @@ export async function repairStoredMessages(): Promise<number> {
   });
 }
 
+/**
+ * Same-city ties pulled before Orbit stopped counting them (core RETIRED_TIE_KINDS) are still in this browser, and
+ * the server never sends their deletion (its rows are kept, left out of every read): drop them here, once a start.
+ * This browser's copy only; nothing goes back up.
+ */
+export async function dropRetiredTies(): Promise<number> {
+  return db.transaction('rw', db.edges, async (tx) => {
+    serverTx.add(tx);
+    return db.edges.filter((e) => isRetiredTieKind(e.type)).delete();
+  });
+}
+
 const companyNorm = (name: unknown) => (typeof name === 'string' ? normalizeCompany(name) : undefined);
 
 /**
@@ -458,6 +471,11 @@ export async function writeFromServer(
   if (table === 'recommendations')
     ready = ready.filter((r) => typeof r.personId === 'string' && typeof r.score === 'number');
   const gone = deleted.map((id) => map[id] ?? id);
+  // living in the same city is no tie: a row of a retired kind is never kept here, and one kept before goes
+  if (table === 'ties') {
+    for (const r of ready) if (isRetiredTieKind(r.type ?? r.kind)) gone.push(String(r.id));
+    ready = ready.filter((r) => !isRetiredTieKind(r.type ?? r.kind));
+  }
   const tables = [t, ...(table === 'tie_scores' ? [db.people] : [])];
   await db.transaction('rw', tables, async (tx) => {
     serverTx.add(tx);
@@ -1665,6 +1683,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   syncUserId = o.user.id;
   void repairStoredCompanies().catch(() => undefined);
   void repairStoredMessages().catch(() => undefined);
+  void dropRetiredTies().catch(() => undefined);
   void repairDoubledRows().catch((e) => console.warn('[orbit sync] repair doubles', e));
   void repairStoredNames()
     .catch(() => undefined)

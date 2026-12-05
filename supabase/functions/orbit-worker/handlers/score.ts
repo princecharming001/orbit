@@ -128,12 +128,13 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     'score.ties': async (job, ctx) => {
       if (!job.userId) throw new JobSkipped('no_user');
       const step = Number(job.payload.step ?? 0);
+      if (!Number.isInteger(step) || step < 0) return;
+      // a step past the groups (one queued before a group was dropped, such as same_city) goes on to the pages
       const group = TIE_GROUPS[step];
-      if (!Number.isInteger(step) || !group) return;
       const full = job.payload.full === true;
       const runKey = typeof job.payload.runKey === 'string' ? job.payload.runKey : `score.ties:${job.msgId}`;
       const now = ctx.now();
-      await refreshTies(ctx.db, job.userId, now, { kinds: group.kinds });
+      if (group) await refreshTies(ctx.db, job.userId, now, { kinds: group.kinds });
       if (step + 1 < TIE_GROUPS.length) {
         await ctx.queue.enqueue({
           kind: 'score.ties',

@@ -65,3 +65,19 @@ export function isKnownContact(
   // comments and reactions on LinkedIn posts count only when they go both ways or sit next to direct messages
   return isReciprocal(p.strengthBreakdown?.counts) || engagedBothWays(p.strengthBreakdown?.counts);
 }
+
+/**
+ * Someone the student really knows, the only kind of person a path may start with: something went both ways between
+ * them. An accepted LinkedIn connection (or one in their export), messages both ways or a reply, a meeting, an
+ * introduction, a logged conversation, a place in the warm-connector pool (graph/connectors.ts), or a friend in Orbit.
+ * Saved, on the pipeline, being warmed up, a LinkedIn request still waiting, or only researched is none of these: a
+ * warm-up's views and likes go one way, and a request counts once it is accepted (linkedinConnectedOn) or they reply.
+ */
+export function reallyKnows(
+  p: Pick<Person, 'connectorReason' | 'linkedinConnectedOn' | 'sources' | 'strengthBreakdown'>,
+  opts: { friend?: boolean } = {},
+): boolean {
+  if (opts.friend || p.connectorReason || p.linkedinConnectedOn) return true;
+  if (p.sources?.includes('linkedin_csv')) return true;
+  return isReciprocal(p.strengthBreakdown?.counts);
+}

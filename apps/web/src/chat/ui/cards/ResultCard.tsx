@@ -57,7 +57,7 @@ import { waitingLine } from '../../../engine/waiting';
 import { introWay } from '../../../engine/warmIntros';
 import { useSession } from '../../../state/session';
 import { useShowReasoning } from '../../../state/showReasoning';
-import { Avatar, Button, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
+import { Avatar, Button, ChannelMark, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
 import { readClarify } from '../../clarify';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
@@ -701,6 +701,8 @@ function DraftHead({
             <Link to={profile} className="hover:underline underline-offset-2" data-testid="draft-to">
               {name}
             </Link>
+            {/* where it goes, as a mark: the same one is on Send */}
+            <ChannelMark channel={draft.channel} size={13} className="ml-1.5 align-[-2px]" />
           </>
         ) : (
           'Draft'
@@ -708,7 +710,7 @@ function DraftHead({
       }
       sub={[
         talked ? MESSAGE_KIND_LABELS.reengage : MESSAGE_KIND_LABELS[draft.kind],
-        draft.channel === 'gmail' ? undefined : CHANNEL_LABELS[draft.channel],
+        draft.channel === 'gmail' || draft.channel === 'linkedin' ? undefined : CHANNEL_LABELS[draft.channel],
       ]
         .filter(Boolean)
         .join(' · ')}

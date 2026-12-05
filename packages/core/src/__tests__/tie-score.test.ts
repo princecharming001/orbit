@@ -276,6 +276,26 @@ describe('explainTie (§3.4)', () => {
     expect(scoreTie(empty(), NOW).explanation).toEqual(["You haven't talked yet"]);
   });
 
+  it('living in the same city is never a reason on its own, and adds only a little to a real one', () => {
+    const city = { sameSchool: false, overlappingEmployer: false, sameCity: true, city: 'San Francisco' };
+    // nothing but the city: no shared context, no line about it, the same score as nothing at all
+    const alone = computeTieFeatures(empty({ shared: city }), NOW);
+    expect(alone.features.shared).toBe(0);
+    expect(alone.facts.shared.sameCity).toBe(false);
+    expect(scoreTie(empty({ shared: city }), NOW).score).toBe(scoreTie(empty(), NOW).score);
+    expect(scoreTie(empty({ shared: city }), NOW).explanation.join(' ')).not.toMatch(/live in/i);
+    // beside a school it adds a quarter of what the school does, and is still never said
+    const school = { ...city, sameSchool: true, school: 'Cornell University' };
+    expect(computeTieFeatures(empty({ shared: school }), NOW).features.shared).toBe(1.25);
+    expect(scoreTie(empty({ shared: school }), NOW).explanation).toContain(
+      'You both went to Cornell University',
+    );
+    expect(scoreTie(empty({ shared: school }), NOW).explanation.join(' ')).not.toMatch(/live in/i);
+    // beside messages it adds a little too
+    const talked = empty({ shared: city, messages: [msg(NOW, 10, 'out', 't'), msg(NOW, 9, 'in', 't')] });
+    expect(computeTieFeatures(talked, NOW).features.shared).toBe(0.25);
+  });
+
   it('builds sentences from raw counts', () => {
     const h = empty({
       name: 'Priya',

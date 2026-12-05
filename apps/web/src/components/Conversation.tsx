@@ -8,7 +8,7 @@
 import type { Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { MessagesSquare, Send, Sparkles } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { sendRequestWithoutNote } from '../engine/blankRequest';
@@ -25,6 +25,7 @@ import { Button, cx, Skeleton, StateCard, Textarea, useToast } from '../ui';
 import { runApproval } from './approve';
 import { OutboxStatus } from './DraftEditor';
 import { RepliesChecked } from './RepliesChecked';
+import { useFitHeight } from './useFitHeight';
 
 type Filter = 'all' | ConversationItem['channel'];
 const CHANNEL_NAME: Record<ConversationItem['channel'], string> = {
@@ -149,6 +150,9 @@ export function Conversation({ person }: { person: Person }) {
       : undefined;
   const channel = picked ?? draftChannel ?? preferred;
   const [body, setBody] = useState('');
+  // the box grows with what is in it (a draft Orbit put there reads whole), with no scrolling inside it
+  const inputId = useId();
+  useFitHeight(inputId, [body]);
   // the student wrote here (typed, or sent what they typed): a draft that arrives after that is not put in the box,
   // where it would answer a message they already sent; Use it beside Orbit's draft puts it there
   const wroteOwn = useRef(false);
@@ -414,15 +418,16 @@ export function Conversation({ person }: { person: Person }) {
             />
           )}
           <Textarea
+            id={inputId}
             value={body}
             onChange={(e) => {
               if (e.target.value.trim()) wroteOwn.current = true;
               setBody(e.target.value);
             }}
-            rows={usable && body ? Math.min(10, Math.max(3, body.split('\n').length + 1)) : 3}
+            rows={3}
             placeholder={drafting ? 'Orbit is writing a draft…' : `Write to ${person.firstName}`}
             aria-label={`Message to ${person.firstName}`}
-            className="border-0 focus:ring-0 px-1"
+            className="resize-none overflow-hidden border-0 focus:ring-0 px-1"
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
