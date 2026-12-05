@@ -92,7 +92,9 @@ describe('someone the student really knows: the only start of a path', () => {
   });
   it('a LinkedIn request still waiting is not a connection; an accepted one is', () => {
     expect(reallyKnows({ sources: ['linkedin_search'] } as never)).toBe(false);
-    expect(reallyKnows({ sources: ['linkedin_search'], linkedinConnectedOn: '2026-11-02' } as never)).toBe(true);
+    expect(reallyKnows({ sources: ['linkedin_search'], linkedinConnectedOn: '2026-11-02' } as never)).toBe(
+      true,
+    );
     expect(reallyKnows({ sources: ['linkedin_csv'] } as never)).toBe(true);
   });
   it('a reply, a meeting, an introduction, the pool or a friend in Orbit is', () => {
