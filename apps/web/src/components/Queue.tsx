@@ -1,20 +1,26 @@
 /**
+ * With pacing off (PACING_ENABLED in core, docs/pacing.md): the emails the student scheduled themselves, by day, each
+ * with Send now, Change (another time) and Cancel; a send Orbit timed before waits for the student ("Waiting") with
+ * Send now and Cancel. Moving to the next day and the daily-limit note are pacing's and stay off.
+ *
  * Drafts, Scheduled (plan 38 §C): one line with how many emails and LinkedIn messages wait and Cancel all, then the
  * messages by day with the time each one goes, and on each row Send now, Move to the next day and Cancel. The LinkedIn
  * ones are those Send to many's one click paced, one at a time. A day says the daily limit only when it has reached it.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
-import { draftKindLabel } from '@orbit/core';
+import { draftKindLabel, PACING_ENABLED } from '@orbit/core';
 import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
 import { dailyLinkedInCap } from '../engine/linkedinPace';
-import { cancelSend, moveToNextDay, queueDays, sendNow } from '../engine/queue';
+import { whenWords } from '../engine/pickTime';
+import { cancelSend, moveToNextDay, queueDays, reschedule, sendNow, waitsForYou } from '../engine/queue';
 import { lastTouch } from '../engine/search';
 import { Avatar, Button, ButtonLink, ChannelMark, EmptyState, useToast } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
+import { ScheduleButton } from './ScheduleSend';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -32,6 +38,7 @@ export function Queue({
   const [cap, setCap] = useState(15);
   const [liCap, setLiCap] = useState(10);
   useEffect(() => {
+    if (!PACING_ENABLED) return;
     void dailyEmailCap(user.id).then(setCap);
     void dailyLinkedInCap(user.id).then(setLiCap);
   }, [user.id]);
@@ -50,11 +57,17 @@ export function Queue({
       <EmptyState
         icon={CalendarClock}
         title="Nothing scheduled"
-        body="Pick people on People and choose Write to them, and the messages wait here with the time each one goes."
+        body={
+          PACING_ENABLED
+            ? 'Pick people on People and choose Write to them, and the messages wait here with the time each one goes.'
+            : 'Use the clock beside Send to pick a time for an email. It waits here until then.'
+        }
         action={
-          <ButtonLink to="/people?view=list" variant="secondary">
-            Pick people
-          </ButtonLink>
+          PACING_ENABLED ? (
+            <ButtonLink to="/people?view=list" variant="secondary">
+              Pick people
+            </ButtonLink>
+          ) : undefined
         }
       />
     );
@@ -86,7 +99,11 @@ export function Queue({
         <p
           className="text-[13.5px] font-medium"
           // how the queue behaves is on hover, not a standing second line
-          title="Each one is checked again at its time and held back if they replied. Each email goes in its recipient's working hours; LinkedIn messages go one at a time, a minute or two apart, in your daytime."
+          title={
+            PACING_ENABLED
+              ? "Each one is checked again at its time and held back if they replied. Each email goes in its recipient's working hours; LinkedIn messages go one at a time, a minute or two apart, in your daytime."
+              : 'Each one is checked again at its time and held back if they replied.'
+          }
           data-testid="queue-next"
         >
           {counted} scheduled
@@ -107,7 +124,8 @@ export function Queue({
           <section key={d.key} data-testid="queue-day">
             <div className="mb-2 flex items-baseline gap-2">
               <h3 className="text-[13.5px] font-semibold">{d.label}</h3>
-              {(d.rows.filter((o) => o.channel !== 'linkedin').length >= cap ||
+              {PACING_ENABLED &&
+                (d.rows.filter((o) => o.channel !== 'linkedin').length >= cap ||
                 d.rows.filter((o) => o.channel === 'linkedin').length >= liCap) && (
                 <span className="text-[12px] text-ink-3" data-testid="queue-day-full">
                   Daily limit reached
@@ -125,9 +143,10 @@ export function Queue({
                   >
                     <span
                       className="w-[4.5rem] shrink-0 text-[12.5px] text-ink-2 tabular"
+                      title={waitsForYou(o) ? 'Waiting for you: it goes when you press Send now' : undefined}
                       data-testid="scheduled-at"
                     >
-                      {clockTime(new Date(o.sendAt!))}
+                      {waitsForYou(o) ? 'Waiting' : clockTime(new Date(o.sendAt!))}
                     </span>
                     {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={26} />}
                     <div className="min-w-0 flex-1">
@@ -167,6 +186,20 @@ export function Queue({
                       >
                         <Send size={14} aria-hidden />
                       </Button>
+                      {!PACING_ENABLED && !waitsForYou(o) && o.channel === 'gmail' && (
+                        <ScheduleButton
+                          variant="ghost"
+                          label={`Change the time for ${p?.firstName ?? 'them'}`}
+                          initial={new Date(o.sendAt!)}
+                          onPick={async (at) => {
+                            if (!(await reschedule(user, o, at))) return 'That did not work. Try again.';
+                            toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
+                            return undefined;
+                          }}
+                          testId="scheduled-change-time"
+                        />
+                      )}
+                      {PACING_ENABLED && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -185,6 +218,7 @@ export function Queue({
                       >
                         <ArrowRight size={14} aria-hidden />
                       </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"

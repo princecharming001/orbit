@@ -165,6 +165,42 @@ async function declineWindowPassed(chat: CoffeeChat, now: Date): Promise<boolean
  * Whether a message may go at `now`. A refusal that only means "not today" (`daily_cap`) or "not yet" (`cooldown`,
  * with `retryAt`) carries a code, so the caller can offer the next time it can go instead of a no.
  */
+/** The day's limit for a channel: the provider's own (the cap table). */
+export function dailyCapFor(channel: OutboundMessage['channel']): number {
+  if (isSocial(channel)) return SOCIAL_SENDS_PER_DAY;
+  return channel === 'linkedin' ? SEND_CAPS.linkedinPerDay : SEND_CAPS.gmailPerDay;
+}
+
+/**
+ * How many more messages on this channel fit in the student's day, counted the way `checkSendAllowed` counts them
+ * (everything sent or on its way today).
+ */
+export async function roomToday(
+  userId: string,
+  channel: OutboundMessage['channel'],
+  now = new Date(),
+): Promise<number> {
+  const dayStart = new Date(now);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  const used = await db.outbound
+    .where('userId')
+    .equals(userId)
+    .filter((o) => {
+      const at = committedAt(o);
+      return (
+        COMMITTED.includes(o.status) &&
+        o.channel === channel &&
+        !!at &&
+        new Date(at) >= dayStart &&
+        new Date(at) < dayEnd
+      );
+    })
+    .count();
+  return Math.max(0, dailyCapFor(channel) - used);
+}
+
 export interface SendAllowed {
   allowed: boolean;
   reason?: string;

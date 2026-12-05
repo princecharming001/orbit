@@ -13,6 +13,7 @@
  * mock connector's posts, so the feature can be tried: nothing leaves the browser.
  */
 import {
+  AUTO_WARMUP_ENABLED,
   type AutoActionLog,
   approvedCommentError,
   autoWarmUpSchedule,
@@ -57,6 +58,8 @@ async function demoLinkedInConnected(userId: string): Promise<boolean> {
  * copy, LinkedIn not connected, or "Run warm-ups for me" turned off): the steps are the student's to do by hand.
  */
 export async function autoWarmUpMode(user: Pick<User, 'id'>): Promise<AutoWarmUpMode | undefined> {
+  // Orbit no longer runs warm-up steps itself (AUTO_WARMUP_ENABLED in core): every warm-up is the hand-run one
+  if (!AUTO_WARMUP_ENABLED) return undefined;
   const settings = await db.settings.get(user.id);
   if (settings?.warmUpAuto === false) return undefined;
   return linkedinReach(user);
@@ -177,7 +180,10 @@ export async function previewAutoWarmUp(
   const mode = await autoWarmUpMode(user);
   const person = await db.people.get(personId);
   if (!person) return refused('gone');
-  if (!mode) return refused((await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected');
+  if (!mode)
+    return refused(
+      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected',
+    );
   if (person.doNotContact || person.hiddenAt) return refused('blocked');
   if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');
   if (await alreadyInTouch(person.id))
@@ -240,7 +246,10 @@ export async function startAutoWarmUp(
   const person = await db.people.get(preview.personId);
   if (!person) return refused('gone');
   const mode = await autoWarmUpMode(user);
-  if (!mode) return refused((await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected');
+  if (!mode)
+    return refused(
+      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected',
+    );
   let run: WarmUpRun;
   if (mode === 'demo') {
     const kept = demoPreviews.get(preview.id);
@@ -349,7 +358,10 @@ export async function goAutoWarmUp(
   const person = await db.people.get(personId);
   if (!person) return refused('gone');
   const mode = await autoWarmUpMode(user);
-  if (!mode) return refused((await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected');
+  if (!mode)
+    return refused(
+      !AUTO_WARMUP_ENABLED || (await db.settings.get(user.id))?.warmUpAuto === false ? 'off' : 'not_connected',
+    );
   if (person.doNotContact || person.hiddenAt) return refused('blocked');
   if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');
   const live = (await db.warmups.where('personId').equals(person.id).toArray()).find(
@@ -666,7 +678,8 @@ export async function tickDemoWarmUps(
       ),
     });
     let next: WarmUpRun | undefined;
-    if (settings?.warmUpAuto === false) next = stop('setting_off');
+    if (!AUTO_WARMUP_ENABLED) next = stop('by_hand');
+    else if (settings?.warmUpAuto === false) next = stop('setting_off');
     else if (!connected) next = stop('linkedin_disconnected');
     else if (!person || person.hiddenAt) next = stop('hidden');
     else if (person.doNotContact) next = stop('do_not_contact');

@@ -29,7 +29,7 @@ import {
 import { composeDraft, nextMessageKind, setDraftText } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
 import { blockForStatus } from './linkedinSendWords';
-import { approveAndSend, googleSendActive } from './send';
+import { approveAndSend, googleSendActive, revertHandoff, roomToday } from './send';
 import { personZone } from './timezone';
 
 export type { BatchRow };
@@ -543,6 +543,72 @@ export async function scheduleBatch(
   return out;
 }
 
+export type SendNowOutcome =
+  | { draftId: string; ok: true; channel: OutboundMessage['channel'] }
+  | { draftId: string; ok: false; error: string; channel: OutboundMessage['channel']; overLimit?: true };
+
+/** How many messages on each way fit in the student's day now (Gmail's and LinkedIn's own daily limits). */
+export async function batchRoom(userId: string, now = new Date()): Promise<{ gmail: number; linkedin: number }> {
+  return { gmail: await roomToday(userId, 'gmail', now), linkedin: await roomToday(userId, 'linkedin', now) };
+}
+
+/** "Over today's limit" for a message the press could not fit: it stays a draft for the student to send tomorrow. */
+export const OVER_LIMIT = "Over today's limit. It stays a draft.";
+
+/**
+ * The press: every draft listed goes now, one after the other, each through the same approval as a single send. One
+ * that cannot go stays a draft with the reason; the rest still go. Once a way's daily limit is reached, the rest on that
+ * way stay drafts (`overLimit`) and nothing is set up for later. `onProgress` hears each one as it starts, so the page
+ * can say "Sending 3 of 10".
+ */
+export async function sendBatchNow(
+  user: User,
+  batchId: string | undefined,
+  drafts: OutboundMessage[],
+  onProgress?: (n: number, total: number) => void,
+): Promise<SendNowOutcome[]> {
+  const out: SendNowOutcome[] = [];
+  const full = new Set<string>();
+  for (const [i, d] of drafts.entries()) {
+    onProgress?.(i + 1, drafts.length);
+    if (full.has(d.channel)) {
+      out.push({ draftId: d.id, ok: false, error: OVER_LIMIT, channel: d.channel, overLimit: true });
+      continue;
+    }
+    const msg = await db.outbound.get(d.id);
+    if (!msg) {
+      out.push({ draftId: d.id, ok: false, error: 'That draft is gone.', channel: d.channel });
+      continue;
+    }
+    const r = await approveAndSend(user, msg.id, msg.bodyFinal ?? msg.bodyDraft, msg.subject, new Date(), {
+      undoWindowMs: 0,
+    });
+    if (r.ok && r.status === 'handed_off') {
+      // a send that would open another app is not part of one press: it stays a draft for its own Send
+      await revertHandoff(user, msg.id);
+      out.push({
+        draftId: d.id,
+        ok: false,
+        error: 'Orbit could not send this one itself. Send it from Drafts.',
+        channel: d.channel,
+      });
+    } else if (r.ok) out.push({ draftId: d.id, ok: true, channel: d.channel });
+    else if (r.code === 'daily_cap') {
+      full.add(d.channel);
+      out.push({ draftId: d.id, ok: false, error: OVER_LIMIT, channel: d.channel, overLimit: true });
+    } else out.push({ draftId: d.id, ok: false, error: r.error, channel: d.channel });
+  }
+  if (batchId) {
+    const b = await db.batches.get(batchId);
+    if (b)
+      await db.batches.update(batchId, {
+        sentAt: new Date().toISOString(),
+        draftIds: [...new Set([...b.draftIds, ...drafts.map((d) => d.id)])],
+      });
+  }
+  return out;
+}
+
 export interface BatchProgress {
   total: number;
   sent: number;
@@ -631,7 +697,7 @@ export async function discardBatch(batchId: string): Promise<DiscardedBatch | un
           cancelled.push(m.id);
           m.status = 'cancelled';
         });
-    if (approved.length || batch.scheduledAt || batch.pacedAt) {
+    if (approved.length || batch.sentAt || batch.scheduledAt || batch.pacedAt) {
       // part of it already went: the rest of it is gone, what went stays
       await db.batches.update(batchId, { draftIds: approved.map((o) => o.id) });
     } else await db.batches.delete(batchId);
@@ -661,7 +727,7 @@ export async function cleanStaleBatches(userId: string, now = new Date()): Promi
   let n = 0;
   for (const b of await db.batches.where('userId').equals(userId).toArray()) {
     if (Date.parse(b.createdAt) > cutoff) continue;
-    if (b.scheduledAt || b.pacedAt || b.pacedIds?.length) continue;
+    if (b.sentAt || b.scheduledAt || b.pacedAt || b.pacedIds?.length) continue;
     const rows = (await db.outbound.bulkGet(b.draftIds)).filter((o): o is OutboundMessage => !!o);
     if (rows.some((o) => o.status !== 'draft' && o.status !== 'cancelled')) continue;
     await discardBatch(b.id);

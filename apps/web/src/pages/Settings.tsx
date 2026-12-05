@@ -7,11 +7,13 @@ import type {
   RecruitingGoals as UserGoals,
 } from '@orbit/core';
 import {
+  AUTO_WARMUP_ENABLED,
   currentJobInput,
   GOAL_KINDS,
   OWN_WORDS_MAX,
   OWN_WORDS_QUESTIONS,
   ownWordsOf,
+  PACING_ENABLED,
   parseCurrentJob,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -1819,7 +1821,8 @@ function LinkedInWarmUps() {
             />
           }
         />
-        {settings.warmUpEnabled && (isServerUser(user.id) || usesMockConnectors(user.id)) && (
+        {/* Orbit running the steps itself is off (AUTO_WARMUP_ENABLED in core): every step is the student's to do */}
+        {AUTO_WARMUP_ENABLED && settings.warmUpEnabled && (isServerUser(user.id) || usesMockConnectors(user.id)) && (
           <PanelRow
             label="Run warm-ups for me"
             description="Orbit does the steps you approved, from your LinkedIn. Off, it reminds you to do each one."
@@ -1905,6 +1908,9 @@ function SendingLimits() {
             />
           </SettingsRow>
           {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
+          {/* the daily caps fed pacing's plans; with pacing off (PACING_ENABLED in core) Gmail's and LinkedIn's own
+              limits hold and these stay stored but unshown */}
+          {PACING_ENABLED && (
           <LimitRow
             id="lim-gmail"
             label="Emails a day"
@@ -1914,6 +1920,8 @@ function SendingLimits() {
             onChange={(v) => upd({ dailySendCapGmail: v })}
             className={LIMIT_FIELD}
           />
+          )}
+          {PACING_ENABLED && (
           <LimitRow
             id="lim-li"
             label="LinkedIn messages a day"
@@ -1923,6 +1931,7 @@ function SendingLimits() {
             onChange={(v) => upd({ dailySendCapLinkedin: v })}
             className={LIMIT_FIELD}
           />
+          )}
           <LimitRow
             id="lim-bumps"
             label="Follow-ups when nobody replies"

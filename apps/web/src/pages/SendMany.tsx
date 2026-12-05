@@ -4,63 +4,52 @@
  * x leaves someone out. Orbit writes each one; "Write one message for all" swaps the list for one message with their
  * name and company filled in.
  *
- * "Send all" sends everything that can go on one press: the emails at the steady pace (a few a day in each person's
- * morning and early afternoon, under the daily limit, every one through the same approval as a single send), and the
- * LinkedIn messages paced like a person writes them (core safety/linkedinPace.ts): one at a time, a random minute or
- * two apart, a longer pause after a run, in the student's daytime, under LinkedIn's daily limits, the rest the next
- * morning. With more than one LinkedIn message a small pop-up says so first, with when the first and the last go; its
- * "Send them" is the student's approval of every one listed. An account's messages wait on the server, so the tab can
- * close; a line after the press says how many went and when the next goes. Nothing goes that the student did not
- * approve. The pace for the emails waits under More, where the default is right for most; the start is now, one person
- * per company a day, and an interested reply gets three times offered (the group's funnel, kept with the batch).
- * People Orbit cannot reach are one quiet line at the bottom.
+ * "Send all" sends every message listed now, on that one press, one after the other through the same approval as a
+ * single send ("Sending 3 of 10" while it goes). Nothing is scheduled, paced or spread over days: Orbit sends only when
+ * the student presses Send. A press that would go over Gmail's or LinkedIn's daily limit asks once, sends what fits
+ * and says how many stay drafts. People Orbit cannot reach are one quiet line at the top.
  *
  * Opened from Find people's pick menu (`?batch=id&via=linkedin|email`), People (Select), a company page, the chat's
  * drafts card, or Drafts: `?people=a,b`, `?drafts=x,y`, `?batch=id`.
  */
-import type { OutboundMessage, Person, User } from '@orbit/core';
+import { type OutboundMessage, PACING_ENABLED, type Person, SEND_CAPS, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
-import { PacedProgress } from '../components/PacedProgress';
-import { PacedSendDialog } from '../components/PacedSendDialog';
+import { ScheduleButton, useCanSchedule } from '../components/ScheduleSend';
 import { previewText } from '../components/previewText';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
   applyTemplate,
-  type BatchOutcome,
   type BatchVia,
   batchCanSend,
+  batchRoom,
   createBatch,
-  dailyEmailCap,
   discardBatch,
   draftForBatch,
-  FIRST_KINDS,
   keepDraft,
-  keptWords,
   leftOutLine,
   linkedInBatchReady,
-  type PlannedSend,
-  planForBatch,
   type RecipientState,
   recipientState,
-  scheduleBatch,
+  sendBatchNow,
+  type SendNowOutcome,
   stateWords,
   templateMayWrite,
   undoDiscard,
 } from '../engine/batch';
 import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
-import { BATCH_PACES, type BatchPace, perDayFor, planDays, weeksSpanned } from '../engine/batchTime';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
-import { type PacedPlanItem, paceLinkedIn, planLinkedInFor, studentZone } from '../engine/linkedinPace';
+import { whenWords } from '../engine/pickTime';
+import { LINKEDIN_NOW_ONLY, scheduleAt } from '../engine/scheduledSends';
 import { mailAddress } from '../engine/mailAddress';
-import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
+import { SendManyPacedPage } from './SendManyPaced';
 import {
   Avatar,
   Button,
@@ -99,17 +88,8 @@ interface Row {
   kept?: boolean;
 }
 
-/**
- * What one press did for one message: an email planned for its time, a LinkedIn message sent on the tap, or one paced
- * for its time by the one click (`paced`).
- */
-type Outcome = BatchOutcome & { channel: 'gmail' | 'linkedin'; paced?: true };
-
-/**
- * How a press goes when it is not all of it at the usual pace: only the first few (the rest stay drafts), or the emails
- * spread at the student's own goal for the week. Either way it is the student's press; nothing goes on its own.
- */
-type PressWay = { first?: number; perWeek?: number };
+/** What one press did for one message: sent, or kept as a draft with the reason. */
+type Outcome = SendNowOutcome;
 
 /** A message that is not ready to go: a gap Orbit marked, or a field left in braces. */
 function gapIn(d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 'needsInput'>): boolean {
@@ -121,35 +101,12 @@ function gapIn(d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 
   );
 }
 
-/** A small pill among a few, for the choices under More. */
-function Pill({
-  on,
-  onClick,
-  children,
-  testId,
-}: {
-  on: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-  testId?: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cx(
-        'h-8 rounded-full border px-3 text-[13px] transition-colors',
-        on ? 'border-ink bg-ink text-canvas' : 'border-line bg-canvas text-ink-2 hover:bg-canvas-2',
-      )}
-      data-testid={testId}
-    >
-      {children}
-    </button>
-  );
+/** Send to many: with pacing on (core PACING_ENABLED) the paced page as it was, else this one. */
+export function SendManyPage() {
+  return PACING_ENABLED ? <SendManyPacedPage /> : <SendManyNow />;
 }
 
-export function SendManyPage() {
+function SendManyNow() {
   const { user } = useSession();
   const toast = useToast();
   const [params] = useSearchParams();
@@ -160,34 +117,27 @@ export function SendManyPage() {
   const [rows, setRows] = useState<Row[]>();
   const [mode, setMode] = useState<'orbit' | 'own'>('orbit');
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
-  const [pace, setPace] = useState<BatchPace>('steady');
-  const [plan, setPlan] = useState<PlannedSend[]>([]);
-  const [cap, setCap] = useState(15);
+  // how many fit in today's limits (Gmail's and LinkedIn's own), read again before each press
+  const [room, setRoom] = useState<{ gmail: number; linkedin: number }>();
   const [canSend, setCanSend] = useState<boolean>();
-  const [more, setMore] = useState(false);
   const [editing, setEditing] = useState<string>();
   const [sending, setSending] = useState(false);
+  // "Sending 3 of 10" while the press goes
+  const [progress, setProgress] = useState<{ n: number; total: number }>();
   // Discard was pressed: a big batch takes a moment, so the button says so and cannot be pressed twice (V-12)
   const [discarding, setDiscarding] = useState(false);
-  // what the press did: the emails planned, and the LinkedIn messages sent or paced
+  // what the press did: each message sent, or kept as a draft with the reason
   const [outcomes, setOutcomes] = useState<Outcome[]>();
-  // the pop-up before the one click on LinkedIn, with the plan it shows
-  const [asking, setAsking] = useState<{ plan: PacedPlanItem[]; at: Date }>();
   const [done, setDone] = useState(false);
+  // the time the student picked for every email (the clock beside Send all), once they were scheduled
+  const [pickedAt, setPickedAt] = useState<Date>();
   const writingRef = useRef(false);
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
   const userId = user?.id ?? '';
   const nav = useNavigate();
-  // the student's own goal for first messages in a week (Settings > Goals): a batch above it asks before it goes
-  const settings = useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]);
-  const weeklyGoal = settings?.weeklyOutreachTarget ?? 4;
-  // the press waits on one plain confirm when the batch is bigger than the goal or the day's limit
+  // the press waits on one plain confirm when it would go over today's limit
   const [confirming, setConfirming] = useState(false);
-  // how many weeks the emails take at the student's goal, worked out when the confirm opens
-  const [spreadWeeks, setSpreadWeeks] = useState<number>();
-  // what the end screen says besides the count: the rest still waiting, or how long the emails take
-  const [afterNote, setAfterNote] = useState<string>();
 
   // the people (or drafts, or a batch) asked for, once
   useEffect(() => {
@@ -243,7 +193,7 @@ export function SendManyPage() {
       if (!live) return;
       setBatch(b);
       setRows(out);
-      setCap(await dailyEmailCap(user.id));
+      setRoom(await batchRoom(user.id));
       setCanSend(await batchCanSend(user));
     })();
     return () => {
@@ -310,8 +260,8 @@ export function SendManyPage() {
     return () => clearTimeout(t);
   }, [mode, template, rows?.map((r) => `${r.draftId}:${r.edited}:${r.kept}`).join(','), userId]);
 
-  // the messages that can go, by email on the plan and on LinkedIn at the pace, in the order listed; one a press
-  // already took is not offered again while its new status is on its way
+  // the messages that can go now, in the order listed; one a press already took is not offered again while its new
+  // status is on its way
   const tried = new Set(outcomes?.map((o) => o.draftId));
   const goable = ready
     .map((r) => (r.draftId ? byId.get(r.draftId) : undefined))
@@ -320,33 +270,7 @@ export function SendManyPage() {
   // email goes only from Orbit (Gmail's send permission); without it the emails wait and the page says so
   const goEmails = canSend === false ? [] : emails;
   const goLinkedIn = goable.filter((d) => d.channel === 'linkedin');
-  const goKey = goEmails.map((d) => d.id).join(',');
-  useEffect(() => {
-    if (!user || outcomes) return;
-    let live = true;
-    const t = setTimeout(() => {
-      void planForBatch(user, goEmails, pace, { oneCompanyADay: true }).then((p) => live && setPlan(p));
-    }, 150);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-  }, [goKey, pace, userId, !!outcomes]);
-
-  // "Spread them to match my goal": the weeks it would take, from the plan that would run (only when the confirm opens)
-  useEffect(() => {
-    if (!user || !confirming || !goEmails.length) return;
-    let live = true;
-    setSpreadWeeks(undefined);
-    void planForBatch(user, goEmails, pace, { oneCompanyADay: true, perWeek: weeklyGoal }).then(
-      (p) => live && setSpreadWeeks(weeksSpanned(p.map((x) => x.at))),
-    );
-    return () => {
-      live = false;
-    };
-  }, [confirming]);
-
-  const days = useMemo(() => planDays(plan.map((p) => p.at)), [plan]);
+  const canSchedule = useCanSchedule(goEmails[0]);
   const twins = useMemo(
     () =>
       nearTwins(
@@ -369,118 +293,63 @@ export function SendManyPage() {
     return !!d && !templateMayWrite(d, { keptDraftIds: keptIds });
   });
   const canWrite = ready.length - keepsOwn.length;
-  // the first messages that go with this press against the student's goal for the week, and the emails against the day
-  const first = [...goEmails, ...goLinkedIn].filter((d) => FIRST_KINDS.includes(d.kind)).length;
-  const overGoal = first > weeklyGoal;
-  const overDay = goEmails.length > cap;
+  // today's limits: what fits goes on the press, the rest stay drafts (nothing is set up for later)
+  const fitEmails = room ? goEmails.slice(0, room.gmail) : goEmails;
+  const fitLinkedIn = room ? goLinkedIn.slice(0, room.linkedin) : goLinkedIn;
+  const overBy = goEmails.length - fitEmails.length + (goLinkedIn.length - fitLinkedIn.length);
 
   if (!user) return null;
 
   /**
-   * The messages a press takes: all of them, or the first few in the order listed (the rest stay drafts in the batch,
-   * with the student, until the student sends them).
+   * The press: the reply settings kept with the batch, then every message that fits today sent now, one after the
+   * other. What does not fit stays a draft in the batch.
    */
-  const pick = (first?: number) => {
-    const take = first ? goable.slice(0, first) : goable;
-    const ids = new Set(take.map((d) => d.id));
-    return {
-      emails: goEmails.filter((d) => ids.has(d.id)),
-      linkedIn: goLinkedIn.filter((d) => ids.has(d.id)),
-      partial: take.length < goable.length,
-    };
-  };
-
-  /**
-   * The first press: the reply settings kept, the emails planned (at the pace, or at the student's goal for the
-   * week), and the first LinkedIn message sent.
-   */
-  const firstPress = async (way: PressWay = {}): Promise<Outcome[]> => {
-    if (!batch) return [];
-    const { emails, linkedIn, partial } = pick(way.first);
-    // the group's funnel goes first, so a fast reply already finds it: three times offered to an interested reply,
-    // and the follow-up left for Orbit to write (the people an earlier press took stay in it)
-    const had =
-      (await db.settings.get(user.id))?.replyFunnels?.find((f) => f.id === batch.id)?.personIds ?? [];
-    await saveFunnel(user.id, {
-      id: batch.id,
-      name: batch.name,
-      personIds: [...new Set([...had, ...[...emails, ...linkedIn].map((d) => d.personId)])],
-      interested: 'slots',
-      createdAt: batch.createdAt,
-    });
-    // a name that only counted who was picked now counts who the batch holds to go (a press of only the first few
-    // leaves the rest in it, so the name still counts all of them)
-    const n = goable.length;
-    const name = /^\d+ (people|person), /.test(batch.name)
-      ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
-      : batch.name;
-    await db.batches.update(batch.id, { name, pace, ...(mode === 'own' ? { template } : {}) });
-    // the end screen reads the batch by this name: the same count the button had
-    setBatch({ ...batch, name, pace });
-    // the times shown are worked out a beat after the list settles: a press before then (or after the list changed)
-    // works them out now, so an email is never left out of the plan for being quick
-    const planned = new Set(plan.map((p) => p.draftId));
-    const current = emails.length === planned.size && emails.every((d) => planned.has(d.id));
-    const times =
-      current && !way.perWeek
-        ? plan
-        : await planForBatch(user, emails, pace, { oneCompanyADay: true, perWeek: way.perWeek });
-    if (!times.length) return [];
-    return (await scheduleBatch(user, batch.id, times)).map((o) => ({ ...o, channel: 'gmail' as const }));
-  };
-
-  /** One LinkedIn message alone, sent on this tap through the same approval as a single send. */
-  const sendOnLinkedIn = async (d: OutboundMessage): Promise<Outcome> => {
-    const p = rows?.find((r) => r.draftId === d.id)?.person;
-    const error = await runApproval(user, d, d.bodyFinal ?? d.bodyDraft, undefined, toast, p?.firstName);
-    if (batch) {
-      const b = await db.batches.get(batch.id);
-      if (b && !b.draftIds.includes(d.id))
-        await db.batches.update(batch.id, { draftIds: [...b.draftIds, d.id] });
-    }
-    return error
-      ? { draftId: d.id, ok: false, error, channel: 'linkedin' }
-      : { draftId: d.id, ok: true, at: new Date().toISOString(), channel: 'linkedin' };
-  };
-
-  const scheduledToast = (out: Outcome[]) => {
-    const planned = out.filter((o) => o.ok && o.channel === 'gmail').length;
-    if (planned)
-      toast.push({ text: `${planned} ${planned === 1 ? 'email' : 'emails'} scheduled.`, tone: 'good' });
-  };
-
-  /** More than one LinkedIn message: the pop-up first, with the plan as it stands now. */
-  const askPaced = async () => {
+  const go = async () => {
+    if (!batch) return;
     setSending(true);
     setEditing(undefined);
     try {
-      const at = new Date();
-      setAsking({ plan: await planLinkedInFor(user, goLinkedIn, at), at });
-    } finally {
-      setSending(false);
-    }
-  };
-
-  /** "Send them": the emails planned as ever, and every LinkedIn message approved for its paced time. */
-  const sendPaced = async () => {
-    const clickedAt = new Date();
-    setSending(true);
-    try {
-      const emails = await firstPress();
-      // worked out again from the click (the same seed): the times shown, moved by however long the pop-up was read
-      const plan = await planLinkedInFor(user, goLinkedIn, clickedAt);
-      const paced = (await paceLinkedIn(user, batch?.id, plan, clickedAt)).map((o) => ({
-        ...o,
-        channel: 'linkedin' as const,
-        paced: true as const,
+      const fresh = await batchRoom(user.id);
+      setRoom(fresh);
+      const take = [...goEmails.slice(0, fresh.gmail), ...goLinkedIn.slice(0, fresh.linkedin)];
+      const order = new Map(goable.map((d, i) => [d.id, i]));
+      take.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      const left = goable.filter((d) => !take.includes(d));
+      // the group's funnel goes first, so a fast reply already finds it: three times offered to an interested reply,
+      // and the follow-up left for Orbit to write (the people an earlier press took stay in it)
+      const had =
+        (await db.settings.get(user.id))?.replyFunnels?.find((f) => f.id === batch.id)?.personIds ?? [];
+      await saveFunnel(user.id, {
+        id: batch.id,
+        name: batch.name,
+        personIds: [...new Set([...had, ...take.map((d) => d.personId)])],
+        interested: 'slots',
+        createdAt: batch.createdAt,
+      });
+      // a name that only counted who was picked now counts who the batch holds to go
+      const n = goable.length;
+      const name = /^\d+ (people|person), /.test(batch.name)
+        ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
+        : batch.name;
+      await db.batches.update(batch.id, { name, ...(mode === 'own' ? { template } : {}) });
+      setBatch({ ...batch, name });
+      const out = await sendBatchNow(user, batch.id, take, (i, total) => setProgress({ n: i, total }));
+      // what did not fit today: kept as drafts, said on the end screen
+      const kept: Outcome[] = left.map((d) => ({
+        draftId: d.id,
+        ok: false,
+        error: "Over today's limit. It stays a draft.",
+        channel: d.channel,
+        overLimit: true,
       }));
-      const out = [...emails, ...paced];
-      setAsking(undefined);
-      setOutcomes(out);
+      const all = [...out, ...kept];
+      setOutcomes(all);
       setDone(true);
-      scheduledToast(out);
+      const sent = all.filter((o) => o.ok).length;
+      if (sent) toast.push({ text: `Sent ${sent}.`, tone: 'good' });
     } finally {
       setSending(false);
+      setProgress(undefined);
     }
   };
 
@@ -513,38 +382,41 @@ export function SendManyPage() {
     else nav('/people?view=list');
   };
 
-  /** The press: a batch above the goal or the day's limit waits for one plain yes first. */
-  const press = async () => {
-    if (goLinkedIn.length <= 1 && (overGoal || overDay)) return setConfirming(true);
-    return go();
+  /**
+   * The clock beside Send all: every email listed goes at the one time the student picked, together, each checked again
+   * right before it goes. LinkedIn messages stay drafts (they go on a tap).
+   */
+  const scheduleAll = async (at: Date): Promise<string | undefined> => {
+    if (!batch) return undefined;
+    setEditing(undefined);
+    const emails = goable.filter((d) => d.channel === 'gmail');
+    const r = await scheduleAt(user, emails, at);
+    if (!r.some((o) => o.ok)) {
+      const bad = r.find((o): o is Extract<typeof o, { ok: false }> => !o.ok);
+      return bad?.error ?? 'Nothing could be scheduled.';
+    }
+    await db.batches.update(batch.id, { scheduledAt: new Date().toISOString() });
+    const byDraft = new Map(goable.map((d) => [d.id, d]));
+    const out: Outcome[] = [
+      ...r.map((o): Outcome =>
+        o.ok
+          ? { draftId: o.id, ok: true, channel: 'gmail' }
+          : { draftId: o.id, ok: false, error: o.error, channel: byDraft.get(o.id)?.channel ?? 'gmail' },
+      ),
+      ...goable
+        .filter((d) => d.channel !== 'gmail')
+        .map((d): Outcome => ({ draftId: d.id, ok: false, error: LINKEDIN_NOW_ONLY, channel: d.channel })),
+    ];
+    setOutcomes(out);
+    setPickedAt(at);
+    setDone(true);
+    return undefined;
   };
 
-  const go = async (way: PressWay = {}) => {
-    if (goLinkedIn.length > 1) return askPaced();
-    setSending(true);
-    setEditing(undefined);
-    try {
-      const picked = pick(way.first);
-      const rest = goable.length - picked.emails.length - picked.linkedIn.length;
-      const partial = picked.partial;
-      let out = await firstPress(way);
-      // one LinkedIn message is its own tap, on this press
-      const one = picked.linkedIn[0];
-      if (one) out = [...out, await sendOnLinkedIn(one)];
-      const when = out.flatMap((o) => (o.ok && o.channel === 'gmail' ? [new Date(o.at)] : []));
-      setAfterNote(
-        partial && rest > 0
-          ? `The other ${rest} are still in this batch. Nothing goes until you send them.`
-          : way.perWeek && when.length > 1
-            ? `They go out over about ${weeksSpanned(when)} weeks, ${weeklyGoal} a week.`
-            : undefined,
-      );
-      setOutcomes(out);
-      setDone(true);
-      scheduledToast(out);
-    } finally {
-      setSending(false);
-    }
+  /** The press: one that would go over today's limit waits for one plain yes first. */
+  const press = async () => {
+    if (overBy > 0) return setConfirming(true);
+    return go();
   };
 
   if (done && batch)
@@ -555,32 +427,22 @@ export function SendManyPage() {
         out={outcomes ?? []}
         rows={rows ?? []}
         before={before}
-        note={afterNote}
+        at={pickedAt}
       />
     );
 
-  const perDay = perDayFor(pace, cap);
   const total = goEmails.length + goLinkedIn.length;
+  const fits = fitEmails.length + fitLinkedIn.length;
   const started = !!outcomes;
   // while the messages are still being written the button already carries the number it is for, so it never counts up
   const shown = stillWriting ? ready.length : total;
-  const label = shown <= 1 ? 'Send' : `Send all ${shown}`;
-  const goalWords = `more than your goal of ${weeklyGoal} first ${weeklyGoal === 1 ? 'message' : 'messages'} a week`;
-  // the two ways out of the confirm besides all of it: the emails spread at the student's goal, or only the first few
-  const canSpread = overGoal && goEmails.length > weeklyGoal;
-  const firstN = Math.min(overGoal ? weeklyGoal : cap, total);
-  const canFirst = firstN >= 1 && firstN < total;
-  // one quiet line under the button: the goal when the batch is above it, how the emails spread under the student's
-  // own daily limit, and that LinkedIn goes one at a time
-  const paceLine = [
-    overGoal ? `That is ${goalWords}.` : '',
-    days.length > 1
-      ? `Goes out over ${days.length} days, up to ${perDay} a day, ${perDay >= cap ? 'your limit' : `under your limit of ${cap}`}.`
-      : '',
-    goLinkedIn.length > 1 ? 'LinkedIn messages go one at a time, a minute or two apart.' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const label = progress
+    ? `Sending ${progress.n} of ${progress.total}`
+    : shown <= 1
+      ? 'Send'
+      : `Send all ${shown}`;
+  // one quiet line under the button, only when today's limits hold some back
+  const limitWords = limitLine(goEmails.length - fitEmails.length, goLinkedIn.length - fitLinkedIn.length);
   const count = rows ? ready.length : undefined;
   // nobody can get a message: the page says so and shows who is left out and why, open
   const nobody = !!rows?.length && ready.length === 0;
@@ -626,13 +488,6 @@ export function SendManyPage() {
           )
         }
       />
-      {rows && !nobody && keptIds.length > 0 && ready.length > keptIds.length && (
-        // a draft the student already had is one of the messages, said apart so the title, the Drafts line and
-        // "Send all" are one number (V-13)
-        <p className="-mt-1 mb-3 text-[13px] text-ink-3" data-testid="send-many-parts">
-          {keptWords(ready.length - keptIds.length, keptIds.length)}.
-        </p>
-      )}
       {canSend === false && emails.length > 0 && (
         <p className="mb-4 text-[13px] text-ink-2" data-testid="send-many-no-gmail">
           {emails.length === 1 ? 'The email waits' : `The ${emails.length} emails wait`} until Gmail can send
@@ -754,29 +609,12 @@ export function SendManyPage() {
                 Show each message
               </button>
             )}
-            {!started && (
-              <button
-                type="button"
-                className="inline-flex items-center gap-1 underline-offset-2 hover:text-ink hover:underline"
-                aria-expanded={more}
-                onClick={() => setMore((v) => !v)}
-                data-testid="send-many-more"
-              >
-                <ChevronRight
-                  size={13}
-                  aria-hidden
-                  className={cx('transition-transform', more && 'rotate-90')}
-                />
-                More
-              </button>
-            )}
           </div>
           {twins >= 3 && twins >= goable.length * 0.3 && (
             <p className="mt-2 text-[12.5px] text-warn" data-testid="send-many-similar">
               {twins} of these read nearly the same. A line about each person keeps them out of spam.
             </p>
           )}
-          {more && !started && <MorePanel pace={pace} setPace={setPace} cap={cap} />}
         </>
       )}
 
@@ -787,88 +625,53 @@ export function SendManyPage() {
           style={{ background: 'linear-gradient(to top, var(--color-page) 70%, transparent)' }}
           data-testid="send-many-bar"
         >
-          {paceLine && (
+          {limitWords && !sending && (
             <span
               className="order-2 text-center text-[12.5px] text-ink-3 sm:order-1 sm:text-right"
-              data-testid="send-many-pace-line"
+              data-testid="send-many-limit-line"
             >
-              {paceLine}
+              {limitWords}
             </span>
           )}
-          <Button
-            variant="primary"
-            size="lg"
-            className={cx(TAP, 'order-1 w-full shadow-[0_8px_24px_rgba(0,0,0,0.12)] sm:order-2 sm:w-auto')}
-            disabled={!total || stillWriting || !batch}
-            loading={sending}
-            onClick={() => void press()}
-            data-testid="send-many-schedule"
-          >
-            {label}
-          </Button>
+          <div className="order-1 flex items-center gap-1.5 sm:order-2">
+            <Button
+              variant="primary"
+              size="lg"
+              className={cx(TAP, 'flex-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)] sm:flex-none')}
+              disabled={!total || stillWriting || !batch}
+              loading={sending}
+              onClick={() => void press()}
+              data-testid="send-many-schedule"
+            >
+              {label}
+            </Button>
+            {canSchedule && goEmails.length > 0 && !sending && (
+              <ScheduleButton
+                size="lg"
+                disabled={stillWriting || !batch}
+                onPick={scheduleAll}
+                testId="send-many-schedule-at"
+              />
+            )}
+          </div>
         </div>
       )}
-      <PacedSendDialog
-        open={!!asking}
-        plan={asking?.plan ?? []}
-        now={asking?.at ?? new Date()}
-        zone={studentZone(user)}
-        server={isServerUser(user.id)}
-        busy={sending}
-        note={overGoal ? `That is ${goalWords}.` : undefined}
-        onConfirm={() => void sendPaced()}
-        onClose={() => {
-          if (!sending) setAsking(undefined);
-        }}
-      />
-      <Modal open={confirming} onClose={() => setConfirming(false)} title={`Send all ${total}?`} width={440}>
+      <Modal open={confirming} onClose={() => setConfirming(false)} title={`Send ${fits} now?`} width={440}>
         <div className="space-y-3 text-[13.5px] leading-relaxed text-ink-2" data-testid="send-many-confirm">
-          <p>
-            {overGoal ? `That is ${goalWords}.` : `That is more than the ${cap} emails a day you allow.`}
-            {days.length > 1 && ` The emails go out over ${days.length} days, up to ${perDay} a day.`}
-            {canSpread &&
-              spreadWeeks &&
-              spreadWeeks > 1 &&
-              ` Spread to match your goal, they take about ${spreadWeeks} weeks.`}
-          </p>
+          <p>{limitWords}</p>
           <div className="flex flex-col gap-2 pt-1">
             <Button
               variant="primary"
               className="w-full"
+              disabled={!fits}
               onClick={() => {
                 setConfirming(false);
                 void go();
               }}
               data-testid="send-many-confirm-send"
             >
-              Send all {total}
+              Send {fits}
             </Button>
-            {canSpread && (
-              <Button
-                variant="secondary"
-                className="w-full"
-                onClick={() => {
-                  setConfirming(false);
-                  void go({ perWeek: weeklyGoal });
-                }}
-                data-testid="send-many-confirm-spread"
-              >
-                Spread them to match my goal
-              </Button>
-            )}
-            {canFirst && (
-              <Button
-                variant="secondary"
-                className="w-full"
-                onClick={() => {
-                  setConfirming(false);
-                  void go({ first: firstN });
-                }}
-                data-testid="send-many-confirm-first"
-              >
-                Send the first {firstN}
-              </Button>
-            )}
             <Button
               variant="ghost"
               className="w-full"
@@ -884,30 +687,28 @@ export function SendManyPage() {
   );
 }
 
+/**
+ * The limit line: "Gmail allows 15 emails a day. 3 stay drafts." Undefined when everything fits today. The numbers
+ * come from the cap table (Gmail's and LinkedIn's own limits), counted against what already went today.
+ */
+function limitLine(emailsOver: number, linkedInOver: number): string | undefined {
+  const over = emailsOver + linkedInOver;
+  if (!over) return undefined;
+  const which =
+    emailsOver && linkedInOver
+      ? `Gmail allows ${SEND_CAPS.gmailPerDay} emails and LinkedIn ${SEND_CAPS.linkedinPerDay} messages a day.`
+      : emailsOver
+        ? `Gmail allows ${SEND_CAPS.gmailPerDay} emails a day.`
+        : `LinkedIn allows ${SEND_CAPS.linkedinPerDay} messages a day.`;
+  return `${which} ${over === 1 ? '1 stays a draft' : `${over} stay drafts`} for you to send tomorrow.`;
+}
+
 /** "Daniel, Ravi and Li": first names for a short line. */
 function namesOf(names: string[]): string {
   const shown = names.slice(0, 3);
   const more = names.length - shown.length;
   if (more > 0) return `${shown.join(', ')} and ${more} more`;
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : (shown[0] ?? '');
-}
-
-/** The rarely needed: the pace for the emails. */
-function MorePanel(p: { pace: BatchPace; setPace: (p: BatchPace) => void; cap: number }) {
-  return (
-    <div className="mt-3 rounded-[10px] bg-canvas-2/60 p-4 text-[13px]" data-testid="send-many-when">
-      <div className="mb-2 font-medium">Pace for the emails</div>
-      <div className="flex flex-wrap gap-1.5">
-        {(Object.keys(BATCH_PACES) as BatchPace[]).map((k) => (
-          <Pill key={k} on={p.pace === k} onClick={() => p.setPace(k)} testId={`send-many-pace-${k}`}>
-            {k === 'faster'
-              ? `Faster, up to ${p.cap} a day`
-              : `${BATCH_PACES[k].title}, ${BATCH_PACES[k].line.charAt(0).toLowerCase()}${BATCH_PACES[k].line.slice(1)}`}
-          </Pill>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 /** How the one message reads for the first person, and who it cannot fill in for. */
@@ -1158,12 +959,11 @@ function MessageRow({
 }
 
 function Done({
-  user,
   batch,
   out,
   rows,
   before,
-  note,
+  at,
 }: {
   user: User;
   batch: BatchRow;
@@ -1171,53 +971,40 @@ function Done({
   rows: Row[];
   /** the page this was opened from, when there is one */
   before?: { label: string; go: () => void };
-  /** one more line: the rest of the batch still waiting, or how many weeks the emails take */
-  note?: string;
+  /** the emails were scheduled for this time the student picked, not sent */
+  at?: Date;
 }) {
-  const planned = out.filter((o): o is Extract<Outcome, { ok: true }> => o.ok && o.channel === 'gmail');
-  const sentLi = out.filter((o) => o.ok && o.channel === 'linkedin' && !o.paced);
-  const pacedLi = out.filter((o) => o.ok && o.channel === 'linkedin' && o.paced);
+  const emails = out.filter((o) => o.ok && o.channel === 'gmail');
+  const sentLi = out.filter((o) => o.ok && o.channel === 'linkedin');
   const bad = out.filter((o): o is Extract<Outcome, { ok: false }> => !o.ok);
+  const overLimit = bad.filter((o) => o.overLimit);
+  // scheduled for a time: the LinkedIn ones stayed drafts, said once
+  const liStayed = at ? bad.filter((o) => o.error === LINKEDIN_NOW_ONLY) : [];
+  const held = bad.filter((o) => !o.overLimit && !liStayed.includes(o));
   const name = (draftId: string) => rows.find((r) => r.draftId === draftId)?.person;
-  const first = [...planned].sort((a, b) => a.at.localeCompare(b.at))[0];
-  const firstWho = first ? name(first.draftId) : undefined;
   // the people the page left out, apart from the ones that went: the same words the page had at the top
   const leftOutWords = leftOutLine(rows.filter((r) => r.state.state !== 'ready').map((r) => r.state));
-  const title = [
-    planned.length ? `${planned.length} ${planned.length === 1 ? 'email' : 'emails'} scheduled` : '',
+  const title = at
+    ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} scheduled for ${whenWords(at)}`
+    : [
+    emails.length ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} sent` : '',
     sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
-    pacedLi.length
-      ? `${pacedLi.length} LinkedIn ${pacedLi.length === 1 ? 'message' : 'messages'} on ${pacedLi.length === 1 ? 'its' : 'their'} way`
-      : '',
   ]
     .filter(Boolean)
     .join(', ');
   return (
     <div className="max-w-[760px]" data-testid="send-many-done">
       <PageHeader title={title || 'Nothing went'} subtitle={batch.name} />
-      {pacedLi.length > 0 && (
-        <div className="mb-3 space-y-1" data-testid="send-many-done-paced">
-          <PacedProgress user={user} ids={pacedLi.map((o) => o.draftId)} />
-          <p className="text-[12.5px] text-ink-3">
-            One at a time, a minute or two apart. You can leave this page
-            {isServerUser(user.id) ? ' or close the tab' : ''}.
-          </p>
-        </div>
-      )}
-      {first && (
-        <p className="text-[14px] text-ink-2" data-testid="send-many-done-first">
-          The first email goes to {firstWho?.displayName ?? 'them'}{' '}
-          {new Date(first.at).toLocaleString('en-US', {
-            weekday: 'long',
-            hour: 'numeric',
-            minute: '2-digit',
-          })}
-          . You can move or cancel any of them until then.
+      {overLimit.length > 0 && (
+        <p className="text-[13.5px] text-ink-2" data-testid="send-many-done-note">
+          {overLimit.length === 1 ? '1 stays a draft' : `${overLimit.length} stay drafts`}: over today's limit.
+          Send {overLimit.length === 1 ? 'it' : 'them'} from Drafts tomorrow.
         </p>
       )}
-      {note && (
-        <p className="mt-2 text-[13.5px] text-ink-2" data-testid="send-many-done-note">
-          {note}
+      {liStayed.length > 0 && (
+        <p className="text-[13.5px] text-ink-2" data-testid="send-many-done-linkedin">
+          {liStayed.length === 1 ? '1 LinkedIn message stays a draft' : `${liStayed.length} LinkedIn messages stay drafts`}
+          : only emails can be scheduled.
         </p>
       )}
       {leftOutWords && (
@@ -1225,13 +1012,13 @@ function Done({
           {leftOutWords}
         </p>
       )}
-      {bad.length > 0 && (
+      {held.length > 0 && (
         <div className="mt-6">
           <div className="text-[13.5px] font-medium mb-2">
-            {bad.length} {bad.length === 1 ? 'stayed a draft' : 'stayed drafts'}
+            {held.length} {held.length === 1 ? 'stayed a draft' : 'stayed drafts'}
           </div>
           <ul className="divide-y divide-line-2 border-y border-line-2" data-testid="send-many-done-held">
-            {bad.map((b) => {
+            {held.map((b) => {
               const p = name(b.draftId);
               return (
                 <li key={b.draftId} className="py-2.5 text-[13.5px]">
@@ -1244,22 +1031,18 @@ function Done({
         </div>
       )}
       <div className="mt-8 flex flex-wrap gap-2">
-        {planned.length > 0 || pacedLi.length > 0 ? (
-          <ButtonLink to="/inbox?tab=scheduled" variant="primary" data-testid="send-many-see-queue">
-            See the queue
-          </ButtonLink>
-        ) : (
-          <ButtonLink to="/inbox" variant="primary" data-testid="send-many-see-queue">
-            Open Drafts
-          </ButtonLink>
-        )}
         {before ? (
-          <Button variant="secondary" onClick={before.go} data-testid="send-many-back">
+          <Button variant="primary" onClick={before.go} data-testid="send-many-back">
             {before.label}
           </Button>
         ) : (
-          <ButtonLink to="/people?view=list" variant="secondary" data-testid="send-many-back">
+          <ButtonLink to="/people?view=list" variant="primary" data-testid="send-many-back">
             Back to People
+          </ButtonLink>
+        )}
+        {bad.length > 0 && (
+          <ButtonLink to="/inbox" variant="secondary" data-testid="send-many-see-queue">
+            Open Drafts
           </ButtonLink>
         )}
       </div>

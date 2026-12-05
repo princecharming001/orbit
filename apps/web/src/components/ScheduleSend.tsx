@@ -180,12 +180,20 @@ export function ScheduleButton({
   size = 'sm',
   align = 'right',
   testId = 'schedule-send',
+  label = 'Schedule send',
+  initial,
+  variant = 'secondary',
 }: {
   onPick: OnPick;
+  /** what it is called to a screen reader and on hover */
+  label?: string;
+  /** the time the picker opens on (a scheduled one being changed) */
+  initial?: Date;
+  variant?: 'secondary' | 'ghost';
   disabled?: boolean;
   /** why it is off, when it is */
   title?: string;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'lg';
   align?: 'left' | 'right';
   testId?: string;
 }) {
@@ -194,23 +202,28 @@ export function ScheduleButton({
     <span ref={p.box} className="relative inline-flex">
       <Button
         type="button"
-        variant="secondary"
+        variant={variant}
         size={size}
         disabled={disabled}
-        aria-label="Schedule send"
+        aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={p.open}
-        title={title ?? 'Schedule send'}
+        title={title ?? label}
         onClick={() => p.setOpen((o) => !o)}
-        className={cx('!px-0', size === 'sm' ? 'w-8' : 'w-9', 'max-sm:min-h-11 max-sm:min-w-11')}
+        className={cx(
+          '!px-0',
+          size === 'sm' ? 'w-8' : size === 'md' ? 'w-9' : 'w-11',
+          'max-sm:min-h-11 max-sm:min-w-11',
+        )}
         data-testid={testId}
       >
-        <Clock size={14} aria-hidden />
+        <Clock size={size === 'lg' ? 16 : 14} aria-hidden />
       </Button>
       {p.open && (
         <Picker
           onPick={onPick}
           onClose={() => p.setOpen(false)}
+          initial={initial}
           up={p.up}
           align={align}
           testId={`${testId}-picker`}

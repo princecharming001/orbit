@@ -508,6 +508,8 @@ export interface BatchRow {
   pacedIds?: string[];
   /** when they clicked */
   pacedAt?: string;
+  /** when the student pressed Send all and it went at once (pacing off) */
+  sentAt?: string;
   /** the student's own words, when they wrote one message for everyone */
   template?: { subject: string; body: string };
   /**
