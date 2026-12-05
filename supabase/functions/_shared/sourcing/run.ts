@@ -63,6 +63,7 @@ import {
   sourcePeople,
 } from './search';
 import {
+  bridgeUse,
   connectionsByOrg,
   headlineOrgs,
   orgsOf,
@@ -277,6 +278,8 @@ export async function runSourcing(
   // a failure is thrown where it is awaited below, never as an unhandled rejection while the search runs
   ctxP.catch(() => undefined);
   let ctx!: WarmCtx;
+  // how many people each way in was given for, in this search (warmth.ts MAX_BRIDGE_USES)
+  const bridgeUses = new Map<string, number>();
   const ready = async () => {
     ctx ??= await ctxP;
   };
@@ -426,15 +429,23 @@ export async function runSourcing(
         await domainBatch(todo);
         await knownBatch(todo);
       },
+      // asked best fit first: the people who fit best get a way in, and one person is the way to a few at most
       warmthOf: (c, known) =>
-        warmthOf(c, {
-          student: ctx.student,
-          known,
-          warm: ctx.warm,
-          connections: ctx.connections,
-          domains: [workDomain(c.email), ...orgDomainsOf(c, ctx.orgDomains)].filter((d): d is string => !!d),
-          year,
-        }),
+        bridgeUse(
+          warmthOf(c, {
+            student: ctx.student,
+            known,
+            warm: ctx.warm,
+            connections: ctx.connections,
+            really: ctx.really,
+            uses: bridgeUses,
+            domains: [workDomain(c.email), ...orgDomainsOf(c, ctx.orgDomains)].filter(
+              (d): d is string => !!d,
+            ),
+            year,
+          }),
+          bridgeUses,
+        ),
       fillEmails: async (cands) => {
         await ready();
         return withDeadline(emailsFor(cands), EMAIL_DEADLINE_MS);
@@ -745,8 +756,28 @@ interface WarmCtx {
   known: KnownAddress[];
   /** normalized org name → the work domain most of the student's contacts there use */
   orgDomains: Map<string, string>;
-  /** everyone the student is connected to who has a company, by that company (warmth.ts) */
+  /** everyone the student really knows who has a company, by that company (warmth.ts) */
   connections: Map<string, WarmContact[]>;
+  /** the people the student really knows (reallyKnownIds): the only ones a way in may start with */
+  really: Set<string>;
+}
+
+/**
+ * The people the student really knows, by core's rule (scoring/known.ts reallyKnows) on what the server has: in the
+ * warm-connector pool (a conversation, a meeting, an introduction, the student said they are close, posts both ways,
+ * worked together), an accepted LinkedIn connection or one in their export, or a reply (the tie score's reciprocity:
+ * messages both ways). Saved, on the pipeline, being warmed up, or a request still waiting is none of these.
+ */
+export function reallyKnownIds(
+  people: Iterable<{ id: string; connector?: boolean; reciprocity?: number; hidden?: boolean }>,
+  connected: ReadonlySet<string>,
+): Set<string> {
+  const out = new Set<string>();
+  for (const p of people) {
+    if (p.hidden) continue;
+    if (p.connector || connected.has(p.id) || (p.reciprocity ?? 0) > 0) out.add(p.id);
+  }
+  return out;
 }
 
 async function warmContext(
@@ -756,8 +787,8 @@ async function warmContext(
   homeCity: string | undefined,
   graph: () => Promise<UserGraph>,
 ): Promise<WarmCtx> {
-  // the résumé, the contacts' addresses and the graph are independent reads: all three at once
-  const [[resume], emails, gr, heads] = await Promise.all([
+  // the résumé, the contacts' addresses and the graph are independent reads: all at once
+  const [[resume], emails, gr, heads, linked] = await Promise.all([
     db.sql<{ parsed: Record<string, unknown> | null }>`
       select parsed from orbit.uploads
        where user_id = ${userId}::uuid and kind = 'resume' and is_current order by created_at desc limit 1`,
@@ -778,7 +809,14 @@ async function warmContext(
        where user_id = ${userId}::uuid and org_raw is null and headline is not null and deleted_at is null
          and not is_self and merged_into is null
        limit 20000`,
+    // connected on LinkedIn (an accepted request, or the student's export): a request still waiting is not
+    db.sql<{ id: string }>`
+      select id from orbit.people
+       where user_id = ${userId}::uuid and deleted_at is null and not is_self and merged_into is null
+         and (linkedin_connected_on is not null or 'linkedin_csv' = any(sources))
+       limit 50000`,
   ]);
+  const really = reallyKnownIds(gr.people.values(), new Set(linked.map((r) => r.id)));
   const student = studentFromResume(resume?.parsed, {
     school: u?.school,
     currentOrg: u?.current_org,
@@ -808,8 +846,9 @@ async function warmContext(
       .find(([d, count]) => isCompanyDomain(d, t.org, { count }));
     if (best) orgDomains.set(k, best[0]);
   }
+  // a high score alone is not knowing them (a warm-up, a request waiting): only someone the student really knows
   const warm: WarmContact[] = [...gr.people.values()]
-    .filter((p) => p.score >= WARM_SCORE && !p.hidden && !p.doNotContact)
+    .filter((p) => p.score >= WARM_SCORE && !p.hidden && !p.doNotContact && really.has(p.id))
     .sort((a, b) => b.score - a.score)
     .map((p) => ({
       personId: p.id,
@@ -825,7 +864,7 @@ async function warmContext(
   }
   const connections = connectionsByOrg(
     [...gr.people.values()]
-      .filter((p) => !p.hidden && !p.doNotContact && p.id !== gr.selfId)
+      .filter((p) => !p.hidden && !p.doNotContact && p.id !== gr.selfId && really.has(p.id))
       .map((p) => ({
         personId: p.id,
         name: p.displayName,
@@ -835,5 +874,5 @@ async function warmContext(
       }))
       .filter((p) => !!p.org),
   );
-  return { student, warm, known, orgDomains, connections };
+  return { student, warm, known, orgDomains, connections, really };
 }

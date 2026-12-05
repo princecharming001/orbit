@@ -18,7 +18,13 @@ export function pathTieWords(level: number): string {
 
 function PathCell({ row, tieOnly }: { row: ResultRow; tieOnly?: boolean }) {
   const p = row.path;
-  if (!p) return <span className="text-ink-3">No path yet</span>;
+  // nobody the student knows leads to them, and no shared school or company either: said, not left blank
+  if (!p)
+    return (
+      <span className="text-ink-3" data-testid="result-path-none">
+        No one yet
+      </span>
+    );
   const strength = pathTieWords(p.level);
   // a list of people the student knows: how well, since "You know them" would be the same on every row
   if (tieOnly && p.kind === 'direct')

@@ -307,7 +307,7 @@ describe('Find people: the results table', () => {
 
   it('someone with no way in says so instead of an empty cell', async () => {
     await searchFor([other]);
-    expect($$('find-result')[0]!.textContent).toContain('No path yet');
+    expect($$('find-result')[0]!.textContent).toContain('No one yet');
   });
 
   it('nobody found: says so with what to try; the notes and a failed outside search are said under the table', async () => {

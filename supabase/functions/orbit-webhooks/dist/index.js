@@ -167,120 +167,6 @@ async function providerSecret(env2, db2, name) {
   }
 }
 
-// packages/core/src/sources.ts
-var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
-var SOURCES = {
-  instagram: {
-    id: "instagram",
-    name: "Instagram",
-    provider: "instagram",
-    messageProvider: "instagram",
-    touchKinds: ["instagram_in", "instagram_out"],
-    tieKinds: ["instagram_mutual", "instagram_follow"],
-    identityKind: "instagram_id",
-    personSource: "instagram",
-    signedInOnly: true,
-    send: "tap",
-    mutuals: true
-  },
-  x: {
-    id: "x",
-    name: "X",
-    provider: "x",
-    messageProvider: "x",
-    touchKinds: ["x_in", "x_out"],
-    tieKinds: ["x_mutual", "x_follow"],
-    identityKind: "x_id",
-    personSource: "x",
-    signedInOnly: true,
-    send: "tap",
-    mutuals: true
-  },
-  imessage: {
-    id: "imessage",
-    name: "Texts",
-    provider: "imessage",
-    touchKinds: ["text_in", "text_out"],
-    tieKinds: [],
-    personSource: "imessage",
-    signedInOnly: false,
-    send: "handoff",
-    mutuals: false
-  }
-};
-var isSource = (s) => OPTIONAL_SOURCES.includes(s);
-function parseExtraSources(raw) {
-  if (!raw) return [];
-  const out = [];
-  for (const part of raw.split(/[\s,]+/)) {
-    const name = part.trim().toLowerCase();
-    const id = name === "texts" ? "imessage" : name;
-    if (isSource(id) && !out.includes(id)) out.push(id);
-  }
-  return out;
-}
-var TOUCH_SOURCE = /* @__PURE__ */ new Map();
-var TIE_SOURCE = /* @__PURE__ */ new Map();
-var PROVIDER_SOURCE = /* @__PURE__ */ new Map();
-var IDENTITY_SOURCE = /* @__PURE__ */ new Map();
-for (const info of Object.values(SOURCES)) {
-  for (const k of info.touchKinds) TOUCH_SOURCE.set(k, info.id);
-  for (const k of info.tieKinds) TIE_SOURCE.set(k, info.id);
-  if (info.messageProvider) PROVIDER_SOURCE.set(info.messageProvider, info.id);
-  if (info.identityKind) IDENTITY_SOURCE.set(info.identityKind, info.id);
-}
-function excludedBy(inUse) {
-  const out = {
-    touchKinds: [],
-    tieKinds: [],
-    providers: [],
-    identityKinds: []
-  };
-  for (const info of Object.values(SOURCES)) {
-    if (inUse.has(info.id)) continue;
-    out.touchKinds.push(...info.touchKinds);
-    out.tieKinds.push(...info.tieKinds);
-    if (info.messageProvider) out.providers.push(info.messageProvider);
-    if (info.identityKind) out.identityKinds.push(info.identityKind);
-  }
-  return out;
-}
-
-// supabase/functions/_shared/sources/states.ts
-var offeredSources = (raw) => parseExtraSources(raw);
-var OFFERED_TTL_MS = 6e4;
-var launchCache = /* @__PURE__ */ new WeakMap();
-function launchedSources(db2, clock = Date.now) {
-  const hit = launchCache.get(db2);
-  if (hit && clock() - hit.at < OFFERED_TTL_MS) return hit.launched;
-  const launched = Promise.resolve().then(() => db2.sql`select public.orbit_sources_offered() as offered`).then((rows) => OPTIONAL_SOURCES.filter((s) => (rows[0]?.offered ?? []).includes(s))).catch(() => []);
-  launchCache.set(db2, { at: clock(), launched });
-  return launched;
-}
-async function offeredNow(db2, envList = [], clock) {
-  const launched = await launchedSources(db2, clock);
-  const out = [...envList];
-  for (const s of launched) if (!out.includes(s)) out.push(s);
-  return out;
-}
-async function isOffered(db2, source, envList = []) {
-  return (await offeredNow(db2, envList)).includes(source);
-}
-var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
-var NO_SOURCES = {
-  offered: [],
-  states: {},
-  inUse: /* @__PURE__ */ new Set(),
-  excluded: excludedBy(/* @__PURE__ */ new Set()),
-  hidden: hiddenOf(/* @__PURE__ */ new Set())
-};
-async function sourceIsOn(db2, userId, source, envList = []) {
-  if (!await isOffered(db2, source, envList)) return false;
-  const [r] = await db2.sql`
-    select state from orbit.source_states where user_id = ${userId}::uuid and source = ${source}`;
-  return r?.state === "on";
-}
-
 // packages/core/src/text/normalize.ts
 var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
 var CREDENTIALS = /* @__PURE__ */ new Set([
@@ -803,6 +689,293 @@ function roleFromHeadline(headline) {
   const title = (m[1] ?? m[3]).trim().replace(/[,;]$/, "");
   const org = (m[2] ?? m[4]).trim().split(/\s*[,;]\s+|\s+\/\s+/)[0].replace(/\s*\(.*\)$/, "").replace(/[.,;!]+$/, "").trim();
   return { title: title || void 0, org: org || void 0 };
+}
+
+// packages/core/src/graph/orgSize.ts
+var KNOWN_SIZES = {};
+var add = (bucket, names) => {
+  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket;
+};
+add("10001+", [
+  "Google",
+  "Alphabet",
+  "Meta",
+  "Facebook",
+  "Amazon",
+  "Amazon Web Services",
+  "AWS",
+  "Microsoft",
+  "Apple",
+  "Netflix",
+  "Oracle",
+  "Salesforce",
+  "Adobe",
+  "IBM",
+  "Intel",
+  "NVIDIA",
+  "Cisco",
+  "Uber",
+  "Tesla",
+  "SpaceX",
+  "Qualcomm",
+  "Intuit",
+  "PayPal",
+  "ServiceNow",
+  "Workday",
+  "VMware",
+  "Dell",
+  "HP",
+  "Accenture",
+  "Deloitte",
+  "PwC",
+  "PricewaterhouseCoopers",
+  "EY",
+  "Ernst & Young",
+  "KPMG",
+  "McKinsey & Company",
+  "McKinsey",
+  "Boston Consulting Group",
+  "BCG",
+  "Bain & Company",
+  "Bain",
+  "Booz Allen Hamilton",
+  "Capgemini",
+  "Goldman Sachs",
+  "JPMorgan Chase",
+  "JP Morgan",
+  "J.P. Morgan",
+  "Morgan Stanley",
+  "Bank of America",
+  "Citi",
+  "Citigroup",
+  "Wells Fargo",
+  "Barclays",
+  "UBS",
+  "Deutsche Bank",
+  "HSBC",
+  "BlackRock",
+  "Fidelity Investments",
+  "Vanguard",
+  "Capital One",
+  "American Express",
+  "Visa",
+  "Mastercard",
+  "Charles Schwab",
+  "State Street",
+  "Procter & Gamble",
+  "PepsiCo",
+  "Coca-Cola",
+  "Johnson & Johnson",
+  "Pfizer",
+  "Walmart",
+  "Target",
+  "Nike",
+  "Disney",
+  "The Walt Disney Company",
+  "Comcast",
+  "Verizon",
+  "AT&T",
+  "Boeing",
+  "Lockheed Martin",
+  "General Electric",
+  "GE",
+  "General Motors",
+  "Ford",
+  "ByteDance",
+  "TikTok",
+  "Samsung",
+  "Bloomberg",
+  "LinkedIn",
+  "Shopify",
+  "Booking.com"
+]);
+add("5001-10000", [
+  "Stripe",
+  "Airbnb",
+  "Snap",
+  "Snapchat",
+  "Spotify",
+  "Block",
+  "Square",
+  "DoorDash",
+  "Lyft",
+  "Datadog",
+  "Atlassian",
+  "Palantir",
+  "Coinbase",
+  "Robinhood",
+  "Pinterest",
+  "Dropbox",
+  "Instacart",
+  "Lazard",
+  "Evercore",
+  "Jane Street",
+  "Citadel",
+  "Two Sigma",
+  "Oliver Wyman",
+  "LEK Consulting",
+  "Kearney"
+]);
+add("1001-5000", [
+  "Figma",
+  "Anthropic",
+  "OpenAI",
+  "Ramp",
+  "Brex",
+  "Databricks",
+  "Snowflake",
+  "Plaid",
+  "Notion",
+  "Duolingo",
+  "Reddit",
+  "Discord",
+  "Scale AI",
+  "Asana",
+  "Airtable",
+  "Hudson River Trading",
+  "DE Shaw",
+  "D. E. Shaw",
+  "Point72",
+  "Centerview Partners",
+  "PJT Partners",
+  "Moelis",
+  "Moelis & Company",
+  "Perella Weinberg",
+  "Guggenheim Partners",
+  "Blackstone",
+  "KKR",
+  "Apollo",
+  "Carlyle"
+]);
+add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
+add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
+for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/scoring/strength.ts
+var ENGAGEMENT = /* @__PURE__ */ new Set([
+  "linkedin_comment_in",
+  "linkedin_comment_out",
+  "linkedin_reaction_in"
+]);
+var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
+
+// packages/core/src/graph/ties.ts
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var DAY = 864e5;
+var YEAR = 365.25 * DAY;
+
+// packages/core/src/sources.ts
+var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
+var SOURCES = {
+  instagram: {
+    id: "instagram",
+    name: "Instagram",
+    provider: "instagram",
+    messageProvider: "instagram",
+    touchKinds: ["instagram_in", "instagram_out"],
+    tieKinds: ["instagram_mutual", "instagram_follow"],
+    identityKind: "instagram_id",
+    personSource: "instagram",
+    signedInOnly: true,
+    send: "tap",
+    mutuals: true
+  },
+  x: {
+    id: "x",
+    name: "X",
+    provider: "x",
+    messageProvider: "x",
+    touchKinds: ["x_in", "x_out"],
+    tieKinds: ["x_mutual", "x_follow"],
+    identityKind: "x_id",
+    personSource: "x",
+    signedInOnly: true,
+    send: "tap",
+    mutuals: true
+  },
+  imessage: {
+    id: "imessage",
+    name: "Texts",
+    provider: "imessage",
+    touchKinds: ["text_in", "text_out"],
+    tieKinds: [],
+    personSource: "imessage",
+    signedInOnly: false,
+    send: "handoff",
+    mutuals: false
+  }
+};
+var isSource = (s) => OPTIONAL_SOURCES.includes(s);
+function parseExtraSources(raw) {
+  if (!raw) return [];
+  const out = [];
+  for (const part of raw.split(/[\s,]+/)) {
+    const name = part.trim().toLowerCase();
+    const id = name === "texts" ? "imessage" : name;
+    if (isSource(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+var TOUCH_SOURCE = /* @__PURE__ */ new Map();
+var TIE_SOURCE = /* @__PURE__ */ new Map();
+var PROVIDER_SOURCE = /* @__PURE__ */ new Map();
+var IDENTITY_SOURCE = /* @__PURE__ */ new Map();
+for (const info of Object.values(SOURCES)) {
+  for (const k of info.touchKinds) TOUCH_SOURCE.set(k, info.id);
+  for (const k of info.tieKinds) TIE_SOURCE.set(k, info.id);
+  if (info.messageProvider) PROVIDER_SOURCE.set(info.messageProvider, info.id);
+  if (info.identityKind) IDENTITY_SOURCE.set(info.identityKind, info.id);
+}
+function excludedBy(inUse) {
+  const out = {
+    touchKinds: [],
+    tieKinds: [...RETIRED_TIE_KINDS],
+    providers: [],
+    identityKinds: []
+  };
+  for (const info of Object.values(SOURCES)) {
+    if (inUse.has(info.id)) continue;
+    out.touchKinds.push(...info.touchKinds);
+    out.tieKinds.push(...info.tieKinds);
+    if (info.messageProvider) out.providers.push(info.messageProvider);
+    if (info.identityKind) out.identityKinds.push(info.identityKind);
+  }
+  return out;
+}
+
+// supabase/functions/_shared/sources/states.ts
+var offeredSources = (raw) => parseExtraSources(raw);
+var OFFERED_TTL_MS = 6e4;
+var launchCache = /* @__PURE__ */ new WeakMap();
+function launchedSources(db2, clock = Date.now) {
+  const hit = launchCache.get(db2);
+  if (hit && clock() - hit.at < OFFERED_TTL_MS) return hit.launched;
+  const launched = Promise.resolve().then(() => db2.sql`select public.orbit_sources_offered() as offered`).then((rows) => OPTIONAL_SOURCES.filter((s) => (rows[0]?.offered ?? []).includes(s))).catch(() => []);
+  launchCache.set(db2, { at: clock(), launched });
+  return launched;
+}
+async function offeredNow(db2, envList = [], clock) {
+  const launched = await launchedSources(db2, clock);
+  const out = [...envList];
+  for (const s of launched) if (!out.includes(s)) out.push(s);
+  return out;
+}
+async function isOffered(db2, source, envList = []) {
+  return (await offeredNow(db2, envList)).includes(source);
+}
+var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+var NO_SOURCES = {
+  offered: [],
+  states: {},
+  inUse: /* @__PURE__ */ new Set(),
+  excluded: excludedBy(/* @__PURE__ */ new Set()),
+  hidden: hiddenOf(/* @__PURE__ */ new Set())
+};
+async function sourceIsOn(db2, userId, source, envList = []) {
+  if (!await isOffered(db2, source, envList)) return false;
+  const [r] = await db2.sql`
+    select state from orbit.source_states where user_id = ${userId}::uuid and source = ${source}`;
+  return r?.state === "on";
 }
 
 // apps/web/src/zod.ts
@@ -5215,9 +5388,9 @@ var identityKind = (p) => `${p}_id`;
 var sourceAccount = (p, id) => `${p}:${id}`;
 
 // supabase/functions/_shared/social/graph.ts
-var DAY = 864e5;
-var GRAPH_KEEP_MS = 30 * DAY;
-var LIST_FRESH_MS = 7 * DAY;
+var DAY2 = 864e5;
+var GRAPH_KEEP_MS = 30 * DAY2;
+var LIST_FRESH_MS = 7 * DAY2;
 async function loadAccounts(db2, platform, ids) {
   if (!ids.length) return /* @__PURE__ */ new Map();
   const rows = await db2.sql`
@@ -5226,178 +5399,6 @@ async function loadAccounts(db2, platform, ids) {
       from orbit.social_accounts where platform = ${platform} and account_id = any(${ids}::text[])`;
   return new Map(rows.map((r) => [r.account_id, r]));
 }
-
-// packages/core/src/graph/orgSize.ts
-var KNOWN_SIZES = {};
-var add = (bucket, names) => {
-  for (const n of names) KNOWN_SIZES[normalizeCompany(n)] = bucket;
-};
-add("10001+", [
-  "Google",
-  "Alphabet",
-  "Meta",
-  "Facebook",
-  "Amazon",
-  "Amazon Web Services",
-  "AWS",
-  "Microsoft",
-  "Apple",
-  "Netflix",
-  "Oracle",
-  "Salesforce",
-  "Adobe",
-  "IBM",
-  "Intel",
-  "NVIDIA",
-  "Cisco",
-  "Uber",
-  "Tesla",
-  "SpaceX",
-  "Qualcomm",
-  "Intuit",
-  "PayPal",
-  "ServiceNow",
-  "Workday",
-  "VMware",
-  "Dell",
-  "HP",
-  "Accenture",
-  "Deloitte",
-  "PwC",
-  "PricewaterhouseCoopers",
-  "EY",
-  "Ernst & Young",
-  "KPMG",
-  "McKinsey & Company",
-  "McKinsey",
-  "Boston Consulting Group",
-  "BCG",
-  "Bain & Company",
-  "Bain",
-  "Booz Allen Hamilton",
-  "Capgemini",
-  "Goldman Sachs",
-  "JPMorgan Chase",
-  "JP Morgan",
-  "J.P. Morgan",
-  "Morgan Stanley",
-  "Bank of America",
-  "Citi",
-  "Citigroup",
-  "Wells Fargo",
-  "Barclays",
-  "UBS",
-  "Deutsche Bank",
-  "HSBC",
-  "BlackRock",
-  "Fidelity Investments",
-  "Vanguard",
-  "Capital One",
-  "American Express",
-  "Visa",
-  "Mastercard",
-  "Charles Schwab",
-  "State Street",
-  "Procter & Gamble",
-  "PepsiCo",
-  "Coca-Cola",
-  "Johnson & Johnson",
-  "Pfizer",
-  "Walmart",
-  "Target",
-  "Nike",
-  "Disney",
-  "The Walt Disney Company",
-  "Comcast",
-  "Verizon",
-  "AT&T",
-  "Boeing",
-  "Lockheed Martin",
-  "General Electric",
-  "GE",
-  "General Motors",
-  "Ford",
-  "ByteDance",
-  "TikTok",
-  "Samsung",
-  "Bloomberg",
-  "LinkedIn",
-  "Shopify",
-  "Booking.com"
-]);
-add("5001-10000", [
-  "Stripe",
-  "Airbnb",
-  "Snap",
-  "Snapchat",
-  "Spotify",
-  "Block",
-  "Square",
-  "DoorDash",
-  "Lyft",
-  "Datadog",
-  "Atlassian",
-  "Palantir",
-  "Coinbase",
-  "Robinhood",
-  "Pinterest",
-  "Dropbox",
-  "Instacart",
-  "Lazard",
-  "Evercore",
-  "Jane Street",
-  "Citadel",
-  "Two Sigma",
-  "Oliver Wyman",
-  "LEK Consulting",
-  "Kearney"
-]);
-add("1001-5000", [
-  "Figma",
-  "Anthropic",
-  "OpenAI",
-  "Ramp",
-  "Brex",
-  "Databricks",
-  "Snowflake",
-  "Plaid",
-  "Notion",
-  "Duolingo",
-  "Reddit",
-  "Discord",
-  "Scale AI",
-  "Asana",
-  "Airtable",
-  "Hudson River Trading",
-  "DE Shaw",
-  "D. E. Shaw",
-  "Point72",
-  "Centerview Partners",
-  "PJT Partners",
-  "Moelis",
-  "Moelis & Company",
-  "Perella Weinberg",
-  "Guggenheim Partners",
-  "Blackstone",
-  "KKR",
-  "Apollo",
-  "Carlyle"
-]);
-add("501-1000", ["Vercel", "Retool", "Rippling", "Mercury", "Jump Trading", "Optiver", "Five Rings"]);
-add("201-500", ["Linear", "Sequoia Capital", "Andreessen Horowitz", "a16z", "Benchmark", "Accel"]);
-for (const table of [KNOWN_SIZES]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/scoring/strength.ts
-var ENGAGEMENT = /* @__PURE__ */ new Set([
-  "linkedin_comment_in",
-  "linkedin_comment_out",
-  "linkedin_reaction_in"
-]);
-var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
-
-// packages/core/src/graph/ties.ts
-var DAY2 = 864e5;
-var YEAR = 365.25 * DAY2;
 
 // supabase/functions/_shared/social/links.ts
 var SocialMergeRefused = class extends Error {
@@ -6123,7 +6124,7 @@ var INTERACTION_KINDS = [
   "email_cothread",
   "meeting_coattendee"
 ];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company", "same_city"];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
 var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
 
 // supabase/functions/_shared/ingest/gmail.ts

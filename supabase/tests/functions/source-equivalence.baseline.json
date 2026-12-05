@@ -243,106 +243,6 @@
         "degree": 3
       },
       {
-        "name": "Ana Diaz 20",
-        "title": "Design Lead",
-        "org": "Stripe",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-20",
-        "email": "ana.diaz@stripe.com",
-        "emailConfidence": "pattern",
-        "tier": 2,
-        "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-        "bridge": {
-          "name": "Wendy Warm"
-        },
-        "headline": "Design Lead at Stripe",
-        "source": "unipile",
-        "rank": 0.6165,
-        "fit": 0.45,
-        "reach": 0.05,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Wendy is close to you and also at Stripe, so ask for an intro",
-          "Ana Diaz 20 designs products"
-        ],
-        "degree": 2
-      },
-      {
-        "name": "Cara Ito 12",
-        "title": "Design Lead",
-        "org": "Stripe",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-12",
-        "email": "cara.ito@stripe.com",
-        "emailConfidence": "pattern",
-        "tier": 2,
-        "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-        "bridge": {
-          "name": "Wendy Warm"
-        },
-        "headline": "Design Lead at Stripe",
-        "source": "unipile",
-        "rank": 0.6093,
-        "fit": 0.44,
-        "reach": 0.05,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Wendy is close to you and also at Stripe, so ask for an intro",
-          "Cara Ito 12 designs products"
-        ],
-        "degree": 2
-      },
-      {
-        "name": "Gus Novak 16",
-        "title": "Design Lead",
-        "org": "Stripe",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-16",
-        "email": "gus.novak@stripe.com",
-        "emailConfidence": "pattern",
-        "tier": 2,
-        "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-        "bridge": {
-          "name": "Wendy Warm"
-        },
-        "headline": "Design Lead at Stripe",
-        "source": "unipile",
-        "rank": 0.5661,
-        "fit": 0.38,
-        "reach": 0.05,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Wendy is close to you and also at Stripe, so ask for an intro",
-          "Gus Novak 16 designs products"
-        ],
-        "degree": 2
-      },
-      {
-        "name": "Ivo Park",
-        "title": "Design Lead",
-        "org": "Stripe",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-8",
-        "email": "ivo.park@stripe.com",
-        "emailConfidence": "pattern",
-        "tier": 2,
-        "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-        "bridge": {
-          "name": "Wendy Warm"
-        },
-        "headline": "Design Lead at Stripe",
-        "source": "unipile",
-        "rank": 0.5589,
-        "fit": 0.37,
-        "reach": 0.05,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Wendy is close to you and also at Stripe, so ask for an intro",
-          "Ivo Park designs products"
-        ],
-        "degree": 2
-      },
-      {
         "name": "Jia Ito 19",
         "title": "Product Designer",
         "org": "Notion",
@@ -357,31 +257,6 @@
         "reach": 0,
         "responsiveness": 0.475,
         "reasons": ["Jia Ito 19 designs products"],
-        "degree": 3
-      },
-      {
-        "name": "Eli Shah 14",
-        "title": "Design Lead",
-        "org": "Plaid",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-14",
-        "email": "eli.shah@plaid.com",
-        "emailConfidence": "guess",
-        "tier": 2,
-        "why": "Lia is close to you and also at Plaid, so ask for an intro",
-        "bridge": {
-          "name": "Lia Lee"
-        },
-        "headline": "Design Lead at Plaid",
-        "source": "unipile",
-        "rank": 0.5342,
-        "fit": 0.36,
-        "reach": 0,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Lia is close to you and also at Plaid, so ask for an intro",
-          "Eli Shah 14 designs products"
-        ],
         "degree": 3
       },
       {
@@ -419,6 +294,52 @@
         "degree": 3
       },
       {
+        "name": "Ana Diaz 20",
+        "title": "Design Lead",
+        "org": "Stripe",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-20",
+        "email": "ana.diaz@stripe.com",
+        "emailConfidence": "pattern",
+        "tier": 2,
+        "why": "Omar, a connection of yours, works at Stripe",
+        "bridge": {
+          "name": "Omar Old"
+        },
+        "bridgeWeak": true,
+        "headline": "Design Lead at Stripe",
+        "source": "unipile",
+        "rank": 0.516,
+        "fit": 0.45,
+        "reach": 0.05,
+        "responsiveness": 0.475,
+        "reasons": ["Omar, a connection of yours, works at Stripe", "Ana Diaz 20 designs products"],
+        "degree": 2
+      },
+      {
+        "name": "Cara Ito 12",
+        "title": "Design Lead",
+        "org": "Stripe",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-12",
+        "email": "cara.ito@stripe.com",
+        "emailConfidence": "pattern",
+        "tier": 2,
+        "why": "Omar, a connection of yours, works at Stripe",
+        "bridge": {
+          "name": "Omar Old"
+        },
+        "bridgeWeak": true,
+        "headline": "Design Lead at Stripe",
+        "source": "unipile",
+        "rank": 0.5097,
+        "fit": 0.44,
+        "reach": 0.05,
+        "responsiveness": 0.475,
+        "reasons": ["Omar, a connection of yours, works at Stripe", "Cara Ito 12 designs products"],
+        "degree": 2
+      },
+      {
         "name": "Dev Chen",
         "title": "Product Designer",
         "org": "Notion",
@@ -436,28 +357,26 @@
         "degree": 3
       },
       {
-        "name": "Eli Chen 24",
+        "name": "Gus Novak 16",
         "title": "Design Lead",
         "org": "Stripe",
         "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-24",
-        "email": "eli.chen@stripe.com",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-16",
+        "email": "gus.novak@stripe.com",
         "emailConfidence": "pattern",
         "tier": 2,
-        "why": "Wendy is close to you and also at Stripe, so ask for an intro",
+        "why": "Omar, a connection of yours, works at Stripe",
         "bridge": {
-          "name": "Wendy Warm"
+          "name": "Omar Old"
         },
+        "bridgeWeak": true,
         "headline": "Design Lead at Stripe",
         "source": "unipile",
-        "rank": 0.4869,
-        "fit": 0.27,
+        "rank": 0.4719,
+        "fit": 0.38,
         "reach": 0.05,
         "responsiveness": 0.475,
-        "reasons": [
-          "Wendy is close to you and also at Stripe, so ask for an intro",
-          "Eli Chen 24 designs products"
-        ],
+        "reasons": ["Omar, a connection of yours, works at Stripe", "Gus Novak 16 designs products"],
         "degree": 2
       },
       {
@@ -478,24 +397,108 @@
         "degree": 3
       },
       {
+        "name": "Ivo Park",
+        "title": "Design Lead",
+        "org": "Stripe",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-8",
+        "email": "ivo.park@stripe.com",
+        "emailConfidence": "pattern",
+        "tier": 5,
+        "headline": "Design Lead at Stripe",
+        "source": "unipile",
+        "rank": 0.279,
+        "fit": 0.37,
+        "reach": 0.05,
+        "responsiveness": 0.475,
+        "reasons": ["Ivo Park designs products", "2nd-degree on LinkedIn"],
+        "degree": 2
+      },
+      {
+        "name": "Ben Okafor 11",
+        "title": "Product Designer",
+        "org": "Notion",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-11",
+        "emailStatus": "not looked up",
+        "tier": 5,
+        "headline": "Product Designer at Notion",
+        "source": "unipile",
+        "rank": 0.2615,
+        "fit": 0.37,
+        "reach": 0,
+        "responsiveness": 0.475,
+        "reasons": ["Ben Okafor 11 designs products"],
+        "degree": 3
+      },
+      {
+        "name": "Eli Shah 14",
+        "title": "Design Lead",
+        "org": "Plaid",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-14",
+        "email": "eli.shah@plaid.com",
+        "emailConfidence": "guess",
+        "tier": 5,
+        "headline": "Design Lead at Plaid",
+        "source": "unipile",
+        "rank": 0.257,
+        "fit": 0.36,
+        "reach": 0,
+        "responsiveness": 0.475,
+        "reasons": ["Eli Shah 14 designs products"],
+        "degree": 3
+      },
+      {
+        "name": "Eli Chen 24",
+        "title": "Design Lead",
+        "org": "Stripe",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-24",
+        "email": "eli.chen@stripe.com",
+        "emailConfidence": "pattern",
+        "tier": 5,
+        "headline": "Design Lead at Stripe",
+        "source": "unipile",
+        "rank": 0.234,
+        "fit": 0.27,
+        "reach": 0.05,
+        "responsiveness": 0.475,
+        "reasons": ["Eli Chen 24 designs products", "2nd-degree on LinkedIn"],
+        "degree": 2
+      },
+      {
+        "name": "Dev Novak 23",
+        "title": "Product Designer",
+        "org": "Notion",
+        "location": "San Francisco Bay Area",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-23",
+        "emailStatus": "not looked up",
+        "tier": 5,
+        "headline": "Product Designer at Notion",
+        "source": "unipile",
+        "rank": 0.167,
+        "fit": 0.16,
+        "reach": 0,
+        "responsiveness": 0.475,
+        "reasons": ["Dev Novak 23 designs products"],
+        "degree": 3
+      },
+      {
         "name": "Fay Ito",
         "title": "Product Designer",
         "org": "Ramp",
         "location": "San Francisco Bay Area",
         "linkedinUrl": "https://www.linkedin.com/in/li-person-5",
         "emailStatus": "not looked up",
-        "tier": 2,
-        "why": "Ben is close to you and also at Ramp, so ask for an intro",
-        "bridge": {
-          "name": "Ben Park"
-        },
+        "tier": 5,
         "headline": "Product Designer at Ramp",
         "source": "unipile",
-        "rank": 0.3542,
+        "rank": 0.1445,
         "fit": 0.11,
         "reach": 0,
         "responsiveness": 0.475,
-        "reasons": ["Ben is close to you and also at Ramp, so ask for an intro", "Fay Ito designs products"],
+        "reasons": ["Fay Ito designs products"],
         "degree": 3
       },
       {
@@ -505,70 +508,14 @@
         "location": "San Francisco Bay Area",
         "linkedinUrl": "https://www.linkedin.com/in/li-person-13",
         "emailStatus": "not looked up",
-        "tier": 2,
-        "why": "Ben is close to you and also at Ramp, so ask for an intro",
-        "bridge": {
-          "name": "Ben Park"
-        },
+        "tier": 5,
         "headline": "Product Designer at Ramp",
         "source": "unipile",
-        "rank": 0.3542,
+        "rank": 0.1445,
         "fit": 0.11,
         "reach": 0,
         "responsiveness": 0.475,
-        "reasons": [
-          "Ben is close to you and also at Ramp, so ask for an intro",
-          "Dev Diaz 13 designs products"
-        ],
-        "degree": 3
-      },
-      {
-        "name": "Hana Chen 17",
-        "title": "Product Designer",
-        "org": "Ramp",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-17",
-        "emailStatus": "not looked up",
-        "tier": 2,
-        "why": "Ben is close to you and also at Ramp, so ask for an intro",
-        "bridge": {
-          "name": "Ben Park"
-        },
-        "headline": "Product Designer at Ramp",
-        "source": "unipile",
-        "rank": 0.3542,
-        "fit": 0.11,
-        "reach": 0,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Ben is close to you and also at Ramp, so ask for an intro",
-          "Hana Chen 17 designs products"
-        ],
-        "degree": 3
-      },
-      {
-        "name": "Ivo Okafor 18",
-        "title": "Design Lead",
-        "org": "Plaid",
-        "location": "San Francisco Bay Area",
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-18",
-        "email": "ivo.okafor@plaid.com",
-        "emailConfidence": "guess",
-        "tier": 2,
-        "why": "Lia is close to you and also at Plaid, so ask for an intro",
-        "bridge": {
-          "name": "Lia Lee"
-        },
-        "headline": "Design Lead at Plaid",
-        "source": "unipile",
-        "rank": 0.3542,
-        "fit": 0.11,
-        "reach": 0,
-        "responsiveness": 0.475,
-        "reasons": [
-          "Lia is close to you and also at Plaid, so ask for an intro",
-          "Ivo Okafor 18 designs products"
-        ],
+        "reasons": ["Dev Diaz 13 designs products"],
         "degree": 3
       }
     ],
@@ -998,182 +945,6 @@
       "person_id": null,
       "candidate": {
         "met": ["current", "school"],
-        "org": "Stripe",
-        "name": "Ana Diaz 20",
-        "email": "ana.diaz@stripe.com",
-        "title": "Design Lead",
-        "entity": "person",
-        "warmth": {
-          "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Wendy Warm",
-            "score": 85,
-            "personId": "bridge"
-          }
-        },
-        "domains": ["stripe.com"],
-        "sources": ["unipile"],
-        "headline": "Design Lead at Stripe",
-        "lastName": "Diaz 20",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA20",
-        "firstName": "Ana",
-        "externalIds": {
-          "unipile": "ACoA20"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-20",
-        "emailConfidence": "pattern",
-        "networkDistance": 2
-      },
-      "source": "unipile",
-      "external_id": "ACoA20",
-      "rank": 0.6165,
-      "fit": 0.45,
-      "reach": 0.05,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Wendy is close to you and also at Stripe, so ask for an intro",
-        "Ana Diaz 20 designs products"
-      ],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
-        "org": "Stripe",
-        "name": "Cara Ito 12",
-        "email": "cara.ito@stripe.com",
-        "title": "Design Lead",
-        "entity": "person",
-        "warmth": {
-          "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Wendy Warm",
-            "score": 85,
-            "personId": "bridge"
-          }
-        },
-        "domains": ["stripe.com"],
-        "sources": ["unipile"],
-        "headline": "Design Lead at Stripe",
-        "lastName": "Ito 12",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA12",
-        "firstName": "Cara",
-        "externalIds": {
-          "unipile": "ACoA12"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-12",
-        "emailConfidence": "pattern",
-        "networkDistance": 2
-      },
-      "source": "unipile",
-      "external_id": "ACoA12",
-      "rank": 0.6093,
-      "fit": 0.44,
-      "reach": 0.05,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Wendy is close to you and also at Stripe, so ask for an intro",
-        "Cara Ito 12 designs products"
-      ],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
-        "org": "Stripe",
-        "name": "Gus Novak 16",
-        "email": "gus.novak@stripe.com",
-        "title": "Design Lead",
-        "entity": "person",
-        "warmth": {
-          "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Wendy Warm",
-            "score": 85,
-            "personId": "bridge"
-          }
-        },
-        "domains": ["stripe.com"],
-        "sources": ["unipile"],
-        "headline": "Design Lead at Stripe",
-        "lastName": "Novak 16",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA16",
-        "firstName": "Gus",
-        "externalIds": {
-          "unipile": "ACoA16"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-16",
-        "emailConfidence": "pattern",
-        "networkDistance": 2
-      },
-      "source": "unipile",
-      "external_id": "ACoA16",
-      "rank": 0.5661,
-      "fit": 0.38,
-      "reach": 0.05,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Wendy is close to you and also at Stripe, so ask for an intro",
-        "Gus Novak 16 designs products"
-      ],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
-        "org": "Stripe",
-        "name": "Ivo Park",
-        "email": "ivo.park@stripe.com",
-        "title": "Design Lead",
-        "entity": "person",
-        "warmth": {
-          "why": "Wendy is close to you and also at Stripe, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Wendy Warm",
-            "score": 85,
-            "personId": "bridge"
-          }
-        },
-        "domains": ["stripe.com"],
-        "sources": ["unipile"],
-        "headline": "Design Lead at Stripe",
-        "lastName": "Park",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA8",
-        "firstName": "Ivo",
-        "externalIds": {
-          "unipile": "ACoA8"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-8",
-        "emailConfidence": "pattern",
-        "networkDistance": 2
-      },
-      "source": "unipile",
-      "external_id": "ACoA8",
-      "rank": 0.5589,
-      "fit": 0.37,
-      "reach": 0.05,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Wendy is close to you and also at Stripe, so ask for an intro",
-        "Ivo Park designs products"
-      ],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
         "org": "Notion",
         "name": "Jia Ito 19",
         "title": "Product Designer",
@@ -1201,50 +972,6 @@
       "reach": 0,
       "responsiveness": 0.475,
       "reasons": ["Jia Ito 19 designs products"],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
-        "org": "Plaid",
-        "name": "Eli Shah 14",
-        "email": "eli.shah@plaid.com",
-        "title": "Design Lead",
-        "entity": "person",
-        "warmth": {
-          "why": "Lia is close to you and also at Plaid, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Lia Lee",
-            "score": 65,
-            "personId": "bridge"
-          }
-        },
-        "domains": ["plaid.com"],
-        "sources": ["unipile"],
-        "headline": "Design Lead at Plaid",
-        "lastName": "Shah 14",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA14",
-        "firstName": "Eli",
-        "externalIds": {
-          "unipile": "ACoA14"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-14",
-        "emailConfidence": "guess",
-        "networkDistance": 3
-      },
-      "source": "unipile",
-      "external_id": "ACoA14",
-      "rank": 0.5342,
-      "fit": 0.36,
-      "reach": 0,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Lia is close to you and also at Plaid, so ask for an intro",
-        "Eli Shah 14 designs products"
-      ],
       "status": "new"
     },
     {
@@ -1317,6 +1044,90 @@
       "person_id": null,
       "candidate": {
         "met": ["current", "school"],
+        "org": "Stripe",
+        "name": "Ana Diaz 20",
+        "email": "ana.diaz@stripe.com",
+        "title": "Design Lead",
+        "entity": "person",
+        "warmth": {
+          "why": "Omar, a connection of yours, works at Stripe",
+          "tier": 2,
+          "weak": true,
+          "bridge": {
+            "name": "Omar Old",
+            "score": 30,
+            "personId": "bridge"
+          }
+        },
+        "domains": ["stripe.com"],
+        "sources": ["unipile"],
+        "headline": "Design Lead at Stripe",
+        "lastName": "Diaz 20",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA20",
+        "firstName": "Ana",
+        "externalIds": {
+          "unipile": "ACoA20"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-20",
+        "emailConfidence": "pattern",
+        "networkDistance": 2
+      },
+      "source": "unipile",
+      "external_id": "ACoA20",
+      "rank": 0.516,
+      "fit": 0.45,
+      "reach": 0.05,
+      "responsiveness": 0.475,
+      "reasons": ["Omar, a connection of yours, works at Stripe", "Ana Diaz 20 designs products"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
+        "org": "Stripe",
+        "name": "Cara Ito 12",
+        "email": "cara.ito@stripe.com",
+        "title": "Design Lead",
+        "entity": "person",
+        "warmth": {
+          "why": "Omar, a connection of yours, works at Stripe",
+          "tier": 2,
+          "weak": true,
+          "bridge": {
+            "name": "Omar Old",
+            "score": 30,
+            "personId": "bridge"
+          }
+        },
+        "domains": ["stripe.com"],
+        "sources": ["unipile"],
+        "headline": "Design Lead at Stripe",
+        "lastName": "Ito 12",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA12",
+        "firstName": "Cara",
+        "externalIds": {
+          "unipile": "ACoA12"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-12",
+        "emailConfidence": "pattern",
+        "networkDistance": 2
+      },
+      "source": "unipile",
+      "external_id": "ACoA12",
+      "rank": 0.5097,
+      "fit": 0.44,
+      "reach": 0.05,
+      "responsiveness": 0.475,
+      "reasons": ["Omar, a connection of yours, works at Stripe", "Cara Ito 12 designs products"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
         "org": "Notion",
         "name": "Dev Chen",
         "title": "Product Designer",
@@ -1351,43 +1162,41 @@
       "candidate": {
         "met": ["current", "school"],
         "org": "Stripe",
-        "name": "Eli Chen 24",
-        "email": "eli.chen@stripe.com",
+        "name": "Gus Novak 16",
+        "email": "gus.novak@stripe.com",
         "title": "Design Lead",
         "entity": "person",
         "warmth": {
-          "why": "Wendy is close to you and also at Stripe, so ask for an intro",
+          "why": "Omar, a connection of yours, works at Stripe",
           "tier": 2,
+          "weak": true,
           "bridge": {
-            "name": "Wendy Warm",
-            "score": 85,
+            "name": "Omar Old",
+            "score": 30,
             "personId": "bridge"
           }
         },
         "domains": ["stripe.com"],
         "sources": ["unipile"],
         "headline": "Design Lead at Stripe",
-        "lastName": "Chen 24",
+        "lastName": "Novak 16",
         "location": "San Francisco Bay Area",
-        "memberId": "ACoA24",
-        "firstName": "Eli",
+        "memberId": "ACoA16",
+        "firstName": "Gus",
         "externalIds": {
-          "unipile": "ACoA24"
+          "unipile": "ACoA16"
         },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-24",
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-16",
         "emailConfidence": "pattern",
         "networkDistance": 2
       },
       "source": "unipile",
-      "external_id": "ACoA24",
-      "rank": 0.4869,
-      "fit": 0.27,
+      "external_id": "ACoA16",
+      "rank": 0.4719,
+      "fit": 0.38,
       "reach": 0.05,
       "responsiveness": 0.475,
-      "reasons": [
-        "Wendy is close to you and also at Stripe, so ask for an intro",
-        "Eli Chen 24 designs products"
-      ],
+      "reasons": ["Omar, a connection of yours, works at Stripe", "Gus Novak 16 designs products"],
       "status": "new"
     },
     {
@@ -1427,18 +1236,183 @@
       "person_id": null,
       "candidate": {
         "met": ["current", "school"],
+        "org": "Stripe",
+        "name": "Ivo Park",
+        "email": "ivo.park@stripe.com",
+        "title": "Design Lead",
+        "entity": "person",
+        "warmth": {
+          "tier": 5
+        },
+        "domains": ["stripe.com"],
+        "sources": ["unipile"],
+        "headline": "Design Lead at Stripe",
+        "lastName": "Park",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA8",
+        "firstName": "Ivo",
+        "externalIds": {
+          "unipile": "ACoA8"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-8",
+        "emailConfidence": "pattern",
+        "networkDistance": 2
+      },
+      "source": "unipile",
+      "external_id": "ACoA8",
+      "rank": 0.279,
+      "fit": 0.37,
+      "reach": 0.05,
+      "responsiveness": 0.475,
+      "reasons": ["Ivo Park designs products", "2nd-degree on LinkedIn"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
+        "org": "Notion",
+        "name": "Ben Okafor 11",
+        "title": "Product Designer",
+        "entity": "person",
+        "warmth": {
+          "tier": 5
+        },
+        "domains": [],
+        "sources": ["unipile"],
+        "headline": "Product Designer at Notion",
+        "lastName": "Okafor 11",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA11",
+        "firstName": "Ben",
+        "externalIds": {
+          "unipile": "ACoA11"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-11",
+        "networkDistance": 3
+      },
+      "source": "unipile",
+      "external_id": "ACoA11",
+      "rank": 0.2615,
+      "fit": 0.37,
+      "reach": 0,
+      "responsiveness": 0.475,
+      "reasons": ["Ben Okafor 11 designs products"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
+        "org": "Plaid",
+        "name": "Eli Shah 14",
+        "email": "eli.shah@plaid.com",
+        "title": "Design Lead",
+        "entity": "person",
+        "warmth": {
+          "tier": 5
+        },
+        "domains": ["plaid.com"],
+        "sources": ["unipile"],
+        "headline": "Design Lead at Plaid",
+        "lastName": "Shah 14",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA14",
+        "firstName": "Eli",
+        "externalIds": {
+          "unipile": "ACoA14"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-14",
+        "emailConfidence": "guess",
+        "networkDistance": 3
+      },
+      "source": "unipile",
+      "external_id": "ACoA14",
+      "rank": 0.257,
+      "fit": 0.36,
+      "reach": 0,
+      "responsiveness": 0.475,
+      "reasons": ["Eli Shah 14 designs products"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
+        "org": "Stripe",
+        "name": "Eli Chen 24",
+        "email": "eli.chen@stripe.com",
+        "title": "Design Lead",
+        "entity": "person",
+        "warmth": {
+          "tier": 5
+        },
+        "domains": ["stripe.com"],
+        "sources": ["unipile"],
+        "headline": "Design Lead at Stripe",
+        "lastName": "Chen 24",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA24",
+        "firstName": "Eli",
+        "externalIds": {
+          "unipile": "ACoA24"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-24",
+        "emailConfidence": "pattern",
+        "networkDistance": 2
+      },
+      "source": "unipile",
+      "external_id": "ACoA24",
+      "rank": 0.234,
+      "fit": 0.27,
+      "reach": 0.05,
+      "responsiveness": 0.475,
+      "reasons": ["Eli Chen 24 designs products", "2nd-degree on LinkedIn"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
+        "org": "Notion",
+        "name": "Dev Novak 23",
+        "title": "Product Designer",
+        "entity": "person",
+        "warmth": {
+          "tier": 5
+        },
+        "domains": [],
+        "sources": ["unipile"],
+        "headline": "Product Designer at Notion",
+        "lastName": "Novak 23",
+        "location": "San Francisco Bay Area",
+        "memberId": "ACoA23",
+        "firstName": "Dev",
+        "externalIds": {
+          "unipile": "ACoA23"
+        },
+        "linkedinUrl": "https://www.linkedin.com/in/li-person-23",
+        "networkDistance": 3
+      },
+      "source": "unipile",
+      "external_id": "ACoA23",
+      "rank": 0.167,
+      "fit": 0.16,
+      "reach": 0,
+      "responsiveness": 0.475,
+      "reasons": ["Dev Novak 23 designs products"],
+      "status": "new"
+    },
+    {
+      "person_id": null,
+      "candidate": {
+        "met": ["current", "school"],
         "org": "Ramp",
         "name": "Dev Diaz 13",
         "title": "Product Designer",
         "entity": "person",
         "warmth": {
-          "why": "Ben is close to you and also at Ramp, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Ben Park",
-            "score": 72,
-            "personId": "bridge"
-          }
+          "tier": 5
         },
         "domains": [],
         "sources": ["unipile"],
@@ -1455,100 +1429,11 @@
       },
       "source": "unipile",
       "external_id": "ACoA13",
-      "rank": 0.3542,
+      "rank": 0.1445,
       "fit": 0.11,
       "reach": 0,
       "responsiveness": 0.475,
-      "reasons": [
-        "Ben is close to you and also at Ramp, so ask for an intro",
-        "Dev Diaz 13 designs products"
-      ],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
-        "org": "Ramp",
-        "name": "Hana Chen 17",
-        "title": "Product Designer",
-        "entity": "person",
-        "warmth": {
-          "why": "Ben is close to you and also at Ramp, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Ben Park",
-            "score": 72,
-            "personId": "bridge"
-          }
-        },
-        "domains": [],
-        "sources": ["unipile"],
-        "headline": "Product Designer at Ramp",
-        "lastName": "Chen 17",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA17",
-        "firstName": "Hana",
-        "externalIds": {
-          "unipile": "ACoA17"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-17",
-        "networkDistance": 3
-      },
-      "source": "unipile",
-      "external_id": "ACoA17",
-      "rank": 0.3542,
-      "fit": 0.11,
-      "reach": 0,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Ben is close to you and also at Ramp, so ask for an intro",
-        "Hana Chen 17 designs products"
-      ],
-      "status": "new"
-    },
-    {
-      "person_id": null,
-      "candidate": {
-        "met": ["current", "school"],
-        "org": "Plaid",
-        "name": "Ivo Okafor 18",
-        "email": "ivo.okafor@plaid.com",
-        "title": "Design Lead",
-        "entity": "person",
-        "warmth": {
-          "why": "Lia is close to you and also at Plaid, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Lia Lee",
-            "score": 65,
-            "personId": "bridge"
-          }
-        },
-        "domains": ["plaid.com"],
-        "sources": ["unipile"],
-        "headline": "Design Lead at Plaid",
-        "lastName": "Okafor 18",
-        "location": "San Francisco Bay Area",
-        "memberId": "ACoA18",
-        "firstName": "Ivo",
-        "externalIds": {
-          "unipile": "ACoA18"
-        },
-        "linkedinUrl": "https://www.linkedin.com/in/li-person-18",
-        "emailConfidence": "guess",
-        "networkDistance": 3
-      },
-      "source": "unipile",
-      "external_id": "ACoA18",
-      "rank": 0.3542,
-      "fit": 0.11,
-      "reach": 0,
-      "responsiveness": 0.475,
-      "reasons": [
-        "Lia is close to you and also at Plaid, so ask for an intro",
-        "Ivo Okafor 18 designs products"
-      ],
+      "reasons": ["Dev Diaz 13 designs products"],
       "status": "new"
     },
     {
@@ -1560,13 +1445,7 @@
         "title": "Product Designer",
         "entity": "person",
         "warmth": {
-          "why": "Ben is close to you and also at Ramp, so ask for an intro",
-          "tier": 2,
-          "bridge": {
-            "name": "Ben Park",
-            "score": 72,
-            "personId": "bridge"
-          }
+          "tier": 5
         },
         "domains": [],
         "sources": ["unipile"],
@@ -1583,11 +1462,11 @@
       },
       "source": "unipile",
       "external_id": "ACoA5",
-      "rank": 0.3542,
+      "rank": 0.1445,
       "fit": 0.11,
       "reach": 0,
       "responsiveness": 0.475,
-      "reasons": ["Ben is close to you and also at Ramp, so ask for an intro", "Fay Ito designs products"],
+      "reasons": ["Fay Ito designs products"],
       "status": "new"
     }
   ]

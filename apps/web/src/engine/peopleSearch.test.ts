@@ -717,15 +717,23 @@ describe('one run: the network and beyond, as one list', () => {
   const people = new Map([
     [
       'p1',
-      { id: 'p1', currentTitle: 'Partner', currentOrganizationRaw: 'Accel', linkedinUrl: 'https://li/p1' },
+      {
+        id: 'p1',
+        currentTitle: 'Partner',
+        currentOrganizationRaw: 'Accel',
+        linkedinUrl: 'https://li/p1',
+        linkedinConnectedOn: '2025-03-01',
+      },
     ],
     ['p2', { id: 'p2', headline: 'Investing in climate' }],
+    // being warmed up: views and likes from the student, a request not yet accepted
+    ['p5', { id: 'p5', strengthBreakdown: { counts: { linkedin_reaction_out: 3, linkedin_out: 1 } } }],
   ]);
   const world = {
     people,
     ctx: {
       rel: (id: string) =>
-        id === 'p1'
+        id === 'p1' || id === 'p5'
           ? { band: 'strong', touches: {}, tags: [] }
           : { band: 'faint', touches: {}, tags: [], mutualFriends: ['Henry Allen'] },
     },
@@ -1074,8 +1082,27 @@ describe('one run: the network and beyond, as one list', () => {
       currentTitle: 'Partner',
       currentOrganizationRaw: 'Accel',
       linkedinUrl: 'https://li/p1',
+      linkedinConnectedOn: '2025-03-01',
     } as never);
     await db.organizations.clear();
+  });
+
+  it('someone in People the student is only warming up is never "You know them", and no path starts with them', async () => {
+    network([row('p5', 'Saum Warming', 'strong', [check('position:0', 'yes')])]);
+    src.searchPeople.mockResolvedValue({
+      ok: true,
+      value: {
+        batchId: 'b',
+        relaxed: [],
+        unconfigured: [],
+        // found outside too, in People but not known (no tier 1): no "You know them" either
+        results: [sourced({ id: 'r9', name: 'Lee Found', knownPersonId: 'p6', tier: 5 })],
+      },
+    });
+    const r = await runPeopleSearch({ id: 'u1', school: '' }, asked);
+    const saum = r.rows.find((x) => x.name === 'Saum Warming')!;
+    expect(saum.path).toBeUndefined();
+    expect(r.rows.find((x) => x.name === 'Lee Found')!.path).toBeUndefined();
   });
 
   it("joins both, the student's own first on a tie, and a known person found outside is listed once", async () => {

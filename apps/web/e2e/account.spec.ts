@@ -432,6 +432,8 @@ test.describe('account mode (mocked orbit-api)', () => {
               headline: 'Partner at Gradient Ventures, a seed fund',
               linkedinUrl: 'https://www.linkedin.com/in/nadia-okoro',
               sources: ['linkedin'],
+              // a connection the student has (an accepted request): someone they really know
+              linkedinConnectedOn: '2025-04-01',
               tieScore: 62,
               tieBand: 'strong',
               createdAt: at,
