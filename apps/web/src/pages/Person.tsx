@@ -62,6 +62,7 @@ import {
 } from '../engine/calendarInvite';
 import { conversationWith } from '../engine/conversation';
 import { composeDraft, discardDraft as discardDraftRow, lastInboundOf, restoreDraft } from '../engine/drafts';
+import { emailDraftFor } from '../engine/emailDraft';
 import { enrichOnView } from '../engine/enrichment';
 import {
   addFact,
@@ -548,6 +549,14 @@ export function PersonPage() {
       setComposing(r.draft.kind);
     });
   };
+  /** Their address on this page: Orbit's own email to them opens in the composer here, not the computer's mail app. */
+  const emailThem = () =>
+    drafting.run('compose:email', `Writing to ${person.firstName}…`, async () => {
+      const r = await emailDraftFor(user, person.id);
+      if (r.kind !== 'draft') return;
+      setDraftId(r.draft.id);
+      setComposing(r.draft.kind);
+    });
   const draft = drafts.find((d) => d.id === draftId);
   /** A stage set on this page is said, with Undo: a slip of the select never strands the chat in the wrong stage. */
   const saidMoved = (chatId: string, from: CoffeeChat['stage'], to: CoffeeChat['stage']) =>
@@ -698,12 +707,16 @@ export function PersonPage() {
               {person.location && <span>{person.location}</span>}
               {person.school && <span>{person.school}</span>}
               {person.primaryEmail && (
-                <a
-                  href={`mailto:${mailAddress(person)}`}
-                  className="inline-flex items-center gap-1 hover:text-ink"
+                <button
+                  type="button"
+                  onClick={() => void emailThem()}
+                  disabled={busy}
+                  className="inline-flex items-center gap-1 rounded-sm hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-wait"
+                  title={`Write an email to ${person.firstName}`}
+                  data-testid="person-email"
                 >
                   <Mail size={13} /> {mailAddress(person)}
-                </a>
+                </button>
               )}
               {person.linkedinUrl && (
                 <a
