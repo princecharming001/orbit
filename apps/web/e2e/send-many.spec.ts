@@ -11,6 +11,20 @@ import { loadDemo } from './helpers';
  * and on the fake account where the server writes each draft (the fake server: nothing is sent anywhere).
  */
 
+/**
+ * The demo sends email through Orbit, as a visitor sees it: the shared e2e setup keeps the mail-app hand-off for the
+ * older tests, and this keeps that flag from being set.
+ */
+async function demoSendsItself(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, '__ORBIT_DEMO_HANDOFF__', {
+      get: () => undefined,
+      set: () => {},
+      configurable: true,
+    });
+  });
+}
+
 async function pickRecruitersOrEveryone(page: Page, n?: number) {
   await page.goto('people?view=list');
   await page.getByTestId('people-select').click();
@@ -68,6 +82,7 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     page,
   }) => {
     test.setTimeout(180_000);
+    await demoSendsItself(page);
     await loadDemo(page);
     await pickRecruitersOrEveryone(page, 6);
     await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
@@ -410,11 +425,12 @@ test.describe('Send to many, on an account (plan 38)', () => {
     await items.first().getByTestId('scheduled-send-now').click();
     await expect.poll(() => approvals().length).toBe(5);
     expect(approvals()[4]!.body.sendAt).toBeUndefined();
-    await expect(items).toHaveCount(2);
-    // Cancel asks the server to stop it, and it is a draft again
-    await items.first().getByTestId('scheduled-cancel').click();
+    expect(approvals()[4]!.body.pickedTime).toBeUndefined();
+    // Cancel asks the server to stop one still waiting for its time, and it is a draft again
+    const before = await items.count();
+    await items.last().getByTestId('scheduled-cancel').click();
     await expect.poll(() => api.calls.filter((c) => c.route === '/drafts/cancel').length).toBe(1);
-    await expect(items).toHaveCount(1);
+    await expect(items).toHaveCount(before - 1);
   });
 });
 

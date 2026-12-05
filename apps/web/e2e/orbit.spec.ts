@@ -3479,7 +3479,8 @@ test.describe('Scheduled sends', () => {
       expect(d).toMatch(/^Thu, Oct 8 · .+ 9:00 am/);
     await expect(card.getByTestId('confirm-approve')).toHaveText(`Schedule ${planned}`);
     await card.getByTestId('confirm-approve').click();
-    await expect(page.getByTestId('turn-assistant').last()).toContainText(/Scheduled \d+ emails? for/, {
+    // the answer lists each one at the time picked
+    await expect(page.getByTestId('turn-assistant').last()).toContainText('Thu, Oct 8, 9:00 AM', {
       timeout: 30_000,
     });
     await page.goto('inbox?tab=scheduled');

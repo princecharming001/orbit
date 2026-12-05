@@ -1037,7 +1037,11 @@ function Done({
           </ButtonLink>
         )}
         {(bad.length > 0 || (at && emails.length > 0)) && (
-          <ButtonLink to="/inbox" variant="secondary" data-testid="send-many-see-queue">
+          <ButtonLink
+            to={at && emails.length > 0 ? '/inbox?tab=scheduled' : '/inbox'}
+            variant="secondary"
+            data-testid="send-many-see-queue"
+          >
             Open Drafts
           </ButtonLink>
         )}

@@ -37,6 +37,7 @@ function Picker({
   initial,
   up,
   align,
+  shift,
   testId,
 }: {
   onPick: OnPick;
@@ -44,6 +45,8 @@ function Picker({
   initial?: Date;
   up: boolean;
   align: 'left' | 'right';
+  /** px from the button's left edge, when neither side has room */
+  shift?: number;
   testId: string;
 }) {
   const now = new Date();
@@ -73,8 +76,9 @@ function Picker({
       className={cx(
         'absolute z-30 w-[17rem] max-w-[calc(100vw-32px)] rounded-[10px] border border-line bg-canvas p-1.5 text-left shadow-[0_8px_28px_rgba(0,0,0,0.12)]',
         up ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
-        align === 'right' ? 'right-0' : 'left-0',
+        shift === undefined && (align === 'right' ? 'right-0' : 'left-0'),
       )}
+      style={shift === undefined ? undefined : { left: shift }}
       data-testid={testId}
     >
       <ul>
@@ -143,15 +147,39 @@ function Picker({
 }
 
 /** Open and close on the trigger, close on Escape or a click outside, open upward when there is no room below. */
-function usePopover() {
+/** The picker's width (w-[17rem]), for keeping it inside the page. */
+const PICKER_W = 272;
+
+function usePopover(align: 'left' | 'right' = 'left') {
   const [open, setOpen] = useState(false);
   const [up, setUp] = useState(false);
+  const [side, setSide] = useState(align);
+  // on a narrow screen where neither side has room: how far left of the button the picker starts, to stay on screen
+  const [shift, setShift] = useState<number>();
   const box = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    if (!open) return setUp(false);
+    if (!open) {
+      setUp(false);
+      setSide(align);
+      setShift(undefined);
+      return;
+    }
     const b = box.current?.getBoundingClientRect();
-    if (b && window.innerHeight - b.bottom < 250 && b.top > 260) setUp(true);
-  }, [open]);
+    if (!b) return;
+    if (window.innerHeight - b.bottom < 250 && b.top > 260) setUp(true);
+    // opens toward the side with room, inside the page's own column (never under the sidebar or off the screen)
+    const area = box.current?.closest('main')?.getBoundingClientRect();
+    const left = area?.left ?? 0;
+    const right = area?.right ?? window.innerWidth;
+    const fitsLeft = b.left + PICKER_W <= right - 8;
+    const fitsRight = b.right - PICKER_W >= left + 8;
+    if (align === 'right' && !fitsRight && fitsLeft) setSide('left');
+    if (align === 'left' && !fitsLeft && fitsRight) setSide('right');
+    if (!fitsLeft && !fitsRight) {
+      setSide('left');
+      setShift(Math.max(left + 8, Math.min(b.left, right - 8 - PICKER_W)) - b.left);
+    }
+  }, [open, align]);
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => {
@@ -167,7 +195,7 @@ function usePopover() {
       document.removeEventListener('keydown', key);
     };
   }, [open]);
-  return { open, setOpen, up, box };
+  return { open, setOpen, up, side, shift, box };
 }
 
 /**
@@ -197,7 +225,7 @@ export function ScheduleButton({
   align?: 'left' | 'right';
   testId?: string;
 }) {
-  const p = usePopover();
+  const p = usePopover(align);
   return (
     <span ref={p.box} className="relative inline-flex">
       <Button
@@ -225,7 +253,8 @@ export function ScheduleButton({
           onClose={() => p.setOpen(false)}
           initial={initial}
           up={p.up}
-          align={align}
+          align={p.side}
+          shift={p.shift}
           testId={`${testId}-picker`}
         />
       )}
@@ -251,7 +280,7 @@ export function ScheduledLine({
   extra?: ReactNode;
   className?: string;
 }) {
-  const p = usePopover();
+  const p = usePopover('left');
   const [cancelling, setCancelling] = useState(false);
   const when = new Date(at);
   return (
@@ -282,7 +311,8 @@ export function ScheduledLine({
                 onClose={() => p.setOpen(false)}
                 initial={when}
                 up={p.up}
-                align="left"
+                align={p.side}
+                shift={p.shift}
                 testId="scheduled-change-picker"
               />
             )}

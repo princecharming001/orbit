@@ -888,7 +888,7 @@ export function DraftEditor({
   const scheduleButton = canSchedule && !!primaryButton && !offerBlank && !fixIsMain && user && (
     <ScheduleButton
       disabled={busy || !body.trim() || blocked || offline}
-      align={compact ? 'left' : 'right'}
+      align="left"
       onPick={async (at) => {
         setError(undefined);
         const r = await scheduleOne(user, draft.id, body, subject || undefined, at);
