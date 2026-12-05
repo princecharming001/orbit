@@ -1,5 +1,6 @@
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Users } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
 import { Avatar, Button, cx, GmailLogo, LinkedInMark, PickCircle, Spinner } from '../../ui';
@@ -69,15 +70,18 @@ function PathCell({ row, tieOnly }: { row: ResultRow; tieOnly?: boolean }) {
   );
 }
 
-/** Their LinkedIn page and their email: the address when there is one, else a way to look it up. */
+/**
+ * Their LinkedIn page and their email. The mail mark opens Orbit's own draft to them (never the computer's mail app):
+ * in colour when Orbit has their address, grey when it does not, and then the press looks the address up first.
+ */
 function ProfileLinks({
   row: r,
   finding,
-  onFindEmail,
+  onEmail,
 }: {
   row: ResultRow;
   finding?: string;
-  onFindEmail: (row: ResultRow) => void;
+  onEmail: (row: ResultRow) => void;
 }) {
   return (
     <span className="flex items-center gap-1.5">
@@ -87,41 +91,43 @@ function ProfileLinks({
         <span className="w-[18px]" />
       )}
       {r.email ? (
-        <a
-          href={`mailto:${r.email}`}
-          className="inline-flex h-[22px] w-[22px] items-center justify-center rounded hover:bg-canvas-2"
-          title={
-            r.emailConfidence === 'guess'
-              ? `${r.email} (a guess, not confirmed)`
-              : r.emailConfidence === 'pattern'
-                ? `${r.email} (the company's usual pattern)`
-                : r.email
-          }
-          aria-label={`Email ${r.name} at ${r.email}`}
-          data-testid="find-email"
-        >
-          <GmailLogo />
-        </a>
-      ) : r.recommendationId || r.personId ? (
-        // no address yet: the logo greyed out, and a click looks theirs up
         <button
           type="button"
           disabled={finding === r.key}
-          onClick={() => onFindEmail(r)}
-          className="inline-flex h-[22px] w-[22px] items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait [&:hover_svg]:opacity-70"
+          onClick={() => onEmail(r)}
+          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait"
+          title={
+            r.emailConfidence === 'guess'
+              ? `Write to ${r.email} (a guess, not confirmed)`
+              : r.emailConfidence === 'pattern'
+                ? `Write to ${r.email} (the company's usual pattern)`
+                : `Write to ${r.email}`
+          }
+          aria-label={`Write an email to ${r.name} at ${r.email}`}
+          data-testid="find-email"
+        >
+          {finding === r.key ? <Spinner /> : <GmailLogo />}
+        </button>
+      ) : r.recommendationId || r.personId ? (
+        // no address yet: the logo greyed out, and a click looks theirs up, then opens the draft
+        <button
+          type="button"
+          disabled={finding === r.key}
+          onClick={() => onEmail(r)}
+          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait [&:hover_svg]:opacity-70"
           title={
             r.emailStatus === 'not found'
               ? 'No email found yet. Click to look again'
               : r.emailStatus === 'could not check'
                 ? 'Could not check just now. Click to try again'
-                : 'Find their email'
+                : 'Find their email and write to them'
           }
           aria-label={
             r.emailStatus === 'not found'
               ? `No email found for ${r.name} yet. Look again`
               : r.emailStatus === 'could not check'
                 ? `Could not check for the email of ${r.name} just now. Try again`
-                : `Find the email of ${r.name}`
+                : `Find the email of ${r.name} and write to them`
           }
           data-testid={r.emailStatus === 'not found' ? 'find-email-none' : 'find-email-lookup'}
         >
@@ -129,7 +135,7 @@ function ProfileLinks({
         </button>
       ) : (
         <span
-          className="inline-flex h-[22px] w-[22px] items-center justify-center"
+          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center"
           title="No email yet"
           role="img"
           aria-label="No email yet"
@@ -154,6 +160,53 @@ export function rowAction(row: ResultRow, canConnect: boolean | undefined): RowA
 
 const isAdding = (adding: string | ReadonlySet<string> | undefined, key: string) =>
   typeof adding === 'string' ? adding === key : !!adding?.has(key);
+/** The least room the name keeps in a chat card: the pick, the photo, a first name and the two links. */
+const NAME_ROOM = 226;
+/** The most small answers a row shows in a chat card; the rest are counted ("+2"). */
+const CHECKS_SHOWN = 5;
+
+/** How the table in a chat card is laid out: which columns it has and how wide each one is. */
+export interface CompactLayout {
+  /** the path has a column of its own, or sits under the name when the card is narrow */
+  paths: 'column' | 'under';
+  /** the small answers have a column; left out first when room runs short (they are on the full sheet) */
+  checks: boolean;
+  /** a phone: no photo and tighter cells, so the name, the match and the button all stay in view */
+  tight: boolean;
+  /** widths in px of every column but the name, which takes the rest */
+  widths: { paths: number; match: number; checks: number; action: number };
+}
+
+/** The path's column in a chat card: never narrower than a name and its bars, never wider than a short line. */
+const PATHS_MIN = 150;
+const PATHS_MAX = 280;
+
+/**
+ * Fit the chat card's table to the room it has, so nothing is ever pushed out of the card: the name takes what is
+ * left and cuts with an ellipsis, the path has a set width (a little under half of what the match and the button
+ * leave, within a least and a most), and the match and the button always show. When room runs short the small
+ * answers go first, then the path moves under the name. `width` is the table's box in px (unknown before it is
+ * measured: everything is in its column).
+ */
+export function compactLayout(
+  width: number | undefined,
+  has: { checks: number; match: boolean; action: boolean },
+): CompactLayout {
+  const tight = width !== undefined && width < 380;
+  const match = has.match ? (tight ? 58 : 68) : 0;
+  const action = has.action ? (tight ? 98 : 112) : 0;
+  const checks = has.checks ? Math.min(has.checks, CHECKS_SHOWN + 1) * 28 + 20 : 0;
+  if (width === undefined)
+    return { paths: 'column', checks: checks > 0, tight, widths: { paths: 190, match, checks, action } };
+  for (const withChecks of checks ? [true, false] : [false]) {
+    // what the name and the path share
+    const room = width - match - action - (withChecks ? checks : 0);
+    if (room - PATHS_MIN < NAME_ROOM) continue;
+    const paths = Math.min(PATHS_MAX, room - NAME_ROOM, Math.max(PATHS_MIN, Math.round(room * 0.45)));
+    return { paths: 'column', checks: withChecks, tight, widths: { paths, match, checks, action } };
+  }
+  return { paths: 'under', checks: false, tight, widths: { paths: 0, match, checks, action } };
+}
 
 /**
  * Search results as one sheet: who, their profile, the warm path, title, company, how well they match, and a column
@@ -176,7 +229,7 @@ export function ResultsTable({
   notes,
   waiting,
   finding,
-  onFindEmail,
+  onEmail,
   compact,
 }: {
   rows: ResultRow[];
@@ -201,12 +254,15 @@ export function ResultsTable({
   notes?: Record<string, string>;
   /** people the student already has with a connection request still waiting */
   waiting?: ReadonlySet<string>;
+  /** the row whose mail mark is working: looking the address up, or writing the draft */
   finding?: string;
-  onFindEmail: (row: ResultRow) => void;
+  /** the mail mark was pressed: Orbit's own draft to them opens, after the address is looked up when there is none */
+  onEmail: (row: ResultRow) => void;
   /**
-   * Inside a chat card, where the table has about 700px: the name, with the job and company under it and the links
-   * beside it, the path, the match, one small answer for each check, and the button. Everything that matters is in
-   * view without scrolling sideways; the full sheet is one tap away in Discover.
+   * Inside a chat card, where the table has about 700px or far less: the name, with the job and company under it and
+   * the links beside it, the path, the match, one small answer for each check, and the button. The columns have set
+   * widths that fit the card (`compactLayout`), so nothing is pushed out of it and nothing scrolls sideways; the full
+   * sheet is one tap away in Discover.
    */
   compact?: boolean;
 }) {
@@ -217,12 +273,39 @@ export function ResultsTable({
   const showMatch = !compact || criteria.length > 0 || new Set(rows.map((r) => r.match)).size > 1;
   // and when everyone is someone the student knows, the path says how well, not "You know them" on every row
   const knowAll = !!compact && rows.length > 0 && rows.every((r) => r.path?.kind === 'direct');
+  // a row with something to press or open at its end: a list where no row has one has no such column in a chat card
+  const anyAction = rows.some((r) => {
+    const id = added[r.key] ?? r.personId;
+    return !!r.recommendationId || !!added[r.key] || (!!id && !!waiting?.has(id));
+  });
+  // the card's table is measured, and laid out for the room it has
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [boxWidth, setBoxWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!compact || !el) return;
+    const measure = () => setBoxWidth(el.clientWidth || undefined);
+    measure();
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    watch?.observe(el);
+    return () => watch?.disconnect();
+  }, [compact]);
+  const fit = compact
+    ? compactLayout(boxWidth, { checks: criteria.length, match: showMatch, action: anyAction })
+    : undefined;
+  const pathsUnder = fit?.paths === 'under';
+  // in the card every cell keeps to its column: what does not fit is cut, never pushed sideways
+  const cell = fit ? cx('overflow-hidden', fit.tight && 'px-2') : undefined;
   return (
-    <TableBox data-testid="find-results">
-      <Table>
+    <TableBox
+      boxRef={boxRef}
+      data-testid="find-results"
+      data-layout={fit ? `${fit.paths}${fit.checks ? ' checks' : ''}` : undefined}
+    >
+      <Table className={fit ? 'table-fixed' : undefined}>
         <thead>
           <tr>
-            <Th className={compact ? 'min-w-[190px]' : 'min-w-[200px]'}>
+            <Th className={fit ? cell : 'min-w-[200px]'}>
               <span className={cx('flex items-center', compact ? 'gap-2' : 'gap-3')}>
                 <PickCircle
                   checked={allOn}
@@ -236,11 +319,24 @@ export function ResultsTable({
               </span>
             </Th>
             {!compact && <Th>Profiles</Th>}
-            <Th className={compact ? 'min-w-[140px]' : 'min-w-[170px]'}>Paths</Th>
+            <Th
+              className={fit ? cx(cell, pathsUnder && 'hidden') : 'min-w-[170px]'}
+              style={fit ? { width: fit.widths.paths } : undefined}
+            >
+              Paths
+            </Th>
             {!compact && <Th>Title</Th>}
             {!compact && <Th>Company</Th>}
-            {showMatch && <Th aria-sort="descending">Match</Th>}
-            {compact && criteria.length > 0 && (
+            {showMatch && (
+              <Th
+                aria-sort="descending"
+                className={cell}
+                style={fit ? { width: fit.widths.match } : undefined}
+              >
+                Match
+              </Th>
+            )}
+            {fit?.checks && (
               // one small answer for each check, in the order the checks were asked: the words are on hover
               <Th
                 title={
@@ -249,6 +345,8 @@ export function ResultsTable({
                     : criteria.map((c) => c.text).join('. ')
                 }
                 data-testid="find-checks-head"
+                className={cell}
+                style={{ width: fit.widths.checks }}
               >
                 Checks
               </Th>
@@ -268,9 +366,11 @@ export function ResultsTable({
                 )}
               </Th>
             ))}
-            <Th className="w-px">
-              <span className="sr-only">Connect or save</span>
-            </Th>
+            {(!fit || anyAction) && (
+              <Th className={fit ? cell : 'w-px'} style={fit ? { width: fit.widths.action } : undefined}>
+                <span className="sr-only">Connect or save</span>
+              </Th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -283,7 +383,7 @@ export function ResultsTable({
             const isWaiting = !isNew && !added[r.key] && !!personId && !!waiting?.has(personId);
             return (
               <Tr key={r.key} data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
-                <Td>
+                <Td className={cx(cell, pathsUnder && 'h-auto py-1.5')}>
                   <span className={cx('flex items-center min-w-0', compact ? 'gap-2' : 'gap-3')}>
                     <PickCircle
                       checked={picked.has(r.key)}
@@ -298,11 +398,8 @@ export function ResultsTable({
                       size={18}
                       testId="find-pick"
                     />
-                    <Avatar name={r.name} src={r.photoUrl} id={personId} size={24} />
-                    <span
-                      className="flex min-w-0 flex-col py-0.5 leading-tight"
-                      style={compact ? { maxWidth: 190 } : undefined}
-                    >
+                    {!fit?.tight && <Avatar name={r.name} src={r.photoUrl} id={personId} size={24} />}
+                    <span className={cx('flex min-w-0 flex-col py-0.5 leading-tight', compact && 'flex-1')}>
                       <span className="flex min-w-0 items-center gap-1.5">
                         {personId ? (
                           <Link
@@ -325,7 +422,7 @@ export function ResultsTable({
                             {r.name}
                           </span>
                         )}
-                        {compact && <ProfileLinks row={r} finding={finding} onFindEmail={onFindEmail} />}
+                        {compact && <ProfileLinks row={r} finding={finding} onEmail={onEmail} />}
                       </span>
                       {compact && (r.title || r.company) ? (
                         // the job and the company under the name, where the full sheet has a column for each
@@ -362,15 +459,24 @@ export function ResultsTable({
                           </span>
                         )
                       )}
+                      {pathsUnder && (
+                        // a narrow card has no room for a path column: the way in sits under the job
+                        <span
+                          className="mt-1 block min-w-0 text-[12px] text-ink-2"
+                          data-testid="find-path-under"
+                        >
+                          <PathCell row={r} tieOnly={knowAll} />
+                        </span>
+                      )}
                     </span>
                   </span>
                 </Td>
                 {!compact && (
                   <Td>
-                    <ProfileLinks row={r} finding={finding} onFindEmail={onFindEmail} />
+                    <ProfileLinks row={r} finding={finding} onEmail={onEmail} />
                   </Td>
                 )}
-                <Td>
+                <Td className={cx(cell, pathsUnder && 'hidden')}>
                   <PathCell row={r} tieOnly={knowAll} />
                 </Td>
                 {!compact && (
@@ -402,24 +508,32 @@ export function ResultsTable({
                   </>
                 )}
                 {showMatch && (
-                  <Td className="tabular-nums" data-testid="find-match">
+                  <Td className={cx('tabular-nums', cell)} data-testid="find-match">
                     {r.match}%
                   </Td>
                 )}
-                {compact ? (
-                  criteria.length > 0 && (
-                    <Td data-testid="find-checks">
+                {fit ? (
+                  fit.checks && (
+                    <Td className={cell} data-testid="find-checks">
                       <span className="flex items-center gap-1">
-                        {r.checks.map((k) => (
-                          <Thumb
-                            key={k.id}
-                            answer={k.answer}
-                            label={criteria.find((c) => c.id === k.id)?.text}
-                            detail={k.evidence?.replace(/^"|"$/g, '')}
-                            size="sm"
-                            testId="find-thumb"
-                          />
-                        ))}
+                        {r.checks
+                          .slice(0, r.checks.length > CHECKS_SHOWN + 1 ? CHECKS_SHOWN : undefined)
+                          .map((k) => (
+                            <Thumb
+                              key={k.id}
+                              answer={k.answer}
+                              label={criteria.find((c) => c.id === k.id)?.text}
+                              detail={k.evidence?.replace(/^"|"$/g, '')}
+                              size="sm"
+                              testId="find-thumb"
+                            />
+                          ))}
+                        {r.checks.length > CHECKS_SHOWN + 1 && (
+                          // more checks than fit: the rest are counted, and on the full sheet in Discover
+                          <span className="text-[12px] text-ink-3" title="More checks are on the full sheet">
+                            +{r.checks.length - CHECKS_SHOWN}
+                          </span>
+                        )}
                       </span>
                     </Td>
                   )
@@ -441,10 +555,10 @@ export function ResultsTable({
                   </>
                 )}
                 {/* a row with its button (or the link it becomes) keeps it in reach however many columns the search
-                    has: the cell rides the right edge. A row with neither has nothing to keep, and covers nothing. */}
+                  has: the cell rides the right edge. A row with neither has nothing to keep, and covers nothing. */}
                 <Td
                   className={cx(
-                    'w-px',
+                    fit ? cx(cell, !anyAction && 'hidden') : 'w-px',
                     isNew || added[r.key] || isWaiting
                       ? 'sticky right-0 bg-canvas group-hover/row:bg-canvas-2'
                       : 'text-right',
@@ -469,7 +583,11 @@ export function ResultsTable({
                   ) : added[r.key] ? (
                     <Link
                       to={`/people/${added[r.key]}`}
-                      className="whitespace-nowrap text-[13px] font-medium underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
+                      className={cx(
+                        'text-[13px] font-medium underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink',
+                        // in a chat card the column has a set width: the longer words take a second line
+                        fit ? 'block whitespace-normal leading-tight' : 'whitespace-nowrap',
+                      )}
                       // why a request did not go stays on the row after its toast has gone
                       title={notes?.[r.key]}
                       data-testid="find-open"

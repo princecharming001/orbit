@@ -2,9 +2,10 @@ import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Search, SearchX, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { type BatchVia, createBatch, linkedInBatchReady } from '../../engine/batch';
+import { emailDraftFor } from '../../engine/emailDraft';
 import { hidePerson, unhidePerson } from '../../engine/people';
 import {
   type CriterionForm,
@@ -12,6 +13,7 @@ import {
   extraWords,
   type FilterForm,
   interpretAsk,
+  isReadSoFarNote,
   type PeopleSearchResult,
   type ResultRow,
   resultsCsv,
@@ -30,8 +32,10 @@ import { autoWarmUpMode, previewAutoWarmUp, startAutoWarmUp } from '../../engine
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { readView, useViewState, writeView } from '../../state/viewState';
-import { Button, cx, EmptyState, useToast } from '../../ui';
+import { Button, cx, EmptyState, Spinner, useToast } from '../../ui';
+import { CometEdge, CometLoader } from '../../ui/CometLoader';
 import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
+import { DraftPanel } from '../DraftDrawer';
 import { CriteriaDialog } from '../search/CriteriaDialog';
 import { FiltersDialog } from '../search/FiltersDialog';
 import { ResultsTable, type RowAction } from '../search/ResultsTable';
@@ -196,9 +200,16 @@ export function FindPeople({
   const busy = phase !== 'idle';
   const who = { id: userId, school: user?.school ?? '' };
 
-  const search = async (next: SearchForm) => {
+  const search = async (next: SearchForm, more = false) => {
     const mine = now().run + 1;
-    change({ run: mine, phase: 'searching', error: undefined, picked: new Set(), stopped: false });
+    // the same search read further (Show more) keeps what is picked: the rows are the same people
+    change({
+      run: mine,
+      phase: 'searching',
+      error: undefined,
+      ...(more ? {} : { picked: new Set<string>() }),
+      stopped: false,
+    });
     runningSearches.get(key)?.abort();
     const ctl = new AbortController();
     runningSearches.set(key, ctl);
@@ -365,31 +376,81 @@ export function FindPeople({
     }
   };
 
-  const lookUp = async (row: ResultRow) => {
+  /** Looks one row's address up and puts it on the row. True when the row has an address afterwards. */
+  const lookUp = async (row: ResultRow): Promise<boolean> => {
     const who = row.recommendationId
       ? { recommendationId: row.recommendationId }
       : row.personId
         ? { personId: row.personId }
         : undefined;
-    if (!who) return;
+    if (!who) return false;
     setFinding(row.key);
     setError(undefined);
     try {
       const r = await findEmail({ id: userId }, who);
       if (!r.ok) setError(r.message);
-      else if (r.value.email)
+      else if (r.value.email) {
         patch(row.key, {
           email: r.value.email,
           emailConfidence: r.value.emailConfidence,
           emailStatus: undefined,
         });
+        return true;
+      }
       // a lookup that could not ask its sources just now is not "no email": the row says so and can be tried again
       else
         patch(row.key, {
           emailStatus: r.value.emailStatus === 'could not check' ? 'could not check' : 'not found',
         });
+      return false;
     } finally {
-      setFinding(undefined);
+      setFinding((k) => (k === row.key ? undefined : k));
+    }
+  };
+
+  // the draft the mail mark opened, in a panel over the table; it closes when the student goes anywhere else
+  const [draftId, setDraftId] = useState<string>();
+  const at = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the address is the trigger; nothing of it is read
+  useEffect(() => {
+    setDraftId(undefined);
+  }, [at.pathname, at.search]);
+  /**
+   * The mail mark on a row: Orbit's own email draft to them opens here, in a panel over the table (never the
+   * computer's mail app). With no address yet it is looked up first, and the row says so when none is found. Someone
+   * new is saved to People on the way, since a draft is written to a person. Only that mark waits; the rest of the
+   * table stays in use.
+   */
+  const emailing = useRef(new Set<string>());
+  const email = async (row: ResultRow) => {
+    if (!user || emailing.current.has(row.key)) return;
+    emailing.current.add(row.key);
+    try {
+      if (!row.email && !(await lookUp(row))) {
+        const after = now().result?.rows.find((x) => x.key === row.key);
+        if (after?.emailStatus === 'not found')
+          toast.push({ text: `No email found for ${row.name} yet.`, ttl: 6000 });
+        return;
+      }
+      setFinding(row.key);
+      setError(undefined);
+      let personId = now().added[row.key] ?? row.personId;
+      if (!personId) {
+        const saved = await add([row], true);
+        personId = saved?.made[row.key];
+        if (!personId) return;
+      }
+      const r = await emailDraftFor(user as User, personId);
+      if (r.kind === 'draft') setDraftId(r.draft.id);
+      else if (r.kind === 'warmup_started')
+        toast.push({ text: `Warm-up started for ${row.name}. The first step is in Drafts.`, tone: 'good' });
+      else toast.push({ text: `Orbit could not start an email to ${row.name}.`, tone: 'bad' });
+    } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      toast.push({ text: m && m.length < 160 ? m : 'That did not work. Try again.', tone: 'bad' });
+    } finally {
+      emailing.current.delete(row.key);
+      setFinding((k) => (k === row.key ? undefined : k));
     }
   };
 
@@ -417,7 +478,14 @@ export function FindPeople({
   };
 
   const rows = result?.rows ?? [];
-  // everyone the search found: what the line under the table splits into the people the student knows and the new ones
+  // what is said under the table: how far the reading got is not (the button under the table reads more)
+  const quietNotes = (result?.notes ?? []).filter((n) => !isReadSoFarNote(n));
+  // people who pass the filters and are still to be read against the criteria: "Show more" reads on
+  const more = !!form && ((result?.unread ?? 0) > 0 || (result?.notes ?? []).some(isReadSoFarNote));
+  const showMore = async () => {
+    if (form && !busy) await search(form, true);
+  };
+  // everyone the search found, people the student knows and new ones together
   const total = result ? result.counts.network + result.counts.outside : 0;
   // Connect is offered only when Orbit can send a request from the student's own LinkedIn; until that is known,
   // and whenever it cannot, the button is Save
@@ -928,10 +996,21 @@ export function FindPeople({
                 {form.criteria.length}
               </span>
             </button>
-            {result && (
+            {busy && rows.length > 0 ? (
+              // a search over rows already here says so where the count is, so the table does not move down
+              <span
+                className="ml-2 flex items-center gap-2 text-[14px] text-ink-3"
+                aria-busy="true"
+                data-testid="find-busy"
+              >
+                <CometLoader testId="find-comet" />
+                {phase === 'reading' ? 'Reading…' : 'Searching…'}
+              </span>
+            ) : null}
+            {result && !(busy && rows.length > 0) && (
               <span className="ml-2 text-[14px] text-ink-3" data-testid="find-count" aria-live="polite">
-                {/* a card in the chat lists the first rows only: the header says how many there are in all, the same
-                    number the line under the table splits ("40 of 60 matches", "60 you already know") */}
+                {/* a card in the chat lists the first rows only: the header says how many there are in all
+                    ("40 of 60 matches") */}
                 {total > rows.length
                   ? `${rows.length} of ${total} matches`
                   : `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}`}
@@ -952,8 +1031,13 @@ export function FindPeople({
         </div>
       </div>
 
-      {busy && (
-        <p className="mt-4 text-[13px] text-ink-3" aria-busy="true" data-testid="find-busy">
+      {busy && rows.length === 0 && (
+        <p
+          className="mt-4 flex items-center gap-2 text-[13px] text-ink-3"
+          aria-busy="true"
+          data-testid="find-busy"
+        >
+          <CometLoader testId="find-comet" />
           {phase === 'reading'
             ? 'Reading what you asked for…'
             : isServerUser(userId) && form?.filters.reach !== 'mine'
@@ -983,7 +1067,7 @@ export function FindPeople({
             icon={SearchX}
             title="No one found yet"
             body={
-              result.notes[0] ??
+              quietNotes[0] ??
               (nFilters + (form?.criteria.length ?? 0) > 1
                 ? 'Open the filters or the criteria and switch one to nice to have, or remove it.'
                 : 'Try fewer words, or a broader role or place.')
@@ -992,7 +1076,9 @@ export function FindPeople({
         </div>
       ) : null}
       {rows.length > 0 ? (
-        <div className={cx('mt-4', busy && 'opacity-60')}>
+        // while a search runs the rows already here stay, a little dimmed, and a comet crosses the table's top edge
+        <div className={cx('relative mt-4', busy && '[&>div]:opacity-70')}>
+          {busy && <CometEdge testId="find-comet-edge" />}
           <ResultsTable
             rows={rows}
             criteria={form?.criteria ?? []}
@@ -1011,22 +1097,21 @@ export function FindPeople({
             notes={notes}
             waiting={waiting}
             finding={finding}
-            onFindEmail={(row) => void lookUp(row)}
+            onEmail={(row) => void email(row)}
             compact={embedded}
           />
         </div>
       ) : null}
+      {more && !busy ? (
+        // Orbit has not read everyone who passes the filters yet: the same search again reads more of them
+        <div className="mt-3">
+          <Button size="sm" variant="secondary" onClick={() => void showMore()} data-testid="find-more">
+            Show more
+          </Button>
+        </div>
+      ) : null}
       {result && !busy ? (
-        <div className="mt-3 space-y-1 text-[12.5px] text-ink-3" data-testid="find-quiet">
-          {rows.length > 0 && (
-            <p data-testid="find-split">
-              {result.counts.network} you already know
-              {isServerUser(userId) && form?.filters.reach !== 'mine' && result.counts.outside > 0
-                ? `, ${result.counts.outside} new`
-                : ''}
-              .
-            </p>
-          )}
+        <div className="mt-3 space-y-1 text-[12.5px] text-ink-3 empty:hidden" data-testid="find-quiet">
           {result.unchecked && (form?.criteria.length ?? 0) > 0 && (
             <p data-testid="find-unchecked">
               Orbit could not read each person against the criteria just now, so those columns show what is
@@ -1034,13 +1119,14 @@ export function FindPeople({
             </p>
           )}
           {extras.length > 0 && <p data-testid="find-extra">Also asked: {extras.join('; ')}.</p>}
-          {result.notes.map((n) => (
+          {quietNotes.map((n) => (
             <p key={n}>{n}</p>
           ))}
           {result.outsideMessage && <p data-testid="find-outside-error">{result.outsideMessage}</p>}
         </div>
       ) : null}
 
+      <DraftPanel id={draftId} onClose={() => setDraftId(undefined)} />
       {form && (
         <>
           <FiltersDialog

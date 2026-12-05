@@ -641,7 +641,19 @@ export interface PeopleSearchResult {
   /** the criteria could not be read against people (no model): their columns say so */
   unchecked: boolean;
   setId?: string;
+  /**
+   * How many of the student's people who pass the filters Orbit has not read against the criteria yet: the same
+   * search run again reads more of them, so the table offers "Show more".
+   */
+  unread?: number;
 }
+
+/**
+ * The note that says how far the reading got ("Orbit has read 80 of 240 people ... so far. Search again to read
+ * more."). The model is told it; the table leaves it out and offers "Show more" in its place.
+ */
+export const isReadSoFarNote = (note: string): boolean =>
+  /^Orbit has read .+ so far\. Search again to read more\.$/.test(note);
 
 const BAND_LEVEL: Record<string, number> = { faint: 0, light: 1, warm: 2, strong: 3, close: 4 };
 const ANSWER_VALUE: Record<Answer, number> = { yes: 1, likely: 0.8, unknown: 0.4, no: 0 };
@@ -1048,6 +1060,7 @@ export async function runPeopleSearch(
   let rows: ResultRow[] = [];
   let unchecked = false;
   let setId: string | undefined;
+  let unread = 0;
   if (net?.ok) {
     setId = net.set.id;
     // was a reader there to read people against the criteria? With none, the filters decide and the columns say so
@@ -1069,6 +1082,7 @@ export async function runPeopleSearch(
             : `${n(held.nothing)} of your people pass the filters, but nothing Orbit has on them says ${what}. Make it a nice to have to list them.`,
         );
       if (held.unread) {
+        unread = held.unread;
         const of = held.unread + held.nothing + rows.length;
         const done = n(of - held.unread);
         notes.push(
@@ -1116,6 +1130,7 @@ export async function runPeopleSearch(
     outsideMessage,
     unchecked,
     setId,
+    ...(unread ? { unread } : {}),
   };
 }
 

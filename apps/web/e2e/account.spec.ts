@@ -512,7 +512,9 @@ test.describe('account mode (mocked orbit-api)', () => {
       const rows = page.getByTestId('find-result');
       await expect(rows).toHaveCount(5);
       await expect(page.getByTestId('find-count')).toHaveText('5 matches');
-      await expect(page.getByTestId('find-split')).toHaveText('2 you already know, 3 new.');
+      // no line under the table counts who is known and who is new (it was removed: the rows say it themselves)
+      await expect(page.getByTestId('find-split')).toHaveCount(0);
+      await expect(page.getByTestId('find-quiet')).not.toContainText('you already know');
       // the header is the reference's: who, profile, path, title, company, match
       await expect(page.locator('[data-testid="find-results"] thead th')).toHaveText([
         'Name',
@@ -539,7 +541,9 @@ test.describe('account mode (mocked orbit-api)', () => {
       const rhea = rows.filter({ hasText: 'Rhea Kapoor' });
       await expect(rhea.getByTestId('result-path')).toHaveAttribute('data-kind', 'intro');
       await expect(rhea.getByTestId('result-path')).toContainText('Priya Shah');
-      await expect(rhea.getByTestId('find-email')).toHaveAttribute('href', 'mailto:rhea@seedling.fund');
+      // the mail mark is a button that opens Orbit's own draft (pressed at the end of this test), not a mailto link
+      await expect(rhea.getByTestId('find-email')).toHaveAttribute('title', /^Write to rhea@seedling\.fund/);
+      await expect(page.locator('[data-testid="find-results"] a[href^="mailto:"]')).toHaveCount(0);
       await expect(rhea.getByTestId('find-match')).toHaveText('90%');
       // a second-degree stranger, and someone found outside whom the student already has
       await expect(rows.filter({ hasText: 'Jonas Weber' }).getByTestId('result-path')).toContainText(
@@ -622,6 +626,17 @@ test.describe('account mode (mocked orbit-api)', () => {
       // an address is looked up only when asked
       await rows.filter({ hasText: 'Jonas Weber' }).getByTestId('find-email-lookup').click();
       await expect(rows.filter({ hasText: 'Jonas Weber' }).getByTestId('find-email-none')).toBeVisible();
+      // the miss is said, and with no address no draft opens
+      await expect(page.getByTestId('toasts')).toContainText('No email found for Jonas Weber yet.');
+      await expect(page.getByTestId('draft-panel')).toHaveCount(0);
+      // someone with an address: the mark opens the email to them in Orbit, over the table, and the page stays
+      await rhea.getByTestId('find-email').click();
+      const panel = page.getByTestId('draft-panel');
+      await expect(panel).toBeVisible({ timeout: 20_000 });
+      await expect(panel.getByTestId('draft-panel-person')).toHaveText('Rhea');
+      await expect(panel).toContainText('Hi Rhea');
+      await expect(page).toHaveURL(/discover\?tab=find/);
+      await expect(rows).toHaveCount(5);
     });
 
     test('Discover, Find people: Connect sends one LinkedIn request and the row says so; Save only saves', async ({

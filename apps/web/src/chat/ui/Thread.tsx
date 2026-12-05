@@ -22,6 +22,7 @@ import { useSession } from '../../state/session';
 import { useShowReasoning } from '../../state/showReasoning';
 import { useOnline } from '../../state/useOnline';
 import { cx, StateCard, type StateTone, useToast } from '../../ui';
+import { CometLoader } from '../../ui/CometLoader';
 import { feedbackContext, rateTurn, turnKeyOf, useTurnRating } from '../feedback';
 import { answerAsText } from './answerText';
 import { ChoicesContext } from './cards/Choices';
@@ -926,17 +927,23 @@ function WebSearchLine({ block, live }: { block: WebBlock; live: boolean }) {
   );
 }
 
+/** A tool that looks for people, companies, roles or routes: its wait is a search, drawn with Orbit's comet. */
+const isSearchTool = (name: string) => /^(find|search)_/.test(name);
+
 /** A tool while it runs: a status card with the running label; once the envelope arrives, the result card. */
 function ToolView({ block, actions }: { block: ToolBlock; actions: CardActions }) {
   if (block.status === 'running' || !block.envelope)
     return (
       <div
-        className="glass glass-strong rounded-[6px] px-4 py-3 my-2 max-w-[520px]"
+        className="glass glass-strong rounded-[6px] px-4 py-3 my-2 max-w-[520px] flex items-center gap-3"
         data-testid="tool-status"
         role="status"
       >
-        <div className="shimmer text-[15px] font-medium">{block.progress ?? humanTool(block.toolName)}</div>
-        <div className="text-[13px] text-ink-3 mt-0.5">{humanTool(block.toolName)}</div>
+        {isSearchTool(block.toolName) && <CometLoader testId="tool-comet" />}
+        <div className="min-w-0">
+          <div className="shimmer text-[15px] font-medium">{block.progress ?? humanTool(block.toolName)}</div>
+          <div className="text-[13px] text-ink-3 mt-0.5">{humanTool(block.toolName)}</div>
+        </div>
       </div>
     );
   return <ResultCard block={block} actions={actions} />;
