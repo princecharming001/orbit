@@ -602,7 +602,10 @@ export async function runLocalFunnel(user: User, now = new Date()): Promise<Funn
     out.handled++;
     const company = person.currentOrganizationRaw ?? null;
     // a sales message is never a question to answer or a no to act on (engine/coldPitch.ts), as on the server
-    if ((step.action === 'needs_you' || cls === 'decline' || cls === 'unsubscribe') && (await quietOne(user.id, person.id)))
+    if (
+      (step.action === 'needs_you' || cls === 'decline' || cls === 'unsubscribe') &&
+      (await quietOne(user.id, person.id))
+    )
       continue;
     if (cls === 'decline' || cls === 'unsubscribe') {
       await closeOnReply(user, {

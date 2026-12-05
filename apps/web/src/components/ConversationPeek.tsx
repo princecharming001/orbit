@@ -59,10 +59,10 @@ export function ConversationPeek({
     async () => (open && user ? (await conversationWith(user.id, personId)).slice(-PEEK_MESSAGES) : []),
     [open, user?.id, personId],
   );
-  const name = useLiveQuery(async () => (open ? (await db.people.get(personId))?.firstName : undefined), [
-    open,
-    personId,
-  ]);
+  const name = useLiveQuery(
+    async () => (open ? (await db.people.get(personId))?.firstName : undefined),
+    [open, personId],
+  );
   // below the line, inside the window; above it when there is no room below
   useLayoutEffect(() => {
     if (!open || !anchor.current) return;
@@ -71,7 +71,8 @@ export function ConversationPeek({
     const width = Math.min(360, window.innerWidth - pad * 2);
     const h = card.current?.offsetHeight ?? 0;
     const left = Math.min(Math.max(pad, r.left), window.innerWidth - width - pad);
-    const top = r.bottom + 4 + h > window.innerHeight - pad && r.top - h - 4 > pad ? r.top - h - 4 : r.bottom + 4;
+    const top =
+      r.bottom + 4 + h > window.innerHeight - pad && r.top - h - 4 > pad ? r.top - h - 4 : r.bottom + 4;
     setAt({ left, top, width });
   }, [open, items?.length]);
   useEffect(() => {
@@ -142,7 +143,11 @@ export function ConversationPeek({
               {items === undefined ? null : items.length ? (
                 <ul className="space-y-1.5">
                   {items.map((m) => (
-                    <li key={m.id} className="text-[12.5px] leading-snug" data-testid="conversation-peek-message">
+                    <li
+                      key={m.id}
+                      className="text-[12.5px] leading-snug"
+                      data-testid="conversation-peek-message"
+                    >
                       <span className="font-medium text-ink">{m.out ? 'You' : (name ?? 'Them')}</span>
                       <span className="text-ink-2">: {short(m.text || textInstead(m))}</span>
                     </li>

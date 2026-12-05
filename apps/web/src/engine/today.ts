@@ -123,9 +123,9 @@ export function stillTrue(s: Suggestion, now: Date): boolean {
  * One question per person: of someone's open Needs you cards, only the newest. Two questions from the same person are
  * one thing to answer, and one answer drafts one reply. A closed reply ("said no") is not a question and is kept.
  */
-export function oneAskPerPerson<T extends Pick<Suggestion, 'id' | 'kind' | 'personId' | 'createdAt' | 'payload'>>(
-  cards: T[],
-): T[] {
+export function oneAskPerPerson<
+  T extends Pick<Suggestion, 'id' | 'kind' | 'personId' | 'createdAt' | 'payload'>,
+>(cards: T[]): T[] {
   const ask = (s: T) => s.kind === 'needs_you' && !s.payload.closed && !!s.personId;
   const newest = new Map<string, T>();
   for (const s of cards) {

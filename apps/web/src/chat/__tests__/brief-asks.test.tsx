@@ -114,7 +114,12 @@ const SALES = ['Dana Moss', 'Lee Park', 'Ostap Hetman'];
 async function setUp() {
   // strangers selling, each a first message the student never answered
   await person('dana', 'Dana Moss', { currentTitle: 'Growth Lead' });
-  await inbound('dana', 'Dana Moss', "What's feeling hardest right now: SEO, paid, or tying channels back to revenue?", 3);
+  await inbound(
+    'dana',
+    'Dana Moss',
+    "What's feeling hardest right now: SEO, paid, or tying channels back to revenue?",
+    3,
+  );
   await person('lee', 'Lee Park', { currentTitle: 'Account Executive' });
   await inbound(
     'lee',
@@ -132,7 +137,12 @@ async function setUp() {
   await person('jo', 'Jo Kim');
   await inbound('jo', 'Jo Kim', 'Yo is it true you can skip school in Washington?', 2);
   await person('priya', 'Priya Das', { currentTitle: 'Student at UW' });
-  await inbound('priya', 'Priya Das', 'Are there any suitable job openings in your company, and how can I apply?', 2);
+  await inbound(
+    'priya',
+    'Priya Das',
+    'Are there any suitable job openings in your company, and how can I apply?',
+    2,
+  );
   // someone the student wrote to first, who asked twice: one row, the newest question
   await person('ravi', 'Ravi Shah', { currentTitle: 'Founder' });
   await said('ravi', 'outbound', 6, 'Hi Ravi, I loved your talk at the club. Could I ask how you started?');
@@ -179,12 +189,12 @@ describe('the today brief leaves sales questions out', () => {
 
   it('every other count says the same: the shared waiting read and the morning deck', async () => {
     const w = await readWaiting(user.id, NOW);
-    expect(w.decisions.filter((s) => s.kind === 'needs_you').map((s) => s.personId).sort()).toEqual([
-      'jo',
-      'priya',
-      'ravi',
-      'sam',
-    ]);
+    expect(
+      w.decisions
+        .filter((s) => s.kind === 'needs_you')
+        .map((s) => s.personId)
+        .sort(),
+    ).toEqual(['jo', 'priya', 'ravi', 'sam']);
     const deck = await morningDeck(user, NOW);
     const deckAsks = deck.decisions.filter((s) => s.kind === 'needs_you').map((s) => s.personId);
     expect(deckAsks).not.toContain('dana');

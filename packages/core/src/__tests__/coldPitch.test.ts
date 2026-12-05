@@ -237,7 +237,10 @@ describe('prospecting questions from strangers (the "Who should I message today?
 
   it('flags "Worth comparing notes on this?" after an earlier hook from the same person', () => {
     const v = verdict(
-      theirs('How are you handling product discovery across markets today?', 'Worth comparing notes on this?'),
+      theirs(
+        'How are you handling product discovery across markets today?',
+        'Worth comparing notes on this?',
+      ),
     );
     expect(v.pitch).toBe(true);
     expect(v.reasons).toContain('Kept asking with no answer');
