@@ -1,5 +1,5 @@
 import type { Person, User } from '@orbit/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { companyCounts } from './companyAsks';
 import { loadDemo } from './demo';
@@ -19,11 +19,17 @@ describe('the audit’s routes on the sample student', () => {
   const routes = (name: string) => reachPerson(user.id, person(name).id, 3, { external: true });
   const pct = (n: number) => Math.round(n * 100);
   beforeAll(async () => {
+    // the sample's ties are scored against today: pinned, so a tie of 44 reads 44 on any day (it read 49 a day on)
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-04T12:00:00Z'));
     user = await loadDemo({ reset: true });
     byName = new Map(
       (await db.people.where('userId').equals(user.id).toArray()).map((p) => [p.displayName, p]),
     );
   }, 120_000);
+  afterAll(() => {
+    vi.useRealTimers();
+  });
 
   it('MP-01: a faint tie of 12 reads 12 (not 52), last, and no higher number follows a lower one', async () => {
     for (const name of ['Felix Garcia', 'Mateo Adeyemi', 'Daniel Okafor']) {
