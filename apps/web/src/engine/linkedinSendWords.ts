@@ -104,6 +104,8 @@ export function linkedinSendError(code: string | null | undefined, length?: numb
     return 'LinkedIn did not confirm the send. Check your chat with them on LinkedIn before sending again.';
   if (code === 'linkedin_needs_fresh_approval' || code === 'linkedin_never_auto')
     return 'LinkedIn messages go only on your tap. Press Send again.';
+  // a send at a time Orbit chose (pacing, switched off: docs/pacing.md), back as a draft at that time
+  if (code === NOT_SENT_LATER) return NOT_SENT_LATER_TEXT;
   if (code === 'linkedin_daily_cap')
     return 'You have sent as many LinkedIn messages as Orbit allows in a day. It resets at midnight.';
   if (code === 'linkedin_invite_daily_cap')
@@ -147,9 +149,14 @@ const SHARED_STOPS = new Set([
   'needs_input',
 ]);
 
+/** The server's code for a send Orbit had timed itself, put back as a draft at its time (pacing is off). */
+export const NOT_SENT_LATER = 'not_sent_later';
+export const NOT_SENT_LATER_TEXT = 'Orbit no longer sends at a time it picked. Send it when you are ready.';
+
 /** Why an email the student wrote did not go from Orbit, in words. */
 export function emailSendError(code: string | null | undefined): string {
   if (code && SHARED_STOPS.has(code)) return linkedinSendError(code);
+  if (code === NOT_SENT_LATER) return NOT_SENT_LATER_TEXT;
   if (code === 'no_email' || code === 'no_recipient')
     return 'Orbit has no email address for them yet. Add one on their page, then send.';
   if (code === 'bounced' || code === 'hard_bounce')

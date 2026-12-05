@@ -4,11 +4,11 @@ import { withFakeApi } from './fakeApi';
 import { loadDemo } from './helpers';
 
 /**
- * Plan 38: Send to many. Pick people on People, read the messages, and press one button; the pace for the emails waits
- * under More, and nothing else does. The queue under Drafts shows every email by day with Send now, Next day and Cancel; a
- * group's funnel and the reply switch are kept; the Chats page opens on the week's calls. In the demo, and on the fake
- * account where the server writes and holds each email, and holds each LinkedIn message the one click paced for its
- * own time after a calm pop-up (the fake server: nothing is sent anywhere).
+ * Plan 38: Send to many. Pick people on People, read the messages, and press one button: every message goes on that
+ * press, one after the other ("Sending 3 of 10"). Nothing is paced, spread or set up for later by Orbit (pacing is
+ * switched off, see docs/pacing.md). The clock beside Send all schedules every email for one time the student picks;
+ * LinkedIn messages stay drafts then. A group's funnel is kept; the Chats page opens on the week's calls. In the demo,
+ * and on the fake account where the server writes each draft (the fake server: nothing is sent anywhere).
  */
 
 async function pickRecruitersOrEveryone(page: Page, n?: number) {
@@ -28,84 +28,6 @@ async function pickRecruitersOrEveryone(page: Page, n?: number) {
 }
 
 test.describe('Send to many, in the demo (plan 38)', () => {
-  test('select people, read the messages, the pace under More, schedule, and the queue', async ({ page }) => {
-    test.setTimeout(180_000);
-    await loadDemo(page);
-    await pickRecruitersOrEveryone(page, 6);
-    await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
-    // the messages and one button: no numbered steps, and the pace is picked for them
-    await expect(page.getByTestId('send-many-schedule')).toHaveText(/^Send all \d+$/);
-    await expect(page.getByTestId('send-many-pace-steady')).toHaveCount(0);
-    await expect(page.getByTestId('send-many-row').first().getByTestId('draft-channel')).toHaveAttribute(
-      'data-channel',
-      'gmail',
-    );
-    // the pace waits under More, Steady picked; it is all the fold holds (no start day, no day plan, no reply choices)
-    await page.getByTestId('send-many-more').click();
-    const fold = page.getByTestId('send-many-when');
-    await expect(fold).toBeVisible();
-    await expect(page.getByTestId('send-many-pace-steady')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('send-many-pace-steady')).toHaveText('Steady, up to 8 a day, weekdays');
-    await expect(fold.getByRole('button')).toHaveCount(3);
-    await expect(fold.locator('input, textarea, [role="switch"]')).toHaveCount(0);
-    for (const id of ['send-many-start', 'send-many-plan', 'send-many-summary', 'send-many-replies'])
-      await expect(page.getByTestId(id)).toHaveCount(0);
-    await page.getByTestId('send-many-pace-gentle').click();
-    await expect(page.getByTestId('send-many-pace-gentle')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByTestId('send-many-pace-steady')).toHaveAttribute('aria-pressed', 'false');
-    await page.getByTestId('send-many-pace-steady').click();
-    // a message opens to be read and changed in place
-    await page
-      .getByTestId('send-many-row')
-      .first()
-      .getByRole('button', { name: /^Change the message to / })
-      .click();
-    await expect(page.getByTestId('send-many-editor')).toBeVisible();
-    // no dash and no exclamation mark in what the page says
-    const text = await page.getByTestId('send-many').innerText();
-    expect(text.split('\n').filter((l) => /[—–]|!(?!=)/.test(l))).toEqual([]);
-    // the plan grows while the demo still finds addresses: read the count once it has settled, so the number read is
-    // the number scheduled (a read a moment before the last address was found said 1 and 6 went)
-    const schedule = page.getByTestId('send-many-schedule');
-    const count = async () => Number((await schedule.innerText()).match(/\d+/)?.[0] ?? 0);
-    let n = 0;
-    await expect
-      .poll(
-        async () => {
-          const before = await count();
-          await page.waitForTimeout(1500);
-          n = await count();
-          return before === n && n > 0;
-        },
-        { timeout: 60_000 },
-      )
-      .toBe(true);
-    await schedule.click();
-    // more than the student's goal for the week (4 first messages): one plain question first
-    if (n > 4) {
-      await expect(page.getByTestId('send-many-confirm')).toContainText(
-        'more than your goal of 4 first messages',
-      );
-      await page.getByTestId('send-many-confirm-send').click();
-    }
-    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('send-many-done-first')).toContainText('The first email goes to');
-    await page.getByTestId('send-many-see-queue').click();
-    // the queue: one line with the count and Cancel all, then the emails by day with their times
-    await expect(page.getByTestId('drafts-scheduled')).toBeVisible();
-    await expect(page.getByTestId('queue-next')).toHaveText(`${n} ${n === 1 ? 'email' : 'emails'} scheduled`);
-    const items = page.getByTestId('scheduled-item');
-    await expect(items).toHaveCount(n);
-    // Next day moves one; Cancel makes one a draft again
-    await items.first().getByTestId('scheduled-move').click();
-    await expect(page.getByTestId('toasts')).toContainText('Moved to the next working day');
-    await items.first().getByTestId('scheduled-cancel').click();
-    await expect(items).toHaveCount(n - 1);
-    // Cancel all makes the rest drafts again
-    await page.getByTestId('queue-cancel-all').click();
-    await expect(page.getByTestId('scheduled-item')).toHaveCount(0);
-  });
-
   /** The number on the Send button once the messages have all been written. */
   async function settledCount(page: Page): Promise<number> {
     const schedule = page.getByTestId('send-many-schedule');
@@ -125,59 +47,131 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     return n;
   }
 
-  test('above the goal the confirm has a way out: the first 4, or spread at the goal; Send all stays (V-18)', async ({
+  /** The demo's messages Orbit holds for later, read from the browser's own store. */
+  async function queuedRows(
+    page: Page,
+  ): Promise<{ status: string; sendAt?: string; pickedTime?: boolean }[]> {
+    return page.evaluate(async () => {
+      const open = indexedDB.open('orbit');
+      const idb: IDBDatabase = await new Promise((res) => {
+        open.onsuccess = () => res(open.result);
+      });
+      const rows: { status: string; sendAt?: string; pickedTime?: boolean }[] = await new Promise((res) => {
+        const r = idb.transaction('outbound').objectStore('outbound').getAll();
+        r.onsuccess = () => res(r.result);
+      });
+      return rows.filter((r) => r.status === 'queued');
+    });
+  }
+
+  test('select people, read the messages, and Send all sends them on the press: no pace, nothing for later', async ({
     page,
   }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
-    await pickRecruitersOrEveryone(page, 8);
-    const n = await settledCount(page);
-    test.skip(n <= 4, 'the goal is 4 first messages a week; this run found no more than that');
-    await page.getByTestId('send-many-schedule').click();
-    const confirm = page.getByTestId('send-many-confirm');
-    await expect(confirm).toContainText('more than your goal of 4 first messages');
-    await expect(page.getByTestId('send-many-confirm-spread')).toHaveText('Spread them to match my goal');
-    await expect(page.getByTestId('send-many-confirm-first')).toHaveText('Send the first 4');
-    await expect(page.getByTestId('send-many-confirm-send')).toHaveText(`Send all ${n}`);
-    await expect(page.getByTestId('send-many-confirm-not-now')).toHaveText('Not now');
-    // the weeks it takes are read from the plan that would run
-    await expect(confirm).toContainText(/Spread to match your goal, they take about \d+ weeks/);
-    // no dash and no exclamation mark
-    const text = await confirm.innerText();
-    expect(text.split('\n').filter((l) => /[—–]|!(?!=)/.test(l))).toEqual([]);
-    // the first 4 go; the rest stay drafts in the batch, and the page says so
-    await page.getByTestId('send-many-confirm-first').click();
-    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('send-many-done-note')).toContainText(
-      `The other ${n - 4} are still in this batch. Nothing goes until you send them.`,
+    await pickRecruitersOrEveryone(page, 6);
+    await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
+    // the messages and one button, with the clock beside it; no pace anywhere, no More fold
+    await expect(page.getByTestId('send-many-schedule')).toHaveText(/^Send all \d+$/);
+    await expect(page.getByTestId('send-many-schedule-at')).toBeVisible();
+    for (const id of ['send-many-more', 'send-many-when', 'send-many-pace-steady', 'send-many-pace-line'])
+      await expect(page.getByTestId(id)).toHaveCount(0);
+    await expect(page.getByTestId('send-many')).not.toContainText(/pace|spread|over \d+ days/i);
+    await expect(page.getByTestId('send-many-row').first().getByTestId('draft-channel')).toHaveAttribute(
+      'data-channel',
+      'gmail',
     );
-    await page.getByTestId('send-many-see-queue').click();
-    await expect(page.getByTestId('queue-next')).toHaveText('4 emails scheduled');
-    await expect(page.getByTestId('scheduled-item')).toHaveCount(4);
+    // a message opens to be read and changed in place
+    await page
+      .getByTestId('send-many-row')
+      .first()
+      .getByRole('button', { name: /^Change the message to / })
+      .click();
+    await expect(page.getByTestId('send-many-editor')).toBeVisible();
+    // no dash and no exclamation mark in what the page says
+    const text = await page.getByTestId('send-many').innerText();
+    expect(text.split('\n').filter((l) => /[—–]|!(?!=)/.test(l))).toEqual([]);
+    // the plan grows while the demo still finds addresses: read the count once it has settled
+    const n = await settledCount(page);
+    await page.getByTestId('send-many-schedule').click();
+    // six is under Gmail's and LinkedIn's own daily limits: no question first, they go
+    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('send-many-confirm')).toHaveCount(0);
+    await expect(page.getByTestId('send-many-done')).toContainText(/sent/);
+    await expect(page.getByTestId('send-many-done-note')).toHaveCount(0);
+    // nothing was set up for later: Drafts has no Scheduled list and the outbox holds nothing
+    expect(await queuedRows(page)).toEqual([]);
+    await page.goto('inbox');
+    await expect(page.getByTestId('drafts-scheduled')).toHaveCount(0);
+    expect(n).toBeGreaterThan(0);
   });
 
-  test('"Spread them to match my goal" schedules every email, 4 a week (V-18)', async ({ page }) => {
+  test('Schedule send beside Send all: one time for every email, shown under Scheduled with Change and Cancel', async ({
+    page,
+  }) => {
     test.setTimeout(180_000);
     await loadDemo(page);
-    await pickRecruitersOrEveryone(page, 8);
+    await pickRecruitersOrEveryone(page, 4);
     const n = await settledCount(page);
-    test.skip(n <= 4, 'the goal is 4 first messages a week; this run found no more than that');
-    await page.getByTestId('send-many-schedule').click();
-    await page.getByTestId('send-many-confirm-spread').click();
+    // the clock opens a small picker: two quick picks, a date and a time, one Schedule button
+    await page.getByTestId('send-many-schedule-at').click();
+    const picker = page.getByTestId('send-many-schedule-at-picker');
+    await expect(picker).toBeVisible();
+    // the page's clock reads Tuesday 6 October, 10:00: tomorrow morning is Wednesday 8:00, Monday the 12th after it
+    await expect(picker.getByTestId('schedule-pick-tomorrow')).toHaveText(/Tomorrow morning\s*Wed 8:00 am/);
+    await expect(picker.getByTestId('schedule-pick-monday')).toHaveText(/Monday morning\s*Mon 8:00 am/);
+    await expect(picker.getByTestId('schedule-date')).toHaveValue('2026-10-07');
+    await expect(picker.getByTestId('schedule-time')).toHaveValue('08:00');
+    expect(await picker.innerText()).not.toMatch(/[—–!]/);
+    // a time already gone is refused in place, and nothing is scheduled
+    await picker.getByTestId('schedule-date').fill('2026-10-06');
+    await picker.getByTestId('schedule-time').fill('09:00');
+    await picker.getByTestId('schedule-confirm').click();
+    await expect(picker.getByTestId('schedule-error')).toHaveText('Pick a time later than now.');
+    expect(await queuedRows(page)).toEqual([]);
+    // Escape closes it, and it opens again
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await page.getByTestId('send-many-schedule-at').click();
+    // a typed time: Thursday 8 October, 9:30
+    await picker.getByTestId('schedule-date').fill('2026-10-08');
+    await picker.getByTestId('schedule-time').fill('09:30');
+    await picker.getByTestId('schedule-confirm').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('send-many-done-note')).toContainText(
-      /They go out over about \d+ weeks, 4 a week\./,
+    // every email at that one time, nothing spread; the LinkedIn ones (if any) stay drafts and the page says so
+    const rows = await queuedRows(page);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThanOrEqual(n);
+    const at = new Date(2026, 9, 8, 9, 30).toISOString();
+    for (const r of rows) {
+      expect(r.sendAt).toBe(at);
+      expect(r.pickedTime).toBe(true);
+    }
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      `${rows.length} ${rows.length === 1 ? 'email' : 'emails'} scheduled for Thu, Oct 8, 9:30 am`,
     );
+    if (rows.length < n)
+      await expect(page.getByTestId('send-many-done-linkedin')).toContainText('only emails can be scheduled');
+    // Drafts: the Scheduled list, every email on the one day
     await page.getByTestId('send-many-see-queue').click();
-    await expect(page.getByTestId('queue-next')).toHaveText(`${n} emails scheduled`);
+    await expect(page.getByTestId('drafts-scheduled')).toBeVisible();
+    await expect(page.getByTestId('queue-next')).toHaveText(
+      `${rows.length} ${rows.length === 1 ? 'email' : 'emails'} scheduled`,
+    );
     const items = page.getByTestId('scheduled-item');
-    await expect(items).toHaveCount(n);
-    // a goal of 4 a week is 2 a day at most: the queue lists many days, none of them holding more than 2
-    const perDay = await page
-      .getByTestId('queue-day')
-      .evaluateAll((els) => els.map((e) => e.querySelectorAll('[data-testid="scheduled-item"]').length));
-    expect(perDay.length).toBeGreaterThanOrEqual(Math.ceil(n / 2));
-    expect(Math.max(...perDay)).toBeLessThanOrEqual(2);
+    await expect(items).toHaveCount(rows.length);
+    await expect(page.getByTestId('queue-day')).toHaveCount(1);
+    await expect(page.getByTestId('scheduled-move')).toHaveCount(0);
+    // the time changes from the same picker
+    await items.first().getByTestId('scheduled-change-time').click();
+    await page.getByTestId('schedule-pick-tomorrow').click();
+    await expect(page.getByTestId('queue-day')).toHaveCount(rows.length > 1 ? 2 : 1);
+    // Cancel makes one a draft again; Cancel all the rest
+    await items.first().getByTestId('scheduled-cancel').click();
+    await expect(items).toHaveCount(rows.length - 1);
+    if (rows.length > 1) await page.getByTestId('queue-cancel-all').click();
+    await expect(page.getByTestId('scheduled-item')).toHaveCount(0);
+    expect(await queuedRows(page)).toEqual([]);
   });
 
   test('people already talking are left out and the page says so; Discard is one click with Undo (PL-1, PL-8)', async ({
@@ -328,57 +322,104 @@ async function signedInWithRecruiters(page: Page): Promise<{ api: FakeOrbitApi; 
   return { api, ids };
 }
 
+/** Signed in with the three recruiters, on Send to many with all three picked and every message written. */
+async function sendManyToRecruiters(page: Page): Promise<{ api: FakeOrbitApi; ids: string[] }> {
+  const r = await signedInWithRecruiters(page);
+  await page.goto('people?view=list&f=recruiters');
+  await expect(page.getByTestId('people-row')).toHaveCount(3);
+  await page.getByTestId('people-select').click();
+  await page.getByTestId('people-select-all').click();
+  await expect(page.getByTestId('people-selected-count')).toHaveText('3 selected');
+  await page.getByTestId('people-write-selected').click();
+  await expect(page.getByTestId('send-many')).toBeVisible();
+  await expect(page.getByTestId('send-many')).toContainText('Messages to 3 people');
+  await expect(page.getByTestId('send-many-schedule')).toHaveText('Send all 3', { timeout: 60_000 });
+  await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
+  return r;
+}
+
 test.describe('Send to many, on an account (plan 38)', () => {
-  test('the server writes each draft and holds each email for its time; the reply switch and the group go up', async ({
+  test('the server writes each draft and sends each email on the press; the group goes up, no reply switch', async ({
     page,
   }) => {
     test.setTimeout(180_000);
-    const { api, ids } = await signedInWithRecruiters(page);
-    await page.goto('people?view=list&f=recruiters');
-    await expect(page.getByTestId('people-row')).toHaveCount(3);
-    await page.getByTestId('people-select').click();
-    await page.getByTestId('people-select-all').click();
-    await expect(page.getByTestId('people-selected-count')).toHaveText('3 selected');
-    await page.getByTestId('people-write-selected').click();
-    await expect(page.getByTestId('send-many')).toBeVisible();
-    await expect(page.getByTestId('send-many')).toContainText('Messages to 3 people');
-    await page.getByTestId('send-many-more').click();
-    // Orbit never answers on its own: there is no switch to hand the replies to it
+    const { api, ids } = await sendManyToRecruiters(page);
+    // Orbit never answers on its own, and there is no pace to pick
     await expect(page.getByTestId('send-many-auto-replies')).toHaveCount(0);
-    await expect(page.getByTestId('send-many-schedule')).toBeEnabled({ timeout: 60_000 });
+    await expect(page.getByTestId('send-many-more')).toHaveCount(0);
     await page.getByTestId('send-many-schedule').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 emails sent');
     // the batch is named for who it went to
     await expect(page.getByTestId('send-many-done')).toContainText('Recruiters,');
-    // each one composed on the server, then approved there with its own time, all different, all ahead
+    // each one composed on the server, then approved there to go now: no time of Orbit's, nothing paced
     const composed = api.calls.filter((c) => c.route === '/drafts/compose');
     expect(composed.map((c) => c.body.personId).sort()).toEqual([...ids].sort());
     const approved = api.calls.filter((c) => c.route === '/drafts/approve');
     expect(approved).toHaveLength(3);
-    const times = approved.map((c) => Date.parse(String(c.body.sendAt)));
-    expect(new Set(times).size).toBe(3);
-    // ahead of the page's clock (the tests run the app on 6 October 2026, 10:00)
-    for (const t of times) expect(t).toBeGreaterThan(Date.parse('2026-10-06T10:00:00'));
-    // one recruiter a company a day: three companies, so the day holds all three, spaced apart
+    for (const c of approved) {
+      expect(c.body.sendAt).toBeUndefined();
+      expect(c.body.paced).toBeUndefined();
+      expect(c.body.pickedTime).toBeUndefined();
+    }
     const settings = api.calls.filter((c) => c.route === '/settings/profile').map((c) => c.body);
-    // and nothing hands the replies to Orbit behind the student's back
+    // nothing hands the replies to Orbit behind the student's back
     expect(settings.some((b) => 'autoReplies' in b || 'autoKinds' in b)).toBe(false);
     const funnels = settings.flatMap((b) => (b.replyFunnels as { personIds: string[] }[] | undefined) ?? []);
     expect(funnels.at(-1)?.personIds.sort()).toEqual([...ids].sort());
-    // the queue shows the server's held emails
+    // nothing waits under Scheduled
+    await page.goto('inbox');
+    await expect(page.getByTestId('drafts-scheduled')).toHaveCount(0);
+  });
+
+  test('Schedule send on an account: the server holds every email for the one time picked, marked as the student own', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { api } = await sendManyToRecruiters(page);
+    const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
+    await page.getByTestId('send-many-schedule-at').click();
+    await page.getByTestId('schedule-pick-tomorrow').click();
+    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+      '3 emails scheduled for Wed, Oct 7, 8:00 am',
+    );
+    // one time for all three, the student's own (the server keeps it as theirs and sends at it)
+    const at = new Date(2026, 9, 7, 8, 0).toISOString();
+    expect(approvals()).toHaveLength(3);
+    for (const c of approvals()) {
+      expect(c.body.sendAt).toBe(at);
+      expect(c.body.pickedTime).toBe(true);
+      expect(c.body.paced).toBeUndefined();
+    }
+    // the queue shows the server's held emails, on one day
     await page.getByTestId('send-many-see-queue').click();
-    await expect(page.getByTestId('scheduled-item')).toHaveCount(3);
-    // Next day asks the server for the new time
-    await page.getByTestId('scheduled-item').first().getByTestId('scheduled-move').click();
-    await expect.poll(() => api.calls.filter((c) => c.route === '/drafts/approve').length).toBe(4);
-    // Cancel asks the server to stop it
-    await page.getByTestId('scheduled-item').first().getByTestId('scheduled-cancel').click();
+    const items = page.getByTestId('scheduled-item');
+    await expect(items).toHaveCount(3);
+    await expect(page.getByTestId('queue-day')).toHaveCount(1);
+    // a new time asks the server again, still the student's own
+    await items.first().getByTestId('scheduled-change-time').click();
+    await page.getByTestId('schedule-pick-monday').click();
+    await expect.poll(() => approvals().length).toBe(4);
+    expect(approvals()[3]!.body).toMatchObject({
+      sendAt: new Date(2026, 9, 12, 8, 0).toISOString(),
+      pickedTime: true,
+    });
+    await expect(page.getByTestId('queue-day')).toHaveCount(2);
+    // Send now: it goes at once
+    await items.first().getByTestId('scheduled-send-now').click();
+    await expect.poll(() => approvals().length).toBe(5);
+    expect(approvals()[4]!.body.sendAt).toBeUndefined();
+    await expect(items).toHaveCount(2);
+    // Cancel asks the server to stop it, and it is a draft again
+    await items.first().getByTestId('scheduled-cancel').click();
     await expect.poll(() => api.calls.filter((c) => c.route === '/drafts/cancel').length).toBe(1);
+    await expect(items).toHaveCount(1);
   });
 });
 
 test.describe('Send to many, LinkedIn and email together (an account)', () => {
-  test('one click: the email scheduled as before, the LinkedIn messages paced after a calm pop-up, never a real send', async ({
+  test('one press sends the email and both LinkedIn messages now, each the student tap; nothing paced', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -386,7 +427,6 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     api.state.status.google.scopes = ['https://www.googleapis.com/auth/gmail.send'];
     api.state.linkedin.status = 'active';
     api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
-    // the student's day is the browser's: the page's clock reads Tuesday 10:00 there, inside their daytime
     api.state.user.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const at = '2026-10-01T12:00:00.000Z';
     const who = [
@@ -441,70 +481,23 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     const send = page.getByTestId('send-many-schedule');
     await expect(send).toHaveText('Send all 3', { timeout: 60_000 });
     await expect(send).toBeEnabled({ timeout: 60_000 });
-    await expect(page.getByTestId('send-many-pace-line')).toHaveText(
-      'LinkedIn messages go one at a time, a minute or two apart.',
-    );
-    const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
-
-    // the one click: a small pop-up first, with the count, the reason and the real estimate
+    // no pace line and no paced pop-up
+    await expect(page.getByTestId('send-many-pace-line')).toHaveCount(0);
     await send.click();
-    const dialog = page.getByRole('dialog', { name: 'Sending 2 LinkedIn messages' });
-    await expect(dialog).toBeVisible();
-    const lines = dialog.getByTestId('paced-line');
-    await expect(lines.nth(0)).toHaveText(
-      'Orbit sends them one at a time, a minute or two apart, so they read like you wrote each one. Sending them all at once can look automated to LinkedIn.',
-    );
-    await expect(lines.nth(1)).toHaveText(/^The first goes now; the last about \d+ minutes? from now\.$/);
-    await expect(dialog).toContainText('You can close this tab.');
-    await expect(dialog.getByTestId('paced-day')).toHaveCount(1);
-    // calm: no dash, no exclamation mark
-    expect(await dialog.innerText()).not.toMatch(/[—–!]/);
-    // Not now changes nothing
-    await dialog.getByTestId('paced-not-now').click();
-    await expect(dialog).toHaveCount(0);
-    expect(approvals()).toHaveLength(0);
-
-    // Send them: the email planned for its time, and both LinkedIn messages approved for their paced times
-    await send.click();
-    await page.getByTestId('paced-send').click();
+    await expect(page.getByRole('dialog', { name: /LinkedIn messages/ })).toHaveCount(0);
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId('send-many-done')).toContainText(
-      '1 email scheduled, 2 LinkedIn messages on their way',
-    );
-    // the progress line: the first went at the click, the next a minute or two later
-    await expect(page.getByTestId('paced-progress')).toHaveText(
-      /^1 of 2 sent\. Next in about \d+ minutes?\.$/,
-    );
-    const approved = approvals();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('1 email sent, 2 sent on LinkedIn');
+    await expect(page.getByTestId('paced-progress')).toHaveCount(0);
+    const approved = api.calls.filter((c) => c.route === '/drafts/approve');
     expect(approved).toHaveLength(3);
+    // each LinkedIn message is the student's own tap, now: confirmed, no time, not paced
     const linkedIn = approved.filter((c) => c.body.confirm === true);
     expect(linkedIn).toHaveLength(2);
-    // each one the student's own paced approval, with the time of the click and its own time
-    for (const c of linkedIn) {
-      expect(c.body.paced).toBe(true);
-      expect(typeof c.body.clickedAt).toBe('string');
-      expect(typeof c.body.sendAt).toBe('string');
+    for (const c of approved) {
+      expect(c.body.paced).toBeUndefined();
+      expect(c.body.sendAt).toBeUndefined();
     }
-    const times = linkedIn.map((c) => Date.parse(String(c.body.sendAt))).sort((a, b) => a - b);
-    // the first at the click, the second a random 45 to 120 seconds after it
-    expect(times[0]! - Date.parse(String(linkedIn[0]!.body.clickedAt))).toBeLessThan(5_000);
-    expect(times[1]! - times[0]!).toBeGreaterThanOrEqual(45_000);
-    expect(times[1]! - times[0]!).toBeLessThanOrEqual(120_000);
-    // the email went as before: a planned time, no confirmation
-    expect(approved.filter((c) => c.body.confirm !== true && c.body.sendAt)).toHaveLength(1);
-
-    // the waiting LinkedIn message is under Drafts, Scheduled next to the email, with Send now, Next day and Cancel
-    await page.getByTestId('send-many-see-queue').click();
-    await expect(page.getByTestId('queue-next')).toHaveText('1 email and 1 LinkedIn message scheduled');
-    const items = page.getByTestId('scheduled-item');
-    await expect(items).toHaveCount(2);
-    const li = items.filter({ has: page.locator('[data-channel="linkedin"]') });
-    await expect(li).toHaveCount(1);
-    await expect(li.getByTestId('scheduled-send-now')).toBeVisible();
-    await expect(li.getByTestId('scheduled-move')).toBeVisible();
-    // Cancel asks the server to stop it
-    await li.getByTestId('scheduled-cancel').click();
-    await expect.poll(() => api.calls.filter((c) => c.route === '/drafts/cancel').length).toBe(1);
-    await expect(page.getByTestId('queue-next')).toHaveText('1 email scheduled');
+    await page.goto('inbox');
+    await expect(page.getByTestId('drafts-scheduled')).toHaveCount(0);
   });
 });

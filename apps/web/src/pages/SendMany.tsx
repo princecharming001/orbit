@@ -398,10 +398,11 @@ function SendManyNow() {
     await db.batches.update(batch.id, { scheduledAt: new Date().toISOString() });
     const byDraft = new Map(goable.map((d) => [d.id, d]));
     const out: Outcome[] = [
-      ...r.map((o): Outcome =>
-        o.ok
-          ? { draftId: o.id, ok: true, channel: 'gmail' }
-          : { draftId: o.id, ok: false, error: o.error, channel: byDraft.get(o.id)?.channel ?? 'gmail' },
+      ...r.map(
+        (o): Outcome =>
+          o.ok
+            ? { draftId: o.id, ok: true, channel: 'gmail' }
+            : { draftId: o.id, ok: false, error: o.error, channel: byDraft.get(o.id)?.channel ?? 'gmail' },
       ),
       ...goable
         .filter((d) => d.channel !== 'gmail')
@@ -421,14 +422,7 @@ function SendManyNow() {
 
   if (done && batch)
     return (
-      <Done
-        user={user}
-        batch={batch}
-        out={outcomes ?? []}
-        rows={rows ?? []}
-        before={before}
-        at={pickedAt}
-      />
+      <Done user={user} batch={batch} out={outcomes ?? []} rows={rows ?? []} before={before} at={pickedAt} />
     );
 
   const total = goEmails.length + goLinkedIn.length;
@@ -987,23 +981,25 @@ function Done({
   const title = at
     ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} scheduled for ${whenWords(at)}`
     : [
-    emails.length ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} sent` : '',
-    sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
-  ]
-    .filter(Boolean)
-    .join(', ');
+        emails.length ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} sent` : '',
+        sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
   return (
     <div className="max-w-[760px]" data-testid="send-many-done">
       <PageHeader title={title || 'Nothing went'} subtitle={batch.name} />
       {overLimit.length > 0 && (
         <p className="text-[13.5px] text-ink-2" data-testid="send-many-done-note">
-          {overLimit.length === 1 ? '1 stays a draft' : `${overLimit.length} stay drafts`}: over today's limit.
-          Send {overLimit.length === 1 ? 'it' : 'them'} from Drafts tomorrow.
+          {overLimit.length === 1 ? '1 stays a draft' : `${overLimit.length} stay drafts`}: over today's
+          limit. Send {overLimit.length === 1 ? 'it' : 'them'} from Drafts tomorrow.
         </p>
       )}
       {liStayed.length > 0 && (
         <p className="text-[13.5px] text-ink-2" data-testid="send-many-done-linkedin">
-          {liStayed.length === 1 ? '1 LinkedIn message stays a draft' : `${liStayed.length} LinkedIn messages stay drafts`}
+          {liStayed.length === 1
+            ? '1 LinkedIn message stays a draft'
+            : `${liStayed.length} LinkedIn messages stay drafts`}
           : only emails can be scheduled.
         </p>
       )}
@@ -1040,7 +1036,7 @@ function Done({
             Back to People
           </ButtonLink>
         )}
-        {bad.length > 0 && (
+        {(bad.length > 0 || (at && emails.length > 0)) && (
           <ButtonLink to="/inbox" variant="secondary" data-testid="send-many-see-queue">
             Open Drafts
           </ButtonLink>
