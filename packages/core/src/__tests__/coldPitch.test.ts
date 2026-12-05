@@ -201,6 +201,118 @@ describe('never flagged', () => {
   });
 });
 
+describe('prospecting questions from strangers (the "Who should I message today?" rows that got through)', () => {
+  // the owner's examples, paraphrased: each a first message from someone the student never wrote to
+  const PITCHES: [string, string, Omit<ColdPitchInput, 'messages'>?][] = [
+    ['marketing channels', "What's feeling hardest right now: SEO, paid, or tying channels back to revenue?"],
+    [
+      'payroll',
+      'Hi Anish, was wondering if payroll is mostly automated for your team, or does it still take a lot of time?',
+    ],
+    [
+      'form routing',
+      'When an entry comes in through the get-discovered form, how does it get routed to whoever responds?',
+    ],
+    [
+      'data and outreach tools',
+      'Before you commit or spend more on data, outreach tools etc, would you be against taking a look at what we built?',
+    ],
+    ['product discovery', 'How are you handling product discovery across markets today?'],
+    [
+      'hiring for a venture',
+      "Curious, as you're building your new venture, are you planning to grow your team locally or remotely?",
+    ],
+    [
+      'scaling companies',
+      'What has helped you keep execution moving while building and scaling companies?',
+      { title: 'Founder & CEO' },
+    ],
+  ];
+
+  it.each(PITCHES)('flags %s', (_what, text, o) => {
+    const v = verdict(theirs(text), o);
+    expect(v.pitch).toBe(true);
+    expect(v.reasons.join(' ')).not.toMatch(/[!—]/);
+  });
+
+  it('flags "Worth comparing notes on this?" after an earlier hook from the same person', () => {
+    const v = verdict(
+      theirs('How are you handling product discovery across markets today?', 'Worth comparing notes on this?'),
+    );
+    expect(v.pitch).toBe(true);
+    expect(v.reasons).toContain('Kept asking with no answer');
+  });
+
+  it('flags a founder sending stock questions into silence, even with no vendor word', () => {
+    const v = verdict(theirs('Quick question for you.', 'Worth comparing notes on this?', 'Curious?'), {
+      title: 'Co-founder',
+      headline: 'Founder at Northwind',
+    });
+    expect(v.pitch).toBe(true);
+  });
+
+  it('still flags after a brief reply from the student', () => {
+    const v = verdict([
+      msg('in', 'Hi Anish, was wondering if payroll is mostly automated for your team?'),
+      msg('out', 'Thanks!'),
+      msg('in', 'Would you be against taking a quick look at a demo?'),
+    ]);
+    expect(v.pitch).toBe(true);
+  });
+
+  it('keeps the real ones', () => {
+    for (const text of [
+      "Hey Anish how's it going?",
+      'Yo is it true you can skip school in Washington?',
+      // a real question to the student, low priority but real
+      'Are there any suitable job openings in your company, and how can I apply?',
+    ]) {
+      const v = verdict(theirs(text));
+      expect(v.pitch, text).toBe(false);
+      expect(notVolunteered({}, v), text).toBe(false);
+    }
+    // a student with a founder-ish title asking for a role is still not a pitch
+    expect(
+      verdict(theirs('Are there any suitable job openings in your company, and how can I apply?'), {
+        title: 'Student, founder of a campus club',
+      }).pitch,
+    ).toBe(false);
+  });
+
+  it('one weak word is not enough', () => {
+    for (const text of [
+      'Curious how your semester is going?',
+      'How does your team handle the case comp next week?',
+      'Saw your post about the demo day, congrats. What did you build?',
+    ])
+      expect(verdict(theirs(text)).pitch, text).toBe(false);
+  });
+
+  it('never flags someone the student wrote to first, whatever they ask', () => {
+    for (const [, text, o] of PITCHES) {
+      const v = verdict([msg('out', 'Hi, could I ask you about your work?'), msg('in', text)], o);
+      expect(v.pitch).toBe(false);
+      expect(v.unsure).toBe(false);
+    }
+  });
+
+  it('never flags someone with a real exchange, or met, or marked close', () => {
+    const text = PITCHES[1]![1];
+    expect(
+      verdict([
+        msg('in', text),
+        msg(
+          'out',
+          'Ha, I am a student, but my club does run payroll for its tutors by hand. How do other clubs do it?',
+        ),
+        msg('in', 'Most use a spreadsheet, honestly.'),
+      ]).pitch,
+    ).toBe(false);
+    expect(verdict(theirs(text), { met: true }).pitch).toBe(false);
+    expect(verdict(theirs(text), { warm: true }).pitch).toBe(false);
+  });
+});
+
 describe('a tax strategy pitch to business owners, bumped for months (the case that got through)', () => {
   const pitch = [
     msg(
