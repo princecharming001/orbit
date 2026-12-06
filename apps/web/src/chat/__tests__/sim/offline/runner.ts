@@ -174,7 +174,7 @@ Hey Hi Hello Good Morning Afternoon Evening Monday Tuesday Wednesday Thursday Fr
 April May June July August September October November December Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Mon Tue Wed
 Thu Fri Sat Sun ET PT CT MT UTC AM PM Zoom Meet Mail Contacts Export Import CSV ZIP PDF Word URL OK Stage Stages Chat Chats
 Coffee Card Cards Brief Strength Score Closeness Close Tie Ties Pick Skip Snooze Dismiss Undo Move Moved Moving First Message
-Messages Bump Nudge Referral Intro Introduction Introductions Warm-up Warm Up Research Dossier Sources Memory Autonomy Level
+Messages Bump Nudge Referral Intro Introduction Introductions Warm-up Warm-intro Warm Up Research Dossier Sources Memory Autonomy Level
 Smart Quick New Next Last Not Now Yes No Done Later More Less All None Everything Some Any Each Both Top Plus Name Email Phone
 Title Company Companies Role School University College Student Students Recruiter Recruiting Internship Internships Job Jobs
 Product Manager Engineer Designer Analyst Associate Partner Founder Director Head Lead Senior Staff Principal Intern APM PM SWE
@@ -627,10 +627,15 @@ async function renderCard(
       for (const o of readChoices(env.data)) chips.push({ label: o.label, message: o.message });
     // a stand-in for height (jsdom has no layout): the header, each list item, paragraph and person row, a
     // textarea's lines, and the row of next steps
+    // a route drawn on one line ("You › Maya › Daniel") is one row, however many people are on it
     const rows =
       1 +
-      host.querySelectorAll('li, p, h3, tr, [data-testid$="-row"], div.flex.items-center.min-w-0.gap-2\\.5')
-        .length +
+      [
+        ...host.querySelectorAll(
+          'li, p, h3, tr, [data-testid$="-row"], div.flex.items-center.min-w-0.gap-2\\.5',
+        ),
+      ].filter((el) => !el.closest('[data-testid="route-chain"]')).length +
+      host.querySelectorAll('[data-testid="route-chain"]').length +
       [...host.querySelectorAll('textarea')].reduce((n, t) => n + Math.ceil((t.value.length || 1) / 80), 0) +
       (host.querySelector('[data-testid="next-steps"]') ? 1 : 0);
     const text = [...host.querySelectorAll<HTMLElement>('*')]

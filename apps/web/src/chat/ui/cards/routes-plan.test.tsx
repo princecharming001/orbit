@@ -161,6 +161,9 @@ describe('one person the student knows', () => {
     expect(cards()[2]!.querySelector('[data-role="route-ask"]')?.textContent).toBe('Ask Ana for an intro');
     await click(cards()[1]!.querySelector<HTMLElement>('[data-route-pick]'));
     expect(opened()).toEqual([cards()[1]]);
+    // the open one closes on its ring
+    await click(cards()[1]!.querySelector<HTMLElement>('[data-route-pick]'));
+    expect(opened()).toEqual([]);
   });
 
   it('the buttons do what they did: a draft to them, or the intro ask to the first person', async () => {

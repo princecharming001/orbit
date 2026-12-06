@@ -381,7 +381,8 @@ function PersonRoutes({
                   path={x.path}
                   index={i}
                   selected={i === picked}
-                  onSelect={() => setPicked(i)}
+                  // one open at a time; a click on the open one closes it
+                  onSelect={() => setPicked((at) => (at === i ? -1 : i))}
                   target={target}
                   named={named}
                   village={x.village}
