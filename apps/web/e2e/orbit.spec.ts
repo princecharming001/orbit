@@ -2797,37 +2797,13 @@ test.describe('Discover: a feed of new people', () => {
     const picks = page.getByTestId('suggest-card');
     await expect(picks.first()).toBeVisible();
     await expect(picks.first().getByTestId('suggest-action')).toHaveCount(1);
-    // new people have photos, a reason and their scores
+    // new people have photos and a reason
     const first = cards.first();
     await expect(first.locator('img').first()).toBeVisible();
     await expect(first.getByTestId('found-reason')).not.toBeEmpty();
-    await expect(first.getByRole('meter', { name: 'Match' })).toBeVisible();
-    // three meters on every card, each five segments lit by band like a signal meter, the number for screen readers
-    for (const name of ['Match', 'Reach', 'Reply odds']) {
-      const meter = first.getByRole('meter', { name });
-      await expect(meter).toBeVisible();
-      await expect(meter.getByTestId('meter-segment')).toHaveCount(5);
-      const value = Number(await meter.getAttribute('aria-valuenow'));
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThanOrEqual(100);
-      const lit = await meter.locator('[data-testid="meter-segment"][data-lit="true"]').count();
-      expect(lit).toBe(value > 0 ? Math.min(5, Math.max(1, Math.ceil(value / 20))) : 0);
-      await expect(meter).toHaveAttribute('aria-valuetext', new RegExp(`^${value} out of 100`));
-    }
-    await expect(page.getByTestId('discover-sort-odds')).toContainText('Reply odds');
-    // the sort: by one meter (highest first), and back to best first
-    const feed = page.getByTestId('discover-feed');
-    const reachOf = async () =>
-      (await feed
-        .getByRole('meter', { name: 'Reach' })
-        .evaluateAll((els) => els.map((e) => Number(e.getAttribute('aria-valuenow'))))) as number[];
-    await page.getByTestId('discover-sort-reach').click();
-    await expect(page).toHaveURL(/by=reach/);
-    await expect(page.getByTestId('discover-sort-reach')).toHaveAttribute('aria-checked', 'true');
-    const sortedReach = await reachOf();
-    expect(sortedReach).toEqual([...sortedReach].sort((x, y) => y - x));
-    await page.getByTestId('discover-sort-best').click();
-    await expect(page).not.toHaveURL(/by=/);
+    // no Match, Reach or Reply odds meters and no sort by them: the order is Orbit's, said in the reason (on purpose)
+    await expect(first.getByRole('meter')).toHaveCount(0);
+    await expect(page.getByTestId('discover-filters')).toHaveCount(0);
     // nobody is suggested with nothing behind them, and no pick is justified by a count of mutual connections
     await expect(page.getByTestId('discover-feed')).not.toContainText(
       /That's all Orbit knows|Not much known/,
@@ -2892,12 +2868,6 @@ test.describe('Discover: a feed of new people', () => {
     const card = (await page.getByTestId('found-card').first().boundingBox())!;
     expect(card.x).toBeGreaterThanOrEqual(0);
     expect(card.x + card.width).toBeLessThanOrEqual(376);
-    // the three meters sit side by side inside the card, with their labels whole
-    const meters = page.getByTestId('found-card').first().getByTestId('found-scores');
-    const mb = (await meters.boundingBox())!;
-    expect(mb.x + mb.width).toBeLessThanOrEqual(card.x + card.width);
-    await expect(meters.getByRole('meter')).toHaveCount(3);
-    await expect(meters.getByText('Reply odds', { exact: true })).toBeVisible();
     // the keyboard reaches a card's actions
     await page.getByTestId('found-card').first().getByTestId('found-primary').focus();
     await expect(page.getByTestId('found-card').first().getByTestId('found-primary')).toBeFocused();
@@ -2932,11 +2902,7 @@ test.describe('Wide screens use the room', () => {
     expect(cb.x).toBeGreaterThan(sb.x + sb.width - 1);
     // the page is wider than the old 1120px column
     await page.goto('discover');
-    const scores = page.getByTestId('rec-scores').first();
-    await expect(scores).toBeVisible();
-    await expect(scores.getByRole('meter', { name: 'Match' })).toBeVisible();
-    await expect(scores.getByRole('meter', { name: 'Reach' })).toBeVisible();
-    await expect(scores.getByRole('meter', { name: 'Reply odds' })).toBeVisible();
+    await expect(page.getByTestId('rec-card').first().getByRole('meter')).toHaveCount(0);
     // people in the network are on Discover only for a specific reason: never with "that's all Orbit knows"
     await expect(page.getByTestId('rec-card').first()).toBeVisible();
     for (const t of await page.getByTestId('rec-card').allInnerTexts())
