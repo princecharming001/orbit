@@ -20,8 +20,32 @@ concurrency:
 # Every job runs on Ubuntu 24.04, not ubuntu-latest: once ubuntu-latest moved to 26.04, Playwright 1.56 could not
 # install Chromium there and every end-to-end job failed before a test ran. Move up together with Playwright.
 jobs:
+  # A change reaches main as a fast-forward of a pull request, so main's commit is the very commit that pull request's
+  # run already tested. When that run passed every job, this run does not repeat the tests: the jobs below skip, and
+  # the site is built and published at once (about 4 minutes instead of about 25). Any commit that was not tested this
+  # way (a push straight to main, a merge commit) has no such run, and every job below runs and gates the deploy.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      done: ${{ steps.passed.outputs.done }}
+    steps:
+      - id: passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&event=pull_request&status=success&per_page=100" \
+            -q '[.workflow_runs[] | select(.path == ".github/workflows/deploy.yml")] | length')
+          echo "passed pull request runs for this commit: $n"
+          if [ "${n:-0}" -gt 0 ]; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
+
   # lint, types, the committed Edge Function bundles and every package's unit tests but the two long suites (below)
   checks:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -47,11 +71,20 @@ jobs:
   # 16 for the web suite and 8 for the server suite: as long as the slowest browser shard, so every release waited
   # for them. Side by side the wait is the web suite alone, and each still has its machine to itself.
   unit:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        suite: ['@orbit/web', '@orbit/supabase-tests']
+        # each suite is cut into parts that run on machines of their own, so the wait is a part, not the whole suite
+        include:
+          - { suite: '@orbit/web', shard: '1/4' }
+          - { suite: '@orbit/web', shard: '2/4' }
+          - { suite: '@orbit/web', shard: '3/4' }
+          - { suite: '@orbit/web', shard: '4/4' }
+          - { suite: '@orbit/supabase-tests', shard: '1/2' }
+          - { suite: '@orbit/supabase-tests', shard: '2/2' }
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -60,12 +93,14 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Unit tests (${{ matrix.suite }})
-        run: pnpm --filter ${{ matrix.suite }} test
+      - name: Unit tests (${{ matrix.suite }}, part ${{ matrix.shard }})
+        run: pnpm --filter ${{ matrix.suite }} test --shard=${{ matrix.shard }}
 
   # The build the browser tests run against, made once and handed to every machine that tests it (it used to be made
   # five times, once per machine). The same job downloads the test browser once, so the machines below find it saved.
   e2e-build:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -110,14 +145,15 @@ jobs:
         if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --filter @orbit/web exec playwright install chromium
 
-  # the browser tests, split four ways and run at once: each machine takes a quarter of them, test by test
+  # the browser tests, split six ways and run at once: each machine takes a sixth of them, test by test
   e2e:
-    needs: e2e-build
+    needs: [tested, e2e-build]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -147,8 +183,8 @@ jobs:
       - name: Install Playwright browsers
         if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --filter @orbit/web exec playwright install --with-deps chromium
-      - name: End-to-end tests (part ${{ matrix.shard }} of 4)
-        run: pnpm --filter @orbit/web exec playwright test --project=app --fully-parallel --shard=${{ matrix.shard }}/4
+      - name: End-to-end tests (part ${{ matrix.shard }} of 6)
+        run: pnpm --filter @orbit/web exec playwright test --project=app --fully-parallel --shard=${{ matrix.shard }}/6
         env:
           ORBIT_BASE: /${{ github.event.repository.name }}/
       - name: Keep the traces of failed end-to-end tests
@@ -162,7 +198,8 @@ jobs:
   # Frame times depend on the machine, so on shared CI runners they are measured and reported but never block the
   # deploy. Run `pnpm e2e` locally for the enforced limits.
   perf:
-    needs: e2e-build
+    needs: [tested, e2e-build]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
@@ -198,10 +235,17 @@ jobs:
         env:
           ORBIT_BASE: /${{ github.event.repository.name }}/
 
-  # the site, built once every check has passed
+  # the site, built once every check has passed (a job skipped because the pull request already passed it counts)
   build:
     needs: [checks, unit, e2e]
+    if: >-
+      ${{ !cancelled()
+      && contains(fromJSON('["success","skipped"]'), needs.checks.result)
+      && contains(fromJSON('["success","skipped"]'), needs.unit.result)
+      && contains(fromJSON('["success","skipped"]'), needs.e2e.result) }}
     runs-on: ubuntu-24.04
+    outputs:
+      bundle: ${{ steps.bundle.outputs.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -230,6 +274,8 @@ jobs:
           # VITE_ORBIT_API is set to https://<ref>.supabase.co/functions/v1/orbit-api, after Orbit's Google OAuth client
           # is configured (plan 16 §21 H2). Empty until then, and the app runs in local mode as before.
           VITE_ORBIT_API: ${{ vars.VITE_ORBIT_API }}
+      - id: bundle
+        run: echo "name=$(grep -o 'assets/index-[^"]*\.js' apps/web/dist/index.html | head -n 1)" >> "$GITHUB_OUTPUT"
       # Pages replaces the whole site on a deploy: the live site's files come along, so a tab opened before this deploy
       # still loads the parts it asks for later (best effort; scripts/keep-previous-assets.mjs)
       - name: Keep the live site's files for open tabs
@@ -256,3 +302,15 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      # the job ends once the live domain really serves this build, so "deployed" means "live"
+      - name: The live site serves this build
+        if: vars.ORBIT_BASE == '/'
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "https://tryorbit.today/?v=$GITHUB_SHA" | grep -q "${{ needs.build.outputs.bundle }}"; then
+              echo "live: ${{ needs.build.outputs.bundle }}"; exit 0
+            fi
+            sleep 10
+          done
+          echo "the live site did not serve ${{ needs.build.outputs.bundle }} within 5 minutes" >&2
+          exit 1
