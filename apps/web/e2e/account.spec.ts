@@ -733,6 +733,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       // LinkedIn refuses the next one, sent bare: said in its own words in the composer, and they are saved instead
       api.state.linkedin.connectError = 'weekly_limit';
       await lena.getByTestId('find-add').click();
+      await expect(composer.getByTestId('connect-note')).toHaveValue(/Lena/);
       await composer.getByTestId('connect-note').fill('');
       await composer.getByTestId('connect-follow-up').fill('');
       await composer.getByTestId('connect-send').click();

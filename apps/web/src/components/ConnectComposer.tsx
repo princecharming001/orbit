@@ -53,6 +53,7 @@ export function ConnectFields({
   outOfNotes,
   idBase,
   noteLabel = 'Note',
+  noteAria,
   noteAside,
   followAside,
   followLine,
@@ -73,6 +74,8 @@ export function ConnectFields({
   outOfNotes?: boolean;
   idBase: string;
   noteLabel?: string;
+  /** the note box's name for a screen reader, when it differs from the label shown */
+  noteAria?: string;
   /** beside the note's label, right: the count by default */
   noteAside?: ReactNode;
   /** beside the follow-up's label, right */
@@ -91,7 +94,8 @@ export function ConnectFields({
 }) {
   const box = flat
     ? 'mt-1 resize-y !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0'
-    : 'mt-1 resize-none !text-[14px] !leading-[1.55] max-sm:!text-[16px]';
+    : // each box as tall as its words (a whole note reads without scrolling), within bounds
+      'mt-1 resize-none !text-[14px] !leading-[1.55] max-sm:!text-[16px] [field-sizing:content] min-h-[5.5rem] max-h-[13rem]';
   const count = note.length;
   const counter = (
     <span
@@ -133,7 +137,7 @@ export function ConnectFields({
           autoFocus={autoFocusNote && !outOfNotes}
           placeholder="No note"
           className={cx(box, outOfNotes && '!bg-canvas-2 !text-ink-3 cursor-not-allowed select-none')}
-          aria-label={noteLabel}
+          aria-label={noteAria ?? noteLabel}
           aria-describedby={outOfNotes ? `${idBase}-out` : undefined}
           data-testid={noteTestId}
         />
@@ -248,10 +252,12 @@ export function ConnectComposer({
     void connectWords(me, who)
       .catch(() => ({ note: '', followUp: '' }))
       .then((w) => {
-        if (!live || typed.current) return;
+        if (!live) return;
+        setFilled(true);
+        // the student was quicker: their words stay
+        if (typed.current) return;
         setNote(w.note);
         setFollowUp(w.followUp);
-        setFilled(true);
         void betterConnectWords(me, who)
           .catch(() => undefined)
           .then((b) => {

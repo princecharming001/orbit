@@ -1474,6 +1474,7 @@ export function DraftEditor({
             }
             outOfNotes={noteGreyed}
             refusedNote={trouble === 'note_limit'}
+            noteAria="Message body"
             edge={false}
           />
         ) : (
@@ -2163,6 +2164,7 @@ function AfterAcceptSteps({
   sendsNow,
   outOfNotes,
   refusedNote,
+  noteAria,
   edge = true,
 }: {
   draft: OutboundMessage;
@@ -2177,6 +2179,8 @@ function AfterAcceptSteps({
   outOfNotes?: boolean;
   /** LinkedIn refused these words as a note: with no follow-up kept yet, they are kept to go once they accept */
   refusedNote?: boolean;
+  /** the note box's name for a screen reader (the full editor keeps "Message body", as for any message) */
+  noteAria?: string;
   /** hairlines above and below (a chat card); the full editor's sheet has its own */
   edge?: boolean;
 }) {
@@ -2227,6 +2231,7 @@ function AfterAcceptSteps({
         noteId={bodyId}
         followId={`${bodyId}-follow`}
         noteLabel="Connection note"
+        noteAria={noteAria}
         flat
         noteTestId="draft-note"
         followTestId="draft-follow-up"
