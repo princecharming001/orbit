@@ -7,7 +7,12 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
-import { canMessageDirectly, connectOffer, sendConnectionRequestNow } from '../engine/connectDoIt';
+import {
+  canMessageDirectly,
+  connectOffer,
+  linkedinActivityNow,
+  sendConnectionRequestNow,
+} from '../engine/connectDoIt';
 import { composeDraft } from '../engine/drafts';
 import { useNextActions } from '../engine/nextActions';
 import { refreshSyncStatus } from '../engine/serverSync';
@@ -88,7 +93,14 @@ async function mount() {
   await until(() => !!q('strip-card'), 'the tile');
 }
 
-async function charlize(over: Partial<Person> = {}, chat?: Partial<CoffeeChat>) {
+/**
+ * Charlize, active on LinkedIn by default (only an active person is offered a warm-up; `linkedinActivity` is the field
+ * the one reader, `linkedinActivityNow`, reads on this base).
+ */
+async function charlize(
+  over: Partial<Person> & { linkedinActivity?: string } = {},
+  chat?: Partial<CoffeeChat>,
+) {
   const person = {
     id: P,
     userId: user.id,
@@ -108,6 +120,7 @@ async function charlize(over: Partial<Person> = {}, chat?: Partial<CoffeeChat>) 
     sources: ['manual'],
     isHuman: true,
     tags: [],
+    linkedinActivity: 'active',
     // added just now: the strip suggests the first message to people added by hand in the last days
     createdAt: new Date(Date.now() - 60_000).toISOString(),
     updatedAt: AT,
@@ -215,6 +228,28 @@ describe('Do it on a connection request', () => {
     expect(await connectOffer(user, P)).toBe('send');
     await db.chats.update('8d4f2a3b-5c6e-4f70-9b1c-2d3e4f5a6b7c', { warmUp: undefined });
     expect(await connectOffer(user, P)).toBe('warm_up_first');
+  });
+
+  it('goes straight to the request when their LinkedIn activity is unknown or quiet, and asks only when active', async () => {
+    await charlize({ linkedinActivity: undefined });
+    expect(await connectOffer(user, P)).toBe('send');
+    await db.people.update(P, { linkedinActivity: 'quiet' } as never);
+    expect(await connectOffer(user, P)).toBe('send');
+    await db.people.update(P, { linkedinActivity: 'active' } as never);
+    expect(await connectOffer(user, P)).toBe('warm_up_first');
+    expect(linkedinActivityNow({})).toBe('unknown');
+    expect(linkedinActivityNow({ linkedinActivity: 'sometimes' })).toBe('unknown');
+    expect(linkedinActivityNow({ linkedinActivity: 'quiet' })).toBe('quiet');
+  });
+
+  it('Do it on someone whose activity is unknown sends at once, with no question', async () => {
+    await charlize({ linkedinActivity: undefined });
+    await mount();
+    await click(q('strip-do'));
+    await until(() => !!q('connect-sent'), 'the result');
+    expect(q('connect-ask')).toBeNull();
+    expect(noteApprovals()).toHaveLength(1);
+    expect(approvals().some((c) => c.body.afterAccept === true)).toBe(true);
   });
 
   it('skips the question for someone the student really knows', async () => {

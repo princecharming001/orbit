@@ -50,10 +50,24 @@ async function requestWaiting(personId: string): Promise<boolean> {
   return chats.some((c) => !!c.connectionRequestedAt && !c.archivedAt);
 }
 
+/** How active someone is on LinkedIn: frequent recent posts (`active`), few or none (`quiet`), or not known. */
+export type LinkedInActivity = 'active' | 'quiet' | 'unknown';
+
+/**
+ * The ONE place the card reads how active a person is on LinkedIn. Nothing on this base records it yet, so it reads an
+ * optional `linkedinActivity` on the person and answers `unknown` for everything else. Point this one function at the
+ * shared reader (`linkedinActivityOf`, the warm-up rule's) when that lands.
+ */
+export function linkedinActivityNow(person: { linkedinActivity?: unknown }): LinkedInActivity {
+  const a = person.linkedinActivity;
+  return a === 'active' || a === 'quiet' ? a : 'unknown';
+}
+
 /**
  * What Do it does first: `warm_up_first` shows the quiet "Warm up first?" line, `send` goes straight to the request.
- * A warm-up is offered only for someone the student has not warmed up before (no warm-up running or done) and when
- * Orbit offers one for them: the same test the Warm up button on their page uses (`orbitRunsWarmUp`).
+ * A warm-up is worth offering only for someone known to be active on LinkedIn (`linkedinActivityNow`: unknown and
+ * quiet go straight to the request), not warmed up before (no warm-up running or done), when Orbit offers one for
+ * them: the same test the Warm up button on their page uses (`orbitRunsWarmUp`).
  */
 export async function connectOffer(
   user: Pick<User, 'id'>,
@@ -61,6 +75,7 @@ export async function connectOffer(
 ): Promise<'warm_up_first' | 'send'> {
   const person = await db.people.get(personId);
   if (!person || canMessageDirectly(person) || (await requestWaiting(personId))) return 'send';
+  if (linkedinActivityNow(person) !== 'active') return 'send';
   const chats = await db.chats.where('personId').equals(personId).toArray();
   if (chats.some((c) => !!c.warmUp || c.stage === 'warming')) return 'send';
   return (await orbitRunsWarmUp(user, personId).catch(() => false)) ? 'warm_up_first' : 'send';
