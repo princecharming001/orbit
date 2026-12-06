@@ -224,10 +224,10 @@ describe('a card hands its steps to the turn', () => {
     }
     expect(host.textContent).not.toMatch(/next steps/i);
     // after the cards and the words, before the copy and retry row
-    const after = (a: Element, b: Element) =>
+    const follows = (a: Element, b: Element) =>
       !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(after($('[data-testid="result-person"]')!, row)).toBe(true);
-    expect(after(row, turn.querySelector('[data-testid="turn-actions"]')!)).toBe(true);
+    expect(follows($('[data-testid="result-person"]')!, row)).toBe(true);
+    expect(follows(row, turn.querySelector('[data-testid="turn-actions"]')!)).toBe(true);
   });
 
   it('one row with the model suggestions: its wording wins a duplicate, and four is the most', async () => {

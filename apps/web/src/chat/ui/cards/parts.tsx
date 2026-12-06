@@ -9,8 +9,8 @@ import { createContext, type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, cx, LinkedInMark, PickCircle } from '../../../ui';
 import type { ResultEnvelope, StepRun } from '../../types';
-import { useStepGo } from './stepGo';
 import { CardSuggestions, useOfferSteps } from './Suggestions';
+import { useStepGo } from './stepGo';
 
 /**
  * Which card holds each draft's editor (draft id to tool use id): the newest one in the thread, so the same draft is
