@@ -13,7 +13,8 @@ import { NextActionStrip } from './NextActionStrip';
 
 /**
  * The suggestion strip on Drafts: each tile says the exact action, the X puts that one away in one click (kept as a
- * dismissal row, which syncs) with Undo, and the check opens exactly that message on the right channel.
+ * dismissal row, which syncs) with Undo, and the check opens exactly that message on the right channel (a LinkedIn
+ * connection request is done on the tile itself instead).
  */
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,6 +48,7 @@ async function student() {
     email: `${userId}@example.com`,
     name: 'Sam Lee',
     timezone: 'UTC',
+    majors: [],
   } as unknown as User);
   const person = (o: Partial<Person> & Pick<Person, 'id' | 'displayName'>): Person =>
     ({
@@ -55,6 +57,7 @@ async function student() {
       isHuman: true,
       sources: ['manual'],
       emails: [],
+      tags: [],
       strength: 0,
       createdAt: now,
       updatedAt: now,
@@ -163,10 +166,22 @@ describe('the next actions strip', () => {
   it('the check opens exactly that message, on its channel', async () => {
     const userId = await student();
     await mount(userId);
-    await act(async () => all('strip-do')[1]!.click());
+    await act(async () => all('strip-do')[0]!.click());
     await until(() => where.path.startsWith('/people/'), 'the person page');
-    expect(where.path).toBe(`/people/${userId}-lena?draft=outreach&channel=linkedin`);
+    expect(where.path).toBe(`/people/${userId}-isa?draft=outreach&channel=gmail`);
     // nothing was sent or drafted by the click itself
+    expect(await db.outbound.where('userId').equals(userId).count()).toBe(0);
+  });
+
+  it('Do it on a LinkedIn connection request opens nothing: the card answers in place (components/ConnectDoIt.test.tsx)', async () => {
+    const userId = await student();
+    await mount(userId);
+    await act(async () => all('strip-do')[1]!.click());
+    // this student has no LinkedIn connected: one plain line and the one step, on the card, no page
+    await until(() => !!document.querySelector('[data-testid="connect-refused"]'), 'the card line');
+    expect(where.path).toBe('/inbox');
+    expect(document.querySelector('[data-testid="connect-fix"]')!.textContent).toBe('Connect LinkedIn');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(await db.outbound.where('userId').equals(userId).count()).toBe(0);
   });
 
