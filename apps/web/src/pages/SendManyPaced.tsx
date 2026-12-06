@@ -29,6 +29,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
+import { FitTextarea } from '../components/FitTextarea';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
 import { previewText } from '../components/previewText';
@@ -75,7 +76,6 @@ import {
   Modal,
   PageHeader,
   Skeleton,
-  Textarea,
   useToast,
   Working,
 } from '../ui';
@@ -936,8 +936,8 @@ function OwnPreview({
     <div className="mt-4 rounded-[10px] bg-canvas-2/60 p-3.5 text-[13.5px]" data-testid="send-many-preview">
       <div className="mb-1 text-[12.5px] text-ink-3">For {first.person.firstName}, it reads</div>
       {d.channel === 'gmail' && d.subject && <div className="font-medium">{d.subject}</div>}
-      <p className="whitespace-pre-line text-ink-2 line-clamp-6">
-        {previewText(d.bodyFinal ?? d.bodyDraft, 360)}
+      <p className="whitespace-pre-line text-ink-2" data-testid="send-many-preview-body">
+        {d.bodyFinal ?? d.bodyDraft}
       </p>
       {short.length > 0 && (
         <p className="mt-2 text-[12.5px] text-warn">
@@ -981,9 +981,9 @@ function TemplateEditor({
         placeholder="Subject, for the emails"
         data-testid="send-many-template-subject"
       />
-      <Textarea
+      <FitTextarea
         ref={body}
-        rows={8}
+        minRows={8}
         value={template.body}
         onChange={(e) => onChange({ ...template, body: e.target.value })}
         aria-label="Your message"
@@ -1109,8 +1109,8 @@ function MessageRow({
                 className="h-8 text-[13.5px]"
               />
             )}
-            <Textarea
-              rows={Math.min(10, Math.max(4, text.split('\n').length + 1))}
+            <FitTextarea
+              minRows={4}
               value={text}
               autoFocus
               onChange={(e) => setText(e.target.value)}
