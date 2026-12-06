@@ -11,7 +11,7 @@ import {
   draftWarmUpComment,
   fitNote,
   generateDraft,
-  LINKEDIN_NOTE_MAX,
+  LINKEDIN_NOTE_TARGET,
   MAX_WORDS,
   overlapsBusy,
   promiseLine,
@@ -349,9 +349,9 @@ describe('outreach', () => {
     );
     expect(ref.d.subject).toBe('Mei Chen suggested I write to you');
   });
-  it('LinkedIn note stays under 300 characters and carries the ask; connected person gets a message instead', () => {
+  it('LinkedIn note stays within 200 characters and carries the ask; connected person gets a message instead', () => {
     const n = check(base({ channel: 'linkedin' }));
-    expect(n.d.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_MAX);
+    expect(n.d.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     expect(n.d.bodyShort).toMatch(/Hi Priya, Cornell junior here/);
     expect(n.d.bodyShort).not.toMatch(/fellow|Cornell University/i);
     expect(n.d.bodyShort).toMatch(/20 minutes/);
@@ -1007,11 +1007,12 @@ describe('audit round 1 regressions', () => {
         },
       }),
     );
-    expect(long.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_MAX);
+    expect(long.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     expect(long.bodyShort).toMatch(/[.?!a-z]$/);
     const words = long.bodyShort!.split(/\s+/);
     expect(long.bodyShort!.replace(/[.,?!]/g, ' ')).toContain(words.at(-1)!.replace(/[.,?!]/g, ''));
-    expect(fitNote('one two three four five six', 12)).toBe('one two');
+    // a cut ends as a sentence: whole words, closed with a period
+    expect(fitNote('one two three four five six', 12)).toBe('one two.');
     const alum = generateDraft(base({ channel: 'linkedin' }));
     expect(alum.bodyShort).toMatch(/Cornell/);
     expect(alum.bodyShort).not.toMatch(/fellow Cornell University|Cornell University/i);
@@ -1424,7 +1425,7 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
         },
       }),
     );
-    expect(long.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_MAX);
+    expect(long.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     expect(long.bodyShort).toMatch(/\?/); // the ask survives
     expect(long.bodyShort).toMatch(/Alex$/); // and the sign-off
     expect(long.bodyShort).not.toMatch(/fellow|University of Michigan/);
@@ -1461,7 +1462,7 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
     expect(noted.bodyShort).toMatch(
       /Read your post making the point that junior engineers should own a metric/,
     );
-    expect(noted.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_MAX);
+    expect(noted.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     const bare = generateDraft(base({ person: dana, chat: { warmUpDone: 2, commentedOnPost: true } }));
     expect(bare.needsInput).toEqual([]);
     expect(bare.body).toMatch(/I saw you're a software engineer at Stripe\./);

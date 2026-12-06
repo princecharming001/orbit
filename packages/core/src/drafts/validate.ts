@@ -1,15 +1,9 @@
 import type { Channel, MessageKind, PersonFact } from '../types';
 import { brokenNeverRules } from './neverDo';
 import { schoolShort } from './phrasing';
+import { LINKEDIN_NOTE_MAX, LINKEDIN_NOTE_TARGET } from './note';
 import type { DraftOutput } from './templates';
-import {
-  BANNED_PHRASES,
-  BANNED_SUBJECT_PATTERNS,
-  LINKEDIN_NOTE_MAX,
-  MAX_WORDS,
-  MIN_WORDS,
-  wordsIn,
-} from './templates';
+import { BANNED_PHRASES, BANNED_SUBJECT_PATTERNS, MAX_WORDS, MIN_WORDS, wordsIn } from './templates';
 
 export interface ValidationIssue {
   code:
@@ -215,7 +209,7 @@ export function validateDraft(
   if (wc > max + 25) issues.push({ code: 'too_long', detail: `${wc} words, aim for ${max}`, blocking: true });
   else if (wc > max)
     issues.push({ code: 'too_long', detail: `${wc} words, aim for ${max}`, blocking: false });
-  // a LinkedIn connection note is capped near 200 to 300 characters: short is right, only a near-empty one is not
+  // a LinkedIn connection note is short by rule (200 written, 300 at most by hand): only a near-empty one is not right
   const note = opts.channel === 'linkedin' && opts.kind === 'outreach' && body.length <= LINKEDIN_NOTE_MAX;
   if (note ? body.length < 100 : wc < MIN_WORDS[limitKind])
     issues.push({
@@ -330,7 +324,8 @@ export function validateDraft(
     });
   if (d.subject && BANNED_SUBJECT_PATTERNS.some((re) => re.test(d.subject!)))
     issues.push({ code: 'banned_subject', detail: d.subject, blocking: true });
-  if (d.bodyShort && d.bodyShort.length > LINKEDIN_NOTE_MAX)
+  // a note Orbit writes is 200 characters at most (the student's own typing is judged at send, at LinkedIn's 300)
+  if (d.bodyShort && d.bodyShort.length > LINKEDIN_NOTE_TARGET)
     issues.push({
       code: 'linkedin_note_too_long',
       detail: `${d.bodyShort.length} characters`,
