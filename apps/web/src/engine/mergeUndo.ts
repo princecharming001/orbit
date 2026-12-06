@@ -182,12 +182,12 @@ export interface MergedEntry {
   id: string;
   /** the person who was kept */
   personId: string;
+  /** the person folded into them */
+  mergedId: string;
   name: string;
   at: string;
   /** Orbit merged them itself, or the student did */
   by: 'orbit' | 'student';
-  /** kept on Orbit's server (an Orbit account): undone there */
-  server?: boolean;
 }
 
 /**
@@ -219,6 +219,7 @@ export async function listMerged(userId: string, now = new Date()): Promise<Merg
     out.push({
       id: r.id,
       personId: p.id,
+      mergedId: String(r.metadata?.merged ?? ''),
       name: p.displayName,
       at: r.createdAt,
       by: r.actor === 'user' ? 'student' : 'orbit',
@@ -312,4 +313,21 @@ export async function undoMerge(userId: string, auditId: string, now = new Date(
   await recomputePersonStrength(survivorId, now).catch(() => undefined);
   await recomputePersonStrength(mergedId, now).catch(() => undefined);
   return 'undone';
+}
+
+/**
+ * A merge can be taken back for 30 days. After that what was kept to undo it is dropped (the audit row stays), so the
+ * store does not grow for ever. Returns how many were dropped.
+ */
+export async function dropOldMergeRecords(now = new Date()): Promise<number> {
+  const since = new Date(now.getTime() - MERGED_LIST_DAYS * 86_400_000).toISOString();
+  const prefix = journalKey('');
+  const keys = (await db.kv.where('key').startsWith(prefix).primaryKeys()) as string[];
+  const old: string[] = [];
+  for (const key of keys) {
+    const rec = await db.audit.get(key.slice(prefix.length));
+    if (!rec || rec.createdAt <= since) old.push(key);
+  }
+  if (old.length) await db.kv.bulkDelete(old);
+  return old.length;
 }

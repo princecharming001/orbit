@@ -1271,7 +1271,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(names).toHaveCount(2);
     for (const n of await names.all()) expect(await n.getAttribute('href')).toMatch(/\/people\//);
     await merge.getByTestId('people-duplicate-merge').click();
-    await expect(merge.getByRole('alertdialog')).toContainText(/cannot be undone/i);
+    await expect(merge.getByRole('alertdialog')).toContainText(/undo this on People for 30 days/i);
     await merge.getByRole('button', { name: /^cancel$/i }).click();
     await expect(merge.getByTestId('people-duplicate-confirm')).toHaveCount(0);
     await openDrafts(page);
@@ -3373,15 +3373,41 @@ test.describe('Morning brief', () => {
     await expect(names).toHaveCount(2);
     expect(await names.first().getAttribute('href')).toMatch(/\/people\//);
     expect(await names.nth(1).getAttribute('href')).toMatch(/\/people\//);
-    // merging asks first, since it cannot be undone; the safe answer is the main button
+    // merging asks first, and says it can be taken back; the safe answer is the main button
     await expect(pair.getByTestId('people-duplicate-keep')).toHaveText('Different people');
     await pair.getByTestId('people-duplicate-merge').click();
-    await expect(pair.getByRole('alertdialog')).toContainText(/cannot be undone/i);
+    await expect(pair.getByRole('alertdialog')).toContainText(/undo this on People for 30 days/i);
     await pair.getByRole('button', { name: /^cancel$/i }).click();
     // opening the second record shows their page
     await names.nth(1).click();
     await expect(page).toHaveURL(/\/people\/[^/?]+/);
     await expect(page.getByTestId('people-duplicates-dialog')).toHaveCount(0);
+    // a merge can be taken back: the same line lists it, Undo asks once, and both people are there again
+    await page.goto('people');
+    const people = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as { __orbitDb: { people: { count(): Promise<number> } } }
+        ).__orbitDb.people.count(),
+      );
+    const before = await people();
+    await page.getByTestId('people-duplicates').click();
+    await page.getByTestId('people-duplicate-merge').first().click();
+    await page.getByTestId('people-duplicate-confirm').click();
+    await expect(page.getByTestId('people-duplicates-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('people-duplicates')).toHaveText('1 merged by you');
+    expect(await people()).toBe(before - 1);
+    await page.getByTestId('people-duplicates').click();
+    const row = page.getByTestId('people-merged-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(/ · merged today/);
+    await row.getByTestId('people-merged-undo').click();
+    await expect(row).toContainText(/two people again\?/);
+    await row.getByTestId('people-merged-confirm').click();
+    await expect(page.getByTestId('toasts')).toContainText(/is two people again\./);
+    // nothing left to answer (the two are marked different people) and nothing merged: no line
+    await expect(page.getByTestId('people-duplicates')).toHaveCount(0);
+    expect(await people()).toBe(before);
   });
 });
 

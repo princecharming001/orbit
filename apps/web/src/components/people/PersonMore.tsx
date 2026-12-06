@@ -514,7 +514,7 @@ function MergeDuplicates({
               >
                 <p className="text-[13px]">
                   Merge {other.displayName} into {person.displayName}? Their emails, notes and chats are
-                  combined under {person.displayName}. This cannot be undone.
+                  combined under {person.displayName}. You can undo this on People for 30 days.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button
