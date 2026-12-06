@@ -1440,8 +1440,11 @@ export async function routesToPerson(ctx: ToolContext, personId: string): Promis
         warmIntros,
         why: WARMER_ROUTES_WHY,
         ...(known ? { said: known } : {}),
-        // the student's own tie when it is Warm or better: the card writes to them first, the routes are other ways in
-        ...(direct && !direct.cold ? { direct: { score: Math.round(direct.score * 100) } } : {}),
+        // the student's own tie, by its number: Warm or better, the card writes to them first and the routes are other
+        // ways in; a fainter one left out of the routes above (they wrote before) is one more route on the card
+        ...(direct && (!direct.cold || !shown.includes(direct))
+          ? { direct: { score: Math.round(direct.score * 100) } }
+          : {}),
       },
       {
         target: personRef(target),

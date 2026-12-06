@@ -166,7 +166,7 @@ describe('the routes to several people card', () => {
     expect(names).toHaveLength(1);
     expect(names[0]!.textContent).toBe('Daniel Okafor');
     expect(names[0]!.getAttribute('href')).toBe('/people/p1');
-    const path = rows[0]!.querySelector('[data-testid="reach-path"]')!;
+    const path = rows[0]!.querySelector<HTMLElement>('[data-testid="reach-path"]')!;
     expect(path.dataset.selected).toBe('true');
     expect(path.querySelector('[data-testid="reach-hop-name"]')?.getAttribute('href')).toBe('/people/p9');
     expect(path.querySelector('[data-testid="reach-path-score"]')?.getAttribute('data-word')).toBe(

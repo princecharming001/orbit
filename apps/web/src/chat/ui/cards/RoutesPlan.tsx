@@ -19,6 +19,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, Loader2, Map as MapIcon } from 'lucide-react';
 import { type ReactNode, useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { routeScore } from '../../../components/map/RouteBadge';
 import { RouteCard } from '../../../components/map/RouteCard';
 import { StrengthRing } from '../../../components/map/StrengthRing';
 import { db } from '../../../db/schema';
@@ -102,27 +103,39 @@ export function directPathOf(toId: string, score: number): WarmReachPath {
 
 /**
  * The ways in to one person: the student's own tie when it is Warm or better (`direct`), the routes best first, and
- * the Warm-intro service's intros no route goes through (listed apart, as the Map lists them).
+ * the Warm-intro service's intros no route goes through (listed apart, as the Map lists them). A fainter tie of their
+ * own is one of the routes, where its number puts it, as on the Map.
  */
 export function routePlan(entry: Entry): { direct?: WarmReachPath; routes: PlanRoute[]; rest: WarmIntro[] } {
   const to = entry.to;
   const { rows, rest } = rowsFrom(entry.routes, entry.warmIntros);
   // the tool's word that the student knows them; with no number it is a Warm tie, the least it can be
-  const direct = to && entry.direct ? directPathOf(to.id, entry.direct.score ?? WARM_TIE) : undefined;
-  const routes = rows
-    // the tie itself is the row above the routes, never a route of its own beside them
-    .filter(({ r }) => !(direct && r.hops.length <= 1))
-    .map(({ r, w }, i): PlanRoute => {
+  const tie = to && entry.direct ? directPathOf(to.id, entry.direct.score ?? WARM_TIE) : undefined;
+  const direct = tie && routeScore(tie) >= WARM_TIE ? tie : undefined;
+  const ways = rows
+    // the tie itself is the row above the routes, or one route, never both
+    .filter(({ r }) => !(tie && r.hops.length <= 1))
+    .map(({ r, w }): Omit<PlanRoute, 'key'> => {
       const via = r.hops.length > 1 ? r.hops[0] : undefined;
-      const path = reachPathOf(r);
       return {
-        key: `r${i}:${r.hops.map((h) => h.id ?? h.name).join('>')}`,
-        // after a tie the student writes to first, the routes through others are the other ways in
-        path: direct ? { ...path, other: i === 0 ? 'first' : 'more' } : path,
+        path: reachPathOf(r),
         ...(via ? { via: { id: w?.introducerId ?? via.id, name: via.name } } : {}),
         ...(w ? { village: { way: introWay(w, false) } } : {}),
       };
     });
+  if (tie && !direct) {
+    // never a higher number after a lower one
+    const at = ways.findIndex((x) => x.path.score < tie.score);
+    ways.splice(at < 0 ? ways.length : at, 0, { path: tie });
+  }
+  const routes = ways.map(
+    (x, i): PlanRoute => ({
+      ...x,
+      key: `r${i}:${x.path.hops.map((h) => h.toId).join('>')}`,
+      // after a tie the student writes to first, the routes through others are the other ways in
+      path: direct ? { ...x.path, other: i === 0 ? 'first' : 'more' } : x.path,
+    }),
+  );
   return { ...(direct ? { direct } : {}), routes, rest };
 }
 

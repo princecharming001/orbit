@@ -250,6 +250,23 @@ describe('one person the student does not know', () => {
     await click(cards()[1]);
     expect(cards()[1]!.querySelector('[data-role="route-write"]')?.textContent).toBe('Draft message');
   });
+
+  it('a tie under Warm that the routes left out (they wrote before) is one route where its number puts it', async () => {
+    await render(
+      routesEnv({
+        direct: { score: 30 },
+        routes: [route('Maya Chen', 'p9', 0.36), route('Lee Park', 'p8', 0.26)],
+      }),
+      { panel: true },
+    );
+    expect($('[data-testid="routes-direct"]')).toBeNull();
+    expect($('[data-testid="reach-other-ways"]')).toBeNull();
+    expect($$('[data-testid="reach-path-score"]').map((r) => [r.dataset.score, r.dataset.word])).toEqual([
+      ['36', 'Possible route'],
+      ['30', 'Light tie'],
+      ['26', 'Possible route'],
+    ]);
+  });
 });
 
 describe('routes to several people', () => {
