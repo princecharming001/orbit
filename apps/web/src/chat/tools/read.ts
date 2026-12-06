@@ -75,6 +75,7 @@ import {
   WARMER_ROUTES_WHY,
 } from '../../engine/graph';
 import { linkedInLiveStatus } from '../../engine/linkedinLive';
+import { linkedinFactsForMany } from '../../engine/linkedinReach';
 import { mailAddress } from '../../engine/mailAddress';
 import { namedPeopleLabel, previewNoteMatch } from '../../engine/notes';
 import { ownFacts } from '../../engine/ownFacts';
@@ -1258,18 +1259,19 @@ export const getDraft = defineTool({
     const draft = await requireDraft(ctx, input.draftId);
     const person = await db.people.get(draft.personId);
     const body = draft.bodyFinal ?? draft.bodyDraft;
-    const [env, issues, allowed, chats, direct, link] = await Promise.all([
+    const [env, issues, allowed, linkedinFacts, direct, link] = await Promise.all([
       draftEnvelope(draft),
       reviewDraft(ctx.user, draft, body, draft.subject),
       checkSendAllowed(ctx.user.id, draft.personId, draft.channel, draft.kind, ctx.now, {
         chatId: draft.chatId,
         excludeMessageId: draft.id,
       }),
-      db.chats.where('personId').equals(draft.personId).toArray(),
+      // the one LinkedIn rule's facts: their conversations there and Orbit's chats (core linkedin/reach.ts)
+      linkedinFactsForMany(draft.userId, [draft.personId]).then((m) => m.get(draft.personId) ?? {}),
       googleSendActive(ctx.user.id),
       handoffLink(ctx.user, draft.id),
     ]);
-    const connectionNote = isConnectionNote(draft, person, chats);
+    const connectionNote = isConnectionNote(draft, person, linkedinFacts);
     const card = draft.suggestionId ? await db.suggestions.get(draft.suggestionId) : undefined;
     const detail = {
       ...draftRef(draft, person),

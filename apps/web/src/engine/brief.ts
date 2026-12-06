@@ -71,6 +71,7 @@ import {
   retireIntroductionQuestion,
   staleIntroductionQuestion,
 } from './introductions';
+import { messageableOnLinkedIn } from './linkedinReach';
 import { mailAddress } from './mailAddress';
 import { noteMatchCandidate } from './notes';
 import { isNonPerson, peopleActedOn } from './people';
@@ -1135,7 +1136,9 @@ export async function buildDraftContext(
       isAlumni: person.isAlumni,
       relationshipType: person.relationshipType,
       strength: person.strength,
-      linkedinConnected: !!person.linkedinConnectedOn,
+      // LinkedIn lets the student write to them: a connection, or a conversation already open with them, whatever
+      // their degree (the one rule, core linkedin/reach.ts). Only a real connection has a date
+      linkedinConnected: await messageableOnLinkedIn(person),
       linkedinConnectedAt: person.linkedinConnectedOn,
       previousOrg: previous?.nameRaw,
       previousTitle: previous?.title,
@@ -1311,9 +1314,10 @@ function bodyFor(
   out: ReturnType<typeof generateDraft>,
   channel: 'gmail' | 'linkedin',
   kind: MessageKind,
+  /** LinkedIn lets the student write to them (`messageableOnLinkedIn`): a connection, or an open conversation */
   connected: boolean,
 ): string {
-  // LinkedIn: a connection note (<= 300 chars) for people we are not connected to; a message otherwise
+  // LinkedIn: a connection note (<= 300 chars) for someone the student cannot write to yet; a message otherwise
   if (channel === 'linkedin' && kind === 'outreach' && out.bodyShort && !connected) return out.bodyShort;
   return out.body;
 }
@@ -1366,7 +1370,7 @@ export async function draftForSuggestion(
     // a reply in an existing thread keeps the thread's subject; anything else carries the subject the template
     // wrote for its kind (never a generic "Quick question" on a check-in or a thank-you)
     subject: externalThreadId && kind !== 'outreach' ? undefined : out.subject,
-    bodyDraft: bodyFor(out, channel, kind, !!person.linkedinConnectedOn),
+    bodyDraft: bodyFor(out, channel, kind, await messageableOnLinkedIn(person)),
     status: 'draft',
     generatedBy,
     claims: out.claims,
@@ -1491,7 +1495,7 @@ export async function draftMessage(
     toLinkedinUrl: person.linkedinUrl,
     subject: forGoal ? (written === 'gmail' ? forGoal.subject : undefined) : out.subject,
     bodyDraft:
-      grouped ?? (forGoal ? forGoal.body : bodyFor(out, written, kind, !!person.linkedinConnectedOn)),
+      grouped ?? (forGoal ? forGoal.body : bodyFor(out, written, kind, await messageableOnLinkedIn(person))),
     status: 'draft',
     generatedBy: grouped || forGoal ? 'template' : generatedBy,
     claims: forGoal || grouped ? undefined : out.claims,
@@ -1600,7 +1604,12 @@ export async function regenerateDraft(
   const changes: Partial<OutboundMessage> = {
     // the student's own subject stays when their text is kept
     subject: msg.externalThreadId || merged ? msg.subject : (out.subject ?? msg.subject),
-    bodyDraft: bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, !!person.linkedinConnectedOn),
+    bodyDraft: bodyFor(
+      out,
+      msg.channel as 'gmail' | 'linkedin',
+      msg.kind,
+      await messageableOnLinkedIn(person),
+    ),
     bodyFinal: merged,
     bodyFinalHash: undefined,
     generatedBy,
@@ -1720,7 +1729,7 @@ export async function fillWhyThemGaps(user: User, now = new Date()): Promise<num
     if (placeholderIn(out.body) || out.needsInput.some((n) => n !== 'resume' && n !== 'post')) continue;
     await db.outbound.update(d.id, {
       subject: d.externalThreadId ? d.subject : (out.subject ?? d.subject),
-      bodyDraft: bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+      bodyDraft: bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, await messageableOnLinkedIn(person)),
       bodyFinal: undefined,
       bodyFinalHash: undefined,
       generatedBy,
@@ -1767,7 +1776,7 @@ export async function refreshPendingDrafts(
       {},
       chat,
     );
-    const body = bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn);
+    const body = bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, await messageableOnLinkedIn(person));
     if (body === d.bodyDraft) continue;
     if (out.needsInput.length > (d.needsInput?.length ?? 0)) continue;
     await db.outbound.update(d.id, {
@@ -1817,7 +1826,12 @@ export async function refreshDatedDrafts(user: User, now = new Date()): Promise<
         now,
       );
       if (out.needsInput.length > (d.needsInput?.length ?? 0)) continue;
-      const body = bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn);
+      const body = bodyFor(
+        out,
+        d.channel as 'gmail' | 'linkedin',
+        d.kind,
+        await messageableOnLinkedIn(person),
+      );
       await db.outbound.update(d.id, {
         draftedAt: now.toISOString(),
         ...(body === d.bodyDraft

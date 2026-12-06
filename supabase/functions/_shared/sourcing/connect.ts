@@ -41,6 +41,7 @@ import {
 import type { CoffeeChat } from '@orbit/core/types';
 import { HttpError } from '../http.ts';
 import { iso } from '../rows.ts';
+import { linkedinReachOf } from '../sending/reach.ts';
 import { requestTargets } from '../sending/requests.ts';
 import { inviteCapReached, keepWrittenDraft, STUCK_SENDING_MS } from '../sending/send.ts';
 import { linkedinInvite } from '../sending/transport.ts';
@@ -186,6 +187,9 @@ export async function connectSourced(
   const memberId = p.linkedin_member_id ?? found.memberId ?? null;
   if (!memberId && !p.linkedin_slug) return saved('no_profile');
   if (p.linkedin_connected_on || found.degree === 1) return notSent('already_connected');
+  // a conversation is already open with them, whatever their degree (the one rule, core linkedin/reach.ts): the
+  // student writes to them there, so no request goes. A note sent to be kept stays a plain draft, ready as a message
+  if ((await linkedinReachOf(db, userId, p)).messageable) return saved('can_message');
 
   // 3. a request already asked for: nothing is sent twice
   // who on LinkedIn the marker names: their profile name when Orbit has it, else their member id

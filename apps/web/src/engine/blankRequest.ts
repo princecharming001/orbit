@@ -19,6 +19,7 @@ import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { followUpFor, saveFollowUp } from './afterAccept';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
+import { messageableOnLinkedIn } from './linkedinReach';
 import { applyStage } from './stages';
 
 /** LinkedIn gives a free account its few notes a month: a refusal is remembered this long, then Orbit tries again. */
@@ -104,6 +105,10 @@ export async function sendRequestWithoutNote(
   const first = person.firstName || person.displayName.split(/\s+/)[0] || 'them';
   if (person.doNotContact)
     return { ok: false, error: 'They asked not to be contacted, so Orbit sends nothing.' };
+  // a conversation is already open with them, whatever their degree (core linkedin/reach.ts): no request goes, the
+  // words are a message. A connection keeps the path below, which marks the message ready.
+  if (!person.linkedinConnectedOn && (await messageableOnLinkedIn(person)))
+    return { ok: false, error: `You can already message ${first} on LinkedIn. Send this as a message.` };
   const words = await wordsToKeep(draft, body);
   const way = await linkedInSendWay(user, person, draft.id, { now: true });
   if (!way.inApp) return { ok: false, error: way.text ?? 'Orbit cannot send LinkedIn requests from here.' };

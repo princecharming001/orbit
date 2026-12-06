@@ -23,6 +23,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
+import { useMessageableOnLinkedIn } from '../engine/linkedinReach';
 import { useSession } from '../state/session';
 import { closeWarmUpPlan, useWarmUpPlan } from '../state/warmUpPlan';
 import { Avatar, Button, Chip, cx, Modal } from '../ui';
@@ -102,6 +103,11 @@ export function warmUpPlanRows(o: {
   person: Pick<Person, 'firstName' | 'displayName' | 'linkedinConnectedOn'>;
   now: Date;
   tz?: string;
+  /**
+   * the student can already write to them on LinkedIn (a connection, or an open conversation, whatever their degree:
+   * core linkedin/reach.ts), so there is no connection request step. Unset: read from the connection alone
+   */
+  messageable?: boolean;
 }): PlanRow[] {
   const plan = o.chat.warmUp;
   if (!plan) return [];
@@ -203,7 +209,7 @@ export function warmUpPlanRows(o: {
   // the first message last: it waits for the student's Send, whoever ran the steps
   const on = o.chat.stage === 'warming' || auto?.status === 'done' || !!o.chat.firstOutreachAt;
   if (on) {
-    const connected = !!o.person.linkedinConnectedOn;
+    const connected = o.messageable ?? !!o.person.linkedinConnectedOn;
     rows.push({
       key: 'message',
       kind: 'message',
@@ -264,13 +270,14 @@ export function WarmUpPlanView({
   const canAuto = useAutoWarmUp(user);
   const { stop, stopping } = useStopWarmUp(user);
   const { start, busy } = useStartWarmUp();
+  const messageable = useMessageableOnLinkedIn(person);
   const plan = chat.warmUp;
   if (!plan) return null;
   const auto = plan.auto;
   const first = person.firstName || 'them';
   const running = auto?.status === 'running';
   const warming = chat.stage === 'warming';
-  const rows = warmUpPlanRows({ chat, person, now, tz: user.timezone });
+  const rows = warmUpPlanRows({ chat, person, now, tz: user.timezone, messageable });
   const open = plan.actions.some((a) => !a.doneAt && !a.skippedAt);
   const canStop = running || (warming && !auto && open) || (warming && auto?.status === 'stopped' && open);
   const canHandOver = warming && canAuto && !running && auto?.status !== 'done' && open;
@@ -323,7 +330,7 @@ export function WarmUpPlanView({
           now,
           tz: user.timezone,
           chat,
-          connected: !!person.linkedinConnectedOn,
+          connected: messageable,
         })}
         auto={!!auto && auto.status !== 'stopped'}
       />

@@ -356,7 +356,10 @@ export function FindPeople({
       toast.push({
         text: r.reason ?? 'No connection request was sent. Saved to People instead.',
         // a request already out, or someone already connected, is not a failure
-        tone: r.code === 'already_requested' || r.code === 'already_connected' ? 'neutral' : 'bad',
+        tone:
+          r.code === 'already_requested' || r.code === 'already_connected' || r.code === 'can_message'
+            ? 'neutral'
+            : 'bad',
         ttl: 9000,
       });
   };

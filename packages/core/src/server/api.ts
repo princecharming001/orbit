@@ -305,6 +305,8 @@ export type SourceConnectCode =
   /** a request from the student to them is already out: nothing is sent twice */
   | 'already_requested'
   | 'already_connected'
+  /** a LinkedIn conversation is already open with them, whatever their degree: they are written to, not asked */
+  | 'can_message'
   /** Orbit has no LinkedIn profile for them */
   | 'no_profile'
   /** LinkedIn could not find the profile */
@@ -344,6 +346,7 @@ export interface SourceConnectResponse {
 export const SOURCE_CONNECT_REASONS: Record<SourceConnectCode, string> = {
   already_requested: 'You already sent them a connection request. Saved to People.',
   already_connected: 'You are already connected on LinkedIn. Saved to People.',
+  can_message: 'You already have a LinkedIn conversation with them, so no request was sent. Saved to People.',
   no_profile: 'Orbit has no LinkedIn profile for them. Saved to People instead.',
   profile_not_found: 'LinkedIn could not find their profile. Saved to People instead.',
   linkedin_not_active: 'LinkedIn is not connected. Saved to People instead.',

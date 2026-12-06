@@ -51,6 +51,7 @@ import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { mailAddress } from '../../../engine/mailAddress';
 import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from '../../../engine/search';
+import { connectionNoteFor } from '../../../engine/send';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
 import { waitingLine } from '../../../engine/waiting';
@@ -680,9 +681,17 @@ function DraftHead({
     [firstKind, draft.userId, draft.personId],
   );
   const profile = `/people/${draft.personId}`;
-  // a connection note goes with its follow-up after they accept (DraftEditor's two steps)
-  const twoSteps =
-    draft.channel === 'linkedin' && !!person && !person.linkedinConnectedOn && FIRST_KINDS.has(draft.kind);
+  // a connection note goes with its follow-up after they accept (DraftEditor's two steps). Someone the student can
+  // already write to, a connection or an open conversation whatever their degree, gets one message (the one rule,
+  // core linkedin/reach.ts)
+  const asNote = useLiveQuery(
+    async () =>
+      draft.channel === 'linkedin' && person && FIRST_KINDS.has(draft.kind)
+        ? connectionNoteFor(draft, person)
+        : false,
+    [draft.id, draft.channel, draft.kind, person?.id, person?.linkedinConnectedOn],
+  );
+  const twoSteps = !!asNote;
   return (
     <CardHead
       lead={
