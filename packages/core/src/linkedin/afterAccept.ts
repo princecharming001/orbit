@@ -144,6 +144,36 @@ export function clockWords(at: Date, timeZone?: string): string {
     .toLowerCase();
 }
 
+/**
+ * The follow-up Orbit writes by default for after they accept: a thank-you and one small ask. `hook` is what a
+ * warm-up learned (the post the student engaged with, "onboarding new analysts"): it is named only when the note on
+ * the request does not already name it, so the two never say the same thing twice. Empty when there is no first name
+ * to write to: an honest follow-up needs someone to address.
+ */
+export function followUpWords(o: {
+  first?: string;
+  company?: string;
+  hook?: string;
+  /** the note that goes with the request, when there is one */
+  note?: string;
+}): string {
+  const first = o.first?.trim();
+  if (!first) return '';
+  const hook = o.hook
+    ?.trim()
+    .replace(/^(their|your|the|a)\s+post\s+(about|on)\s+/i, '')
+    .replace(/[.\s]+$/, '');
+  const named = !!hook && !!o.note && o.note.toLowerCase().includes(hook.toLowerCase());
+  const about = hook && !named ? ` I read your post about ${hook}.` : '';
+  const at = o.company?.trim() ? ` at ${o.company.trim()}` : '';
+  return `Thanks for connecting, ${first}.${about} Would you have 15 minutes in the next couple of weeks to tell me about your work${at}? Happy to work around your schedule.`;
+}
+
+/** The plan's line for a warm-up's follow-up: when it goes. */
+export function followUpGoesLine(first: string): string {
+  return `Goes 5 to 15 minutes after ${first.trim() || 'they'} accept${first.trim() ? 's' : ''}.`;
+}
+
 /** Step 2 of the chat's LinkedIn card when the note goes from Orbit: the follow-up goes on its own after the accept. */
 export function afterAcceptStepLine(first: string): string {
   return `Sends on its own about 5 minutes after ${first} accepts. Edit or cancel any time.`;

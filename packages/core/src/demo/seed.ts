@@ -1,6 +1,7 @@
 import { article } from '../drafts/phrasing';
 import { isFixedHolidayKey } from '../suggestions/calendar';
 import { linkedInSlug, normalizeCompany, normalizeEmail } from '../text/normalize';
+import { buildWarmUpPlan } from '../warmup/rules';
 import type {
   Affiliation,
   CalendarEvent,
@@ -662,7 +663,6 @@ export function buildDemoDataset(
     maxBumps: 2,
     tonePreset: 'warm',
     warmUpEnabled: true,
-    warmUpDays: 4,
   };
   const goals: RecruitingGoals = {
     userId,
@@ -2010,43 +2010,25 @@ export function buildDemoDataset(
     });
     ev.chatId = c.id;
   }
-  // 13. Warming up a cold LinkedIn target at a priority-1 company before the first message (doc 13).
+  // 13. Warming up a cold LinkedIn target at a priority-1 company: day 2 of the two-day warm-up (doc 13). The
+  //     profile was looked at yesterday; today the react is still open, then the connection request.
   {
-    // on a weekend the react step was due on Friday (still open), so the demo always shows a warm-up card
-    const started = isWeekend(now) ? businessDay(now, -3, 9) : businessDay(now, -2, 9);
-    const nextDue = isWeekend(now) ? businessDay(now, -1, 10) : businessDay(now, 0, 10);
+    const started = new Date(now.getTime() - 24 * 3_600_000);
+    const today = new Date(now.getTime() - 3_600_000).toISOString();
+    const plan = buildWarmUpPlan(noah.linkedinSlug!, started);
     addChat(noah, 'warming', {
       outreachChannel: 'linkedin',
       source: 'recommendation',
       createdAt: started.toISOString(),
       stageEnteredAt: started.toISOString(),
       warmUp: {
-        startedAt: started.toISOString(),
-        readyAt: businessDay(nextDue, 2, 9).toISOString(),
-        actions: [
-          {
-            id: 'w1',
-            kind: 'view_profile',
-            label: 'Look at their profile and what they post about',
-            url: `https://www.linkedin.com/in/${noah.linkedinSlug}/`,
-            dueAt: started.toISOString(),
-            doneAt: addMinutes(started, 20).toISOString(),
-          },
-          {
-            id: 'w2',
-            kind: 'react_post',
-            label: 'React to one recent post that you genuinely find useful',
-            url: `https://www.linkedin.com/in/${noah.linkedinSlug}/recent-activity/all/`,
-            dueAt: nextDue.toISOString(),
-          },
-          {
-            id: 'w3',
-            kind: 'comment_post',
-            label: 'Leave one substantive comment: a question or an added point, not praise',
-            url: `https://www.linkedin.com/in/${noah.linkedinSlug}/recent-activity/all/`,
-            dueAt: businessDay(nextDue, 1, 10).toISOString(),
-          },
-        ],
+        ...plan,
+        readyAt: today,
+        actions: plan.actions.map((a) =>
+          a.id === 'w1'
+            ? { ...a, dueAt: started.toISOString(), doneAt: addMinutes(started, 20).toISOString() }
+            : { ...a, dueAt: today },
+        ),
       },
     });
   }

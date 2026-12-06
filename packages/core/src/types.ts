@@ -320,10 +320,14 @@ export interface UserSettings {
    */
   meetingLink?: MeetingLinkChoice;
   warmUpEnabled: boolean;
-  warmUpDays: number; // days of warm-up before cold LinkedIn outreach
   /**
-   * "Run warm-ups for me": with an Orbit account and LinkedIn connected, Orbit does the warm-up steps from the
-   * student's LinkedIn after they approve the plan once. On unless turned off (false); off, the steps are reminders
+   * No longer used: a warm-up always takes two calendar days (WARMUP_DAYS in warmup/rules.ts). Old settings still
+   * carry a number here; it is read and ignored.
+   */
+  warmUpDays?: number;
+  /**
+   * "Run warm-ups for me": with an Orbit account and LinkedIn connected, one press of Warm up starts the run and
+   * Orbit does the steps from the student's LinkedIn. On unless turned off (false); off, the steps are reminders
    * the student does by hand. Synced as users.settings.warmup_auto (stored only when off).
    */
   warmUpAuto?: boolean;
@@ -952,7 +956,11 @@ export interface StageEvent {
 
 export interface WarmUpAction {
   id: ID;
-  kind: 'view_profile' | 'react_post' | 'comment_post' | 'follow';
+  /**
+   * `connect` and `message` are the last step of a plan, the thing the warm-up leads to: the connection request, or
+   * the message to someone the student can already write to (warmup/rules.ts).
+   */
+  kind: 'view_profile' | 'react_post' | 'comment_post' | 'follow' | 'connect' | 'message';
   label: string;
   url: string;
   dueAt: string;
@@ -965,7 +973,7 @@ export interface WarmUpAction {
 
 export interface WarmUpPlan {
   startedAt: string;
-  readyAt: string; // earliest date outreach is suggested
+  readyAt: string; // when the last step (the connection request) is due
   actions: WarmUpAction[];
   /**
    * Orbit runs this warm-up from the student's LinkedIn (warmup/auto.ts): the server run it mirrors and where that
@@ -989,6 +997,13 @@ export interface WarmUpAutoState {
   /** the post the like and the comment go on */
   postUrl?: string;
   postExcerpt?: string;
+  /**
+   * The words of the connection request Orbit sends on day 2 (at most 200 characters; empty: no note), and the
+   * follow-up that goes 5 to 15 minutes after they accept. Written when the warm-up starts; the student's press of
+   * Warm up approves them, and they can change them until the request goes.
+   */
+  note?: string | null;
+  followUp?: string | null;
 }
 
 export interface MeetingNote {

@@ -191,10 +191,21 @@ function check(now: Date, ds: DemoDataset) {
   }
   for (const c of ds.calendarChanges) expect(isWeekend(new Date(c.startAt))).toBe(false);
   expect(ds.events.filter((e) => new Date(e.startAt) > now)).toHaveLength(1);
-  // warm-up steps are due on business days
+  // the warm-up is the two-day one, on its second day: the profile was looked at yesterday, and it ends with the
+  // connection request (calendar days: a step can fall on a weekend)
   const warm = ds.chats.find((c) => c.stage === 'warming')!;
-  for (const a of warm.warmUp!.actions) expect(isWeekend(new Date(a.dueAt))).toBe(false);
-  expect(new Date(warm.warmUp!.readyAt) > now).toBe(true);
+  expect(warm.warmUp!.actions.map((a) => a.kind)).toEqual([
+    'view_profile',
+    'react_post',
+    'comment_post',
+    'connect',
+  ]);
+  expect(warm.warmUp!.actions[0]!.doneAt).toBeTruthy();
+  for (const a of warm.warmUp!.actions.slice(1)) {
+    expect(a.doneAt).toBeUndefined();
+    expect(new Date(a.dueAt) <= now).toBe(true);
+    expect(now.getTime() - new Date(a.dueAt).getTime()).toBeLessThan(2 * 86_400_000);
+  }
   // the chat that wants a thank-you happened in the last three days; the proposed slot is still ahead
   // (unless a holiday leaves no business day in those three days, when it is the last business day's chat)
   const done = ds.chats.find((c) => c.stage === 'completed')!;

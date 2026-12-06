@@ -20,7 +20,7 @@ import type {
   UserSettings,
 } from '../types';
 import { todayKey } from '../util/ids';
-import { warmUpProgress, warmUpStepDue } from '../warmup/rules';
+import { isSendStep, warmUpProgress, warmUpStepDue } from '../warmup/rules';
 import { addBusinessDays, businessDaysBetween, localWeekday, nextWorkdayKey } from './calendar';
 import { weekPace } from './pace';
 
@@ -165,7 +165,15 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
       const prog = warmUpProgress(chat.warmUp, now, inp.timezone);
       // Orbit ran it (warmup/auto.ts): the words say so, and nothing is called skipped that the student never skipped
       const byOrbit = chat.warmUp.auto?.status === 'done';
-      if (prog.ready) {
+      // how the warm-up ends: the connection request (the default, and what a plan with no last step yet leads to), or
+      // the message to someone the student can already write to
+      const ends = prog.sendStep?.kind === 'message' ? 'message' : 'connect';
+      // a request that is already out is never offered again
+      const requestOut = ends === 'connect' && !!chat.connectionRequestedAt;
+      if (prog.ready && !requestOut) {
+        const first = person.firstName;
+        const ask =
+          ends === 'connect' ? `Send ${first} the connection request` : `Send ${first} your message`;
         out.push({
           kind: 'new_outreach',
           personId: chat.personId,
@@ -173,19 +181,17 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
           dedupeKey: `new:${chat.personId}:${chat.id}`,
           reasonText: byOrbit
             ? prog.done === 0
-              ? `Orbit could not run the warm-up. Message ${person.firstName} without it?`
-              : prog.done < prog.total
-                ? `Orbit finished the warm-up (${prog.done} of ${prog.total} steps ran); ready to message ${person.firstName}`
-                : `Orbit finished the warm-up; ready to message ${person.firstName}`
+              ? `Orbit could not run the warm-up. ${ask} without it?`
+              : `Orbit finished the warm-up. ${ask}.`
             : prog.skippedAll
-              ? `You skipped the warm-up. Message ${person.firstName} without it?`
-              : prog.done < prog.total
-                ? `The warm-up days are over (${prog.done} of ${prog.total} steps done); ready to message ${person.firstName}`
-                : `Warm-up done; ready to message ${person.firstName}`,
+              ? `You skipped the warm-up. ${ask} without it?`
+              : `The warm-up is done. ${ask}.`,
           signals: {
             warmUpDone: prog.done,
             warmUpSkipped: prog.skippedAll || undefined,
             warmUpByOrbit: byOrbit || undefined,
+            // the card's title: "Send connection request to Priya" or "Send your message to Priya"
+            warmUpSend: ends,
           },
           payload: { channel: 'linkedin' },
           urgency: 0.6,
@@ -196,6 +202,8 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
         // a warm-up Orbit is running asks nothing of the student: no step card until it is done or handed back
         chat.warmUp.auto?.status !== 'running' &&
         prog.nextAction &&
+        // the last step (the request) is the card above, on its own day
+        !isSendStep(prog.nextAction) &&
         warmUpStepDue(prog.nextAction, now, inp.timezone)
       ) {
         // the next step waits for its own day (no card in between), so the warm-up is spread out as promised
@@ -204,7 +212,10 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
           personId: chat.personId,
           chatId: chat.id,
           dedupeKey: `warm:${chat.id}:${prog.nextAction.id}`,
-          reasonText: `${prog.nextAction.label}, to warm up before you message ${person.firstName}`,
+          reasonText:
+            ends === 'connect'
+              ? `${prog.nextAction.label}, before your connection request to ${person.firstName}`
+              : `${prog.nextAction.label}, to warm up before you message ${person.firstName}`,
           signals: { actionId: prog.nextAction.id, overdue: prog.overdue },
           payload: { actionId: prog.nextAction.id, url: prog.nextAction.url, label: prog.nextAction.label },
           urgency: prog.overdue ? 0.65 : 0.55,

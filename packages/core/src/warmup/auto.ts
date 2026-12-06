@@ -1,47 +1,73 @@
 /**
- * The automated LinkedIn warm-up: the same three steps as the manual one (a visible profile view, a like on one recent
- * post, the comment the student approved), run by Orbit's server from the student's own LinkedIn account after they
- * approve the plan once. This file is the part both sides share and none of it touches the network:
+ * The warm-up Orbit runs: one press of Warm up starts it, and Orbit's server does the steps from the student's own
+ * LinkedIn account over two calendar days. Day 1: a visible profile view, then a like on one recent post. Day 2: the
+ * connection request, with the note and the follow-up the student saw from the first minute (or, for someone they
+ * can already message, their message put in Drafts for their tap). Orbit posts no comment. This file is the part both
+ * sides share and none of it touches the network:
  *
- * - WARMUP_AUTO_CAPS, every limit in one place: how many automated actions a student's account makes a day, how far
- *   apart, how many on one person, the working hours, how often a failed step is tried again;
- * - the schedule: working days in the student's time zone (no weekends, no US holidays), a random minute inside
- *   working hours, one step per person per day, counted from the day the profile is viewed;
+ * - WARMUP_AUTO_CAPS, every limit in one place: how many automated actions a student's account makes a day (and how
+ *   many connection requests a day and a week), how far apart, how many on one person, the daytime hours, how often
+ *   a failed step is tried again;
+ * - the schedule: two calendar days in the student's time zone, weekends included, a random minute inside daytime
+ *   hours, counted from the day the profile is viewed. A cap that is full moves a step to the next day, which is the
+ *   only way a warm-up takes longer than two days;
  * - the cap verdict the server's counter gives (orbit.warmup_take holds the same rules under a lock);
- * - which post to engage with, what a comment may look like, and the run as the browser shows it.
+ * - which post to engage with, and the run as the browser shows it.
  *
- * Nothing here writes or changes a comment after the student pressed Start: the approved text is stored once by the
- * server and posted as it is.
+ * A run made before this (a view, a like, and a comment the student approved) still reads and still runs its comment
+ * step under the old rule: only the exact words the student approved are ever posted.
  */
-import { usHolidays } from '../suggestions/calendar';
 import type { ID, WarmUpAction, WarmUpPlan } from '../types';
 import {
+  addDayKey,
   atLocalHour,
   linkedinActivityUrl,
+  linkedinMessageUrl,
   linkedinProfileUrl,
-  WARMUP_DAYS_MAX,
-  WARMUP_DAYS_MIN,
+  WARMUP_SEND_LABEL,
   wallClock,
   wallKey,
 } from './rules';
 
-export type WarmUpAutoKind = 'view_profile' | 'react_post' | 'comment_post';
-export const WARMUP_AUTO_KINDS: readonly WarmUpAutoKind[] = ['view_profile', 'react_post', 'comment_post'];
+/**
+ * `connect`: the connection request, the run's last step. `message`: the last step for someone who needs no request:
+ * nothing is sent, the run ends there and their message waits in Drafts for the student's tap.
+ */
+export type WarmUpAutoKind = 'view_profile' | 'react_post' | 'comment_post' | 'connect' | 'message';
+export const WARMUP_AUTO_KINDS: readonly WarmUpAutoKind[] = [
+  'view_profile',
+  'react_post',
+  'comment_post',
+  'connect',
+  'message',
+];
 
 /**
- * Every limit on the automated warm-up. LinkedIn tolerates about 100 of each action a day per account (Unipile's
- * guidance); these stay far under it, because the same account also reads profiles and sends messages for the student.
+ * Every limit on the warm-up Orbit runs. LinkedIn tolerates about 100 of each action a day per account (Unipile's
+ * guidance) and about 100 connection requests a week; these stay far under it, because the same account also reads
+ * profiles and sends messages for the student.
  */
 export const WARMUP_AUTO_CAPS = {
-  /** automated actions one student's account makes in one of their days, by kind */
-  perDay: { view_profile: 15, react_post: 10, comment_post: 4 } as Record<WarmUpAutoKind, number>,
+  /**
+   * automated actions one student's account makes in one of their days, by kind. `connect` is the connection requests
+   * warm-ups send in a day; every request the student sends from Orbit, by hand too, also counts toward SEND_CAPS
+   * (15 a day, 60 a week), checked just before each one goes. A `message` step sends nothing and is not counted.
+   */
+  perDay: { view_profile: 15, react_post: 10, comment_post: 4, connect: 10 } as Record<
+    Exclude<WarmUpAutoKind, 'message'>,
+    number
+  >,
+  /** connection requests warm-ups send for one student in any seven days */
+  connectsPerWeek: 60,
   /** any two automated actions of one student are at least this far apart */
   minGapSeconds: 90,
   /** and up to this much more, at random, so they never fall at fixed intervals */
   gapJitterSeconds: 90,
-  /** automated actions on one person in one day (a second try of the same step does not count twice) */
-  perPersonPerDay: 1,
-  /** working hours in the student's time zone: a step runs from 9:00 up to 17:00, Monday to Friday */
+  /** the like follows the profile view on the same person by at least this long, in minutes */
+  likeAfterViewMinutes: 30,
+  /** automated actions on one person in one day: the view and the like (a second try does not count twice) */
+  perPersonPerDay: 2,
+  /** daytime hours in the student's time zone: a step runs from 9:00 up to 17:00, on any day of the week */
   workStartHour: 9,
   workEndHour: 17,
   /** a step that failed is tried once more, then skipped */
@@ -64,35 +90,12 @@ export const WARMUP_AUTO_CAPS = {
 const DAY_MS = 86_400_000;
 const MIN_MS = 60_000;
 
-// ---- working days and hours ---------------------------------------------------------------------------------------
+// ---- days and hours -----------------------------------------------------------------------------------------------
+// A warm-up counts calendar days: Saturdays, Sundays and holidays are days like any other. Only the hours are kept
+// to the daytime, in the student's time zone. (The names say "working" from when steps kept to weekdays.)
 
-/** Monday to Friday, and not a US federal holiday. `key` is YYYY-MM-DD. */
-export function isWorkingDay(key: string): boolean {
-  const wd = new Date(`${key}T00:00:00Z`).getUTCDay();
-  return wd !== 0 && wd !== 6 && !usHolidays(Number(key.slice(0, 4))).has(key);
-}
-
-const addDays = (key: string, n: number) =>
-  new Date(Date.parse(`${key}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-
-/** The `n`-th working day after `key` (n = 0: `key` itself when it is one, else the next). */
-export function workingDayAfter(key: string, n: number): string {
-  let at = key;
-  if (n === 0) {
-    while (!isWorkingDay(at)) at = addDays(at, 1);
-    return at;
-  }
-  for (let added = 0; added < n; ) {
-    at = addDays(at, 1);
-    if (isWorkingDay(at)) added++;
-  }
-  return at;
-}
-
-/** Whether `now` is inside working hours on a working day, in the student's time zone. */
+/** Whether `now` is inside daytime hours (9:00 up to 17:00), on any day, in the student's time zone. */
 export function inWorkingHours(now: Date, tz?: string): boolean {
-  const key = wallKey(now, tz);
-  if (!isWorkingDay(key)) return false;
   const hour = new Date(wallClock(now.getTime(), tz)).getUTCHours();
   return hour >= WARMUP_AUTO_CAPS.workStartHour && hour < WARMUP_AUTO_CAPS.workEndHour;
 }
@@ -102,30 +105,30 @@ const windowOf = (key: string, tz?: string) => ({
   end: atLocalHour(key, WARMUP_AUTO_CAPS.workEndHour, tz).getTime(),
 });
 
-/** A random minute inside working hours on day `key`, not before `fromMs`; undefined when the day has no room left. */
+/** A random minute inside daytime hours on day `key`, not before `fromMs`; undefined when the day has no room left. */
 function slotOn(
   key: string,
   tz: string | undefined,
   random: () => number,
   fromMs?: number,
+  /** and before this, when given */
+  beforeMs?: number,
 ): Date | undefined {
-  if (!isWorkingDay(key)) return undefined;
   const { start, end } = windowOf(key, tz);
   const lo = Math.max(start, fromMs ?? start);
-  const minutes = Math.floor((end - lo) / MIN_MS);
+  const minutes = Math.floor((Math.min(end, beforeMs ?? end) - lo) / MIN_MS);
   if (minutes < 1) return undefined;
   return new Date(lo + Math.floor(random() * minutes) * MIN_MS);
 }
 
-/** A random minute inside working hours on the first working day after today. */
+/** A random minute inside daytime hours tomorrow (the student's tomorrow, whatever day of the week it is). */
 export function nextWorkingDaySlot(now: Date, tz?: string, random: () => number = Math.random): Date {
-  const key = workingDayAfter(wallKey(now, tz), 1);
-  return slotOn(key, tz, random)!;
+  return slotOn(addDayKey(wallKey(now, tz), 1), tz, random)!;
 }
 
 /**
- * `at` when it falls inside working hours; otherwise a random minute in the next working window (later the same day
- * when `at` is before 9:00 on a working day, else the next working day).
+ * `at` when it falls inside daytime hours; otherwise a random minute in the next daytime window (later the same day
+ * when `at` is before 9:00, else the next day).
  */
 export function whenWorking(at: Date, tz?: string, random: () => number = Math.random): Date {
   if (inWorkingHours(at, tz)) return at;
@@ -166,30 +169,29 @@ export interface AutoStepPlan {
 
 export interface AutoSchedule {
   steps: AutoStepPlan[];
-  /** when the first message is expected to be offered: the last step's time */
+  /** when the last step, the connection request, is planned */
   readyAt: string;
 }
 
 /**
- * When each automated step runs. The profile view is today, a minute or more from now, when the student starts inside
- * working hours; otherwise at a random minute of the next working window. The like and the comment fall on later
- * working days counted from the view's day, on the same days as the manual plan (`buildWarmUpPlan`) except that no two
- * steps share a day, so one person never sees two actions from the student in a day. Every time is a random minute
- * inside working hours in the student's time zone.
+ * When each step of a run goes: two calendar days, weekends included, every time a random minute inside daytime hours
+ * in the student's time zone.
  *
- * No recent post: the profile view only. Comment left out: the view and the like.
+ * Day 1 is today when the student starts in the daytime (the profile view goes one to ten minutes from now), else the
+ * next daytime window. The like on one recent post follows the view on day 1, half an hour or more later; with no
+ * room left that day it goes on the morning of day 2. No recent post: no like step, and the run carries on. Day 2,
+ * the day after the view: the last step, the connection request (`needsRequest`, the default), after the like when
+ * that fell on day 2; or `message` for someone the student can already write to, which sends nothing.
  */
 export function autoWarmUpSchedule(o: {
   now: Date;
-  warmUpDays?: number;
   tz?: string;
   hasPost: boolean;
-  withComment: boolean;
+  /** false: they can be messaged already, so the run ends with the student's message, not a request */
+  needsRequest?: boolean;
   random?: () => number;
 }): AutoSchedule {
   const random = o.random ?? Math.random;
-  const days = Number.isFinite(o.warmUpDays) ? Math.round(o.warmUpDays as number) : 4;
-  const n = Math.min(WARMUP_DAYS_MAX, Math.max(WARMUP_DAYS_MIN, days));
   const today = wallKey(o.now, o.tz);
   let first: Date | undefined;
   if (inWorkingHours(o.now, o.tz)) {
@@ -198,16 +200,30 @@ export function autoWarmUpSchedule(o: {
     first = soon < windowOf(today, o.tz).end ? new Date(soon) : undefined;
   } else first = slotOn(today, o.tz, random, o.now.getTime());
   first ??= nextWorkingDaySlot(o.now, o.tz, random);
-  const day0 = wallKey(first, o.tz);
-  const at = (k: number) => slotOn(workingDayAfter(day0, k), o.tz, random)!.toISOString();
-  const reactDay = Math.max(1, Math.floor(n / 2));
-  const commentDay = Math.max(reactDay + 1, n - 1);
+  const day1 = wallKey(first, o.tz);
+  const day2 = addDayKey(day1, 1);
   const steps: AutoStepPlan[] = [{ id: 'w1', seq: 1, kind: 'view_profile', dueAt: first.toISOString() }];
+  let sendFrom: number | undefined;
   if (o.hasPost) {
-    steps.push({ id: 'w2', seq: 2, kind: 'react_post', dueAt: at(reactDay) });
-    if (o.withComment) steps.push({ id: 'w3', seq: 3, kind: 'comment_post', dueAt: at(commentDay) });
+    const gap = WARMUP_AUTO_CAPS.likeAfterViewMinutes * MIN_MS;
+    let like = slotOn(day1, o.tz, random, first.getTime() + gap);
+    if (!like) {
+      // the view came late in the day: the like is the next morning, and the request later that day
+      const noon = atLocalHour(day2, 12, o.tz).getTime();
+      like = slotOn(day2, o.tz, random, undefined, noon)!;
+      sendFrom = like.getTime() + gap;
+    }
+    steps.push({ id: 'w2', seq: 2, kind: 'react_post', dueAt: like.toISOString() });
   }
-  return { steps, readyAt: steps[steps.length - 1]!.dueAt };
+  const send = slotOn(day2, o.tz, random, sendFrom)!;
+  const seq = steps.length + 1;
+  steps.push({
+    id: `w${seq}`,
+    seq,
+    kind: o.needsRequest === false ? 'message' : 'connect',
+    dueAt: send.toISOString(),
+  });
+  return { steps, readyAt: send.toISOString() };
 }
 
 // ---- the daily caps -----------------------------------------------------------------------------------------------
@@ -225,8 +241,8 @@ export type CapVerdict =
   | {
       allowed: false;
       /** `gap`: too soon after the last action; `day_cap`: the day's count for this kind is used; `person_day`:
-       *  this person already had an action today */
-      reason: 'gap' | 'day_cap' | 'person_day';
+       *  this person already had their actions today; `week_cap`: the week's connection requests are used */
+      reason: 'gap' | 'day_cap' | 'person_day' | 'week_cap';
       /** with `gap`: when the gap has passed */
       retryAt?: string;
     };
@@ -234,7 +250,8 @@ export type CapVerdict =
 /**
  * May this action run now? `today` holds the student's automated actions since the start of their day, of every kind.
  * The server asks orbit.warmup_take, which applies the same three rules under a lock and records the action when it
- * is allowed; this is the rule in one readable place, and what the demo's simulation uses.
+ * is allowed (and counts the week's connection requests itself); this is the rule in one readable place, and what the
+ * demo's simulation uses.
  */
 export function warmUpCapVerdict(o: {
   kind: WarmUpAutoKind;
@@ -244,7 +261,13 @@ export function warmUpCapVerdict(o: {
   today: AutoActionLog[];
   /** the student's last automated action of any kind, when it was before today */
   lastAt?: string;
+  /** connection requests warm-ups sent for the student in the last seven days (asked for a `connect`) */
+  weekConnects?: number;
 }): CapVerdict {
+  // nothing is sent for a `message` step, so nothing is counted
+  if (o.kind === 'message') return { allowed: true };
+  if (o.kind === 'connect' && (o.weekConnects ?? 0) >= WARMUP_AUTO_CAPS.connectsPerWeek)
+    return { allowed: false, reason: 'week_cap' };
   const times = [...o.today.map((a) => Date.parse(a.at)), ...(o.lastAt ? [Date.parse(o.lastAt)] : [])].filter(
     (t) => Number.isFinite(t) && t <= o.now.getTime(),
   );
@@ -377,7 +400,11 @@ export type WarmUpStopReason =
   | 'linkedin_changed'
   | 'setting_off'
   /** Orbit no longer runs warm-up steps itself (AUTO_WARMUP_ENABLED): the steps left are the student's */
-  | 'by_hand';
+  | 'by_hand'
+  /** LinkedIn would not take the request and it reads as a limit or a restriction on the account: nothing else goes */
+  | 'linkedin_restricted'
+  /** they read as someone pitching the student: Orbit sends them no request */
+  | 'cold_pitch';
 
 /** Why a step did not run, or how it ended. */
 export type WarmUpStepNote =
@@ -390,7 +417,19 @@ export type WarmUpStepNote =
   /** the comment came due without the student's OK of its words, so nothing was posted */
   | 'not_approved'
   /** the student skipped the comment */
-  | 'left_out';
+  | 'left_out'
+  /** the request went with no note: LinkedIn took none */
+  | 'sent_no_note'
+  /** LinkedIn may have the request, with no answer: Orbit did not try again, so it is never sent twice */
+  | 'request_unconfirmed'
+  /** LinkedIn would not take the request */
+  | 'request_refused'
+  /** a request to them was already waiting on LinkedIn */
+  | 'already_requested'
+  /** waiting for a daily or weekly limit: the step moved to the day shown */
+  | 'moved_limit'
+  /** the message is in Drafts for the student to send */
+  | 'message_ready';
 
 export interface WarmUpRunStep {
   id: ID;
@@ -418,6 +457,13 @@ export interface WarmUpRun {
   commentDraft?: string | null;
   /** when the student decided on the comment (approved its words, or left it out); unset: it waits for their OK */
   commentApprovedAt?: string;
+  /**
+   * The words the run's connection request carries (at most LINKEDIN_NOTE_TARGET characters; empty: no note) and the
+   * follow-up that goes after they accept. The student's press of Warm up approved them; they can change them until
+   * the request goes.
+   */
+  note?: string | null;
+  followUp?: string | null;
   steps: WarmUpRunStep[];
   startedAt: string;
   readyAt: string;
@@ -480,10 +526,18 @@ export type WarmUpCommentResult =
   | { ok: true; run: WarmUpRun }
   | { ok: false; reason: 'gone' | 'too_late' | 'decided'; run?: WarmUpRun };
 
+/**
+ * The student's change to the request's note or follow-up on a running warm-up. `gone`: no such run of theirs;
+ * `too_late`: the request has gone, been skipped, or is going right now; `too_long`: the note is over the limit.
+ */
+export type WarmUpWordsResult =
+  | { ok: true; run: WarmUpRun }
+  | { ok: false; reason: 'gone' | 'too_late' | 'too_long'; run?: WarmUpRun };
+
 /** A refusal in words for the student. */
 export const WARMUP_REFUSAL_WORDS: Record<WarmUpRefusal, string> = {
   off: 'Run warm-ups for me is off in Settings. Turn it on, or do the steps yourself.',
-  not_connected: 'Connect LinkedIn in Settings so Orbit can run the warm-up for you.',
+  not_connected: 'Connect LinkedIn and Orbit runs this for you.',
   sign_in: 'LinkedIn needs you to sign in again. Reconnect it in Settings, then start the warm-up.',
   unconfigured: 'Orbit cannot reach LinkedIn right now. You can still do the steps yourself.',
   no_profile: 'Orbit has no LinkedIn profile for this person, so there is nothing to warm up on.',
@@ -499,12 +553,16 @@ export const AUTO_STEP_LABELS: Record<WarmUpAutoKind, string> = {
   view_profile: 'Orbit views their profile',
   react_post: 'Orbit likes one recent post',
   comment_post: 'Orbit leaves the comment you approve',
+  connect: 'Orbit sends the connection request',
+  message: WARMUP_SEND_LABEL.message,
 };
 
 const MANUAL_LABELS: Record<WarmUpAutoKind, string> = {
   view_profile: 'Look at their profile and what they post about',
   react_post: 'React to one recent post that you genuinely find useful',
-  comment_post: 'Leave one substantive comment: a question or an added point, not praise',
+  comment_post: 'Leave one comment if a post is worth it: a question or an added point, not praise',
+  connect: WARMUP_SEND_LABEL.connect,
+  message: WARMUP_SEND_LABEL.message,
 };
 
 /** A step's note in words, for the person's page. */
@@ -517,7 +575,17 @@ export const WARMUP_STEP_NOTE_WORDS: Record<WarmUpStepNote, string> = {
   no_profile: 'Orbit could not find their LinkedIn profile.',
   not_approved: 'No comment was posted: it waited for your OK.',
   left_out: 'You left the comment out.',
+  sent_no_note: 'LinkedIn took no note, so the request went without one.',
+  request_unconfirmed:
+    'LinkedIn did not confirm the request. Orbit did not try again, so it is never sent twice.',
+  request_refused: 'LinkedIn did not take the request. You can send it yourself.',
+  already_requested: 'A request to them was already waiting on LinkedIn.',
+  moved_limit: 'Moved to stay under the daily limit.',
+  message_ready: 'Your message is in Drafts.',
 };
+
+/** The notes a step that is still waiting can carry (every other note closes a step). */
+const PENDING_NOTES: ReadonlySet<string> = new Set(['moved_limit']);
 
 /** Why a run stopped, in words. `first` is the person's first name. */
 export function warmUpStopWords(reason: string | undefined, first: string): string {
@@ -548,6 +616,10 @@ export function warmUpStopWords(reason: string | undefined, first: string): stri
       return 'You turned off "Run warm-ups for me". The steps left are yours to do.';
     case 'by_hand':
       return 'Orbit no longer does warm-up steps for you. The steps left are yours to do.';
+    case 'linkedin_restricted':
+      return 'LinkedIn would not take the request and may be limiting your account, so Orbit stopped. Nothing else goes.';
+    case 'cold_pitch':
+      return `Orbit sends no request to ${first}: they read as someone pitching you.`;
     default:
       return 'Orbit stopped this warm-up.';
   }
@@ -564,30 +636,47 @@ export function planFromRun(run: WarmUpRun, slug: string): WarmUpPlan {
   // stopped by Orbit (LinkedIn needs a sign-in, the setting went off): the steps it never reached are the student's
   // to do, not steps anyone skipped. Stopped by the student: nothing is left to do.
   const handBack = run.status === 'stopped' && run.stopReason !== 'cancelled';
+  const cancelled = run.status === 'stopped' && run.stopReason === 'cancelled';
   const actions: WarmUpAction[] = run.steps
     .slice()
     .sort((a, b) => a.seq - b.seq)
     .map((s) => {
-      const done = s.status === 'done';
-      const open = handBack && s.status !== 'done' && (s.status !== 'skipped' || s.note === 'stopped');
+      // a `message` step sends nothing: the message is the student's to send, whatever the run says. A request
+      // LinkedIn would not take is theirs to send too.
+      const mine =
+        !cancelled && (s.kind === 'message' || (s.kind === 'connect' && s.note === 'request_refused'));
+      const done = s.status === 'done' && !mine;
+      const open =
+        mine ||
+        (handBack &&
+          s.status !== 'done' &&
+          (s.status !== 'skipped' || s.note === 'stopped' || PENDING_NOTES.has(s.note ?? '')));
       const skipped = s.status === 'skipped' && !open;
       const noteWords = !open && s.note ? WARMUP_STEP_NOTE_WORDS[s.note as WarmUpStepNote] : undefined;
       return {
         id: `w${s.seq}`,
         kind: s.kind,
-        label: live || done || skipped ? AUTO_STEP_LABELS[s.kind] : MANUAL_LABELS[s.kind],
+        label: open && (!live || s.kind === 'connect') ? MANUAL_LABELS[s.kind] : AUTO_STEP_LABELS[s.kind],
         url:
-          s.kind === 'view_profile' ? linkedinProfileUrl(slug) : (run.post?.url ?? linkedinActivityUrl(slug)),
+          s.kind === 'view_profile' || s.kind === 'connect'
+            ? linkedinProfileUrl(slug)
+            : s.kind === 'message'
+              ? linkedinMessageUrl(slug)
+              : (run.post?.url ?? linkedinActivityUrl(slug)),
         dueAt: s.dueAt,
         ...(done ? { doneAt: s.ranAt ?? s.dueAt } : {}),
         ...(skipped ? { skippedAt: s.ranAt ?? run.finishedAt ?? s.dueAt } : {}),
-        ...(done && s.kind !== 'view_profile' && run.post?.topic ? { note: run.post.topic } : {}),
+        ...(done && (s.kind === 'react_post' || s.kind === 'comment_post') && run.post?.topic
+          ? { note: run.post.topic }
+          : {}),
         ...(noteWords ? { autoNote: noteWords } : {}),
       };
     });
+  const last = actions[actions.length - 1];
+  const sendDue = last && (last.kind === 'connect' || last.kind === 'message') ? last.dueAt : undefined;
   return {
     startedAt: run.startedAt,
-    readyAt: run.status === 'done' ? (run.finishedAt ?? run.readyAt) : run.readyAt,
+    readyAt: run.status === 'done' ? (run.finishedAt ?? run.readyAt) : (sendDue ?? run.readyAt),
     actions,
     auto: {
       runId: run.id,
@@ -599,8 +688,39 @@ export function planFromRun(run: WarmUpRun, slug: string): WarmUpPlan {
       ...(run.commentApprovedAt ? { commentApprovedAt: run.commentApprovedAt } : {}),
       ...(run.post?.url ? { postUrl: run.post.url } : {}),
       ...(run.post?.excerpt ? { postExcerpt: run.post.excerpt } : {}),
+      ...(run.note !== undefined ? { note: run.note } : {}),
+      ...(run.followUp !== undefined ? { followUp: run.followUp } : {}),
     },
   };
+}
+
+/**
+ * Where a run stands, in one short line for a card: "Day 1 of 2 · profile viewed", "Request goes tomorrow about
+ * 10:15 am", "Request goes Wednesday about 10:15 am" when a limit moved it, "Request sent". `time` turns an instant
+ * into a clock time in the student's zone ("10:15 am").
+ */
+export function autoRunLine(plan: WarmUpPlan, now: Date, tz: string | undefined, time: (d: Date) => string) {
+  const acts = plan.actions;
+  const send = acts.find((a) => a.kind === 'connect' || a.kind === 'message');
+  if (send?.doneAt) return send.kind === 'connect' ? 'Request sent' : 'Your message is ready';
+  if (plan.auto?.status === 'done')
+    return send?.kind === 'message' ? 'Your message is ready in Drafts' : 'Warm-up done';
+  const warm = acts.filter((a) => a !== send);
+  const next = warm.find((a) => !a.doneAt && !a.skippedAt);
+  const did: string[] = [];
+  if (warm.some((a) => a.kind === 'view_profile' && a.doneAt)) did.push('profile viewed');
+  if (warm.some((a) => a.kind === 'react_post' && a.doneAt)) did.push('post liked');
+  const what = send?.kind === 'message' ? 'Your message is ready' : 'Request goes';
+  if (!next && send) {
+    const day = autoDayLabel(send.dueAt, now, tz).toLowerCase();
+    return send.kind === 'message' ? `${what} ${day}` : `${what} ${day} about ${time(new Date(send.dueAt))}`;
+  }
+  const first = warm[0];
+  const dayOne = wallKey(new Date(first ? (first.doneAt ?? first.dueAt) : plan.startedAt), tz);
+  const today = wallKey(now, tz);
+  if (today < dayOne) return `Starts ${autoDayLabel(first!.dueAt, now, tz).toLowerCase()}`;
+  const n = today > dayOne ? 2 : 1;
+  return `Day ${n} of 2 · ${did.length ? did.join(', ') : 'starting'}`;
 }
 
 /** Whether Orbit is running this plan right now (the student has nothing to do). */
@@ -680,6 +800,10 @@ export function autoPlanLines(o: {
           ? o.postExcerpt
             ? `like their post: "${o.postExcerpt}"`
             : 'like their most recent post.'
-          : 'comment on that post.',
+          : s.kind === 'connect'
+            ? 'send the connection request.'
+            : s.kind === 'message'
+              ? 'your message is ready to send.'
+              : 'comment on that post.',
   }));
 }

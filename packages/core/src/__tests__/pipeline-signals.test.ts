@@ -1226,26 +1226,25 @@ describe('note extraction', () => {
 });
 
 describe('warm-up', () => {
-  it('plans three actions and becomes ready after the window with at least one done', () => {
+  it('plans three steps and the request, which is offered on day 2 once the steps are resolved', () => {
     const start = new Date('2026-10-01T10:00:00Z');
-    const plan = buildWarmUpPlan('priya-patel', start, 4);
-    expect(plan.actions.length).toBe(3);
+    const plan = buildWarmUpPlan('priya-patel', start, 'UTC');
+    expect(plan.actions.length).toBe(4);
     expect(plan.actions[1]!.url).toContain('recent-activity');
-    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z')).ready).toBe(false);
+    expect(plan.actions[3]!.kind).toBe('connect');
+    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').ready).toBe(false);
     plan.actions[0]!.doneAt = '2026-10-01T11:00:00Z';
-    // four working days after Thursday Oct 1 is Wednesday Oct 7 (the weekend does not count)
-    expect(warmUpProgress(plan, new Date('2026-10-08T10:00:00Z')).ready).toBe(true);
-    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z')).nextAction?.id).toBe('w2');
+    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').nextAction?.id).toBe('w2');
+    plan.actions[1]!.doneAt = '2026-10-01T12:00:00Z';
+    plan.actions[2]!.skippedAt = '2026-10-02T09:00:00Z';
+    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').ready).toBe(true);
+    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').total).toBe(3);
   });
 
-  it('never puts a step on a weekend (EG-20)', () => {
-    const plan = buildWarmUpPlan('x', new Date(2026, 9, 2, 10), 4); // Friday Oct 2, local time
-    const days = [...plan.actions.slice(1).map((a) => a.dueAt), plan.readyAt].map((d) =>
-      new Date(d).getDay(),
-    );
-    expect(days.every((d) => d !== 0 && d !== 6)).toBe(true);
-    expect(new Date(plan.actions[1]!.dueAt).getDate()).toBe(6); // Tuesday, not Sunday Oct 4
-    expect(new Date(plan.readyAt).getDate()).toBe(8); // Thursday
+  it('counts calendar days: a step can fall on a weekend (the owner asked for two days, no more)', () => {
+    const plan = buildWarmUpPlan('x', new Date(2026, 9, 2, 10)); // Friday Oct 2, local time
+    expect(new Date(plan.actions[2]!.dueAt).getDate()).toBe(3); // Saturday
+    expect(new Date(plan.readyAt).getDate()).toBe(3);
   });
 });
 

@@ -7,9 +7,9 @@ import {
   approvedCommentError,
   autoDayLabel,
   autoPlanLines,
+  autoRunLine,
   autoWarmUpSchedule,
   inWorkingHours,
-  isWorkingDay,
   nextWorkingDaySlot,
   planFromRun,
   postExcerpt,
@@ -24,7 +24,6 @@ import {
   warmUpPostCandidates,
   warmUpStopWords,
   whenWorking,
-  workingDayAfter,
 } from '../warmup/auto';
 import { buildWarmUpPlan, replanWarmUp, wallClock, wallKey, warmUpProgress } from '../warmup/rules';
 
@@ -44,9 +43,17 @@ const seeded = (seed = 7) => {
 
 describe('WARMUP_AUTO_CAPS', () => {
   it('holds every limit in one place, at the agreed values', () => {
-    expect(WARMUP_AUTO_CAPS.perDay).toEqual({ view_profile: 15, react_post: 10, comment_post: 4 });
+    expect(WARMUP_AUTO_CAPS.perDay).toEqual({
+      view_profile: 15,
+      react_post: 10,
+      comment_post: 4,
+      connect: 10,
+    });
+    // the connection requests a warm-up sends: 10 a day and 60 a week, under SEND_CAPS (15 a day, 60 a week)
+    expect(WARMUP_AUTO_CAPS.connectsPerWeek).toBe(60);
     expect(WARMUP_AUTO_CAPS.minGapSeconds).toBe(90);
-    expect(WARMUP_AUTO_CAPS.perPersonPerDay).toBe(1);
+    // the view and the like share day 1
+    expect(WARMUP_AUTO_CAPS.perPersonPerDay).toBe(2);
     expect(WARMUP_AUTO_CAPS.maxAttempts).toBe(2);
     expect(WARMUP_AUTO_CAPS.workStartHour).toBe(9);
     expect(WARMUP_AUTO_CAPS.workEndHour).toBe(17);
@@ -57,39 +64,25 @@ describe('WARMUP_AUTO_CAPS', () => {
   });
 });
 
-describe('working days and hours', () => {
-  it('knows weekends and US holidays are not working days', () => {
-    expect(isWorkingDay('2026-12-11')).toBe(true); // a Friday
-    expect(isWorkingDay('2026-12-12')).toBe(false); // Saturday
-    expect(isWorkingDay('2026-12-13')).toBe(false); // Sunday
-    expect(isWorkingDay('2026-12-25')).toBe(false); // Christmas Day
-    expect(isWorkingDay('2026-11-26')).toBe(false); // Thanksgiving
-  });
-
-  it('counts working days across a weekend and a holiday', () => {
-    expect(workingDayAfter('2026-12-11', 1)).toBe('2026-12-14'); // Friday → Monday
-    expect(workingDayAfter('2026-12-12', 0)).toBe('2026-12-14'); // Saturday itself is not one
-    expect(workingDayAfter('2026-12-24', 1)).toBe('2026-12-28'); // over Christmas and the weekend
-    expect(workingDayAfter('2026-12-14', 3)).toBe('2026-12-17');
-  });
-
-  it('reads working hours in the student’s time zone', () => {
+describe('days and hours', () => {
+  it('reads daytime hours in the student’s time zone, on any day of the week', () => {
     // Monday 14 Dec 2026, 13:30 UTC is 8:30 in New York and 22:30 in Tokyo
     expect(inWorkingHours(at('2026-12-14T13:30:00Z'), NY)).toBe(false);
     expect(inWorkingHours(at('2026-12-14T14:00:00Z'), NY)).toBe(true);
     expect(inWorkingHours(at('2026-12-14T21:59:00Z'), NY)).toBe(true);
     expect(inWorkingHours(at('2026-12-14T22:00:00Z'), NY)).toBe(false);
     expect(inWorkingHours(at('2026-12-14T01:00:00Z'), TOKYO)).toBe(true);
-    // Saturday noon in New York
-    expect(inWorkingHours(at('2026-12-12T17:00:00Z'), NY)).toBe(false);
+    // Saturday noon in New York, and Christmas Day: a warm-up counts calendar days
+    expect(inWorkingHours(at('2026-12-12T17:00:00Z'), NY)).toBe(true);
+    expect(inWorkingHours(at('2026-12-25T17:00:00Z'), NY)).toBe(true);
   });
 
-  it('moves a night or weekend time to a random minute of the next working window', () => {
+  it('moves a night time to a random minute of the next daytime window', () => {
     const rnd = seeded();
-    // Friday 23:00 New York → Monday
-    const mon = whenWorking(at('2026-12-12T04:00:00Z'), NY, rnd);
-    expect(wallKey(mon, NY)).toBe('2026-12-14');
-    expect(inWorkingHours(mon, NY)).toBe(true);
+    // Friday 23:00 New York → Saturday
+    const sat = whenWorking(at('2026-12-12T04:00:00Z'), NY, rnd);
+    expect(wallKey(sat, NY)).toBe('2026-12-12');
+    expect(inWorkingHours(sat, NY)).toBe(true);
     // Monday 7:00 New York → later the same day
     const same = whenWorking(at('2026-12-14T12:00:00Z'), NY, rnd);
     expect(wallKey(same, NY)).toBe('2026-12-14');
@@ -99,7 +92,7 @@ describe('working days and hours', () => {
     expect(whenWorking(inside, NY, rnd)).toBe(inside);
   });
 
-  it('retries later the same day, or the next working day when the day is nearly over', () => {
+  it('retries later the same day, or the next day when the day is nearly over', () => {
     const rnd = seeded(3);
     const morning = at('2026-12-14T15:00:00Z'); // 10:00 New York
     const again = retrySlot(morning, NY, rnd);
@@ -127,135 +120,129 @@ describe('working days and hours', () => {
   });
 });
 
-describe('the automated schedule', () => {
+describe('the schedule of a run', () => {
   const start = at('2026-12-14T15:00:00Z'); // Monday 10:00 New York
   const plan = (over: Partial<Parameters<typeof autoWarmUpSchedule>[0]> = {}) =>
-    autoWarmUpSchedule({
-      now: start,
-      warmUpDays: 4,
-      tz: NY,
-      hasPost: true,
-      withComment: true,
-      random: seeded(11),
-      ...over,
-    });
+    autoWarmUpSchedule({ now: start, tz: NY, hasPost: true, random: seeded(11), ...over });
 
-  it('views the profile today, likes on day 2 and comments on day 3 of a four-day warm-up', () => {
+  it('views the profile and likes a post on day 1, and sends the connection request on day 2', () => {
     const s = plan();
-    expect(s.steps.map((x) => x.kind)).toEqual(['view_profile', 'react_post', 'comment_post']);
+    expect(s.steps.map((x) => x.kind)).toEqual(['view_profile', 'react_post', 'connect']);
     expect(s.steps.map((x) => x.id)).toEqual(['w1', 'w2', 'w3']);
     expect(s.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual([
       '2026-12-14',
-      '2026-12-16',
-      '2026-12-17',
+      '2026-12-14',
+      '2026-12-15',
     ]);
     const soon = (Date.parse(s.steps[0]!.dueAt) - start.getTime()) / 60_000;
     expect(soon).toBeGreaterThanOrEqual(1);
     expect(soon).toBeLessThanOrEqual(10);
+    // the like follows the view by half an hour or more
+    expect(Date.parse(s.steps[1]!.dueAt) - Date.parse(s.steps[0]!.dueAt)).toBeGreaterThanOrEqual(30 * 60_000);
     expect(s.readyAt).toBe(s.steps[2]!.dueAt);
   });
 
-  it('puts the same steps on the same days as the manual plan', () => {
-    // two weeks with no holiday in them
-    const september = at('2026-09-14T15:00:00Z');
-    for (const n of [3, 4, 5, 6, 8, 10]) {
-      const manual = buildWarmUpPlan('priya', september, n, NY);
-      const auto = plan({ now: september, warmUpDays: n });
-      expect(
-        auto.steps.map((x) => wallKey(new Date(x.dueAt), NY)),
-        `n=${n}`,
-      ).toEqual(manual.actions.map((a) => wallKey(new Date(a.dueAt), NY)));
+  it('has no comment step: Orbit posts no comment', () => {
+    for (let i = 0; i < 20; i++)
+      expect(plan({ random: seeded(i + 1) }).steps.some((x) => x.kind === 'comment_post')).toBe(false);
+  });
+
+  it('puts the request on the same day as the by-hand plan: the day after the first step', () => {
+    for (const iso of ['2026-09-14T15:00:00Z', '2026-12-11T15:00:00Z', '2026-12-24T16:00:00Z']) {
+      const manual = buildWarmUpPlan('priya', at(iso), NY);
+      const auto = plan({ now: at(iso) });
+      expect(wallKey(new Date(auto.readyAt), NY), iso).toBe(wallKey(new Date(manual.readyAt), NY));
     }
   });
 
-  it('steps over a holiday: the comment of a ten-day warm-up waits for the Monday after Christmas', () => {
-    const s = plan({ warmUpDays: 10 });
-    expect(s.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual([
-      '2026-12-14',
-      '2026-12-21',
-      '2026-12-28',
+  it('counts calendar days: started on Friday, the request goes on Saturday; Christmas is a day like any other', () => {
+    const fri = plan({ now: at('2026-12-11T15:00:00Z') });
+    expect(fri.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual([
+      '2026-12-11',
+      '2026-12-11',
+      '2026-12-12',
     ]);
+    const eve = plan({ now: at('2026-12-24T16:00:00Z') });
+    expect(wallKey(new Date(eve.readyAt), NY)).toBe('2026-12-25');
   });
 
-  it('never puts two steps for one person on one day, even on the shortest warm-up', () => {
-    const s = plan({ warmUpDays: 2 });
-    const days = s.steps.map((x) => wallKey(new Date(x.dueAt), NY));
-    expect(new Set(days).size).toBe(3);
-    expect(days).toEqual(['2026-12-14', '2026-12-15', '2026-12-16']);
-  });
-
-  it('keeps every step inside working hours on a working day, in any zone and from any start', () => {
+  it('keeps every step inside daytime hours, in order, within two days, in any zone and from any start', () => {
     const rnd = seeded(5);
     for (const tz of [NY, TOKYO, 'Europe/London', 'America/Los_Angeles', 'Australia/Sydney'])
-      for (let h = 0; h < 24 * 9; h += 5) {
+      for (let h = 0; h < 24 * 9; h += 7) {
         const now = new Date(Date.parse('2026-12-10T00:00:00Z') + h * 3_600_000);
-        for (const n of [2, 4, 10]) {
-          const s = autoWarmUpSchedule({
-            now,
-            warmUpDays: n,
-            tz,
-            hasPost: true,
-            withComment: true,
-            random: rnd,
-          });
+        for (const hasPost of [true, false]) {
+          const s = autoWarmUpSchedule({ now, tz, hasPost, random: rnd });
+          let prev = now.getTime();
           for (const step of s.steps) {
             const due = new Date(step.dueAt);
             expect(inWorkingHours(due, tz), `${tz} ${now.toISOString()} ${step.kind}`).toBe(true);
-            expect(due.getTime()).toBeGreaterThan(now.getTime());
+            expect(due.getTime()).toBeGreaterThan(prev);
+            prev = due.getTime();
           }
           const days = s.steps.map((x) => wallKey(new Date(x.dueAt), tz));
-          expect(new Set(days).size).toBe(days.length);
-          expect([...days].sort()).toEqual(days);
+          const day1 = days[0]!;
+          const day2 = new Date(Date.parse(`${day1}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+          // the request is always the day after the view, and nothing is later
+          expect(days[days.length - 1], `${tz} ${now.toISOString()}`).toBe(day2);
+          for (const d of days) expect([day1, day2]).toContain(d);
         }
       }
   });
 
-  it('starts the next working morning when started at night or on a weekend', () => {
+  it('starts the next morning when started at night, weekend or not', () => {
     const night = plan({ now: at('2026-12-15T03:00:00Z') }); // Monday 22:00 New York
     expect(wallKey(new Date(night.steps[0]!.dueAt), NY)).toBe('2026-12-15');
+    expect(wallKey(new Date(night.readyAt), NY)).toBe('2026-12-16');
     const saturday = plan({ now: at('2026-12-12T16:00:00Z') });
     expect(saturday.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual([
-      '2026-12-14',
-      '2026-12-16',
-      '2026-12-17',
+      '2026-12-12',
+      '2026-12-12',
+      '2026-12-13',
     ]);
-    // before 9:00 on a working day: later the same day
+    // before 9:00: later the same day
     const early = plan({ now: at('2026-12-14T11:00:00Z') });
     expect(wallKey(new Date(early.steps[0]!.dueAt), NY)).toBe('2026-12-14');
     expect(hourIn(early.steps[0]!.dueAt, NY)).toBeGreaterThanOrEqual(9);
   });
 
-  it('skips the weekend: started on Friday, the like is on Tuesday', () => {
-    const s = plan({ now: at('2026-12-11T15:00:00Z') });
+  it('likes the next morning, before the request, when the view came too late in the day', () => {
+    const s = plan({ now: at('2026-12-14T21:45:00Z') }); // 16:45 New York
     expect(s.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual([
-      '2026-12-11',
+      '2026-12-14',
       '2026-12-15',
-      '2026-12-16',
+      '2026-12-15',
     ]);
+    expect(hourIn(s.steps[1]!.dueAt, NY)).toBeLessThan(12);
+    expect(Date.parse(s.steps[2]!.dueAt) - Date.parse(s.steps[1]!.dueAt)).toBeGreaterThanOrEqual(30 * 60_000);
   });
 
-  it('is the profile view only when there is no recent post, and has no comment when it is left out', () => {
-    expect(plan({ hasPost: false }).steps.map((x) => x.kind)).toEqual(['view_profile']);
-    expect(plan({ hasPost: false, withComment: true }).steps).toHaveLength(1);
-    const two = plan({ withComment: false });
-    expect(two.steps.map((x) => x.kind)).toEqual(['view_profile', 'react_post']);
-    expect(two.readyAt).toBe(two.steps[1]!.dueAt);
+  it('skips the like when there is no recent post and carries on to the request', () => {
+    const s = plan({ hasPost: false });
+    expect(s.steps.map((x) => x.kind)).toEqual(['view_profile', 'connect']);
+    expect(s.steps.map((x) => x.id)).toEqual(['w1', 'w2']);
+    expect(wallKey(new Date(s.readyAt), NY)).toBe('2026-12-15');
+  });
+
+  it('ends with the message, which sends nothing, for someone who needs no request', () => {
+    const s = plan({ needsRequest: false });
+    expect(s.steps.map((x) => x.kind)).toEqual(['view_profile', 'react_post', 'message']);
+    expect(wallKey(new Date(s.readyAt), NY)).toBe('2026-12-15');
   });
 
   it('picks a different minute each time', () => {
     const minutes = new Set<number>();
     for (let i = 0; i < 40; i++) {
-      const s = autoWarmUpSchedule({ now: start, tz: NY, hasPost: true, withComment: true });
-      minutes.add(
-        new Date(s.steps[1]!.dueAt).getUTCMinutes() + 60 * new Date(s.steps[1]!.dueAt).getUTCHours(),
-      );
+      const s = autoWarmUpSchedule({ now: start, tz: NY, hasPost: true });
+      const due = new Date(s.steps[2]!.dueAt);
+      minutes.add(due.getUTCMinutes() + 60 * due.getUTCHours());
     }
     expect(minutes.size).toBeGreaterThan(10);
   });
 
-  it('gives a slot on the next working day when a cap is reached', () => {
+  it('gives a slot the next day when a cap is reached, a Saturday too', () => {
     const t = nextWorkingDaySlot(at('2026-12-18T15:00:00Z'), NY, seeded()); // a Friday
-    expect(wallKey(t, NY)).toBe('2026-12-21');
+    expect(wallKey(t, NY)).toBe('2026-12-19');
     expect(inWorkingHours(t, NY)).toBe(true);
   });
 });
@@ -305,7 +292,7 @@ describe('the daily caps', () => {
   });
 
   it('holds each kind at its own daily count', () => {
-    for (const kind of ['view_profile', 'react_post', 'comment_post'] as const) {
+    for (const kind of ['view_profile', 'react_post', 'comment_post', 'connect'] as const) {
       const cap = WARMUP_AUTO_CAPS.perDay[kind];
       const today = Array.from({ length: cap }, (_, i) => log(kind, 10 + i * 3, `other-${i}`));
       expect(warmUpCapVerdict({ kind, personId: 'p-new', now, today })).toEqual({
@@ -321,18 +308,38 @@ describe('the daily caps', () => {
     expect(warmUpCapVerdict({ kind: 'react_post', personId: 'p-new', now, today: views }).allowed).toBe(true);
   });
 
-  it('allows one action per person per day, and a second try of the same step', () => {
+  it('allows the view and the like on one person in a day, no third action, and a second try of the same step', () => {
     const today = [log('view_profile', 120, 'p1', 'step-1')];
-    expect(warmUpCapVerdict({ kind: 'react_post', personId: 'p1', stepId: 'step-2', now, today })).toEqual({
-      allowed: false,
-      reason: 'person_day',
-    });
+    expect(
+      warmUpCapVerdict({ kind: 'react_post', personId: 'p1', stepId: 'step-2', now, today }).allowed,
+    ).toBe(true);
+    expect(
+      warmUpCapVerdict({
+        kind: 'connect',
+        personId: 'p1',
+        stepId: 'step-3',
+        now,
+        today: [...today, log('react_post', 60, 'p1', 'step-2')],
+      }),
+    ).toEqual({ allowed: false, reason: 'person_day' });
     expect(
       warmUpCapVerdict({ kind: 'view_profile', personId: 'p1', stepId: 'step-1', now, today }).allowed,
     ).toBe(true);
     expect(
       warmUpCapVerdict({ kind: 'react_post', personId: 'p2', stepId: 'step-9', now, today }).allowed,
     ).toBe(true);
+  });
+
+  it('holds connection requests to the week as well as the day, and never counts a message step', () => {
+    expect(
+      warmUpCapVerdict({ kind: 'connect', personId: 'p1', now, today: [], weekConnects: 59 }).allowed,
+    ).toBe(true);
+    expect(warmUpCapVerdict({ kind: 'connect', personId: 'p1', now, today: [], weekConnects: 60 })).toEqual({
+      allowed: false,
+      reason: 'week_cap',
+    });
+    const full = Array.from({ length: 10 }, (_, i) => log('connect', 10 + i * 3, `other-${i}`));
+    expect(warmUpCapVerdict({ kind: 'message', personId: 'p1', now, today: full }).allowed).toBe(true);
   });
 });
 
@@ -608,7 +615,8 @@ describe('the run as the browser shows it', () => {
     const cands = generateCandidates(input(at('2026-12-17T18:05:00Z'), chatWith(done)));
     const first = cands.filter((c) => c.kind === 'new_outreach');
     expect(first).toHaveLength(1);
-    expect(first[0]!.reasonText).toBe('Orbit finished the warm-up; ready to message Priya');
+    // a run from before Orbit sent requests: the request is the student's to send
+    expect(first[0]!.reasonText).toBe('Orbit finished the warm-up. Send Priya the connection request.');
     expect(first[0]!.signals).toMatchObject({ warmUpDone: 3, warmUpByOrbit: true });
   });
 
@@ -620,7 +628,7 @@ describe('the run as the browser shows it', () => {
     });
     const cands = generateCandidates(input(at('2026-12-17T18:05:00Z'), chatWith(none)));
     expect(cands.find((c) => c.kind === 'new_outreach')?.reasonText).toBe(
-      'Orbit could not run the warm-up. Message Priya without it?',
+      'Orbit could not run the warm-up. Send Priya the connection request without it?',
     );
   });
 
@@ -733,7 +741,7 @@ describe('the comment waits for the OK', () => {
       state: 'none',
     });
     // a manual plan has no comment of Orbit's to decide on
-    expect(warmUpCommentState(buildWarmUpPlan('priya', at('2026-12-14T15:00:00Z'), 4, NY))).toEqual({
+    expect(warmUpCommentState(buildWarmUpPlan('priya', at('2026-12-14T15:00:00Z'), NY))).toEqual({
       state: 'none',
     });
   });
@@ -756,6 +764,8 @@ describe('why a run stopped, in words', () => {
     linkedin_changed: true,
     setting_off: true,
     by_hand: true,
+    linkedin_restricted: true,
+    cold_pitch: true,
   };
   it('has its own plain sentence for every reason, never the fallback', () => {
     const fallback = warmUpStopWords('something else', 'Priya');
@@ -768,5 +778,204 @@ describe('why a run stopped, in words', () => {
     expect(warmUpStopWords('connect_sent', 'Priya')).toBe(
       'You sent Priya a connection request, so Orbit stopped the warm-up.',
     );
+  });
+});
+
+describe('a run that ends with the connection request', () => {
+  const time = (d: Date) =>
+    d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: NY }).toLowerCase();
+  const steps: WarmUpRun['steps'] = [
+    { id: 's1', seq: 1, kind: 'view_profile', dueAt: '2026-12-14T15:05:00Z', status: 'pending', attempts: 0 },
+    { id: 's2', seq: 2, kind: 'react_post', dueAt: '2026-12-14T17:00:00Z', status: 'pending', attempts: 0 },
+    { id: 's3', seq: 3, kind: 'connect', dueAt: '2026-12-15T15:15:00Z', status: 'pending', attempts: 0 },
+  ];
+  const run = (over: Partial<WarmUpRun> = {}): WarmUpRun => ({
+    id: 'r1',
+    userId: 'u',
+    personId: 'p1',
+    status: 'running',
+    post: { url: 'https://www.linkedin.com/posts/priya_activity-1', excerpt: 'Week one', topic: 'week one' },
+    comment: null,
+    note: 'Hi Priya, I am a sophomore at Penn.',
+    followUp: 'Thanks for connecting, Priya.',
+    steps,
+    startedAt: '2026-12-14T15:00:00Z',
+    readyAt: '2026-12-15T15:15:00Z',
+    ...over,
+  });
+  const ran = (n: number, last: Partial<WarmUpRun['steps'][number]> = {}) =>
+    steps.map((s, i) =>
+      i < n
+        ? { ...s, status: 'done' as const, ranAt: s.dueAt, attempts: 1, ...(i === n - 1 ? last : {}) }
+        : s,
+    );
+
+  it('carries the note and the follow-up, and the request as its last step', () => {
+    const plan = planFromRun(run(), 'priya');
+    expect(plan.actions.map((a) => a.kind)).toEqual(['view_profile', 'react_post', 'connect']);
+    expect(plan.actions[2]).toMatchObject({
+      label: 'Orbit sends the connection request',
+      url: 'https://www.linkedin.com/in/priya/',
+    });
+    expect(plan.auto).toMatchObject({
+      note: 'Hi Priya, I am a sophomore at Penn.',
+      followUp: 'Thanks for connecting, Priya.',
+    });
+    expect(plan.readyAt).toBe('2026-12-15T15:15:00Z');
+  });
+
+  it('says where it stands in one short line', () => {
+    const line = (r: WarmUpRun, now: string) => autoRunLine(planFromRun(r, 'priya'), at(now), NY, time);
+    expect(line(run(), '2026-12-14T15:01:00Z')).toBe('Day 1 of 2 · starting');
+    expect(line(run({ steps: ran(1) }), '2026-12-14T15:30:00Z')).toBe('Day 1 of 2 · profile viewed');
+    expect(line(run({ steps: ran(2) }), '2026-12-14T18:00:00Z')).toBe('Request goes tomorrow about 10:15 am');
+    expect(line(run({ steps: ran(2) }), '2026-12-15T14:30:00Z')).toBe('Request goes today about 10:15 am');
+    // a full day moved it: the card says the new day plainly
+    const moved = ran(2).map((s) =>
+      s.kind === 'connect' ? { ...s, dueAt: '2026-12-16T16:40:00Z', note: 'moved_limit' } : s,
+    );
+    expect(line(run({ steps: moved }), '2026-12-15T21:00:00Z')).toBe('Request goes tomorrow about 11:40 am');
+    expect(planFromRun(run({ steps: moved }), 'priya').actions[2]!.autoNote).toBe(
+      'Moved to stay under the daily limit.',
+    );
+    expect(
+      line(
+        run({ status: 'done', finishedAt: '2026-12-15T15:16:00Z', steps: ran(3) }),
+        '2026-12-15T16:00:00Z',
+      ),
+    ).toBe('Request sent');
+    // started in the evening: it begins tomorrow
+    const evening = steps.map((s, i) => ({
+      ...s,
+      dueAt: i < 2 ? '2026-12-15T15:05:00Z' : '2026-12-16T15:15:00Z',
+    }));
+    expect(line(run({ steps: evening }), '2026-12-15T02:00:00Z')).toBe('Starts tomorrow');
+    for (const now of ['2026-12-14T15:01:00Z', '2026-12-14T18:00:00Z'])
+      expect(line(run({ steps: ran(2) }), now)).not.toMatch(/[—!]/);
+  });
+
+  const settings = { warmUpEnabled: true } as UserSettings;
+  const priya = {
+    id: 'p1',
+    userId: 'u',
+    displayName: 'Priya Rao',
+    firstName: 'Priya',
+    isHuman: true,
+    strength: 0.1,
+  } as Person;
+  const cands = (r: WarmUpRun, now: string, extra: Partial<CoffeeChat> = {}) =>
+    generateCandidates({
+      userId: 'u',
+      now: at(now),
+      settings,
+      timezone: NY,
+      people: new Map([[priya.id, priya]]),
+      chats: [
+        {
+          id: 'c1',
+          userId: 'u',
+          personId: 'p1',
+          stage: 'warming',
+          stageEnteredAt: r.startedAt,
+          source: 'manual',
+          goalTags: [],
+          bumpCount: 0,
+          priority: 2,
+          createdAt: r.startedAt,
+          updatedAt: r.startedAt,
+          warmUp: planFromRun(r, 'priya'),
+          ...extra,
+        } as CoffeeChat,
+      ],
+      lastInboundByChat: new Map(),
+      events: [],
+      actionItems: [],
+      factsByPerson: new Map(),
+      targetCompanies: [],
+      recommendations: [],
+      dismissCounts: new Map(),
+    } as unknown as RuleInput).filter((c) => c.kind === 'warm_up_engage' || c.kind === 'new_outreach');
+
+  it('asks nothing of the student, on either day, and nothing after the request went', () => {
+    expect(cands(run(), '2026-12-14T16:00:00Z')).toEqual([]);
+    expect(cands(run({ steps: ran(2) }), '2026-12-15T15:00:00Z')).toEqual([]);
+    const done = run({ status: 'done', finishedAt: '2026-12-15T15:16:00Z', steps: ran(3) });
+    const plan = planFromRun(done, 'priya');
+    expect(warmUpProgress(plan, at('2026-12-15T16:00:00Z'), NY)).toMatchObject({ ready: false, sent: true });
+    expect(cands(done, '2026-12-15T16:00:00Z')).toEqual([]);
+    // the request went with no note: said on the step, and still nothing to do
+    const blank = run({
+      status: 'done',
+      finishedAt: '2026-12-15T15:16:00Z',
+      steps: ran(3, { note: 'sent_no_note' }),
+    });
+    expect(planFromRun(blank, 'priya').actions[2]).toMatchObject({
+      doneAt: '2026-12-15T15:15:00Z',
+      autoNote: 'LinkedIn took no note, so the request went without one.',
+    });
+    expect(cands(blank, '2026-12-15T16:00:00Z')).toEqual([]);
+  });
+
+  it('hands the request back to the student when LinkedIn would not take it', () => {
+    const refused = run({
+      status: 'done',
+      finishedAt: '2026-12-15T15:16:00Z',
+      steps: steps.map((s, i) =>
+        i < 2
+          ? { ...s, status: 'done' as const, ranAt: s.dueAt, attempts: 1 }
+          : { ...s, status: 'skipped' as const, note: 'request_refused', ranAt: '2026-12-15T15:16:00Z' },
+      ),
+    });
+    const plan = planFromRun(refused, 'priya');
+    expect(plan.actions[2]).toMatchObject({ kind: 'connect', label: 'Send the connection request' });
+    expect(plan.actions[2]!.doneAt).toBeUndefined();
+    expect(plan.actions[2]!.skippedAt).toBeUndefined();
+    const out = cands(refused, '2026-12-15T16:00:00Z');
+    expect(out).toHaveLength(1);
+    expect(out[0]!.reasonText).toBe('Orbit finished the warm-up. Send Priya the connection request.');
+    // a restriction stops the run: the steps left are theirs, and the request is offered by hand
+    const restricted = run({
+      status: 'stopped',
+      stopReason: 'linkedin_restricted',
+      finishedAt: '2026-12-15T15:16:00Z',
+      steps: steps.map((s, i) =>
+        i < 2
+          ? { ...s, status: 'done' as const, ranAt: s.dueAt, attempts: 1 }
+          : { ...s, status: 'skipped' as const, note: 'stopped' },
+      ),
+    });
+    const back = cands(restricted, '2026-12-15T16:00:00Z');
+    expect(back).toHaveLength(1);
+    expect(back[0]!.kind).toBe('new_outreach');
+    expect(warmUpStopWords('linkedin_restricted', 'Priya')).toBe(
+      'LinkedIn would not take the request and may be limiting your account, so Orbit stopped. Nothing else goes.',
+    );
+  });
+
+  it('ends with the student’s own message for someone who needs no request', () => {
+    const msg = steps.map((s) => (s.kind === 'connect' ? { ...s, kind: 'message' as const } : s));
+    expect(cands(run({ steps: msg }), '2026-12-14T16:00:00Z')).toEqual([]);
+    const done = run({
+      status: 'done',
+      finishedAt: '2026-12-15T15:16:00Z',
+      steps: msg.map((s) => ({
+        ...s,
+        status: 'done' as const,
+        ranAt: s.dueAt,
+        attempts: 1,
+        ...(s.kind === 'message' ? { note: 'message_ready' } : {}),
+      })),
+    });
+    const plan = planFromRun(done, 'priya');
+    // the server sent nothing: the message is still theirs to send
+    expect(plan.actions[2]!.doneAt).toBeUndefined();
+    const out = cands(done, '2026-12-15T16:00:00Z');
+    expect(out).toHaveLength(1);
+    expect(out[0]!.reasonText).toBe('Orbit finished the warm-up. Send Priya your message.');
+    expect(out[0]!.signals.warmUpSend).toBe('message');
+  });
+
+  it('never lets a by-hand replan move a run Orbit is running', () => {
+    expect(replanWarmUp(planFromRun(run(), 'priya'), at('2026-12-20T15:00:00Z'), NY)).toBeUndefined();
   });
 });

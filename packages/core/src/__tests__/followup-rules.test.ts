@@ -502,9 +502,10 @@ describe('nurture without a stored hook (EG-19)', () => {
 
 describe('warm-up readiness (SND-15)', () => {
   const start = at('2026-10-05T14:00:00Z');
-  it('does not call a skipped warm-up done', () => {
-    const plan = buildWarmUpPlan('dana', start, 4);
-    for (const a of plan.actions) a.skippedAt = new Date(start.getTime() + 5 * 60_000).toISOString();
+  it('does not call a skipped warm-up done, and offers the request at once', () => {
+    const plan = buildWarmUpPlan('dana', start);
+    for (const a of plan.actions.slice(0, 3))
+      a.skippedAt = new Date(start.getTime() + 5 * 60_000).toISOString();
     const prog = warmUpProgress(plan, new Date(start.getTime() + 10 * 60_000));
     expect(prog.ready).toBe(true);
     expect(prog.skippedAll).toBe(true);
@@ -513,51 +514,116 @@ describe('warm-up readiness (SND-15)', () => {
     const cands = generateCandidates(
       input(new Date(start.getTime() + 10 * 60_000), { people: [dana], chats: [c] }),
     );
-    expect(cands.find((x) => x.kind === 'new_outreach')?.reasonText).toBe(
-      'You skipped the warm-up. Message Dana without it?',
-    );
+    const card = cands.find((x) => x.kind === 'new_outreach')!;
+    expect(card.reasonText).toBe('You skipped the warm-up. Send Dana the connection request without it?');
+    expect(card.signals.warmUpSend).toBe('connect');
   });
 
-  it('spreads the activity over days even when every action is done in ten minutes', () => {
+  it('keeps the request for day 2 even when every step is done in ten minutes', () => {
     // 10:00 in New York
-    const plan = buildWarmUpPlan('dana', start, 4, TZ);
-    for (const a of plan.actions) a.doneAt = new Date(start.getTime() + 10 * 60_000).toISOString();
+    const plan = buildWarmUpPlan('dana', start, TZ);
+    for (const a of plan.actions.slice(0, 3))
+      a.doneAt = new Date(start.getTime() + 10 * 60_000).toISOString();
     expect(warmUpProgress(plan, new Date(start.getTime() + 20 * 60_000), TZ).ready).toBe(false);
-    expect(warmUpProgress(plan, new Date(start.getTime() + 30 * H), TZ).ready).toBe(false);
-    const prog = warmUpProgress(plan, new Date(start.getTime() + 2 * D), TZ);
+    // 23:00 the same day in New York: still day 1
+    expect(warmUpProgress(plan, new Date(start.getTime() + 13 * H), TZ).ready).toBe(false);
+    // 00:30 the next day there: day 2, so the request is offered
+    const prog = warmUpProgress(plan, new Date(start.getTime() + 14.5 * H), TZ);
     expect(prog.ready).toBe(true);
     expect(prog.done).toBe(3);
-    // the spread starts at midnight two days later in the student's timezone, whatever zone the runtime is in
-    expect(prog.readyFrom).toBe('2026-10-07T04:00:00.000Z');
+    expect(prog.total).toBe(3);
+    expect(prog.sendStep?.kind).toBe('connect');
+    // day 2, 10:00 in the student's timezone, whatever zone the runtime is in
+    expect(prog.readyFrom).toBe('2026-10-06T14:00:00.000Z');
   });
 
-  it('counts the spread in calendar days of the student timezone, not the runtime zone', () => {
-    // the same instant is 23:00 on Monday in Tokyo: two calendar days later is Wednesday 00:00 there
+  it('counts the days in the student timezone, not the runtime zone', () => {
+    // the same instant is 23:00 on Monday in Tokyo: day 2 starts an hour later there
     const tokyo = 'Asia/Tokyo';
-    const plan = buildWarmUpPlan('dana', start, 4, tokyo);
-    for (const a of plan.actions) a.doneAt = new Date(start.getTime() + 10 * 60_000).toISOString();
-    expect(warmUpProgress(plan, new Date(start.getTime() + 24 * H), tokyo).ready).toBe(false);
-    const prog = warmUpProgress(plan, new Date(start.getTime() + 30 * H), tokyo);
+    const plan = buildWarmUpPlan('dana', start, tokyo);
+    for (const a of plan.actions.slice(0, 3))
+      a.doneAt = new Date(start.getTime() + 10 * 60_000).toISOString();
+    expect(warmUpProgress(plan, new Date(start.getTime() + 30 * 60_000), tokyo).ready).toBe(false);
+    const prog = warmUpProgress(plan, new Date(start.getTime() + 2 * H), tokyo);
     expect(prog.ready).toBe(true);
-    expect(prog.readyFrom).toBe('2026-10-06T15:00:00.000Z');
+    expect(prog.readyFrom).toBe('2026-10-06T01:00:00.000Z');
+  });
+
+  it('is not ready on day 2 while a warm-up step is still open, and is once it is done or skipped', () => {
+    const plan = buildWarmUpPlan('dana', start, TZ);
+    plan.actions[0]!.doneAt = new Date(start.getTime() + 5 * 60_000).toISOString();
+    const day2 = new Date(start.getTime() + 26 * H);
+    expect(warmUpProgress(plan, day2, TZ).ready).toBe(false);
+    expect(warmUpProgress(plan, day2, TZ).nextAction?.id).toBe('w2');
+    plan.actions[1]!.doneAt = day2.toISOString();
+    plan.actions[2]!.skippedAt = day2.toISOString();
+    const prog = warmUpProgress(plan, day2, TZ);
+    expect(prog.ready).toBe(true);
+    expect(prog.nextAction?.kind).toBe('connect');
+    const dana = person('Dana');
+    const cands = generateCandidates(
+      input(day2, { people: [dana], chats: [chat('cw', 'Dana', { stage: 'warming', warmUp: plan })] }),
+    );
+    expect(cands.find((x) => x.kind === 'new_outreach')?.reasonText).toBe(
+      'The warm-up is done. Send Dana the connection request.',
+    );
+    // no separate step card for the request, and none once the request is out
+    expect(cands.some((x) => x.kind === 'warm_up_engage')).toBe(false);
+    const sent = generateCandidates(
+      input(day2, {
+        people: [dana],
+        chats: [
+          chat('cw', 'Dana', { stage: 'warming', warmUp: plan, connectionRequestedAt: day2.toISOString() }),
+        ],
+      }),
+    );
+    expect(sent.some((x) => x.kind === 'new_outreach')).toBe(false);
+  });
+
+  it('ends with the message, not a request, for someone who can be messaged already', () => {
+    const plan = buildWarmUpPlan('dana', start, TZ, { needsRequest: false });
+    expect(plan.actions[3]!.kind).toBe('message');
+    for (const a of plan.actions.slice(0, 3))
+      a.doneAt = new Date(start.getTime() + 10 * 60_000).toISOString();
+    const day2 = new Date(start.getTime() + 26 * H);
+    const dana = person('Dana');
+    const cands = generateCandidates(
+      input(day2, { people: [dana], chats: [chat('cw', 'Dana', { stage: 'warming', warmUp: plan })] }),
+    );
+    const card = cands.find((x) => x.kind === 'new_outreach')!;
+    expect(card.reasonText).toBe('The warm-up is done. Send Dana your message.');
+    expect(card.signals.warmUpSend).toBe('message');
   });
 });
 
 describe('warm-up pacing', () => {
-  it('offers the next step on its own day, not right after the previous one is done', () => {
+  it('offers the view and the react on day 1 and the comment on day 2', () => {
     const start = at('2026-10-05T14:00:00Z'); // Monday 10:00 in New York
-    const plan = buildWarmUpPlan('dana', start, 4, TZ);
-    plan.actions[0]!.doneAt = new Date(start.getTime() + 5 * 60_000).toISOString();
+    const plan = buildWarmUpPlan('dana', start, TZ);
     const dana = person('Dana');
     const c = chat('cw', 'Dana', { stage: 'warming', warmUp: plan });
+    const first = generateCandidates(
+      input(new Date(start.getTime() + 60_000), { people: [dana], chats: [c] }),
+    );
+    expect(first.find((x) => x.kind === 'warm_up_engage')?.signals.actionId).toBe('w1');
+    expect(first.find((x) => x.kind === 'warm_up_engage')?.reasonText).toBe(
+      'Look at their profile and what they post about, before your connection request to Dana',
+    );
+    plan.actions[0]!.doneAt = new Date(start.getTime() + 5 * 60_000).toISOString();
     const sameDay = generateCandidates(
       input(new Date(start.getTime() + 10 * 60_000), { people: [dana], chats: [c] }),
     );
-    expect(sameDay.some((x) => x.kind === 'warm_up_engage')).toBe(false);
-    const due = new Date(plan.actions[1]!.dueAt);
-    expect(warmUpStepDue(plan.actions[1]!, due, TZ)).toBe(true);
+    expect(sameDay.find((x) => x.kind === 'warm_up_engage')?.signals.actionId).toBe('w2');
+    plan.actions[1]!.doneAt = new Date(start.getTime() + 12 * 60_000).toISOString();
+    // the comment is day 2's: no card in between
+    const later = generateCandidates(
+      input(new Date(start.getTime() + 20 * 60_000), { people: [dana], chats: [c] }),
+    );
+    expect(later.some((x) => x.kind === 'warm_up_engage')).toBe(false);
+    const due = new Date(plan.actions[2]!.dueAt);
+    expect(warmUpStepDue(plan.actions[2]!, due, TZ)).toBe(true);
     const nextDay = generateCandidates(input(due, { people: [dana], chats: [c] }));
-    expect(nextDay.find((x) => x.kind === 'warm_up_engage')?.signals.actionId).toBe('w2');
+    expect(nextDay.find((x) => x.kind === 'warm_up_engage')?.signals.actionId).toBe('w3');
   });
 });
 
@@ -600,62 +666,160 @@ describe('warm-up plan dates (SND-20)', () => {
   it('never makes the first action due before the plan started', () => {
     // 15:30 in New York
     const start = at('2026-10-02T19:30:00Z');
-    const plan = buildWarmUpPlan('dana', start, 4, TZ);
+    const plan = buildWarmUpPlan('dana', start, TZ);
     expect(plan.actions[0]!.dueAt).toBe(start.toISOString());
     expect(warmUpProgress(plan, new Date(start.getTime() + 23 * H)).overdue).toBe(false);
     // an early-morning start still gets 10:00 local
-    const early = buildWarmUpPlan('dana', at('2026-10-02T11:00:00Z'), 4, TZ);
+    const early = buildWarmUpPlan('dana', at('2026-10-02T11:00:00Z'), TZ);
     expect(early.actions[0]!.dueAt).toBe('2026-10-02T14:00:00.000Z');
   });
 
-  it('keeps every action due before the ready date, even with two days', () => {
+  it('takes two calendar days, weekends included, and ends with the connection request', () => {
     const start = at('2026-10-02T19:30:00Z');
-    // started on a Friday afternoon: the steps are working days, so day 1 is Monday and the plan is ready Tuesday
-    const plan = buildWarmUpPlan('dana', start, 2, TZ);
-    expect(plan.readyAt).toBe('2026-10-06T13:00:00.000Z');
+    // started on a Friday afternoon: day 2 is Saturday, not Monday
+    const plan = buildWarmUpPlan('dana', start, TZ);
+    expect(plan.actions.map((a) => a.kind)).toEqual([
+      'view_profile',
+      'react_post',
+      'comment_post',
+      'connect',
+    ]);
     expect(plan.actions.map((a) => a.dueAt)).toEqual([
       start.toISOString(),
-      '2026-10-05T14:00:00.000Z',
-      '2026-10-05T14:00:00.000Z',
+      start.toISOString(),
+      '2026-10-03T14:00:00.000Z',
+      '2026-10-03T14:00:00.000Z',
     ]);
-    for (const n of [0, 1, 2, 3, 4, 7, 10, 30, Number.NaN]) {
-      const p = buildWarmUpPlan('dana', start, n, TZ);
-      const ready = Date.parse(p.readyAt);
-      let prev = start.getTime();
-      for (const a of p.actions) {
-        const due = Date.parse(a.dueAt);
-        expect(due).toBeGreaterThanOrEqual(prev);
-        expect(due).toBeLessThan(ready);
-        prev = due;
-      }
-      // 2..10 working days from a Friday: 4 to 14 calendar days (each weekend in between adds two)
-      const days = Math.round((ready - Date.parse('2026-10-02T13:00:00Z')) / D);
-      expect(days).toBeGreaterThanOrEqual(4);
-      expect(days).toBeLessThanOrEqual(14);
+    expect(plan.readyAt).toBe('2026-10-03T14:00:00.000Z');
+    expect(plan.actions[3]!.label).toBe('Send the connection request');
+    // nothing is ever due later than the day after the start
+    for (const iso of ['2026-10-02T03:00:00Z', '2026-10-04T23:30:00Z', '2026-12-31T16:00:00Z']) {
+      const p = buildWarmUpPlan('dana', at(iso), TZ);
+      for (const a of p.actions) expect(Date.parse(a.dueAt) - Date.parse(iso)).toBeLessThan(2 * D);
     }
   });
 
   it('places the days in the student timezone across a DST change', () => {
-    // 2026-11-01 is the end of DST in New York. Started Thursday Oct 29 (EDT), four working days later is
-    // Wednesday Nov 4: 09:00 local is 14:00Z after the change; the comment on Tuesday Nov 3 at 10:00 is 15:00Z
-    const plan = buildWarmUpPlan('dana', at('2026-10-29T20:00:00Z'), 4, TZ);
-    expect(plan.readyAt).toBe('2026-11-04T14:00:00.000Z');
-    expect(plan.actions[2]!.dueAt).toBe('2026-11-03T15:00:00.000Z');
+    // 2026-11-01 is the end of DST in New York. Started Saturday Oct 31 (EDT): day 2 is Sunday Nov 1, and 10:00
+    // local is 15:00Z after the change
+    const plan = buildWarmUpPlan('dana', at('2026-10-31T20:00:00Z'), TZ);
+    expect(plan.readyAt).toBe('2026-11-01T15:00:00.000Z');
+    expect(plan.actions[2]!.dueAt).toBe('2026-11-01T15:00:00.000Z');
   });
 });
 
 describe('a warm-up the student fell behind on (UX round 6)', () => {
-  it('moves the steps left forward so none is in the past', async () => {
+  it('moves the steps left forward so none is in the past and none is later than tomorrow', async () => {
     const { buildWarmUpPlan, replanWarmUp } = await import('../warmup/rules');
     const tz = 'America/New_York';
-    const plan = buildWarmUpPlan('jo', new Date('2026-10-12T14:00:00Z'), 4, tz);
-    const now = new Date('2026-10-26T14:00:00Z'); // two weeks later, a Monday
+    const plan = buildWarmUpPlan('jo', new Date('2026-10-12T14:00:00Z'), tz);
+    const now = new Date('2026-10-24T14:00:00Z'); // twelve days later, a Saturday
     expect(replanWarmUp(plan, new Date('2026-10-12T15:00:00Z'), tz)).toBeUndefined();
     const re = replanWarmUp(plan, now, tz)!;
     for (const a of re.actions)
       expect(new Date(a.dueAt).getTime()).toBeGreaterThanOrEqual(now.getTime() - 60_000);
-    expect(new Date(re.readyAt).getTime()).toBeGreaterThan(now.getTime());
-    expect(re.actions[0]!.dueAt.slice(0, 10)).toBe('2026-10-26');
-    for (const a of re.actions) expect([0, 6]).not.toContain(new Date(a.dueAt).getUTCDay());
+    // the view and the react today (a Saturday: weekends count), the comment and the request tomorrow
+    expect(re.actions.map((a) => a.dueAt.slice(0, 10))).toEqual([
+      '2026-10-24',
+      '2026-10-24',
+      '2026-10-25',
+      '2026-10-25',
+    ]);
+    expect(re.readyAt).toBe(re.actions[3]!.dueAt);
+  });
+
+  it('pulls everything left to today once a step was done on an earlier day', async () => {
+    const { buildWarmUpPlan, replanWarmUp, warmUpProgress } = await import('../warmup/rules');
+    const tz = 'America/New_York';
+    const plan = buildWarmUpPlan('jo', new Date('2026-10-12T14:00:00Z'), tz);
+    plan.actions[0]!.doneAt = '2026-10-12T15:00:00Z';
+    const now = new Date('2026-10-20T14:00:00Z');
+    const re = replanWarmUp(plan, now, tz)!;
+    for (const a of re.actions.slice(1)) expect(a.dueAt.slice(0, 10)).toBe('2026-10-20');
+    expect(re.actions[0]).toEqual(plan.actions[0]);
+    // the react and the comment resolved today: the request is offered today
+    re.actions[1]!.doneAt = now.toISOString();
+    re.actions[2]!.skippedAt = now.toISOString();
+    expect(warmUpProgress(re, now, tz).ready).toBe(true);
+  });
+
+  it('gives a plan from before the 2-day warm-up its last step, pulled in to tomorrow at the latest', async () => {
+    const { replanWarmUp, warmUpProgress } = await import('../warmup/rules');
+    const tz = 'America/New_York';
+    const old = {
+      startedAt: '2026-10-12T14:00:00.000Z',
+      readyAt: '2026-10-16T13:00:00.000Z',
+      actions: [
+        {
+          id: 'w1',
+          kind: 'view_profile' as const,
+          label: 'Look at their profile and what they post about',
+          url: 'https://www.linkedin.com/in/jo/',
+          dueAt: '2026-10-12T14:00:00.000Z',
+          doneAt: '2026-10-12T14:30:00.000Z',
+        },
+        {
+          id: 'w2',
+          kind: 'react_post' as const,
+          label: 'React to one recent post that you genuinely find useful',
+          url: 'https://www.linkedin.com/in/jo/recent-activity/all/',
+          dueAt: '2026-10-14T14:00:00.000Z',
+        },
+        {
+          id: 'w3',
+          kind: 'comment_post' as const,
+          label: 'Leave one substantive comment: a question or an added point, not praise',
+          url: 'https://www.linkedin.com/in/jo/recent-activity/all/',
+          dueAt: '2026-10-15T14:00:00.000Z',
+        },
+      ],
+    };
+    // the old plan still reads as it is
+    expect(warmUpProgress(old, new Date('2026-10-13T14:00:00Z'), tz).nextAction?.id).toBe('w2');
+    const now = new Date('2026-10-13T16:00:00Z');
+    const re = replanWarmUp(old, now, tz)!;
+    expect(re.actions.map((a) => a.kind)).toEqual(['view_profile', 'react_post', 'comment_post', 'connect']);
+    expect(re.actions[3]!.url).toBe('https://www.linkedin.com/in/jo/');
+    // a step was done yesterday: everything left is due today
+    for (const a of re.actions.slice(1)) expect(a.dueAt.slice(0, 10)).toBe('2026-10-13');
+    // settled: reading it again changes nothing
+    expect(replanWarmUp(re, now, tz)).toBeUndefined();
+    // someone they can already message ends with the message instead
+    const msg = replanWarmUp(old, now, tz, { needsRequest: false })!;
+    expect(msg.actions[3]!.kind).toBe('message');
+    expect(replanWarmUp(msg, now, tz, { needsRequest: true })!.actions[3]!.kind).toBe('connect');
+  });
+
+  it('closes the plan when the request already went', async () => {
+    const { buildWarmUpPlan, replanWarmUp, warmUpProgress } = await import('../warmup/rules');
+    const tz = 'America/New_York';
+    const plan = buildWarmUpPlan('jo', new Date('2026-10-12T14:00:00Z'), tz);
+    plan.actions[0]!.doneAt = '2026-10-12T15:00:00Z';
+    const sentAt = '2026-10-12T18:00:00.000Z';
+    const re = replanWarmUp(plan, new Date('2026-10-12T19:00:00Z'), tz, { sentAt })!;
+    expect(re.actions.map((a) => a.doneAt ?? a.skippedAt)).toEqual([
+      '2026-10-12T15:00:00Z',
+      sentAt,
+      sentAt,
+      sentAt,
+    ]);
+    expect(re.actions[3]!.doneAt).toBe(sentAt);
+    const prog = warmUpProgress(re, new Date('2026-10-13T19:00:00Z'), tz);
+    expect(prog.sent).toBe(true);
+    expect(prog.ready).toBe(false);
+    expect(replanWarmUp(re, new Date('2026-10-13T19:00:00Z'), tz, { sentAt })).toBeUndefined();
+  });
+
+  it('lets the student send the request now: the steps left are skipped', async () => {
+    const { buildWarmUpPlan, skipToSendStep, warmUpProgress } = await import('../warmup/rules');
+    const tz = 'America/New_York';
+    const start = new Date('2026-10-12T14:00:00Z');
+    const plan = buildWarmUpPlan('jo', start, tz);
+    plan.actions[0]!.doneAt = '2026-10-12T15:00:00Z';
+    const now = new Date('2026-10-12T16:00:00Z');
+    expect(warmUpProgress(plan, now, tz).ready).toBe(false);
+    const re = skipToSendStep(plan, now);
+    expect(warmUpProgress(re, now, tz).ready).toBe(true);
+    expect(re.actions[0]!.doneAt).toBe('2026-10-12T15:00:00Z');
   });
 });

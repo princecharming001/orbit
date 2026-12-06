@@ -13,11 +13,12 @@
 export const PACING_ENABLED = false;
 
 /**
- * Warm-up steps Orbit runs itself (a profile view, a like, a comment on the person's post). Off: every warm-up step
- * that puts something in front of the other person is a suggested step with a button the student presses; Orbit no
- * longer runs any step for them. Kept apart from pacing so either can come back alone.
+ * The warm-up Orbit runs itself, on. One press of Warm up starts it, and Orbit does the steps from the student's
+ * LinkedIn over two days: a profile view and a like on one recent post, then the connection request with its note
+ * (warmup/auto.ts holds every limit). Off: every warm-up step is a suggested step with a button the student presses.
+ * Kept apart from pacing so either can change alone.
  */
-export const AUTO_WARMUP_ENABLED = false;
+export const AUTO_WARMUP_ENABLED = true;
 
 /** How far ahead a student may schedule a send themselves (Schedule send). */
 export const SCHEDULE_MAX_DAYS = 60;
