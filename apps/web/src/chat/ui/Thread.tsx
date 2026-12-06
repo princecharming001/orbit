@@ -28,7 +28,13 @@ import { ChoicesContext } from './cards/Choices';
 import { withoutRefs } from './cards/next';
 import { DraftOwnersContext, TurnPersonCardsContext } from './cards/parts';
 import { type CardActions, editingDraftId, ResultCard } from './cards/ResultCard';
-import { readDraft, readPerson } from './cards/shapes';
+import {
+  type StepOffer,
+  type SuggestionCollector,
+  TurnSuggestions,
+  TurnSuggestionsContext,
+} from './cards/Suggestions';
+import { readChoices, readDraft, readPerson } from './cards/shapes';
 import { Markdown } from './Markdown';
 import { cardNames, type NamedPerson, namedPeople } from './names';
 import type { AssistantTurn, Block, ErrorKind, ToolBlock, Turn } from './threadStore';
@@ -128,6 +134,7 @@ export function Thread({
                   ordinal={turns.slice(0, i).filter((x) => x.role === 'assistant').length}
                   last={i === turns.length - 1}
                   laterUserText={turns.slice(i + 1).find((x) => x.role === 'user')?.text}
+                  answeredAgain={turns.slice(i + 1).some((x) => x.role === 'assistant')}
                   askText={
                     turns
                       .slice(0, i)
@@ -167,6 +174,11 @@ export function inReadingOrder(blocks: Block[]): { b: Block; i: number }[] {
   const all = blocks.map((b, i) => ({ b, i }));
   const chips = ({ b }: { b: Block }) => b.type === 'tool' && b.envelope?.kind === 'choices';
   return [...all.filter((x) => !chips(x)), ...all.filter(chips)];
+}
+
+/** The model's own suggestions (offer_choices), once they are in: the turn shows them in its row of pills. */
+function isChoices(b: Block): b is ToolBlock & { envelope: NonNullable<ToolBlock['envelope']> } {
+  return b.type === 'tool' && b.envelope?.kind === 'choices' && b.status !== 'running';
 }
 
 /** Cards the student acts on or came for: never folded away, however much work came before them. */
@@ -334,6 +346,7 @@ function Assistant({
   running,
   last,
   laterUserText,
+  answeredAgain,
   askText,
   conversation,
   ordinal = 0,
@@ -348,6 +361,8 @@ function Assistant({
   last: boolean;
   /** the first thing the student said after this turn: tap-to-answer choices stop once there is one */
   laterUserText?: string;
+  /** a newer answer follows this one: its suggestions are no longer live */
+  answeredAgain?: boolean;
   /** what the student asked that this turn answers */
   askText?: string;
 }) {
@@ -395,39 +410,65 @@ function Assistant({
       ),
     [turn.blocks],
   );
+  // the steps this turn's cards offer: each card hands its own over, and the turn shows them as one row of pills
+  const [offers, setOffers] = useState<StepOffer[]>([]);
+  const collector = useMemo<SuggestionCollector>(
+    () => ({
+      offer: (o) => setOffers((cur) => [...cur.filter((x) => x.id !== o.id), o]),
+      withdraw: (id) => setOffers((cur) => (cur.some((x) => x.id === id) ? cur.filter((x) => x.id !== id) : cur)),
+    }),
+    [],
+  );
+  // the model's own suggestions (offer_choices) join the same row instead of drawing one of their own
+  const choices = useMemo(
+    () => turn.blocks.flatMap((b) => (isChoices(b) ? readChoices(b.envelope.data) : [])),
+    [turn.blocks],
+  );
+  // the last card's steps count first, then the cards before it
+  const cardSteps = useMemo(() => {
+    const at = (o: StepOffer) =>
+      turn.blocks.findIndex((b) => b.type === 'tool' && !!o.origin && b.toolUseId === o.origin);
+    return offers
+      .map((o, n) => ({ o, n, i: at(o) }))
+      .sort((a, b) => b.i - a.i || a.n - b.n)
+      .map((x) => x.o);
+  }, [offers, turn.blocks]);
   // two tools of one round can ask the same question (find_routes and search_network both found two Triumphs)
   const firstClarify = turn.blocks.find(
     (b): b is Extract<Block, { type: 'tool' }> => b.type === 'tool' && b.envelope?.kind === 'clarify',
   )?.toolUseId;
+  const choicesState = { running, laterUserText, askText, firstClarify };
   return (
     <div className="group min-w-0" data-testid="turn-assistant" data-status={turn.status}>
       <TurnPersonCardsContext.Provider value={personCards}>
         <div aria-live="polite" aria-busy={streaming} className="space-y-4">
           {!revealed && <TurnStatus step={activity} />}
           {!revealed && <WaitGame fill hold={false} />}
-          <ChoicesContext.Provider value={{ running, laterUserText, askText, firstClarify }}>
-            {(revealed ? turnLayout(questionLast(turn.blocks), streaming) : []).map((piece) =>
-              piece.type === 'work' ? (
-                <WorkLog
-                  key={`work-${piece.items[0]!.i}`}
-                  items={piece.items}
-                  live={streaming}
-                  showReasoning={showReasoning}
-                  actions={actions}
-                />
-              ) : (
-                <BlockView
-                  key={blockKey(piece.b, piece.i)}
-                  b={piece.b}
-                  i={piece.i}
-                  last={turn.blocks.length - 1}
-                  streaming={streaming}
-                  showReasoning={showReasoning}
-                  actions={actions}
-                  people={people}
-                />
-              ),
-            )}
+          <ChoicesContext.Provider value={choicesState}>
+            <TurnSuggestionsContext.Provider value={collector}>
+              {(revealed ? turnLayout(questionLast(turn.blocks), streaming) : []).map((piece) =>
+                piece.type === 'work' ? (
+                  <WorkLog
+                    key={`work-${piece.items[0]!.i}`}
+                    items={piece.items}
+                    live={streaming}
+                    showReasoning={showReasoning}
+                    actions={actions}
+                  />
+                ) : isChoices(piece.b) ? null : (
+                  <BlockView
+                    key={blockKey(piece.b, piece.i)}
+                    b={piece.b}
+                    i={piece.i}
+                    last={turn.blocks.length - 1}
+                    streaming={streaming}
+                    showReasoning={showReasoning}
+                    actions={actions}
+                    people={people}
+                  />
+                ),
+              )}
+            </TurnSuggestionsContext.Provider>
           </ChoicesContext.Provider>
           {revealed && streaming && <TurnStatus step={activity} quiet />}
         </div>
@@ -472,6 +513,19 @@ function Assistant({
             busy={running}
           />
         )
+      )}
+      {/* what to say or do next: the model's suggestions and the cards' steps, one row, once the answer is in */}
+      {!streaming && (
+        <ChoicesContext.Provider value={choicesState}>
+          <TurnSuggestions
+            choices={choices}
+            offers={cardSteps}
+            send={actions.send}
+            running={running}
+            live={laterUserText === undefined && !answeredAgain}
+            laterUserText={laterUserText}
+          />
+        </ChoicesContext.Provider>
       )}
       {!streaming && (
         <div

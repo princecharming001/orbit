@@ -1,7 +1,7 @@
 /**
  * The pieces every result card is built from, so the cards read as one family: a flat card, one header line (a
- * face or logo, the title, one chip, one quiet link), compact person rows, lists that fold after five, and a row of
- * next steps that sends a message the chat's tools understand.
+ * face or logo, the title, one chip, one quiet link), compact person rows, lists that fold after five, and the next
+ * steps a card offers, which its turn shows as suggestion pills under the answer.
  */
 import type { Person } from '@orbit/core';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Loader2, PanelRight } from 'lucide-react';
@@ -10,6 +10,7 @@ import { Link } from 'react-router-dom';
 import { Avatar, cx, LinkedInMark, PickCircle } from '../../../ui';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { useStepGo } from './stepGo';
+import { CardSuggestions, useOfferSteps } from './Suggestions';
 
 /**
  * Which card holds each draft's editor (draft id to tool use id): the newest one in the thread, so the same draft is
@@ -308,8 +309,9 @@ export const StepRunnerContext = createContext<{
 }>({});
 
 /**
- * The row of next steps at the foot of a card: up to three quiet chips. A tap sends the step's message, which the
- * chat's tools handle the same way with or without a Claude key. They wait while a turn runs.
+ * A card's next steps. Inside a chat turn they are not part of the card: the card hands them to its turn, which
+ * shows them as suggestion pills under the answer (Suggestions.tsx), so every call site stays as it is. A card drawn
+ * outside a turn (the side panel, a preview) has no turn to hand them to and keeps the same pills at its own foot.
  */
 export function NextSteps({
   steps,
@@ -318,101 +320,9 @@ export function NextSteps({
   steps: NextStep[];
   send: (text: string) => Promise<void> | void;
 }) {
-  const list = steps.slice(0, 3);
-  if (!list.length) return null;
-  return (
-    <div className="mt-3" role="group" aria-label="Next steps" data-testid="next-steps">
-      <div className="mb-0.5 text-[11.5px] font-medium uppercase tracking-wide text-ink-3">Next steps</div>
-      <div className="divide-y divide-line-2 border-y border-line-2">
-        {list.map((s) => (
-          <StepRow key={s.label} step={s} send={send} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * One next step as a row: a round tick, the words, and where it goes. A step that runs in place or opens in the side
- * panel (plan 42) does its work where the student is: once done the row says what it did, and a result in the panel
- * opens again from here. A step that is a message is sent as the next turn, and reads as ticked off.
- */
-export function StepRow({ step, send }: { step: NextStep; send: (text: string) => Promise<void> | void }) {
-  const g = useStepGo(step, send);
-  const done = g.state === 'done';
-  const reopens = done && (g.mode === 'panel' || g.mode === 'open');
-  const inert = done && g.mode === 'place';
-  const words = done && g.mode !== 'send' ? g.doneLabel : step.label;
-  const body = (
-    <>
-      <StepBox done={done} busy={g.state === 'running'} />
-      <span
-        className={cx(
-          'min-w-0 flex-1',
-          done && g.mode === 'send' && 'text-ink-3 line-through',
-          inert && 'text-ink-3',
-        )}
-      >
-        {words}
-      </span>
-      {!inert &&
-        (reopens ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-ink-3 group-hover/step:text-ink">
-            Open
-            <PanelRight size={14} aria-hidden />
-          </span>
-        ) : g.mode === 'panel' || g.mode === 'open' ? (
-          <PanelRight
-            size={14}
-            aria-hidden
-            className="shrink-0 text-ink-3 transition-colors group-hover/step:text-ink"
-          />
-        ) : (
-          <ArrowRight
-            size={14}
-            aria-hidden
-            className="shrink-0 text-ink-3 transition-transform group-hover/step:translate-x-0.5"
-          />
-        ))}
-    </>
-  );
-  return (
-    <span className="block">
-      {inert ? (
-        <span
-          className={STEP_ROW}
-          data-testid="next-step"
-          data-state="done"
-          data-mode={g.mode}
-          aria-live="polite"
-        >
-          {body}
-        </span>
-      ) : (
-        <button
-          type="button"
-          className={cx(
-            STEP_ROW,
-            'group/step hover:bg-canvas-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60',
-          )}
-          disabled={g.blocked || (g.state === 'running' && g.mode !== 'panel')}
-          aria-busy={g.state === 'running'}
-          title={g.mode === 'panel' || g.mode === 'open' ? 'Opens beside the chat' : step.message}
-          data-testid="next-step"
-          data-state={g.state}
-          data-mode={g.mode}
-          onClick={g.go}
-        >
-          {body}
-        </button>
-      )}
-      {g.state === 'failed' && g.error && (
-        <span className="block px-1 pb-2 text-[12.5px] text-bad" data-testid="next-step-error">
-          {g.error}
-        </span>
-      )}
-    </span>
-  );
+  const handed = useOfferSteps(steps, send);
+  if (handed) return null;
+  return <CardSuggestions steps={steps} send={send} />;
 }
 
 /**
@@ -473,39 +383,4 @@ export function StepPill({ step, send }: { step: NextStep; send: (text: string) 
       )}
     </span>
   );
-}
-
-/** The box at the start of a step: empty, or ticked once it is done. */
-function StepBox({ done, busy }: { done?: boolean; busy?: boolean }) {
-  return (
-    <span
-      className={cx(
-        'inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
-        done ? 'border-accent bg-accent text-white' : 'border-[#cfccc6] bg-canvas',
-      )}
-      aria-hidden
-    >
-      {busy ? (
-        <Loader2 size={11} className="animate-spin text-ink-3" />
-      ) : done ? (
-        <Check size={12} strokeWidth={3} />
-      ) : null}
-    </span>
-  );
-}
-
-const STEP_ROW = 'flex w-full items-center gap-3 px-1 py-2.5 text-left text-[13.5px] leading-snug text-ink';
-
-/**
- * A button that does its thing where it is (plan 37 §4): "Add Stripe to targets" runs, then reads "Added to targets"
- * with a check. Nothing is said in the thread. Kept for callers that hold a step's run alone; the row is StepRow.
- */
-export function InPlaceStep({
-  step,
-}: {
-  step: { label: string; run: StepRun };
-  origin?: string;
-  run?: unknown;
-}) {
-  return <StepRow step={{ label: step.label, message: step.label, run: step.run }} send={() => undefined} />;
 }
