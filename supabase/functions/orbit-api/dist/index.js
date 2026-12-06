@@ -27925,7 +27925,7 @@ async function merged(ctx) {
   return json(200, { merged: await mergedForYou(ctx.db, ctx.userId, ctx.now()) });
 }
 async function unmerge(ctx) {
-  const mergeId = text2(await body(ctx), "mergeId", 20);
+  const mergeId = text3(await body(ctx), "mergeId", 20);
   const userId = ctx.userId;
   const r = await unmergePeople(ctx.db, userId, mergeId);
   if (r.status === "not_found") throw new HttpError(404, "not_found", "no such merge");
