@@ -36,6 +36,8 @@ export function Queue({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
+  // the scheduled message opened to read, all of it (a row shows one line)
+  const [reading, setReading] = useState<string>();
   const [cap, setCap] = useState(15);
   const [liCap, setLiCap] = useState(10);
   useEffect(() => {
@@ -177,9 +179,25 @@ export function Queue({
                           )}
                         </p>
                       )}
-                      <p className="text-[12.5px] text-ink-3 truncate">
-                        {o.subject || (o.bodyFinal ?? o.bodyDraft)}
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setReading((id) => (id === o.id ? undefined : o.id))}
+                        aria-expanded={reading === o.id}
+                        aria-label={`${reading === o.id ? 'Fold' : 'Read'} the message to ${p?.firstName ?? 'them'}`}
+                        className="block w-full rounded-[6px] text-left text-[12.5px] text-ink-3 hover:text-ink-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 pointer-coarse:min-h-11"
+                        data-testid="scheduled-text"
+                      >
+                        {reading === o.id ? (
+                          <span className="block text-ink-2" data-testid="scheduled-whole">
+                            {o.subject && <span className="block font-medium text-ink">{o.subject}</span>}
+                            <span className="block whitespace-pre-wrap text-[13px] leading-relaxed">
+                              {o.bodyFinal ?? o.bodyDraft}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="block truncate">{o.subject || (o.bodyFinal ?? o.bodyDraft)}</span>
+                        )}
+                      </button>
                     </div>
                     <span className="flex items-center gap-0.5 shrink-0">
                       <Button

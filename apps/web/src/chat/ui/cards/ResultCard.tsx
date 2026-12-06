@@ -42,7 +42,7 @@ import {
 } from '../../../components/DraftEditor';
 import { NeedsYouCard, useAskedQuestion } from '../../../components/NeedsYouCard';
 import { useOpenPrep } from '../../../components/people/PrepHost';
-import { PlatformMark, SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
+import { SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
@@ -56,7 +56,6 @@ import { RETIRED_CARD_KINDS } from '../../../engine/today';
 import { waitingLine } from '../../../engine/waiting';
 import { introWay } from '../../../engine/warmIntros';
 import { useSession } from '../../../state/session';
-import { useShowReasoning } from '../../../state/showReasoning';
 import { Avatar, Button, ChannelMark, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
 import { readClarify } from '../../clarify';
 import type { ResultEnvelope, StepRun } from '../../types';
@@ -68,7 +67,7 @@ import { companyView } from './companyView';
 import { ChatsCard, WeekCard } from './goalCards';
 import { MessagesCard, readMessages } from './MessagesCard';
 import { NeedsWayCard } from './NeedsWay';
-import { addPicked, askForIntro, type Picked, writeTo } from './next';
+import { addPicked, type Picked } from './next';
 import {
   ClosenessSignal,
   closenessOf,
@@ -96,12 +95,11 @@ import {
   useFold,
 } from './parts';
 import { RolesCard } from './RolesCard';
-import { RoutesPlan, readSlots, StrengthBars } from './RoutesPlan';
+import { RoutesPlan, readSlots } from './RoutesPlan';
 import { SendList } from './SendList';
 import { SetupCard } from './Setup';
 import {
   type PersonView,
-  type RouteView,
   readBriefExtras,
   readChatsCard,
   readChoices,
@@ -133,12 +131,10 @@ import {
   unpack,
   type WarmIntro,
 } from './shapes';
-import { useStepGo } from './stepGo';
 import { cardSteps } from './steps';
 import { readThread, ThreadCard } from './ThreadCard';
 
 export { GlassCard, hrefLabel, OpenInApp } from './parts';
-export { StrengthBars } from './RoutesPlan';
 
 export interface CardActions {
   approve: (toolUseId: string, edited?: { body: string; subject?: string }) => Promise<string | undefined>;
@@ -829,64 +825,32 @@ function PipelineCard({ env, actions }: { env: ResultEnvelope; actions: CardActi
 
 // ---------- routes ----------
 
-/** The intro chain a route or a warm intro is: "Maya Chen > Daniel Okafor", for matching one with the other. */
-const chainKey = (names: string[]) =>
-  names
-    .filter((n) => n.toLowerCase() !== 'you')
-    .map((n) => n.toLowerCase())
-    .join('>');
-
-function _RouteMeter({ score }: { score: number }) {
-  return (
-    <span
-      className="mt-[7px] shrink-0 w-8 h-1 rounded-full bg-line-2 overflow-hidden"
-      role="meter"
-      aria-valuenow={Math.round(score * 100)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-label="Route strength"
-    >
-      <span
-        className="block h-full bg-accent rounded-full"
-        style={{ width: `${Math.max(10, Math.round(score * 100))}%` }}
-      />
-    </span>
-  );
-}
-
+/**
+ * One person's routes: the Map's route cards (RoutesPlan), the person once at the top. Beside the chat a button's draft
+ * is written right under the person; in the thread it opens beside the chat. Intro chains and a list of people to
+ * pick from (a name that fits several) keep their own list.
+ */
 function RoutesCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const inPanel = useContext(InPanel);
   const entry = readRoutes(env.data);
   const candidates = readPeople(env.data);
-  // beside the chat, one person's routes read like several people's: the way in plainly, and the draft right there
-  if (inPanel && entry.to && !entry.stories.length && !candidates.length)
+  if (entry.to && !entry.stories.length && !candidates.length)
     return (
       <GlassCard kind="routes">
-        <RoutesPlan slots={[{ entry }]} actions={actions} />
+        <RoutesPlan slots={[{ entry }]} actions={actions} place={inPanel ? 'inline' : 'panel'} />
+        {!inPanel && <RouteChecks to={entry.to} />}
       </GlassCard>
     );
   return <RoutesList env={env} actions={actions} />;
 }
 
-/** The routes to one person in the chat: each way in as a row with its own ask. */
+/** A routes answer with no one person to route to: the intro chains Orbit found, or the people a name could be. */
 function RoutesList({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { to, routes, stories, warmIntros } = readRoutes(env.data);
+  const { to, stories, warmIntros } = readRoutes(env.data);
   const candidates = readPeople(env.data);
-  const sorted = [...routes].sort((a, b) => b.score - a.score);
-  // a warm intro along the same chain as a route is the same way in: its warmth joins that route's row
-  const warmByChain = new Map(warmIntros.map((w) => [chainKey(w.hops), w]));
-  const merged = new Set<WarmIntro>();
-  const rows = sorted.map((r) => {
-    const w = warmByChain.get(chainKey(r.names));
-    if (w) merged.add(w);
-    return { r, w };
-  });
-  const rest = warmIntros.filter((w) => !merged.has(w));
-  const routeFold = useFold(rows, 3);
   const storyFold = useFold(stories);
   const peopleFold = useFold(candidates);
-  // warm intros alone are a result too (Village found paths where Orbit's own graph has none)
-  if (!routes.length && !stories.length && !warmIntros.length) {
+  if (!stories.length && !warmIntros.length) {
     if (!candidates.length) return <Summary env={env} />;
     return (
       <GlassCard kind="routes">
@@ -900,17 +864,6 @@ function RoutesList({ env, actions }: { env: ResultEnvelope; actions: CardAction
       </GlassCard>
     );
   }
-  // each row carries its own ask; the chips below keep what is not on a row
-  const rowStep = (r: RouteView): NextStep | undefined => {
-    const target = to?.displayName ?? r.hops[r.hops.length - 1]?.name;
-    if (!target) return undefined;
-    const targetId = to?.id ?? r.hops[r.hops.length - 1]?.id;
-    return r.hops.length > 1
-      ? askForIntro(r.hops[0]!.name, target, r.hops[0]!.id, targetId)
-      : writeTo(target, undefined, targetId);
-  };
-  const onRows = new Set(routeFold.shown.map(({ r }) => rowStep(r)?.message).filter(Boolean));
-  const steps = cardSteps('find_routes', env).filter((s) => !onRows.has(s.message));
   return (
     <GlassCard kind="routes">
       <CardHead
@@ -919,16 +872,6 @@ function RoutesList({ env, actions }: { env: ResultEnvelope; actions: CardAction
         href={to ? `/map?reach=${encodeURIComponent(to.id)}` : env.href}
         hrefText={to ? 'Show on map' : undefined}
       />
-      {routes.length > 0 && (
-        <>
-          <ol className="divide-y divide-line-2 mt-1">
-            {routeFold.shown.map(({ r, w }, i) => (
-              <RouteRow key={i} r={r} warm={w} step={rowStep(r)} primary={i === 0} send={actions.send} />
-            ))}
-          </ol>
-          {routeFold.more}
-        </>
-      )}
       {stories.length > 0 && (
         <>
           <ul className="space-y-1 mt-1 text-[13px] text-ink-2">
@@ -939,10 +882,10 @@ function RoutesList({ env, actions }: { env: ResultEnvelope; actions: CardAction
           {storyFold.more}
         </>
       )}
-      {routes.length === 0 && stories.length === 0 && <p className="text-ink-2">{env.summary}</p>}
-      <WarmIntros intros={rest} divided={routes.length > 0 || stories.length > 0} />
+      {stories.length === 0 && <p className="text-ink-2">{env.summary}</p>}
+      <WarmIntros intros={warmIntros} divided={stories.length > 0} />
       {to && <RouteChecks to={to} />}
-      <NextSteps steps={steps} send={actions.send} />
+      <NextSteps steps={cardSteps('find_routes', env)} send={actions.send} />
     </GlassCard>
   );
 }
@@ -967,146 +910,8 @@ function RouteChecks({ to }: { to: Pick<Person, 'id' | 'firstName' | 'displayNam
 }
 
 /**
- * One way in, as a row of one tidy list: the person to ask (with the person it reaches tucked under their face), the
- * path in small type, the strength as bars, and the one thing to do: Ask Kevin, or Write to them when it is direct.
- */
-function RouteRow({
-  r,
-  warm,
-  step,
-  primary,
-  send,
-}: {
-  r: RouteView;
-  warm?: WarmIntro;
-  step?: NextStep;
-  primary?: boolean;
-  send?: (text: string) => Promise<void> | void;
-}) {
-  // a direct route to someone the student barely knows is not a strong route, whatever else the path scored
-  const band = r.cold
-    ? 'you know them a little'
-    : (r.bandLabel ?? (r.band === 'strong' ? 'strong' : r.band === 'possible' ? 'possible' : 'long shot'));
-  const why = [warm?.note, ...r.text].filter(Boolean).join('. ');
-  const reasons = useShowReasoning();
-  const first = r.hops[0];
-  const target = r.hops[r.hops.length - 1];
-  const via = r.hops.length > 1 ? first : undefined;
-  const face = via ?? target;
-  return (
-    <li className="flex items-center gap-3 min-w-0 py-2.5" data-testid={warm ? 'warm-intro' : 'route'}>
-      <span className="relative h-10 w-11 shrink-0">
-        {face && <Avatar name={face.name} id={face.id ?? face.name} size={34} />}
-        {via && target && (
-          <span className="absolute right-0 bottom-0 rounded-full ring-2 ring-canvas">
-            <Avatar name={target.name} id={target.id ?? target.name} size={20} />
-          </span>
-        )}
-      </span>
-      <div className="min-w-0 flex-1">
-        {/* the word for how strong it is wraps under the name when the row is narrow, so the name is never pushed out (CA-23) */}
-        <div
-          className="flex flex-wrap items-center gap-x-1.5 min-w-0 text-[14px]"
-          data-testid="route-name-line"
-        >
-          <span className="font-medium truncate max-w-full">
-            {face ? (
-              <HopName hop={via && warm?.introducerId ? { ...face, id: warm.introducerId } : face} />
-            ) : (
-              'You'
-            )}
-          </span>
-          {warm ? (
-            <span className="text-[12px] text-ink-3" data-testid="warm-intro-way">
-              {introWay(warm, false)}
-            </span>
-          ) : (
-            <span className="text-[12px] text-ink-3 lowercase">{band}</span>
-          )}
-        </div>
-        <div
-          className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2"
-          title={why || undefined}
-        >
-          You
-          {r.hops.map((h, k) => (
-            <span key={`${h.id ?? h.name}-${k}`}>
-              {' → '}
-              {h.name}
-            </span>
-          ))}
-        </div>
-        {why && reasons && <div className="text-[12.5px] text-ink-3 line-clamp-1">{why}</div>}
-        {/* plan 43 §3.7: a hop through Instagram or X always says so, and a follow alone is a weaker route */}
-        {r.platforms.length > 0 && (
-          <div
-            className="flex items-center gap-1.5 text-[12.5px] text-ink-3 min-w-0"
-            data-testid="route-platform"
-          >
-            {r.platforms.map((p) => (
-              <PlatformMark key={p} platform={p} size={12} />
-            ))}
-            <span className="truncate">
-              {r.text.find((t) => /\bon (Instagram|X)\b/.test(t)) ??
-                `Through ${r.platforms.map((p) => (p === 'x' ? 'X' : 'Instagram')).join(' and ')}`}
-            </span>
-          </div>
-        )}
-        {r.weak && (
-          <div className="text-[12px] text-ink-3" data-testid="route-weak">
-            A weaker route: it rests on a follow alone.
-          </div>
-        )}
-      </div>
-      <StrengthBars score={r.score} label={`Route strength: ${band}`} />
-      {step && send && <RouteAsk step={step} send={send} primary={primary} />}
-    </li>
-  );
-}
-
-/**
- * A route's own ask ("Ask Arnav"): the draft opens beside the chat (plan 42), and once written the button opens it
- * again instead of writing a second one.
- */
-function RouteAsk({
-  step,
-  send,
-  primary,
-}: {
-  step: NextStep;
-  send: (text: string) => Promise<void> | void;
-  primary?: boolean;
-}) {
-  const g = useStepGo(step, send);
-  const done = g.state === 'done' && g.mode !== 'send';
-  return (
-    <button
-      type="button"
-      className={cx(
-        'shrink-0 inline-flex items-center gap-1 h-8 px-3 rounded-[6px] text-[13px] font-medium transition-colors disabled:opacity-60',
-        primary && !done
-          ? 'bg-accent text-[#fdfcfc] hover:bg-accent-2'
-          : 'border border-line bg-canvas text-ink hover:bg-canvas-2',
-      )}
-      onClick={g.go}
-      disabled={g.blocked || g.state === 'running'}
-      aria-busy={g.state === 'running'}
-      title={g.mode === 'panel' ? 'Opens beside the chat' : step.message}
-      // a next step like the chips below it (the chat's tests and the simulator tap it the same way)
-      data-testid="next-step"
-      data-role="route-ask"
-      data-state={g.state}
-      data-mode={g.mode}
-    >
-      {g.state === 'running' && <Loader2 size={13} className="animate-spin" aria-hidden />}
-      {done ? 'Open draft' : step.label.replace(/ for an intro$/, '')}
-    </button>
-  );
-}
-
-/**
- * Routes to several people at once (the people picked on a list): RoutesPlan, a block per person with the best way
- * in and the one button to press, the draft written right under them. In the side panel the panel's title heads it.
+ * Routes to several people at once (the people picked on a list): RoutesPlan, a block per person drawn with the Map's
+ * route cards, the draft written right under them. In the side panel the panel's title heads it.
  */
 function RoutesManyCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const slots = readSlots(env.data);
@@ -1121,30 +926,6 @@ function RoutesManyCard({ env, actions }: { env: ResultEnvelope; actions: CardAc
       />
     </GlassCard>
   );
-}
-
-/** A name on a route: it opens their page in Orbit, or their LinkedIn profile for someone Orbit has no page for. */
-function HopName({ hop }: { hop: { id?: string; name: string; linkedinUrl?: string } }) {
-  if (hop.id)
-    return (
-      <Link to={`/people/${hop.id}`} className="hover:underline" data-testid="route-hop-person">
-        {hop.name}
-      </Link>
-    );
-  if (hop.linkedinUrl)
-    return (
-      <a
-        href={hop.linkedinUrl}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="hover:underline"
-        title={`${hop.name} on LinkedIn`}
-        data-testid="route-hop-linkedin"
-      >
-        {hop.name}
-      </a>
-    );
-  return <>{hop.name}</>;
 }
 
 /** "You → Grace Lopez → Jordan Moreno → Bain": each hop a small face (the company its logo), joined by arrows. */
@@ -1220,7 +1001,7 @@ function WarmIntroRow({ w, company }: { w: WarmIntro; company?: boolean }) {
  * The Warm-intro service's intro paths, folded after three. `after` rows (a company's routes through someone the student knows
  * that no warm intro covers) follow under the same title, so two lists never name the same way in twice.
  */
-function WarmIntros({
+export function WarmIntros({
   intros,
   divided,
   after = [],

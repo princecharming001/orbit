@@ -14,7 +14,7 @@ import { DraftEditor } from './DraftEditor';
 /**
  * A message in Drafts' To send list that belongs to no card: a draft the student started on a person's page, or a
  * message opened in the mail app or LinkedIn that waits for "I sent it". Closed, it is one compact row like the
- * cards' rows (who, what kind, the start of the text); open, it is the editor with Send, or the "I sent it" step.
+ * cards' rows (who, where it goes, what kind, when); open, it is the editor with Send, or the "I sent it" step.
  */
 
 /**
@@ -45,11 +45,6 @@ function when(o: OutboundMessage, person?: Person): string {
   return o.status === 'draft'
     ? `started ${relDate(o.createdAt)}`
     : `opened ${relDate(o.approvedAt ?? o.createdAt)}`;
-}
-
-/** The start of the message as one run of words: the blank line after "Hi Dana," does not push the words out of view. */
-function preview(o: OutboundMessage): string {
-  return (o.bodyFinal ?? o.bodyDraft).replace(/\s+/g, ' ').trim();
 }
 
 /** The kind of message (where it goes is the mark beside the name). */
@@ -187,15 +182,6 @@ export function MessageRow({
           </span>
           <span className="flex items-start gap-1.5 mt-0.5 min-w-0">
             <Chips o={o} person={person} />
-            {!open && (
-              // two lines, not one: a row that says "Hi Dana, I'm" tells nothing about the message (audit NU-19)
-              <span
-                className="text-[12px] leading-snug text-ink-3 line-clamp-2"
-                data-testid="started-draft-preview"
-              >
-                {preview(o) || 'Nothing written yet.'}
-              </span>
-            )}
             {open && draft && (
               <button
                 type="button"
@@ -267,7 +253,6 @@ export function MessageOption({
           </span>
           <span className="flex items-start gap-1.5 mt-0.5 min-w-0">
             <Chips o={o} person={person} />
-            <span className="text-[12px] leading-snug text-ink-3 line-clamp-2">{preview(o)}</span>
           </span>
         </span>
       </button>

@@ -43,10 +43,13 @@ describe('route words match the number (MP-01, MP-22)', () => {
   const show = async (node: React.ReactNode) =>
     act(async () => root.render(<MemoryRouter>{node}</MemoryRouter>));
 
-  it('a faint tie reads "Faint tie · 12", the person page’s word and number, never "Cold tie · 52"', async () => {
+  it('a faint tie reads "Faint tie" with its number 12 in the ring, the person page’s word and number, never "Cold tie · 52"', async () => {
     await show(<RouteBadge path={direct(0.12)} />);
     const badge = host.querySelector('[data-testid="route-badge"]')!;
-    expect(badge.textContent).toBe('Faint tie · 12');
+    // a plain grey word and the small ring with the number: no pill
+    expect(badge.firstElementChild!.textContent).toBe('Faint tie');
+    expect(badge.getAttribute('data-score')).toBe('12');
+    expect(badge.querySelector('svg')).not.toBeNull();
     expect(badge.getAttribute('title')).toMatch(/same number as on their page/);
     expect(badge.getAttribute('title')).toMatch(/cold one/);
     expect(host.textContent).not.toMatch(/Cold tie/);
@@ -54,22 +57,22 @@ describe('route words match the number (MP-01, MP-22)', () => {
 
   it('a Warm tie reads "Warm tie · 44", a Close one "Close tie · 89"', async () => {
     await show(<RouteBadge path={direct(0.44)} />);
-    expect(host.textContent).toBe('Warm tie · 44');
+    expect(host.textContent).toBe('Warm tie44');
     await show(<RouteBadge path={direct(0.89)} />);
-    expect(host.textContent).toBe('Close tie · 89');
+    expect(host.textContent).toBe('Close tie89');
     expect(host.querySelector('[data-testid="route-badge"]')!.getAttribute('title')).not.toMatch(/cold/);
   });
 
   it('a route through someone reads on a stated scale: 43 is possible, 55 strong, 12 a long shot', async () => {
     await show(<RouteBadge path={through(0.43, 'possible')} />);
-    expect(host.textContent).toBe('Possible route · 43');
+    expect(host.textContent).toBe('Possible route43');
     expect(host.querySelector('[data-testid="route-badge"]')!.getAttribute('title')).toMatch(
       /50 and up is strong, 25 to 49 possible, under 25 a long shot/,
     );
     await show(<RouteBadge path={through(0.55, 'strong')} />);
-    expect(host.textContent).toBe('Strong route · 55');
+    expect(host.textContent).toBe('Strong route55');
     await show(<RouteBadge path={through(0.12, 'long_shot')} />);
-    expect(host.textContent).toBe('Long shot · 12');
+    expect(host.textContent).toBe('Long shot12');
   });
 
   it('the ring carries the same word and number, and says them to a screen reader', async () => {
