@@ -415,7 +415,8 @@ function Assistant({
   const collector = useMemo<SuggestionCollector>(
     () => ({
       offer: (o) => setOffers((cur) => [...cur.filter((x) => x.id !== o.id), o]),
-      withdraw: (id) => setOffers((cur) => (cur.some((x) => x.id === id) ? cur.filter((x) => x.id !== id) : cur)),
+      withdraw: (id) =>
+        setOffers((cur) => (cur.some((x) => x.id === id) ? cur.filter((x) => x.id !== id) : cur)),
     }),
     [],
   );

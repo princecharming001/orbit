@@ -130,7 +130,12 @@ function aboutOf(label: string, message: string): About | undefined {
   const action = actionOf(label) ?? actionOf(message);
   if (!action) return undefined;
   const inLabel = namedIn(label);
-  const who = inLabel.length ? inLabel : namedIn(message);
+  const inMessage = namedIn(message);
+  // a step's pill says "Robert", its message "Robert Bly": the fuller name is the one to compare
+  const who =
+    !inLabel.length || (inMessage.length > inLabel.length && inMessage[0] === inLabel[0])
+      ? inMessage
+      : inLabel;
   return who.length ? { action, who } : undefined;
 }
 
