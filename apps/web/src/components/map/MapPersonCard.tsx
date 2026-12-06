@@ -127,7 +127,6 @@ export function MapPersonCard({
         <span className="inline-flex items-center gap-1.5" data-testid="map-card-closeness">
           <StrengthDots v={person.strength} />
           <span className="text-ink-2">{TIE_BAND_LABELS[band]}</span>
-          <span>· {score}/100</span>
           {quiet && <span data-testid="map-card-quiet">· {quiet}</span>}
         </span>
         {/* "Staying in touch" of someone not heard from for months is not true: the quiet word says it instead */}

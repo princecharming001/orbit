@@ -87,7 +87,8 @@ test.describe('security', () => {
     // nothing to set: no key field, no per-feature switches, no limits
     await expect(page.getByLabel('Anthropic API key')).toHaveCount(0);
     await expect(page.getByTestId('ai-permissions')).toHaveCount(0);
-    await expect(page.getByTestId('ai-chat-row')).toContainText(/\d+ requests? today/);
+    // the day's request count is gone on purpose: nobody acts on it
+    await expect(page.getByTestId('ai-chat-row')).not.toContainText(/requests? today/);
     // the old key can be dropped for the built-in Claude. A test browser has no included Claude (Orbit does not
     // spend it on automated browsers), so the panel says the true thing: nothing is set up here
     await page.getByTestId('ai-remove-key').click();

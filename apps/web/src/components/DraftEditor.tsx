@@ -8,7 +8,6 @@ import {
   DRAFT_AFTER_ACCEPT,
   LINKEDIN_NOTE_MAX,
   LINKEDIN_NOTE_TARGET,
-  MAX_WORDS,
   MESSAGE_KIND_LABELS,
   placeholderIn,
   plainWhyThem,
@@ -16,7 +15,6 @@ import {
   suggestedWhyThem,
   WHY_THEM,
   WHY_THEM_GAP,
-  wordsIn,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Copy } from 'lucide-react';
@@ -406,8 +404,6 @@ export function DraftEditor({
       clearTimeout(t);
     };
   }, [user, draft, body, subject]);
-  const wc = wordsIn(body);
-  const max = MAX_WORDS[draft.kind];
   const edited = body.trim() !== draft.bodyDraft.trim();
   const isLinkedIn = draft.channel === 'linkedin';
   // an address Orbit built or guessed for them: said beside it, quietly, before anything is sent
@@ -1232,11 +1228,6 @@ export function DraftEditor({
               </span>
             )}
             {note && pickBlank}
-            {wc > max && (
-              <span className="tabular text-warn" data-testid="draft-word-count">
-                {wc} words, aim for {max}
-              </span>
-            )}
             {edited && (
               <button
                 type="button"
@@ -1484,11 +1475,6 @@ export function DraftEditor({
             onConfirm={setAttached}
             part="actions"
           />
-        )}
-        {wc > max && (
-          <span className="tabular text-warn" data-testid="draft-word-count">
-            {wc} words (aim for {max} or fewer)
-          </span>
         )}
         {isLinkedIn && connectionNote && (
           <span
