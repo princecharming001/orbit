@@ -25,6 +25,7 @@ import { defaultFollowUp, followUpFor, saveFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { composeDraft, moveDraftToChannel } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
+import { messageableOnLinkedIn } from './linkedinReach';
 import {
   ALREADY_INVITED_TEXT,
   LINKEDIN_BLOCKS,
@@ -36,12 +37,12 @@ import { approveAndSend, UNDO_WINDOW_MS } from './send';
 import { orbitRunsWarmUp } from './warmupAuto';
 
 /**
- * Whether this person can be messaged on LinkedIn right now, so a connection request is not what to send: LinkedIn
- * lists them as a connection. The ONE place the card asks this question. Point it at core's "can message on
- * LinkedIn" rule (the one that also counts an existing LinkedIn thread) when that lands.
+ * Whether this person can be messaged on LinkedIn right now, so a connection request is not what to send: they are a
+ * connection, or the student already writes with them there (core's one "can message on LinkedIn" rule). The ONE place
+ * the card asks this question.
  */
-export function canMessageDirectly(person: Pick<Person, 'linkedinConnectedOn'>): boolean {
-  return !!person.linkedinConnectedOn;
+export function canMessageDirectly(person: Parameters<typeof messageableOnLinkedIn>[0]): Promise<boolean> {
+  return messageableOnLinkedIn(person);
 }
 
 /** Whether Orbit is already waiting on a request to this person (one went from Orbit and they have not accepted). */
@@ -74,7 +75,7 @@ export async function connectOffer(
   personId: string,
 ): Promise<'warm_up_first' | 'send'> {
   const person = await db.people.get(personId);
-  if (!person || canMessageDirectly(person) || (await requestWaiting(personId))) return 'send';
+  if (!person || (await canMessageDirectly(person)) || (await requestWaiting(personId))) return 'send';
   if (linkedinActivityNow(person) !== 'active') return 'send';
   const chats = await db.chats.where('personId').equals(personId).toArray();
   if (chats.some((c) => !!c.warmUp || c.stage === 'warming')) return 'send';
@@ -150,8 +151,8 @@ export async function prepareConnectionRequest(user: User, personId: string): Pr
   const first = person.firstName || person.displayName.split(/\s+/)[0] || 'them';
   if (person.doNotContact)
     return refuse(`${first} asked not to be contacted, so Orbit sends nothing.`) as Prepared;
-  if (canMessageDirectly(person))
-    return refuse(`You are already connected with ${first}.`, {
+  if (await canMessageDirectly(person))
+    return refuse(`You can already message ${first} on LinkedIn.`, {
       kind: 'write_message',
       label: 'Write a message',
     }) as Prepared;

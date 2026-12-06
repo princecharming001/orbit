@@ -528,7 +528,7 @@ describe('when the request cannot go', () => {
     const r = await sendConnectionRequestNow(user, P);
     expect(r).toEqual({
       kind: 'refused',
-      text: 'You are already connected with Charlize.',
+      text: 'You can already message Charlize on LinkedIn.',
       fix: { kind: 'write_message', label: 'Write a message' },
     });
     expect(approvals()).toHaveLength(0);
@@ -549,8 +549,10 @@ describe('when the request cannot go', () => {
 });
 
 describe('the one question of who can be messaged', () => {
-  it('canMessageDirectly is true for a LinkedIn connection only (on this base)', () => {
-    expect(canMessageDirectly({ linkedinConnectedOn: '2026-01-01' })).toBe(true);
-    expect(canMessageDirectly({})).toBe(false);
+  it('canMessageDirectly is the core rule: a connection is, a stranger with no conversation is not', async () => {
+    expect(await canMessageDirectly({ id: 'p1', userId: 'u1', linkedinConnectedOn: '2026-01-01' })).toBe(
+      true,
+    );
+    expect(await canMessageDirectly({ id: 'p2', userId: 'u1' })).toBe(false);
   });
 });
