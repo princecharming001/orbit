@@ -1212,6 +1212,7 @@ export function DraftEditor({
               direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
             }
             outOfNotes={noteGreyed}
+            refusedNote={trouble === 'note_limit'}
           />
         )}
         {isLinkedIn && !note && (
@@ -1472,6 +1473,7 @@ export function DraftEditor({
               direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
             }
             outOfNotes={noteGreyed}
+            refusedNote={trouble === 'note_limit'}
             edge={false}
           />
         ) : (
@@ -2160,6 +2162,7 @@ function AfterAcceptSteps({
   bodyId,
   sendsNow,
   outOfNotes,
+  refusedNote,
   edge = true,
 }: {
   draft: OutboundMessage;
@@ -2172,6 +2175,8 @@ function AfterAcceptSteps({
   sendsNow?: boolean;
   /** the notes are used up: the note box is greyed with one line, as in the connect composer */
   outOfNotes?: boolean;
+  /** LinkedIn refused these words as a note: with no follow-up kept yet, they are kept to go once they accept */
+  refusedNote?: boolean;
   /** hairlines above and below (a chat card); the full editor's sheet has its own */
   edge?: boolean;
 }) {
@@ -2182,7 +2187,13 @@ function AfterAcceptSteps({
     null,
   );
   const [follow, setFollow] = useState<string>();
-  const shown = follow ?? (kept ? kept.text : defaultFollowUp(first, person?.currentOrganizationRaw));
+  const shown =
+    follow ??
+    (kept
+      ? kept.text
+      : refusedNote && body.trim()
+        ? body
+        : defaultFollowUp(first, person?.currentOrganizationRaw));
   // the follow-up is kept from the start, so a note sent without touching step 2 still gets it. Only once the person
   // is read: the default greets them by name, and the press that sends the note approves these exact words
   const named = !!person;

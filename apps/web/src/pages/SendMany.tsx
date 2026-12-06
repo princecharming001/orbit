@@ -19,6 +19,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
+import { KeptFollowUpBox } from '../components/ConnectComposer';
 import { previewText } from '../components/previewText';
 import { ScheduleButton, useCanSchedule } from '../components/ScheduleSend';
 import { useFitHeight } from '../components/useFitHeight';
@@ -49,6 +50,7 @@ import { saveFunnel } from '../engine/funnels';
 import { mailAddress } from '../engine/mailAddress';
 import { whenWords } from '../engine/pickTime';
 import { LINKEDIN_NOW_ONLY, scheduleAt } from '../engine/scheduledSends';
+import { connectionNoteFor } from '../engine/send';
 import { useSession } from '../state/session';
 import {
   Avatar,
@@ -844,6 +846,12 @@ function MessageRow({
     }
   }, [body, draft?.subject, editing]);
   const gap = draft ? gapIn(draft) : false;
+  // a LinkedIn message to someone who is not a connection goes as a request: it gets the follow-up for when they
+  // accept, as every connection request does (the connect composer)
+  const asNote = useLiveQuery(
+    async () => (draft && channel === 'linkedin' ? connectionNoteFor(draft, p) : false),
+    [draft?.id, channel, p.id, p.linkedinConnectedOn],
+  );
   // the box is as tall as the message, on open and as it is typed: the whole draft reads with no scrolling inside it
   const bodyId = useId();
   useFitHeight(bodyId, [text, editing]);
@@ -924,6 +932,15 @@ function MessageRow({
               className="resize-none overflow-hidden text-[13.5px]"
               data-testid="send-many-editor-body"
             />
+            {asNote && (
+              <KeptFollowUpBox
+                draftId={draft.id}
+                personId={p.id}
+                first={p.firstName || p.displayName}
+                company={p.currentOrganizationRaw}
+                testId="send-many-follow-up"
+              />
+            )}
             <div className="flex items-center justify-between gap-2 text-[12px] text-ink-3">
               <span className="truncate" data-testid="send-many-editor-to">
                 {address ? `To ${address}` : ''}
@@ -955,6 +972,12 @@ function MessageRow({
               <span className="block font-medium text-ink">{draft.subject}</span>
             )}
             <span className="line-clamp-4 whitespace-pre-line">{previewText(body, 220)}</span>
+            {asNote && (
+              <span className="mt-1 block text-[12.5px] text-ink-3" data-testid="send-many-follow-up-line">
+                Goes as a connection request. Your follow up waits until {p.firstName || p.displayName}{' '}
+                accepts.
+              </span>
+            )}
           </button>
         )}
       </div>

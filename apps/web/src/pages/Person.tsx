@@ -31,6 +31,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { runApproval } from '../components/approve';
 import { BackLink } from '../components/BackLink';
 import { PersonCompanyLogo } from '../components/CompanyLogo';
+import { ConnectButton } from '../components/ConnectComposer';
 import { Conversation, composesHere } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
@@ -872,6 +873,8 @@ export function PersonPage() {
             >
               Write to {person.firstName}
             </Button>
+            {/* a LinkedIn connection request, with its note and follow-up, when the one rule says Connect */}
+            <ConnectButton personId={person.id} first={person.firstName || person.displayName} />
             <StartWarmUpOffer personId={person.id} chat={chat} />
             {/* the one other thing to do from here: who could introduce them, under Who they know. The rarer
                 things (edit, merge, hide, remove) are at the foot of About */}

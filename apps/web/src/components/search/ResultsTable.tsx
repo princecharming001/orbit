@@ -1,8 +1,8 @@
-import { connectOrWrite } from '../../engine/connectRequest';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Users } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { connectOrWrite } from '../../engine/connectRequest';
 import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
 import { Avatar, Button, cx, GmailLogo, LinkedInMark, PickCircle, Spinner } from '../../ui';
 import { Bars, Clip, Table, TableBox, Td, Th, Thumb, Tr } from '../../ui/table';
@@ -158,7 +158,8 @@ export type RowAction = 'connect' | 'save';
  * note and the follow-up filled in, and sends on its one button.
  */
 export function rowAction(row: ResultRow, canConnect: boolean | undefined): RowAction {
-  return canConnect && connectOrWrite({ linkedinUrl: row.linkedinUrl, connected: row.connected }) === 'connect'
+  return canConnect &&
+    connectOrWrite({ linkedinUrl: row.linkedinUrl, connected: row.connected }) === 'connect'
     ? 'connect'
     : 'save';
 }

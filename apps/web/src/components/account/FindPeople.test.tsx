@@ -65,6 +65,11 @@ vi.mock('../../integrations/orbitApi', async (orig) => ({
   ...(await orig<typeof import('../../integrations/orbitApi')>()),
   isServerUser: () => true,
 }));
+// LinkedIn is connected and sending, as far as the composer asks
+vi.mock('../../engine/serverSync', async (orig) => ({
+  ...(await orig<typeof import('../../engine/serverSync')>()),
+  freshLinkedinStatus: async () => ({ status: 'active', asked: true }),
+}));
 // a logo is a lookup of its own; the table only needs the name beside it
 vi.mock('../CompanyLogo', () => ({ CompanyLogo: () => null }));
 
@@ -828,40 +833,103 @@ describe('Find people: adding and emails', () => {
     expect($$('find-add').map((b) => b.textContent!.trim())).toEqual(['Save', 'Save']);
   });
 
-  it('Connect sends one request and saves them: the row reads "Request sent, open"', async () => {
+  /** Connect opens the composer by the row: both boxes filled in, nothing sent until Send request. */
+  async function openComposer(row: ParentNode = document.body) {
+    await click($('find-add', row));
+    await until(
+      () => !!$('connect-send') && !($('connect-send') as HTMLButtonElement).disabled,
+      'the composer, filled in',
+    );
+  }
+  async function setBox(el: HTMLElement | null, value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value);
+      el!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  /** Both boxes cleared: a bare request, which the server saves and sends in one call. */
+  async function sendBare() {
+    await setBox($('connect-note'), '');
+    await setBox($('connect-follow-up'), '');
+    await click($('connect-send'));
+  }
+
+  it('Connect opens the composer by the row, both boxes filled in, and sends nothing until Send request', async () => {
+    sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
+    await searchFor([own, li(fresh, 'maya-chen')]);
+    await openComposer($$('find-result')[1]!);
+    const panel = $('connect-composer')!;
+    expect(panel.getAttribute('data-mode')).toBe('popover');
+    expect(panel.textContent).toContain('Connect with Maya');
+    const note = ($('connect-note') as HTMLTextAreaElement).value;
+    expect(note).toContain('Maya');
+    expect(note.length).toBeGreaterThan(0);
+    expect(note.length).toBeLessThanOrEqual(200);
+    expect(($('connect-follow-up') as HTMLTextAreaElement).value).toContain('Maya');
+    expect($('connect-send')!.textContent).toBe('Send request');
+    // nothing went and nothing was saved by opening it
+    expect(sourcing.connectSourced).not.toHaveBeenCalled();
+    expect(sourcing.addSourced).not.toHaveBeenCalled();
+    // Escape closes it, still with nothing sent
+    await act(async () => {
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      );
+    });
+    expect($('connect-composer')).toBeNull();
+    expect(sourcing.connectSourced).not.toHaveBeenCalled();
+    expect(sourcing.addSourced).not.toHaveBeenCalled();
+    expect($('find-add', $$('find-result')[1]!)!.textContent!.trim()).toBe('Connect');
+  });
+
+  it('Send request with both boxes empty sends one bare request and saves them: the row reads "Request sent, open"', async () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     sourcing.connectSourced.mockResolvedValue(sentTo('new1', 'Maya Chen'));
     await searchFor([own, li(fresh, 'maya-chen')]);
-    await click($('find-add'));
+    await openComposer($$('find-result')[1]!);
+    await sendBare();
     expect(sourcing.connectSourced).toHaveBeenCalledTimes(1);
-    expect(sourcing.connectSourced).toHaveBeenCalledWith({ id: 'u1' }, 'r1');
+    expect(sourcing.connectSourced).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), 'r1');
     // Connect is its own call: nothing is saved a second time through Save
     expect(sourcing.addSourced).not.toHaveBeenCalled();
+    expect($('connect-composer')).toBeNull();
     const row = $$('find-result')[1]!;
     expect($('find-add', row)).toBeNull();
     expect($('find-open', row)!.textContent).toBe('Request sent, open');
     expect($('find-open', row)!.getAttribute('data-state')).toBe('requested');
     expect($('find-open', row)!.getAttribute('href')).toBe('/people/new1');
     expect($('find-name', row)!.getAttribute('href')).toBe('/people/new1');
-    expect($('toasts')!.textContent).toContain('Connection request sent to Maya Chen. Saved to People.');
+    expect($('toasts')!.textContent).toContain('Request sent to Maya.');
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it('two fast clicks on Connect send one call', async () => {
+  it('two fast clicks on Connect open one composer, and two fast presses of Send request send one call', async () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     let finish: (v: unknown) => void = () => {};
     sourcing.connectSourced.mockReturnValue(new Promise((res) => (finish = res)));
     await searchFor([li(fresh, 'maya-chen')]);
     const button = $('find-add')!;
-    // both clicks land before the screen has drawn the button as busy
     await act(async () => {
       button.click();
       button.click();
     });
+    await until(
+      () => !!$('connect-send') && !($('connect-send') as HTMLButtonElement).disabled,
+      'the composer',
+    );
+    expect($$('connect-composer')).toHaveLength(1);
+    await setBox($('connect-note'), '');
+    await setBox($('connect-follow-up'), '');
+    const send = $('connect-send')!;
+    // both presses land before the screen has drawn the button as busy
+    await act(async () => {
+      send.click();
+      send.click();
+    });
     expect(sourcing.connectSourced).toHaveBeenCalledTimes(1);
-    expect(($('find-add') as HTMLButtonElement).disabled).toBe(true);
+    expect(($('connect-send') as HTMLButtonElement).disabled).toBe(true);
     await act(async () => finish(sentTo('new1', 'Maya Chen')));
-    expect($('find-open')!.textContent).toBe('Request sent, open');
+    await until(() => $('find-open')?.textContent === 'Request sent, open', 'the row');
     expect(sourcing.connectSourced).toHaveBeenCalledTimes(1);
   });
 
@@ -870,7 +938,7 @@ describe('Find people: adding and emails', () => {
     ['profile_not_found', 'LinkedIn could not find their profile. Saved to People instead.'],
     ['linkedin_not_active', 'LinkedIn is paused because you were away. Saved to People instead.'],
   ])(
-    'LinkedIn refuses (%s): the reason is said in its own words and the row falls back to saved',
+    'LinkedIn refuses (%s): the composer says why in its own words and the row falls back to saved',
     async (code, reason) => {
       sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
       sourcing.connectSourced.mockResolvedValue({
@@ -882,18 +950,18 @@ describe('Find people: adding and emails', () => {
         reason,
       });
       await searchFor([li(fresh, 'maya-chen')]);
-      await click($('find-add'));
-      // said at once, exactly as the server said it
-      expect($('toasts')!.textContent).toContain(reason);
+      await openComposer();
+      await sendBare();
+      // said at once, exactly as the server said it, in the composer's one line
+      expect($('connect-line')!.textContent).toBe(reason);
       const row = $$('find-result')[0]!;
       // saved, never shown as a request that went
       expect($('find-open', row)!.textContent).toBe('Saved, open');
       expect($('find-open', row)!.getAttribute('data-state')).toBe('saved');
       expect($('find-open', row)!.getAttribute('href')).toBe('/people/new1');
-      // and it stays on the row after the toast has gone
-      expect($('find-open', row)!.getAttribute('title')).toBe(reason);
-      // no button is left to press a second time
+      // no button is left on the row to press a second time
       expect($('find-add', row)).toBeNull();
+      expect(sourcing.connectSourced).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -908,22 +976,24 @@ describe('Find people: adding and emails', () => {
       reason: 'You already sent them a connection request. Saved to People.',
     });
     await searchFor([li(fresh, 'maya-chen')]);
-    await click($('find-add'));
+    await openComposer();
+    await sendBare();
     expect($('find-open')!.textContent).toBe('Request sent, open');
-    expect($('toasts')!.textContent).toContain('You already sent them a connection request.');
+    expect($('toasts')!.textContent).toContain('Your request to Maya is still waiting.');
   });
 
-  it('Connect that could not reach Orbit says why and leaves the button, for one more try', async () => {
+  it('Connect that could not reach Orbit says why and keeps the composer open, for one more try', async () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     sourcing.connectSourced.mockResolvedValue({
       ok: false,
       message: 'Orbit could not be reached. Try again.',
     });
     await searchFor([li(fresh, 'maya-chen')]);
-    await click($('find-add'));
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Orbit could not be reached. Try again.');
+    await openComposer();
+    await sendBare();
+    expect($('connect-line')!.textContent).toBe('Orbit could not be reached. Try again.');
+    expect(($('connect-send') as HTMLButtonElement).disabled).toBe(false);
     expect($('find-add')!.textContent!.trim()).toBe('Connect');
-    expect(($('find-add') as HTMLButtonElement).disabled).toBe(false);
     expect($('find-open')).toBeNull();
   });
 

@@ -16,6 +16,7 @@
  */
 import type { User } from '@orbit/core';
 import { LINKEDIN_NOTE_MAX, LINKEDIN_NOTE_TARGET } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { X } from 'lucide-react';
 import {
   type CSSProperties,
@@ -27,18 +28,20 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
 import {
   betterConnectWords,
   type ConnectResult,
   type ConnectState,
   type ConnectWho,
+  connectOrWriteFor,
   connectState,
   connectWords,
   OUT_OF_NOTES_LINE,
   sendConnectRequest,
 } from '../engine/connectRequest';
 import { useSession } from '../state/session';
-import { Button, ButtonLink, cx, Textarea, useDialog } from '../ui';
+import { Button, ButtonLink, cx, Textarea, useDialog, useToast } from '../ui';
 
 /** The two boxes: the note and the follow-up for when they accept. */
 export function ConnectFields({
@@ -116,10 +119,7 @@ export function ConnectFields({
     <div className={cx(flat ? 'divide-y divide-line-2' : 'space-y-3')}>
       <div className={flat ? 'py-3' : undefined}>
         <div className="flex items-baseline justify-between gap-2">
-          <label
-            htmlFor={noteId}
-            className={cx('text-[13px] font-medium', outOfNotes && 'text-ink-3')}
-          >
+          <label htmlFor={noteId} className={cx('text-[13px] font-medium', outOfNotes && 'text-ink-3')}>
             {noteLabel}
           </label>
           {noteAside ?? counter}
@@ -234,6 +234,8 @@ export function ConnectComposer({
   const [state, setState] = useState<ConnectState>();
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
+  // two fast presses land before the button is drawn as busy: the second one sends nothing
+  const pressed = useRef(false);
   const typed = useRef(false);
   const idBase = useRef(`connect-${Math.random().toString(36).slice(2, 8)}`).current;
 
@@ -246,16 +248,16 @@ export function ConnectComposer({
     void connectWords(me, who)
       .catch(() => ({ note: '', followUp: '' }))
       .then((w) => {
-      if (!live || typed.current) return;
-      setNote(w.note);
-      setFollowUp(w.followUp);
-      setFilled(true);
-      void betterConnectWords(me, who)
-        .catch(() => undefined)
-        .then((b) => {
-          if (live && b && !typed.current) setNote(b.note);
-        });
-    });
+        if (!live || typed.current) return;
+        setNote(w.note);
+        setFollowUp(w.followUp);
+        setFilled(true);
+        void betterConnectWords(me, who)
+          .catch(() => undefined)
+          .then((b) => {
+            if (live && b && !typed.current) setNote(b.note);
+          });
+      });
     void connectState(me, who)
       .catch(() => ({ outOfNotes: false }))
       .then((s) => {
@@ -272,7 +274,8 @@ export function ConnectComposer({
   };
 
   const send = async () => {
-    if (!user || sending) return;
+    if (!user || pressed.current) return;
+    pressed.current = true;
     setSending(true);
     setError(undefined);
     try {
@@ -288,6 +291,7 @@ export function ConnectComposer({
       const m = e instanceof Error ? e.message : '';
       setError(m && m.length < 160 ? m : 'That did not work. Try again.');
     } finally {
+      pressed.current = false;
       setSending(false);
     }
   };
@@ -329,7 +333,13 @@ export function ConnectComposer({
   };
 
   const main = block?.fix ? (
-    <ButtonLink variant="primary" size="sm" to={block.fix.to} className="max-sm:h-11" data-testid="connect-fix">
+    <ButtonLink
+      variant="primary"
+      size="sm"
+      to={block.fix.to}
+      className="max-sm:h-11"
+      data-testid="connect-fix"
+    >
       {block.fix.label}
     </ButtonLink>
   ) : (
@@ -433,5 +443,118 @@ export function ConnectComposer({
       </div>
     ),
     document.body,
+  );
+}
+
+/**
+ * Connect, for someone in People: shown only when the one rule says Connect (engine/connectRequest `connectOrWrite`:
+ * on LinkedIn, not a connection, no LinkedIn thread, no request waiting). It opens the composer beside itself.
+ */
+export function ConnectButton({
+  personId,
+  first,
+  size = 'md',
+  variant = 'secondary',
+  className,
+  inline,
+  onSent,
+  testId = 'connect-open',
+}: {
+  personId: string;
+  first: string;
+  size?: 'sm' | 'md';
+  variant?: 'primary' | 'secondary';
+  className?: string;
+  /** the composer opens in the flow under the button (a card) instead of beside it */
+  inline?: boolean;
+  onSent?: (r: Extract<ConnectResult, { ok: true }>) => void;
+  testId?: string;
+}) {
+  const decided = useLiveQuery(() => connectOrWriteFor(personId), [personId]);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const toast = useToast();
+  if (decided !== 'connect' && !open) return null;
+  return (
+    <>
+      <Button
+        ref={ref}
+        size={size}
+        variant={variant}
+        className={className}
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        data-testid={testId}
+      >
+        Connect
+      </Button>
+      {open && (
+        <ConnectComposer
+          who={{ personId }}
+          first={first}
+          anchor={ref.current}
+          inline={inline}
+          onClose={() => setOpen(false)}
+          onSent={(r) => {
+            toast.push({ text: r.text, tone: 'good', ttl: 8000 });
+            onSent?.(r);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The second box alone, for a connection note written somewhere else (a chat card's list of drafts, Send to many):
+ * the follow-up for when they accept, kept with the note as it is typed (engine/afterAccept.ts) and filled in with
+ * the same words the composer starts with. The press that sends the note from Orbit approves these exact words.
+ */
+export function KeptFollowUpBox({
+  draftId,
+  personId,
+  first,
+  company,
+  disabled,
+  testId = 'connect-follow-up',
+}: {
+  draftId: string;
+  personId: string;
+  first: string;
+  company?: string;
+  disabled?: boolean;
+  testId?: string;
+}) {
+  // null while it is read, false when none is kept yet
+  const kept = useLiveQuery(async () => (await followUpFor(personId)) ?? (false as const), [personId], null);
+  const [text, setText] = useState<string>();
+  const shown = text ?? (kept && kept.noteDraftId === draftId ? kept.text : defaultFollowUp(first, company));
+  const once = useRef(false);
+  useEffect(() => {
+    if (kept === null || once.current) return;
+    once.current = true;
+    if (!kept || kept.noteDraftId !== draftId) void saveFollowUp(personId, shown, draftId);
+  }, [kept, draftId, personId, shown]);
+  const id = useRef(`follow-${Math.random().toString(36).slice(2, 8)}`).current;
+  return (
+    <div>
+      <label htmlFor={id} className="text-[12.5px] font-medium text-ink-2">
+        When {first} accepts
+      </label>
+      <Textarea
+        id={id}
+        value={shown}
+        disabled={disabled}
+        rows={3}
+        placeholder="No follow up"
+        onChange={(e) => {
+          setText(e.target.value);
+          void saveFollowUp(personId, e.target.value, draftId);
+        }}
+        className="mt-1 resize-none !text-[13.5px] max-sm:!text-[16px]"
+        aria-label={`Message when ${first} accepts`}
+        data-testid={testId}
+      />
+    </div>
   );
 }

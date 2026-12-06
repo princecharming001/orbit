@@ -61,7 +61,8 @@ export interface ConnectState {
 }
 
 /** The one line under a greyed note box. */
-export const OUT_OF_NOTES_LINE = 'You are out of connection notes on LinkedIn for now. This request goes without one.';
+export const OUT_OF_NOTES_LINE =
+  'You are out of connection notes on LinkedIn for now. This request goes without one.';
 
 /** What a person in People gets: Connect (a request), Write (they can be messaged), or neither. */
 export type ConnectOrWrite = 'connect' | 'write' | 'requested' | 'none';
@@ -103,7 +104,10 @@ export async function connectOrWriteFor(personId: string): Promise<ConnectOrWrit
 }
 
 /** A search row as a person the template can write to (never saved). */
-function transientPerson(user: Pick<User, 'id'>, who: Extract<ConnectWho, { recommendationId: string }>): Person {
+function transientPerson(
+  user: Pick<User, 'id'>,
+  who: Extract<ConnectWho, { recommendationId: string }>,
+): Person {
   const parts = who.name.trim().split(/\s+/);
   const at = new Date().toISOString();
   return {
@@ -161,7 +165,9 @@ async function noteFor(user: User, person: Person, model: boolean): Promise<stri
 /** A short true note when the template has nothing to go on: never empty, never a blank to fill. */
 function plainNote(user: Pick<User, 'firstName' | 'fullName'>, first: string): string {
   const me = user.firstName || user.fullName?.split(/\s+/)[0] || '';
-  return fitConnectNote(`Hi ${first}, I'd love to learn how you got to where you are. Would be glad to connect.${me ? ` ${me}` : ''}`);
+  return fitConnectNote(
+    `Hi ${first}, I'd love to learn how you got to where you are. Would be glad to connect.${me ? ` ${me}` : ''}`,
+  );
 }
 
 /**
@@ -219,8 +225,12 @@ export async function connectState(user: User, who: ConnectWho, now = new Date()
     if (decided === 'requested')
       return { outOfNotes, block: { text: `Your request to ${first} is still waiting.` } };
     if (decided === 'write')
-      return { outOfNotes, block: { text: `You are already connected with ${first}. Write to them instead.` } };
-    if (decided === 'none') return { outOfNotes, block: { text: `Orbit has no LinkedIn profile for ${first}.` } };
+      return {
+        outOfNotes,
+        block: { text: `You are already connected with ${first}. Write to them instead.` },
+      };
+    if (decided === 'none')
+      return { outOfNotes, block: { text: `Orbit has no LinkedIn profile for ${first}.` } };
   }
   const li = await linkedInBlock(user, person);
   if (li) return { outOfNotes, block: li };
@@ -306,7 +316,10 @@ async function bareRequest(
     if (sent || code === 'already_requested' || code === 'unconfirmed') return { ok: true, sent };
     return {
       ok: false,
-      error: (reason ?? 'LinkedIn would not take the request.').replace(/\s*Saved to People( instead)?\.$/, ''),
+      error: (reason ?? 'LinkedIn would not take the request.').replace(
+        /\s*Saved to People( instead)?\.$/,
+        '',
+      ),
     };
   }
   const r = await sendLinkedInLive(user, person, '', true);

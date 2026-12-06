@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
+import { followUpFor } from '../engine/afterAccept';
 import { noteLimitKnown, rememberNoteLimit } from '../engine/blankRequest';
 import {
   connectOrWrite,
@@ -19,7 +20,7 @@ import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { ToastProvider } from '../ui';
-import { ConnectComposer } from './ConnectComposer';
+import { ConnectButton, ConnectComposer, KeptFollowUpBox } from './ConnectComposer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,7 +105,9 @@ describe('the words', () => {
     expect(w.followUp).toContain('Jane');
     expect(w.followUp).toContain('Ramp');
     // nothing was sent or written to work it out
-    expect(api.calls.some((c) => c.route.startsWith('/drafts/') || c.route === '/source/connect')).toBe(false);
+    expect(api.calls.some((c) => c.route.startsWith('/drafts/') || c.route === '/source/connect')).toBe(
+      false,
+    );
   });
 
   it('a search row not saved yet gets the same kind of words, and nothing is saved for it', async () => {
@@ -150,7 +153,10 @@ describe('sending', () => {
     const r = await sendConnectRequest(
       user,
       { personId: PERSON },
-      { note: 'Hi Jane, fellow Rampster to be. Would love to connect.', followUp: 'Thanks Jane. Coffee soon?' },
+      {
+        note: 'Hi Jane, fellow Rampster to be. Would love to connect.',
+        followUp: 'Thanks Jane. Coffee soon?',
+      },
     );
     expect(r.ok).toBe(true);
     expect(approves()[0]!.body.body).toBe('Hi Jane, fellow Rampster to be. Would love to connect.');
@@ -158,14 +164,22 @@ describe('sending', () => {
   });
 
   it('a cleared follow-up sends none', async () => {
-    const r = await sendConnectRequest(user, { personId: PERSON }, { note: 'Hi Jane, would love to connect.', followUp: '  ' });
+    const r = await sendConnectRequest(
+      user,
+      { personId: PERSON },
+      { note: 'Hi Jane, would love to connect.', followUp: '  ' },
+    );
     expect(r).toMatchObject({ ok: true, noteWent: true });
     expect(approves()).toHaveLength(1);
     expect(approves().some((c) => c.body.afterAccept)).toBe(false);
   });
 
   it('an empty note sends the request with no note, the follow-up kept for after they accept', async () => {
-    const r = await sendConnectRequest(user, { personId: PERSON }, { note: '', followUp: 'Thanks for connecting.' });
+    const r = await sendConnectRequest(
+      user,
+      { personId: PERSON },
+      { note: '', followUp: 'Thanks for connecting.' },
+    );
     expect(r).toMatchObject({ ok: true, noteWent: false, sent: true });
     expect(approves()).toHaveLength(0);
     expect(connects()).toHaveLength(1);
@@ -183,7 +197,11 @@ describe('sending', () => {
   it('out of notes: the note is greyed (state) and the request goes bare with the follow-up', async () => {
     await rememberNoteLimit(user.id);
     expect((await connectState(user, { personId: PERSON })).outOfNotes).toBe(true);
-    const r = await sendConnectRequest(user, { personId: PERSON }, { note: 'Hi Jane, a note.', followUp: 'After you accept.' });
+    const r = await sendConnectRequest(
+      user,
+      { personId: PERSON },
+      { note: 'Hi Jane, a note.', followUp: 'After you accept.' },
+    );
     expect(r).toMatchObject({ ok: true, noteWent: false });
     expect(approves()).toHaveLength(0);
     expect(connects()).toHaveLength(1);
@@ -192,9 +210,16 @@ describe('sending', () => {
 
   it('LinkedIn refuses the note for its limit: remembered, and the request goes once more with no note, the follow-up kept', async () => {
     api.state.linkedin.sendError = 'linkedin_note_limit';
-    const r = await sendConnectRequest(user, { personId: PERSON }, { note: 'Hi Jane, a note.', followUp: 'After you accept.' });
+    const r = await sendConnectRequest(
+      user,
+      { personId: PERSON },
+      { note: 'Hi Jane, a note.', followUp: 'After you accept.' },
+    );
     expect(r).toMatchObject({ ok: true, noteWent: false, fellBack: true });
-    if (r.ok) expect(r.text).toMatch(/^You are out of connection notes on LinkedIn, so the request to Jane went without one\./);
+    if (r.ok)
+      expect(r.text).toMatch(
+        /^You are out of connection notes on LinkedIn, so the request to Jane went without one\./,
+      );
     expect(await noteLimitKnown(user.id)).toBe(true);
     // one try with the note, one request with none: never more
     expect(approves().filter((c) => !c.body.afterAccept)).toHaveLength(1);
@@ -217,7 +242,9 @@ describe('sending', () => {
 
   it('a request already out: said, and nothing more goes', async () => {
     await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-21T12:00:00.000Z' });
-    expect((await connectState(user, { personId: PERSON })).block?.text).toBe('Your request to Jane is still waiting.');
+    expect((await connectState(user, { personId: PERSON })).block?.text).toBe(
+      'Your request to Jane is still waiting.',
+    );
     const r = await sendConnectRequest(user, { personId: PERSON }, { note: 'Hi', followUp: '' });
     expect(r.ok).toBe(false);
     expect(connects()).toHaveLength(0);
@@ -241,7 +268,13 @@ async function mount(onSent: (r: unknown) => void = () => {}, onClose = () => {}
       <MemoryRouter>
         <SessionProvider>
           <ToastProvider>
-            <ConnectComposer who={{ personId: PERSON }} first="Jane" inline onClose={onClose} onSent={onSent} />
+            <ConnectComposer
+              who={{ personId: PERSON }}
+              first="Jane"
+              inline
+              onClose={onClose}
+              onSent={onSent}
+            />
           </ToastProvider>
         </SessionProvider>
       </MemoryRouter>,
@@ -274,7 +307,9 @@ describe('the composer', () => {
     expect(ui.note().value.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     expect(ui.follow().value).toContain('Jane');
     expect(ui.q('connect-note-count')!.textContent).toBe(`${ui.note().value.length}/200`);
-    expect(document.querySelectorAll('[data-testid="connect-composer"] button[data-testid="connect-send"]')).toHaveLength(1);
+    expect(
+      document.querySelectorAll('[data-testid="connect-composer"] button[data-testid="connect-send"]'),
+    ).toHaveLength(1);
     const note = ui.note().value;
     const follow = ui.follow().value;
     await act(async () => ui.q('connect-send')!.click());
@@ -306,7 +341,10 @@ describe('the composer', () => {
     await act(async () => ui.q('connect-send')!.click());
     await until(() => sent.length === 1, 'sent');
     expect(approves()).toHaveLength(0);
-    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: ui.follow().value || expect.any(String) } });
+    expect(connects()[0]!.body).toMatchObject({
+      personId: PERSON,
+      keep: { body: ui.follow().value || expect.any(String) },
+    });
     ui.unmount();
   });
 
@@ -322,6 +360,84 @@ describe('the composer', () => {
     await settle();
     expect(approves()).toHaveLength(0);
     expect(connects()).toHaveLength(0);
+    ui.unmount();
+  });
+});
+
+/** Renders one piece inside the app's session, as the pages do. */
+async function render(node: React.ReactNode) {
+  await setCurrentUserId(user.id);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <SessionProvider>
+          <ToastProvider>{node}</ToastProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    ),
+  );
+  await settle();
+  return {
+    q: (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`),
+    unmount: () => act(() => root.unmount()),
+  };
+}
+
+describe('the entry points', () => {
+  it('Connect on a person (the Person page header) opens the composer beside it, filled in; Escape sends nothing', async () => {
+    const ui = await render(<ConnectButton personId={PERSON} first="Jane" />);
+    await until(() => !!ui.q('connect-open'), 'the Connect button');
+    expect(ui.q('connect-composer')).toBeNull();
+    await act(async () => ui.q('connect-open')!.click());
+    await until(() => !!(ui.q('connect-note') as HTMLTextAreaElement | null)?.value, 'the note filled in');
+    expect(ui.q('connect-composer')!.getAttribute('data-mode')).toBe('popover');
+    expect((ui.q('connect-follow-up') as HTMLTextAreaElement).value).toContain('Jane');
+    await act(async () => {
+      ui.q('connect-note')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(ui.q('connect-composer')).toBeNull();
+    await settle();
+    expect(approves()).toHaveLength(0);
+    expect(connects()).toHaveLength(0);
+    ui.unmount();
+  });
+
+  it('Connect on a person sends from the composer and toasts what happened', async () => {
+    const ui = await render(<ConnectButton personId={PERSON} first="Jane" />);
+    await until(() => !!ui.q('connect-open'), 'the Connect button');
+    await act(async () => ui.q('connect-open')!.click());
+    await until(() => !(ui.q('connect-send') as HTMLButtonElement | null)?.disabled, 'Send request on');
+    await until(() => !!(ui.q('connect-note') as HTMLTextAreaElement | null)?.value, 'the note filled in');
+    await act(async () => ui.q('connect-send')!.click());
+    await until(() => !!ui.q('toasts')?.textContent?.includes('Request sent to Jane.'), 'the toast');
+    expect(approves().length).toBe(2);
+    expect(ui.q('connect-composer')).toBeNull();
+    ui.unmount();
+  });
+
+  it('someone already connected gets no Connect: Write is theirs (connectOrWrite)', async () => {
+    await db.people.update(PERSON, { linkedinConnectedOn: '2026-11-01' });
+    const ui = await render(<ConnectButton personId={PERSON} first="Jane" />);
+    expect(ui.q('connect-open')).toBeNull();
+    ui.unmount();
+  });
+
+  it('the follow-up box beside a note written elsewhere (a chat list, Send to many) is filled in and kept with that note', async () => {
+    const ui = await render(
+      <KeptFollowUpBox draftId="d_note" personId={PERSON} first="Jane" company="Ramp" testId="kept" />,
+    );
+    await until(() => !!(ui.q('kept') as HTMLTextAreaElement | null)?.value, 'the follow-up filled in');
+    const box = ui.q('kept') as HTMLTextAreaElement;
+    expect(box.value).toContain('Jane');
+    expect(box.value).toContain('Ramp');
+    for (let i = 0; i < 50 && !(await followUpFor(PERSON)); i++) await settle(1);
+    expect(await followUpFor(PERSON)).toMatchObject({ text: box.value, noteDraftId: 'd_note' });
+    await type(box, 'Thanks Jane.');
+    for (let i = 0; i < 50 && (await followUpFor(PERSON))?.text !== 'Thanks Jane.'; i++) await settle(1);
+    expect(await followUpFor(PERSON)).toMatchObject({ text: 'Thanks Jane.', noteDraftId: 'd_note' });
     ui.unmount();
   });
 });

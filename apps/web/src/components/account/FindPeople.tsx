@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { type BatchVia, createBatch, linkedInBatchReady } from '../../engine/batch';
+import type { ConnectResult } from '../../engine/connectRequest';
 import { emailDraftFor } from '../../engine/emailDraft';
 import { hidePerson, unhidePerson } from '../../engine/people';
 import {
@@ -21,7 +22,6 @@ import {
   type SearchForm,
 } from '../../engine/peopleSearch';
 import { addToPipeline, removeFromPipeline } from '../../engine/pipelineAdd';
-import type { ConnectResult } from '../../engine/connectRequest';
 import { addSourced, canConnectOnLinkedIn, findEmail, requestsWaiting } from '../../engine/sourcing';
 import { autoWarmUpMode, previewAutoWarmUp, startAutoWarmUp } from '../../engine/warmupAuto';
 import { isServerUser } from '../../integrations/orbitApi';
