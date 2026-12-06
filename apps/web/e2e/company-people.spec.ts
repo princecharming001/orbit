@@ -4,7 +4,8 @@ import { loadDemo } from './helpers';
 /**
  * No warm path, no button to press: a company nobody in the network works at lists the people Orbit finds there on
  * LinkedIn by itself (the demo's LinkedIn is the connectors mock), in place, and nobody joins People until the
- * student acts on a row. Plaid is in the mock's search pool and nowhere in the demo's network.
+ * student acts on a row. Plaid is in the mock's search pool and nowhere in the demo's network. Each row has one
+ * button and a circle to pick it; the picked are acted on from the menu Find people has ("Act on 3").
  */
 const SHOTS = '../../docs/qa/company-people';
 
@@ -12,6 +13,7 @@ type Db = {
   organizations: { put(o: object): Promise<unknown> };
   people: { toArray(): Promise<{ id: string; linkedinMemberId?: string }[]> };
   chats: { toArray(): Promise<{ personId: string }[]> };
+  outbound: { toArray(): Promise<{ personId: string; status: string }[]> };
   kv: {
     get(k: string): Promise<{ value: { searches?: number; people?: { memberId: string }[] } } | undefined>;
     toArray(): Promise<{ key: string }[]>;
@@ -50,7 +52,10 @@ const counts = (page: Page) =>
       (await db.people.toArray()).filter((p) => listed.has(p.linkedinMemberId ?? '')).map((p) => p.id),
     );
     const chats = (await db.chats.toArray()).filter((c) => inOrbit.has(c.personId)).length;
-    return { listed: listed.size, people: inOrbit.size, chats, searches };
+    // every message to them, and those that are past a draft (approved, on their way, sent)
+    const messages = (await db.outbound.toArray()).filter((o) => inOrbit.has(o.personId));
+    const gone = messages.filter((o) => o.status !== 'draft').length;
+    return { listed: listed.size, people: inOrbit.size, chats, searches, messages: messages.length, gone };
   });
 
 async function connectLinkedIn(page: Page) {
@@ -87,7 +92,7 @@ test('a company with no warm path: people there, listed without a click, added o
   const rows = page.getByTestId('company-people-row');
   await expect(rows.first()).toBeVisible({ timeout: 30_000 });
   expect(await rows.count()).toBeGreaterThan(1);
-  // name to LinkedIn, the degree, one action and a quiet Save on each row
+  // name to LinkedIn, the degree, a circle to pick them, and one button on each row: nothing else
   await expect(rows.first().getByTestId('company-people-name')).toHaveAttribute(
     'href',
     /linkedin\.com\/in\//,
@@ -96,7 +101,10 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect(rows.first().getByTestId('company-people-action')).toHaveText(
     /^(Warm up|Write first message)$/,
   );
-  await expect(rows.first().getByTestId('company-people-save')).toHaveText('Save');
+  await expect(rows.first().getByRole('button')).toHaveCount(1);
+  await expect(rows.first().getByRole('checkbox')).toHaveAccessibleName(/^Pick .+/);
+  // nothing picked: no menu, and nothing about picks on the page
+  await expect(page.getByTestId('company-people-act')).toHaveCount(0);
   expect(await page.getByTestId('company-page').innerText()).not.toMatch(/[–—!]/);
   await page.screenshot({ path: `${SHOTS}/company-after.png`, fullPage: true });
   // looking added nobody of the ones it found, and took one of today's searches
@@ -111,13 +119,37 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect(rows.first()).toBeVisible({ timeout: 30_000 });
   expect((await counts(page)).searches).toBe(looked.searches);
 
-  // Save: in People, no pipeline card
+  // Save to People, from the pick menu: in People, no pipeline card
   const first = rows.first();
-  await first.getByTestId('company-people-save').click();
-  await expect(first.getByTestId('company-people-open')).toBeVisible({ timeout: 60_000 });
+  await first.getByTestId('company-people-pick').click();
+  const actOn = page.getByTestId('company-people-act');
+  await expect(actOn).toHaveText('Act on 1');
+  await actOn.click();
+  // a real menu: the arrow keys move in it, and Escape closes it and keeps the pick
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByRole('menuitem')).toHaveText([
+    'Add to pipeline',
+    'Message on LinkedIn',
+    'EmailNo addresses',
+    'Save to People',
+  ]);
+  await expect(page.getByTestId('company-people-act-pipeline')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('company-people-write-picked')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(actOn).toHaveText('Act on 1');
+  await actOn.click();
+  await page.getByTestId('company-people-add-picked').click();
+  await expect(page.getByTestId('toasts')).toContainText(/Saved .+ to People\./);
+  // the row says so quietly beside the name, and keeps its button: they can still be written to from here
+  await expect(first.getByTestId('company-people-open')).toHaveText('In People', { timeout: 60_000 });
+  await expect(first.getByTestId('company-people-action')).toHaveText(/^(Warm up|Write)$/);
+  await expect(actOn).toHaveCount(0);
   const saved = await counts(page);
   expect(saved.people).toBe(1);
   expect(saved.chats).toBe(0);
+  expect(saved.messages).toBe(0);
 
   // the Map's company view: the same list, from the same kept lookup
   await page.goto('map?reach=1&company=Plaid');
@@ -133,4 +165,41 @@ test('a company with no warm path: people there, listed without a click, added o
   await plan.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SHOTS}/plan-card.png` });
   expect((await counts(page)).searches).toBe(looked.searches);
+
+  // picking several, on a phone: the list keeps to the screen, and the picks can be cleared
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`companies/${orgId}`);
+  await expect(rows.nth(2)).toBeVisible({ timeout: 30_000 });
+  const list = page.getByTestId('company-people-list');
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByTestId('company-people-pick-all').click();
+  const shown = await rows.count();
+  await expect(actOn).toHaveText(`Act on ${shown}`);
+  await expect(page.getByTestId('company-people-act-count')).toHaveText(`${shown} picked`);
+  expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // Escape clears them, as unticking does
+  await page.keyboard.press('Escape');
+  await expect(actOn).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // quick presses on three rows, then Message on LinkedIn: Send to many opens with those three, each message there
+  // to read, the new ones saved on the way with a card each. Nothing is sent.
+  for (const i of [0, 1, 2]) await rows.nth(i).getByTestId('company-people-pick').click();
+  await expect(actOn).toHaveText('Act on 3');
+  const names = await rows.getByTestId('company-people-name').allInnerTexts();
+  await actOn.click();
+  await page.getByTestId('company-people-write-picked').click();
+  await expect(page).toHaveURL(/\/send\?batch=.+&via=linkedin$/, { timeout: 30_000 });
+  const msgs = page.getByTestId('send-many-row');
+  await expect(msgs).toHaveCount(3, { timeout: 60_000 });
+  for (const n of names.slice(0, 3)) await expect(msgs.filter({ hasText: n })).toHaveCount(1);
+  for (const m of await msgs.all()) await expect(m).toHaveAttribute('data-channel', 'linkedin');
+  await expect.poll(async () => (await counts(page)).messages, { timeout: 60_000 }).toBe(3);
+  const after = await counts(page);
+  expect(after.people).toBe(3);
+  // the two new ones each got a card on the way (the one saved before is in People as she was)
+  expect(after.chats).toBeGreaterThanOrEqual(2);
+  // three drafts, and none of them approved, on its way or sent
+  expect(after.gone).toBe(0);
+  expect(after.searches).toBe(looked.searches);
 });
