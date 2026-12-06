@@ -164,7 +164,10 @@ describe('merged for you on People', () => {
     );
     expect((await db.people.get('p_avni2'))?.headline).toBe('Junior at Washington High');
     expect((await db.merges.toArray()).map((m) => m.status)).toEqual(['rejected']);
-    expect(document.body.textContent).toContain('Avni Gupta is two people again.');
+    await until(
+      () => !!document.body.textContent?.includes('Avni Gupta is two people again.'),
+      'the note that they are two people again',
+    );
     unmount();
   });
 
