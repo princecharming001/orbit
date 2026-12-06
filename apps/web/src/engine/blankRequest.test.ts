@@ -1,11 +1,18 @@
 /**
  * "Send a request without a note" with no Orbit account (LinkedIn connected live in this browser): one request with
  * no note from the student's own LinkedIn, the note kept as their draft to send once the person accepts, the card in
- * Warming up with the request on it. No second request while one is out; nothing sends on its own; when they accept,
- * the note is a ready message. The connector is a fake: nothing here reaches LinkedIn.
+ * Warming up with the request on it. No second request while one is out. The tap approves the kept words for after
+ * the accept: when they accept while the app is watching, the note goes on its own 5 to 15 minutes later (queued and
+ * checked again at its time); otherwise it is a ready message. The connector is a fake: nothing here reaches LinkedIn.
  */
 import type { CoffeeChat, OutboundMessage, Person, User } from '@orbit/core';
-import { DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core';
+import {
+  AFTER_ACCEPT_JITTER_MS,
+  AFTER_ACCEPT_MIN_DELAY_MS,
+  afterAcceptHash,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
+} from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { saveFollowUp } from './afterAccept';
@@ -19,7 +26,8 @@ import {
   sendRequestWithoutNote,
 } from './blankRequest';
 import { linkedinSendError, requestTrouble } from './linkedinSendWords';
-import { approveAndSend } from './send';
+import { cancelSend } from './queue';
+import { AFTER_ACCEPT_MISSED_MS, approveAndSend, sendDueQueued } from './send';
 import { waitingFrom } from './waiting';
 
 const live = vi.hoisted(() => ({
@@ -31,6 +39,7 @@ vi.mock('./linkedinLive', async (orig) => {
   return {
     ...real,
     linkedInSendWay: async () => ({ inApp: true }),
+    linkedInSendActive: async () => true,
     sendLinkedInLive: async (_u: unknown, _p: unknown, text: string, invite: boolean) => {
       live.sends.push({ text, invite });
       return live.answer;
@@ -123,7 +132,9 @@ describe('what LinkedIn said, told apart', () => {
   it('the words for the card: short, plain, no dashes or exclamation marks', () => {
     for (const o of ['sent', 'already', 'unconfirmed', 'connected'] as const)
       expect(blankRequestWords('Jane', o)).not.toMatch(/[—!]/);
-    expect(blankRequestWords('Jane', 'sent')).toBe('Request sent. Your message waits until Jane accepts.');
+    expect(blankRequestWords('Jane', 'sent')).toBe(
+      'Request sent. Your message goes about 5 minutes after Jane accepts.',
+    );
   });
 });
 
@@ -146,7 +157,7 @@ describe('Send a request without a note (no account)', () => {
     expect(r).toEqual({
       ok: true,
       state: 'waiting',
-      text: 'Request sent. Your message waits until Jane accepts.',
+      text: 'Request sent. Your message goes about 5 minutes after Jane accepts.',
     });
     expect(live.sends).toEqual([{ text: '', invite: true }]);
     const kept = await db.outbound.get(note.id);
@@ -218,12 +229,49 @@ describe('Send a request without a note (no account)', () => {
 });
 
 describe('when they accept', () => {
-  it('the kept note becomes a ready message with one notification; nothing is sent', async () => {
+  const later = (min: number) => new Date(NOW.getTime() + min * 60_000);
+
+  it('the app was watching: the kept note goes on its own 5 to 15 minutes after, queued, with one notification', async () => {
     await sendRequestWithoutNote(user, note.id, NOTE, NOW);
-    expect(await noticeAcceptedRequests(user)).toBe(0);
+    // a look ten minutes later finds no accept yet; the next one, ten minutes after, does
+    expect(await noticeAcceptedRequests(user, later(10))).toBe(0);
     await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
-    expect(await noticeAcceptedRequests(user)).toBe(1);
-    expect(await noticeAcceptedRequests(user)).toBe(0);
+    expect(await noticeAcceptedRequests(user, later(20))).toBe(1);
+    expect(await noticeAcceptedRequests(user, later(21))).toBe(0);
+    const o = (await db.outbound.get(note.id))!;
+    expect(o).toMatchObject({ status: 'queued', autopilot: true, acceptedAt: later(20).toISOString() });
+    const wait = Date.parse(o.sendAt!) - later(20).getTime();
+    expect(wait).toBeGreaterThanOrEqual(AFTER_ACCEPT_MIN_DELAY_MS);
+    expect(wait).toBeLessThan(AFTER_ACCEPT_MIN_DELAY_MS + AFTER_ACCEPT_JITTER_MS);
+    const notes = await db.notifications.where('userId').equals(user.id).toArray();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.title).toBe('Jane accepted your request');
+    expect(notes[0]!.body).toMatch(
+      /^Your follow up sends about \d{1,2}:\d\d [ap]m\. Cancel it in Drafts, Scheduled\.$/,
+    );
+    // nothing went yet: the one request only
+    expect(live.sends).toHaveLength(1);
+  });
+
+  it('the app was closed when they accepted: no late surprise send, a ready message that asks', async () => {
+    await sendRequestWithoutNote(user, note.id, NOTE, NOW);
+    expect(await noticeAcceptedRequests(user, later(10))).toBe(0);
+    await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
+    // the next look is three hours on: the app was closed in between
+    expect(await noticeAcceptedRequests(user, later(190))).toBe(1);
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    const notes = await db.notifications.where('userId').equals(user.id).toArray();
+    expect(notes.map((n) => [n.title, n.body])).toEqual([
+      ['Jane accepted. Send it now?', 'Your follow up is ready in Drafts.'],
+    ]);
+  });
+
+  it('words changed after the press: a ready message for a tap; nothing is sent', async () => {
+    await sendRequestWithoutNote(user, note.id, NOTE, NOW);
+    await db.outbound.update(note.id, { bodyFinal: `${NOTE} Thanks.` });
+    expect(await noticeAcceptedRequests(user, later(10))).toBe(0);
+    await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
+    expect(await noticeAcceptedRequests(user, later(20))).toBe(1);
     expect((await db.outbound.get(note.id))?.error).toBe(DRAFT_ACCEPTED);
     const notes = await db.notifications.where('userId').equals(user.id).toArray();
     expect(notes.map((n) => [n.title, n.body])).toEqual([
@@ -234,5 +282,113 @@ describe('when they accept', () => {
     const outbound = await db.outbound.toArray();
     const people = new Map([[jane.id, { ...jane, linkedinConnectedOn: '2026-12-04' }]]);
     expect(waitingFrom({ suggestions: [], outbound, people, now: NOW }).count).toBe(1);
+  });
+
+  it('Jane wrote first after accepting: it stays a draft', async () => {
+    await sendRequestWithoutNote(user, note.id, NOTE, NOW);
+    expect(await noticeAcceptedRequests(user, later(10))).toBe(0);
+    await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
+    await db.chats.update(chat.id, { lastInboundAt: later(15).toISOString() });
+    expect(await noticeAcceptedRequests(user, later(20))).toBe(1);
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+  });
+});
+
+/** Without an account, the follow-up's time after the accept, in this browser's outbox while the app is open. */
+describe('at its time after the accept (no account)', () => {
+  const later = (min: number) => new Date(NOW.getTime() + min * 60_000);
+  /** the request went, the app looked 10 minutes on, and Jane's accept was seen 20 minutes on: queued */
+  async function queued() {
+    await sendRequestWithoutNote(user, note.id, NOTE, NOW);
+    await noticeAcceptedRequests(user, later(10));
+    await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
+    await noticeAcceptedRequests(user, later(20));
+    const o = (await db.outbound.get(note.id))!;
+    expect(o.status).toBe('queued');
+    return new Date(o.sendAt!);
+  }
+
+  it('goes at its time through the normal send, and not a moment before', async () => {
+    const at = await queued();
+    expect(await sendDueQueued(user, new Date(at.getTime() - 30_000))).toEqual([]);
+    expect(live.sends).toHaveLength(1);
+    const r = await sendDueQueued(user, new Date(at.getTime() + 1000));
+    expect(r).toEqual([{ id: note.id, ok: true }]);
+    expect(live.sends).toHaveLength(2);
+    expect(live.sends[1]).toEqual({ text: NOTE, invite: false });
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'sent' });
+  });
+
+  it('found long after its time (the app was closed): a ready message that asks, not a late send', async () => {
+    const at = await queued();
+    await sendDueQueued(user, new Date(at.getTime() + AFTER_ACCEPT_MISSED_MS + 60_000));
+    expect(live.sends).toHaveLength(1);
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    const asks = (await db.notifications.where('userId').equals(user.id).toArray()).filter(
+      (n) => n.title === 'Jane accepted. Send it now?',
+    );
+    expect(asks).toHaveLength(1);
+  });
+
+  it('Jane wrote between the accept and its time: a ready message, nothing sent', async () => {
+    const at = await queued();
+    await db.chats.update(chat.id, { lastInboundAt: later(22).toISOString() });
+    await sendDueQueued(user, new Date(at.getTime() + 1000));
+    expect(live.sends).toHaveLength(1);
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+  });
+
+  it('do-not-contact since: a ready message, nothing sent', async () => {
+    const at = await queued();
+    await db.people.update(jane.id, { doNotContact: true });
+    await sendDueQueued(user, new Date(at.getTime() + 1000));
+    expect(live.sends).toHaveLength(1);
+    expect((await db.outbound.get(note.id))?.status).toBe('draft');
+  });
+
+  it('Cancel in Scheduled: a ready message again, and nothing goes at its time', async () => {
+    const at = await queued();
+    const o = (await db.outbound.get(note.id))!;
+    expect(await cancelSend(user, o)).toBe(true);
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    await sendDueQueued(user, new Date(at.getTime() + 1000));
+    expect(live.sends).toHaveLength(1);
+  });
+
+  it('a tap within 5 minutes of the accept waits until 5 minutes after it, and says when', async () => {
+    await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
+    await db.outbound.update(note.id, {
+      status: 'draft',
+      error: DRAFT_ACCEPTED,
+      acceptedAt: later(20).toISOString(),
+    });
+    const r = await approveAndSend(user, note.id, NOTE, undefined, later(22));
+    // 10:20 am in New York was the accept: it goes at 10:25 am
+    expect(r).toMatchObject({
+      ok: true,
+      status: 'queued',
+      sendAt: later(25).toISOString(),
+      afterAccept: 'Sends at 10:25 am, 5 minutes after Jane accepted',
+    });
+    expect(live.sends).toHaveLength(0);
+    await sendDueQueued(user, later(24));
+    expect(live.sends).toHaveLength(0);
+    await sendDueQueued(user, new Date(later(25).getTime() + 1000));
+    expect(live.sends).toEqual([{ text: NOTE, invite: false }]);
+  });
+
+  it('the note sent as a request approves the follow-up kept with it, to wait for the accept', async () => {
+    const FOLLOW = 'Thanks for connecting, Jane. Could I ask how your team started onboarding?';
+    await db.outbound.update(note.id, { status: 'draft', error: undefined });
+    await saveFollowUp(jane.id, FOLLOW, note.id);
+    const r = await approveAndSend(user, note.id, NOTE, undefined, NOW, { undoWindowMs: 0 });
+    expect(r.ok).toBe(true);
+    expect(live.sends).toEqual([{ text: NOTE, invite: true }]);
+    const waiting = (await db.outbound.where('personId').equals(jane.id).toArray()).find(
+      (o) => o.error === DRAFT_AFTER_ACCEPT,
+    )!;
+    expect(waiting).toMatchObject({ status: 'draft', channel: 'linkedin', bodyDraft: FOLLOW });
+    expect(waiting.afterAccept?.hash).toBe(afterAcceptHash(FOLLOW));
+    expect(await db.kv.get(`afteraccept:${jane.id}`)).toBeUndefined();
   });
 });

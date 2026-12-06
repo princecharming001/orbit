@@ -643,12 +643,12 @@ describe('POST /source/connect with keep', () => {
     expect(s.invites()).toHaveLength(1);
   });
 
-  it('when they accept (a new relation), the kept words become a ready draft with one notification; nothing is sent', async () => {
+  it('when they accept (a new relation), the words the press approved are set to go 5 to 15 minutes later, with one notification; nothing is sent then', async () => {
     const s = await setup();
     const p = await inPeople(s);
     const draftId = crypto.randomUUID();
     await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
-    const at = new Date('2026-12-04T15:00:00.000Z');
+    const at = new Date();
     const jane = {
       memberId: p.memberId,
       publicIdentifier: 'jane-rhee',
@@ -658,15 +658,23 @@ describe('POST /source/connect with keep', () => {
     };
     const r = await ingestRelations(t.db, s.userId, [jane], at);
     expect(r.byMember.get(p.memberId)).toBe(p.personId);
-    expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED, body: NOTE });
+    expect(await draftOf(draftId)).toMatchObject({ status: 'approved', error: null, body: NOTE });
+    const [due] = await t.db.sql<{
+      send_at: Date;
+    }>`select send_at from orbit.drafts where id = ${draftId}::uuid`;
+    const wait = due!.send_at.getTime() - at.getTime();
+    expect(wait).toBeGreaterThanOrEqual(5 * 60_000);
+    expect(wait).toBeLessThan(15 * 60_000);
     const notes = await t.db.sql<{ kind: string; title: string; body: string; link: string }>`
       select kind, title, body, link from orbit.notifications where user_id = ${s.userId}::uuid`;
     expect(notes).toEqual([
       {
         kind: 'system',
         title: 'Jane accepted your request',
-        body: 'Your message is ready to send.',
-        link: '/inbox',
+        body: expect.stringMatching(
+          /^Your follow up sends about \d{1,2}:\d{2} [ap]m\. Cancel it in Drafts, Scheduled\.$/,
+        ),
+        link: '/inbox?tab=scheduled',
       },
     ]);
     // the same relation again changes nothing and tells them once

@@ -147,6 +147,7 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
             },
           ],
           now,
+          { queue: ctx.queue },
         );
         await scorePeople(ctx, userId, [...r.byMember.values()], `${job.msgId}`);
         return;
@@ -231,7 +232,7 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           const page = await call(() => unipile.relations(accountId, state.cursor));
           if (!page.ok) throw new Error(`unipile relations ${page.status ?? page.kind}`);
           const rels = page.value.items.map(relationFromUnipile).filter((r) => !!r);
-          const r = await ingestRelations(ctx.db, userId, rels, now);
+          const r = await ingestRelations(ctx.db, userId, rels, now, { queue: ctx.queue });
           for (const pid of r.byMember.values()) touched.add(pid);
           // a resumed link: the walk stops at the first page that reaches back to the last finished pass
           const resumeAt = state.resume ? state.chatsAfter : undefined;

@@ -1,14 +1,15 @@
 /**
  * With pacing off (PACING_ENABLED in core, docs/pacing.md): the emails the student scheduled themselves, by day, each
  * with Send now, Change (another time) and Cancel; a send Orbit timed before waits for the student ("Waiting") with
- * Send now and Cancel. Moving to the next day and the daily-limit note are pacing's and stay off.
+ * Send now and Cancel. Moving to the next day and the daily-limit note are pacing's and stay off. A LinkedIn follow-up
+ * approved with its connection request says when it goes ("Sends about 3:45 pm, after Bach accepted"), with Cancel.
  *
  * Drafts, Scheduled (plan 38 §C): one line with how many emails and LinkedIn messages wait and Cancel all, then the
  * messages by day with the time each one goes, and on each row Send now, Move to the next day and Cancel. The LinkedIn
  * ones are those Send to many's one click paced, one at a time. A day says the daily limit only when it has reached it.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
-import { draftKindLabel, PACING_ENABLED } from '@orbit/core';
+import { afterAcceptScheduledLine, draftKindLabel, PACING_ENABLED, sendsAfterAccept } from '@orbit/core';
 import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -159,10 +160,23 @@ export function Queue({
                         </Link>
                         {p && <PersonCompanyLogo person={p} size={13} />}
                         {o.channel === 'linkedin' && <ChannelMark channel="linkedin" size={13} />}
-                        <span className="text-[12px] text-ink-3 truncate">
-                          {draftKindLabel(o.kind, p && lastTouch(p))}
-                        </span>
+                        {!sendsAfterAccept(o) && (
+                          <span className="text-[12px] text-ink-3 truncate">
+                            {draftKindLabel(o.kind, p && lastTouch(p))}
+                          </span>
+                        )}
                       </div>
+                      {sendsAfterAccept(o) && (
+                        // a LinkedIn follow-up the student approved with the request: on its own after the accept,
+                        // on its own line so the name keeps its room on a phone
+                        <p className="text-[12.5px] text-ink-2" data-testid="scheduled-after-accept">
+                          {afterAcceptScheduledLine(
+                            p?.firstName || p?.displayName || 'they',
+                            new Date(o.sendAt!),
+                            user.timezone || undefined,
+                          )}
+                        </p>
+                      )}
                       <p className="text-[12.5px] text-ink-3 truncate">
                         {o.subject || (o.bodyFinal ?? o.bodyDraft)}
                       </p>

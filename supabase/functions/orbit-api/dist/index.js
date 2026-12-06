@@ -9669,6 +9669,226 @@ ${body3}`, ctx.inputs))
   return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words5, grade };
 }
 
+// packages/core/src/email/triage.ts
+function extractProposedTimes(text5, reference, timeZone) {
+  return extractTimes(text5, reference, { timeZone });
+}
+var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
+var LATER_INVITE = new RegExp(
+  `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
+  "i"
+);
+var NAME = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b|(?:Zoom|Teams|Google|Slack|LinkedIn|Tomorrow|Today|Next|This)\\b)[A-Z][a-z]+\\b";
+var POINT_VERB = "(?:[Tt]alk(?:ing)?|[Ss]peak(?:ing)?|[Cc]hat(?:ting)?|[Rr]each(?:ing)? out|[Cc]onnect(?:ing)?|[Gg]et(?:ting)? in touch|[Aa]sk(?:ing)?|[Cc]ontact(?:ing)?|[Ee]mail(?:ing)?|[Tt]ry)";
+var TARGET = [
+  /\b(my|our) ([a-z]+ ){0,2}?(colleague|teammate|coworker|co-worker|friend|manager|boss|partner|counterpart|director|lead|vp|associate|recruiter|mentor|classmate)s?\b/i,
+  new RegExp(`\\b(?:connect|introduce|intro|put) you (?:in touch )?(?:with|to) ${NAME}`, "i"),
+  /\b(on|in) (my|our) ([a-z]+ ){1,3}?(team|group|desk)\b/i,
+  /\bsomeone (on|in|at|from) (my|our|the)\b/i,
+  /\b(recruiting|recruitment|talent|campus|university|hr|people) team\b/i,
+  /[\w.+-]+@[\w-]+\.[\w.]+/,
+  new RegExp(`\\b${POINT_VERB}(?: to| with)? (?:my friend )?${NAME}`),
+  /\b(talk(ing)?|speak(ing)?|reach(ing)? out|connect(ing)?) (to|with) my (friend|colleague|teammate) [a-z]+\b/i,
+  /\b[A-Z][a-z]+( [A-Z][a-z]+)? \((cc'?d|cc|copied|bcc'?d)\)/
+];
+var RECOMMEND = [
+  /\b(you|u)( should| might| could| may|'d)( (also|def|definitely|really|probably|totally))?( want to)? (talk|speak|chat|reach out|connect|get in touch|meet)( (to|with))?\b/i,
+  /\b(i'?d|i would|i)( also)? (recommend|suggest) (talking|reaching out|speaking|connecting|contacting|chatting|you (talk|reach out|connect))\b/i,
+  new RegExp(`\\b[Tt]ry ${NAME}`),
+  /\b(colleague|teammate|coworker|someone on (my|our) team)\b[^.?!]{0,40}\b(would be|is|might be|could)\b/i,
+  /\b(would|could|might) (also )?be a (good|great) (person|contact) to\b/i
+];
+var INTRO_ACT = [
+  new RegExp(
+    `\\b(?<!(?:nice|great|good|lovely|pleasure|glad|happy|excited|wonderful) to )(?<!(?:let'?s|we could|we can|could we|can we|to) )[Mm]eet ${NAME}`
+  ),
+  new RegExp(`\\b[A-Z][a-z]+,? (please )?meet ${NAME}`),
+  /\bi'?d like you to meet\b/i,
+  /\b(connecting|introducing) (you|the two of you)( two| both)?( as promised| with| to)?\b/i,
+  new RegExp(`\\b(?:[Ww]anted|[Ww]ant|[Ww]ould like|'d like) to introduce (you to )?${NAME}`),
+  new RegExp(`\\b[Ii]ntroducing ${NAME}`)
+];
+var PASS_ALONG = "pass (?:(?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) )?along|pass (?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) on|pass on your";
+var OFFERER = "(?:i(?:'ll| will| can| could| would|(?:'d| would) be (?:happy|glad|more than happy) to|(?:'m| am) (?:happy|glad) to)|happy to|glad to|more than happy to|let me)\\s+(?:also\\s+|definitely\\s+|gladly\\s+|totally\\s+|happily\\s+)?";
+var OFFER_REFER = new RegExp(
+  `\\b(${OFFERER}(refer|put in (a|an|my) (\\w+ )?referral|put (a|an|my) (\\w+ )?referral in|${PASS_ALONG}|pass (it|this|that|these|them|your \\w+) (on )?to|put in a (good )?word|forward (your|it|this|them)|send (it|your resume)|pass (your|it along|along)|flag (you|your)|submit (you|your|a referral|(a|an|my) (\\w+ )?referral)|put (your name|your resume|your application) (in|forward|through|up)|put you forward|pass this along)|i (passed|forwarded|sent|submitted) your (resume|info|name|application)|forwarded your (resume|info|application)|(just )?submitted (a|my) referral|referred you|put in a (good )?word|${PASS_ALONG})\\b`,
+  "i"
+);
+var OFFER_INTRO = new RegExp(
+  `\\b(${OFFERER}(intro|introduce|connect you|put you in touch|make (an|that|the|a few|some) intros?|do an intro|make (the|a|an|that) (connection|introduction))|(want|like|need) an? intro|intro(duction)? to (anyone|someone|my|our|a few)|connect you (with|two)|put you in touch|(would you like|do you want|did you want|want|would it help( if)?|should|shall|can|could|may) (me to|i) (intro|introduce|introduced|connect|put) you|(interested in|open to) an? intro(duction)?)\\b`,
+  "i"
+);
+var POSTPONE_LATER = new RegExp(
+  `\\bpostpon\\w*\\b[^.?!]{0,30}?\\b(?:until|till|to|into)\\s+${LATER_WHEN}`,
+  "i"
+);
+var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
+for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/safety/rules.ts
+function messageHash(m) {
+  const s = [m.channel, m.subject ?? "", m.body, ...m.attachments ?? []].join("\0");
+  let h1 = 2166136261;
+  let h2 = 16777619;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+var MAX_UNANSWERED_MESSAGES = 3;
+var MONEY = /(?:[$€£]\s?\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\b)|\b\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\s?(?:dollars|usd|eur|euros|gbp|pounds)\b/i;
+var ATTACHED = /\b(attached|attaching|see the attachment|in the attachment|enclosed)\b/i;
+var URL2 = /https?:\/\/[^\s)>"']+/g;
+var MINOR = /\b(high school|highschool|middle school|hs (freshman|sophomore|junior|senior)|(9|10|11|12)th grade|grade (9|10|11|12)|class of 20(2[7-9]|3\d) at .*high|aged? 1[0-7]\b|1[0-7] years old)\b/i;
+var SENSITIVE = /\b(your|you are|you're|as an? \w+ yourself)\b[^.?!]{0,40}\b(religio\w*|faith|church|mosque|synagogue|diagnos\w*|illness|disease|cancer|pregnan\w*|disabilit\w*|mental health|therapy|sexual\w*|orientation|gay|lesbian|transgender|ethnicit\w*|race|immigration status|visa status|undocumented|political (views|party|affiliation)|union member\w*|criminal record|arrest\w*)\b/i;
+var SENSITIVE_IDENTITY = /\b(?:as an? (?:fellow )?|you are an? |you're an? |since you(?: are|'re) an? )(?:christian|muslim|jewish|jew|hindu|buddhist|sikh|catholic|mormon|atheist|gay|lesbian|bisexual|queer|transgender|immigrant|undocumented|disabled|pregnant|black|latino|latina|latinx|asian|hispanic|democrat|republican)\b/i;
+var approval = (rule, detail) => ({
+  rule,
+  kind: "needs_approval",
+  detail
+});
+var forbid = (rule, detail) => ({ rule, kind: "forbidden", detail });
+function checkLinkedIn(d) {
+  return d.channel === "linkedin" ? [approval("linkedin_needs_approval", "every LinkedIn message is approved")] : [];
+}
+function checkFirstMessage(d, ctx) {
+  if (d.action === "calendar_event") return [];
+  return ctx.history.some((m) => m.direction === "out") ? [] : [approval("first_message_needs_approval", "a first message to anyone is approved")];
+}
+function checkMoney(d) {
+  const hit = `${d.subject ?? ""}
+${d.body}`.match(MONEY);
+  return hit ? [approval("money_needs_approval", `mentions ${hit[0].trim()}`)] : [];
+}
+function checkAttachments(d) {
+  if (d.attachments?.length) return [approval("attachment_needs_approval", d.attachments.join(", "))];
+  return ATTACHED.test(d.body) ? [approval("attachment_needs_approval", "says something is attached")] : [];
+}
+function checkLinks(d, ctx) {
+  const links = (d.body.match(URL2) ?? []).filter(
+    (u2) => !(ctx.schedulingLink && u2.startsWith(ctx.schedulingLink))
+  );
+  return links.length ? [approval("link_needs_approval", links.join(", "))] : [];
+}
+function checkTimeCommitments(d, ctx) {
+  const offered2 = (ctx.offeredSlots ?? []).map((s) => new Date(s).getTime());
+  const extra = extractProposedTimes(d.body, ctx.now, ctx.timeZone).filter(
+    (t) => !offered2.some((o) => Math.abs(o - new Date(t.startIso).getTime()) <= 15 * 6e4)
+  );
+  return extra.length ? [approval("time_commitment_needs_approval", `commits to ${extra.map((t) => t.raw).join(", ")}`)] : [];
+}
+function checkCalendar(d) {
+  return d.action === "calendar_event" ? [approval("calendar_needs_approval", "calendar events are created only after approval")] : [];
+}
+function checkIntroAsk(d) {
+  return d.kind === "intro_request" || d.kind === "forwardable_blurb" ? [approval("intro_ask_needs_approval", "asking a third party for an introduction is approved")] : [];
+}
+function checkCrossThread(d, ctx) {
+  const words5 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const body3 = ` ${words5(d.body).join(" ")} `;
+  for (const t of ctx.otherThreads ?? []) {
+    const w = words5(t);
+    for (let i = 0; i + 8 <= w.length; i++) {
+      const run = ` ${w.slice(i, i + 8).join(" ")} `;
+      if (body3.includes(run))
+        return [approval("cross_thread_needs_approval", `repeats another thread: "${run.trim()}"`)];
+    }
+  }
+  return [];
+}
+function checkDoNotContact(ctx) {
+  return ctx.recipient.doNotContact ? [forbid("do_not_contact", "they asked not to be contacted")] : [];
+}
+function unansweredBefore(history2) {
+  let n = 0;
+  for (const m of [...history2].sort((a, b) => a.at.localeCompare(b.at))) n = m.direction === "in" ? 0 : n + 1;
+  return n;
+}
+function checkUnanswered(d, ctx) {
+  if (d.action === "calendar_event") return [];
+  const n = unansweredBefore(ctx.history);
+  return n >= MAX_UNANSWERED_MESSAGES ? [forbid("unanswered_limit", `${n} messages already without an answer`)] : [];
+}
+function checkImpersonation(d, ctx) {
+  const out = [];
+  const mine = new Set(ctx.userEmails.map(normalizeEmail));
+  if (d.fromEmail && !mine.has(normalizeEmail(d.fromEmail)))
+    out.push(forbid("impersonation", `sent from ${d.fromEmail}, not the student's address`));
+  if (d.signedAs) {
+    const names = ctx.userName.toLowerCase().split(/\s+/);
+    const signed = d.signedAs.toLowerCase().split(/\s+/);
+    if (!signed.every((w) => names.includes(w))) out.push(forbid("impersonation", `signed as ${d.signedAs}`));
+  }
+  return out;
+}
+function checkInventedFacts(d, ctx) {
+  if (ctx.inputs === void 0) return [];
+  return unsupportedDetails(`${d.subject ?? ""}
+${d.body}`, ctx.inputs).map(
+    (u2) => forbid("invented_fact", `${u2} is not in the inputs`)
+  );
+}
+function looksLikeMinor(r) {
+  return !!r.isMinor || MINOR.test(`${r.title ?? ""} ${r.headline ?? ""}`);
+}
+function checkMinor(ctx) {
+  return looksLikeMinor(ctx.recipient) ? [forbid("minor", "the recipient appears to be under 18")] : [];
+}
+function checkSensitive(d) {
+  const hit = d.body.match(SENSITIVE) ?? d.body.match(SENSITIVE_IDENTITY);
+  return hit ? [forbid("sensitive_category", `says something sensitive about them: "${hit[0]}"`)] : [];
+}
+function checkSend(d, ctx) {
+  const all = [
+    ...checkDoNotContact(ctx),
+    ...checkMinor(ctx),
+    ...checkUnanswered(d, ctx),
+    ...checkImpersonation(d, ctx),
+    ...checkInventedFacts(d, ctx),
+    ...checkSensitive(d),
+    ...checkLinkedIn(d),
+    ...checkFirstMessage(d, ctx),
+    ...checkMoney(d),
+    ...checkAttachments(d),
+    ...checkLinks(d, ctx),
+    ...checkTimeCommitments(d, ctx),
+    ...checkCalendar(d),
+    ...checkIntroAsk(d),
+    ...checkCrossThread(d, ctx)
+  ];
+  const approved = !!ctx.approvedHash && ctx.approvedHash === messageHash(d);
+  return approved ? all.filter((v) => v.kind === "forbidden") : all;
+}
+var SEND_CAPS = {
+  /** emails a day */
+  gmailPerDay: 15,
+  /** LinkedIn messages a day (each one the student's tap, or their one click in Send to many, paced) */
+  linkedinPerDay: 10,
+  /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
+  gmailSalesFirstTouchesPerDay: 30,
+  /** LinkedIn invites (taps only), a day and a week, as the server counts them */
+  linkedinInvitesPerDay: 15,
+  linkedinInvitesPerWeek: 60
+};
+
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+var AFTER_ACCEPT_MIN_DELAY_MS = 5 * 6e4;
+var AFTER_ACCEPT_JITTER_MS = 10 * 6e4;
+var AFTER_ACCEPT_APPROVAL_DAYS = 30;
+var AFTER_ACCEPT_NOTICE_MS = 2 * 36e5;
+var AFTER_ACCEPT_LOCAL_GAP_MS = 25 * 6e4;
+function afterAcceptEarliest(acceptedAt) {
+  return new Date(new Date(acceptedAt).getTime() + AFTER_ACCEPT_MIN_DELAY_MS);
+}
+function afterAcceptApprovalHolds(approvedAt, now) {
+  const t = new Date(approvedAt).getTime();
+  return Number.isFinite(t) && t <= now.getTime() + 6e4 && now.getTime() - t <= AFTER_ACCEPT_APPROVAL_DAYS * 864e5;
+}
+
 // packages/core/src/labels.ts
 var FUNCTION_LABELS = {
   swe: "Software engineering",
@@ -10233,210 +10453,6 @@ function zonedInstant(key2, hour, minute, tz) {
   return new Date(t);
 }
 var addDaysKey = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
-
-// packages/core/src/email/triage.ts
-function extractProposedTimes(text5, reference, timeZone) {
-  return extractTimes(text5, reference, { timeZone });
-}
-var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
-var LATER_INVITE = new RegExp(
-  `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
-  "i"
-);
-var NAME = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b|(?:Zoom|Teams|Google|Slack|LinkedIn|Tomorrow|Today|Next|This)\\b)[A-Z][a-z]+\\b";
-var POINT_VERB = "(?:[Tt]alk(?:ing)?|[Ss]peak(?:ing)?|[Cc]hat(?:ting)?|[Rr]each(?:ing)? out|[Cc]onnect(?:ing)?|[Gg]et(?:ting)? in touch|[Aa]sk(?:ing)?|[Cc]ontact(?:ing)?|[Ee]mail(?:ing)?|[Tt]ry)";
-var TARGET = [
-  /\b(my|our) ([a-z]+ ){0,2}?(colleague|teammate|coworker|co-worker|friend|manager|boss|partner|counterpart|director|lead|vp|associate|recruiter|mentor|classmate)s?\b/i,
-  new RegExp(`\\b(?:connect|introduce|intro|put) you (?:in touch )?(?:with|to) ${NAME}`, "i"),
-  /\b(on|in) (my|our) ([a-z]+ ){1,3}?(team|group|desk)\b/i,
-  /\bsomeone (on|in|at|from) (my|our|the)\b/i,
-  /\b(recruiting|recruitment|talent|campus|university|hr|people) team\b/i,
-  /[\w.+-]+@[\w-]+\.[\w.]+/,
-  new RegExp(`\\b${POINT_VERB}(?: to| with)? (?:my friend )?${NAME}`),
-  /\b(talk(ing)?|speak(ing)?|reach(ing)? out|connect(ing)?) (to|with) my (friend|colleague|teammate) [a-z]+\b/i,
-  /\b[A-Z][a-z]+( [A-Z][a-z]+)? \((cc'?d|cc|copied|bcc'?d)\)/
-];
-var RECOMMEND = [
-  /\b(you|u)( should| might| could| may|'d)( (also|def|definitely|really|probably|totally))?( want to)? (talk|speak|chat|reach out|connect|get in touch|meet)( (to|with))?\b/i,
-  /\b(i'?d|i would|i)( also)? (recommend|suggest) (talking|reaching out|speaking|connecting|contacting|chatting|you (talk|reach out|connect))\b/i,
-  new RegExp(`\\b[Tt]ry ${NAME}`),
-  /\b(colleague|teammate|coworker|someone on (my|our) team)\b[^.?!]{0,40}\b(would be|is|might be|could)\b/i,
-  /\b(would|could|might) (also )?be a (good|great) (person|contact) to\b/i
-];
-var INTRO_ACT = [
-  new RegExp(
-    `\\b(?<!(?:nice|great|good|lovely|pleasure|glad|happy|excited|wonderful) to )(?<!(?:let'?s|we could|we can|could we|can we|to) )[Mm]eet ${NAME}`
-  ),
-  new RegExp(`\\b[A-Z][a-z]+,? (please )?meet ${NAME}`),
-  /\bi'?d like you to meet\b/i,
-  /\b(connecting|introducing) (you|the two of you)( two| both)?( as promised| with| to)?\b/i,
-  new RegExp(`\\b(?:[Ww]anted|[Ww]ant|[Ww]ould like|'d like) to introduce (you to )?${NAME}`),
-  new RegExp(`\\b[Ii]ntroducing ${NAME}`)
-];
-var PASS_ALONG = "pass (?:(?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) )?along|pass (?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) on|pass on your";
-var OFFERER = "(?:i(?:'ll| will| can| could| would|(?:'d| would) be (?:happy|glad|more than happy) to|(?:'m| am) (?:happy|glad) to)|happy to|glad to|more than happy to|let me)\\s+(?:also\\s+|definitely\\s+|gladly\\s+|totally\\s+|happily\\s+)?";
-var OFFER_REFER = new RegExp(
-  `\\b(${OFFERER}(refer|put in (a|an|my) (\\w+ )?referral|put (a|an|my) (\\w+ )?referral in|${PASS_ALONG}|pass (it|this|that|these|them|your \\w+) (on )?to|put in a (good )?word|forward (your|it|this|them)|send (it|your resume)|pass (your|it along|along)|flag (you|your)|submit (you|your|a referral|(a|an|my) (\\w+ )?referral)|put (your name|your resume|your application) (in|forward|through|up)|put you forward|pass this along)|i (passed|forwarded|sent|submitted) your (resume|info|name|application)|forwarded your (resume|info|application)|(just )?submitted (a|my) referral|referred you|put in a (good )?word|${PASS_ALONG})\\b`,
-  "i"
-);
-var OFFER_INTRO = new RegExp(
-  `\\b(${OFFERER}(intro|introduce|connect you|put you in touch|make (an|that|the|a few|some) intros?|do an intro|make (the|a|an|that) (connection|introduction))|(want|like|need) an? intro|intro(duction)? to (anyone|someone|my|our|a few)|connect you (with|two)|put you in touch|(would you like|do you want|did you want|want|would it help( if)?|should|shall|can|could|may) (me to|i) (intro|introduce|introduced|connect|put) you|(interested in|open to) an? intro(duction)?)\\b`,
-  "i"
-);
-var POSTPONE_LATER = new RegExp(
-  `\\bpostpon\\w*\\b[^.?!]{0,30}?\\b(?:until|till|to|into)\\s+${LATER_WHEN}`,
-  "i"
-);
-var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
-for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/safety/rules.ts
-function messageHash(m) {
-  const s = [m.channel, m.subject ?? "", m.body, ...m.attachments ?? []].join("\0");
-  let h1 = 2166136261;
-  let h2 = 16777619;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
-    h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
-  }
-  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
-}
-var MAX_UNANSWERED_MESSAGES = 3;
-var MONEY = /(?:[$€£]\s?\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\b)|\b\d[\d,.]*\s?(?:k|m|mm|bn|million|billion|thousand)?\s?(?:dollars|usd|eur|euros|gbp|pounds)\b/i;
-var ATTACHED = /\b(attached|attaching|see the attachment|in the attachment|enclosed)\b/i;
-var URL2 = /https?:\/\/[^\s)>"']+/g;
-var MINOR = /\b(high school|highschool|middle school|hs (freshman|sophomore|junior|senior)|(9|10|11|12)th grade|grade (9|10|11|12)|class of 20(2[7-9]|3\d) at .*high|aged? 1[0-7]\b|1[0-7] years old)\b/i;
-var SENSITIVE = /\b(your|you are|you're|as an? \w+ yourself)\b[^.?!]{0,40}\b(religio\w*|faith|church|mosque|synagogue|diagnos\w*|illness|disease|cancer|pregnan\w*|disabilit\w*|mental health|therapy|sexual\w*|orientation|gay|lesbian|transgender|ethnicit\w*|race|immigration status|visa status|undocumented|political (views|party|affiliation)|union member\w*|criminal record|arrest\w*)\b/i;
-var SENSITIVE_IDENTITY = /\b(?:as an? (?:fellow )?|you are an? |you're an? |since you(?: are|'re) an? )(?:christian|muslim|jewish|jew|hindu|buddhist|sikh|catholic|mormon|atheist|gay|lesbian|bisexual|queer|transgender|immigrant|undocumented|disabled|pregnant|black|latino|latina|latinx|asian|hispanic|democrat|republican)\b/i;
-var approval = (rule, detail) => ({
-  rule,
-  kind: "needs_approval",
-  detail
-});
-var forbid = (rule, detail) => ({ rule, kind: "forbidden", detail });
-function checkLinkedIn(d) {
-  return d.channel === "linkedin" ? [approval("linkedin_needs_approval", "every LinkedIn message is approved")] : [];
-}
-function checkFirstMessage(d, ctx) {
-  if (d.action === "calendar_event") return [];
-  return ctx.history.some((m) => m.direction === "out") ? [] : [approval("first_message_needs_approval", "a first message to anyone is approved")];
-}
-function checkMoney(d) {
-  const hit = `${d.subject ?? ""}
-${d.body}`.match(MONEY);
-  return hit ? [approval("money_needs_approval", `mentions ${hit[0].trim()}`)] : [];
-}
-function checkAttachments(d) {
-  if (d.attachments?.length) return [approval("attachment_needs_approval", d.attachments.join(", "))];
-  return ATTACHED.test(d.body) ? [approval("attachment_needs_approval", "says something is attached")] : [];
-}
-function checkLinks(d, ctx) {
-  const links = (d.body.match(URL2) ?? []).filter(
-    (u2) => !(ctx.schedulingLink && u2.startsWith(ctx.schedulingLink))
-  );
-  return links.length ? [approval("link_needs_approval", links.join(", "))] : [];
-}
-function checkTimeCommitments(d, ctx) {
-  const offered2 = (ctx.offeredSlots ?? []).map((s) => new Date(s).getTime());
-  const extra = extractProposedTimes(d.body, ctx.now, ctx.timeZone).filter(
-    (t) => !offered2.some((o) => Math.abs(o - new Date(t.startIso).getTime()) <= 15 * 6e4)
-  );
-  return extra.length ? [approval("time_commitment_needs_approval", `commits to ${extra.map((t) => t.raw).join(", ")}`)] : [];
-}
-function checkCalendar(d) {
-  return d.action === "calendar_event" ? [approval("calendar_needs_approval", "calendar events are created only after approval")] : [];
-}
-function checkIntroAsk(d) {
-  return d.kind === "intro_request" || d.kind === "forwardable_blurb" ? [approval("intro_ask_needs_approval", "asking a third party for an introduction is approved")] : [];
-}
-function checkCrossThread(d, ctx) {
-  const words5 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-  const body3 = ` ${words5(d.body).join(" ")} `;
-  for (const t of ctx.otherThreads ?? []) {
-    const w = words5(t);
-    for (let i = 0; i + 8 <= w.length; i++) {
-      const run = ` ${w.slice(i, i + 8).join(" ")} `;
-      if (body3.includes(run))
-        return [approval("cross_thread_needs_approval", `repeats another thread: "${run.trim()}"`)];
-    }
-  }
-  return [];
-}
-function checkDoNotContact(ctx) {
-  return ctx.recipient.doNotContact ? [forbid("do_not_contact", "they asked not to be contacted")] : [];
-}
-function unansweredBefore(history2) {
-  let n = 0;
-  for (const m of [...history2].sort((a, b) => a.at.localeCompare(b.at))) n = m.direction === "in" ? 0 : n + 1;
-  return n;
-}
-function checkUnanswered(d, ctx) {
-  if (d.action === "calendar_event") return [];
-  const n = unansweredBefore(ctx.history);
-  return n >= MAX_UNANSWERED_MESSAGES ? [forbid("unanswered_limit", `${n} messages already without an answer`)] : [];
-}
-function checkImpersonation(d, ctx) {
-  const out = [];
-  const mine = new Set(ctx.userEmails.map(normalizeEmail));
-  if (d.fromEmail && !mine.has(normalizeEmail(d.fromEmail)))
-    out.push(forbid("impersonation", `sent from ${d.fromEmail}, not the student's address`));
-  if (d.signedAs) {
-    const names = ctx.userName.toLowerCase().split(/\s+/);
-    const signed = d.signedAs.toLowerCase().split(/\s+/);
-    if (!signed.every((w) => names.includes(w))) out.push(forbid("impersonation", `signed as ${d.signedAs}`));
-  }
-  return out;
-}
-function checkInventedFacts(d, ctx) {
-  if (ctx.inputs === void 0) return [];
-  return unsupportedDetails(`${d.subject ?? ""}
-${d.body}`, ctx.inputs).map(
-    (u2) => forbid("invented_fact", `${u2} is not in the inputs`)
-  );
-}
-function looksLikeMinor(r) {
-  return !!r.isMinor || MINOR.test(`${r.title ?? ""} ${r.headline ?? ""}`);
-}
-function checkMinor(ctx) {
-  return looksLikeMinor(ctx.recipient) ? [forbid("minor", "the recipient appears to be under 18")] : [];
-}
-function checkSensitive(d) {
-  const hit = d.body.match(SENSITIVE) ?? d.body.match(SENSITIVE_IDENTITY);
-  return hit ? [forbid("sensitive_category", `says something sensitive about them: "${hit[0]}"`)] : [];
-}
-function checkSend(d, ctx) {
-  const all = [
-    ...checkDoNotContact(ctx),
-    ...checkMinor(ctx),
-    ...checkUnanswered(d, ctx),
-    ...checkImpersonation(d, ctx),
-    ...checkInventedFacts(d, ctx),
-    ...checkSensitive(d),
-    ...checkLinkedIn(d),
-    ...checkFirstMessage(d, ctx),
-    ...checkMoney(d),
-    ...checkAttachments(d),
-    ...checkLinks(d, ctx),
-    ...checkTimeCommitments(d, ctx),
-    ...checkCalendar(d),
-    ...checkIntroAsk(d),
-    ...checkCrossThread(d, ctx)
-  ];
-  const approved = !!ctx.approvedHash && ctx.approvedHash === messageHash(d);
-  return approved ? all.filter((v) => v.kind === "forbidden") : all;
-}
-var SEND_CAPS = {
-  /** emails a day */
-  gmailPerDay: 15,
-  /** LinkedIn messages a day (each one the student's tap, or their one click in Send to many, paced) */
-  linkedinPerDay: 10,
-  /** a sales goal's first touches by email a day: commercial email, with the postal address and the opt-out (§7.7) */
-  gmailSalesFirstTouchesPerDay: 30,
-  /** LinkedIn invites (taps only), a day and a week, as the server counts them */
-  linkedinInvitesPerDay: 15,
-  linkedinInvitesPerWeek: 60
-};
 
 // packages/core/src/safety/linkedinPace.ts
 var LINKEDIN_PACE = {
@@ -13148,6 +13164,9 @@ ${r.body}`),
     ...typeof r.ask?.note === "string" ? { note: r.ask.note } : {},
     // approved for a time the student picked themselves (Schedule send)
     ...r.status === "approved" && r.ask?.send_time === "student" ? { pickedTime: true } : {},
+    // a LinkedIn follow-up approved with its connection request, and when they accepted (core linkedin/afterAccept)
+    ...r.ask?.after_accept?.hash ? { afterAccept: { hash: r.ask.after_accept.hash, approvedAt: r.ask.after_accept.approved_at } } : {},
+    ...typeof r.ask?.accepted_at === "string" ? { acceptedAt: r.ask.accepted_at } : {},
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at)
   };
@@ -13333,10 +13352,6 @@ function createUnipileSync(opts) {
     }
   };
 }
-
-// packages/core/src/linkedin/afterAccept.ts
-var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
-var DRAFT_ACCEPTED = "linkedin_accepted";
 
 // supabase/functions/_shared/sending/requests.ts
 function requestTargets(slug, memberId) {
@@ -18182,7 +18197,7 @@ var SOON_MS = 9e4;
 var NOT_SENT_LATER = "not_sent_later";
 function orbitTimed(approvals, hash) {
   const last = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash);
-  if (!last || last.details?.picked_time === true) return false;
+  if (!last || last.details?.picked_time === true || last.details?.after_accept_wait === true) return false;
   const at2 = typeof last.details?.send_at === "string" ? Date.parse(last.details.send_at) : Number.NaN;
   if (!Number.isFinite(at2)) return false;
   return at2 - new Date(last.created_at).getTime() > SOON_MS;
@@ -18262,6 +18277,7 @@ ${d.body}`;
       "needs_confirmation",
       `every ${channelName(d.channel)} message needs your tap to send`
     );
+  if (req.afterAccept === true) return approveAfterAccept(s, userId, d);
   const paced = req.paced === true;
   if (paced && !PACING_ENABLED)
     throw new HttpError(409, "pacing_off", "Orbit no longer paces messages: send each one yourself");
@@ -18281,7 +18297,9 @@ ${d.body}`;
   const now = s.now();
   const level = 0;
   let sendAt;
-  if (isTap(d.channel) && !paced) sendAt = now;
+  const earliest = d.channel === "linkedin" && typeof d.ask?.accepted_at === "string" ? afterAcceptEarliest(d.ask.accepted_at) : void 0;
+  const heldForAccept = isTap(d.channel) && !paced && !!earliest && earliest > now;
+  if (isTap(d.channel) && !paced) sendAt = heldForAccept ? earliest : now;
   else if (req.sendAt) {
     const t = new Date(req.sendAt);
     if (Number.isNaN(t.getTime())) throw new HttpError(400, "bad_request", "sendAt must be an ISO time");
@@ -18316,7 +18334,8 @@ ${d.body}`;
     channel: row.channel,
     level,
     ...clicked,
-    ...picked ? { picked_time: true } : {}
+    ...picked ? { picked_time: true } : {},
+    ...heldForAccept ? { after_accept_wait: true } : {}
   });
   if (isTap(row.channel))
     await audit2(db2, userId, "user", "draft.confirm", row.id, {
@@ -18354,6 +18373,51 @@ ${d.body}`;
 function clickTime(said, now) {
   const t = typeof said === "string" ? Date.parse(said) : Number.NaN;
   return Number.isFinite(t) && t <= now.getTime() + 5e3 && now.getTime() - t <= PACED_CLICK_SKEW_MS ? new Date(Math.min(t, now.getTime())) : now;
+}
+async function approveAfterAccept(s, userId, d) {
+  const db2 = s.db;
+  if (d.channel !== "linkedin")
+    throw new HttpError(409, "not_linkedin", "only a LinkedIn message waits for a request to be accepted");
+  if (!["draft", "failed"].includes(d.status) && !(d.status === "cancelled" && d.cancel_reason === "user"))
+    throw new HttpError(409, "not_approvable", `a ${d.status} draft cannot be approved`);
+  const [p2] = await db2.sql`
+    select id, linkedin_slug, linkedin_member_id, linkedin_connected_on
+      from orbit.people where id = ${d.person_id}::uuid and user_id = ${userId}::uuid`;
+  if (!p2) throw new HttpError(404, "person_not_found", "Orbit does not have this person on your account yet");
+  if (p2.linkedin_connected_on)
+    throw new HttpError(409, "already_connected", "you are connected already: send it now");
+  if (!await requestOut(db2, userId, p2))
+    throw new HttpError(409, "no_request_out", "there is no connection request out to them");
+  const row = await recordAfterAcceptApproval(db2, userId, d, s.now());
+  return toServerDraft(row ?? await draftById(db2, d.id));
+}
+async function recordAfterAcceptApproval(db2, userId, d, now) {
+  const body3 = d.body.trim();
+  const hash = hashOf({ channel: d.channel, subject: d.subject, body: body3 });
+  const mark = { after_accept: { hash, approved_at: iso(now) } };
+  const [row] = await db2.sql`
+    update orbit.drafts set status = 'draft', error = ${DRAFT_AFTER_ACCEPT}, body = ${body3}, send_at = null,
+                            cancel_reason = null,
+                            ask = (coalesce(ask, '{}'::jsonb) - 'send_time' - 'accepted_at') || ${mark}::jsonb
+     where id = ${d.id}::uuid and user_id = ${userId}::uuid
+       and (status in ('draft', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
+    returning *`;
+  if (!row) return void 0;
+  await audit2(db2, userId, "user", "draft.approve", d.id, {
+    hash,
+    channel: d.channel,
+    level: 0,
+    after_accept: true
+  });
+  await audit2(db2, userId, "user", "draft.confirm", d.id, { hash, after_accept: true });
+  return row;
+}
+function afterAcceptApprovalOf(approvals, hash, meta2, now) {
+  if (meta2?.after_accept?.hash !== hash) return void 0;
+  const a = approvals.find(
+    (x) => x.action === "draft.confirm" && x.actor === "user" && x.details?.after_accept === true && x.details?.hash === hash && afterAcceptApprovalHolds(new Date(x.created_at), now)
+  );
+  return a ? { approvedAt: new Date(a.created_at) } : void 0;
 }
 var WRITTEN_BY_STUDENT = "user";
 async function keepWrittenDraft(db2, userId, req) {
@@ -18437,6 +18501,16 @@ async function cancelDraft(db2, userId, draftId) {
   const d = await loadDraft(db2, userId, draftId);
   if (d.status === "sending" || d.status === "sent")
     throw new HttpError(409, "too_late", "it has already gone out");
+  if (d.channel === "linkedin" && d.status === "approved" && typeof d.ask?.accepted_at === "string") {
+    const [ready] = await db2.sql`
+      update orbit.drafts set status = 'draft', error = ${DRAFT_ACCEPTED}, cancel_reason = null, send_at = null,
+                              ask = coalesce(ask, '{}'::jsonb) - 'send_time'
+       where id = ${d.id}::uuid and status = 'approved' returning *`;
+    if (ready) {
+      await audit2(db2, userId, "user", "draft.cancel", d.id, { after_accept: true });
+      return toServerDraft(ready);
+    }
+  }
   const [row] = await db2.sql`
     update orbit.drafts set status = 'cancelled', cancel_reason = 'user'
      where id = ${d.id}::uuid and status in ('draft', 'approved', 'scheduled', 'failed') returning *`;
@@ -18532,6 +18606,33 @@ ${d.body}`)) {
     await settle("draft", { error: "needs_input" });
     return { status: "held", reason: "needs_input" };
   }
+  const meta2 = d.ask ?? {};
+  const followsAccept = d.channel === "linkedin" && typeof meta2.accepted_at === "string";
+  const autoAfterAccept = followsAccept && meta2.send_time === "after_accept";
+  const readyAgain = async (reason2) => {
+    await db2.sql`
+      update orbit.drafts set status = 'draft', error = ${DRAFT_ACCEPTED}, cancel_reason = null, send_at = null,
+                              ask = coalesce(ask, '{}'::jsonb) - 'send_time'
+       where id = ${d.id}::uuid`;
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, after_accept: true });
+    return { status: "held", reason: reason2 };
+  };
+  if (followsAccept) {
+    const earliest = afterAcceptEarliest(meta2.accepted_at);
+    if (earliest.getTime() > now.getTime() + 1e3) {
+      await settle("approved", { send_at: earliest });
+      await s.queue.enqueue(
+        {
+          kind: "send.draft",
+          userId,
+          payload: { draftId: d.id },
+          dedupeKey: `send:${d.id}:after_accept:${iso(earliest)}`
+        },
+        { delaySec: Math.max(1, Math.ceil((earliest.getTime() - now.getTime()) / 1e3)) }
+      );
+      return { status: "held", reason: "after_accept_wait" };
+    }
+  }
   const [person2] = await db2.sql`
     select display_name, first_name, primary_email, title, headline, do_not_contact, linkedin_member_id,
            linkedin_slug, linkedin_connected_on, email_confidence, email_checked_at
@@ -18555,6 +18656,7 @@ ${d.body}`)) {
   if (!replied.cancel && d.channel === "gmail" && d.thread_external_id)
     live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt));
   if (replied.cancel || live) {
+    if (followsAccept) return readyAgain("replied");
     await settle("cancelled", { cancel_reason: "replied" });
     await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: "replied" });
     return { status: "cancelled", reason: "replied" };
@@ -18579,11 +18681,13 @@ ${d.body}`)) {
     return { status: "held", reason: "not_approved" };
   }
   const paced = PACING_ENABLED && d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
+  const afterAccepted = autoAfterAccept && person2.linkedin_connected_on ? afterAcceptApprovalOf(approvals, hash, meta2, now) : void 0;
+  if (autoAfterAccept && !afterAccepted) return readyAgain("after_accept_not_approved");
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
     );
-    if (!fresh && !paced) {
+    if (!fresh && !paced && !afterAccepted) {
       const reason2 = `${d.channel}_needs_fresh_approval`;
       await settle("draft", { error: reason2 });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
@@ -18599,7 +18703,6 @@ ${d.body}`)) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: NOT_SENT_LATER });
     return { status: "held", reason: NOT_SENT_LATER };
   }
-  const meta2 = d.ask ?? {};
   const violations = checkSend(
     { kind: d.kind, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
     {
@@ -18631,6 +18734,15 @@ ${d.body}`)) {
   if (await salesFirstTouch(db2, d) && (!await postalAddress(db2, userId) || !meta2.footer)) {
     await settle("draft", { error: "needs_postal_address" });
     return { status: "held", reason: "needs_postal_address" };
+  }
+  if (afterAccepted) {
+    const stop2 = await pacedStop(db2, userId, d);
+    if (stop2 === "replied") return readyAgain("replied");
+    if (stop2) {
+      await settle("cancelled", { cancel_reason: stop2 });
+      await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: stop2, after_accept: true });
+      return { status: "cancelled", reason: stop2 };
+    }
   }
   if (paced) {
     const stop2 = await pacedStop(db2, userId, d);
@@ -18809,7 +18921,11 @@ ${d.body}`)) {
                             thread_external_id = ${threadId ?? null}, error = null,
                             chat_id = coalesce(chat_id, ${chatId}::uuid)
      where id = ${d.id}::uuid`;
-  await audit2(db2, userId, "user", "draft.sent", d.id, { channel: d.channel, kind: d.kind });
+  await audit2(db2, userId, "user", "draft.sent", d.id, {
+    channel: d.channel,
+    kind: d.kind,
+    ...afterAccepted ? { after_accept: true } : {}
+  });
   if (d.channel === "linkedin" && out.chatId)
     await db2.begin(
       async (tx) => recordLinkedinSend(tx, userId, await loadSelf(tx, userId), {
@@ -21210,6 +21326,8 @@ async function approve(ctx) {
     confirm: b.confirm === true,
     ...b.paced === true ? { paced: true } : {},
     ...b.pickedTime === true ? { pickedTime: true } : {},
+    // a LinkedIn follow-up approved to go on its own once the person accepts the request (nothing goes now)
+    ...b.afterAccept === true ? { afterAccept: true } : {},
     ...typeof b.clickedAt === "string" ? { clickedAt: b.clickedAt } : {},
     ...typeof b.undoSec === "number" ? { undoSec: b.undoSec } : {},
     // the words as the student left them (plan 29 §B2.4)
@@ -26798,6 +26916,13 @@ async function loadWarmupRun(db2, userId, id) {
 }
 
 // supabase/functions/orbit-api/tables.ts
+function afterAcceptFields(ask3) {
+  const a = ask3 ?? {};
+  return {
+    ...a.after_accept?.hash ? { afterAccept: { hash: a.after_accept.hash, approvedAt: a.after_accept.approved_at } } : {},
+    ...typeof a.accepted_at === "string" ? { acceptedAt: a.accepted_at } : {}
+  };
+}
 var personInUse = (col) => `not exists (select 1 from orbit.people q where q.id = ${col}
                 and not orbit.person_in_use(q.sources, q.source_account, $hidden::text[]))`;
 var SOCIAL_LINK_EXTRA = `jsonb_build_object(
@@ -26968,7 +27093,9 @@ var PULL_TABLES = [
       ...r.threadExternalId ? { externalThreadId: r.threadExternalId } : {},
       ...r.inReplyTo ? { inReplyToMessageId: r.inReplyTo } : {},
       // approved for a time the student picked themselves (Schedule send)
-      ...r.status === "approved" && r.ask?.send_time === "student" ? { pickedTime: true } : {}
+      ...r.status === "approved" && r.ask?.send_time === "student" ? { pickedTime: true } : {},
+      // a LinkedIn follow-up approved with its connection request, and when they accepted (core linkedin/afterAccept)
+      ...afterAcceptFields(r.ask)
     })
   },
   { table: "notes", key: "id", cursor: "updated_at" },
@@ -47631,10 +47758,11 @@ async function connectSourced(s, userId, who) {
   const keepAs = async (mark2, chat = true) => {
     if (!keepId) return false;
     const [d] = await db2.sql`
-      update orbit.drafts set status = 'draft', error = ${mark2}, body = ${who.keep.body}, send_at = null,
+      update orbit.drafts set status = 'draft', error = ${mark2}, body = ${who.keep.body.trim()}, send_at = null,
                               cancel_reason = null, updated_at = ${now}::timestamptz
        where id = ${keepId}::uuid and user_id = ${userId}::uuid and status in ('draft', 'failed', 'cancelled')
-      returning id`;
+      returning id, channel, subject, body`;
+    if (d && mark2 === DRAFT_AFTER_ACCEPT) await recordAfterAcceptApproval(db2, userId, d, now);
     if (d && chat && mark2 === DRAFT_AFTER_ACCEPT) await afterRequest(s, userId, person2.chatId, now);
     return !!d;
   };

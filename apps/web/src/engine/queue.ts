@@ -11,7 +11,7 @@
  * message now is the student's own press again, so it goes up as their paced approval.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
-import { nextPaceDaytime, PACING_ENABLED } from '@orbit/core';
+import { DRAFT_ACCEPTED, nextPaceDaytime, PACING_ENABLED, sendsAfterAccept } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { nextBatchOpen, seeded, studentDay } from './batchTime';
@@ -46,9 +46,13 @@ export function isPicked(
  * own; it waits for the student's Send now or Cancel.
  */
 export function waitsForYou(
-  o: Parameters<typeof isScheduled>[0] & Pick<OutboundMessage, 'pickedTime'>,
+  o: Parameters<typeof isScheduled>[0] &
+    Pick<OutboundMessage, 'pickedTime'> &
+    Partial<Pick<OutboundMessage, 'afterAccept' | 'acceptedAt'>>,
   now = Date.now(),
 ): boolean {
+  // a LinkedIn follow-up the student approved with the request goes at its time after the accept, on its own
+  if (o.channel && sendsAfterAccept({ ...o, channel: o.channel })) return false;
   return !PACING_ENABLED && !o.pickedTime && isScheduled(o, now);
 }
 
@@ -164,18 +168,22 @@ export async function moveToNextDay(user: User, o: OutboundMessage): Promise<Dat
 
 /** Take it out of the queue: back to a draft, untouched. */
 export async function cancelSend(user: User, o: OutboundMessage): Promise<boolean> {
+  // a follow-up waiting for its time after the accept: a ready message again ("Jane accepted your request")
+  const afterAccept = sendsAfterAccept(o);
   if (o.status === 'approved' && isServerUser(user.id)) {
     const ok = await undoQueued(user, o.id);
     // stopped on the server by the student: here it is their draft again (the server keeps it approvable). With
     // pacing on (PACING_ENABLED in core) it stays cancelled, as it did then
-    if (ok && !PACING_ENABLED)
+    if (ok && (!PACING_ENABLED || afterAccept))
       await db.outbound.update(o.id, {
         status: 'draft',
         sendAt: undefined,
         approvedAt: undefined,
         pickedTime: undefined,
+        ...(afterAccept ? { error: DRAFT_ACCEPTED } : {}),
       });
     return ok;
   }
+  if (afterAccept) return undoQueued(user, o.id);
   return cancelScheduled(user.id, o.id);
 }

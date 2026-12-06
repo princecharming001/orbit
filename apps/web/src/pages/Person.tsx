@@ -1,6 +1,9 @@
 import {
   acceptedLine,
+  afterAcceptApproved,
+  afterAcceptEdited,
   afterAcceptState,
+  afterAcceptWaitLine,
   CHANNEL_LABELS,
   type CoffeeChat,
   composeKindFor,
@@ -1049,7 +1052,7 @@ export function PersonPage() {
                 <div className="flex items-center gap-2 px-3 pt-2 text-[13px] text-ink-2">
                   <span className="min-w-0 flex-1 truncate">
                     {afterAcceptState(d, person) === 'waiting'
-                      ? `Request sent. This message waits until ${person.firstName} accepts.`
+                      ? afterAcceptWaitLine(person.firstName, afterAcceptApproved(d), afterAcceptEdited(d))
                       : afterAcceptState(d, person) === 'accepted'
                         ? `${acceptedLine(person.firstName)}. Your message is ready.`
                         : `${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
