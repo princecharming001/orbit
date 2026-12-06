@@ -18,6 +18,7 @@ import {
   doNotMergeKey,
   findDuplicatePairs,
   incomingName,
+  isLinkedInMemberName,
   isPlaceholderName,
   isRecruiter,
   linkedInSlug,
@@ -433,7 +434,8 @@ export async function upsertPerson(
       sources: [inp.source],
       linkedinConnectedOn: inp.connectedOn,
       firstSeenAt: inp.firstSeenAt ?? now,
-      isHuman: true,
+      // LinkedIn's stand-in for a private profile is not a person
+      isHuman: !isLinkedInMemberName(display),
       tags: [],
       createdAt: now,
       updatedAt: now,
@@ -937,7 +939,7 @@ export async function peopleActedOn(userId: string): Promise<Set<string>> {
  * the shared rule (core entity/notPerson.ts). `acted` is `peopleActedOn`: the student's own action wins.
  */
 export function isNonPerson(p: Person, acted?: ReadonlySet<string>): boolean {
-  if (!p.isHuman) return true;
+  if (!p.isHuman || isLinkedInMemberName(p.displayName)) return true;
   if (p.hiddenReason === 'not_person' && p.hiddenAt) return true;
   const own = !!acted?.has(p.id) || p.tags.length > 0 || !!p.notes || p.hiddenReason === 'kept';
   return storedPersonVerdict(p, { acted: own }).notPerson;

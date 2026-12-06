@@ -12,6 +12,7 @@
  * All request and response shapes are mapped here behind one adapter, so a real Unipile key and a live test only
  * ever need changes in this file. Connections come back in the same shape the CSV parser produces.
  */
+import { isLinkedInMemberName } from '@orbit/core';
 import {
   automationOverride,
   type ConnectorFailureReason,
@@ -287,7 +288,8 @@ export async function mutualConnections(
   return {
     ok: true,
     value: (r.value.mutuals ?? [])
-      .filter((m) => m.name)
+      // LinkedIn's "LinkedIn Member" is a private profile, not a person to route through
+      .filter((m) => m.name && !isLinkedInMemberName(m.name))
       .map((m) => ({
         name: m.name!,
         headline: m.headline,
