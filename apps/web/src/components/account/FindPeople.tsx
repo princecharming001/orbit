@@ -1047,7 +1047,8 @@ export function FindPeople({
       )}
       {busy && rows.length === 0 && (
         <div className="mt-3">
-          <WaitGame />
+          {/* as big as the chat's: the page's width and most of the window's height */}
+          <WaitGame fill hold={false} />
         </div>
       )}
       {session.stopped && !busy ? (

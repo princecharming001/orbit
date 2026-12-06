@@ -3,15 +3,16 @@
  * words over it. Loaded on its own (see WaitGame.tsx), so it never weighs on the first page load.
  *
  * The frame loop follows 404game's Engine (src/core/Engine.ts of https://github.com/x1n-Q/404game, v0.1.0, commit
- * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame with the step capped at 50 ms
- * and a canvas sized for the screen's pixel ratio. Orbit's changes: it takes keys only while it has focus (Space and
+ * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame and a canvas sized for the screen's pixel ratio. Orbit's changes: it takes keys only while it has focus (Space and
  * the Up arrow; a click or a tap focuses it), never from the window, so the chat's composer keeps its Space; it waits
  * for the first press; it pauses when it loses focus or the tab is hidden; it draws one still frame under reduced
- * motion until the student starts; and it cleans up everything it started when it unmounts.
+ * motion until the student starts; it moves in fixed small steps so a late frame never slows or skips the run (see
+ * FIXED_STEP); and it cleans up everything it started when it unmounts.
  */
 import {
   type KeyboardEvent,
   type MutableRefObject,
+  memo,
   type PointerEvent,
   useEffect,
   useRef,
@@ -36,7 +37,18 @@ export interface SpaceGameProps {
   fill?: boolean;
 }
 
-export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
+/**
+ * The run moves in fixed steps of this long, however uneven the frames are: a frame that comes late (the page busy
+ * drawing the chat's answer) catches up in several small steps instead of slowing the game down or jumping through a
+ * rock, and a fast screen (120 Hz) moves exactly as a 60 Hz one does.
+ */
+export const FIXED_STEP = 1 / 120;
+/** The most a single late frame catches up: past this the game slows for a moment rather than leaping ahead. */
+export const MAX_CATCH_UP = 0.25;
+
+export default memo(SpaceGame);
+
+function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controls = useRef<{ press: () => void; pause: () => void } | undefined>(undefined);
@@ -60,8 +72,16 @@ export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameP
     }
     let raf = 0;
     let last = 0;
+    let acc = 0;
     let shown: Phase = 'idle';
     let alive = true;
+    // the ink is read from the page only when it can change (a resize, a theme switch, the tab coming back), never once
+    // a frame: reading a computed style each frame makes the browser redo the whole page's styles while the chat writes
+    let ink = '#0a0a0a';
+    const readInk = () => {
+      ink = getComputedStyle(box).color || '#0a0a0a';
+    };
+    let scoreSeen = '';
 
     const size = () => {
       const w = Math.round(box.clientWidth || 320);
@@ -83,8 +103,13 @@ export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameP
       setFrame((f) => (f.scale === scale && f.top === top ? f : { scale, top }));
     };
     const render = (now: number) => {
-      if (ctx) draw(ctx, g, getComputedStyle(box).color || '#0a0a0a', now);
-      box.dataset.score = String(g.score);
+      if (ctx) draw(ctx, g, ink, now);
+      // the score is written to the page only when it changes (a write each frame dirties the page's styles too)
+      const sc = String(g.score);
+      if (sc !== scoreSeen) {
+        scoreSeen = sc;
+        box.dataset.score = sc;
+      }
     };
     const sync = () => {
       if (!alive) return;
@@ -98,10 +123,18 @@ export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameP
     const tick = (now: number) => {
       raf = 0;
       if (!alive) return;
-      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      const dt = Math.min(MAX_CATCH_UP, Math.max(0, (now - last) / 1000));
       last = now;
-      if (g.phase === 'running') step(g, dt, now);
-      else if (g.phase === 'idle') drift(g, dt);
+      if (g.phase === 'running') {
+        acc += dt;
+        while (acc >= FIXED_STEP && g.phase === 'running') {
+          acc -= FIXED_STEP;
+          if (step(g, FIXED_STEP, now)) acc = 0;
+        }
+      } else {
+        acc = 0;
+        if (g.phase === 'idle') drift(g, Math.min(0.05, dt));
+      }
       render(now);
       sync();
       if (wantsFrames()) raf = requestAnimationFrame(tick);
@@ -109,6 +142,7 @@ export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameP
     const kick = () => {
       if (raf || !wantsFrames()) return;
       last = performance.now();
+      acc = 0;
       raf = requestAnimationFrame(tick);
     };
     const stop = () => {
@@ -133,9 +167,18 @@ export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameP
         pause(g);
         stop();
         sync();
-      } else kick();
+      } else {
+        readInk();
+        kick();
+      }
+    };
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const onScheme = () => {
+      readInk();
+      render(performance.now());
     };
 
+    readInk();
     size();
     render(performance.now());
     kick();
@@ -143,16 +186,19 @@ export default function SpaceGame({ scoreRef, random, fill = false }: SpaceGameP
       typeof ResizeObserver === 'undefined'
         ? undefined
         : new ResizeObserver(() => {
+            readInk();
             size();
             render(performance.now());
           });
     ro?.observe(box);
     document.addEventListener('visibilitychange', onVisibility);
+    scheme?.addEventListener?.('change', onScheme);
     return () => {
       alive = false;
       stop();
       ro?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      scheme?.removeEventListener?.('change', onScheme);
       controls.current = undefined;
     };
   }, [random, reduced, scoreRef, fill]);
