@@ -189,7 +189,7 @@ test.describe('Orbit demo flow', () => {
     await page.getByRole('tab', { name: 'Board' }).click();
     await expect(page.getByTestId('chat-card-nurturing').filter({ hasText: name })).toBeVisible();
     await page.getByRole('tab', { name: 'Companies' }).click();
-    await expect(page.getByTestId('company-target').first()).toBeVisible();
+    await expect(page.getByTestId('company-link').first()).toBeVisible();
   });
 
   test('person profile shows summary, facts and prep', async ({ page }) => {
@@ -2663,7 +2663,7 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     await page.getByLabel('Filter people').selectOption('all');
     await expect(page.getByTestId('people-view-companies')).toHaveAttribute('aria-selected', 'true');
     await expect(page).toHaveURL(/view=companies/);
-    await expect(page.getByTestId('company-target').first()).toBeVisible();
+    await expect(page.getByTestId('company-link').first()).toBeVisible();
     // Start a chat writes the first message over the list (a cold LinkedIn contact gets the warm-up choice on their
     // page instead)
     await page.getByTestId('people-view-list').click();
