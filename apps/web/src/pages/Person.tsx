@@ -1136,13 +1136,6 @@ export function PersonPage() {
                   Research them first
                 </Link>
               )}
-              {composing === 'outreach' && chat?.stage === 'warming' && chat.warmUp && (
-                <div className="text-[12px] text-warn mt-0.5" data-testid="compose-warmup-early">
-                  Your warm-up is {chat.warmUp.actions.filter((a) => a.doneAt).length} of{' '}
-                  {chat.warmUp.actions.length} steps done. You can write now, but the message lands better
-                  once {person.firstName} has seen your name.
-                </div>
-              )}
             </div>
             {/* one kind only: nothing to switch to, so no button that looks like one (it used to restart the draft) */}
             {composeKinds(chat?.stage, composing, { referral: referralFits }).length > 1 && (

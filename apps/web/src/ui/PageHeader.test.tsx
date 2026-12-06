@@ -1,5 +1,5 @@
 /**
- * The page header: wide actions (the company page's five status chips) take their own row under the title on a phone,
+ * The page header: wide actions (a row of chips) take their own row under the title on a phone,
  * so they never squeeze the name to nothing. A short action (one button) still shares the title's line.
  */
 import { act } from 'react';

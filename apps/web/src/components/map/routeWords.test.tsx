@@ -151,7 +151,7 @@ describe('the hover card gives a recency word with the tie (MP-24)', () => {
     expect(quietWord(undefined, NOW)).toBeUndefined();
   });
 
-  it('"Close" for someone last talked to seven months ago reads "Close · 89/100 · quiet 7 months", with no "Staying in touch"', () => {
+  it('"Close" for someone last talked to seven months ago reads "Close · quiet 7 months" (no number), with no "Staying in touch"', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -170,7 +170,8 @@ describe('the hover card gives a recency word with the tie (MP-24)', () => {
     );
     const line = host.querySelector('[data-testid="map-card-closeness"]')!.textContent!;
     expect(line).toContain('Close');
-    expect(line).toContain('89/100');
+    // the 0 to 100 number is gone from the card on purpose: the word says it
+    expect(line).not.toContain('/100');
     expect(line).toContain('quiet 7 months');
     expect(host.textContent).not.toContain('Staying in touch');
     // recent: the stage stays, nothing is said quiet
