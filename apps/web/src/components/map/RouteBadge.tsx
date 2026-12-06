@@ -1,6 +1,7 @@
-import { REACH_BAND_LABELS, type ReachPath, TIE_BAND_LABELS, tieBand } from '@orbit/core';
+import { type ReachPath, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { isColdDirect, ROUTE_LONG_SHOT, ROUTE_STRONG, type WarmReachPath } from '../../engine/graph';
-import { Chip } from '../../ui';
+import { cx } from '../../ui';
+import { strengthWord, StrengthRing } from './StrengthRing';
 
 /** A route's number out of 100: for writing to someone, your tie to them; through someone, the chance the intro happens. */
 export const routeScore = (p: { score: number }) => Math.round(Math.max(0, Math.min(1, p.score)) * 100);
@@ -41,54 +42,33 @@ export function RouteBadge({
   className?: string;
   testId?: string;
 }) {
+  // flat and quiet, the way the Map's route cards say it: the word in plain grey, the number in the small ring after it
+  const line = 'inline-flex items-center gap-2 whitespace-nowrap text-[13px] text-ink-2';
   if (!path)
     return (
-      <Chip className={className} title={COLD_WHY} data-testid={testId}>
+      <span className={cx(line, 'text-ink-3', className)} title={COLD_WHY} data-testid={testId}>
         Cold
-      </Chip>
+      </span>
     );
-  const score = routeScore(path);
-  if (path.hops.length === 1)
-    return (
-      <Chip
-        className={className}
-        tone={isColdDirect(path) ? 'neutral' : 'good'}
-        title={directWhy(path)}
-        data-testid={testId}
-      >
-        {directWord(path)} · {score}
-      </Chip>
-    );
-  // plan 29 §A5: a route through a friend on Orbit is drawn with the friend's name, like a Village path
-  if ((path as WarmReachPath).via === 'friend_path' && (path as WarmReachPath).friend)
-    return (
-      <Chip
-        className={className}
-        tone="accent"
-        title={`Through ${(path as WarmReachPath).friend!.name}, a friend on Orbit. ${ROUTE_SCORE_WHY}`}
-        data-testid="route-badge-friend"
-      >
-        via {(path as WarmReachPath).friend!.name.split(' ')[0]} · {score}
-      </Chip>
-    );
-  if ((path as WarmReachPath).weak)
-    return (
-      <Chip
-        className={className}
-        title={`${(path as WarmReachPath).reason ?? ''} ${ROUTE_SCORE_WHY}`.trim()}
-        data-testid={testId}
-      >
-        Weaker route · {score}
-      </Chip>
-    );
+  const friend = (path as WarmReachPath).via === 'friend_path' ? (path as WarmReachPath).friend : undefined;
+  // a route through a friend on Orbit is drawn with the friend's name, like a Village path
+  const word = friend ? `via ${friend.name.split(' ')[0]}` : strengthWord(path);
+  const title = friend
+    ? `Through ${friend.name}, a friend on Orbit. ${ROUTE_SCORE_WHY}`
+    : path.hops.length === 1
+      ? directWhy(path)
+      : (path as WarmReachPath).weak
+        ? `${(path as WarmReachPath).reason ?? ''} ${ROUTE_SCORE_WHY}`.trim()
+        : ROUTE_SCORE_WHY;
   return (
-    <Chip
-      className={className}
-      tone={path.band === 'strong' ? 'good' : path.band === 'possible' ? 'warn' : 'neutral'}
-      title={ROUTE_SCORE_WHY}
-      data-testid={testId}
+    <span
+      className={cx(line, className)}
+      title={title}
+      data-testid={friend ? 'route-badge-friend' : testId}
+      data-score={routeScore(path)}
     >
-      {REACH_BAND_LABELS[path.band]} · {score}
-    </Chip>
+      <span>{word}</span>
+      <StrengthRing path={path} size={24} testId={`${testId}-ring`} />
+    </span>
   );
 }
