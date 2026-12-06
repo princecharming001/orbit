@@ -364,10 +364,10 @@ test.describe('Map motion', () => {
     expect(degreesApart(meanAngle(dots, snap.centre), -90)).toBeLessThan(25);
     // everyone else is faded back
     expect(snap.dimmed).toBe(snap.nodes - stripe.length);
-    // the panel can list everyone the map lights up, not only the first six
+    // the panel can list everyone the map lights up, not only the first few
     const there = page.getByTestId('company-list').filter({ hasText: /people you know there/i });
     const n = Number(await there.getAttribute('data-count'));
-    if (n > 6) {
+    if (n > 4) {
       await page.getByTestId('company-show-all').first().click();
       await expect(there.locator('li')).toHaveCount(n);
     }
@@ -474,19 +474,38 @@ test.describe('Map motion', () => {
     await loadDemo(page);
     await openMap(page);
     await search(page, 'Stripe');
-    const row = page.getByTestId('company-route').first();
+    // the best ways in lead the panel: the first thing under the company's name
+    const ways = page.getByTestId('best-ways');
+    await expect(ways).toBeVisible();
+    await expect(page.getByTestId('map-panel-body').locator('> *').nth(1)).toHaveAttribute(
+      'data-testid',
+      'best-ways',
+    );
+    await expect(ways.getByTestId('way-in').first()).toBeVisible();
+    expect(await ways.getByTestId('way-in').count()).toBeLessThanOrEqual(3);
+    // strongest first: the rings' numbers never go up down the list
+    const scores = (await ways.locator('[data-route-pick] [data-score]').all()).map(async (r) =>
+      Number(await r.getAttribute('data-score')),
+    );
+    const read = await Promise.all(scores);
+    expect(read).toEqual([...read].sort((a, b) => b - a));
+    // an intro through someone the student knows is one of the ways in ("Show more ways in" brings the next ones)
+    const row = ways.locator('[data-testid="way-in"][data-kind="intro"]').first();
+    const more = page.getByTestId('ways-more');
+    for (let i = 0; i < 8 && !(await row.count()) && (await more.count()); i++) await more.click();
     await expect(row).toBeVisible();
     await expect(page.getByText(/two-hop/i)).toHaveCount(0);
     // the route is drawn as its people in order, not said as "2 hops, via"
     await expect(row).not.toContainText(/hops?, via/);
-    await expect(row.getByTestId('company-route-score')).toHaveAttribute('data-score', /^\d+$/);
-    const hops = Number(await row.getAttribute('data-hops'));
-    expect(hops).toBeGreaterThan(1);
+    await row.locator('[data-route-pick]').click();
+    await expect(row.locator('[data-route-pick] [data-score]')).toHaveAttribute('data-score', /^\d+$/);
     const names = await row.getByTestId('reach-hop-name').allInnerTexts();
-    expect(names).toHaveLength(hops);
+    const hops = names.length;
+    expect(hops).toBeGreaterThan(1);
     const vias = names.slice(0, -1);
-    // a click on the row, away from the names, opens that person's reach
-    await row.click({ position: { x: 6, y: 6 } });
+    await expect(row.getByTestId('way-in-action')).toHaveText(/^(Ask|Asked|Review your ask to) /);
+    // "See on the map" opens that person's reach
+    await row.getByTestId('way-in-open').click();
     const first = page.getByTestId('reach-path').first();
     await expect(first).toContainText(`Route 1 · ${hops} hops`);
     for (const v of vias) await expect(first).toContainText(v.trim());
@@ -826,8 +845,11 @@ test.describe('Map motion', () => {
     await expect(page.getByRole('button', { name: 'Write to Felix directly' })).toBeVisible();
     // the company panel says why it lists a route to someone it also lists as there now
     await search(page, 'Stripe');
-    await expect(page.getByTestId('company-routes')).toBeVisible();
-    await expect(page.getByTestId('company-routes-why')).toContainText(/know these people only slightly/);
+    await expect(page.getByTestId('best-ways')).toBeVisible();
+    const why = page.getByTestId('ways-why');
+    const moreWays = page.getByTestId('ways-more');
+    for (let i = 0; i < 8 && !(await why.count()) && (await moreWays.count()); i++) await moreWays.click();
+    await expect(why).toContainText(/know these people only slightly/);
   });
 
   test('a search that finds no one takes the old route away; one with several matches lights them on the map', async ({

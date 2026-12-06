@@ -84,6 +84,7 @@ import {
   reachCompany,
   reachPersonIn,
   targetCompanyMatcher,
+  WARMER_ROUTES_WHY,
   type WarmReachPath,
 } from '../engine/graph';
 import { checkHops, checkState, hopEvidenceVersion, subscribeHopEvidence } from '../engine/hopEvidence';
@@ -2056,6 +2057,7 @@ export function MapPage() {
                     writing={(w) => working.busy === writeKey(w.entry.person.id)}
                     onOpen={(id) => setParams({ reach: id })}
                     onShown={setWaysShown}
+                    why={reasons ? WARMER_ROUTES_WHY : undefined}
                     toggle={<WarmPoolToggle pool={pool} onChange={setPool} compact />}
                     none={
                       company.direct.length === 0 ? (

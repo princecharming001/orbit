@@ -36,6 +36,7 @@ export function BestWaysIn({
   fallback,
   deeper,
   onShown,
+  why,
   className,
 }: {
   ways: WaysIn;
@@ -61,6 +62,8 @@ export function BestWaysIn({
   deeper?: { left: number; run: () => Promise<void> };
   /** the people the cards show, so the lists under them need not lead with the same names */
   onShown?: (personIds: string[]) => void;
+  /** explanations on: why an intro is suggested to someone the student already has on their map */
+  why?: string;
   className?: string;
 }) {
   // a way without a drawn path cannot be a card (the Map always gives one)
@@ -184,6 +187,11 @@ export function BestWaysIn({
               );
             })}
           </ol>
+          {why && cards.some((w) => w.kind === 'intro') && (
+            <p className="mt-2 text-[12px] leading-[16px] text-ink-3" data-testid="ways-why">
+              {why}
+            </p>
+          )}
           <div className="mt-2 min-h-[18px]" aria-live="polite">
             {looking ? (
               <p
