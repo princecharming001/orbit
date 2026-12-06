@@ -359,7 +359,7 @@ async function withoutNote(
     await saveFollowUp(person.id, '', keep.id).catch(() => undefined);
     await db.outbound.update(keep.id, { bodyDraft: followUp, bodyFinal: undefined, kind: 'bump' });
   } else keep = await ownDraft(user, person, followUp, 'bump');
-  const r = await sendRequestWithoutNote(user, keep.id, followUp, now);
+  const r = await sendRequestWithoutNote(user, keep.id, followUp, now, { alone: true });
   if (!r.ok) {
     await dropDraft(keep.id);
     return { ok: false, error: r.error };
@@ -460,4 +460,33 @@ export async function sendConnectRequest(
   await saveFollowUp(personId, '', draft.id).catch(() => undefined);
   await dropDraft(draft.id);
   return { ok: false, personId, error: r.error };
+}
+
+/**
+ * A connection note already drafted (the chat's two-step card, a draft in Drafts) whose note cannot go: the notes are
+ * used up, or LinkedIn just refused it for its limit. One request with no note on this press, and the follow-up, when
+ * there is one, kept to go about 5 minutes after they accept. The note's words are not kept: its box was greyed.
+ */
+export async function requestWithoutNoteFrom(
+  user: User,
+  draftId: string,
+  followUp: string,
+  opts: { fellBack?: boolean } = {},
+  now = new Date(),
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const draft = await db.outbound.get(draftId);
+  if (!draft || draft.userId !== user.id || draft.channel !== 'linkedin')
+    return { ok: false, error: 'Message not found' };
+  const person = await db.people.get(draft.personId);
+  if (!person) return { ok: false, error: 'Person not found' };
+  if (person.doNotContact)
+    return { ok: false, error: 'They asked not to be contacted, so Orbit sends nothing.' };
+  const follow = followUp.trim();
+  const r = await withoutNote(user, person, follow, now, draft);
+  if (!r.ok) return r;
+  const first = firstOf(person);
+  return {
+    ok: true,
+    text: r.sent ? sentWords(first, !!follow, !!opts.fellBack) : `Your request to ${first} is still waiting.`,
+  };
 }

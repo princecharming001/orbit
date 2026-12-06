@@ -231,7 +231,7 @@ describe('sending', () => {
   });
 });
 
-async function mount(onSent = () => {}, onClose = () => {}) {
+async function mount(onSent: (r: unknown) => void = () => {}, onClose = () => {}) {
   await setCurrentUserId(user.id);
   const host = document.createElement('div');
   document.body.appendChild(host);

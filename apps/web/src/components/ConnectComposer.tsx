@@ -58,6 +58,8 @@ export function ConnectFields({
   followTestId = 'connect-follow-up',
   onFollowBlur,
   autoFocusNote,
+  noteId = `${idBase}-note`,
+  followId = `${idBase}-follow`,
 }: {
   first: string;
   note: string;
@@ -80,6 +82,9 @@ export function ConnectFields({
   followTestId?: string;
   onFollowBlur?: () => void;
   autoFocusNote?: boolean;
+  /** the boxes' ids, when the page measures them (the draft card fits them to their text) */
+  noteId?: string;
+  followId?: string;
 }) {
   const box = flat
     ? 'mt-1 resize-y !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0'
@@ -112,7 +117,7 @@ export function ConnectFields({
       <div className={flat ? 'py-3' : undefined}>
         <div className="flex items-baseline justify-between gap-2">
           <label
-            htmlFor={`${idBase}-note`}
+            htmlFor={noteId}
             className={cx('text-[13px] font-medium', outOfNotes && 'text-ink-3')}
           >
             {noteLabel}
@@ -120,7 +125,7 @@ export function ConnectFields({
           {noteAside ?? counter}
         </div>
         <Textarea
-          id={`${idBase}-note`}
+          id={noteId}
           value={note}
           onChange={(e) => onNote(e.target.value)}
           disabled={outOfNotes}
@@ -140,13 +145,13 @@ export function ConnectFields({
       </div>
       <div className={flat ? 'py-3' : undefined}>
         <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor={`${idBase}-follow`} className="text-[13px] font-medium">
+          <label htmlFor={followId} className="text-[13px] font-medium">
             When {first} accepts
           </label>
           {followAside}
         </div>
         <Textarea
-          id={`${idBase}-follow`}
+          id={followId}
           value={followUp}
           onChange={(e) => onFollowUp(e.target.value)}
           onBlur={onFollowBlur}

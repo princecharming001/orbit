@@ -105,6 +105,8 @@ export async function sendRequestWithoutNote(
   draftId: string,
   body: string,
   now = new Date(),
+  /** `alone`: keep `body` as it is, never joined by a follow-up kept with the note (the connect composer's rule) */
+  opts: { alone?: boolean } = {},
 ): Promise<BlankRequestResult> {
   const draft = await db.outbound.get(draftId);
   if (!draft || draft.userId !== user.id || draft.channel !== 'linkedin')
@@ -116,7 +118,8 @@ export async function sendRequestWithoutNote(
   const first = person.firstName || person.displayName.split(/\s+/)[0] || 'them';
   if (person.doNotContact)
     return { ok: false, error: 'They asked not to be contacted, so Orbit sends nothing.' };
-  const words = await wordsToKeep(draft, body);
+  const words = opts.alone ? body : await wordsToKeep(draft, body);
+  if (opts.alone) await saveFollowUp(draft.personId, '', draft.id).catch(() => undefined);
   const way = await linkedInSendWay(user, person, draft.id, { now: true });
   if (!way.inApp) return { ok: false, error: way.text ?? 'Orbit cannot send LinkedIn requests from here.' };
   return isServerUser(user.id)
