@@ -39,13 +39,14 @@ async function demoIds() {
   )!;
   const confirmStage = pending.find((s) => s.kind === 'confirm_stage');
   const confirmIntro = pending.find((s) => s.kind === 'confirm_intro');
-  // the demo's people each have their own LinkedIn profile, so none is a duplicate of another: a Gmail-only
-  // namesake of one of them is, the kind of pair Orbit offers to merge
+  // the demo's people each have their own LinkedIn profile, so none is a duplicate of another: a Gmail namesake of one
+  // of them at another employer is, a pair Orbit asks about (a bare Gmail beside the only Sana Ahmed it merges itself)
   if (!(await db.merges.where('userId').equals(uid).count())) {
     await upsertPerson({
       userId: uid,
       displayName: 'Sana Ahmed',
       email: 'sana.ahmed.home@gmail.com',
+      companyRaw: 'Deloitte',
       source: 'gmail',
     });
     await suggestDuplicateMerges(uid);

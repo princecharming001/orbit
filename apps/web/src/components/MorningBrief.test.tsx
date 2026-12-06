@@ -204,7 +204,9 @@ describe('the morning brief on screen', () => {
         vi.useRealTimers();
       }
     }
-    expect(tally.resolved).toBeGreaterThan(10);
+    // a possible duplicate is never a decision in the deck any more (it waits on People): ten of these briefs' questions
+    // are left to resolve in place, where there were more
+    expect(tally.resolved).toBeGreaterThan(8);
     expect(tally.composed).toBeGreaterThan(3);
     expect(tally.later).toBeGreaterThan(5);
     expect(tally.linkedIn).toBeGreaterThan(0);

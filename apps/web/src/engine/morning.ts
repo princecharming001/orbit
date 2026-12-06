@@ -57,13 +57,8 @@ export const MORNING_MAX_DECISIONS = 6;
 /** At most this many lines under "Worth doing today". */
 export const MORNING_MAX_MOVES = 4;
 
-/** Cards that ask the student a question with a yes or no: they take a second each. */
-const QUESTIONS = new Set<Suggestion['kind']>([
-  'confirm_stage',
-  'confirm_intro',
-  'confirm_merge',
-  'confirm_social_match',
-]);
+/** Cards that ask the student a question with a yes or no: they take a second each (never "possible duplicate": People). */
+const QUESTIONS = new Set<Suggestion['kind']>(['confirm_stage', 'confirm_intro', 'confirm_social_match']);
 /** Cards tied to a time today (a chat to prep, a time someone is waiting on): they go first. */
 const TIMELY = new Set<Suggestion['kind']>(['prep_brief', 'schedule_confirm', 'book_call']);
 

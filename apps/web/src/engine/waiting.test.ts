@@ -381,7 +381,7 @@ describe('one line for what is waiting, on every screen (audit V-3)', () => {
     );
   });
 
-  it('readWaiting counts the decisions from the database, the other profile of a merge included', async () => {
+  it('readWaiting counts the decisions from the database, never a possible duplicate (that waits on People)', async () => {
     await wipeDatabase();
     await db.people.bulkAdd([person('a'), person('b'), person('c')]);
     await db.suggestions.bulkAdd([
@@ -391,6 +391,6 @@ describe('one line for what is waiting, on every screen (audit V-3)', () => {
     ]);
     const w = await readWaiting(U, NOW);
     expect(w.count).toBe(1);
-    expect(w.decisions.map((s) => s.id).sort()).toEqual(['m1', 'q1']);
+    expect(w.decisions.map((s) => s.id).sort()).toEqual(['q1']);
   });
 });

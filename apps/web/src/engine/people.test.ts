@@ -333,7 +333,8 @@ describe('duplicate detection after imports (NRC-20)', () => {
     await retireTwoProfileMerges(user.id);
     expect((await db.merges.get('m1'))?.status).toBe('pending');
     expect((await db.merges.get('m2'))?.status).toBe('stale');
-    expect((await db.suggestions.get('s1'))?.status).toBe('pending');
+    // neither stays a card: the question that is still open waits on People, not in the brief
+    expect((await db.suggestions.get('s1'))?.status).toBe('expired');
     expect((await db.suggestions.get('s2'))?.status).toBe('expired');
   });
 });
