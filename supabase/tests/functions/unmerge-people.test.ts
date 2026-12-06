@@ -341,13 +341,14 @@ describe('the routes', () => {
     const call = api(t, fakeNet(), { pullLagMs: -5000 });
     await settleSamePeople(t.db, c.userId);
     const listed = await call<{
-      merged: { id: string; personId: string; name: string; at: string; by: string }[];
+      merged: { id: string; personId: string; mergedId: string; name: string; at: string; by: string }[];
     }>('/people/merged', c.token);
     expect(listed.status).toBe(200);
     expect(listed.body.merged).toEqual([
       {
         id: expect.any(String),
         personId: c.li,
+        mergedId: c.mail,
         name: 'Avni Gupta',
         at: expect.stringMatching(/Z$/),
         by: 'orbit',

@@ -232,6 +232,8 @@ export interface MergedRow {
   id: string;
   /** the person kept */
   personId: string;
+  /** the person folded into them */
+  mergedId: string;
   name: string;
   at: string;
   /** Orbit merged them on its own (the only kind the server can undo) */
@@ -244,8 +246,8 @@ export interface MergedRow {
  * into them.
  */
 export async function mergedForYou(db: Db, userId: string, now: Date): Promise<MergedRow[]> {
-  const rows = await db.sql<{ id: string; person_id: string; name: string; at: string }>`
-    select a.id::text as id, s.id::text as person_id, s.display_name as name,
+  const rows = await db.sql<{ id: string; person_id: string; merged_id: string; name: string; at: string }>`
+    select a.id::text as id, s.id::text as person_id, l.id::text as merged_id, s.display_name as name,
            to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at
       from orbit.audit_log a
       join orbit.people s on s.id::text = a.target_id and s.user_id = a.user_id
@@ -258,5 +260,12 @@ export async function mergedForYou(db: Db, userId: string, now: Date): Promise<M
                           and u.details->>'merge' = a.id::text)
      order by a.created_at desc, a.id desc
      limit ${MERGED_LIST_MAX}::int`;
-  return rows.map((r) => ({ id: r.id, personId: r.person_id, name: r.name, at: r.at, by: 'orbit' }));
+  return rows.map((r) => ({
+    id: r.id,
+    personId: r.person_id,
+    mergedId: r.merged_id,
+    name: r.name,
+    at: r.at,
+    by: 'orbit',
+  }));
 }

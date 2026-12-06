@@ -1,6 +1,6 @@
 /**
  * The merges Orbit made on its own, and taking one back (People, "Merged for you"):
- *   POST /people/merged {}           → {merged: [{id, personId, name, at, by}]}: the last 30 days, newest first, at
+ *   POST /people/merged {}           → {merged: [{id, personId, mergedId, name, at, by}]}: the last 30 days, newest first, at
  *                                      most 20, only the ones that can still be undone
  *   POST /people/unmerge {mergeId}   → {undone: true, personId, restoredId}: both people are back as they were, what
  *                                      came in since stays with the person kept, and the two are never merged again
