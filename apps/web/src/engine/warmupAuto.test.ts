@@ -596,8 +596,11 @@ describe('the sample student (the demo simulates the run in this browser)', () =
     expect(`${r.run.note ?? ''} ${r.run.followUp}`).not.toMatch(BANNED);
     // nothing has run a second after the press
     expect(await tickDemoWarmUps(user, new Date(NOW.getTime() + 1000))).toBe(0);
-    // an hour later the profile view has
-    expect(await tickDemoWarmUps(user, new Date(NOW.getTime() + 3_600_000))).toBe(1);
+    // when the profile view is due it has run; the like follows it by half an hour at least, so it has not yet
+    // (the times are drawn at random inside Orbit's limits, so the check reads them from the run, not from a guess)
+    const [view, like] = r.run.steps;
+    expect(Date.parse(like!.dueAt) - Date.parse(view!.dueAt)).toBeGreaterThanOrEqual(30 * 60_000);
+    expect(await tickDemoWarmUps(user, new Date(Date.parse(view!.dueAt) + 1000))).toBe(1);
     let chat = (await db.chats.get(r.chat.id))!;
     expect(chat.warmUp?.actions.map((a) => !!a.doneAt)).toEqual([true, false, false]);
     // two days on, everything has, and the request went on the second day
