@@ -185,7 +185,14 @@ describe('the questions already waiting, and doubles of one profile', () => {
     // recorded as Orbit's own merge, like every merge it makes without asking
     const audit = await t.db.sql<{ actor: string; target_id: string; details: { merged: string } }>`
       select actor, target_id, details from orbit.audit_log where user_id = ${userId}::uuid and action = 'people.merge'`;
-    expect(audit).toEqual([{ actor: 'system', target_id: li, details: { merged: mail } }]);
+    // and it keeps what undoes it (ingest/unmerge.ts): the merge can be taken back from People
+    expect(audit).toEqual([
+      {
+        actor: 'system',
+        target_id: li,
+        details: { merged: mail, undo: expect.objectContaining({ v: 1 }) },
+      },
+    ]);
   });
 
   it('two rows for one LinkedIn profile are one person; and once they are, a question that waited on it is settled', async () => {

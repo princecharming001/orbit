@@ -25572,7 +25572,7 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
   }
   if (!q?.length) return [];
   const limit2 = opts.limit ?? 3;
-  const pick = (onlyReplies) => s.db.sql`
+  const pick2 = (onlyReplies) => s.db.sql`
     select m.id, m.body_text, m.to_person_ids from orbit.messages m
      where m.user_id = ${userId}::uuid and m.direction = 'out' and m.embedding is not null
        and m.provider <> all(${excluded}::text[])
@@ -25581,9 +25581,9 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
        and (${onlyReplies}::boolean = false or m.in_reply_to is not null)
      order by m.embedding <=> ${vec(q)}::vector
      limit ${limit2}::int`;
-  let rows = await pick(!!opts.replies);
+  let rows = await pick2(!!opts.replies);
   if (opts.replies && rows.length < limit2) {
-    const more = await pick(false);
+    const more = await pick2(false);
     rows = [...rows, ...more.filter((m) => !rows.some((r) => r.id === m.id))].slice(0, limit2);
   }
   const ids = [...new Set(rows.flatMap((r) => r.to_person_ids ?? []))];
@@ -28638,6 +28638,30 @@ async function attachAccount(db2, userId, a) {
   });
 }
 
+// supabase/functions/_shared/ingest/unmerge.ts
+var MOVED_LISTS = [
+  ["messages", "to_person_ids"],
+  ["messages", "cc_person_ids"],
+  ["threads", "participant_person_ids"],
+  ["calendar_events", "attendee_person_ids"],
+  ["notes", "person_ids"]
+];
+var TAKEN_FIELDS = [
+  "primary_email",
+  "headline",
+  "title",
+  "org_id",
+  "org_raw",
+  "location",
+  "school",
+  "photo_url",
+  "linkedin_url",
+  "linkedin_slug",
+  "linkedin_member_id"
+];
+var KEPT_FIELDS = [...TAKEN_FIELDS, "sources", "first_seen_at", "last_interaction_at"];
+var pick = (row, keys) => Object.fromEntries(keys.map((k) => [k, row[k] ?? null]));
+
 // supabase/functions/_shared/ingest/people.ts
 var CORE_SOURCE = {
   gmail: "gmail",
@@ -29001,9 +29025,33 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
   if (blocked.length) return false;
   return db2.begin(async (tx) => {
     const p2 = [userId, loser, survivor];
-    await tx.query(
-      `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p2
+    const was = await tx.query(
+      `select q.id::text as id, to_jsonb(q) as row from orbit.people q
+        where q.user_id = $1::uuid and q.id = any($2::uuid[])`,
+      [userId, [survivor, loser]]
+    );
+    const fieldsOf = (id) => pick(was.find((r) => r.id === id.toLowerCase())?.row ?? {}, KEPT_FIELDS);
+    const undo = {
+      v: 1,
+      survivor: fieldsOf(survivor),
+      loser: fieldsOf(loser),
+      moved: {},
+      deleted: {},
+      survivorHadLabel: false
+    };
+    const moved = (key2, rows) => {
+      if (rows.length) undo.moved[key2] = rows.map((r) => r.id);
+    };
+    const gone = (table, rows) => {
+      if (rows.length) undo.deleted[table] = rows.map((r) => r.row);
+    };
+    moved(
+      "person_identities.person_id",
+      await tx.query(
+        `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+         returning id`,
+        p2
+      )
     );
     await tx.query(
       `update orbit.people s set
@@ -29026,10 +29074,29 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
          linkedin_slug = null where id = $2::uuid and user_id = $1::uuid`,
       p2
     );
-    await tx.query(
-      `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid`,
-      p2
+    moved(
+      "messages.from_person_id",
+      await tx.query(
+        `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid
+         returning id`,
+        p2
+      )
     );
+    for (const [table, column2] of MOVED_LISTS) {
+      const rows = await tx.query(
+        `select id, ($3::uuid = any(${column2})) as both from orbit.${table}
+          where user_id = $1::uuid and $2::uuid = any(${column2})`,
+        p2
+      );
+      moved(
+        `${table}.${column2}`,
+        rows.filter((r) => !r.both)
+      );
+      moved(
+        `${table}.${column2}+`,
+        rows.filter((r) => r.both)
+      );
+    }
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
          cc_person_ids = ${dedupeArray("cc_person_ids")}
@@ -29060,25 +29127,52 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       "memories",
       "action_dismissals"
     ])
-      await tx.query(
-        `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-        p2
+      moved(
+        `${table}.person_id`,
+        await tx.query(
+          `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+           returning id`,
+          p2
+        )
       );
-    await tx.query(
-      `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
-         and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)`,
-      p2
+    gone(
+      "dossiers",
+      await tx.query(
+        `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
+           and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)
+         returning to_jsonb(d) as row`,
+        p2
+      )
     );
-    await tx.query(
-      `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p2
+    moved(
+      "dossiers.person_id",
+      await tx.query(
+        `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+         returning id`,
+        p2
+      )
     );
-    await tx.query(
-      `update orbit.intro_requests set target_person_id = case when target_person_id = $2::uuid then $3::uuid else target_person_id end,
-         introducer_person_id = case when introducer_person_id = $2::uuid then $3::uuid else introducer_person_id end
-       where user_id = $1::uuid and $2::uuid in (target_person_id, introducer_person_id)`,
-      p2
-    );
+    for (const column2 of ["target_person_id", "introducer_person_id"])
+      moved(
+        `intro_requests.${column2}`,
+        await tx.query(
+          `update orbit.intro_requests set ${column2} = $3::uuid where user_id = $1::uuid and ${column2} = $2::uuid
+           returning id`,
+          p2
+        )
+      );
+    {
+      const labels = await tx.query(
+        `select t.person_id::text as id, to_jsonb(t) as row from orbit.tie_labels t
+          where t.user_id = $1::uuid and t.person_id = any($2::uuid[])`,
+        [userId, [survivor, loser]]
+      );
+      undo.survivorHadLabel = labels.some((l) => l.id === survivor.toLowerCase());
+      gone(
+        "tie_labels",
+        labels.filter((l) => l.id === loser.toLowerCase())
+      );
+    }
     await tx.query(
       `insert into orbit.tie_labels (user_id, person_id, closeness, created_at)
        select user_id, $3::uuid, closeness, created_at from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid
@@ -29089,9 +29183,13 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       `delete from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid`,
       p2.slice(0, 2)
     );
-    await tx.query(
-      `delete from orbit.tie_scores where user_id = $1::uuid and person_id = $2::uuid`,
-      p2.slice(0, 2)
+    gone(
+      "tie_scores",
+      await tx.query(
+        `delete from orbit.tie_scores t where t.user_id = $1::uuid and t.person_id = $2::uuid
+         returning to_jsonb(t) as row`,
+        p2.slice(0, 2)
+      )
     );
     await tx.query(
       `delete from orbit.ties where user_id = $1::uuid and (a_person_id = $2::uuid or b_person_id = $2::uuid)`,
@@ -29102,6 +29200,14 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
         where user_id = $1::uuid and status = 'open'
           and ((person_a = $2::uuid and person_b = $3::uuid) or (person_a = $3::uuid and person_b = $2::uuid))`,
       p2
+    );
+    gone(
+      "merge_suggestions",
+      await tx.query(
+        `select to_jsonb(m) as row from orbit.merge_suggestions m
+          where m.user_id = $1::uuid and m.status = 'open' and (m.person_a = $2::uuid or m.person_b = $2::uuid)`,
+        p2.slice(0, 2)
+      )
     );
     await tx.query(
       `update orbit.merge_suggestions m
@@ -29125,8 +29231,8 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     await tx.query(
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
-               jsonb_build_object('merged', $2::text) || case when $4::text = 'user' then '{"undoable": false}'::jsonb else '{}'::jsonb end)`,
-      [...p2, picked ? "user" : "system"]
+               jsonb_build_object('merged', $2::text) || $5::jsonb)`,
+      [...p2, picked ? "user" : "system", picked ? { undoable: false } : { undo }]
     );
     return true;
   });
@@ -50502,7 +50608,7 @@ async function lookupCompany(u2, o) {
     if (page2 && "company" in page2 && page2.company) {
       const c2 = page2.company;
       const logoUrl = c2.logoUrl && cache4 ? await copyLogo(cache4, c2.id ?? o.companyId, c2.logoUrl, doFetch) : void 0;
-      const pick = {
+      const pick2 = {
         key: key2,
         companyId: c2.id ?? o.companyId,
         publicIdentifier: c2.publicIdentifier,
@@ -50510,8 +50616,8 @@ async function lookupCompany(u2, o) {
         logoUrl,
         source: "position"
       };
-      await cache4?.putPick?.(accountId, pick).catch(() => void 0);
-      return { looked: true, answer: { ...pickAnswer(pick), logoUrl: logoUrl ?? c2.logoUrl } };
+      await cache4?.putPick?.(accountId, pick2).catch(() => void 0);
+      return { looked: true, answer: { ...pickAnswer(pick2), logoUrl: logoUrl ?? c2.logoUrl } };
     }
     if (page2 && !("company" in page2) && page2.reason === "throttled")
       return { looked: true, stopped: "throttled" };
@@ -51679,8 +51785,8 @@ function positionFor(experience, orgName) {
     (e) => !!e.companyId && !!e.current && (sameCompanyName(e.company, orgName) || sameCompanyName(e.company, clean4) || namesCompany(e.company, orgName) || namesCompany(e.company, clean4) || namesCompany(orgName, e.company ?? ""))
   );
 }
-async function settle(cache4, accountId, pick) {
-  await cache4.putPick?.(accountId, pick);
+async function settle(cache4, accountId, pick2) {
+  await cache4.putPick?.(accountId, pick2);
 }
 async function logoForId(db2, id, deps) {
   const [row] = await db2.sql`
@@ -51733,15 +51839,15 @@ async function runUserLogos(db2, userId, deps, now) {
       r.name
     );
     if (!pos) continue;
-    const pick = {
+    const pick2 = {
       key: key2,
       companyId: pos.companyId,
       name: pos.company,
       logoUrl: await logoForId(db2, pos.companyId, deps),
       source: "position"
     };
-    await settle(cache4, acct.id, pick);
-    picks[key2] = pick;
+    await settle(cache4, acct.id, pick2);
+    picks[key2] = pick2;
     result.fromReads++;
   }
   const u2 = { base: deps.baseUrl.replace(/\/+$/, ""), key: deps.apiKey };
@@ -51883,15 +51989,15 @@ async function runUserLogos(db2, userId, deps, now) {
       await keepProfileLogos(cache4, orgs, deps.fetch, now, { accountId: acct.id }).catch(() => 0);
       const pos = positionFor(experienceOf(raw.work_experience), p2.name);
       if (!pos) continue;
-      const pick = {
+      const pick2 = {
         key: c.key,
         companyId: pos.companyId,
         name: pos.company,
         logoUrl: orgs.find((o) => o.companyId === pos.companyId)?.logoUrl ?? await logoForId(db2, pos.companyId, deps),
         source: "position"
       };
-      await settle(cache4, acct.id, pick);
-      picks[c.key] = pick;
+      await settle(cache4, acct.id, pick2);
+      picks[c.key] = pick2;
     }
   }
   if (companyLimit && !result.stopped) result.stopped = "limit";
