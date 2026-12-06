@@ -140,12 +140,7 @@ import { fmtFailureTime } from '../integrations/anthropic';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
 import { isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
-import {
-  envGoogleClientId,
-  readPrefs,
-  subscribePrefs,
-  writePrefs,
-} from '../integrations/prefs';
+import { envGoogleClientId, readPrefs, subscribePrefs, writePrefs } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import {
