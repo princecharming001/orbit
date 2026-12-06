@@ -4,6 +4,8 @@ import { db, wipeDatabase } from '../db/schema';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { advanceWarmup, type FakeOrbitApi } from '../test/fakeOrbitApi';
 import { followUpFor } from './afterAccept';
+import { forgetNoteLimit, rememberNoteLimit } from './blankRequest';
+import { connectWords } from './connectRequest';
 import { pullNow, refreshSyncStatus } from './serverSync';
 import { goAutoWarmUp } from './warmupAuto';
 import { runByHandWarmUps } from './warmupOneClick';
@@ -143,6 +145,26 @@ describe('the words written when the warm-up starts', () => {
       // nothing with a gap left for the student to fill in is ever sent
       expect(t).not.toMatch(/[[\]{}]|\bTODO\b/);
     }
+  });
+
+  it('the note is the one a press of Connect starts with, so the two never differ for the same person', async () => {
+    const who = (await db.people.get(P))!;
+    const words = await warmUpWords(user, who);
+    const composer = await connectWords(user, { personId: P });
+    expect(words.note).toBe(composer.note);
+    expect(words.note.length).toBeGreaterThan(20);
+    // with nothing learned yet the follow-up is the composer's sentence too
+    expect(words.followUp).toBe(composer.followUp);
+  });
+
+  it('out of notes on LinkedIn this month: no note is written, the follow-up still is', async () => {
+    const who = (await db.people.get(P))!;
+    await rememberNoteLimit(user.id);
+    const words = await warmUpWords(user, who);
+    expect(words.note).toBe('');
+    expect(words.followUp).toContain('Priya');
+    await forgetNoteLimit(user.id);
+    expect((await warmUpWords(user, who)).note).not.toBe('');
   });
 
   it('the follow-up names what the warm-up learned, when there is something', async () => {

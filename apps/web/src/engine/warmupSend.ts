@@ -18,7 +18,6 @@ import {
   DRAFT_AFTER_ACCEPT,
   fitNote,
   followUpWords,
-  generateDraft,
   LINKEDIN_NOTE_TARGET,
   type LinkedInFacts,
   type Person,
@@ -32,7 +31,9 @@ import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi } from '../integrations/orbitApi';
 import { followUpFor, saveFollowUp } from './afterAccept';
-import { buildDraftContext, evaluateImmediateSuggestions } from './brief';
+import { noteLimitKnown } from './blankRequest';
+import { evaluateImmediateSuggestions } from './brief';
+import { connectNoteFor } from './connectRequest';
 import { messageableOnLinkedIn } from './linkedinReach';
 import { serverIdOf } from './serverSync';
 import { retireSuggestions } from './stages';
@@ -69,9 +70,12 @@ export interface WarmUpWords {
 }
 
 /**
- * The words of a warm-up's request, written from templates: the note, cut to what LinkedIn's free accounts take, and
- * the follow-up. `hook` is what the warm-up learned (the post Orbit liked): the follow-up names it. A template that
- * would need the student to fill something in gives no note, so nothing with a gap in it is ever sent.
+ * The words of a warm-up's request, written from templates (no model call): the note and the follow-up. The note is
+ * the one a press of Connect would start with (engine/connectRequest.ts `connectNoteFor`), so the two never say
+ * different things to the same person; it is cut to what LinkedIn's free accounts take, and never has a gap left for
+ * the student to fill in. No note when this month's notes are used up (LinkedIn refused one lately, engine/
+ * blankRequest.ts): the request then goes without one. `hook` is what the warm-up learned (the post Orbit liked): the
+ * follow-up names it.
  */
 export async function warmUpWords(
   user: User,
@@ -80,18 +84,8 @@ export async function warmUpWords(
 ): Promise<WarmUpWords> {
   let note = '';
   try {
-    const ctx = await buildDraftContext(
-      user,
-      person,
-      'outreach',
-      'linkedin',
-      undefined,
-      {},
-      undefined,
-      opts.now,
-    );
-    const out = generateDraft(ctx);
-    if (!out.needsInput.length) note = fitNote((out.bodyShort ?? out.body).trim(), LINKEDIN_NOTE_TARGET);
+    if (!(await noteLimitKnown(user.id, opts.now)))
+      note = fitNote((await connectNoteFor(user, person)).trim(), LINKEDIN_NOTE_TARGET);
   } catch {
     // no note: the request goes blank, and the follow-up carries the words
   }

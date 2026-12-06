@@ -11,7 +11,9 @@
  * `connectWords` fills both at once from the template (the same words a first LinkedIn draft to them starts with,
  * engine/brief.ts `connectionNoteDraft`, and the follow-up from engine/afterAccept.ts `defaultFollowUp`), so the boxes
  * never wait; `betterConnectWords` asks the model path when there is one, and the composer swaps it in only when the
- * student has not started typing. The warm-up's day-2 request uses the same two functions, so the words match.
+ * student has not started typing. A warm-up's request takes its note from the same place (`connectNoteFor`) and its
+ * follow-up from the same sentence (core `followUpWords`, which also names the post the warm-up liked), so the
+ * words match.
  *
  * `sendConnectRequest` is the press. It sends nothing on its own and every check that holds for a LinkedIn send holds
  * here (do not contact, a request already out, the day's limits, LinkedIn not connected, the server's own stops).
@@ -177,8 +179,16 @@ function plainNote(user: Pick<User, 'firstName' | 'fullName'>, first: string): s
 export async function connectWords(user: User, who: ConnectWho): Promise<ConnectWords> {
   const person = await personOf(user, who);
   const first = person ? firstOf(person) : 'there';
-  const note = (person && (await noteFor(user, person, false))) || plainNote(user, first);
+  const note = person ? await connectNoteFor(user, person) : plainNote(user, first);
   return { note, followUp: defaultFollowUp(first, person?.currentOrganizationRaw) };
+}
+
+/**
+ * The note alone, from the template: what the Note box starts with. A warm-up writes its request's note here too
+ * (engine/warmupSend.ts `warmUpWords`), so Connect and Warm up say the same thing to the same person.
+ */
+export async function connectNoteFor(user: User, person: Person): Promise<string> {
+  return (await noteFor(user, person, false)) || plainNote(user, firstOf(person));
 }
 
 /**

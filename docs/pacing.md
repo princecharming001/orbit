@@ -139,10 +139,13 @@ approval of the new words) or to stop.
 - Day 1: Orbit views the profile and likes one recent post (no post to like: that step is left out and the run goes
   on). A public comment is never posted by a run.
 - Day 2: Orbit sends the connection request with the note (200 characters at most). The follow-up goes 5 to 15
-  minutes after the accept, on the existing after-accept path.
-- Someone already messageable (a connection) gets no request: the run ends on day 2 by putting the direct message in
-  Drafts for the student's own press. `needsConnectionRequest` in `apps/web/src/engine/warmupSend.ts` is the one
-  function that decides which.
+  minutes after the accept, on the existing after-accept path. The note is the one a press of Connect starts with
+  (`connectNoteFor` in `apps/web/src/engine/connectRequest.ts`); when this month's notes on LinkedIn are used up the
+  request goes without one.
+- Someone already messageable (a connection, or anyone with an open LinkedIn conversation) gets no request: the run
+  ends on day 2 by putting the direct message in Drafts for the student's own press. `needsConnectionRequest` in
+  `apps/web/src/engine/warmupSend.ts` is the one function a warm-up asks, and it answers from the one LinkedIn rule
+  (`canMessageOnLinkedIn` in `packages/core/src/linkedin/reach.ts`).
 - There is no warm-up length setting any more. A stored `warmUpDays` is ignored.
 
 **Is a warm-up worth it.** `warmUpWorthIt` in `packages/core/src/warmup/activity.ts`: a person is active with at
