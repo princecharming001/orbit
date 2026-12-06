@@ -533,7 +533,7 @@ export function PageHeader({
       {subtitle && (
         <p
           className={cx(
-            'col-span-2 sm:col-span-1 text-ink-3 mt-1.5 text-[14px] max-w-[62ch]',
+            'col-span-2 sm:col-span-1 col-start-1 text-ink-3 mt-1.5 text-[14px] max-w-[62ch]',
             stack && !!actions && 'row-start-2',
           )}
         >
