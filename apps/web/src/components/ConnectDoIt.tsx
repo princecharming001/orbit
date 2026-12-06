@@ -4,6 +4,7 @@
  *
  *   rest       Not now, Do it
  *   ask        "Warm up first?" with Warm up and Send now, only when a warm-up makes sense for them
+ *   composing  the note and the message for after they accept, written, with one Send request (ConnectRequestBox)
  *   sending    "Sending..." (with Undo while the send is still inside its short undo window)
  *   sent       "Request sent to Lena. Your follow-up goes about 5 minutes after Lena accepts." and a quiet See it link
  *   warming    "Warming up", and the tile leaves
@@ -14,9 +15,17 @@
 import type { User } from '@orbit/core';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { type ConnectFix, connectOffer, sendConnectionRequestNow } from '../engine/connectDoIt';
+import {
+  type ConnectFix,
+  connectOffer,
+  discardPrepared,
+  type PreparedRequest,
+  prepareConnectionRequest,
+  sendPreparedRequest,
+} from '../engine/connectDoIt';
 import { undoQueued } from '../engine/send';
 import { cx } from '../ui';
+import { ConnectRequestBox } from './ConnectRequestBox';
 import { useStartWarmUp } from './StartWarmUp';
 import { type StripItem, TileBody } from './SuggestionStrip';
 
@@ -27,13 +36,14 @@ type Phase =
   | { kind: 'rest' }
   | { kind: 'checking' }
   | { kind: 'ask'; starting?: boolean }
+  | { kind: 'composing'; request: PreparedRequest }
   | { kind: 'sending'; undoId?: string }
   | { kind: 'sent'; text: string }
   | { kind: 'warming' }
   | { kind: 'refused'; text: string; fix?: ConnectFix };
 
 const SMALL =
-  'inline-flex h-8 items-center justify-center rounded-full px-3 text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1 disabled:cursor-progress disabled:opacity-60 pointer-coarse:min-h-11 pointer-coarse:px-4';
+  'inline-flex h-8 items-center justify-center rounded-full px-2.5 text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1 disabled:cursor-progress disabled:opacity-60 pointer-coarse:min-h-11 pointer-coarse:px-4';
 
 function Small({
   onClick,
@@ -87,6 +97,8 @@ export function ConnectDoIt({
   const alive = useRef(true);
   const busy = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** the request as last written, so "Send without a note" sends the same words */
+  const written = useRef<{ request: PreparedRequest; note: string; followUp: string } | undefined>(undefined);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -99,17 +111,21 @@ export function ConnectDoIt({
     if (alive.current) setPhase(p);
   };
   /** the result stays a moment, then the tile may leave */
-  const leaveSoon = () => {
+  const leaveSoon = (ms = RESULT_STAYS_MS) => {
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => hold(false), RESULT_STAYS_MS);
+    timer.current = setTimeout(() => hold(false), ms);
   };
 
-  const send = async (blank = false) => {
+  /** the words are written and shown: Send request sends them as they stand (`blank`: with no note) */
+  const sendWritten = async (request: PreparedRequest, note: string, followUp: string, blank = false) => {
+    written.current = { request, note, followUp };
     show({ kind: 'sending' });
-    const r = await sendConnectionRequestNow(user, person.id, {
-      blank,
-      onQueued: (undoId) => show({ kind: 'sending', undoId }),
-    }).catch(() => undefined);
+    const r = await sendPreparedRequest(
+      user,
+      person.id,
+      { ...request, note, followUp },
+      { blank, onQueued: (undoId) => show({ kind: 'sending', undoId }) },
+    ).catch(() => undefined);
     if (!r) {
       show({ kind: 'refused', text: 'Orbit could not send this just now. Try again in a moment.' });
       busy.current = false;
@@ -125,10 +141,24 @@ export function ConnectDoIt({
     busy.current = false;
   };
 
+  /** write the request and show it in the card (or say plainly why it cannot go) */
+  const compose = async () => {
+    show({ kind: 'checking' });
+    const prepared = await prepareConnectionRequest(user, person.id).catch(() => undefined);
+    busy.current = false;
+    if (!prepared) {
+      show({ kind: 'refused', text: 'Orbit could not write the request just now. Try again in a moment.' });
+      return;
+    }
+    if (prepared.kind === 'ready') show({ kind: 'composing', request: prepared.request });
+    else show({ kind: 'refused', text: prepared.text, fix: prepared.fix });
+  };
+
   const press = async () => {
     // a second press while the first is working does nothing more
     if (busy.current) return;
     busy.current = true;
+    clearTimeout(timer.current);
     hold(true);
     show({ kind: 'checking' });
     const offer = await connectOffer(user, person.id).catch(() => 'send' as const);
@@ -137,7 +167,7 @@ export function ConnectDoIt({
       busy.current = false;
       return;
     }
-    await send();
+    await compose();
   };
 
   const warmUp = async () => {
@@ -155,7 +185,23 @@ export function ConnectDoIt({
   const sendNow = () => {
     if (busy.current) return;
     busy.current = true;
-    void send();
+    void compose();
+  };
+
+  const sendRequest = (request: PreparedRequest, note: string, followUp: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    void sendWritten(request, note, followUp);
+  };
+
+  const cancel = async (request: PreparedRequest) => {
+    if (busy.current) return;
+    busy.current = true;
+    await discardPrepared(request).catch(() => undefined);
+    show({ kind: 'rest' });
+    busy.current = false;
+    // the list sees the draft gone a moment later: the tile stays until it does
+    leaveSoon(1500);
   };
 
   const undo = async (id: string) => {
@@ -170,7 +216,9 @@ export function ConnectDoIt({
       else {
         if (busy.current) return;
         busy.current = true;
-        void send(true);
+        const w = written.current;
+        if (w) void sendWritten(w.request, w.note, w.followUp, true);
+        else void compose();
       }
     };
     return (
@@ -186,7 +234,9 @@ export function ConnectDoIt({
   };
   const line = 'text-[12.5px] leading-snug text-ink-2';
 
-  const body = (status: ReactNode) => <TileBody it={item} controls={null} status={status} />;
+  const body = (status: ReactNode, done = false) => (
+    <TileBody it={item} controls={null} status={status} done={done} />
+  );
   switch (phase.kind) {
     case 'rest':
     case 'checking':
@@ -197,8 +247,8 @@ export function ConnectDoIt({
       );
     case 'ask':
       return body(
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="connect-ask">
-          <p className={cx(line, 'min-w-0 flex-1')}>Warm up first?</p>
+        <div className="flex items-center justify-between gap-2" data-testid="connect-ask">
+          <p className={cx(line, 'shrink-0 whitespace-nowrap')}>Warm up first?</p>
           <div className="flex items-center gap-1.5">
             <Small onClick={() => void warmUp()} busy={phase.starting} testId="connect-warm-up">
               Warm up
@@ -208,6 +258,15 @@ export function ConnectDoIt({
             </Small>
           </div>
         </div>,
+      );
+    case 'composing':
+      return body(
+        <ConnectRequestBox
+          request={phase.request}
+          onSend={(note, followUp) => sendRequest(phase.request, note, followUp)}
+          onCancel={() => void cancel(phase.request)}
+        />,
+        true,
       );
     case 'sending':
       return body(
@@ -241,12 +300,14 @@ export function ConnectDoIt({
             See it
           </Link>
         </div>,
+        true,
       );
     case 'warming':
       return body(
         <p className={line} role="status" data-testid="connect-warming">
           Warming up
         </p>,
+        true,
       );
     case 'refused':
       return body(

@@ -116,10 +116,13 @@ export function TileBody({
   it,
   controls,
   status,
+  done,
 }: {
   it: StripItem;
   controls?: ReactNode;
   status?: ReactNode;
+  /** the action is finished and `status` says so: the action and why now step aside */
+  done?: boolean;
 }) {
   const full = it.actionFull ?? it.action;
   return (
@@ -158,17 +161,19 @@ export function TileBody({
           controls
         )}
       </div>
-      <div className="min-w-0" title={full}>
-        <p className="flex items-start gap-1.5 text-[13px] leading-snug" data-testid="strip-action">
-          {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
-          <span className="line-clamp-2">{it.action}</span>
-        </p>
-        {it.note && (
-          <p className="mt-0.5 text-[12px] text-ink-3" data-testid="strip-note">
-            {it.note}
+      {!done && (
+        <div className="min-w-0" title={full}>
+          <p className="flex items-start gap-1.5 text-[13px] leading-snug" data-testid="strip-action">
+            {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
+            <span className="line-clamp-2">{it.action}</span>
           </p>
-        )}
-      </div>
+          {it.note && (
+            <p className="mt-0.5 text-[12px] text-ink-3" data-testid="strip-note">
+              {it.note}
+            </p>
+          )}
+        </div>
+      )}
       {status}
     </>
   );

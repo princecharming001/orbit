@@ -7,6 +7,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
+import { rememberNoteLimit } from '../engine/blankRequest';
 import {
   canMessageDirectly,
   connectOffer,
@@ -65,6 +66,20 @@ const q = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid
 const click = async (el: HTMLElement | null) => {
   if (!el) throw new Error('nothing to click');
   await act(async () => el.click());
+};
+/** the card wrote the request into its two boxes: press Send request as written (or after the edits in `edit`) */
+const sendFromBoxes = async (edit?: () => Promise<void>) => {
+  await until(() => !!q('connect-composer'), 'the two boxes');
+  if (edit) await edit();
+  await click(q('connect-send-request'));
+};
+const type = async (id: string, value: string) => {
+  const el = q(id) as HTMLTextAreaElement;
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    set.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 };
 const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
 const noteApprovals = () => approvals().filter((c) => c.body.afterAccept !== true);
@@ -246,6 +261,7 @@ describe('Do it on a connection request', () => {
     await charlize({ linkedinActivity: undefined });
     await mount();
     await click(q('strip-do'));
+    await sendFromBoxes();
     await until(() => !!q('connect-sent'), 'the result');
     expect(q('connect-ask')).toBeNull();
     expect(noteApprovals()).toHaveLength(1);
@@ -256,6 +272,7 @@ describe('Do it on a connection request', () => {
     await charlize({ strength: 0.6 });
     await mount();
     await click(q('strip-do'));
+    await sendFromBoxes();
     await until(() => !!q('connect-sent'), 'the result');
     expect(q('connect-ask')).toBeNull();
   });
@@ -265,6 +282,7 @@ describe('Do it on a connection request', () => {
     await db.settings.put({ userId: user.id, warmUpEnabled: false } as never);
     await mount();
     await click(q('strip-do'));
+    await sendFromBoxes();
     await until(() => !!q('connect-sent'), 'the result');
     expect(q('connect-ask')).toBeNull();
   });
@@ -275,6 +293,7 @@ describe('Do it on a connection request', () => {
     await click(q('strip-do'));
     await until(() => !!q('connect-ask'), 'the question');
     await click(q('connect-send-now'));
+    await sendFromBoxes();
     await until(() => !!q('connect-sent'), 'the result');
     // one request, carrying the tap and a note within the free-account length
     expect(noteApprovals()).toHaveLength(1);
@@ -315,6 +334,13 @@ describe('Do it on a connection request', () => {
       button.click();
       button.click();
     });
+    await until(() => !!q('connect-composer'), 'the two boxes');
+    expect(document.body.querySelectorAll('[data-testid="connect-composer"]')).toHaveLength(1);
+    const send = q('connect-send-request')!;
+    await act(async () => {
+      send.click();
+      send.click();
+    });
     await until(() => !!q('connect-sent'), 'the result');
     await settle();
     expect(noteApprovals()).toHaveLength(1);
@@ -350,6 +376,99 @@ describe('Do it on a connection request', () => {
   });
 });
 
+describe('the two boxes in the card', () => {
+  it('Do it opens the note and the follow-up in the card, written, and sends nothing until Send request', async () => {
+    await charlize({ strength: 0.6 });
+    await mount();
+    await click(q('strip-do'));
+    await until(() => !!q('connect-composer'), 'the two boxes');
+    const note = q('connect-note') as HTMLTextAreaElement;
+    const follow = q('connect-follow-up') as HTMLTextAreaElement;
+    expect(note.value.length).toBeGreaterThan(20);
+    expect(note.value.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
+    expect(note.maxLength).toBe(LINKEDIN_NOTE_TARGET);
+    expect(note.disabled).toBe(false);
+    expect(follow.value).toMatch(/^Thanks for connecting, Charlize\./);
+    expect(q('connect-note-count')!.textContent).toBe(`${note.value.length}/${LINKEDIN_NOTE_TARGET}`);
+    expect(q('connect-send-request')!.textContent).toBe('Send request');
+    for (const id of ['connect-composer']) expect(q(id)!.textContent).not.toMatch(BANNED);
+    // in place: nobody was taken anywhere, nothing went
+    expect(where.path).toBe('/inbox');
+    expect(approvals()).toHaveLength(0);
+    expect(q('connect-no-notes')).toBeNull();
+  });
+
+  it('Send now opens the same two boxes, and Send request sends the words as written', async () => {
+    await charlize();
+    await mount();
+    await click(q('strip-do'));
+    await until(() => !!q('connect-ask'), 'the question');
+    await click(q('connect-send-now'));
+    await until(() => !!q('connect-composer'), 'the two boxes');
+    expect(q('connect-ask')).toBeNull();
+    const written = (q('connect-note') as HTMLTextAreaElement).value;
+    expect(approvals()).toHaveLength(0);
+    await click(q('connect-send-request'));
+    await until(() => !!q('connect-sent'), 'the result');
+    expect(noteApprovals()[0]!.body.body).toBe(written);
+  });
+
+  it('what the student changed in either box is what goes', async () => {
+    await charlize({ strength: 0.6 });
+    await mount();
+    await click(q('strip-do'));
+    await sendFromBoxes(async () => {
+      await type(
+        'connect-note',
+        'Hi Charlize, I follow your payments work at Stripe. Could we talk for a few minutes?',
+      );
+      await type(
+        'connect-follow-up',
+        'Thank you for accepting, Charlize. Do you have a quarter hour next week?',
+      );
+    });
+    await until(() => !!q('connect-sent'), 'the result');
+    expect(noteApprovals()[0]!.body.body).toBe(
+      'Hi Charlize, I follow your payments work at Stripe. Could we talk for a few minutes?',
+    );
+    const kept = approvals().find((c) => c.body.afterAccept === true)!;
+    expect(kept.body.body).toBe('Thank you for accepting, Charlize. Do you have a quarter hour next week?');
+  });
+
+  it('Cancel puts the card back, drops the draft it made, and sends nothing', async () => {
+    await charlize({ strength: 0.6 });
+    await mount();
+    await click(q('strip-do'));
+    await until(() => !!q('connect-composer'), 'the two boxes');
+    expect(await db.outbound.where('personId').equals(P).count()).toBe(1);
+    await click(q('connect-cancel'));
+    await until(() => !q('connect-composer'), 'the boxes to close');
+    expect(q('strip-do')).not.toBeNull();
+    expect(await db.outbound.where('personId').equals(P).count()).toBe(0);
+    expect(approvals()).toHaveLength(0);
+    expect(where.path).toBe('/inbox');
+  });
+
+  it('out of LinkedIn notes: the note box is greyed with one clean line, and the request goes without a note', async () => {
+    await charlize({ strength: 0.6 });
+    await rememberNoteLimit(user.id);
+    await mount();
+    await click(q('strip-do'));
+    await until(() => !!q('connect-composer'), 'the two boxes');
+    expect((q('connect-note') as HTMLTextAreaElement).disabled).toBe(true);
+    expect(q('connect-no-notes')!.textContent).toBe(
+      'Out of LinkedIn notes this month. The request goes without one.',
+    );
+    expect(q('connect-no-notes')!.textContent).not.toMatch(BANNED);
+    expect(q('connect-note-count')).toBeNull();
+    await click(q('connect-send-request'));
+    await until(() => !!q('connect-sent'), 'the result');
+    expect(noteApprovals()).toHaveLength(0);
+    expect(api.calls.some((c) => c.route === '/source/connect')).toBe(true);
+    expect(where.path).toBe('/inbox');
+  });
+});
+
 describe('when the request cannot go', () => {
   it('LinkedIn not connected: one line and Connect LinkedIn, and no draft is left behind', async () => {
     await charlize({ strength: 0.6 });
@@ -375,6 +494,7 @@ describe('when the request cannot go', () => {
     api.state.linkedin.sendError = 'linkedin_invite_daily_cap';
     await mount();
     await click(q('strip-do'));
+    await sendFromBoxes();
     await until(() => !!q('connect-refused'), 'the line');
     expect(q('connect-refused')!.textContent).toContain(
       'You have sent as many connection requests as Orbit allows in a day. Try again tomorrow.',
@@ -420,6 +540,7 @@ describe('when the request cannot go', () => {
     api.state.linkedin.sendError = 'linkedin_invite_daily_cap';
     await mount();
     await click(q('strip-do'));
+    await sendFromBoxes();
     await until(() => !!q('connect-refused'), 'the line');
     await click(q('strip-dismiss'));
     await until(() => !q('strip-card'), 'the tile to go');

@@ -22,7 +22,7 @@ import {
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { defaultFollowUp, followUpFor, saveFollowUp } from './afterAccept';
-import { sendRequestWithoutNote } from './blankRequest';
+import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { composeDraft, moveDraftToChannel } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
 import {
@@ -58,8 +58,8 @@ export type LinkedInActivity = 'active' | 'quiet' | 'unknown';
  * optional `linkedinActivity` on the person and answers `unknown` for everything else. Point this one function at the
  * shared reader (`linkedinActivityOf`, the warm-up rule's) when that lands.
  */
-export function linkedinActivityNow(person: { linkedinActivity?: unknown }): LinkedInActivity {
-  const a = person.linkedinActivity;
+export function linkedinActivityNow(person: object): LinkedInActivity {
+  const a = (person as { linkedinActivity?: unknown }).linkedinActivity;
   return a === 'active' || a === 'quiet' ? a : 'unknown';
 }
 
@@ -120,39 +120,42 @@ const NOT_CONNECTED_LINE = 'LinkedIn is not connected. Connect it to send reques
 
 const inFlight = new Map<string, Promise<ConnectOutcome>>();
 
-/**
- * Send the connection request now, on the student's press. Two presses in a row send once (the second gets the first's
- * answer). `onQueued` is told when the send waits out its short undo window, with the draft's id, so the card can
- * offer Undo for exactly that long.
- */
-export function sendConnectionRequestNow(
-  user: User,
-  personId: string,
-  opts: { onQueued?: (draftId: string) => void; blank?: boolean } = {},
-): Promise<ConnectOutcome> {
-  const key = `${user.id}:${personId}`;
-  const running = inFlight.get(key);
-  if (running) return running;
-  const p = run(user, personId, opts).finally(() => inFlight.delete(key));
-  inFlight.set(key, p);
-  return p;
-}
+/** A request that is written and waiting for the student's press of Send request. Nothing has gone. */
+export type PreparedRequest = {
+  draftId: string;
+  /** this press started the draft (so Cancel drops it again) */
+  fresh: boolean;
+  first: string;
+  /** the note, at most LINKEDIN_NOTE_TARGET characters */
+  note: string;
+  /** the message that goes after they accept */
+  followUp: string;
+  /** this month's LinkedIn notes are known to be used up: the request goes without a note */
+  noteLimit: boolean;
+};
 
-async function run(
-  user: User,
-  personId: string,
-  opts: { onQueued?: (draftId: string) => void; blank?: boolean },
-): Promise<ConnectOutcome> {
+export type Prepared =
+  | { kind: 'ready'; request: PreparedRequest }
+  | Extract<ConnectOutcome, { kind: 'refused' }>;
+
+/**
+ * Step one of the press: check that a request can go, and write the note and the follow-up for the student to read.
+ * Nothing is sent. A refusal is one plain line and its one useful step. A fresh draft made here is dropped again when
+ * the request cannot go (`discardPrepared` drops it if the student cancels).
+ */
+export async function prepareConnectionRequest(user: User, personId: string): Promise<Prepared> {
   const person = await db.people.get(personId);
-  if (!person || person.userId !== user.id) return refuse('This person is not in your list any more.');
+  if (!person || person.userId !== user.id)
+    return refuse('This person is not in your list any more.') as Prepared;
   const first = person.firstName || person.displayName.split(/\s+/)[0] || 'them';
-  if (person.doNotContact) return refuse(`${first} asked not to be contacted, so Orbit sends nothing.`);
+  if (person.doNotContact)
+    return refuse(`${first} asked not to be contacted, so Orbit sends nothing.`) as Prepared;
   if (canMessageDirectly(person))
     return refuse(`You are already connected with ${first}.`, {
       kind: 'write_message',
       label: 'Write a message',
-    });
-  if (await requestWaiting(personId)) return refuse(`Your request to ${first} is still waiting.`);
+    }) as Prepared;
+  if (await requestWaiting(personId)) return refuse(`Your request to ${first} is still waiting.`) as Prepared;
 
   const composed = await composeDraft(user, personId, 'outreach', {
     channel: 'linkedin',
@@ -160,44 +163,104 @@ async function run(
     skipWarmUp: true,
   });
   if (composed.kind === 'no_way_to_reach' || composed.kind === 'no_person')
-    return refuse(`Orbit has no LinkedIn page for ${first}.`);
-  if (composed.kind !== 'draft') return refuse(`Orbit could not write the request to ${first}. Try again.`);
+    return refuse(`Orbit has no LinkedIn page for ${first}.`) as Prepared;
+  if (composed.kind !== 'draft')
+    return refuse(`Orbit could not write the request to ${first}. Try again.`) as Prepared;
   let draft: OutboundMessage = composed.draft;
   if (draft.channel !== 'linkedin') {
     // an email to them was started first: it moves to LinkedIn only when it is still Orbit's own words
     const moved = await moveDraftToChannel(user, draft.id, 'linkedin');
-    if (!moved) return refuse(`You started an email to ${first}. Finish it on their page.`);
+    if (!moved) return refuse(`You started an email to ${first}. Finish it on their page.`) as Prepared;
     draft = moved;
   }
-  const dropIfNew = async () => {
-    if (!composed.reopened) await db.outbound.delete(draft.id).catch(() => undefined);
-  };
+  const fresh = !composed.reopened;
 
   // the way out: Orbit sends it from the student's LinkedIn, or says why it cannot (never a silent hand-off)
   const way = await linkedInSendWay(user, person, draft.id, { now: true });
   if (!way.inApp) {
-    await dropIfNew();
+    if (fresh) await db.outbound.delete(draft.id).catch(() => undefined);
     const notConnected = !way.reason || way.reason === 'not_connected';
     return refuse(
       notConnected ? NOT_CONNECTED_LINE : (way.text ?? NOT_CONNECTED_LINE),
       connectFix(way.reason),
-    );
+    ) as Prepared;
   }
 
   // the note: Orbit's words (or the student's, if they changed them), at most the free-account length
   const note = fitNote((draft.bodyFinal ?? draft.bodyDraft).trim(), LINKEDIN_NOTE_TARGET);
   // the follow-up kept with it: their own words if they wrote some for this note, else the default the card shows
   const kept = await followUpFor(personId).catch(() => undefined);
-  const follow = kept?.text.trim() || defaultFollowUp(first, person.currentOrganizationRaw);
-  await saveFollowUp(personId, follow, draft.id);
+  const followUp = kept?.text.trim() || defaultFollowUp(first, person.currentOrganizationRaw);
+  const noteLimit = await noteLimitKnown(user.id).catch(() => false);
+  return { kind: 'ready', request: { draftId: draft.id, fresh, first, note, followUp, noteLimit } };
+}
 
-  if (opts.blank) {
-    const r = await sendRequestWithoutNote(user, draft.id, note);
+/** The student cancelled the composer: a draft this press started goes away, nothing else changes. */
+export async function discardPrepared(req: Pick<PreparedRequest, 'draftId' | 'fresh'>): Promise<void> {
+  if (!req.fresh) return;
+  const row = await db.outbound.get(req.draftId).catch(() => undefined);
+  if (row && row.status === 'draft') await db.outbound.delete(req.draftId).catch(() => undefined);
+}
+
+/**
+ * Send the connection request now, on the student's press of Send request, with the note and the follow-up as they
+ * wrote them. Two presses in a row send once (the second gets the first's answer). `onQueued` is told when the send
+ * waits out its short undo window, with the draft's id, so the card can offer Undo for exactly that long.
+ */
+export function sendPreparedRequest(
+  user: User,
+  personId: string,
+  req: Pick<PreparedRequest, 'draftId' | 'first' | 'noteLimit'> & { note: string; followUp: string },
+  opts: { onQueued?: (draftId: string) => void; blank?: boolean } = {},
+): Promise<ConnectOutcome> {
+  const key = `${user.id}:${personId}`;
+  const running = inFlight.get(key);
+  if (running) return running;
+  const p = sendPrepared(user, personId, req, opts).finally(() => inFlight.delete(key));
+  inFlight.set(key, p);
+  return p;
+}
+
+/** Prepare and send in one go, with the words as written for them (no composer). Two presses send once. */
+export async function sendConnectionRequestNow(
+  user: User,
+  personId: string,
+  opts: { onQueued?: (draftId: string) => void; blank?: boolean } = {},
+): Promise<ConnectOutcome> {
+  const key = `${user.id}:${personId}`;
+  const running = inFlight.get(key);
+  if (running) return running;
+  const p = (async (): Promise<ConnectOutcome> => {
+    const prepared = await prepareConnectionRequest(user, personId);
+    if (prepared.kind !== 'ready') return prepared;
+    return sendPrepared(user, personId, prepared.request, opts);
+  })().finally(() => inFlight.delete(key));
+  inFlight.set(key, p);
+  return p;
+}
+
+async function sendPrepared(
+  user: User,
+  personId: string,
+  req: Pick<PreparedRequest, 'draftId' | 'first' | 'noteLimit'> & { note: string; followUp: string },
+  opts: { onQueued?: (draftId: string) => void; blank?: boolean },
+): Promise<ConnectOutcome> {
+  const { draftId, first } = req;
+  const row = await db.outbound.get(draftId);
+  if (!row || row.userId !== user.id) return refuse('This request is not waiting any more. Press again.');
+  const note = fitNote(req.note.trim(), LINKEDIN_NOTE_TARGET);
+  if (!note) return refuse('Write a note first, or send the request without one.', undefined);
+  const person = await db.people.get(personId);
+  const follow = req.followUp.trim() || defaultFollowUp(first, person?.currentOrganizationRaw);
+  await saveFollowUp(personId, follow, draftId);
+
+  if (opts.blank || req.noteLimit) {
+    const r = await sendRequestWithoutNote(user, draftId, note);
     if (!r.ok) return refuse(r.error);
     return { kind: 'sent', text: r.text };
   }
 
-  const r = await approveAndSend(user, draft.id, note);
+  const r = await approveAndSend(user, draftId, note);
   if (!r.ok) {
     const trouble = requestTrouble(r.error);
     if (trouble === 'already_invited') return refuse(ALREADY_INVITED_TEXT);
@@ -207,13 +270,13 @@ async function run(
   }
   if (r.status === 'handed_off') {
     // Orbit was meant to send it itself (checked above); a hand-off here would open LinkedIn, which this card never does
-    await db.outbound.update(draft.id, { status: 'draft', handoffVia: undefined, queuedAt: undefined });
+    await db.outbound.update(draftId, { status: 'draft', handoffVia: undefined, queuedAt: undefined });
     return refuse('Orbit could not send this itself just now. Try again in a moment.');
   }
   if (r.status === 'queued' || r.status === 'scheduled') {
     // waiting out the undo window (or LinkedIn was busy): the card says Sending until it has really gone
-    opts.onQueued?.(draft.id);
-    const settled = await untilSent(draft.id);
+    opts.onQueued?.(draftId);
+    const settled = await untilSent(draftId);
     if (settled.kind === 'undone') return { kind: 'undone' };
     if (settled.kind === 'failed') return refuse(settled.error);
   }
