@@ -1889,7 +1889,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await toggle.click();
     await expect(started.getByTestId('started-draft-editor')).toHaveCount(0);
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(started.getByTestId('started-draft-preview')).toContainText('See you soon.');
+    await expect(started.getByTestId('started-draft-preview')).toHaveCount(0);
     await toggle.press('Enter');
     await expect(started.getByTestId('started-draft-editor')).toBeVisible();
     await expect(box).toHaveValue(/Glad to\. See you soon\./);
