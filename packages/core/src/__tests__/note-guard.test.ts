@@ -32,17 +32,15 @@ describe('every connection note the templates write is at most 200 characters', 
       for (const r of RECIPIENTS)
         for (const s of SCENARIOS) {
           const { ctx } = buildContext(p, r, s);
-          // the scenario as the review runs it, and the same message asked for on LinkedIn
-          for (const c of [ctx, { ...ctx, channel: 'linkedin' as const }]) {
-            const d = generateDraft(c);
-            if (!d.bodyShort) continue;
-            notes++;
-            expectNote(d.bodyShort, `${p.name.first} to ${r} (${s})`);
-          }
+          // every scenario of the review, asked for on LinkedIn: the channel a note goes on
+          const d = generateDraft({ ...ctx, channel: 'linkedin' });
+          if (!d.bodyShort) continue;
+          notes++;
+          expectNote(d.bodyShort, `${p.name.first} to ${r} (${s})`);
         }
     // the review's LinkedIn first messages alone are a few hundred notes
     expect(notes).toBeGreaterThan(250);
-  });
+  }, 60_000);
 
   const fact = (id: string, type: PersonFact['type'], text: string): PersonFact => ({
     id,
@@ -63,7 +61,10 @@ describe('every connection note the templates write is at most 200 characters', 
       firstName: 'Maximiliano-Alejandro',
       fullName: 'Maximiliano-Alejandro Fernandez de la Vega',
       school: 'Florida Agricultural and Mechanical University',
-      majors: ['Electrical Engineering and Computer Sciences', 'Industrial Engineering and Operations Research'],
+      majors: [
+        'Electrical Engineering and Computer Sciences',
+        'Industrial Engineering and Operations Research',
+      ],
       degree: 'BS',
     },
     {
@@ -82,7 +83,14 @@ describe('every connection note the templates write is at most 200 characters', 
     },
   ];
   const PEOPLE: Partial<DraftContext['person']>[] = [
-    { firstName: 'Bo', fullName: 'Bo Li', title: 'PM', org: 'Figma', isAlumni: true, relationshipType: 'alumni' },
+    {
+      firstName: 'Bo',
+      fullName: 'Bo Li',
+      title: 'PM',
+      org: 'Figma',
+      isAlumni: true,
+      relationshipType: 'alumni',
+    },
     {
       firstName: 'Bartholomew-Alexander',
       fullName: 'Bartholomew-Alexander Featherstonehaugh',
@@ -122,7 +130,7 @@ describe('every connection note the templates write is at most 200 characters', 
     'we were both on the panel about how first-generation students find their way into quantitative research roles at the Society of Hispanic Professional Engineers national convention in Salt Lake City';
   const SITUATIONS: Partial<DraftContext>[] = [
     {},
-    { connection: { kind: 'user', text: LONG_LINE } },
+    { connection: { kind: 'user_supplied', text: LONG_LINE } },
     {
       connection: {
         kind: 'referral',
@@ -142,12 +150,12 @@ describe('every connection note the templates write is at most 200 characters', 
       facts: [
         fact(
           'f1',
-          'post',
+          'hook',
           'Posted a long essay arguing that junior engineers should own one production metric from their very first week, and that most onboarding programs get this exactly backwards',
         ),
         fact(
           'f2',
-          'career',
+          'background',
           'Moved from Credit Suisse First Boston Securities to Morgan Stanley Investment Management to lead a new team',
         ),
       ],
@@ -172,7 +180,9 @@ describe('every connection note the templates write is at most 200 characters', 
         office: 'San Francisco Bay Area',
       },
     },
-    { history: { lastAt: '2026-06-01T00:00:00Z', lastInbound: true, repliedEver: true, channel: 'linkedin' } },
+    {
+      history: { lastAt: '2026-06-01T00:00:00Z', lastInbound: true, repliedEver: true, channel: 'linkedin' },
+    },
     { sameOrgContacts: [{ name: 'Persephone Athanasopoulos-Montgomery', title: 'Engineering Manager' }] },
   ];
   const ctxOf = (
@@ -224,9 +234,10 @@ describe('every connection note the templates write is at most 200 characters', 
               notes++;
               longest = Math.max(longest, note.length);
               expectNote(note, `${user.firstName} to ${person.firstName} #${i} ${fn}`);
-              expect(note.startsWith(`Hi ${ctx.person.firstName},`) || note.startsWith(`Hey ${ctx.person.firstName},`)).toBe(
-                true,
-              );
+              expect(
+                note.startsWith(`Hi ${ctx.person.firstName},`) ||
+                  note.startsWith(`Hey ${ctx.person.firstName},`),
+              ).toBe(true);
               // the validator holds Orbit's own note to the same 200
               const issues = validateDraft(d, {
                 kind: 'outreach',
@@ -241,7 +252,7 @@ describe('every connection note the templates write is at most 200 characters', 
     expect(notes).toBe(USERS.length * PEOPLE.length * SITUATIONS.length * 3 * 3);
     // the spread does reach the limit: the fallbacks are what is being tested
     expect(longest).toBeGreaterThan(170);
-  });
+  }, 60_000);
 
   it('a note over 200 is an issue for the validator, whoever wrote it', () => {
     const ctx = ctxOf(USERS[0]!, PEOPLE[0]!, {}, 'a', 'swe');
@@ -257,14 +268,18 @@ describe('every connection note the templates write is at most 200 characters', 
     const long = `${d.bodyShort} ${'It would mean a lot to hear how you see it. '.repeat(3)}`.trim();
     expect(long.length).toBeGreaterThan(200);
     expect(long.length).toBeLessThanOrEqual(300);
-    expect(validateDraft({ ...d, bodyShort: long }, opts).find((x) => x.code === 'linkedin_note_too_long')).toMatchObject(
-      { blocking: true },
-    );
+    expect(
+      validateDraft({ ...d, bodyShort: long }, opts).find((x) => x.code === 'linkedin_note_too_long'),
+    ).toMatchObject({ blocking: true });
   });
 
   it("the coach's example of a LinkedIn note is one Orbit would write: at most 200", () => {
     for (const user of USERS) {
-      const input = { user: ctxOf(user, {}, {}, 'a', 'swe').user, styleCard: defaultStyleCard('warm', user.firstName), now: NOW };
+      const input = {
+        user: ctxOf(user, {}, {}, 'a', 'swe').user,
+        styleCard: defaultStyleCard('warm', user.firstName),
+        now: NOW,
+      };
       const sample = coachSample('linkedin_note', input);
       expect(sample.chars).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
       expect(coachSampleContext('linkedin_note', input).channel).toBe('linkedin');

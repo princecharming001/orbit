@@ -15,6 +15,7 @@ import {
   wordRange,
 } from '@orbit/core/drafts/compose';
 import { draftPlaybook, type Niche } from '@orbit/core/drafts/niche';
+import { fitConnectionNote, LINKEDIN_NOTE_TARGET } from '@orbit/core/drafts/note';
 import {
   COMPOSE_KINDS,
   type ComposeKind,
@@ -391,6 +392,10 @@ export async function prepareCompose(
 
   // thread
   const thread = await threadContext(db, req.userId, person.id, req.kind, replyTo, req.channel);
+  // a LinkedIn message to someone who is not a connection, with no chat open with them there, goes with a connection
+  // request (sending/send.ts): a note. Every note Orbit writes is at most 200 characters (@orbit/core drafts/note).
+  const asNote =
+    req.channel === 'linkedin' && !replyTo && (await goesAsConnectionNote(db, req.userId, person.id));
   const replyClass = (replyTo?.reply_class ?? undefined) as ReplyClass | undefined;
   const schedulingLink =
     typeof user.settings.scheduling_link === 'string' ? user.settings.scheduling_link : undefined;
@@ -415,7 +420,9 @@ export async function prepareCompose(
   const askKind = askKindFor(req.kind, goalKind, wantsTimes, playbook.form.ask);
   const range =
     req.channel === 'linkedin'
-      ? 'At most 400 characters,'
+      ? asNote
+        ? `At most ${LINKEDIN_NOTE_TARGET} characters, never more (it goes with a connection request, and LinkedIn cuts a longer note): the greeting, who the student is or the tie, the ask, with no thanks line and no courtesy closer; few`
+        : 'At most 400 characters,'
       : wordRangeText(req.kind, goalKind, playbook.niche);
   const viaText = introducer
     ? `${introducer.display_name}${req.via?.pathScore !== undefined ? ` (path score ${req.via.pathScore.toFixed(2)})` : ''}`
@@ -517,8 +524,11 @@ export async function prepareCompose(
     allowedUrls: [...(schedulingLink ? [schedulingLink] : []), ...linksIn(userContext)],
     style: card,
     userFirstName: meFirst,
+    ...(asNote ? { connectionNote: true } : {}),
   };
-  const check = (out: ComposeOutput) => checkComposed(out, req, ctx, research);
+  // a note is judged as it will be saved: fitted (finishCompose below), so a little over 200 costs no second turn
+  const check = (out: ComposeOutput) =>
+    checkComposed(asNote ? { ...out, body: fitConnectionNote(out.body) } : out, req, ctx, research);
 
   return {
     req,
@@ -597,6 +607,11 @@ export async function prepareCompose(
       };
     }
 
+    // a connection note is fitted to 200 characters whoever wrote it, the model or the template (the one rule in
+    // @orbit/core drafts/note); a draft still waiting on the student's answer is fitted when the answer is in
+    if (asNote && !askUserMarkers(composed.body).length)
+      composed = { ...composed, body: fitConnectionNote(composed.body) };
+
     // the compliance footer on a sales first touch (§7.7, §14.3), outside what the validator counts
     let footer: string | undefined;
     if (salesFirstTouch) {
@@ -662,6 +677,21 @@ export async function prepareCompose(
       attempts,
     };
   }
+}
+
+/**
+ * Whether a LinkedIn draft to them goes as the note on a connection request: they are not a connection and there is
+ * no LinkedIn chat with them to write into. The same two facts the send reads (sending/send.ts: the chat it finds,
+ * `linkedin_connected_on`).
+ */
+async function goesAsConnectionNote(db: Db, userId: string, personId: string): Promise<boolean> {
+  const [row] = await db.sql<{ open: boolean }>`
+    select (p.linkedin_connected_on is not null or exists (
+              select 1 from orbit.threads t
+               where t.user_id = p.user_id and t.provider = 'linkedin' and p.id = any(t.participant_person_ids))) as open
+      from orbit.people p
+     where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid`;
+  return !!row && !row.open;
 }
 
 /** The student's own links (GitHub, a portfolio, LinkedIn) in their context, which a message may use. */
