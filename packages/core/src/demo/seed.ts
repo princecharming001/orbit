@@ -1,7 +1,6 @@
 import { article } from '../drafts/phrasing';
 import { isFixedHolidayKey } from '../suggestions/calendar';
 import { linkedInSlug, normalizeCompany, normalizeEmail } from '../text/normalize';
-import { buildWarmUpPlan } from '../warmup/rules';
 import type {
   Affiliation,
   CalendarEvent,
@@ -22,6 +21,7 @@ import type {
   User,
   UserSettings,
 } from '../types';
+import { buildWarmUpPlan } from '../warmup/rules';
 
 /*
  * The demo is one junior's recruiting season. The parts the user reads (the showcase threads, notes and

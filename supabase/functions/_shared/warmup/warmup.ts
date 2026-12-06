@@ -1,29 +1,33 @@
 /**
- * The automated LinkedIn warm-up on the server (docs/plan/13-linkedin-warm-up.md §8).
+ * The warm-up Orbit runs, on the server (docs/plan/13-linkedin-warm-up.md §8, docs/pacing.md).
  *
- *   previewWarmup  reads the person's recent posts once (through the student's own LinkedIn account), picks the one to
- *                  engage with, drafts the comment, and keeps all of it as a preview row. Nothing is scheduled. A
- *                  fresh preview is shown again as it is, and never deleted under a browser that holds it.
- *   goWarmup       the one click: the plan is made (or the fresh preview reused) and started at once, with no id the
- *                  browser must hold. The steps that post no words (the profile view, the like) are scheduled; the
- *                  comment Orbit drafted waits for the student's OK of the exact words (approveWarmupComment).
- *   startWarmup    Start on a preview: a comment sent with it is stored as the approved text; none sent leaves the
- *                  drafted one waiting for the OK. A preview that is gone is made again for the person.
- *   approveWarmupComment  the student's OK of the exact words (or Skip), on a running warm-up, before the comment
- *                  step is due. Once given, the words never change (the table's trigger refuses a change too). A
- *                  comment step that comes due with no OK is skipped; the rest of the run goes on.
- *   runWarmupStep  one step whose time has come: the visible profile view, the like, or the approved comment. Before
- *                  it acts it checks that the run should still go on, that it is working hours for the student, and
- *                  that the daily caps and the spacing allow it (orbit.warmup_take, under a lock). A step that fails
- *                  is tried once more later that day, then skipped with a note; the run still finishes.
+ *   goWarmup       the one press of Warm up: the plan is made (the person's recent posts are read once, one is picked)
+ *                  and started at once. Day 1: the visible profile view, then a like on that post. Day 2: the
+ *                  connection request, sent from the student's own LinkedIn with the note they see on the plan; the
+ *                  follow-up is kept for after the person accepts. Someone they can already message gets no request:
+ *                  the run ends with a `message` step that sends nothing, and their message waits in Drafts.
+ *                  Only someone active on LinkedIn gets those two days (core warmup/activity.ts, decided from that
+ *                  same read of their posts): anyone else gets one profile view and the request the same day.
+ *   setWarmupWords the student's change to the note or the follow-up, any time before the request goes.
+ *   sendWarmupNow  "Send request now": the steps before the request are left out and the request is due at once.
+ *   previewWarmup, startWarmup   the two halves of goWarmup (the plan with nothing scheduled, and its start).
+ *   approveWarmupComment  a run from before this posted a comment the student approved: its OK still works. New
+ *                  runs have no comment step; Orbit posts no comment.
+ *   runWarmupStep  one step whose time has come. Before it acts it checks that the run should still go on, that it is
+ *                  daytime for the student, and that the daily caps and the spacing allow it (orbit.warmup_take,
+ *                  under a lock). A step that fails is tried once more later that day, then skipped with a note; the
+ *                  run still finishes. A cap that is full moves the step to the next day.
  *   stopWarmup     the student's Stop, at any time.
  *
  * Safety: the only LinkedIn account ever used is the student's own row in orbit.integration_accounts (provider
  * linkedin, status active), and only while its Unipile id is the one the run was started with. No other Unipile
- * account or webhook is listed, read or changed. The sequence never sends a message or a connection request.
+ * account or webhook is listed, read or changed. The one thing a run sends is its connection request (request.ts),
+ * which the student's press of Warm up approved; it never sends a message. Every limit is WARMUP_AUTO_CAPS in core.
  */
 
 import { AUTO_WARMUP_ENABLED } from '@orbit/core/safety/pacing';
+import type { LinkedinActivityMark } from '@orbit/core/types';
+import { activityMarkFresh, linkedinActivityMark } from '@orbit/core/warmup/activity';
 import {
   afterGap,
   approvedCommentError,
@@ -40,6 +44,7 @@ import {
   type WarmUpStartResult,
   type WarmUpStepNote,
   type WarmUpStopReason,
+  type WarmUpWordsResult,
   warmUpPostCandidates,
   whenWorking,
 } from '@orbit/core/warmup/auto';
@@ -65,6 +70,7 @@ import type { Services } from '../services.ts';
 import { actionOn, SWITCH_RECHECK_SEC, switchGate } from '../switches.ts';
 import { localParts, validZone, zonedTime } from '../zones.ts';
 import { writeWarmupWords } from './comment.ts';
+import { type RequestOutcome, sendWarmupRequest } from './request.ts';
 import { loadWarmupRun } from './shape.ts';
 
 /** A preview is shown again, without reading LinkedIn again, for this long. */
@@ -72,6 +78,10 @@ export const PREVIEW_REUSE_MS = 6 * 3_600_000;
 /** How many of the person's latest posts are read to choose from. */
 export const POSTS_READ = 10;
 const DEFAULT_ZONE = 'America/New_York';
+/** The longest note a run's request carries (core's LINKEDIN_NOTE_TARGET: LinkedIn's free accounts take 200). */
+export const WARMUP_NOTE_MAX = 200;
+/** The longest follow-up kept for after the accept. */
+export const WARMUP_FOLLOW_UP_MAX = 2000;
 /** budget.ts: the day's profile views for one student across all of Orbit; a warm-up view counts toward it */
 const PROFILE_VIEWS_CAP = 'unipile_profile_views_daily';
 
@@ -139,7 +149,14 @@ type WarmupRow = {
   timezone: string | null;
   warm_up_days: number | null;
   started_at: Date | string | null;
+  note?: string | null;
+  follow_up?: string | null;
+  needs_request?: boolean | null;
+  activity?: string | null;
 };
+
+/** Whether a run takes the two-day warm-up: yes unless their posts said they are not active (or could not be read). */
+const activeRun = (row: Pick<WarmupRow, 'activity'>) => !row.activity || row.activity === 'active';
 
 const isoOf = (v: Date | string | null | undefined): string | undefined =>
   v == null ? undefined : (v instanceof Date ? v : new Date(v)).toISOString();
@@ -148,10 +165,10 @@ function previewOf(row: WarmupRow, now: Date, tz: string, random: () => number):
   const hasPost = !!row.post_id;
   const sched = autoWarmUpSchedule({
     now,
-    warmUpDays: row.warm_up_days ?? undefined,
     tz,
     hasPost,
-    withComment: hasPost,
+    needsRequest: row.needs_request !== false,
+    active: activeRun(row),
     random,
   });
   return {
@@ -186,7 +203,10 @@ export async function previewWarmup(
   s: Services,
   userId: string,
   personId: string,
-  opts: { warmUpDays?: number } = {},
+  opts: {
+    /** false: the browser knows they can be messaged already, so the run ends with the message, not a request */
+    needsRequest?: boolean;
+  } = {},
 ): Promise<WarmUpPreviewResult> {
   const db = s.db;
   const now = s.now();
@@ -204,16 +224,20 @@ export async function previewWarmup(
   });
   if (!person) return { ok: false, reason: 'unknown_person' };
   if (person.is_self || person.do_not_contact || person.hidden_at) return { ok: false, reason: 'blocked' };
+  // someone who reads as pitching the student gets no request from Orbit, so no warm-up either
+  const [state] = await db.sql<{ pitch: boolean; connected: boolean; activity: LinkedinActivityMark | null }>`
+    select coalesce(cold_pitch ->> 'verdict' = 'pitch', false) as pitch,
+           (linkedin_connected_on is not null) as connected, linkedin_activity as activity
+      from orbit.people where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+  if (state?.pitch) return { ok: false, reason: 'blocked' };
+  // a connection needs no request, whatever the browser thought
+  const needsRequest = state?.connected ? false : opts.needsRequest !== false;
   const slug = person.linkedin_slug ?? undefined;
   const identifier = person.linkedin_member_id ?? slug;
   if (!identifier) return { ok: false, reason: 'no_profile' };
   const running = await runningFor(db, userId, personId);
   if (running) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, running) };
   const tz = validZone(u.timezone) ?? DEFAULT_ZONE;
-  const days =
-    typeof opts.warmUpDays === 'number' && Number.isFinite(opts.warmUpDays)
-      ? Math.round(opts.warmUpDays)
-      : undefined;
 
   const [kept] = await db.sql<WarmupRow>`
     select * from orbit.warmups
@@ -222,9 +246,9 @@ export async function previewWarmup(
        and created_at > ${new Date(now.getTime() - PREVIEW_REUSE_MS)}::timestamptz
      order by created_at desc limit 1`;
   if (kept) {
-    if (days !== undefined && days !== kept.warm_up_days) {
-      await db.sql`update orbit.warmups set warm_up_days = ${days}::smallint where id = ${kept.id}::uuid`;
-      kept.warm_up_days = days;
+    if (needsRequest !== (kept.needs_request !== false)) {
+      await db.sql`update orbit.warmups set needs_request = ${needsRequest} where id = ${kept.id}::uuid`;
+      kept.needs_request = needsRequest;
     }
     return { ok: true, preview: previewOf(kept, now, tz, s.random) };
   }
@@ -260,10 +284,29 @@ export async function previewWarmup(
       () => undefined,
     );
   }
-  const posts = await engage.posts(accountId, memberId, { limit: POSTS_READ });
-  if (!posts.ok && posts.kind !== 'not_found') return { ok: false, reason: refusalOf(posts) };
-  if (posts.ok) await countCall(db, accountId, 'posts');
-  const candidates = posts.ok ? warmUpPostCandidates(posts.value, now) : [];
+  // Is a warm-up worth it (core warmup/activity.ts)? Only for someone active on LinkedIn. A verdict from the last two
+  // weeks that says they are not is believed, and their posts are not read again; otherwise this one read of their
+  // posts, which also finds the post to like, decides, and the verdict is kept on the person.
+  const known = activityMarkFresh(state?.activity, now) ? state!.activity!.verdict : undefined;
+  let activity: 'active' | 'quiet' | 'unknown';
+  let candidates: ReturnType<typeof warmUpPostCandidates> = [];
+  if (known === 'quiet') activity = 'quiet';
+  else {
+    const posts = await engage.posts(accountId, memberId, { limit: POSTS_READ });
+    // the account needs the student, or LinkedIn says slow down: nothing starts. Any other failed read (a private
+    // profile, LinkedIn down): they are treated as not active, the run carries on, and it says so.
+    if (!posts.ok && ['account', 'rate_limited', 'busy', 'off', 'unconfigured'].includes(posts.kind))
+      return { ok: false, reason: refusalOf(posts) };
+    if (posts.ok) {
+      await countCall(db, accountId, 'posts');
+      const mark = linkedinActivityMark(posts.value, now);
+      activity = mark.verdict;
+      await db.sql`
+        update orbit.people set linkedin_activity = ${mark}::jsonb
+         where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+      if (activity === 'active') candidates = warmUpPostCandidates(posts.value, now);
+    } else activity = 'unknown';
+  }
   const words = candidates.length
     ? await writeWarmupWords(s.claude, {
         userId,
@@ -291,36 +334,72 @@ export async function previewWarmup(
   if (meanwhile) return { ok: true, preview: previewOf(meanwhile, now, tz, s.random) };
   const [row] = await db.sql<WarmupRow>`
     insert into orbit.warmups (user_id, person_id, status, linkedin_account, target_member_id, target_slug,
-                               post_id, post_url, post_excerpt, post_topic, post_at, comment_draft, warm_up_days,
-                               timezone)
+                               post_id, post_url, post_excerpt, post_topic, post_at, comment_draft, timezone,
+                               needs_request, activity)
     values (${userId}::uuid, ${personId}::uuid, 'preview', ${accountId}, ${memberId}, ${slug ?? null},
             ${words?.post.id ?? null}, ${words?.post.url ?? null}, ${words?.excerpt ?? null},
             ${words?.topic ?? null}, ${words?.post.at ?? null}::timestamptz, ${words?.comment ?? null},
-            ${days ?? null}::smallint, ${tz})
+            ${tz}, ${needsRequest}, ${activity})
     returning *`;
   return { ok: true, preview: previewOf(row!, now, tz, s.random) };
 }
 
+/** The note and the follow-up as they are stored: trimmed, null when empty; an error when one is too long. */
+function wordsOf(input: { note?: unknown; followUp?: unknown }): {
+  note?: string | null;
+  followUp?: string | null;
+} {
+  const one = (v: unknown, max: number, what: string): string | null | undefined => {
+    if (v === undefined) return undefined;
+    if (v === null) return null;
+    if (typeof v !== 'string') throw badRequest(`${what} is text, or null for none`);
+    const t = v.trim();
+    if (t.length > max) throw badRequest(`Keep ${what} under ${max} characters.`);
+    return t || null;
+  };
+  return {
+    note: one(input.note, WARMUP_NOTE_MAX, 'the note'),
+    followUp: one(input.followUp, WARMUP_FOLLOW_UP_MAX, 'the follow-up'),
+  };
+}
+
 /**
- * Start on a preview. `comment` is the text the student approved (null: they left it out); unset, the comment Orbit
- * drafted waits for their OK on the plan and is posted only once they give it. A preview that is gone (made again in
- * another tab, or too old) is made again for `personId`, so a Start never fails for want of it.
+ * Start on a preview: the steps are scheduled over two calendar days (core `autoWarmUpSchedule`) and the run is under
+ * way. `note` and `followUp` are the words of the request and of the message after the accept, as the student saw
+ * them when they pressed Warm up; they can also be set a moment later, or changed, with setWarmupWords. A preview
+ * that is gone (made again in another tab, or too old) is made again for `personId`, so a Start never fails for want
+ * of it. No comment is scheduled: `comment` is accepted from an older browser and ignored.
  */
 export async function startWarmup(
   s: Services,
   userId: string,
-  input: { warmupId?: string; personId?: string; comment?: string | null; source?: string },
+  input: {
+    warmupId?: string;
+    personId?: string;
+    comment?: string | null;
+    source?: string;
+    note?: string | null;
+    followUp?: string | null;
+    needsRequest?: boolean;
+  },
 ): Promise<WarmUpStartResult> {
   const db = s.db;
   const now = s.now();
+  const words = wordsOf(input);
+  const again = () =>
+    goWarmup(s, userId, input.personId ?? '', {
+      source: input.source,
+      note: input.note,
+      followUp: input.followUp,
+      needsRequest: input.needsRequest,
+    });
   const [row] = input.warmupId
     ? await db.sql<WarmupRow>`
         select * from orbit.warmups where id = ${input.warmupId}::uuid and user_id = ${userId}::uuid`
     : [];
   if (!row) {
-    // the plan the browser held is gone: make it again for the person. Words approved for that plan are not carried
-    // over (the post may differ); the new draft waits for the OK like any other.
-    if (input.personId) return goWarmup(s, userId, input.personId, { source: input.source });
+    // the plan the browser held is gone: make it again for the person
+    if (input.personId) return again();
     throw new HttpError(404, 'not_found', 'That warm-up plan is gone. Start it again.');
   }
   if (row.status !== 'preview') {
@@ -328,7 +407,12 @@ export async function startWarmup(
     // pressed twice: the run that is already under way is the answer
     if (row.status === 'running' && run) return { ok: true, run };
     // a run of this person's that is over: a new one is made for them
-    return goWarmup(s, userId, row.person_id, { source: input.source });
+    return goWarmup(s, userId, row.person_id, {
+      source: input.source,
+      note: input.note,
+      followUp: input.followUp,
+      needsRequest: input.needsRequest,
+    });
   }
   const u = await loadUserRow(db, userId);
   if (!AUTO_WARMUP_ENABLED || u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
@@ -339,41 +423,35 @@ export async function startWarmup(
   // LinkedIn since, and the plan is made again from it (the browser's one click, /warmups/go, does that itself)
   if (acct!.accountId !== row.linkedin_account) return { ok: false, reason: 'not_connected' };
   const [p] = await db.sql<{ gone: boolean; connected: boolean }>`
-    select (deleted_at is not null or merged_into is not null or hidden_at is not null or do_not_contact or is_self) as gone,
+    select (deleted_at is not null or merged_into is not null or hidden_at is not null or do_not_contact or is_self
+            or coalesce(cold_pitch ->> 'verdict' = 'pitch', false)) as gone,
            (linkedin_connected_on is not null) as connected
       from orbit.people where id = ${row.person_id}::uuid and user_id = ${userId}::uuid`;
   if (!p || p.gone) return { ok: false, reason: 'blocked' };
   const running = await runningFor(db, userId, row.person_id);
   if (running) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, running) };
 
-  const comment = input.comment;
-  if (comment !== undefined && comment !== null) {
-    if (typeof comment !== 'string') throw badRequest('comment is text, or null to leave it out');
-    if (!row.post_id) throw badRequest('There is no post to comment on.');
-    const wrong = approvedCommentError(comment);
-    if (wrong) throw badRequest(wrong);
-  }
-  // decided at Start (words, or left out), or waiting for the OK: then the step is there only when Orbit drafted
-  // words to OK
-  const decided = comment !== undefined;
-  const withComment = !!row.post_id && (decided ? comment !== null : !!row.comment_draft);
+  const needsRequest = !p.connected && row.needs_request !== false;
   const tz = validZone(u.timezone) ?? DEFAULT_ZONE;
   const sched = autoWarmUpSchedule({
     now,
-    warmUpDays: row.warm_up_days ?? undefined,
     tz,
     hasPost: !!row.post_id,
-    withComment,
+    needsRequest,
+    active: activeRun(row),
     random: s.random,
   });
+  // someone who gets no request has no note and no follow-up after an accept
+  const note = needsRequest ? (words.note ?? null) : null;
+  const followUp = needsRequest ? (words.followUp ?? null) : null;
   try {
     await db.begin(async (tx) => {
       const started = await tx.sql`
         update orbit.warmups
-           set status = 'running', comment = ${comment ?? null},
-               comment_approved_at = ${decided ? now : null}::timestamptz,
-               started_at = ${now}::timestamptz, ready_at = ${sched.readyAt}::timestamptz, timezone = ${tz},
-               connected_at_start = ${p.connected}
+           set status = 'running', started_at = ${now}::timestamptz, ready_at = ${sched.readyAt}::timestamptz,
+               timezone = ${tz}, connected_at_start = ${p.connected}, needs_request = ${needsRequest},
+               note = ${note}, follow_up = ${followUp},
+               words_at = ${note !== null || followUp !== null ? now : null}::timestamptz
          where id = ${row.id}::uuid and status = 'preview'
         returning id`;
       if (!started.length) throw new HttpError(409, 'conflict', 'that warm-up was already started');
@@ -388,11 +466,12 @@ export async function startWarmup(
                   personId: row.person_id,
                   steps: sched.steps.map((x) => x.kind),
                   ...(input.source ? { source: input.source } : {}),
-                  // the student approved these exact words (their length is kept here, the words on the row)
-                  commentApproved: typeof comment === 'string',
-                  commentWaiting: !decided && withComment,
-                  commentChars: comment?.length ?? 0,
-                  commentEdited: typeof comment === 'string' && comment !== row.comment_draft,
+                  // the press of Warm up approves the request and these words (their lengths are kept here, the
+                  // words on the row)
+                  request: needsRequest,
+                  ...(row.activity ? { activity: row.activity } : {}),
+                  noteChars: note?.length ?? 0,
+                  followUpChars: followUp?.length ?? 0,
                 }}::jsonb)`;
     });
   } catch (e) {
@@ -417,16 +496,24 @@ export async function goWarmup(
   s: Services,
   userId: string,
   personId: string,
-  opts: { warmUpDays?: number; source?: string } = {},
+  opts: { source?: string; note?: string | null; followUp?: string | null; needsRequest?: boolean } = {},
 ): Promise<WarmUpStartResult> {
+  // words that are too long are refused before anything is read or started
+  wordsOf(opts);
   const running = await runningFor(s.db, userId, personId);
   if (running) {
     const run = await loadWarmupRun(s.db, userId, running);
     if (run) return { ok: true, run, already: true };
   }
-  const p = await previewWarmup(s, userId, personId, { warmUpDays: opts.warmUpDays });
+  const p = await previewWarmup(s, userId, personId, { needsRequest: opts.needsRequest });
   if (!p.ok) return p.reason === 'running' && p.run ? { ok: true, run: p.run, already: true } : p;
-  const r = await startWarmup(s, userId, { warmupId: p.preview.id, source: opts.source });
+  const r = await startWarmup(s, userId, {
+    warmupId: p.preview.id,
+    source: opts.source,
+    note: opts.note,
+    followUp: opts.followUp,
+    needsRequest: opts.needsRequest,
+  });
   return !r.ok && r.reason === 'running' && r.run ? { ok: true, run: r.run, already: true } : r;
 }
 
@@ -502,6 +589,89 @@ export async function approveWarmupComment(
   return { ok: true, run: (await run())! };
 }
 
+/**
+ * The student's change to the request's note or to the follow-up, on a running warm-up, any time before the request
+ * goes. What they save is what goes: saving is their approval of the new words (the audit row holds it, by `user`).
+ * A field left out stays as it is; null or empty clears it (no note, or no follow-up).
+ */
+export async function setWarmupWords(
+  s: Pick<Services, 'db' | 'now'>,
+  userId: string,
+  input: { warmupId?: string; personId?: string; note?: string | null; followUp?: string | null },
+): Promise<WarmUpWordsResult> {
+  const db = s.db;
+  const now = s.now();
+  const [row] = input.warmupId
+    ? await db.sql<{ id: string; status: string; note: string | null; follow_up: string | null }>`
+        select id, status, note, follow_up from orbit.warmups
+         where id = ${input.warmupId}::uuid and user_id = ${userId}::uuid`
+    : await db.sql<{ id: string; status: string; note: string | null; follow_up: string | null }>`
+        select id, status, note, follow_up from orbit.warmups
+         where user_id = ${userId}::uuid and person_id = ${input.personId ?? null}::uuid and status = 'running'`;
+  if (!row || row.status === 'preview') return { ok: false, reason: 'gone' };
+  const run = () => loadWarmupRun(db, userId, row.id);
+  if (typeof input.note === 'string' && input.note.trim().length > WARMUP_NOTE_MAX)
+    return { ok: false, reason: 'too_long', run: await run() };
+  const words = wordsOf(input);
+  const note = words.note === undefined ? row.note : words.note;
+  const followUp = words.followUp === undefined ? row.follow_up : words.followUp;
+  // only while the request still waits: once its step is claimed, the words it carries are the ones it read
+  const set = await db.sql`
+    update orbit.warmups w set note = ${note}, follow_up = ${followUp}, words_at = ${now}::timestamptz, rev = rev + 1
+     where w.id = ${row.id}::uuid and w.status = 'running'
+       and exists (select 1 from orbit.warmup_steps x
+                    where x.warmup_id = w.id and x.kind = 'connect' and x.status = 'pending')
+    returning id`;
+  if (!set.length) return { ok: false, reason: 'too_late', run: await run() };
+  await db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'user', 'warmup.words', 'warmups', ${row.id},
+            ${{ noteChars: note?.length ?? 0, followUpChars: followUp?.length ?? 0 }}::jsonb)`;
+  return { ok: true, run: (await run())! };
+}
+
+/**
+ * "Send request now": the warm-up steps that have not run are left out, and the last step (the request, or the
+ * message for someone who needs none) is due at once. It still goes through everything a request goes through, at
+ * the next look of the schedule: daytime hours, the caps, the spacing, the stop buttons.
+ */
+export async function sendWarmupNow(
+  s: Pick<Services, 'db' | 'now'>,
+  userId: string,
+  target: { warmupId?: string; personId?: string },
+): Promise<WarmUpWordsResult> {
+  const db = s.db;
+  const now = s.now();
+  const [row] = target.warmupId
+    ? await db.sql<{ id: string; status: string }>`
+        select id, status from orbit.warmups where id = ${target.warmupId}::uuid and user_id = ${userId}::uuid`
+    : await db.sql<{ id: string; status: string }>`
+        select id, status from orbit.warmups
+         where user_id = ${userId}::uuid and person_id = ${target.personId ?? null}::uuid and status = 'running'`;
+  if (!row || row.status === 'preview') return { ok: false, reason: 'gone' };
+  const run = () => loadWarmupRun(db, userId, row.id);
+  const moved = await db.begin(async (tx) => {
+    const last = await tx.sql`
+      update orbit.warmup_steps x set due_at = least(x.due_at, ${now}::timestamptz), note = null
+       where x.warmup_id = ${row.id}::uuid and x.kind in ('connect', 'message') and x.status = 'pending'
+         and exists (select 1 from orbit.warmups w where w.id = x.warmup_id and w.status = 'running')
+      returning x.id`;
+    if (!last.length) return false;
+    await tx.sql`
+      update orbit.warmup_steps set status = 'skipped', note = 'sent_sooner', ran_at = ${now}::timestamptz
+       where warmup_id = ${row.id}::uuid and kind not in ('connect', 'message') and status = 'pending'`;
+    await tx.sql`
+      update orbit.warmups set ready_at = least(ready_at, ${now}::timestamptz), rev = rev + 1
+       where id = ${row.id}::uuid`;
+    await tx.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'user', 'warmup.send_now', 'warmups', ${row.id}, '{}'::jsonb)`;
+    return true;
+  });
+  if (!moved) return { ok: false, reason: 'too_late', run: await run() };
+  return { ok: true, run: (await run())! };
+}
+
 /** The student's Stop. True when a run was under way and is now stopped. */
 export async function stopWarmup(
   s: Pick<Services, 'db' | 'now'>,
@@ -573,6 +743,8 @@ const CALL_KIND: Record<WarmUpAutoKind, string> = {
   view_profile: 'profile',
   react_post: 'reaction',
   comment_post: 'comment',
+  connect: 'invite',
+  message: 'none',
 };
 
 /**
@@ -601,6 +773,15 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
     return { kind: 'waiting', why, until: until.toISOString() };
   };
   const tomorrow = () => nextWorkingDaySlot(now, tz, s.random);
+  /** a limit is full: the step moves to tomorrow and says so, which is the only way a warm-up runs past day 2 */
+  const moved = async (why: string): Promise<StepOutcome> => {
+    const until = tomorrow();
+    await db.sql`
+      update orbit.warmup_steps set due_at = ${until}::timestamptz, note = 'moved_limit'
+       where id = ${stepId}::uuid and status = 'pending'`;
+    await touch(db, st.warmup_id);
+    return { kind: 'waiting', why, until: until.toISOString() };
+  };
 
   // 0. the owner's stop button (switches.ts `warmups`): while it is off no step acts. The step stays pending with
   //    no try counted, is looked at again in a few minutes, and carries on when the switch is on again.
@@ -619,6 +800,28 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
     await stopRun(db, userId, st.warmup_id, stop.reason, now);
     return { kind: 'stopped', reason: stop.reason };
   }
+  // someone the student can already message: nothing is sent. The run ends here, and their message is theirs to
+  // send from Drafts.
+  if (st.kind === 'message') {
+    await db.sql`
+      update orbit.warmup_steps set status = 'done', note = 'message_ready', ran_at = ${now}::timestamptz
+       where id = ${stepId}::uuid and status = 'pending'`;
+    await finishIfOver(s, userId, st.warmup_id, now);
+    return { kind: 'done' };
+  }
+  if (st.kind === 'connect') {
+    // never a request to someone who reads as pitching the student (do not contact and hidden stopped the run above)
+    const [cp] = await db.sql<{ pitch: boolean }>`
+      select coalesce(cold_pitch ->> 'verdict' = 'pitch', false) as pitch
+        from orbit.people where id = ${st.person_id}::uuid and user_id = ${userId}::uuid`;
+    if (cp?.pitch) {
+      await stopRun(db, userId, st.warmup_id, 'cold_pitch', now);
+      return { kind: 'stopped', reason: 'cold_pitch' };
+    }
+    // the owner's stop buttons for sends: no request goes while either is off; it is looked at again in a few minutes
+    if (!(await actionOn(db, 'sends')) || !(await actionOn(db, 'auto_sends')))
+      return defer('sends_paused', new Date(now.getTime() + SWITCH_RECHECK_SEC * 1000));
+  }
   // the comment goes only with the student's OK of its exact words: none by now, and it is skipped quietly (the view
   // and the like still happen)
   if (st.kind === 'comment_post' && st.comment === null)
@@ -629,18 +832,27 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
   if (acct?.status !== 'active' || !acct.accountId || acct.accountId !== st.linkedin_account)
     return defer('account', tomorrow());
   const accountId = acct.accountId;
-  // 3. working hours only, in the student's time zone
+  // 3. daytime hours only, in the student's time zone
   if (!inWorkingHours(now, tz)) return defer('hours', whenWorking(now, tz, s.random));
   const engage = warmupClient(s);
   if (!engage.configured) return defer('unconfigured', tomorrow());
   // 4. a step that already had its tries (a worker died under the last one) is closed, not tried a third time
   if (st.attempts >= WARMUP_AUTO_CAPS.maxAttempts) {
     const ambiguousComment = st.kind === 'comment_post' && lastTryUnsure(st);
-    return skip(ambiguousComment ? 'unconfirmed' : 'failed');
+    return skip(st.kind === 'connect' ? 'request_refused' : ambiguousComment ? 'unconfirmed' : 'failed');
   }
-  if (st.kind !== 'view_profile' && !st.post_id) return skip('post_gone');
+  if ((st.kind === 'react_post' || st.kind === 'comment_post') && !st.post_id) return skip('post_gone');
   const target = st.target_member_id ?? st.target_slug;
   if (st.kind === 'view_profile' && !target) return skip('no_profile');
+  if (st.kind === 'connect') {
+    if (!target) return skip('request_refused');
+    // the week's requests from warm-ups (the day's are counted under the lock below)
+    const [wk] = await db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.warmup_actions
+       where user_id = ${userId}::uuid and kind = 'connect' and step_id is distinct from ${stepId}::uuid
+         and at > ${new Date(now.getTime() - 7 * 86_400_000)}::timestamptz`;
+    if (Number(wk?.n ?? 0) >= WARMUP_AUTO_CAPS.connectsPerWeek) return moved('week_cap');
+  }
   // 5. the day's profile views across all of Orbit (budget.ts): over it, the view waits for tomorrow
   if (st.kind === 'view_profile') {
     const verdict = await checkBudget(
@@ -659,10 +871,11 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
     returning attempts`;
   if (!claimed.length) return { kind: 'nothing', why: 'another job has it' };
   const attempt = Number(claimed[0]!.attempts);
-  const unclaim = async (until: Date) => {
+  const unclaim = async (until: Date, note: WarmUpStepNote | null = null) => {
     await db.sql`
       update orbit.warmup_steps
-         set status = 'pending', attempts = greatest(attempts - 1, 0), claimed_at = null, due_at = ${until}::timestamptz
+         set status = 'pending', attempts = greatest(attempts - 1, 0), claimed_at = null, due_at = ${until}::timestamptz,
+             note = coalesce(${note}, note)
        where id = ${stepId}::uuid and status = 'running'`;
     await touch(db, st.warmup_id);
   };
@@ -671,7 +884,8 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
   const [take] = await db.sql<{ allowed: boolean; reason: string | null; retry_at: Date | string | null }>`
     select allowed, reason, retry_at from orbit.warmup_take(
       ${userId}::uuid, ${st.person_id}::uuid, ${stepId}::uuid, ${st.kind}, ${accountId},
-      ${dayStart}::timestamptz, ${WARMUP_AUTO_CAPS.perDay[st.kind]}::int, ${WARMUP_AUTO_CAPS.minGapSeconds}::int,
+      ${dayStart}::timestamptz, ${WARMUP_AUTO_CAPS.perDay[st.kind as Exclude<WarmUpAutoKind, 'message'>]}::int,
+      ${WARMUP_AUTO_CAPS.minGapSeconds}::int,
       ${WARMUP_AUTO_CAPS.perPersonPerDay}::int, ${now}::timestamptz)`;
   if (!take?.allowed) {
     // too soon after the last action: once the gap has passed, plus a random extra; a full day or a person who
@@ -681,12 +895,108 @@ export async function runWarmupStep(s: Services, userId: string, stepId: string)
         ? new Date(new Date(take.retry_at).getTime() - WARMUP_AUTO_CAPS.minGapSeconds * 1000)
         : undefined;
     const until = lastAt ? whenWorking(afterGap(lastAt, now, s.random), tz, s.random) : tomorrow();
-    await unclaim(until);
+    // a request a full day moved says so on the plan
+    await unclaim(until, !lastAt && st.kind === 'connect' ? 'moved_limit' : null);
     return { kind: 'waiting', why: take?.reason ?? 'cap', until: until.toISOString() };
   }
   /** the action was not made after all (no call left this machine): it is not counted */
   const untake = () =>
     db.sql`delete from orbit.warmup_actions where step_id = ${stepId}::uuid and at = ${now}::timestamptz`;
+
+  // 8a. the connection request: the run's last step, and the one thing a run sends (request.ts)
+  if (st.kind === 'connect') {
+    // the words as they stand now that the step is claimed (a change saved a moment ago is the one that goes)
+    const [w] = await db.sql<{ note: string | null; follow_up: string | null }>`
+      select note, follow_up from orbit.warmups where id = ${st.warmup_id}::uuid`;
+    let out: RequestOutcome;
+    try {
+      out = await sendWarmupRequest(
+        s,
+        userId,
+        {
+          warmupId: st.warmup_id,
+          personId: st.person_id,
+          accountId,
+          memberId: st.target_member_id,
+          slug: st.target_slug,
+          note: w?.note ?? null,
+          followUp: w?.follow_up ?? null,
+        },
+        now,
+      );
+    } catch (e) {
+      // it broke off somewhere: the once-per-person marker says whether a request may have left, on the next try
+      out = { kind: 'later', error: e instanceof Error ? e.message.slice(0, 120) : 'error' };
+    }
+    const close = async (status: 'done' | 'skipped', note: WarmUpStepNote | null): Promise<void> => {
+      await db.sql`
+        update orbit.warmup_steps set status = ${status}, ran_at = ${now}::timestamptz, note = ${note}
+         where id = ${stepId}::uuid and status = 'running'`;
+      await finishIfOver(s, userId, st.warmup_id, now);
+    };
+    switch (out.kind) {
+      case 'sent':
+        await countCall(db, accountId, CALL_KIND.connect);
+        await record({ ok: true, ...(out.blank ? { blank: true } : {}) });
+        await close('done', out.blank ? 'sent_no_note' : null);
+        return { kind: 'done' };
+      case 'already':
+        await untake();
+        await record({ ok: true, already: true });
+        await close('done', 'already_requested');
+        return { kind: 'done' };
+      case 'unconfirmed':
+        await countCall(db, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: 'unconfirmed', ambiguous: true });
+        await close('done', 'request_unconfirmed');
+        return { kind: 'done' };
+      case 'connected':
+        await untake();
+        await record({ ok: false, error: 'already_connected' });
+        await stopRun(db, userId, st.warmup_id, 'connected', now);
+        return { kind: 'stopped', reason: 'connected' };
+      case 'restricted':
+        // LinkedIn is limiting the account: the run stops, nothing else goes, and the student is told in one line
+        await countCall(db, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: out.error });
+        await stopRun(db, userId, st.warmup_id, 'linkedin_restricted', now);
+        return { kind: 'stopped', reason: 'linkedin_restricted' };
+      case 'sign_in':
+        await countCall(db, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: out.error });
+        return needsStudent();
+      case 'cap': {
+        // Orbit's own count of requests (SEND_CAPS, requests sent by hand too) is full: tomorrow, and it says so
+        await untake();
+        const until = tomorrow();
+        await unclaim(until, 'moved_limit');
+        return { kind: 'waiting', why: out.error, until: until.toISOString() };
+      }
+      case 'later': {
+        await untake();
+        await record({ ok: false, error: out.error });
+        if (out.error === 'request_in_flight') {
+          // another call holds the marker: looked at again shortly, no try counted
+          const until = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1000);
+          await unclaim(until);
+          return { kind: 'waiting', why: out.error, until: until.toISOString() };
+        }
+        if (attempt < WARMUP_AUTO_CAPS.maxAttempts) {
+          const until = retrySlot(now, tz, s.random);
+          await db.sql`
+            update orbit.warmup_steps set status = 'pending', claimed_at = null, due_at = ${until}::timestamptz
+             where id = ${stepId}::uuid and status = 'running'`;
+          await touch(db, st.warmup_id);
+          return { kind: 'retry', error: out.error, until: until.toISOString() };
+        }
+        return finishSkip('request_refused');
+      }
+      default:
+        await countCall(db, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: out.error });
+        return finishSkip('request_refused');
+    }
+  }
 
   // 8. the action itself
   let r: WarmupResult<unknown>;
@@ -865,15 +1175,55 @@ export async function finishIfOver(
   const [p] = await db.sql<{ first_name: string | null; display_name: string }>`
     select first_name, display_name from orbit.people where id = ${personId}::uuid`;
   const [n] = await db.sql<{ ran: number }>`
-    select count(*)::int as ran from orbit.warmup_steps where warmup_id = ${warmupId}::uuid and status = 'done'`;
+    select count(*)::int as ran from orbit.warmup_steps
+     where warmup_id = ${warmupId}::uuid and status = 'done' and kind <> 'message'`;
+  // how it ended: the request went (or was already out), their message is ready, or the request is theirs to send
+  const [last] = await db.sql<{ kind: string; status: string; note: string | null }>`
+    select kind, status, note from orbit.warmup_steps
+     where warmup_id = ${warmupId}::uuid and kind in ('connect', 'message') order by seq desc limit 1`;
+  // the follow-up kept for after the accept, when there is one
+  const [kept] = await db.sql<{ id: string }>`
+    select id from orbit.drafts
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and via ->> 'warmupId' = ${warmupId} limit 1`;
   const name = p ? firstNameOf(p) : 'them';
   const ran = Number(n?.ran ?? 0);
+  const said =
+    last?.kind === 'connect' && last.status === 'done'
+      ? last.note === 'already_requested'
+        ? {
+            title: `Orbit finished the warm-up for ${name}`,
+            body: 'A connection request to them was already waiting.',
+          }
+        : last.note === 'request_unconfirmed'
+          ? {
+              title: `Check your request to ${name} on LinkedIn`,
+              body: 'LinkedIn did not confirm it. Orbit did not send it twice.',
+            }
+          : {
+              title: `Orbit sent ${name} your connection request`,
+              body: kept
+                ? 'Your follow-up goes a few minutes after they accept.'
+                : 'It went from your LinkedIn.',
+            }
+      : last?.kind === 'connect'
+        ? {
+            title: `Orbit finished the warm-up for ${name}`,
+            body: 'LinkedIn did not take the request. You can send it yourself.',
+          }
+        : last?.kind === 'message'
+          ? { title: `Your message to ${name} is ready`, body: 'It is in Drafts for you to send.' }
+          : ran > 0
+            ? {
+                title: `Orbit finished the warm-up for ${name}`,
+                body: 'Your connection request is ready to send.',
+              }
+            : {
+                title: `Orbit could not run the warm-up for ${name}`,
+                body: 'You can still send them a request without it.',
+              };
   await db.sql`
     insert into orbit.notifications (user_id, kind, title, body, link)
-    values (${userId}::uuid, 'system',
-            ${ran > 0 ? `Orbit finished the warm-up for ${name}` : `Orbit could not run the warm-up for ${name}`},
-            ${ran > 0 ? 'Your first message is ready to write.' : 'You can still write to them without it.'},
-            ${`/people/${personId}`})`;
+    values (${userId}::uuid, 'system', ${said.title}, ${said.body}, ${`/people/${personId}`})`;
   await db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'system', 'warmup.done', 'warmups', ${warmupId}, ${{ stepsRan: ran }}::jsonb)`;

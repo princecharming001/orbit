@@ -18,6 +18,8 @@ export const WARMUP_PRIVATE_COLUMNS = [
   'warm_up_days',
   'notified_at',
   'rev',
+  'needs_request',
+  'words_at',
 ];
 
 /** SQL over alias t (orbit.warmups): the run's steps as a jsonb array under `steps`, in order. */
@@ -69,9 +71,18 @@ export function warmupRunFrom(r: Record<string, unknown>): WarmUpRun {
         }
       : {}),
     comment: typeof r.comment === 'string' ? r.comment : null,
-    // the draft only while it waits for the OK: once decided, the approved words are the comment
-    ...(text(r.commentDraft) && !isoOf(r.commentApprovedAt) ? { commentDraft: text(r.commentDraft) } : {}),
+    // the draft only while it waits for the OK, on a run that has a comment step to wait for (a run of today has
+    // none): once decided, the approved words are the comment
+    ...(text(r.commentDraft) && !isoOf(r.commentApprovedAt) && steps.some((x) => x.kind === 'comment_post')
+      ? { commentDraft: text(r.commentDraft) }
+      : {}),
     ...(isoOf(r.commentApprovedAt) ? { commentApprovedAt: isoOf(r.commentApprovedAt) } : {}),
+    // the request's note and the follow-up, as they stand (null: none)
+    note: typeof r.note === 'string' && r.note ? r.note : null,
+    followUp: typeof r.followUp === 'string' && r.followUp ? r.followUp : null,
+    ...(r.activity === 'active' || r.activity === 'quiet' || r.activity === 'unknown'
+      ? { activity: r.activity }
+      : {}),
     steps,
     startedAt: started,
     readyAt: isoOf(r.readyAt) ?? started,

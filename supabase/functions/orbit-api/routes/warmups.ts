@@ -1,19 +1,20 @@
 /**
- * The automated LinkedIn warm-up (docs/plan/13-linkedin-warm-up.md §8, _shared/warmup/warmup.ts):
- *   POST /warmups/go {personId, source?, warmUpDays?}  → {ok: true, run, already?} | {ok: false, reason}
- *        the one click: makes the plan (or reuses a fresh one) and starts it in one call. The profile view and the
- *        like are scheduled; the comment Orbit drafted waits for the student's OK (/warmups/comment). A run already
- *        under way for the person is the answer, marked `already`.
- *   POST /warmups/preview {personId, warmUpDays?}  → {ok: true, preview} | {ok: false, reason, run?}
- *        reads the person's recent posts once from the student's own LinkedIn, picks one and drafts the comment.
- *        Nothing is scheduled and nothing is posted. A fresh preview is answered again as it is.
- *   POST /warmups/start {warmupId, personId?, comment?} → {ok: true, run} | {ok: false, reason, run?}
- *        `comment` is the text the student approved (edited or not), or null to leave it out; unset, the drafted
- *        comment waits for the OK. It is stored as it came and is the only text the run ever posts. A preview that
- *        is gone is made again for `personId`.
+ * The warm-up Orbit runs (docs/plan/13-linkedin-warm-up.md §8, _shared/warmup/warmup.ts):
+ *   POST /warmups/go {personId, source?, note?, followUp?, needsRequest?}  → {ok: true, run, already?} | {ok: false, reason}
+ *        the one press of Warm up: makes the plan (or reuses a fresh one) and starts it in one call. Day 1 the
+ *        profile view and the like, day 2 the connection request with `note`; `followUp` is kept for after the
+ *        accept. `needsRequest: false` (they can be messaged already) ends the run with their message instead. A run
+ *        already under way for the person is the answer, marked `already`.
+ *   POST /warmups/words {warmupId | personId, note?, followUp?}  → {ok: true, run} | {ok: false, reason, run?}
+ *        the student's change to the note (at most 200 characters) or the follow-up, before the request goes.
+ *   POST /warmups/now {warmupId | personId}  → {ok: true, run} | {ok: false, reason, run?}
+ *        "Send request now": the steps before the request are left out and the request is due at once.
+ *   POST /warmups/preview {personId, needsRequest?}  → {ok: true, preview} | {ok: false, reason, run?}
+ *        reads the person's recent posts once from the student's own LinkedIn and picks one. Nothing is scheduled.
+ *   POST /warmups/start {warmupId, personId?, note?, followUp?} → {ok: true, run} | {ok: false, reason, run?}
+ *        starts a preview. A preview that is gone is made again for `personId`.
  *   POST /warmups/comment {warmupId, comment}       → {ok: true, run} | {ok: false, reason, run?}
- *        the student's OK of the exact words (the draft or their edit), or null to skip the comment, before its
- *        step is due. Stored once; never changed after.
+ *        a run from before posted a comment the student approved: their OK of the exact words, or null to skip it.
  *   POST /warmups/stop {warmupId | personId}        → {stopped, run?}
  *   POST /warmups/told {warmupId}                   → {ok}: the student saw that it is done
  */
@@ -23,17 +24,29 @@ import {
   goWarmup,
   markWarmupTold,
   previewWarmup,
+  sendWarmupNow,
+  setWarmupWords,
   startWarmup,
   stopWarmup,
 } from '../../_shared/warmup/warmup.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, uuid } from './body.ts';
 
-function warmUpDays(b: Record<string, unknown>): number | undefined {
-  const days = b.warmUpDays;
-  if (days !== undefined && (!Number.isInteger(days) || Number(days) < 2 || Number(days) > 10))
-    throw badRequest('warmUpDays is a whole number from 2 to 10');
-  return days as number | undefined;
+/** The request's note and the follow-up, when sent: text, or null for none. */
+function words(b: Record<string, unknown>): { note?: string | null; followUp?: string | null } {
+  const out: { note?: string | null; followUp?: string | null } = {};
+  for (const k of ['note', 'followUp'] as const) {
+    if (!(k in b)) continue;
+    if (b[k] !== null && typeof b[k] !== 'string') throw badRequest(`${k} is text, or null for none`);
+    out[k] = b[k] as string | null;
+  }
+  return out;
+}
+
+function needsRequest(b: Record<string, unknown>): boolean | undefined {
+  if (b.needsRequest === undefined) return undefined;
+  if (typeof b.needsRequest !== 'boolean') throw badRequest('needsRequest is true or false');
+  return b.needsRequest;
 }
 
 /** Where the click came from (kept in the audit log): a short word, or nothing. */
@@ -49,14 +62,21 @@ async function go(ctx: Ctx): Promise<Response> {
   const personId = uuid(b, 'personId');
   return json(
     200,
-    await goWarmup(ctx.services(), ctx.userId!, personId, { warmUpDays: warmUpDays(b), source: source(b) }),
+    await goWarmup(ctx.services(), ctx.userId!, personId, {
+      source: source(b),
+      ...words(b),
+      needsRequest: needsRequest(b),
+    }),
   );
 }
 
 async function preview(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   const personId = uuid(b, 'personId');
-  return json(200, await previewWarmup(ctx.services(), ctx.userId!, personId, { warmUpDays: warmUpDays(b) }));
+  return json(
+    200,
+    await previewWarmup(ctx.services(), ctx.userId!, personId, { needsRequest: needsRequest(b) }),
+  );
 }
 
 async function start(ctx: Ctx): Promise<Response> {
@@ -73,6 +93,8 @@ async function start(ctx: Ctx): Promise<Response> {
       personId,
       ...('comment' in b ? { comment: b.comment as string | null } : {}),
       source: source(b),
+      ...words(b),
+      needsRequest: needsRequest(b),
     }),
   );
 }
@@ -91,6 +113,25 @@ async function comment(ctx: Ctx): Promise<Response> {
   );
 }
 
+async function setWords(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const warmupId = optUuid(b, 'warmupId');
+  const personId = optUuid(b, 'personId');
+  if (!warmupId && !personId) throw badRequest('warmupId or personId is required');
+  return json(
+    200,
+    await setWarmupWords({ db: ctx.db, now: ctx.now }, ctx.userId!, { warmupId, personId, ...words(b) }),
+  );
+}
+
+async function sendNow(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const warmupId = optUuid(b, 'warmupId');
+  const personId = optUuid(b, 'personId');
+  if (!warmupId && !personId) throw badRequest('warmupId or personId is required');
+  return json(200, await sendWarmupNow({ db: ctx.db, now: ctx.now }, ctx.userId!, { warmupId, personId }));
+}
+
 async function stop(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   const warmupId = optUuid(b, 'warmupId');
@@ -106,6 +147,8 @@ async function told(ctx: Ctx): Promise<Response> {
 
 export const warmupRoutes: Record<string, Route> = {
   '/warmups/go': { method: 'POST', auth: true, run: go },
+  '/warmups/words': { method: 'POST', auth: true, run: setWords },
+  '/warmups/now': { method: 'POST', auth: true, run: sendNow },
   '/warmups/preview': { method: 'POST', auth: true, run: preview },
   '/warmups/start': { method: 'POST', auth: true, run: start },
   '/warmups/comment': { method: 'POST', auth: true, run: comment },

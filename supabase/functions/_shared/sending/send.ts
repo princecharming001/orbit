@@ -418,12 +418,16 @@ async function approveAfterAccept(s: Services, userId: string, d: DraftRow): Pro
  * The student's approval of a follow-up for after their connection request (their press on the request): the draft
  * waits marked DRAFT_AFTER_ACCEPT with the hash and time on it (`ask.after_accept`, what the app shows), and the audit
  * log holds the approval the send checks (`draft.approve` and `draft.confirm`, both `after_accept`).
+ *
+ * `via` says which press it was when it was not the request's own: `{ via: 'warmup', warmupId }` for the follow-up of
+ * a warm-up Orbit runs, whose words the student approved by pressing Warm up (or by their last change to them).
  */
 export async function recordAfterAcceptApproval(
   db: Db,
   userId: string,
   d: Pick<DraftRow, 'id' | 'channel' | 'subject' | 'body'>,
   now: Date,
+  via: Record<string, unknown> = {},
 ): Promise<DraftRow | undefined> {
   const body = d.body.trim();
   const hash = hashOf({ channel: d.channel, subject: d.subject, body });
@@ -441,8 +445,9 @@ export async function recordAfterAcceptApproval(
     channel: d.channel,
     level: 0,
     after_accept: true,
+    ...via,
   });
-  await audit(db, userId, 'user', 'draft.confirm', d.id, { hash, after_accept: true });
+  await audit(db, userId, 'user', 'draft.confirm', d.id, { hash, after_accept: true, ...via });
   return row;
 }
 

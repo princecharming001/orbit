@@ -133,6 +133,8 @@ const postSchema = z.looseObject({
   date: z.string().nullish(),
   parsed_datetime: z.string().nullish(),
   is_repost: z.boolean().nullish(),
+  // the post that was reposted, when this is a repost: `text` is then the reposter's own words, if any
+  repost_content: z.looseObject({ text: z.string().nullish() }).nullish(),
 });
 const postsSchema = z.looseObject({ items: z.array(postSchema).default([]) });
 
@@ -281,6 +283,14 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
           text: it.text ?? '',
           ...(Number.isFinite(t) ? { at: new Date(t).toISOString() } : {}),
           isRepost: it.is_repost === true,
+          // a repost they wrote something on: words of their own that are not the original's. With no original to
+          // compare with, it is read as a bare repost.
+          ...(it.is_repost === true &&
+          it.repost_content &&
+          (it.text ?? '').trim().length > 0 &&
+          (it.text ?? '').trim() !== (it.repost_content.text ?? '').trim()
+            ? { ownWords: true }
+            : {}),
         });
       }
       return { ok: true, value: out };

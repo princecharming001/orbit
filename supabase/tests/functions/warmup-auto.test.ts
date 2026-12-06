@@ -1,14 +1,19 @@
 /**
- * The automated LinkedIn warm-up on the server: the preview reads the person's posts once and drafts the comment; Start
- * stores the words the student approved and the plan; each step runs once at its time, through the student's own
- * LinkedIn account and no other, inside the daily caps and the spacing; a failed step is tried once more and then
- * skipped; every stop condition stops it; the last step tells the student once. Unipile and Claude are fakes: nothing
- * here reaches LinkedIn.
+ * The LinkedIn warm-up Orbit runs, on the server. One press starts it: the person's posts are read once, and that read
+ * decides whether a warm-up is worth it. Someone active gets two days (a profile view and a like, then the connection
+ * request); anyone else gets the profile view and the request the same day. Each step runs once at its time, through
+ * the student's own LinkedIn account and no other, inside the daily caps and the spacing; every stop condition stops
+ * it; the last step tells the student once. Unipile and Claude are fakes: nothing here reaches LinkedIn.
+ *
+ * Runs from before the request was the last step (a view, a like, a comment the student approved, and no request) are
+ * still in the database and still run under their own rules; `begin` makes one, and the tests of those rules use it.
  */
-import { inWorkingHours, WARMUP_AUTO_CAPS, type WarmUpRun } from '@orbit/core/warmup/auto';
+import { DRAFT_AFTER_ACCEPT } from '@orbit/core/linkedin/afterAccept';
+import { inWorkingHours, WARMUP_ACTIVITY, WARMUP_AUTO_CAPS, type WarmUpRun } from '@orbit/core/warmup/auto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { forgetSwitches, SWITCH_RECHECK_SEC } from '../../functions/_shared/switches.ts';
+import { loadWarmupRun } from '../../functions/_shared/warmup/shape.ts';
 import { finishIfOver, runWarmupStep, type StepOutcome } from '../../functions/_shared/warmup/warmup.ts';
 import { defaultHandlers, runTick } from '../../functions/orbit-worker/worker.ts';
 import {
@@ -28,8 +33,8 @@ import {
 } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
-// Orbit running warm-up steps itself is switched off in the live version (AUTO_WARMUP_ENABLED in core,
-// docs/pacing.md); these tests keep it working, with the switch on, for when it comes back
+// Orbit runs warm-ups itself again (AUTO_WARMUP_ENABLED in core, docs/pacing.md); the mock keeps these tests on
+// whatever the switch says
 vi.mock('@orbit/core/safety/pacing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@orbit/core/safety/pacing')>()),
   AUTO_WARMUP_ENABLED: true,
@@ -57,6 +62,7 @@ const MIN = 60_000;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const POST_ID = 'urn:li:activity:7332661864792854528';
+const OLDER_POST_ID = 'urn:li:activity:7332661864792854000';
 const POST_URL = 'https://www.linkedin.com/posts/priya-rao_onboarding-activity-7332661864792854528-hcGT';
 const COMMENT = 'Did the week one rule hold once the team passed twenty people?';
 const TOPIC = 'new analysts shipping in week one';
@@ -65,7 +71,10 @@ interface World {
   posts: Record<string, unknown>[];
   comments: { text: string }[];
   on: Partial<
-    Record<'profile' | 'posts' | 'react' | 'comment' | 'comments', (c: NetCall) => Response | undefined>
+    Record<
+      'profile' | 'posts' | 'react' | 'comment' | 'comments' | 'invite',
+      (c: NetCall) => Response | undefined
+    >
   >;
   claude: (req: unknown) => unknown;
 }
@@ -84,7 +93,17 @@ const post = (over: Record<string, unknown> = {}) => ({
 function setup(over: { env?: typeof ALL_KEYS; linkedinTarget?: boolean } = {}) {
   const clock = { now: MONDAY };
   const world: World = {
-    posts: [post()],
+    // two posts of their own in the last weeks: active on LinkedIn, so the two-day warm-up
+    posts: [
+      post(),
+      post({
+        id: '7332661864792854000',
+        social_id: OLDER_POST_ID,
+        date: '10d',
+        parsed_datetime: new Date(MONDAY - 10 * DAY).toISOString(),
+        text: 'We moved our weekly review to Thursdays and it changed how the team plans the week ahead.',
+      }),
+    ],
     comments: [],
     on: {},
     claude: () => ({ post: 1, topic: TOPIC, comment: COMMENT }),
@@ -107,6 +126,8 @@ function setup(over: { env?: typeof ALL_KEYS; linkedinTarget?: boolean } = {}) {
       return world.on.comment?.(c) ?? jsonRes(201, { object: 'CommentSent', comment_id: 'cmt-1' });
     if (c.method === 'GET' && /^\/api\/v1\/posts\/[^/]+\/comments$/.test(path))
       return world.on.comments?.(c) ?? jsonRes(200, { object: 'CommentList', items: world.comments });
+    if (c.method === 'POST' && path === '/api/v1/users/invite')
+      return world.on.invite?.(c) ?? jsonRes(201, { object: 'UserInvitationSent', invitation_id: 'inv-1' });
     return undefined;
   });
   const env = {
@@ -165,14 +186,55 @@ type Preview = {
 };
 type Started = { ok: boolean; reason?: string; run?: WarmUpRun };
 
-/** Preview and Start for one person, with the drafted comment unless another is given (null leaves it out). */
-async function begin(k: Kit, token: string, personId: string, comment?: string | null): Promise<WarmUpRun> {
+/** `begin` with this: the comment Orbit drafted still waits for the student's OK. */
+const WAITS = Symbol('the comment waits for the OK');
+
+/**
+ * A run from before Orbit sent the connection request, for one person: a profile view, a like two days later and, a
+ * day after that, the comment the student approved (the drafted one unless another is given; null leaves it out), and
+ * no request. Runs like it are still in the database and still run under their own rule (only the approved words are
+ * ever posted), so the tests of that rule use them. Started the way a run starts today, then given the old steps.
+ */
+async function begin(
+  k: Kit,
+  token: string,
+  personId: string,
+  comment?: string | null | typeof WAITS,
+): Promise<WarmUpRun> {
   const p = await k.call<Preview>('/warmups/preview', token, { personId });
   expect(p.body.ok, JSON.stringify(p.body)).toBe(true);
-  const s = await k.call<Started>('/warmups/start', token, {
-    warmupId: p.body.preview!.id,
-    comment: comment === undefined ? p.body.preview!.comment : comment,
-  });
+  const s = await k.call<Started>('/warmups/start', token, { warmupId: p.body.preview!.id });
+  expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
+  const id = s.body.run!.id;
+  const waits = comment === WAITS;
+  const text = comment === undefined || comment === WAITS ? p.body.preview!.comment : comment;
+  await t.db
+    .sql`delete from orbit.warmup_steps where warmup_id = ${id}::uuid and kind in ('connect', 'message')`;
+  if (!waits)
+    await t.db.sql`
+      update orbit.warmups set comment = ${text}, comment_approved_at = ${k.now()}::timestamptz
+       where id = ${id}::uuid`;
+  const [view] = await t.db.sql<{ user_id: string; due_at: Date }>`
+    select user_id, due_at from orbit.warmup_steps where warmup_id = ${id}::uuid and kind = 'view_profile'`;
+  const later = (days: number) => new Date(new Date(view!.due_at).getTime() + days * DAY + 30 * MIN);
+  await t.db.sql`
+    update orbit.warmup_steps set due_at = ${later(2)}::timestamptz
+     where warmup_id = ${id}::uuid and kind = 'react_post'`;
+  if (p.body.preview!.post && text !== null)
+    await t.db.sql`
+      insert into orbit.warmup_steps (user_id, warmup_id, seq, kind, due_at)
+      values (${view!.user_id}::uuid, ${id}::uuid, 3, 'comment_post', ${later(3)}::timestamptz)`;
+  return (await loadWarmupRun(t.db, view!.user_id, id))!;
+}
+
+/** The one press of Warm up, as the browser makes it: the run of today, which ends with the connection request. */
+async function press(
+  k: Kit,
+  token: string,
+  personId: string,
+  words: { note?: string | null; followUp?: string | null; needsRequest?: boolean } = {},
+): Promise<WarmUpRun> {
+  const s = await k.call<Started>('/warmups/go', token, { personId, source: 'test', ...words });
   expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
   return s.body.run!;
 }
@@ -238,7 +300,8 @@ describe('the preview', () => {
       },
     });
     expect(r.body.preview!.post!.excerpt).toMatch(/^New analysts should ship something real/);
-    expect(r.body.preview!.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'comment_post']);
+    // the plan of today: the view and the like on day 1, the request on day 2, and no comment step
+    expect(r.body.preview!.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'connect']);
     // LinkedIn: one profile read that leaves no visit, then one read of their posts by LinkedIn's own id
     const calls = k.unipile();
     expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual([
@@ -295,28 +358,34 @@ describe('the preview', () => {
     expect(await t.db.sql`select 1 from orbit.warmups where person_id = ${p}::uuid`).toHaveLength(1);
   });
 
-  it('is the profile view only when they have no recent post of their own', async () => {
+  it('is the profile view and the request the same day when they have no recent post of their own', async () => {
     const k = setup();
     k.world.posts = [
       post({ social_id: 'urn:li:activity:1', is_repost: true }),
       post({ social_id: 'urn:li:activity:2', parsed_datetime: new Date(MONDAY - 90 * DAY).toISOString() }),
-      post({ social_id: 'urn:li:activity:3', text: 'Hiring.' }),
+      post({
+        social_id: 'urn:li:activity:3',
+        text: 'Hiring.',
+        parsed_datetime: new Date(MONDAY - 50 * DAY).toISOString(),
+      }),
     ];
     const u = await student();
     const p = await priya(u.userId);
     const r = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
     expect(r.body.preview).toMatchObject({ post: null, comment: null });
-    expect(r.body.preview!.steps.map((s) => s.kind)).toEqual(['view_profile']);
+    expect(r.body.preview!.steps.map((s) => s.kind)).toEqual(['view_profile', 'connect']);
     expect(k.ai.requests).toHaveLength(0);
-    // and a comment cannot be started without a post
-    const bad = await k.call('/warmups/start', u.token, {
+    // a comment an older browser sends with Start is ignored: Orbit posts no comment (this pinned a 400 while a
+    // comment could be started; nothing can be posted now, so there is nothing to refuse)
+    const s = await k.call<Started>('/warmups/start', u.token, {
       warmupId: r.body.preview!.id,
       comment: 'Hello there',
     });
-    expect(bad.status).toBe(400);
-    const run = await begin(k, u.token, p, null);
-    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile']);
-    expect(run.post).toBeUndefined();
+    expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
+    expect(s.body.run!.steps.map((x) => x.kind)).toEqual(['view_profile', 'connect']);
+    expect(s.body.run!.comment).toBeNull();
+    expect(s.body.run!.post).toBeUndefined();
+    expect(s.body.run!.activity).toBe('quiet');
   });
 
   it('offers no comment when the writer is missing, fails, or writes praise', async () => {
@@ -440,48 +509,61 @@ describe('the preview', () => {
   it('says so when LinkedIn cannot be read, or the account needs a new sign-in', async () => {
     const k = setup();
     const u = await student();
-    k.world.on.posts = () => jsonRes(503, { type: 'errors/service_unavailable' });
+    // LinkedIn saying slow down: try later. (This pinned the same answer for LinkedIn being down, a 503. A read that
+    // fails that way no longer holds the warm-up up: they are treated as not active and the run carries on, see
+    // "who gets a warm-up at all".)
+    k.world.on.posts = () => jsonRes(429, { type: 'errors/too_many_requests' });
     expect(
       (await k.call<Preview>('/warmups/preview', u.token, { personId: await priya(u.userId) })).body,
     ).toEqual({
       ok: false,
       reason: 'busy',
     });
+    k.world.on.posts = () => jsonRes(503, { type: 'errors/service_unavailable' });
+    const down = await k.call<Preview>('/warmups/preview', u.token, { personId: await priya(u.userId) });
+    expect(down.body.ok).toBe(true);
+    expect(down.body.preview!.steps.map((x) => x.kind)).toEqual(['view_profile', 'connect']);
     k.world.on.posts = () => jsonRes(401, { type: 'errors/disconnected_account' });
     expect(
       (await k.call<Preview>('/warmups/preview', u.token, { personId: await priya(u.userId) })).body.reason,
     ).toBe('sign_in');
-    expect(await t.db.sql`select 1 from orbit.warmups where user_id = ${u.userId}::uuid`).toHaveLength(0);
+    // only the plan made while LinkedIn was down is kept
+    expect(await t.db.sql`select 1 from orbit.warmups where user_id = ${u.userId}::uuid`).toHaveLength(1);
   });
 });
 
 describe('Start', () => {
-  it('stores the approved comment exactly as it was sent, and the plan', async () => {
+  it('stores the plan and the words of the request exactly as they were sent', async () => {
     const k = setup();
     const u = await student();
     const p = await priya(u.userId);
-    // edited by the student: their own punctuation, a line break, an accent, an emoji, trailing space and all
-    const edited =
-      'Day two in prod, wow!  Did that hold at 20+ people?\nAsking as a student — très curious 🙂 ';
-    const run = await begin(k, u.token, p, edited);
-    expect(run.comment).toBe(edited);
-    const row = await runRow(run.id);
-    expect(row.status).toBe('running');
-    expect(row.comment).toBe(edited);
-    expect(Buffer.from(row.comment!, 'utf8').equals(Buffer.from(edited, 'utf8'))).toBe(true);
-    // the plan: the view today in a minute, the like on Wednesday, the comment on Thursday, all in working hours
+    // the student's own punctuation, an accent and an emoji: kept as they are (only the ends are trimmed)
+    const note = 'Hi Priya, I read your post on week one.  I am a student, très curious 🙂';
+    const follow = 'Thanks for connecting, Priya.\nCould I ask you two questions about your first year?';
+    const run = await press(k, u.token, p, { note: ` ${note} `, followUp: follow });
+    expect(run.note).toBe(note);
+    expect(run.followUp).toBe(follow);
+    const [row] = await t.db.sql<{ status: string; note: string; follow_up: string; activity: string }>`
+      select status, note, follow_up, activity from orbit.warmups where id = ${run.id}::uuid`;
+    expect(row).toEqual({ status: 'running', note, follow_up: follow, activity: 'active' });
+    expect(Buffer.from(row!.note, 'utf8').equals(Buffer.from(note, 'utf8'))).toBe(true);
+    // the plan: the view today in a minute, the like later today, the request tomorrow, all in daytime hours
     const st = await steps(run.id);
     expect(st.map((s) => [s.seq, s.kind, s.status, s.attempts])).toEqual([
       [1, 'view_profile', 'pending', 0],
       [2, 'react_post', 'pending', 0],
-      [3, 'comment_post', 'pending', 0],
+      [3, 'connect', 'pending', 0],
     ]);
     expect(st.map((s) => new Date(s.due_at).toISOString().slice(0, 10))).toEqual([
       '2026-11-16',
-      '2026-11-18',
-      '2026-11-19',
+      '2026-11-16',
+      '2026-11-17',
     ]);
-    expect(new Date(st[0]!.due_at).getTime()).toBe(MONDAY + MIN);
+    expect(new Date(st[0]!.due_at).getTime()).toBeGreaterThanOrEqual(MONDAY + MIN);
+    expect(new Date(st[0]!.due_at).getTime()).toBeLessThanOrEqual(MONDAY + 10 * MIN);
+    expect(new Date(st[1]!.due_at).getTime() - new Date(st[0]!.due_at).getTime()).toBeGreaterThanOrEqual(
+      WARMUP_AUTO_CAPS.likeAfterViewMinutes * MIN,
+    );
     for (const s of st) expect(inWorkingHours(new Date(s.due_at), NY)).toBe(true);
     // what the browser gets: the run and its steps, and nothing of how it is carried out
     expect(run).toMatchObject({
@@ -489,10 +571,13 @@ describe('Start', () => {
       personId: p,
       post: { url: POST_URL, topic: TOPIC },
       startedAt: new Date(MONDAY).toISOString(),
+      activity: 'active',
     });
-    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'comment_post']);
+    // no comment is scheduled, so no drafted comment waits for an OK
+    expect(run.comment).toBeNull();
+    expect(run.commentDraft).toBeUndefined();
     const pulled = (await k.pull(u.token)).body.changes.warmups!.find((w) => w.id === run.id)!;
-    expect(pulled).toMatchObject({ id: run.id, status: 'running', comment: edited, personId: p });
+    expect(pulled).toMatchObject({ id: run.id, status: 'running', personId: p, note, followUp: follow });
     expect((pulled.steps as unknown[]).length).toBe(3);
     for (const hidden of [
       'linkedinAccount',
@@ -501,17 +586,23 @@ describe('Start', () => {
       'commentDraft',
       'linkedin_account',
       'post_id',
+      'needsRequest',
+      'wordsAt',
     ])
       expect(pulled, hidden).not.toHaveProperty(hidden);
-    // the approval is on record, without the words
-    const [audit] = await t.db.sql<{ details: Record<string, unknown> }>`
-      select details from orbit.audit_log where user_id = ${u.userId}::uuid and action = 'warmup.start'`;
+    // the press is on record as the student's, with what it approved, without the words
+    const [audit] = await t.db.sql<{ actor: string; details: Record<string, unknown> }>`
+      select actor, details from orbit.audit_log where user_id = ${u.userId}::uuid and action = 'warmup.start'`;
+    expect(audit!.actor).toBe('user');
     expect(audit!.details).toMatchObject({
-      commentApproved: true,
-      commentChars: edited.length,
-      commentEdited: true,
+      source: 'test',
+      steps: ['view_profile', 'react_post', 'connect'],
+      request: true,
+      activity: 'active',
+      noteChars: note.length,
+      followUpChars: follow.length,
     });
-    // Start touched LinkedIn not at all
+    // the press touched LinkedIn not at all (it read their posts, nothing more)
     expect(mutations(k.unipile())).toEqual([]);
   });
 
@@ -524,19 +615,29 @@ describe('Start', () => {
     expect((await runRow(run.id)).comment).toBeNull();
   });
 
-  it('refuses an empty, an overlong or a tagged comment', async () => {
+  // This pinned the checks on a comment sent with Start (empty, overlong, a tag marker). Start takes no comment any
+  // more; what it takes is the request's note and the follow-up, and those are checked instead.
+  it('refuses a note over 200 characters, an overlong follow-up, or words that are not text', async () => {
     const k = setup();
     const u = await student();
     const p = await priya(u.userId);
     const pre = await k.call<Preview>('/warmups/preview', u.token, { personId: p });
     const id = pre.body.preview!.id;
-    for (const comment of ['', '   ', 'x'.repeat(WARMUP_AUTO_CAPS.commentMaxChars + 1), 'Hi {{0}}, nice']) {
-      const r = await k.call('/warmups/start', u.token, { warmupId: id, comment });
-      expect(r.status, JSON.stringify(comment).slice(0, 30)).toBe(400);
+    for (const words of [
+      { note: 'x'.repeat(201) },
+      { followUp: 'x'.repeat(2001) },
+      { note: 42 },
+      { followUp: ['a'] },
+    ]) {
+      const r = await k.call('/warmups/start', u.token, { warmupId: id, ...words });
+      expect(r.status, JSON.stringify(words).slice(0, 30)).toBe(400);
+      const go = await k.call('/warmups/go', u.token, { personId: p, ...words });
+      expect(go.status, JSON.stringify(words).slice(0, 30)).toBe(400);
     }
-    // not text and not null: refused too (no comment at all is the one click's start, where the draft waits for the OK)
-    expect((await k.call('/warmups/start', u.token, { warmupId: id, comment: 42 })).status).toBe(400);
     expect((await runRow(id)).status).toBe('preview');
+    // exactly 200 characters is a note
+    const ok = await k.call<Started>('/warmups/start', u.token, { warmupId: id, note: 'x'.repeat(200) });
+    expect(ok.body.ok, JSON.stringify(ok.body)).toBe(true);
   });
 
   it('starts one warm-up per person, and a second Start answers with the same run', async () => {
@@ -787,7 +888,9 @@ describe('running the steps', () => {
     ]);
   });
 
-  it('does nothing at night or at the weekend: the step moves to the next working window', async () => {
+  // This pinned "nothing at the weekend". A warm-up counts calendar days now (two of them, weekends included), so
+  // only the night still waits.
+  it('does nothing at night: the step moves to the next daytime window. Saturday is a day like any other', async () => {
     const k = setup();
     const u = await student();
     const run = await begin(k, u.token, await priya(u.userId));
@@ -797,21 +900,17 @@ describe('running the steps', () => {
     k.clock.now = Date.parse('2026-11-17T04:00:00Z');
     const night = await runWarmupStep(k.services(), u.userId, first!.id);
     expect(night).toMatchObject({ kind: 'waiting', why: 'hours' });
-    let due = (await steps(run.id))[0]!.due_at;
+    const due = (await steps(run.id))[0]!.due_at;
     expect(new Date(due).toISOString().slice(0, 10)).toBe('2026-11-17');
     expect(inWorkingHours(new Date(due), NY)).toBe(true);
-    // Saturday noon
+    expect(k.unipile()).toHaveLength(before);
+    expect((await steps(run.id))[0]).toMatchObject({ status: 'pending', attempts: 0 });
+    // Saturday noon: it runs
     await t.db
       .sql`update orbit.warmup_steps set due_at = ${new Date(MONDAY)}::timestamptz where id = ${first!.id}::uuid`;
     k.clock.now = Date.parse('2026-11-21T17:00:00Z');
-    expect(await runWarmupStep(k.services(), u.userId, first!.id)).toMatchObject({
-      kind: 'waiting',
-      why: 'hours',
-    });
-    due = (await steps(run.id))[0]!.due_at;
-    expect(new Date(due).toISOString().slice(0, 10)).toBe('2026-11-23');
-    expect(k.unipile()).toHaveLength(before);
-    expect((await steps(run.id))[0]).toMatchObject({ status: 'pending', attempts: 0 });
+    expect(await runWarmupStep(k.services(), u.userId, first!.id)).toEqual({ kind: 'done' });
+    expect(k.unipile()).toHaveLength(before + 1);
   });
 });
 
@@ -918,18 +1017,25 @@ describe('the daily caps and the spacing', () => {
     expect(theirs!.allowed).toBe(true);
   });
 
-  it('acts on one person once a day: a second step due the same day waits for the next working day', async () => {
+  // This pinned one action per person per day. The view and the like now share day 1, so the limit is two.
+  it('acts on one person twice a day at most: a third step due the same day waits for the next day', async () => {
     const k = setup();
     const u = await student();
     const run = await begin(k, u.token, await priya(u.userId));
     const st = await steps(run.id);
+    expect(WARMUP_AUTO_CAPS.perPersonPerDay).toBe(2);
     expect((await runAt(k, u.userId, st[0]!)).kind).toBe('done');
-    // the like pulled forward to the same afternoon
+    // the like pulled forward to the same afternoon: it runs
     await t.db
       .sql`update orbit.warmup_steps set due_at = ${new Date(MONDAY + HOUR)}::timestamptz where id = ${st[1]!.id}::uuid`;
     k.clock.now = MONDAY + 2 * HOUR;
+    expect((await runWarmupStep(k.services(), u.userId, st[1]!.id)).kind).toBe('done');
+    // the comment pulled forward too: a third action on them today waits
+    await t.db
+      .sql`update orbit.warmup_steps set due_at = ${new Date(MONDAY + 3 * HOUR)}::timestamptz where id = ${st[2]!.id}::uuid`;
+    k.clock.now = MONDAY + 4 * HOUR;
     const before = k.unipile().length;
-    const out = await runWarmupStep(k.services(), u.userId, st[1]!.id);
+    const out = await runWarmupStep(k.services(), u.userId, st[2]!.id);
     expect(out).toMatchObject({ kind: 'waiting', why: 'person_day' });
     expect((out as { until: string }).until.slice(0, 10)).toBe('2026-11-17');
     expect(k.unipile()).toHaveLength(before);
@@ -1472,7 +1578,8 @@ describe('done', () => {
     expect(await notices(u.userId)).toEqual([
       {
         title: `Orbit finished the warm-up for Priya`,
-        body: 'Your first message is ready to write.',
+        // a run from before the request was its last step: the request is the student's to send
+        body: 'Your connection request is ready to send.',
         link: `/people/${p}`,
       },
     ]);
@@ -1488,8 +1595,10 @@ describe('done', () => {
     expect((await k.call<{ ok: boolean }>('/warmups/told', u.token, { warmupId: run.id })).body.ok).toBe(
       false,
     );
-    // the sequence never wrote a draft or sent anything
+    // a run of that kind never wrote a draft or sent anything (the run of today sends its request: see "the run
+    // ends with the connection request" below)
     expect(await t.db.sql`select 1 from orbit.drafts where user_id = ${u.userId}::uuid`).toHaveLength(0);
+    expect(k.unipile().filter((c) => c.url.endsWith('/users/invite'))).toHaveLength(0);
   });
 
   it('says so when no step could run', async () => {
@@ -1516,12 +1625,15 @@ describe('done', () => {
       )[0]?.at;
     const p = await priya(u.userId);
     const m0 = await mark();
-    // a preview is the sheet's own business: the "something changed" mark does not move for it
+    // The preview row itself is not sent to the browser. (This pinned that the "something changed" mark does not
+    // move for a preview. It moves now, because the read of their posts writes how active they are onto the person,
+    // which every surface reads: the browser should hear of that.)
     await k.call<Preview>('/warmups/preview', u.token, { personId: p });
-    expect(await mark()).toBe(m0);
+    expect((await k.pull(u.token)).body.changes.warmups ?? []).toEqual([]);
+    const mPreview = await mark();
     const run = await begin(k, u.token, p);
     const m1 = await mark();
-    expect(m1).not.toBe(m0);
+    expect(m1).not.toBe(mPreview);
     const first = await k.pull(u.token);
     expect(first.body.changes.warmups).toHaveLength(1);
     // nothing changed: nothing comes down again
@@ -1547,22 +1659,26 @@ type CommentOk = { ok: boolean; reason?: string; run?: WarmUpRun };
 const p0 = () => '00000000-0000-4000-8000-000000000000';
 
 describe('the one click (/warmups/go)', () => {
-  it('makes the plan and starts it in one call: the view and the like now, the comment waits for the OK', async () => {
+  // This pinned "the comment waits for the OK" on a new run. A new run has no comment step: one press starts
+  // everything, the request included, and nothing waits for the student.
+  it('makes the plan and starts it in one call, the request included: nothing waits for the student', async () => {
     const k = setup();
     const u = await student();
     const p = await priya(u.userId);
-    const r = await k.call<Go>('/warmups/go', u.token, { personId: p, source: 'manual' });
+    const r = await k.call<Go>('/warmups/go', u.token, { personId: p, source: 'manual', note: 'Hi Priya' });
     expect(r.status).toBe(200);
     expect(r.body.ok, JSON.stringify(r.body)).toBe(true);
     expect(r.body.already).toBeUndefined();
     const run = r.body.run!;
     expect(run.status).toBe('running');
     expect(run.personId).toBe(p);
-    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'comment_post']);
-    // no words approved: none to post, the draft is there for the OK
+    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'connect']);
+    expect(run.steps.every((s) => s.status === 'pending')).toBe(true);
+    expect(run.note).toBe('Hi Priya');
+    expect(run.followUp).toBeNull();
+    // no comment, and no drafted one waiting
     expect(run.comment).toBeNull();
-    expect(run.commentDraft).toBe(COMMENT);
-    expect(run.commentApprovedAt).toBeUndefined();
+    expect(run.commentDraft).toBeUndefined();
     // no preview row is left for a browser to hold
     expect(
       await t.db.sql`select 1 from orbit.warmups where person_id = ${p}::uuid and status = 'preview'`,
@@ -1571,11 +1687,10 @@ describe('the one click (/warmups/go)', () => {
     expect(mutations(k.unipile())).toEqual([]);
     const [audit] = await t.db.sql<{ details: Record<string, unknown> }>`
       select details from orbit.audit_log where target_id = ${run.id} and action = 'warmup.start'`;
-    expect(audit!.details).toMatchObject({ source: 'manual', commentApproved: false, commentWaiting: true });
-    // the browser gets the draft and that it waits, through the pull too
+    expect(audit!.details).toMatchObject({ source: 'manual', request: true, noteChars: 8, followUpChars: 0 });
     const pulled = (await k.pull(u.token)).body.changes.warmups!.find((w) => w.id === run.id)!;
-    expect(pulled).toMatchObject({ comment: null, commentDraft: COMMENT });
-    expect(pulled.commentApprovedAt).toBeUndefined();
+    expect(pulled).toMatchObject({ comment: null, note: 'Hi Priya', followUp: null, activity: 'active' });
+    expect(pulled).not.toHaveProperty('commentDraft');
   });
 
   it('pressed twice, or twice at once, answers with the run already under way', async () => {
@@ -1631,7 +1746,8 @@ describe('the one click (/warmups/go)', () => {
     const other = await student();
     expect(await go(u.token, await priya(other.userId))).toEqual({ ok: false, reason: 'unknown_person' });
     expect(k.unipile()).toEqual([]);
-    k.world.on.posts = () => jsonRes(503, { type: 'errors/service_unavailable' });
+    // LinkedIn saying slow down starts nothing (a 503 used to as well; it now runs as "not active", tested below)
+    k.world.on.posts = () => jsonRes(429, { type: 'errors/too_many_requests' });
     expect(await go(u.token, await priya(u.userId))).toEqual({ ok: false, reason: 'busy' });
     const bare = setup({ env: { ...ALL_KEYS, unipileKey: undefined } });
     expect((await bare.call<Go>('/warmups/go', u.token, { personId: await priya(u.userId) })).body).toEqual({
@@ -1663,7 +1779,9 @@ describe('a second preview never breaks the first', () => {
     });
     expect(s.status).toBe(200);
     expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
-    expect(s.body.run!.comment).toBe(COMMENT);
+    // the comment an older browser sends is ignored: the run ends with the request
+    expect(s.body.run!.comment).toBeNull();
+    expect(s.body.run!.steps.at(-1)!.kind).toBe('connect');
   });
 
   it('a preview that finishes after a second one keeps the second one’s row, and Start with it works', async () => {
@@ -1738,9 +1856,9 @@ describe('a second preview never breaks the first', () => {
     });
     expect(s.status).toBe(200);
     expect(s.body.ok, JSON.stringify(s.body)).toBe(true);
-    // words approved for a plan that is gone are not carried over: the new draft waits for the OK
+    // a comment sent for a plan that is gone is not carried over, and none waits: a run has no comment step
     expect(s.body.run!.comment).toBeNull();
-    expect(s.body.run!.commentDraft).toBe(COMMENT);
+    expect(s.body.run!.commentDraft).toBeUndefined();
     // without the person, the plan cannot be made again, and the answer says so in words
     const gone = await k.call<{ error: { message: string } }>('/warmups/start', u.token, {
       warmupId: p0(),
@@ -1751,12 +1869,14 @@ describe('a second preview never breaks the first', () => {
   });
 });
 
-describe('the comment waits for the OK', () => {
+// A run started today has no comment step. Runs from before, whose drafted comment still waits for the student's OK,
+// keep every rule below until they are over.
+describe('the comment waits for the OK (a run from before the request was its last step)', () => {
   it('stores the exact words the student approved, and posts them byte for byte', async () => {
     const k = setup();
     const u = await student();
     const p = await priya(u.userId);
-    const run = (await k.call<Go>('/warmups/go', u.token, { personId: p })).body.run!;
+    const run = await begin(k, u.token, p, WAITS);
     const mine = 'Day two in prod.  Did that hold at 20+ people?\nAsking as a student, très curious 🙂';
     // refused words: plain words back, nothing stored
     for (const bad of ['', '   ', 'x'.repeat(WARMUP_AUTO_CAPS.commentMaxChars + 1), 'Hi {{0}}, nice']) {
@@ -1809,7 +1929,7 @@ describe('the comment waits for the OK', () => {
     const k = setup();
     const u = await student();
     const p = await priya(u.userId);
-    const run = (await k.call<Go>('/warmups/go', u.token, { personId: p })).body.run!;
+    const run = await begin(k, u.token, p, WAITS);
     const before = k.unipile().length;
     expect(await runAll(k, u.userId, run.id)).toEqual([
       { kind: 'done' },
@@ -1839,7 +1959,7 @@ describe('the comment waits for the OK', () => {
   it('Skip closes the comment step at once; an OK after it is too late', async () => {
     const k = setup();
     const u = await student();
-    const run = (await k.call<Go>('/warmups/go', u.token, { personId: await priya(u.userId) })).body.run!;
+    const run = await begin(k, u.token, await priya(u.userId), WAITS);
     const r = await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: null });
     expect(r.body.ok).toBe(true);
     expect(r.body.run!.steps.find((s) => s.kind === 'comment_post')).toMatchObject({
@@ -1857,12 +1977,786 @@ describe('the comment waits for the OK', () => {
   it('an OK given once the comment step is due is too late', async () => {
     const k = setup();
     const u = await student();
-    const run = (await k.call<Go>('/warmups/go', u.token, { personId: await priya(u.userId) })).body.run!;
+    const run = await begin(k, u.token, await priya(u.userId), WAITS);
     const comment = (await steps(run.id)).find((s) => s.kind === 'comment_post')!;
     k.clock.now = new Date(comment.due_at).getTime() + MIN;
     expect(
       (await k.call<CommentOk>('/warmups/comment', u.token, { warmupId: run.id, comment: COMMENT })).body,
     ).toMatchObject({ ok: false, reason: 'too_late' });
     expect((await runRow(run.id)).comment).toBeNull();
+  });
+});
+
+// ---- the run of today: it ends with the connection request -----------------------------------------------------------
+
+const NOTE =
+  'Hi Priya, I read your post on shipping in week one. I am a student at NYU and would like to connect.';
+const FOLLOW =
+  'Thanks for connecting, Priya. Would you have 15 minutes in the next couple of weeks to tell me about your work?';
+const invites = (k: Kit) => k.unipile().filter((c) => c.url.endsWith('/api/v1/users/invite'));
+const day = (d: Date | string) => new Date(d).toISOString().slice(0, 10);
+const markers = (userId: string) =>
+  t.db.sql<{ status: string; invitation_id: string | null; person_id: string | null }>`
+    select status, invitation_id, person_id from orbit.linkedin_connects where user_id = ${userId}::uuid`;
+const followUps = (userId: string) =>
+  t.db.sql<{ id: string; body: string; status: string; error: string | null; channel: string; kind: string }>`
+    select id, body, status, error, channel, kind from orbit.drafts where user_id = ${userId}::uuid`;
+const audits = (userId: string, action: string) =>
+  t.db.sql<{ actor: string; details: Record<string, unknown> }>`
+    select actor, details from orbit.audit_log where user_id = ${userId}::uuid and action = ${action}
+     order by created_at`;
+
+/** One press, then the steps before the last one run: the request (or the message) is next. */
+async function atLastStep(
+  k: Kit,
+  u: { userId: string; token: string },
+  personId: string,
+  words: Parameters<typeof press>[3] = { note: NOTE, followUp: FOLLOW },
+) {
+  const run = await press(k, u.token, personId, words);
+  const st = await steps(run.id);
+  for (const s of st.slice(0, -1)) expect((await runAt(k, u.userId, s)).kind, s.kind).toBe('done');
+  const last = (await steps(run.id)).at(-1)!;
+  k.clock.now = Math.max(k.clock.now, new Date(last.due_at).getTime());
+  return { run, last };
+}
+
+describe('the run ends with the connection request', () => {
+  it('one press: the view and the like on day 1, the request on day 2 with the note, the follow-up kept for the accept', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    await t.db.sql`insert into orbit.chats (user_id, person_id, stage, stage_entered_at)
+           values (${u.userId}::uuid, ${p}::uuid, 'identified', ${new Date(MONDAY - 2 * DAY)}::timestamptz)`;
+    const run = await press(k, u.token, p, { note: NOTE, followUp: FOLLOW });
+    expect(run.steps.map((s) => [s.kind, day(s.dueAt)])).toEqual([
+      ['view_profile', '2026-11-16'],
+      ['react_post', '2026-11-16'],
+      ['connect', '2026-11-17'],
+    ]);
+    // the press itself sends nothing
+    expect(mutations(k.unipile())).toEqual([]);
+    const before = k.unipile().length;
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }, { kind: 'done' }, { kind: 'done' }]);
+    expect(
+      k
+        .unipile()
+        .slice(before)
+        .map((c) => `${c.method} ${new URL(c.url).pathname}`),
+    ).toEqual([
+      `GET /api/v1/users/ACoAAPriya${people}`,
+      'POST /api/v1/posts/reaction',
+      'POST /api/v1/users/invite',
+    ]);
+    // the request: from the student's own account, to them, with the note they saw
+    expect(invites(k)[0]!.body).toEqual({
+      account_id: u.account,
+      provider_id: `ACoAAPriya${people}`,
+      message: NOTE,
+    });
+    expect(await markers(u.userId)).toEqual([{ status: 'sent', invitation_id: 'inv-1', person_id: p }]);
+    // on record as the row every request cap counts, marked as the warm-up's
+    const [sent] = await audits(u.userId, 'linkedin.invite');
+    expect(sent).toMatchObject({ actor: 'system', details: { via: 'warmup', warmupId: run.id, note: true } });
+    // the follow-up: the student's draft, waiting for the accept, approved for these exact words by their press
+    const drafts = await followUps(u.userId);
+    expect(drafts).toEqual([
+      expect.objectContaining({
+        body: FOLLOW,
+        status: 'draft',
+        error: DRAFT_AFTER_ACCEPT,
+        channel: 'linkedin',
+        kind: 'outreach',
+      }),
+    ]);
+    for (const action of ['draft.approve', 'draft.confirm']) {
+      const [a] = await audits(u.userId, action);
+      expect(a, action).toMatchObject({
+        actor: 'user',
+        details: { after_accept: true, via: 'warmup', warmupId: run.id },
+      });
+    }
+    // nothing else was sent: no message, no comment
+    expect(mutations(k.unipile())).toHaveLength(2);
+    // the card: a request is out, so it leaves To contact
+    const [chat] = await t.db.sql<{ stage: string; data: { connectionRequestedAt?: string } }>`
+      select stage, data from orbit.chats where person_id = ${p}::uuid`;
+    expect(chat!.stage).toBe('warming');
+    expect(chat!.data.connectionRequestedAt).toBeTruthy();
+    // done, and the student is told once
+    expect(await runRow(run.id)).toMatchObject({ status: 'done', stop_reason: null });
+    expect(await notices(u.userId)).toEqual([
+      {
+        title: 'Orbit sent Priya your connection request',
+        body: 'Your follow-up goes a few minutes after they accept.',
+        link: `/people/${p}`,
+      },
+    ]);
+    // the step is never run twice
+    const [, , last] = await steps(run.id);
+    k.clock.now += DAY;
+    expect((await runWarmupStep(k.services(), u.userId, last!.id)).kind).toBe('nothing');
+    expect(invites(k)).toHaveLength(1);
+    // a request counts toward the day's requests from warm-ups
+    expect(
+      await t.db
+        .sql`select 1 from orbit.warmup_actions where user_id = ${u.userId}::uuid and kind = 'connect'`,
+    ).toHaveLength(1);
+  });
+
+  it('with no follow-up written, none is kept, and the notice does not promise one', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const { run, last } = await atLastStep(k, u, p, { note: NOTE, followUp: null });
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect(await followUps(u.userId)).toEqual([]);
+    expect((await notices(u.userId))[0]).toMatchObject({
+      title: 'Orbit sent Priya your connection request',
+      body: 'It went from your LinkedIn.',
+    });
+    expect(run.followUp).toBeNull();
+  });
+
+  it('a note LinkedIn will not take goes once more with no note, and the plan says so', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    k.world.on.invite = (c) =>
+      (c.body as { message?: string }).message
+        ? jsonRes(422, { type: 'errors/cannot_resend_yet', detail: 'limit reached' })
+        : undefined;
+    const { run, last } = await atLastStep(k, u, p);
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect(invites(k).map((c) => (c.body as { message?: string }).message)).toEqual([NOTE, undefined]);
+    expect((await steps(run.id)).at(-1)).toMatchObject({ status: 'done', note: 'sent_no_note' });
+    expect(await markers(u.userId)).toEqual([{ status: 'sent', invitation_id: 'inv-1', person_id: p }]);
+    // the follow-up still waits for the accept
+    expect((await followUps(u.userId)).map((d) => d.body)).toEqual([FOLLOW]);
+    // with no follow-up written, the note's words are what waits for the accept
+    const v = await student();
+    const q = await priya(v.userId);
+    const second = await atLastStep(k, v, q, { note: NOTE, followUp: null });
+    expect(await runWarmupStep(k.services(), v.userId, second.last.id)).toEqual({ kind: 'done' });
+    expect((await followUps(v.userId)).map((d) => d.body)).toEqual([NOTE]);
+  });
+
+  it('LinkedIn limiting the account: the run stops with one plain reason, and nothing else goes', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    // refused with a note and refused again without one: it is a limit on the account
+    k.world.on.invite = () => jsonRes(422, { type: 'errors/cannot_resend_yet', detail: 'limit reached' });
+    const { run, last } = await atLastStep(k, u, p);
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({
+      kind: 'stopped',
+      reason: 'linkedin_restricted',
+    });
+    expect(invites(k)).toHaveLength(2);
+    expect(await runRow(run.id)).toMatchObject({ status: 'stopped', stop_reason: 'linkedin_restricted' });
+    // no marker is left (a later try by hand is open), no follow-up is kept, and nobody is told it is done
+    expect(await markers(u.userId)).toEqual([]);
+    expect(await followUps(u.userId)).toEqual([]);
+    expect(await notices(u.userId)).toEqual([]);
+    k.clock.now += DAY;
+    expect((await runWarmupStep(k.services(), u.userId, last.id)).kind).toBe('nothing');
+    expect(invites(k)).toHaveLength(2);
+    // a 403 (restricted account) and a 429 (too many requests) stop it the same way
+    for (const [status, body] of [
+      [403, { type: 'errors/account_restricted' }],
+      [429, { type: 'errors/too_many_requests' }],
+    ] as const) {
+      const v = await student();
+      const k2 = setup();
+      k2.world.on.invite = () => jsonRes(status, body);
+      const r = await atLastStep(k2, v, await priya(v.userId), { note: null, followUp: FOLLOW });
+      expect(await runWarmupStep(k2.services(), v.userId, r.last.id), String(status)).toEqual({
+        kind: 'stopped',
+        reason: 'linkedin_restricted',
+      });
+      expect(await followUps(v.userId)).toEqual([]);
+    }
+  });
+
+  it('LinkedIn turning the account away at the request stops the run for a new sign-in', async () => {
+    const k = setup();
+    const u = await student();
+    k.world.on.invite = () => jsonRes(401, { type: 'errors/disconnected_account' });
+    const { run, last } = await atLastStep(k, u, await priya(u.userId));
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({
+      kind: 'stopped',
+      reason: 'linkedin_sign_in',
+    });
+    expect(await runRow(run.id)).toMatchObject({ status: 'stopped', stop_reason: 'linkedin_sign_in' });
+    expect(await markers(u.userId)).toEqual([]);
+    expect(await followUps(u.userId)).toEqual([]);
+  });
+
+  it('a request that may have gone is never sent again', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    k.world.on.invite = () => jsonRes(503, {});
+    const { run, last } = await atLastStep(k, u, p);
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect((await steps(run.id)).at(-1)).toMatchObject({ status: 'done', note: 'request_unconfirmed' });
+    expect(await markers(u.userId)).toEqual([{ status: 'unconfirmed', invitation_id: null, person_id: p }]);
+    expect((await notices(u.userId))[0]).toMatchObject({
+      title: 'Check your request to Priya on LinkedIn',
+      body: 'LinkedIn did not confirm it. Orbit did not send it twice.',
+    });
+    // a second warm-up for them later finds the marker and sends nothing
+    k.world.on.invite = undefined;
+    k.clock.now += 3 * DAY;
+    const again = await atLastStep(k, u, p);
+    expect(await runWarmupStep(k.services(), u.userId, again.last.id)).toEqual({ kind: 'done' });
+    expect(invites(k)).toHaveLength(1);
+  });
+
+  it('never a second request while one is waiting: nothing is sent, and the follow-up is kept', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    // sent before the warm-up started (from LinkedIn itself, or from Orbit days ago)
+    await t.db.sql`
+      insert into orbit.linkedin_connects (user_id, target, person_id, status, created_at, sent_at)
+      values (${u.userId}::uuid, 'in:someone', ${p}::uuid, 'sent', ${new Date(MONDAY - 5 * DAY)}::timestamptz,
+              ${new Date(MONDAY - 5 * DAY)}::timestamptz)`;
+    const { run, last } = await atLastStep(k, u, p);
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect(invites(k)).toHaveLength(0);
+    expect((await steps(run.id)).at(-1)).toMatchObject({ status: 'done', note: 'already_requested' });
+    expect((await followUps(u.userId)).map((d) => d.body)).toEqual([FOLLOW]);
+    expect((await notices(u.userId))[0]).toMatchObject({
+      body: 'A connection request to them was already waiting.',
+    });
+    // not counted as a request of today's
+    expect(
+      await t.db
+        .sql`select 1 from orbit.warmup_actions where user_id = ${u.userId}::uuid and kind = 'connect'`,
+    ).toHaveLength(0);
+    // LinkedIn itself saying a request is waiting reads the same
+    const v = await student();
+    const q = await priya(v.userId);
+    k.world.on.invite = () => jsonRes(422, { type: 'errors/already_invited_recently' });
+    const second = await atLastStep(k, v, q);
+    expect(await runWarmupStep(k.services(), v.userId, second.last.id)).toEqual({ kind: 'done' });
+    expect((await steps(second.run.id)).at(-1)).toMatchObject({ note: 'already_requested' });
+    // and a request sent some other way since the press stops the run before its own
+    const w = await student();
+    const r = await priya(w.userId);
+    k.world.on.invite = undefined;
+    const third = await atLastStep(k, w, r);
+    await t.db.sql`
+      insert into orbit.linkedin_connects (user_id, target, person_id, status, created_at, sent_at)
+      values (${w.userId}::uuid, 'in:someone', ${r}::uuid, 'sent', now(), now())`;
+    const n = invites(k).length;
+    expect(await runWarmupStep(k.services(), w.userId, third.last.id)).toMatchObject({ kind: 'stopped' });
+    expect(invites(k)).toHaveLength(n);
+  });
+
+  it('do not contact, hidden or a cold pitch since the press: no request goes', async () => {
+    for (const [reason, change] of [
+      [
+        'do_not_contact',
+        (p: string) => t.db.sql`update orbit.people set do_not_contact = true where id = ${p}::uuid`,
+      ],
+      ['hidden', (p: string) => t.db.sql`update orbit.people set hidden_at = now() where id = ${p}::uuid`],
+      [
+        'cold_pitch',
+        (p: string) => t.db.sql`
+          update orbit.people set cold_pitch = '{"verdict":"pitch","by":"orbit","at":"2026-11-16T15:00:00Z"}'::jsonb
+           where id = ${p}::uuid`,
+      ],
+    ] as const) {
+      const k = setup();
+      const u = await student();
+      const p = await priya(u.userId);
+      const { run, last } = await atLastStep(k, u, p);
+      await change(p);
+      expect(await runWarmupStep(k.services(), u.userId, last.id), reason).toEqual({
+        kind: 'stopped',
+        reason,
+      });
+      expect(invites(k), reason).toHaveLength(0);
+      expect(await runRow(run.id)).toMatchObject({ status: 'stopped', stop_reason: reason });
+      expect(await followUps(u.userId)).toEqual([]);
+    }
+    // and none of them can be warmed up in the first place
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    await t.db.sql`
+      update orbit.people set cold_pitch = '{"verdict":"pitch","by":"orbit","at":"2026-11-16T15:00:00Z"}'::jsonb
+       where id = ${p}::uuid`;
+    expect((await k.call<Go>('/warmups/go', u.token, { personId: p })).body).toEqual({
+      ok: false,
+      reason: 'blocked',
+    });
+  });
+
+  it('the owner’s stop buttons for sends hold the request, and it goes when they are on again', async () => {
+    const k = setup();
+    const u = await student();
+    const { last } = await atLastStep(k, u, await priya(u.userId));
+    for (const name of ['sends', 'auto_sends']) {
+      const flip = async (on: boolean) => {
+        await t.db.sql`select public.orbit_provider_switch_set(${name}, ${on}, null::text)`;
+        forgetSwitches(t.db);
+      };
+      await flip(false);
+      try {
+        const held = await runWarmupStep(k.services(), u.userId, last.id);
+        expect(held, name).toMatchObject({ kind: 'waiting', why: 'sends_paused' });
+        expect(invites(k)).toHaveLength(0);
+        k.clock.now += SWITCH_RECHECK_SEC * 1000;
+      } finally {
+        await flip(true);
+      }
+    }
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect(invites(k)).toHaveLength(1);
+  });
+
+  it('waits for daytime, and goes on a Saturday', async () => {
+    const k = setup();
+    const u = await student();
+    const { last } = await atLastStep(k, u, await priya(u.userId));
+    // 22:00 in New York
+    k.clock.now = Date.parse('2026-11-18T03:00:00Z');
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toMatchObject({
+      kind: 'waiting',
+      why: 'hours',
+    });
+    expect(invites(k)).toHaveLength(0);
+    // Saturday noon
+    await t.db
+      .sql`update orbit.warmup_steps set due_at = ${new Date(MONDAY)}::timestamptz where id = ${last.id}::uuid`;
+    k.clock.now = Date.parse('2026-11-21T17:00:00Z');
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect(invites(k)).toHaveLength(1);
+  });
+
+  it('someone they can already message gets no request: the run ends with their message, and sends nothing', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const run = await press(k, u.token, p, { note: NOTE, followUp: FOLLOW, needsRequest: false });
+    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'message']);
+    // no request, so no note and no follow-up after an accept
+    expect(run.note).toBeNull();
+    expect(run.followUp).toBeNull();
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }, { kind: 'done' }, { kind: 'done' }]);
+    expect(invites(k)).toHaveLength(0);
+    expect(mutations(k.unipile())).toHaveLength(1);
+    expect(await followUps(u.userId)).toEqual([]);
+    expect((await steps(run.id)).at(-1)).toMatchObject({ status: 'done', note: 'message_ready' });
+    expect(await notices(u.userId)).toEqual([
+      expect.objectContaining({ title: 'Your message to Priya is ready' }),
+    ]);
+    // a connection needs no request, whatever the browser said
+    const v = await student();
+    const q = await priya(v.userId);
+    await t.db.sql`update orbit.people set linkedin_connected_on = '2026-01-05' where id = ${q}::uuid`;
+    const theirs = await press(k, v.token, q, { note: NOTE, needsRequest: true });
+    expect(theirs.steps.at(-1)!.kind).toBe('message');
+  });
+
+  it('no LinkedIn connected: nothing starts, and the reason says to connect it', async () => {
+    const k = setup();
+    const u = await student({ account: null });
+    const p = await priya(u.userId);
+    const r = await k.call<Go>('/warmups/go', u.token, { personId: p, note: NOTE });
+    expect(r.body).toEqual({ ok: false, reason: 'not_connected' });
+    expect(await t.db.sql`select 1 from orbit.warmups where user_id = ${u.userId}::uuid`).toHaveLength(0);
+    expect(k.unipile()).toHaveLength(0);
+  });
+});
+
+describe('the limits on requests', () => {
+  /** `n` requests warm-ups already sent for the student, at these times. */
+  async function sentAlready(userId: string, account: string, times: number[]) {
+    for (const at of times)
+      await t.db.sql`
+        insert into orbit.warmup_actions (user_id, person_id, step_id, kind, account, at)
+        values (${userId}::uuid, ${crypto.randomUUID()}::uuid, null, 'connect', ${account}, ${new Date(at)}::timestamptz)`;
+  }
+
+  it('keeps every limit in one place', () => {
+    expect(WARMUP_AUTO_CAPS.perDay.connect).toBe(10);
+    expect(WARMUP_AUTO_CAPS.connectsPerWeek).toBe(60);
+  });
+
+  it('holds a day at 10 requests from warm-ups: the next one moves to tomorrow, and says so', async () => {
+    const k = setup();
+    const u = await student();
+    const { run, last } = await atLastStep(k, u, await priya(u.userId));
+    const due = new Date(last.due_at).getTime();
+    await sentAlready(
+      u.userId,
+      u.account,
+      Array.from({ length: WARMUP_AUTO_CAPS.perDay.connect }, (_, i) => due - (i + 2) * 3 * MIN),
+    );
+    const out = await runWarmupStep(k.services(), u.userId, last.id);
+    expect(out).toMatchObject({ kind: 'waiting', why: 'day_cap' });
+    expect(day((out as { until: string }).until)).toBe('2026-11-18');
+    expect(inWorkingHours(new Date((out as { until: string }).until), NY)).toBe(true);
+    expect(invites(k)).toHaveLength(0);
+    const moved = (await steps(run.id)).at(-1)!;
+    expect(moved).toMatchObject({ status: 'pending', attempts: 0, note: 'moved_limit' });
+    // the browser sees the new day and why
+    const pulled = await loadWarmupRun(t.db, u.userId, run.id);
+    expect(pulled!.steps.at(-1)).toMatchObject({ note: 'moved_limit' });
+    expect(day(pulled!.steps.at(-1)!.dueAt)).toBe('2026-11-18');
+    // the next day it goes
+    expect(await runAt(k, u.userId, moved)).toEqual({ kind: 'done' });
+    expect(invites(k)).toHaveLength(1);
+  });
+
+  it('holds a week at 60 requests from warm-ups', async () => {
+    const k = setup();
+    const u = await student();
+    const { run, last } = await atLastStep(k, u, await priya(u.userId));
+    const due = new Date(last.due_at).getTime();
+    // ten a day over the six days before
+    await sentAlready(
+      u.userId,
+      u.account,
+      Array.from({ length: WARMUP_AUTO_CAPS.connectsPerWeek }, (_, i) => due - (1 + (i % 6)) * DAY + i * MIN),
+    );
+    const out = await runWarmupStep(k.services(), u.userId, last.id);
+    expect(out).toMatchObject({ kind: 'waiting', why: 'week_cap' });
+    expect(invites(k)).toHaveLength(0);
+    expect((await steps(run.id)).at(-1)).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+      note: 'moved_limit',
+    });
+  });
+
+  it('counts requests the student sent by hand too (15 a day over all of Orbit)', async () => {
+    const k = setup();
+    const u = await student();
+    const { run, last } = await atLastStep(k, u, await priya(u.userId));
+    for (let i = 0; i < 15; i++)
+      await t.db.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details, created_at)
+        values (${u.userId}::uuid, 'user', 'linkedin.invite', 'people', ${crypto.randomUUID()}, '{}'::jsonb,
+                ${new Date(k.clock.now - (i + 1) * 10 * MIN)}::timestamptz)`;
+    const out = await runWarmupStep(k.services(), u.userId, last.id);
+    expect(out).toMatchObject({ kind: 'waiting', why: 'linkedin_invite_daily_cap' });
+    expect(invites(k)).toHaveLength(0);
+    expect(await markers(u.userId)).toEqual([]);
+    expect((await steps(run.id)).at(-1)).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+      note: 'moved_limit',
+    });
+    // and it is not counted as a request of the day
+    expect(
+      await t.db
+        .sql`select 1 from orbit.warmup_actions where user_id = ${u.userId}::uuid and kind = 'connect'`,
+    ).toHaveLength(0);
+  });
+
+  it('spaces a request from the action before it', async () => {
+    const k = setup();
+    const u = await student();
+    const a = await atLastStep(k, u, await priya(u.userId));
+    const b = await atLastStep(k, u, await priya(u.userId));
+    const now = Math.max(new Date(a.last.due_at).getTime(), new Date(b.last.due_at).getTime());
+    k.clock.now = now;
+    expect(await runWarmupStep(k.services(), u.userId, a.last.id)).toEqual({ kind: 'done' });
+    k.clock.now = now + 30_000;
+    const out = await runWarmupStep(k.services(), u.userId, b.last.id);
+    expect(out).toMatchObject({ kind: 'waiting', why: 'gap' });
+    expect(new Date((out as { until: string }).until).getTime()).toBeGreaterThanOrEqual(
+      now + WARMUP_AUTO_CAPS.minGapSeconds * 1000,
+    );
+    expect(invites(k)).toHaveLength(1);
+  });
+});
+
+describe('the words of the request (/warmups/words)', () => {
+  type Words = { ok: boolean; reason?: string; run?: WarmUpRun };
+
+  it('a change before the request goes is what goes, approved by the save', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const { run, last } = await atLastStep(k, u, p);
+    const note = 'Hi Priya, a shorter note.';
+    const follow = 'Thanks, Priya. One question about your team.';
+    const r = await k.call<Words>('/warmups/words', u.token, { warmupId: run.id, note, followUp: follow });
+    expect(r.body.ok, JSON.stringify(r.body)).toBe(true);
+    expect(r.body.run).toMatchObject({ note, followUp: follow });
+    const [saved] = await audits(u.userId, 'warmup.words');
+    expect(saved).toMatchObject({
+      actor: 'user',
+      details: { noteChars: note.length, followUpChars: follow.length },
+    });
+    // one field alone leaves the other as it is; by the person works too
+    const one = await k.call<Words>('/warmups/words', u.token, { personId: p, note: `${note} Thanks.` });
+    expect(one.body.run).toMatchObject({ note: `${note} Thanks.`, followUp: follow });
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect((invites(k)[0]!.body as { message: string }).message).toBe(`${note} Thanks.`);
+    expect((await followUps(u.userId)).map((d) => d.body)).toEqual([follow]);
+  });
+
+  it('refuses a note over 200 characters, clears with null, and is too late once the request went', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const { run, last } = await atLastStep(k, u, p);
+    expect(
+      (await k.call<Words>('/warmups/words', u.token, { warmupId: run.id, note: 'x'.repeat(201) })).body,
+    ).toMatchObject({ ok: false, reason: 'too_long', run: { note: NOTE } });
+    expect((await k.call('/warmups/words', u.token, { warmupId: run.id, note: 7 })).status).toBe(400);
+    expect((await k.call('/warmups/words', u.token, {})).status).toBe(400);
+    // another student cannot touch it
+    const other = await student();
+    expect(
+      (await k.call<Words>('/warmups/words', other.token, { warmupId: run.id, note: 'Mine' })).body,
+    ).toEqual({ ok: false, reason: 'gone' });
+    // no follow-up at all
+    const cleared = await k.call<Words>('/warmups/words', u.token, { warmupId: run.id, followUp: null });
+    expect(cleared.body.run).toMatchObject({ note: NOTE, followUp: null });
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toEqual({ kind: 'done' });
+    expect(await followUps(u.userId)).toEqual([]);
+    expect(
+      (await k.call<Words>('/warmups/words', u.token, { warmupId: run.id, note: 'Too late' })).body,
+    ).toMatchObject({ ok: false, reason: 'too_late' });
+  });
+});
+
+describe('"Send request now" (/warmups/now)', () => {
+  type Now = { ok: boolean; reason?: string; run?: WarmUpRun };
+
+  it('leaves out the steps before the request, and the request is due at once, through every check', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const run = await press(k, u.token, p, { note: NOTE, followUp: FOLLOW });
+    k.clock.now = MONDAY + 20 * MIN;
+    const r = await k.call<Now>('/warmups/now', u.token, { warmupId: run.id });
+    expect(r.body.ok, JSON.stringify(r.body)).toBe(true);
+    expect(r.body.run!.steps.map((s) => [s.kind, s.status, s.note])).toEqual([
+      ['view_profile', 'skipped', 'sent_sooner'],
+      ['react_post', 'skipped', 'sent_sooner'],
+      ['connect', 'pending', undefined],
+    ]);
+    expect(new Date(r.body.run!.steps[2]!.dueAt).getTime()).toBe(k.clock.now);
+    // nothing was sent by the press itself: the schedule runs the step
+    expect(invites(k)).toHaveLength(0);
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }]);
+    expect((invites(k)[0]!.body as { message: string }).message).toBe(NOTE);
+    expect((await followUps(u.userId)).map((d) => d.body)).toEqual([FOLLOW]);
+    // once it went there is nothing to bring forward; someone else's run is not there
+    expect((await k.call<Now>('/warmups/now', u.token, { warmupId: run.id })).body).toMatchObject({
+      ok: false,
+      reason: 'too_late',
+    });
+    const other = await student();
+    expect((await k.call<Now>('/warmups/now', other.token, { warmupId: run.id })).body).toEqual({
+      ok: false,
+      reason: 'gone',
+    });
+    expect((await k.call('/warmups/now', u.token, {})).status).toBe(400);
+  });
+
+  it('pressed at night, the request still waits for the morning', async () => {
+    const k = setup();
+    const u = await student();
+    const run = await press(k, u.token, await priya(u.userId), { note: NOTE });
+    k.clock.now = Date.parse('2026-11-17T03:00:00Z');
+    await k.call<Now>('/warmups/now', u.token, { personId: run.personId });
+    const last = (await steps(run.id)).at(-1)!;
+    expect(await runWarmupStep(k.services(), u.userId, last.id)).toMatchObject({
+      kind: 'waiting',
+      why: 'hours',
+    });
+    expect(invites(k)).toHaveLength(0);
+  });
+});
+
+// ---- is a warm-up worth it: only for someone active on LinkedIn ------------------------------------------------------
+
+describe('who gets a warm-up at all', () => {
+  const activityOf = async (personId: string) =>
+    (
+      await t.db.sql<{ a: { verdict: string; at: string; posts: number; newestAt?: string } | null }>`
+        select linkedin_activity as a from orbit.people where id = ${personId}::uuid`
+    )[0]!.a;
+  const postReads = (k: Kit) => k.unipile().filter((c) => /\/posts$/.test(new URL(c.url).pathname));
+
+  it('active (two posts of their own lately): the two days, and the verdict is kept on the person', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    const run = await press(k, u.token, p, { note: NOTE });
+    expect(run.activity).toBe('active');
+    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'connect']);
+    expect(await activityOf(p)).toMatchObject({
+      verdict: 'active',
+      posts: 2,
+      at: new Date(MONDAY).toISOString(),
+      newestAt: new Date(MONDAY - 3 * DAY).toISOString(),
+    });
+    // one read of their posts decided it and picked the post: no second LinkedIn call
+    expect(postReads(k)).toHaveLength(1);
+  });
+
+  it('not active: one profile view, then the request the same day, 30 to 90 minutes later, and no like', async () => {
+    const k = setup();
+    // one post in the last month is not frequent
+    k.world.posts = [post()];
+    const u = await student();
+    const p = await priya(u.userId);
+    const run = await press(k, u.token, p, { note: NOTE, followUp: FOLLOW });
+    expect(run.activity).toBe('quiet');
+    expect(run.post).toBeUndefined();
+    expect(run.steps.map((s) => [s.kind, day(s.dueAt)])).toEqual([
+      ['view_profile', '2026-11-16'],
+      ['connect', '2026-11-16'],
+    ]);
+    const gap = (Date.parse(run.steps[1]!.dueAt) - Date.parse(run.steps[0]!.dueAt)) / MIN;
+    expect(gap).toBeGreaterThanOrEqual(WARMUP_ACTIVITY.requestAfterViewMinutes.min);
+    expect(gap).toBeLessThanOrEqual(WARMUP_ACTIVITY.requestAfterViewMinutes.max);
+    expect(await activityOf(p)).toMatchObject({ verdict: 'quiet', posts: 1 });
+    // nothing is written for a post nobody will like
+    expect(k.ai.requests).toHaveLength(0);
+    const before = k.unipile().length;
+    expect(await runAll(k, u.userId, run.id)).toEqual([{ kind: 'done' }, { kind: 'done' }]);
+    expect(
+      k
+        .unipile()
+        .slice(before)
+        .map((c) => `${c.method} ${new URL(c.url).pathname}`),
+    ).toEqual([`GET /api/v1/users/ACoAAPriya${people}`, 'POST /api/v1/users/invite']);
+    expect((invites(k)[0]!.body as { message: string }).message).toBe(NOTE);
+    // the follow-up after the accept is unchanged
+    expect((await followUps(u.userId)).map((d) => d.body)).toEqual([FOLLOW]);
+    const [audit] = await audits(u.userId, 'warmup.start');
+    expect(audit!.details).toMatchObject({ activity: 'quiet', steps: ['view_profile', 'connect'] });
+  });
+
+  it('bare reposts and old posts do not count; a repost with their own words does', async () => {
+    const quiet = setup();
+    quiet.world.posts = [
+      post({
+        social_id: 'urn:li:activity:11',
+        is_repost: true,
+        repost_content: { text: 'Someone else wrote this.' },
+        text: '',
+      }),
+      post({
+        social_id: 'urn:li:activity:12',
+        is_repost: true,
+        parsed_datetime: new Date(MONDAY - 5 * DAY).toISOString(),
+      }),
+      post({ social_id: 'urn:li:activity:13', parsed_datetime: new Date(MONDAY - 40 * DAY).toISOString() }),
+      post({ social_id: 'urn:li:activity:14', parsed_datetime: new Date(MONDAY - 2 * DAY).toISOString() }),
+    ];
+    const u = await student();
+    expect((await press(quiet, u.token, await priya(u.userId))).activity).toBe('quiet');
+    const active = setup();
+    active.world.posts = [
+      post({
+        social_id: 'urn:li:activity:21',
+        is_repost: true,
+        text: 'My take: this is the part most teams skip, and it costs them the first month.',
+        repost_content: { text: 'Someone else wrote this.' },
+      }),
+      post({ social_id: 'urn:li:activity:22', parsed_datetime: new Date(MONDAY - 12 * DAY).toISOString() }),
+    ];
+    const v = await student();
+    expect((await press(active, v.token, await priya(v.userId))).activity).toBe('active');
+    // no posts at all
+    const none = setup();
+    none.world.posts = [];
+    const w = await student();
+    const run = await press(none, w.token, await priya(w.userId));
+    expect(run.activity).toBe('quiet');
+    expect(run.steps.map((s) => s.kind)).toEqual(['view_profile', 'connect']);
+  });
+
+  it('a read that fails (a private profile, LinkedIn down) is treated as not active, and the run says so', async () => {
+    for (const status of [404, 500]) {
+      const k = setup();
+      k.world.on.posts = () => jsonRes(status, { type: 'errors/whatever' });
+      const u = await student();
+      const p = await priya(u.userId);
+      const run = await press(k, u.token, p, { note: NOTE });
+      expect(run.activity, String(status)).toBe('unknown');
+      expect(run.steps.map((s) => [s.kind, day(s.dueAt)])).toEqual([
+        ['view_profile', '2026-11-16'],
+        ['connect', '2026-11-16'],
+      ]);
+      // nothing is kept on the person: the next press reads again
+      expect(await activityOf(p)).toBeNull();
+    }
+    // the account needing a sign-in, or LinkedIn saying slow down, still starts nothing
+    for (const [status, reason] of [
+      [401, 'sign_in'],
+      [429, 'busy'],
+    ] as const) {
+      const k = setup();
+      k.world.on.posts = () => jsonRes(status, { type: 'errors/whatever' });
+      const u = await student();
+      const p = await priya(u.userId);
+      expect((await k.call<Go>('/warmups/go', u.token, { personId: p })).body, String(status)).toEqual({
+        ok: false,
+        reason,
+      });
+      expect(await t.db.sql`select 1 from orbit.warmups where person_id = ${p}::uuid`).toHaveLength(0);
+    }
+  });
+
+  it('a verdict of not active is believed for 14 days without reading LinkedIn again, then checked again', async () => {
+    const k = setup();
+    k.world.posts = [post()];
+    const u = await student();
+    const p = await priya(u.userId);
+    const first = await press(k, u.token, p);
+    expect(first.activity).toBe('quiet');
+    expect(postReads(k)).toHaveLength(1);
+    await k.call('/warmups/stop', u.token, { warmupId: first.id });
+    // ten days later: the same verdict, and no read
+    k.clock.now = MONDAY + 10 * DAY;
+    const second = await press(k, u.token, p);
+    expect(second.id).not.toBe(first.id);
+    expect(second.activity).toBe('quiet');
+    expect(second.steps.map((s) => s.kind)).toEqual(['view_profile', 'connect']);
+    expect(postReads(k)).toHaveLength(1);
+    expect(k.unipile()).toHaveLength(1);
+    await k.call('/warmups/stop', u.token, { warmupId: second.id });
+    // after 14 days their posts are read again, and they have been posting since
+    k.clock.now = MONDAY + (WARMUP_ACTIVITY.reuseDays + 1) * DAY;
+    k.world.posts = [
+      post({ parsed_datetime: new Date(k.clock.now - 2 * DAY).toISOString() }),
+      post({ social_id: OLDER_POST_ID, parsed_datetime: new Date(k.clock.now - 6 * DAY).toISOString() }),
+    ];
+    const third = await press(k, u.token, p);
+    expect(postReads(k)).toHaveLength(2);
+    expect(third.activity).toBe('active');
+    expect(third.steps.map((s) => s.kind)).toEqual(['view_profile', 'react_post', 'connect']);
+    expect(await activityOf(p)).toMatchObject({ verdict: 'active', at: new Date(k.clock.now).toISOString() });
+  });
+
+  it('the person carries the verdict to the browser', async () => {
+    const k = setup();
+    const u = await student();
+    const p = await priya(u.userId);
+    await press(k, u.token, p);
+    const realTime = api(t, k.net, { env: ALL_KEYS, pullLagMs: 0 });
+    const pulled = await realTime<{ changes: { people?: { id: string; linkedinActivity?: unknown }[] } }>(
+      '/sync/pull',
+      u.token,
+      { tables: ['people'] },
+    );
+    expect(pulled.body.changes.people!.find((x) => x.id === p)!.linkedinActivity).toMatchObject({
+      verdict: 'active',
+      posts: 2,
+    });
   });
 });

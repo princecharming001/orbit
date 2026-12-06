@@ -87,6 +87,24 @@ export const WARMUP_AUTO_CAPS = {
   previewsPerDay: 25,
 } as const;
 
+/**
+ * Who a warm-up is worth it for (warmup/activity.ts `warmUpWorthIt`): someone active on LinkedIn, which here means
+ * they post themselves, often and lately. Everyone else gets no warm-up stages: one profile view, then the connection
+ * request the same day.
+ */
+export const WARMUP_ACTIVITY = {
+  /** at least this many posts of their own (a repost counts only with words of their own on it) */
+  minPosts: 2,
+  /** in the last this many days */
+  windowDays: 30,
+  /** and the newest of them no older than this */
+  newestWithinDays: 21,
+  /** how long a verdict is kept before their posts are read again */
+  reuseDays: 14,
+  /** someone not active: the request follows the profile view by this many minutes, at random between the two */
+  requestAfterViewMinutes: { min: 30, max: 90 },
+} as const;
+
 const DAY_MS = 86_400_000;
 const MIN_MS = 60_000;
 
@@ -189,6 +207,12 @@ export function autoWarmUpSchedule(o: {
   hasPost: boolean;
   /** false: they can be messaged already, so the run ends with the student's message, not a request */
   needsRequest?: boolean;
+  /**
+   * false: they are not active on LinkedIn (warmup/activity.ts), so there is nothing to warm up with. One profile
+   * view, then the last step the same day, 30 to 90 minutes after the view; the next morning when the day has no room
+   * left for it.
+   */
+  active?: boolean;
   random?: () => number;
 }): AutoSchedule {
   const random = o.random ?? Math.random;
@@ -203,6 +227,21 @@ export function autoWarmUpSchedule(o: {
   const day1 = wallKey(first, o.tz);
   const day2 = addDayKey(day1, 1);
   const steps: AutoStepPlan[] = [{ id: 'w1', seq: 1, kind: 'view_profile', dueAt: first.toISOString() }];
+  if (o.active === false) {
+    const { min, max } = WARMUP_ACTIVITY.requestAfterViewMinutes;
+    const after = first.getTime() + (min + Math.floor(random() * (max - min + 1))) * MIN_MS;
+    const send =
+      after < windowOf(day1, o.tz).end
+        ? new Date(after)
+        : slotOn(day2, o.tz, random, undefined, atLocalHour(day2, 12, o.tz).getTime())!;
+    steps.push({
+      id: 'w2',
+      seq: 2,
+      kind: o.needsRequest === false ? 'message' : 'connect',
+      dueAt: send.toISOString(),
+    });
+    return { steps, readyAt: send.toISOString() };
+  }
   let sendFrom: number | undefined;
   if (o.hasPost) {
     const gap = WARMUP_AUTO_CAPS.likeAfterViewMinutes * MIN_MS;
@@ -295,6 +334,8 @@ export interface WarmUpPostCandidate {
   /** ISO, when LinkedIn gave a date */
   at?: string;
   isRepost?: boolean;
+  /** a repost they put words of their own on (it counts as a post of theirs when Orbit asks how active they are) */
+  ownWords?: boolean;
 }
 
 /**
@@ -429,7 +470,9 @@ export type WarmUpStepNote =
   /** waiting for a daily or weekly limit: the step moved to the day shown */
   | 'moved_limit'
   /** the message is in Drafts for the student to send */
-  | 'message_ready';
+  | 'message_ready'
+  /** the student sent the request sooner, so this step was left out */
+  | 'sent_sooner';
 
 export interface WarmUpRunStep {
   id: ID;
@@ -464,6 +507,11 @@ export interface WarmUpRun {
    */
   note?: string | null;
   followUp?: string | null;
+  /**
+   * What their posts said when the run started (warmup/activity.ts): `active` got the two-day warm-up, `quiet` the
+   * profile view and the request the same day, `unknown` the same because their posts could not be read.
+   */
+  activity?: 'active' | 'quiet' | 'unknown';
   steps: WarmUpRunStep[];
   startedAt: string;
   readyAt: string;
@@ -582,6 +630,7 @@ export const WARMUP_STEP_NOTE_WORDS: Record<WarmUpStepNote, string> = {
   already_requested: 'A request to them was already waiting on LinkedIn.',
   moved_limit: 'Moved to stay under the daily limit.',
   message_ready: 'Your message is in Drafts.',
+  sent_sooner: 'Left out: you sent the request sooner.',
 };
 
 /** The notes a step that is still waiting can carry (every other note closes a step). */
@@ -690,37 +739,64 @@ export function planFromRun(run: WarmUpRun, slug: string): WarmUpPlan {
       ...(run.post?.excerpt ? { postExcerpt: run.post.excerpt } : {}),
       ...(run.note !== undefined ? { note: run.note } : {}),
       ...(run.followUp !== undefined ? { followUp: run.followUp } : {}),
+      ...(run.activity ? { activity: run.activity } : {}),
     },
   };
 }
 
 /**
- * Where a run stands, in one short line for a card: "Day 1 of 2 · profile viewed", "Request goes tomorrow about
- * 10:15 am", "Request goes Wednesday about 10:15 am" when a limit moved it, "Request sent". `time` turns an instant
- * into a clock time in the student's zone ("10:15 am").
+ * Where a run stands, in one short line for a card. `time` turns an instant into a clock time in the student's zone
+ * ("10:15 am"); `first` is the person's first name.
+ *
+ *   Day 1 of 2 · request goes tomorrow about 10:15 am      the warm-up of someone active
+ *   Request goes tomorrow about 11:40 am                   a limit moved it past day 2
+ *   Not active on LinkedIn lately · request goes today     no warm-up stages (warmup/activity.ts)
+ *   Could not read their posts · request goes today        the same, when their posts could not be read
+ *   Request sent · waiting for Priya to accept
  */
-export function autoRunLine(plan: WarmUpPlan, now: Date, tz: string | undefined, time: (d: Date) => string) {
+export function autoRunLine(
+  plan: WarmUpPlan,
+  now: Date,
+  tz: string | undefined,
+  time: (d: Date) => string,
+  first?: string,
+) {
   const acts = plan.actions;
   const send = acts.find((a) => a.kind === 'connect' || a.kind === 'message');
-  if (send?.doneAt) return send.kind === 'connect' ? 'Request sent' : 'Your message is ready';
+  if (send?.doneAt)
+    return send.kind === 'connect'
+      ? `Request sent · waiting for ${first?.trim() || 'them'} to accept`
+      : 'Your message is ready';
   if (plan.auto?.status === 'done')
     return send?.kind === 'message' ? 'Your message is ready in Drafts' : 'Warm-up done';
   const warm = acts.filter((a) => a !== send);
-  const next = warm.find((a) => !a.doneAt && !a.skippedAt);
-  const did: string[] = [];
-  if (warm.some((a) => a.kind === 'view_profile' && a.doneAt)) did.push('profile viewed');
-  if (warm.some((a) => a.kind === 'react_post' && a.doneAt)) did.push('post liked');
-  const what = send?.kind === 'message' ? 'Your message is ready' : 'Request goes';
-  if (!next && send) {
-    const day = autoDayLabel(send.dueAt, now, tz).toLowerCase();
-    return send.kind === 'message' ? `${what} ${day}` : `${what} ${day} about ${time(new Date(send.dueAt))}`;
+  if (!send) {
+    // a run from before the request was its last step
+    const did: string[] = [];
+    if (warm.some((a) => a.kind === 'view_profile' && a.doneAt)) did.push('profile viewed');
+    if (warm.some((a) => a.kind === 'react_post' && a.doneAt)) did.push('post liked');
+    return `Warming up · ${did.length ? did.join(', ') : 'starting'}`;
   }
-  const first = warm[0];
-  const dayOne = wallKey(new Date(first ? (first.doneAt ?? first.dueAt) : plan.startedAt), tz);
+  const day = autoDayLabel(send.dueAt, now, tz).toLowerCase();
+  const goes =
+    send.kind === 'message'
+      ? `your message is ready ${day}`
+      : `request goes ${day} about ${time(new Date(send.dueAt))}`;
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const activity = plan.auto?.activity;
+  // nothing to warm up with: the view, then the request the same day
+  if (activity === 'quiet')
+    return `Not active on LinkedIn lately · ${send.kind === 'message' ? goes : `request goes ${day}`}`;
+  if (activity === 'unknown')
+    return `Could not read their posts · ${send.kind === 'message' ? goes : `request goes ${day}`}`;
+  const firstStep = warm[0];
+  const dayOne = wallKey(new Date(firstStep ? (firstStep.doneAt ?? firstStep.dueAt) : plan.startedAt), tz);
   const today = wallKey(now, tz);
-  if (today < dayOne) return `Starts ${autoDayLabel(first!.dueAt, now, tz).toLowerCase()}`;
-  const n = today > dayOne ? 2 : 1;
-  return `Day ${n} of 2 · ${did.length ? did.join(', ') : 'starting'}`;
+  if (today < dayOne) return `Starts ${autoDayLabel(firstStep!.dueAt, now, tz).toLowerCase()}`;
+  // past day 2 only when a limit moved the request: the new day, plainly
+  const dayTwo = addDayKey(dayOne, 1);
+  if (today > dayTwo || wallKey(new Date(send.dueAt), tz) > dayTwo) return cap(goes);
+  return `Day ${today > dayOne ? 2 : 1} of 2 · ${goes}`;
 }
 
 /** Whether Orbit is running this plan right now (the student has nothing to do). */

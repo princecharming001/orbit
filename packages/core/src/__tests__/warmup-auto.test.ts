@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { generateCandidates, type RuleInput } from '../suggestions/rules';
 import type { CoffeeChat, Person, UserSettings } from '../types';
 import {
+  activityMarkFresh,
+  linkedinActivityMark,
+  linkedinActivityOf,
+  warmUpPressLabel,
+  warmUpWorthIt,
+  warmUpWorthOffering,
+} from '../warmup/activity';
+import {
   type AutoActionLog,
   afterGap,
   approvedCommentError,
@@ -15,6 +23,7 @@ import {
   postExcerpt,
   retrySlot,
   tidyWarmUpComment,
+  WARMUP_ACTIVITY,
   WARMUP_AUTO_CAPS,
   type WarmUpRun,
   type WarmUpStopReason,
@@ -826,24 +835,39 @@ describe('a run that ends with the connection request', () => {
 
   it('says where it stands in one short line', () => {
     const line = (r: WarmUpRun, now: string) => autoRunLine(planFromRun(r, 'priya'), at(now), NY, time);
-    expect(line(run(), '2026-12-14T15:01:00Z')).toBe('Day 1 of 2 · starting');
-    expect(line(run({ steps: ran(1) }), '2026-12-14T15:30:00Z')).toBe('Day 1 of 2 · profile viewed');
-    expect(line(run({ steps: ran(2) }), '2026-12-14T18:00:00Z')).toBe('Request goes tomorrow about 10:15 am');
-    expect(line(run({ steps: ran(2) }), '2026-12-15T14:30:00Z')).toBe('Request goes today about 10:15 am');
-    // a full day moved it: the card says the new day plainly
+    expect(line(run(), '2026-12-14T15:01:00Z')).toBe('Day 1 of 2 · request goes tomorrow about 10:15 am');
+    expect(line(run({ steps: ran(1) }), '2026-12-14T15:30:00Z')).toBe(
+      'Day 1 of 2 · request goes tomorrow about 10:15 am',
+    );
+    expect(line(run({ steps: ran(2) }), '2026-12-14T18:00:00Z')).toBe(
+      'Day 1 of 2 · request goes tomorrow about 10:15 am',
+    );
+    expect(line(run({ steps: ran(2) }), '2026-12-15T14:30:00Z')).toBe(
+      'Day 2 of 2 · request goes today about 10:15 am',
+    );
+    // a full day moved it: the card says the new day plainly, the only way a warm-up runs past day 2
     const moved = ran(2).map((s) =>
       s.kind === 'connect' ? { ...s, dueAt: '2026-12-16T16:40:00Z', note: 'moved_limit' } : s,
     );
     expect(line(run({ steps: moved }), '2026-12-15T21:00:00Z')).toBe('Request goes tomorrow about 11:40 am');
+    expect(line(run({ steps: moved }), '2026-12-16T15:00:00Z')).toBe('Request goes today about 11:40 am');
     expect(planFromRun(run({ steps: moved }), 'priya').actions[2]!.autoNote).toBe(
       'Moved to stay under the daily limit.',
     );
-    expect(
-      line(
-        run({ status: 'done', finishedAt: '2026-12-15T15:16:00Z', steps: ran(3) }),
-        '2026-12-15T16:00:00Z',
-      ),
-    ).toBe('Request sent');
+    const sent = run({ status: 'done', finishedAt: '2026-12-15T15:16:00Z', steps: ran(3) });
+    expect(autoRunLine(planFromRun(sent, 'priya'), at('2026-12-15T16:00:00Z'), NY, time, 'Priya')).toBe(
+      'Request sent · waiting for Priya to accept',
+    );
+    expect(line(sent, '2026-12-15T16:00:00Z')).toBe('Request sent · waiting for them to accept');
+    // someone not active on LinkedIn: the view and the request the same day, and the card says why
+    const quiet = [steps[0]!, { ...steps[2]!, seq: 2, dueAt: '2026-12-14T16:10:00Z' }];
+    expect(line(run({ steps: quiet, activity: 'quiet', post: undefined }), '2026-12-14T15:01:00Z')).toBe(
+      'Not active on LinkedIn lately · request goes today',
+    );
+    expect(line(run({ steps: quiet, activity: 'unknown', post: undefined }), '2026-12-14T15:01:00Z')).toBe(
+      'Could not read their posts · request goes today',
+    );
+    expect(planFromRun(run({ activity: 'active' }), 'priya').auto!.activity).toBe('active');
     // started in the evening: it begins tomorrow
     const evening = steps.map((s, i) => ({
       ...s,
@@ -977,5 +1001,113 @@ describe('a run that ends with the connection request', () => {
 
   it('never lets a by-hand replan move a run Orbit is running', () => {
     expect(replanWarmUp(planFromRun(run(), 'priya'), at('2026-12-20T15:00:00Z'), NY)).toBeUndefined();
+  });
+});
+
+describe('is a warm-up worth it (who is active on LinkedIn)', () => {
+  const now = at('2026-12-14T15:00:00Z');
+  const ago = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  const post = (days: number, over: { isRepost?: boolean; ownWords?: boolean } = {}) => ({
+    at: ago(days),
+    ...over,
+  });
+
+  it('keeps the thresholds in one place', () => {
+    expect(WARMUP_ACTIVITY).toMatchObject({
+      minPosts: 2,
+      windowDays: 30,
+      newestWithinDays: 21,
+      reuseDays: 14,
+      requestAfterViewMinutes: { min: 30, max: 90 },
+    });
+  });
+
+  it('is worth it with two posts of their own in 30 days, the newest within 21', () => {
+    expect(warmUpWorthIt([post(3), post(20)], now)).toBe(true);
+    expect(warmUpWorthIt([post(21), post(29)], now)).toBe(true);
+    // one post is not frequent
+    expect(warmUpWorthIt([post(1)], now)).toBe(false);
+    // two, but the newest is older than 21 days
+    expect(warmUpWorthIt([post(22), post(28)], now)).toBe(false);
+    // the second is outside the 30 days
+    expect(warmUpWorthIt([post(2), post(31)], now)).toBe(false);
+    // old posts only, or none
+    expect(warmUpWorthIt([post(60), post(90), post(120)], now)).toBe(false);
+    expect(warmUpWorthIt([], now)).toBe(false);
+  });
+
+  it('does not count a bare repost, and counts a repost with their own words', () => {
+    expect(warmUpWorthIt([post(2, { isRepost: true }), post(5, { isRepost: true }), post(9)], now)).toBe(
+      false,
+    );
+    expect(warmUpWorthIt([post(2, { isRepost: true, ownWords: true }), post(9)], now)).toBe(true);
+    // a post with no date cannot be called recent
+    expect(warmUpWorthIt([{ at: undefined }, { at: null }, post(4)], now)).toBe(false);
+  });
+
+  it('keeps the verdict with what it counted, and forgets it after 14 days', () => {
+    const mark = linkedinActivityMark([post(3), post(20), post(50)], now);
+    expect(mark).toEqual({ verdict: 'active', at: now.toISOString(), posts: 2, newestAt: ago(3) });
+    expect(linkedinActivityMark([], now)).toEqual({ verdict: 'quiet', at: now.toISOString(), posts: 0 });
+    const later = (days: number) => new Date(now.getTime() + days * 86_400_000);
+    expect(activityMarkFresh(mark, later(13))).toBe(true);
+    expect(activityMarkFresh(mark, later(14))).toBe(false);
+    expect(linkedinActivityOf({ linkedinActivity: mark }, later(1))).toBe('active');
+    expect(linkedinActivityOf({ linkedinActivity: mark }, later(15))).toBe('unknown');
+    expect(linkedinActivityOf({}, now)).toBe('unknown');
+    expect(linkedinActivityOf(undefined, now)).toBe('unknown');
+    expect(linkedinActivityOf({ linkedinActivity: { verdict: 'nonsense', at: 'x' } as never }, now)).toBe(
+      'unknown',
+    );
+  });
+
+  it('offers a warm-up only for someone known to be active, and calls the press Connect for someone quiet', () => {
+    const active = { linkedinActivity: linkedinActivityMark([post(3), post(20)], now) };
+    const quiet = { linkedinActivity: linkedinActivityMark([post(40)], now) };
+    expect(warmUpWorthOffering(active, now)).toBe(true);
+    expect(warmUpWorthOffering(quiet, now)).toBe(false);
+    // not known: not offered, and the press is still called Warm up (Orbit decides when it runs)
+    expect(warmUpWorthOffering({}, now)).toBe(false);
+    expect(warmUpPressLabel(active, now)).toBe('Warm up');
+    expect(warmUpPressLabel({}, now)).toBe('Warm up');
+    expect(warmUpPressLabel(quiet, now)).toBe('Connect');
+  });
+});
+
+describe('the schedule for someone not active', () => {
+  const start = at('2026-12-14T15:00:00Z'); // Monday 10:00 New York
+  const plan = (over: Partial<Parameters<typeof autoWarmUpSchedule>[0]> = {}) =>
+    autoWarmUpSchedule({ now: start, tz: NY, hasPost: false, active: false, random: seeded(11), ...over });
+
+  it('is one profile view, then the request the same day, 30 to 90 minutes after the view', () => {
+    for (let seed = 1; seed < 40; seed++) {
+      const s = plan({ random: seeded(seed) });
+      expect(s.steps.map((x) => x.kind)).toEqual(['view_profile', 'connect']);
+      expect(s.steps.map((x) => x.id)).toEqual(['w1', 'w2']);
+      const gap = (Date.parse(s.steps[1]!.dueAt) - Date.parse(s.steps[0]!.dueAt)) / 60_000;
+      expect(gap).toBeGreaterThanOrEqual(30);
+      expect(gap).toBeLessThanOrEqual(90);
+      expect(s.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual(['2026-12-14', '2026-12-14']);
+      expect(s.readyAt).toBe(s.steps[1]!.dueAt);
+    }
+  });
+
+  it('has no like even when there is a post, and ends with the message for someone who needs no request', () => {
+    expect(plan({ hasPost: true }).steps.map((x) => x.kind)).toEqual(['view_profile', 'connect']);
+    expect(plan({ needsRequest: false }).steps.map((x) => x.kind)).toEqual(['view_profile', 'message']);
+  });
+
+  it('sends the request the next morning when the press comes late in the day or at night', () => {
+    // 16:20 in New York: the view today, no room for the request before 17:00
+    const late = plan({ now: at('2026-12-14T21:20:00Z') });
+    expect(wallKey(new Date(late.steps[0]!.dueAt), NY)).toBe('2026-12-14');
+    expect(wallKey(new Date(late.steps[1]!.dueAt), NY)).toBe('2026-12-15');
+    expect(hourIn(late.steps[1]!.dueAt, NY)).toBeLessThan(12);
+    // 22:00: both tomorrow, in daytime hours, the request after the view
+    const night = plan({ now: at('2026-12-15T03:00:00Z') });
+    expect(night.steps.map((x) => wallKey(new Date(x.dueAt), NY))).toEqual(['2026-12-15', '2026-12-15']);
+    for (const st of [...late.steps, ...night.steps])
+      expect(inWorkingHours(new Date(st.dueAt), NY)).toBe(true);
+    expect(Date.parse(night.steps[1]!.dueAt)).toBeGreaterThan(Date.parse(night.steps[0]!.dueAt));
   });
 });

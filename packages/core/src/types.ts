@@ -588,6 +588,17 @@ export type PersonField =
   | 'location'
   | 'school';
 
+/** What a read of someone's LinkedIn posts said about how active they are, and when (warmup/activity.ts). */
+export interface LinkedinActivityMark {
+  verdict: 'active' | 'quiet';
+  /** when their posts were read */
+  at: string;
+  /** posts of their own in the window that was counted */
+  posts?: number;
+  /** their newest post of their own, when LinkedIn gave a date */
+  newestAt?: string;
+}
+
 /** Whether someone cold-pitched the student, and who said so (text/coldPitch.ts). */
 export interface ColdPitchMark {
   verdict: 'pitch' | 'not';
@@ -676,6 +687,12 @@ export interface Person {
    * sets it from their messages; the student's own word (`by: 'student'`) is final either way.
    */
   coldPitch?: ColdPitchMark;
+  /**
+   * How active they are on LinkedIn, from the last time Orbit read their posts (warmup/activity.ts): a warm-up is
+   * only worth it for someone who posts often and lately. Read it with `linkedinActivityOf`, which forgets a verdict
+   * after about two weeks.
+   */
+  linkedinActivity?: LinkedinActivityMark;
   /**
    * In the warm-connector pool (graph/connectors.ts): why they may be asked for an introduction, the strongest reason
    * that holds. Stored when the tie is scored (the browser in local mode, people.connector_reason on the server);
@@ -1004,6 +1021,8 @@ export interface WarmUpAutoState {
    */
   note?: string | null;
   followUp?: string | null;
+  /** what their posts said when the run started (warmup/activity.ts); unset on a run from before Orbit asked */
+  activity?: 'active' | 'quiet' | 'unknown';
 }
 
 export interface MeetingNote {

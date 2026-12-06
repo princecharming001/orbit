@@ -9,7 +9,7 @@
  */
 import { AUTO_WARMUP_ENABLED, PACING_ENABLED, SCHEDULE_MAX_DAYS } from '@orbit/core/safety/pacing';
 import { messageHash, SEND_CAPS } from '@orbit/core/safety/rules';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { runWarmupStep } from '../../functions/_shared/warmup/warmup.ts';
@@ -24,6 +24,14 @@ import {
   signedInUser,
 } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
+
+// Orbit runs warm-ups itself again (the owner's change: one press of Warm up starts the run, docs/pacing.md), so the
+// switch is on in core. The switch still works: this file runs with it off, to keep what "off" does under test. What
+// "on" does is supabase/tests/functions/warmup-auto.test.ts.
+vi.mock('@orbit/core/safety/pacing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core/safety/pacing')>()),
+  AUTO_WARMUP_ENABLED: false,
+}));
 
 let t: TestDb;
 beforeAll(async () => {
@@ -224,7 +232,12 @@ describe('approvals with pacing off', () => {
 
 describe('warm-ups with Orbit running them switched off (AUTO_WARMUP_ENABLED)', () => {
   it('a run still under way stops at its next step, and nothing is done on LinkedIn', async () => {
+    // off here by the mock above; this used to pin the shipped value, which is on again
     expect(AUTO_WARMUP_ENABLED).toBe(false);
+    const real =
+      await vi.importActual<typeof import('@orbit/core/safety/pacing')>('@orbit/core/safety/pacing');
+    expect(real.AUTO_WARMUP_ENABLED).toBe(true);
+    expect(real.PACING_ENABLED).toBe(false);
     const net = fakeNet(() => undefined);
     const { userId } = await signedInUser(t);
     const p = await addPerson(t, userId, { name: 'Priya Rao', email: 'priya@example.com' });

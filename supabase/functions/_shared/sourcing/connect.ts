@@ -355,7 +355,7 @@ async function audit(
  * request is not a message, so it is not "First message sent", and no bump timer starts), LinkedIn as its channel,
  * and when the request went (kept from the first time, for a request that was already out).
  */
-async function afterRequest(s: Services, userId: string, chatId: string, now: Date) {
+export async function afterRequest(s: Services, userId: string, chatId: string, now: Date) {
   const db = s.db;
   const [c] = await db.sql<{ stage: string; data: Partial<CoffeeChat> | null }>`
     select stage, data from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
