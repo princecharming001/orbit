@@ -240,6 +240,69 @@ describe('prompt injection hardening', () => {
   });
 });
 
+describe('a LinkedIn connection note from the model', () => {
+  // The owner: "the connections you are drafting should not be above the limit: I cannot send if above 200".
+  it('is asked for at 200 characters, and one that comes back longer is fitted to 200 before it is used', async () => {
+    const calls: Call[] = [];
+    const long =
+      "Hi Ana, I'm a Cornell student who's been building developer tools since high school, and I'm applying to the software internship at Ramp. Would you be open to a 15 min call in the next couple weeks on how your team decides what to build? Totally fine if not. Thanks, Sam";
+    expect(long.length).toBeGreaterThan(250);
+    fakeClient(
+      () => ({
+        parsed_output: {
+          subject: null,
+          body: `${long}
+
+More of the full message.`,
+          body_short: long,
+          claims: [],
+        },
+      }),
+      calls,
+    );
+    const ctx: DraftContext = {
+      user: {
+        firstName: 'Sam',
+        fullName: 'Sam Lee',
+        school: 'Cornell',
+        majors: ['CS'],
+        cycleLabel: 'Summer 2027',
+        targetFunctions: ['software'],
+        timezone: 'America/New_York',
+      },
+      styleCard: defaultStyleCard('warm', 'Sam'),
+      person: { firstName: 'Ana', fullName: 'Ana Ruiz', relationshipType: 'weak', strength: 0.1 },
+      facts: [],
+      kind: 'outreach',
+      channel: 'linkedin',
+    };
+    const template = {
+      body: 'Hi Ana,',
+      bodyShort: 'Hi Ana,',
+      claims: [],
+      needsInput: [],
+      opening: '',
+      sector: 'tech',
+      register: 'warm',
+    };
+    const d = await llmDraft(ctx, template as unknown as DraftOutput);
+    const note = d!.bodyShort!;
+    expect(note.length, note).toBeLessThanOrEqual(200);
+    expect(note.startsWith("Hi Ana, I'm a Cornell student")).toBe(true);
+    expect(note).toContain('Would you be open to a 15 min call');
+    expect(note).not.toMatch(/Thanks|fine if not|…|\.\.\./);
+    // the full message is the model's, untouched
+    expect(d!.body).toContain('More of the full message.');
+    // one request: the note is fitted, never asked for a second time
+    expect(calls).toHaveLength(1);
+    const prompt = `${calls[0]!.system}
+${calls[0]!.user}`;
+    expect(prompt).toContain('at most 200 characters, never more');
+    expect(prompt).toContain('"linkedinNoteMaxChars": 200');
+    expect(prompt).not.toMatch(/300 characters|"linkedinNoteMaxChars": 300/);
+  });
+});
+
 describe('daily budget and failures', () => {
   it('stops calling Claude once the daily request cap is reached and counts tokens', async () => {
     writePrefs({ llmDailyRequestCap: 2 });

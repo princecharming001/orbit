@@ -17,6 +17,7 @@ import type {
 import { shapeLength } from './length';
 import { forbidsSchool, forbidsStudent } from './neverDo';
 import type { Niche } from './niche';
+import { fitConnectionNote, LINKEDIN_NOTE_TARGET } from './note';
 import {
   article,
   cap1,
@@ -375,7 +376,7 @@ export interface DraftContext {
 export interface DraftOutput {
   subject?: string;
   body: string;
-  bodyShort?: string; // LinkedIn connection note (<= 300 chars)
+  bodyShort?: string; // LinkedIn connection note (at most 200 characters, always: ./note)
   claims: DraftClaim[];
   needsInput: DraftNeed[];
   opening: string;
@@ -440,10 +441,8 @@ export const MIN_WORDS: Record<MessageKind, number> = {
   forward_intro: 30,
   reengage: 30,
 };
-/** LinkedIn's hard cap on a connection note (Premium). */
-export const LINKEDIN_NOTE_MAX = 300;
-/** Free accounts are cut at 200 characters, so the note aims for that and only goes longer when it must. */
-export const LINKEDIN_NOTE_TARGET = 200;
+// the limits of a LinkedIn connection note (200 for what Orbit writes, 300 at all) live with the rule itself
+export { LINKEDIN_NOTE_MAX, LINKEDIN_NOTE_TARGET } from './note';
 
 export const BANNED_PHRASES = [
   'i hope this email finds you well',
@@ -1830,14 +1829,9 @@ function firstSentence(body: string): string {
 const STOCK_OPENING =
   /^(I came across your profile and thought I'd introduce myself|I'd love to learn how you got to where you are|I left a comment on your recent post and wanted to say hello properly|I wanted to check in and see how things are going|Wanted to check in\b|Small ask\.)/;
 
-/** Cut a note to `max` characters at a sentence boundary (or, at worst, a word boundary). Never mid-word. */
+/** A note of at most `max` characters that still reads whole: `fitConnectionNote` (./note), under its older name. */
 export function fitNote(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max);
-  const sentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '));
-  if (sentenceEnd > max * 0.4) return cut.slice(0, sentenceEnd + 1);
-  const space = cut.lastIndexOf(' ');
-  return cut.slice(0, space > 0 ? space : max).replace(/[\s,;:]+$/, '');
+  return fitConnectionNote(text, max);
 }
 
 /** A time zone named in their words ("3pm ET", "11am Pacific", "noon your time"). */
@@ -2176,10 +2170,9 @@ export function generateDraft(input: DraftContext): DraftOutput {
             `Hi ${first}, ${school} ${yl} here. ${shortStatus} ${shortQ} Thank you, ${ctx.user.firstName}`,
             `Hi ${first}, ${school} ${yl} here. ${shortStatus} ${shortQ} ${ctx.user.firstName}`,
           ];
+          // the first that fits in 200 characters; when none does, the fullest one cut down to it (never longer)
           bodyShort =
-            notes.find((x) => x.length <= LINKEDIN_NOTE_TARGET) ??
-            notes.find((x) => x.length <= LINKEDIN_NOTE_MAX) ??
-            fitNote(notes[known ? 1 : 0]!, LINKEDIN_NOTE_MAX);
+            notes.find((x) => x.length <= LINKEDIN_NOTE_TARGET) ?? fitConnectionNote(notes[known ? 1 : 0]!);
           subject = undefined;
         } else if (threaded) subject = reSubject;
         break;
@@ -2369,10 +2362,10 @@ export function generateDraft(input: DraftContext): DraftOutput {
           `${lead} Would you have ${minutes} minutes for a few questions? Thanks, ${name}`,
           `${hi(ctx)} ${first}, ${afterComma(short)} Would you have ${minutes} minutes to talk about ${qq.reacted ? qq.short : pathTo}? Thanks, ${name}`,
         ];
+        // the first that fits in 200 characters; when none does, the one that says who is writing cut down to it
         bodyShort =
           candidates.find((x) => x.length <= LINKEDIN_NOTE_TARGET) ??
-          candidates.find((x) => x.length <= LINKEDIN_NOTE_MAX) ??
-          fitNote(candidates[candidates.length - 2]!, LINKEDIN_NOTE_MAX);
+          fitConnectionNote(candidates[candidates.length - 2]!);
         if (ctx.person.linkedinConnected) {
           const at = ctx.person.linkedinConnectedAt
             ? new Date(ctx.person.linkedinConnectedAt).getTime()
@@ -3352,7 +3345,8 @@ export function generateDraft(input: DraftContext): DraftOutput {
   return {
     subject,
     body: finalBody,
-    bodyShort,
+    // whatever wrote it above, a note leaves here at 200 characters or fewer
+    bodyShort: bodyShort && fitConnectionNote(bodyShort),
     claims,
     needsInput,
     opening: firstSentence(finalBody),

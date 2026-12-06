@@ -1288,7 +1288,7 @@ export const getDraft = defineTool({
         : draft.channel === 'gmail'
           ? `Opens as a new email${env.subject ? ` with the subject "${env.subject}"` : ', subject still needed'}.`
           : connectionNote
-            ? 'Goes as a LinkedIn connection note (300 characters at most).'
+            ? 'Goes as a LinkedIn connection note (200 characters at most).'
             : 'Goes as a LinkedIn message.',
       threaded: env.threaded,
       sendsDirectly: draft.channel === 'gmail' && direct,

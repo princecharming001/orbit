@@ -7,7 +7,7 @@ import {
   type DraftContext,
   earliestFor,
   generateDraft,
-  LINKEDIN_NOTE_MAX,
+  LINKEDIN_NOTE_TARGET,
   proposeWindows,
   rereadTime,
 } from '../drafts/templates';
@@ -450,7 +450,7 @@ describe('LinkedIn connection notes', () => {
           base({ seed, channel: 'linkedin' }, { title, org, linkedinConnected: false }),
         );
         const n = d.bodyShort!;
-        expect(n.length).toBeLessThanOrEqual(LINKEDIN_NOTE_MAX);
+        expect(n.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
         expect(n).toMatch(/Would you have (15|20) minutes to talk about [^?]+\?/);
         expect(n).not.toMatch(/be possible\?|for a few questions/);
         openings.add(n.split('.')[0]!.replace(/^Hi \w+, /, ''));

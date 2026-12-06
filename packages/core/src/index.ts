@@ -4,6 +4,7 @@ export * from './drafts/coach';
 export * from './drafts/compose';
 export * from './drafts/neverDo';
 export * from './drafts/niche';
+export { type FittedNote, fitConnectionNote, fitConnectionNoteParts } from './drafts/note';
 export {
   article,
   expandShorthand,

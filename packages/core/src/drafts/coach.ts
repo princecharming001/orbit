@@ -6,14 +6,8 @@
  * piece of feedback or a finding makes to the style card, with the line the tuning log shows for it.
  */
 import type { Channel, MessageKind, PersonFact, StyleCard } from '../types';
-import {
-  BANNED_SUBJECT_PATTERNS,
-  type DraftContext,
-  generateDraft,
-  LINKEDIN_NOTE_MAX,
-  LINKEDIN_NOTE_TARGET,
-  wordsIn,
-} from './templates';
+import { fitConnectionNote, LINKEDIN_NOTE_MAX, LINKEDIN_NOTE_TARGET } from './note';
+import { BANNED_SUBJECT_PATTERNS, type DraftContext, generateDraft, wordsIn } from './templates';
 
 // ---------- kinds of outreach ----------
 
@@ -220,7 +214,8 @@ export interface CoachSample {
 /** The sample message for a kind of outreach, in the student's current style, from the real draft engine. */
 export function coachSample(type: CoachType, input: CoachSampleInput): CoachSample {
   const d = generateDraft(coachSampleContext(type, input));
-  const body = type === 'linkedin_note' ? (d.bodyShort ?? d.body) : d.body;
+  // the example of a note is a note Orbit would write: 200 characters at most
+  const body = type === 'linkedin_note' ? fitConnectionNote(d.bodyShort ?? d.body) : d.body;
   return {
     type,
     subject: type === 'cold_email' ? d.subject : undefined,

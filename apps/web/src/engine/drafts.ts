@@ -7,8 +7,9 @@ import type {
   Suggestion,
   User,
 } from '@orbit/core';
-import { composeKindFor, newId } from '@orbit/core';
+import { composeKindFor, fitConnectionNote, newId } from '@orbit/core';
 import { db } from '../db/schema';
+import { followUpFor, saveFollowUp } from './afterAccept';
 import {
   type DraftInputs,
   draftForSuggestion,
@@ -332,6 +333,9 @@ export async function moveDraftToChannel(
     createdAt: cur.createdAt,
   };
   await db.outbound.put(next);
+  // a full message kept for after they accept (a note had no room for it) follows the draft that stays
+  const kept = await followUpFor(cur.personId).catch(() => undefined);
+  if (kept?.noteDraftId === fresh.id) await saveFollowUp(cur.personId, kept.text, cur.id);
   // a card's draft is rewritten from the card: it keeps the channel the student asked for
   const card = cur.suggestionId ? await db.suggestions.get(cur.suggestionId) : undefined;
   if (card) await db.suggestions.update(card.id, { payload: { ...card.payload, channel } });
@@ -427,10 +431,10 @@ export async function requestIntro(
       },
       opts.posting,
     );
-    // a LinkedIn connection note has 300 characters: the ask goes alone there, with no pointer to a note
+    // a LinkedIn connection note is 200 characters at most: the ask goes alone there, with no pointer to a note
     const { connectionNoteFor } = await import('./send');
     draft.bodyDraft = (await connectionNoteFor(draft, connector))
-      ? withoutNotePointer(draft.bodyDraft)
+      ? fitConnectionNote(withoutNotePointer(draft.bodyDraft))
       : withNoteInline(draft.bodyDraft, note);
     await db.outbound.update(draft.id, { bodyDraft: draft.bodyDraft });
   }

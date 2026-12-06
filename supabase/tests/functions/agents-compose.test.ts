@@ -365,6 +365,117 @@ describe('compose (§7)', () => {
     expect(rows).toHaveLength(2);
     expect(Number(rows[1]!.cost_usd)).toBeLessThan(Number(rows[0]!.cost_usd));
   });
+
+  // The owner: "the connections you are drafting should not be above the limit: I cannot send if above 200".
+  // A LinkedIn draft to someone who is not a connection goes with a connection request, as its note.
+  const LONG_NOTE = {
+    subject: null,
+    body: 'Hi Jane, I am Sam, a student at Stanford. Your talk on warehouse robots stuck with me, and I build small robot arms in our club. Would you have 15 minutes for a call in the next few weeks on how your team picks what to build next? Totally fine if not. Thanks so much, Sam',
+    ask: { kind: 'call', text: 'Would you have 15 minutes for a call?' },
+    hooks: [{ text: 'Your talk on warehouse robots', sourceId: 'S2' }],
+  };
+
+  it('a LinkedIn draft to someone not connected is a connection note: asked for at 200, and saved at 200 at most', async () => {
+    expect(LONG_NOTE.body.length).toBeGreaterThan(250);
+    const claude = anthropic(() => LONG_NOTE);
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    const r = await call<{ draft: { generatedBy: string; body: string; validator: { ok: boolean } } }>(
+      '/drafts/compose',
+      token,
+      { personId: jane, kind: 'first_touch', channel: 'linkedin' },
+    );
+    expect(r.status).toBe(200);
+    // the model's own note, fitted: no second turn for the length, no fall back to the template
+    expect(r.body.draft.generatedBy).toBe('llm');
+    expect(claude.requests).toHaveLength(1);
+    expect(systemText(claude.requests[0]!)).toContain('At most 200 characters, never more');
+    expect(systemText(claude.requests[0]!)).not.toContain('400 characters');
+    const note = r.body.draft.body;
+    expect(note.length).toBeLessThanOrEqual(200);
+    expect(note).toMatch(/^Hi Jane, /);
+    expect(note).toContain('15 minutes for a call');
+    expect(note).not.toMatch(/Thanks|fine if not|…|\.\.\./);
+    expect(r.body.draft.validator.ok).toBe(true);
+  });
+
+  it('the template writes a note of 200 at most too, with no model at all', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const who = await addPerson(t, userId, {
+      name: 'Bartholomew-Alexander Featherstonehaugh',
+      title: 'Senior Vice President, Global Leveraged Finance and Capital Markets Origination',
+      org: 'Morgan Stanley & Co. International plc',
+    });
+    for (const kind of ['first_touch', 'bump', 'nurture'] as const) {
+      const r = await call<{ draft: { generatedBy: string; body: string } }>('/drafts/compose', token, {
+        personId: who,
+        kind,
+        channel: 'linkedin',
+      });
+      expect(r.status, kind).toBe(200);
+      expect(r.body.draft.generatedBy).toBe('template');
+      expect(r.body.draft.body.length, `${kind}: ${r.body.draft.body}`).toBeLessThanOrEqual(200);
+    }
+  });
+
+  it('a LinkedIn message to a connection, or into a chat already open, is a message: no note limit', async () => {
+    const claude = anthropic(() => LONG_NOTE);
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    await t.db.sql`update orbit.people set linkedin_connected_on = now() where id = ${jane}::uuid`;
+    const r = await call<{ draft: { generatedBy: string; body: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'linkedin',
+    });
+    expect(r.status).toBe(200);
+    expect(systemText(claude.requests[0]!)).toContain('At most 400 characters');
+    expect(r.body.draft.generatedBy).toBe('llm');
+    expect(r.body.draft.body).toContain('Totally fine if not.');
+    expect(r.body.draft.body.length).toBeGreaterThan(200);
+
+    // not a connection, but a LinkedIn chat with them is open: the send writes into it, so it is a message
+    const other = await signedInUser(t);
+    const jo = await janeWithDossier(other.userId, 'jane2@northwind.example');
+    await addThread(t, other.userId, jo, [{ direction: 'in', at: iso(3 * DAY), body: 'Happy to chat.' }], {
+      provider: 'linkedin',
+    });
+    const m = await call<{ draft: { body: string } }>('/drafts/compose', other.token, {
+      personId: jo,
+      kind: 'first_touch',
+      channel: 'linkedin',
+    });
+    expect(m.status).toBe(200);
+    expect(m.body.draft.body.length).toBeGreaterThan(200);
+  });
+
+  it('a bare note the student sent, never answered, is not a conversation: the next draft is still a note of 200', async () => {
+    const claude = anthropic(() => LONG_NOTE);
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    // LinkedIn can show an unanswered connection note as a chat (core linkedin/reach.ts): they still cannot be written to
+    await addThread(
+      t,
+      userId,
+      jane,
+      [{ direction: 'out', at: iso(3 * DAY), body: 'Hi Jane, would love to connect.' }],
+      {
+        provider: 'linkedin',
+      },
+    );
+    const r = await call<{ draft: { body: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'linkedin',
+    });
+    expect(r.status).toBe(200);
+    expect(systemText(claude.requests[0]!)).toContain('At most 200 characters, never more');
+    expect(r.body.draft.body.length).toBeLessThanOrEqual(200);
+  });
 });
 
 let wraps = 0;
