@@ -1,3 +1,4 @@
+import { connectOrWrite } from '../../engine/connectRequest';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Users } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -152,10 +153,14 @@ export type RowAction = 'connect' | 'save';
 
 /**
  * The button says what it does. Connect, when a request can go: Orbit sends it from the student's own LinkedIn
- * (`canConnect`), the row has a LinkedIn profile, and they are not a connection already. Otherwise Save.
+ * (`canConnect`) and the one rule for Connect or Write (engine/connectRequest `connectOrWrite`) says Connect: the row
+ * has a LinkedIn profile and they are not a connection already. Otherwise Save. Connect opens the composer, with the
+ * note and the follow-up filled in, and sends on its one button.
  */
 export function rowAction(row: ResultRow, canConnect: boolean | undefined): RowAction {
-  return canConnect && row.linkedinUrl && !row.connected ? 'connect' : 'save';
+  return canConnect && connectOrWrite({ linkedinUrl: row.linkedinUrl, connected: row.connected }) === 'connect'
+    ? 'connect'
+    : 'save';
 }
 
 const isAdding = (adding: string | ReadonlySet<string> | undefined, key: string) =>
@@ -244,8 +249,9 @@ export function ResultsTable({
   added: Record<string, string>;
   /** the rows whose save is under way: their button waits */
   adding?: string | ReadonlySet<string>;
-  /** the button on someone new was pressed: `action` is what it said it would do */
-  onAdd: (row: ResultRow, action: RowAction) => void;
+  /** the button on someone new was pressed: `action` is what it said it would do; `at` is the button (Connect opens
+   * its composer beside it) */
+  onAdd: (row: ResultRow, action: RowAction, at?: HTMLElement) => void;
   /** Orbit can send a connection request from the student's own LinkedIn: the button on someone new is Connect */
   canConnect?: boolean;
   /** row keys a connection request went out for (or was already waiting): the row reads "Request sent" */
@@ -567,11 +573,11 @@ export function ResultsTable({
                   {isNew ? (
                     <Button
                       size="sm"
-                      onClick={() => onAdd(r, action)}
+                      onClick={(e) => onAdd(r, action, e.currentTarget)}
                       disabled={isAdding(adding, r.key)}
                       title={
                         action === 'connect'
-                          ? 'Send a LinkedIn connection request from your account and save them to People'
+                          ? 'Write a note and a follow up, then send a LinkedIn connection request from your account'
                           : 'Save them to People. Nothing is sent'
                       }
                       data-testid="find-add"
