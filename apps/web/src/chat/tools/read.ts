@@ -1319,7 +1319,15 @@ export const getDraft = defineTool({
 
 function pathView(
   path: {
-    hops: { fromId: string; toId: string; weight: number; type: string; text: string }[];
+    hops: {
+      fromId: string;
+      toId: string;
+      weight: number;
+      type: string;
+      text: string;
+      band?: string;
+      fading?: boolean;
+    }[];
     score: number;
     band: 'strong' | 'possible' | 'long_shot';
   },
@@ -1342,6 +1350,9 @@ function pathView(
       // what the hop rests on (instagram_mutual, x_follow, ...), so the card can name the platform
       kind: h.type,
       how: wrapped(ctx, 'edge', h.text, 160),
+      // how well the pair knows each other and whether it went quiet: the card says it as the Map does
+      ...(h.band ? { band: h.band } : {}),
+      ...(h.fading ? { fading: true } : {}),
     })),
     firstHopId: path.hops[0]?.toId,
     firstHop: path.hops[0] ? people.get(path.hops[0].toId)?.displayName : undefined,
@@ -1429,6 +1440,8 @@ export async function routesToPerson(ctx: ToolContext, personId: string): Promis
         warmIntros,
         why: WARMER_ROUTES_WHY,
         ...(known ? { said: known } : {}),
+        // the student's own tie when it is Warm or better: the card writes to them first, the routes are other ways in
+        ...(direct && !direct.cold ? { direct: { score: Math.round(direct.score * 100) } } : {}),
       },
       {
         target: personRef(target),
@@ -1527,7 +1540,11 @@ function serverRoutes(ctx: ToolContext, target: Person, res: PathsFindResponse) 
   if (res.direct && !res.paths.length)
     return ok(
       'routes',
-      { target: personRef(target), routes: [], direct: { band: res.direct.band, text: res.direct.text } },
+      {
+        target: personRef(target),
+        routes: [],
+        direct: { score: res.direct.score, band: res.direct.band, text: res.direct.text },
+      },
       {
         target: personRef(target),
         direct: { score: res.direct.score, band: res.direct.band, text: res.direct.text },
@@ -1556,7 +1573,9 @@ function serverRoutes(ctx: ToolContext, target: Person, res: PathsFindResponse) 
     {
       target: personRef(target),
       routes,
-      ...(res.direct ? { direct: { band: res.direct.band, text: res.direct.text } } : {}),
+      ...(res.direct
+        ? { direct: { score: res.direct.score, band: res.direct.band, text: res.direct.text } }
+        : {}),
     },
     {
       target: personRef(target),
