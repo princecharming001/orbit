@@ -11,6 +11,9 @@
  *
  * Refreshed again for the names in "Close with people you're close to (...)" and for nothing else: they are full
  * names now ("Dev Shah", not "Dev"), so the person page and every other reader say who they are.
+ *
+ * Refreshed again for one new column and nothing else: each person pulled now carries linkedinActivity (null here;
+ * people.linkedin_activity, the warm-up's "active on LinkedIn" verdict, migration 20261226_orbit_warmup_request.sql).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -14,7 +14,7 @@ import { closeWarmUpPlan } from '../state/warmUpPlan';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { advanceWarmup, type FakeOrbitApi } from '../test/fakeOrbitApi';
 import { ToastProvider } from '../ui';
-import { StartWarmUpButton } from './StartWarmUp';
+import { StartWarmUpButton, StartWarmUpOffer } from './StartWarmUp';
 import { STOP_WARMUP_GRACE_MS, WarmUpCard } from './WarmUpCard';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WarmUpWatch } from './WarmUpWatch';
@@ -234,6 +234,57 @@ describe('one press', () => {
     await until(() => !!q('warmup-plan-view'), 'the plan');
     expect(calls('/warmups/go')).toHaveLength(1);
     expect(api.state.warmups.runs).toHaveLength(1);
+  });
+});
+
+describe('the offer beside Write on the person’s page', () => {
+  async function offer() {
+    await setCurrentUserId(user.id);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    unmount = () => {
+      act(() => root.unmount());
+      host.remove();
+    };
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <SessionProvider>
+            <ToastProvider>
+              <StartWarmUpOffer personId={P} />
+            </ToastProvider>
+          </SessionProvider>
+        </MemoryRouter>,
+      ),
+    );
+    await settle();
+  }
+
+  it('Warm up for someone active, or whose posts Orbit has not read yet', async () => {
+    await offer();
+    await until(() => !!q('person-start-warmup'), 'the button');
+    expect(q('person-start-warmup')?.textContent).toBe('Warm up');
+    await act(async () => {
+      await db.people.update(P, { linkedinActivity: { verdict: 'active', at: new Date().toISOString() } });
+    });
+    await settle();
+    expect(q('person-start-warmup')?.textContent).toBe('Warm up');
+  });
+
+  it('nothing for someone known not to be active: the page’s own Connect sends that request, so there is one', async () => {
+    await db.people.update(P, { linkedinActivity: { verdict: 'quiet', at: new Date().toISOString() } });
+    await offer();
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    await settle();
+    expect(q('person-start-warmup')).toBeNull();
+    // a verdict read too long ago is forgotten: Orbit reads their posts again when the warm-up starts
+    await act(async () => {
+      await db.people.update(P, { linkedinActivity: { verdict: 'quiet', at: '2026-01-05T12:00:00.000Z' } });
+    });
+    await until(() => !!q('person-start-warmup'), 'the button');
+    expect(q('person-start-warmup')?.textContent).toBe('Warm up');
   });
 });
 

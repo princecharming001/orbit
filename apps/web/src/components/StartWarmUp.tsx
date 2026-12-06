@@ -108,9 +108,10 @@ export function StartWarmUpButton({
 
 /**
  * "Warm up" beside Write on a person's page, for someone a first message should start with a warm-up (known only
- * from LinkedIn, never talked to) when Orbit can run it: one press and it is under way. It reads "Connect" for
- * someone Orbit knows is not active on LinkedIn, since their request goes the same day (core `warmUpPressLabel`).
- * Nothing shows for anyone else, or once a warm-up is on.
+ * from LinkedIn, never talked to) when Orbit can run it: one press and it is under way. Nothing shows for someone
+ * Orbit knows is not active on LinkedIn (core `warmUpPressLabel` says "Connect" for them): a warm-up is not worth it,
+ * and the page's own Connect button (components/ConnectComposer.tsx) sends that request, so there is one Connect and
+ * never two. Nothing shows for anyone else either, or once a warm-up is on.
  */
 export function StartWarmUpOffer({
   personId,
@@ -145,13 +146,6 @@ export function StartWarmUpOffer({
       for (const t of timers) clearTimeout(t);
     };
   }, [userId, personId, on]);
-  if (!fits || on) return null;
-  return (
-    <StartWarmUpButton
-      personId={personId}
-      source="manual"
-      label={warmUpPressLabel(person)}
-      data-testid="person-start-warmup"
-    />
-  );
+  if (!fits || on || warmUpPressLabel(person) !== 'Warm up') return null;
+  return <StartWarmUpButton personId={personId} source="manual" data-testid="person-start-warmup" />;
 }
