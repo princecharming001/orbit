@@ -10,8 +10,8 @@ import { loadDemo } from '../../engine/demo';
 import { clearPrefs } from '../../integrations/prefs';
 import { execute } from '../registry';
 import { alreadyKnow, introLine } from '../tools/read';
-import { readCompany, readRoutes } from '../ui/cards/shapes';
 import { routePlan } from '../ui/cards/RoutesPlan';
+import { readCompany, readRoutes } from '../ui/cards/shapes';
 import { cardSteps } from '../ui/cards/steps';
 import { makeCtx, NOW } from './helpers';
 

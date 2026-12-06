@@ -121,7 +121,13 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     // on it said on the route (warmIntros introWay), never "warm" in one place only
     const warm = routes.getByTestId('reach-village').first();
     await expect(warm).toContainText(/Warm-intro service: (knows them|through one person|a long way in)/);
-    const route = routes.getByTestId('reach-path').filter({ has: warm });
+    const route = routes
+      .getByTestId('reach-path')
+      .filter({ has: page.getByTestId('reach-village') })
+      .first();
+    // a route that is not the open one opens on its ring, into the timeline from You
+    if ((await route.getAttribute('data-selected')) !== 'true')
+      await route.locator('[data-route-pick]').click();
     await expect(route.getByTestId('reach-you')).toBeVisible();
     await expect(route.getByTestId('reach-hop-name').last()).toHaveText('Daniel Okafor');
     await ask(page, 'warm intro to Stripe');
