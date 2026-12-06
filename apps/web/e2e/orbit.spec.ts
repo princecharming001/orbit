@@ -3366,7 +3366,10 @@ test.describe('Morning brief', () => {
     // it waits on People, one quiet line that opens both records, each name a link to their page in Orbit
     await page.goto('people');
     await expect(page.getByTestId('morning-brief')).toBeHidden();
-    await expect(page.getByTestId('people-duplicates')).toHaveText('1 possible duplicate');
+    // the page has just been loaded again: the line is there once People has read everything (4 to 6 seconds here)
+    await expect(page.getByTestId('people-duplicates')).toHaveText('1 possible duplicate', {
+      timeout: 15_000,
+    });
     await page.getByTestId('people-duplicates').click();
     const pair = page.getByTestId('people-duplicate').first();
     const names = pair.getByTestId('merge-record-name');

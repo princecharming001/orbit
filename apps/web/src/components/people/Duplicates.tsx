@@ -12,7 +12,7 @@ import { db } from '../../db/schema';
 import { type MergedItem, mergedAgo, mergedForYou, undoMerged } from '../../engine/merged';
 import { type DuplicateQuestion, decideMerge, mergeNames, openDuplicateQuestions } from '../../engine/people';
 import { useSession } from '../../state/session';
-import { Button, cx, Modal, useToast } from '../../ui';
+import { Button, Modal, useToast } from '../../ui';
 import { MergePair } from '../MergePair';
 
 /** The open questions, read again whenever a question opens or closes. */
@@ -123,12 +123,14 @@ function DuplicatesDialog({
   onUndone: (key: string) => void;
   onClose: () => void;
 }) {
-  // opened to answer questions: the last answer closes it. Opened for the merged list alone: the last undo does.
-  const asked = useRef(questions.length > 0);
-  const left = asked.current ? questions.length : merged.length;
+  // the last answer closes it, as it always has (the questions may arrive a moment after it opens). With only the
+  // merged list in it, the last undo does.
+  const asked = useRef(false);
+  if (questions.length) asked.current = true;
+  const done = !questions.length && (asked.current || !merged.length);
   useEffect(() => {
-    if (!left) onClose();
-  }, [left, onClose]);
+    if (done) onClose();
+  }, [done, onClose]);
   const title = mergedTitle(merged);
   return (
     <Modal open onClose={onClose} title={questions.length ? 'Possible duplicates' : title} width={560}>
@@ -160,8 +162,10 @@ function DuplicatesDialog({
   );
 }
 
-const QUIET =
-  'text-[13px] text-ink-3 hover:text-ink underline-offset-2 hover:underline cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 rounded';
+/** A text button, as quiet as the line on People; `QUIET` is the grey one, for what is not the main thing. */
+const TEXT_BUTTON =
+  'text-[13px] underline-offset-2 hover:underline cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 rounded';
+const QUIET = `${TEXT_BUTTON} text-ink-3 hover:text-ink`;
 
 /** One merge: the name (a link to the person kept), when it happened, and a quiet Undo that asks once. */
 function MergedRow({
@@ -217,7 +221,7 @@ function MergedRow({
             type="button"
             disabled={busy}
             onClick={() => void undo()}
-            className={cx(QUIET, 'text-ink')}
+            className={`${TEXT_BUTTON} font-medium text-ink`}
             data-testid="people-merged-confirm"
           >
             Undo merge
@@ -228,11 +232,12 @@ function MergedRow({
         </span>
       ) : (
         <>
-          <span className="min-w-0 flex-1 truncate">
+          {/* room around the name, so the focus ring on it is not cut off where the line is clipped */}
+          <span className="-m-1 min-w-0 flex-1 truncate p-1">
             <Link
               to={`/people/${m.personId}`}
               onClick={onLeave}
-              className="hover:underline underline-offset-2"
+              className="underline-offset-2 hover:underline"
             >
               {m.name}
             </Link>
