@@ -66,8 +66,15 @@ export interface DraftMeta {
   answer?: string;
   /** the booked time this reply confirms (plan 29 §B2.3) */
   confirms?: { start: string; label: string };
-  /** 'student': approved for a send time the student picked themselves (Schedule send) */
-  send_time?: 'student';
+  /**
+   * 'student': approved for a send time the student picked themselves (Schedule send). 'after_accept': a LinkedIn
+   * follow-up approved with its connection request, due a few minutes after the person accepted (accepted_at)
+   */
+  send_time?: 'student' | 'after_accept';
+  /** the press that sent the connection request approved these words to go once they accept (core linkedin/afterAccept) */
+  after_accept?: { hash: string; approved_at: string };
+  /** when Orbit saw the person accept the request this message follows */
+  accepted_at?: string;
 }
 
 export function toServerDraft(r: DraftRow): ServerDraft {
@@ -102,6 +109,11 @@ export function toServerDraft(r: DraftRow): ServerDraft {
     ...(typeof r.ask?.note === 'string' ? { note: r.ask.note } : {}),
     // approved for a time the student picked themselves (Schedule send)
     ...(r.status === 'approved' && r.ask?.send_time === 'student' ? { pickedTime: true } : {}),
+    // a LinkedIn follow-up approved with its connection request, and when they accepted (core linkedin/afterAccept)
+    ...(r.ask?.after_accept?.hash
+      ? { afterAccept: { hash: r.ask.after_accept.hash, approvedAt: r.ask.after_accept.approved_at } }
+      : {}),
+    ...(typeof r.ask?.accepted_at === 'string' ? { acceptedAt: r.ask.accepted_at } : {}),
     createdAt: iso(r.created_at)!,
     updatedAt: iso(r.updated_at)!,
   };

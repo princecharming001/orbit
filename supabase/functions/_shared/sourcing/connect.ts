@@ -11,8 +11,9 @@
  * `keep` (with a person already in People): the same one request, pressed on a LinkedIn note a free account could not
  * send ("Send a request without a note"). The note is kept as the student's draft, marked DRAFT_AFTER_ACCEPT: it waits
  * in Drafts and becomes a ready message when they accept (sending/requests.ts readyAfterAccept). It is kept when the
- * request went, when one was already out (nothing is sent twice), or when it may have gone. Nothing sends on its own:
- * the student sends the message once they accept.
+ * request went, when one was already out (nothing is sent twice), or when it may have gone. The same press approves
+ * the kept words to go on their own about 5 to 15 minutes after they accept (core linkedin/afterAccept.ts,
+ * `recordAfterAcceptApproval`): every send check holds at that time, and words changed since wait for a tap.
  *
  * It acts only through the student's own row in orbit.integration_accounts (provider linkedin, active). The Unipile
  * key is shared with another product, so nothing here lists accounts or touches a webhook: the two calls it can make
@@ -42,7 +43,12 @@ import type { CoffeeChat } from '@orbit/core/types';
 import { HttpError } from '../http.ts';
 import { iso } from '../rows.ts';
 import { requestTargets } from '../sending/requests.ts';
-import { inviteCapReached, keepWrittenDraft, STUCK_SENDING_MS } from '../sending/send.ts';
+import {
+  inviteCapReached,
+  keepWrittenDraft,
+  recordAfterAcceptApproval,
+  STUCK_SENDING_MS,
+} from '../sending/send.ts';
 import { linkedinInvite } from '../sending/transport.ts';
 import type { Services } from '../services.ts';
 import { moveChat } from '../slots/slots.ts';
@@ -149,11 +155,14 @@ export async function connectSourced(
     chat = true,
   ): Promise<boolean> => {
     if (!keepId) return false;
-    const [d] = await db.sql<{ id: string }>`
-      update orbit.drafts set status = 'draft', error = ${mark}, body = ${who.keep!.body}, send_at = null,
+    const [d] = await db.sql<{ id: string; channel: 'linkedin'; subject: string | null; body: string }>`
+      update orbit.drafts set status = 'draft', error = ${mark}, body = ${who.keep!.body.trim()}, send_at = null,
                               cancel_reason = null, updated_at = ${now}::timestamptz
        where id = ${keepId}::uuid and user_id = ${userId}::uuid and status in ('draft', 'failed', 'cancelled')
-      returning id`;
+      returning id, channel, subject, body`;
+    // the press that sends the request approves these words to go on their own a few minutes after they accept
+    // (core linkedin/afterAccept.ts); already a connection, they are a ready message for a tap instead
+    if (d && mark === DRAFT_AFTER_ACCEPT) await recordAfterAcceptApproval(db, userId, d, now);
     if (d && chat && mark === DRAFT_AFTER_ACCEPT) await afterRequest(s, userId, person.chatId, now);
     return !!d;
   };

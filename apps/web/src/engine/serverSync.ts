@@ -579,21 +579,31 @@ function withPullLock<T>(fn: () => Promise<T>): Promise<T> {
  * not go, with the reason in words.
  */
 function ownDraftAfterServer(
-  mine: Record<string, unknown>,
+  had: Record<string, unknown>,
   server: Record<string, unknown>,
 ): Record<string, unknown> {
+  let mine = had;
   if (server.status === 'sent' && mine.status !== 'sent') {
     const { error: _e, sendAt: _s, ...rest } = mine;
     return { ...rest, status: 'sent', sentAt: server.sentAt ?? new Date().toISOString() };
   }
+  // a LinkedIn message kept for after a request: the press's approval and the accept time come onto this row too
+  // (core linkedin/afterAccept.ts), so it says whether it goes on its own and when
+  if (mine.channel === 'linkedin' && (server.afterAccept !== undefined || server.acceptedAt !== undefined))
+    mine = {
+      ...mine,
+      ...(server.afterAccept !== undefined ? { afterAccept: server.afterAccept } : {}),
+      ...(server.acceptedAt !== undefined ? { acceptedAt: server.acceptedAt } : {}),
+    };
   // a LinkedIn note kept for after a request is accepted, and ready once it is (sending/requests.ts on the server):
   // the mark comes onto the row the student sees, so it leaves To send while it waits and comes back with its reason
+  // (a follow-up stopped from going on its own after the accept is a ready draft again the same way)
   const mark = server.error;
   if (
     (mark === DRAFT_AFTER_ACCEPT || mark === DRAFT_ACCEPTED) &&
     server.status === 'draft' &&
-    (mine.status === 'draft' || mine.status === 'failed') &&
-    mine.error !== mark
+    (((mine.status === 'draft' || mine.status === 'failed') && mine.error !== mark) ||
+      (mine.channel === 'linkedin' && mine.status === 'approved'))
   ) {
     const { sendAt: _s, ...rest } = mine;
     return { ...rest, status: 'draft', error: mark };

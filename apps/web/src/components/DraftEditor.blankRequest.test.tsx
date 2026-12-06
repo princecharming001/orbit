@@ -1,5 +1,5 @@
 import type { CoffeeChat, Person, User } from '@orbit/core';
-import { DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core';
+import { afterAcceptHash, DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -47,7 +47,7 @@ const until = async (fn: () => boolean, what: string) => {
 };
 
 /** As Drafts' Not sent tab holds it: "Try again" on a failed send, the draft read live. */
-function Harness({ id }: { id: string }) {
+function Harness({ id, compact }: { id: string; compact?: boolean }) {
   const { user: me } = useSession();
   const toast = useToast();
   const draft = useLiveQuery(() => db.outbound.get(id), [id]);
@@ -55,13 +55,15 @@ function Harness({ id }: { id: string }) {
   return (
     <DraftEditor
       draft={draft}
+      compact={compact}
       approveLabel={draft.status === 'failed' ? 'Try again' : undefined}
       onApprove={(body, subject) => runApproval(me, draft, body, subject, toast, 'Jane')}
     />
   );
 }
 
-async function mount() {
+/** `compact`: as the chat's LinkedIn card holds it, with the note and the follow-up as two steps */
+async function mount(compact = false) {
   await setCurrentUserId(user.id);
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -71,7 +73,7 @@ async function mount() {
       <MemoryRouter initialEntries={['/inbox']}>
         <SessionProvider>
           <ToastProvider>
-            <Harness id={draftId} />
+            <Harness id={draftId} compact={compact} />
           </ToastProvider>
         </SessionProvider>
       </MemoryRouter>,
@@ -166,18 +168,20 @@ describe('a free LinkedIn account out of notes', () => {
 
     await click(ui.q('draft-request-without-note'));
     await until(() => !!ui.q('draft-request-line'), 'the request line');
+    // the same tap approved the kept words to go on their own a few minutes after Jane accepts (core afterAccept)
     expect(ui.q('draft-request-line')!.textContent).toBe(
-      'Request sent. This message waits until Jane accepts.',
+      'Request sent. This sends on its own about 5 minutes after Jane accepts.',
     );
     // Jane's name opens her page
     expect(ui.q('draft-request-line')!.querySelector('a')!.getAttribute('href')).toBe(`/people/${PERSON}`);
-    // one request, the note kept with it: nothing sends on its own, and the card has no Send while it waits
+    // one request, the note kept with it: nothing more goes now, and the card has no Send while it waits
     expect(connects()).toHaveLength(1);
     expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: NOTE } });
     expect(api.state.linkedin.connects).toEqual([PERSON]);
     expect(ui.button(/^Send|^Try again$|without a note/)).toBeUndefined();
     expect(ui.text()).not.toContain('Not sent');
     expect(await db.outbound.get(draftId)).toMatchObject({ status: 'draft', error: DRAFT_AFTER_ACCEPT });
+    expect((await db.outbound.get(draftId))?.afterAccept?.hash).toBe(afterAcceptHash(NOTE));
     // the card moved to Warming up, with the request on it
     await until(() => !!ui.text(), 'settled');
     const chat = await db.chats.get(CHAT);
@@ -190,7 +194,7 @@ describe('a free LinkedIn account out of notes', () => {
     await rememberNoteLimit(user.id);
     const ui = await mount();
     expect(ui.q('draft-request-line')!.textContent).toBe(
-      'Your notes look used up this month. Send the request without one, and this waits until Jane accepts.',
+      'Your notes look used up this month. Send the request without one, and this goes about 5 minutes after Jane accepts.',
     );
     expect(ui.q('draft-request-without-note')!.textContent).toBe('Send a request without a note');
     expect(ui.q('draft-send-with-note')!.textContent).toBe('Send with the note');
@@ -213,10 +217,10 @@ describe('a free LinkedIn account out of notes', () => {
     api.state.linkedin.connects = [PERSON];
     const ui = await mount();
     expect(ui.q('draft-request-line')!.textContent).toBe(
-      'You already have a request out to Jane. LinkedIn takes no second one, so this waits until they accept.',
+      'You already have a request out to Jane. LinkedIn takes no second one, so this goes about 5 minutes after they accept.',
     );
     await click(ui.button(/^Save for when Jane accepts$/));
-    await until(() => /Request sent\. This message waits/.test(ui.text()), 'the waiting line');
+    await until(() => /Request sent\. This sends on its own/.test(ui.text()), 'the waiting line');
     expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: NOTE } });
     expect(api.state.linkedin.connects).toEqual([PERSON]);
     expect(api.calls.some((c) => c.route === '/drafts/approve')).toBe(false);
@@ -268,6 +272,142 @@ describe('a free LinkedIn account out of notes', () => {
     // nothing went on its own
     expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(1);
     expect(api.state.linkedin.connects).toEqual([PERSON]);
+    ui.unmount();
+  });
+});
+
+const typeInto = (box: HTMLTextAreaElement, text: string) =>
+  act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    set.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
+
+/**
+ * The owner's rule: the press that sends the request approves the follow-up's exact words, which go on their own
+ * about 5 minutes after Jane accepts (core linkedin/afterAccept.ts). Words changed since wait for a new press.
+ */
+describe('the follow-up after the request', () => {
+  it('step 2 of the note card says it goes on its own about 5 minutes after Jane accepts', async () => {
+    const ui = await mount(true);
+    expect(ui.q('draft-follow-up-line')!.textContent).toBe(
+      'Sends on its own about 5 minutes after Jane accepts. Edit or cancel any time.',
+    );
+    expect(ui.q('draft-follow-up-line')!.textContent).not.toMatch(/[—!]/);
+    // the follow-up kept from the start greets Jane by name, never "them": the press approves these exact words
+    await settle();
+    const kept = (await db.kv.get(`afteraccept:${PERSON}`))?.value as { text: string } | undefined;
+    expect(kept?.text).toMatch(/^Thanks for connecting, Jane\./);
+    ui.unmount();
+  });
+
+  it('the press that sends the note approves the follow-up as it was typed, nothing more goes now', async () => {
+    const ui = await mount(true);
+    const follow = ui.q('draft-follow-up') as HTMLTextAreaElement;
+    const words = 'Thanks for connecting, Jane. Could I ask you three quick questions about Ramp?';
+    await typeInto(follow, words);
+    await settle();
+    await click(ui.button(/^Send request to Jane$/));
+    await until(() => approvals().some((c) => c.body.afterAccept === true), 'the follow-up approval');
+    const kept = approvals().find((c) => c.body.afterAccept === true)!;
+    expect(kept.body).toMatchObject({
+      body: words,
+      confirm: true,
+      afterAccept: true,
+      write: { kind: 'bump', channel: 'linkedin' },
+    });
+    await settle();
+    const rows = await db.outbound.where('personId').equals(PERSON).toArray();
+    const waiting = rows.find((o) => o.error === DRAFT_AFTER_ACCEPT)!;
+    expect(waiting).toMatchObject({ status: 'draft', channel: 'linkedin' });
+    expect(waiting.afterAccept?.hash).toBe(afterAcceptHash(words));
+    // nothing kept for later in this browser any more: the server has it
+    expect(await db.kv.get(`afteraccept:${PERSON}`)).toBeUndefined();
+    // only the note went: one send, and the follow-up waits
+    expect(approvals().filter((c) => c.body.afterAccept !== true)).toHaveLength(1);
+    ui.unmount();
+  });
+
+  it('words changed while it waits: it asks again, and "Send it on its own" approves the new words', async () => {
+    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'warming' });
+    api.state.linkedin.connects = [PERSON];
+    const ui = await mount();
+    await click(ui.button(/^Save for when Jane accepts$/));
+    await until(() => /This sends on its own/.test(ui.text()), 'the waiting line');
+    const box = ui.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    const edited = `${NOTE} Thanks.`;
+    await typeInto(box, edited);
+    await until(() => !!ui.q('draft-after-accept-reapprove'), 'the ask again');
+    expect(ui.q('draft-request-line')!.textContent).toBe(
+      'You changed this, so it waits for your tap once Jane accepts. Send it on its own',
+    );
+    await click(ui.q('draft-after-accept-reapprove'));
+    await until(() => approvals().some((c) => c.body.afterAccept === true), 'the new approval');
+    expect(approvals().find((c) => c.body.afterAccept === true)!.body).toMatchObject({
+      body: edited,
+      confirm: true,
+      afterAccept: true,
+    });
+    await until(
+      () => /This sends on its own/.test(ui.q('draft-request-line')?.textContent ?? ''),
+      'approved again',
+    );
+    expect((await db.outbound.get(draftId))?.afterAccept?.hash).toBe(afterAcceptHash(edited));
+    ui.unmount();
+  });
+});
+
+describe('a tap within 5 minutes of the accept (an account)', () => {
+  it('waits until 5 minutes after Jane accepted, says when, and Cancel makes it a ready message again', async () => {
+    api.state.linkedin.sendError = 'linkedin_note_limit';
+    const ui = await mount();
+    await click(ui.button(/^Send request to Jane$/));
+    await until(() => !!ui.q('draft-request-without-note'), 'the request button');
+    api.state.linkedin.sendError = undefined;
+    await click(ui.q('draft-request-without-note'));
+    await until(() => !!ui.q('draft-request-line'), 'the waiting line');
+    const kept = [...api.state.drafts.values()].find((d) => d.personId === PERSON)!;
+    // Jane accepted two minutes ago, and the message was not approved to go on its own: it waits for a tap
+    const accepted = new Date(Date.now() - 2 * 60_000);
+    const jane = (await db.people.get(PERSON))!;
+    Object.assign(kept, {
+      error: DRAFT_ACCEPTED,
+      acceptedAt: accepted.toISOString(),
+      afterAccept: undefined,
+    });
+    api.state.pages.push({
+      changes: {
+        drafts: [{ ...kept }],
+        people: [{ ...jane, linkedinConnectedOn: accepted.toISOString() }],
+      },
+    });
+    await act(async () => {
+      await pullNow(user.id);
+    });
+    await until(() => !!ui.button(/^Send to Jane$/), 'Send');
+    await click(ui.button(/^Send to Jane$/));
+    const due = new Date(accepted.getTime() + 5 * 60_000);
+    const when = due
+      .toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZone: user.timezone || undefined,
+      })
+      .replace(/\s/g, ' ')
+      .toLowerCase();
+    await until(() => document.body.textContent!.includes('5 minutes after Jane accepted'), 'the toast');
+    expect(document.body.textContent).toContain(`Sends at ${when}, 5 minutes after Jane accepted.`);
+    expect(api.state.drafts.get(kept.id)).toMatchObject({ status: 'approved', sendAt: due.toISOString() });
+    // Cancel on the toast: a ready message again, on the server and here
+    const cancel = [...document.querySelectorAll<HTMLElement>('[data-testid="toasts"] button')].find(
+      (b) => b.textContent === 'Cancel',
+    );
+    await click(cancel);
+    await until(() => api.calls.some((c) => c.route === '/drafts/cancel'), 'the cancel');
+    expect(api.state.drafts.get(kept.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    await settle();
+    expect((await db.outbound.get(draftId))?.status).toBe('draft');
     ui.unmount();
   });
 });

@@ -1105,6 +1105,13 @@ export interface OutboundMessage {
    * planned send goes at its time; one Orbit timed waits for the student's Send now.
    */
   pickedTime?: boolean;
+  /**
+   * A LinkedIn message kept for after a connection request (linkedin/afterAccept.ts), approved by the press that sent
+   * the request to go on its own once the person accepts: the hash of the words approved, and when.
+   */
+  afterAccept?: { hash: string; approvedAt: string };
+  /** when Orbit saw the person accept the request this message follows (it goes at least 5 minutes after) */
+  acceptedAt?: string;
   sentAt?: string;
   providerMessageId?: string;
   error?: string;

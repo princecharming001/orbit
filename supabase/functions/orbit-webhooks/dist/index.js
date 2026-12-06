@@ -1051,224 +1051,57 @@ function parseHeadline(headline) {
   return { title: r.title, company: r.org };
 }
 
-// packages/core/src/linkedin/afterAccept.ts
-var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
-var DRAFT_ACCEPTED = "linkedin_accepted";
-
-// supabase/functions/_shared/sending/requests.ts
-async function readyAfterAccept(db2, userId, personIds, now) {
-  if (!personIds.length) return [];
-  const ready = await db2.sql`
-    update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
-     where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
-       and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
-    returning id, person_id`;
-  if (!ready.length) return [];
-  const people = [...new Set(ready.map((r) => r.person_id))];
-  const names = await db2.sql`
-    select id, display_name, first_name from orbit.people where id = any(${people}::uuid[])`;
-  for (const p of names) {
-    const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
-    await db2.sql`
-      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
-      values (${userId}::uuid, 'system', ${`${first} accepted your request`},
-              ${"Your message is ready to send."}, ${"/inbox"}, ${now}::timestamptz,
-              ${now}::timestamptz)`;
-  }
-  return ready.map((r) => ({ draftId: r.id, personId: r.person_id }));
-}
-
-// packages/core/src/suggestions/calendar.ts
-var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
-var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
-var MONTH_EDGE = new RegExp(
-  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
-);
-
-// supabase/functions/_shared/google.ts
-import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
-var G = "https://www.googleapis.com/auth/";
-var PHASE1_SCOPES = [
-  "openid",
-  "email",
-  "profile",
-  `${G}gmail.readonly`,
-  `${G}gmail.send`,
-  `${G}calendar.readonly`,
-  `${G}contacts.other.readonly`,
-  `${G}contacts.readonly`
-];
-var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
-
-// packages/core/src/notes/callNotes.ts
-var CALL_MATCH_WINDOW_MS = 30 * 6e4;
-
-// supabase/functions/_shared/zoom.ts
-async function saveZoomState(db2, userId, patch) {
-  await db2.sql`
-    update orbit.integration_accounts
-       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
-                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
-     where user_id = ${userId}::uuid and provider = 'zoom'`;
-}
-async function hmacSha256Hex(secret, message) {
-  const enc2 = new TextEncoder();
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    enc2.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key2, enc2.encode(message)));
-  return Array.from(sig, (x) => x.toString(16).padStart(2, "0")).join("");
-}
-var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
-var READY_KEEP = 20;
-async function zoomWebhook(db2, secret, raw, headers, now) {
-  const ts = Number(headers.timestamp);
-  if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
-  const at2 = ts > 1e12 ? ts : ts * 1e3;
-  if (Math.abs(now.getTime() - at2) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
-  const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
-  if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
-  let body2 = {};
-  try {
-    body2 = JSON.parse(raw);
-  } catch {
-    return { status: 200, body: { ok: true } };
-  }
-  if (body2.event === "endpoint.url_validation") {
-    const plainToken = body2.payload?.plainToken;
-    if (typeof plainToken !== "string" || !plainToken || plainToken.length > 200) return { status: 400 };
-    return { status: 200, body: { plainToken, encryptedToken: await hmacSha256Hex(secret, plainToken) } };
-  }
-  if (body2.event !== "recording.transcript_completed") return { status: 200, body: { ok: true } };
-  const obj = body2.payload?.object ?? {};
-  if (typeof obj.host_id !== "string" || obj.id === void 0) return { status: 200, body: { ok: true } };
-  const rows = await db2.sql`
-    select user_id, sync_state->'zoom'->'ready' as ready from orbit.integration_accounts
-     where provider = 'zoom' and external_account_id = ${obj.host_id} and status = 'active'
-     limit 5`;
-  const entry = {
-    meetingId: String(obj.id),
-    ...typeof obj.uuid === "string" ? { uuid: obj.uuid } : {},
-    at: now.toISOString()
-  };
-  for (const row of rows) {
-    const ready = [...(row.ready ?? []).filter((r) => r.meetingId !== entry.meetingId), entry].slice(
-      -READY_KEEP
-    );
-    await saveZoomState(db2, row.user_id, { ready });
-  }
-  return { status: 200, body: { ok: true }, userId: rows[0]?.user_id };
-}
-
-// supabase/functions/_shared/slots/slots.ts
-var STATE_TTL_MS = 10 * 6e4;
-async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
-  const [c] = await db2.sql`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
-  await db2.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db2.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
-}
-
-// supabase/functions/_shared/ingest/chatTimes.ts
-var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
-var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
-var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
-var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
-var timesSql = (messages, chatsWhere) => `
-  with m as (${messages}),
-  x as (
-    select c.id, c.stage,
-           ${at("lastInboundAt")} as had_in,
-           ${at("lastOutboundAt")} as had_out,
-           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
-           greatest(
-             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
-             (select max(d.sent_at) from orbit.drafts d
-               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
-           least(
-             ${at("firstOutreachAt")},
-             ${at("introducedAt")},
-             ${at("lastOutboundAt")},
-             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
-                 and m.sent_at >= c.created_at - interval '14 days'),
-             (select min(d.sent_at) from orbit.drafts d
-               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
-                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
-             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
-      from orbit.chats c
-     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
-  ),
-  y as (
-    select x.id,
-           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
-                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
-           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
-      from x
-  )
-  update orbit.chats c set data = c.data
-         || case when y.new_in is null then '{}'::jsonb
-                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
-         || case when y.new_out is null then '{}'::jsonb
-                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
-    from y
-   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
-  returning c.id`;
-var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
-var BY_THREADS = timesSql(
-  `select ${COLUMNS} from orbit.messages m
-    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
-  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
-                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
-);
-var BY_CHATS = timesSql(
-  `select ${COLUMNS} from orbit.messages m
-    where m.user_id = $1::uuid and not m.is_automated
-      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
-        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
-  "c.id = any($5::uuid[])"
-);
-var LINK_THREADS = `
-  update orbit.threads t set chat_id = l.chat_id
-    from (select distinct on (t2.id) t2.id, d.chat_id
-            from orbit.threads t2
-            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
-                               and d.channel = t2.provider
-           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
-             and d.status = 'sent' and d.chat_id is not null
-           order by t2.id, d.sent_at desc) l
-   where t.id = l.id and t.chat_id is null`;
-async function keepChatTimes(db2, userId, scope) {
-  const byThreads = "threadIds" in scope;
-  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
-  if (!ids.length) return [];
-  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
-  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
-    userId,
-    ISO_LIKE,
-    [...AWAITING_FIRST_REPLY],
-    ISO_FORMAT,
-    ids
-  ]);
-  return rows.map((r) => r.id);
-}
-async function keepChatTimesQuietly(db2, userId, scope) {
-  try {
-    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
-  } catch (e) {
-    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
-    return [];
-  }
-}
+// packages/core/src/drafts/phrasing.ts
+var SCHOOL_SHORT = {
+  "massachusetts institute of technology": "MIT",
+  "california institute of technology": "Caltech",
+  "georgia institute of technology": "Georgia Tech",
+  "university of pennsylvania": "Penn",
+  "new york university": "NYU",
+  "university of california, berkeley": "Berkeley",
+  "university of california berkeley": "Berkeley",
+  "uc berkeley": "Berkeley",
+  "university of california, los angeles": "UCLA",
+  "university of southern california": "USC",
+  "the ohio state university": "Ohio State",
+  "university of texas at austin": "UT Austin",
+  "the university of texas at austin": "UT Austin",
+  "university of north carolina at chapel hill": "UNC",
+  "university of illinois urbana-champaign": "UIUC",
+  "university of illinois at urbana-champaign": "UIUC",
+  "washington university in st. louis": "WashU",
+  "boston university": "BU",
+  "boston college": "BC",
+  "london school of economics": "LSE",
+  "carnegie mellon university": "Carnegie Mellon",
+  "universidad de los andes": "Los Andes",
+  "london school of economics and political science": "LSE"
+};
+var FUNCTION_LABEL = {
+  swe: "software engineering",
+  pm: "product management",
+  ib: "investment banking",
+  consulting: "consulting",
+  data: "data science",
+  design: "product design",
+  finance: "finance",
+  marketing: "marketing",
+  research: "research",
+  vc: "venture capital",
+  ops: "operations",
+  quant: "quant"
+};
+var IRREGULAR = {
+  is: "are",
+  was: "were",
+  has: "have",
+  does: "do",
+  "isn't": "aren't",
+  "wasn't": "weren't",
+  "hasn't": "haven't",
+  "doesn't": "don't"
+};
+for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/email/when.ts
 var ZONE_ABBR = {
@@ -1384,62 +1217,6 @@ var NEGATIVE_QUESTION = new RegExp(`${NEGATION_LEAD}\\s+(?:we|you|i|it|that|this
 var NEGATIVE_QUESTION_BARE = new RegExp(`${NEGATION_LEAD}\\s*$`, "i");
 var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
 for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/email/triage.ts
-var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
-var LATER_INVITE = new RegExp(
-  `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
-  "i"
-);
-var NAME = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b|(?:Zoom|Teams|Google|Slack|LinkedIn|Tomorrow|Today|Next|This)\\b)[A-Z][a-z]+\\b";
-var POINT_VERB = "(?:[Tt]alk(?:ing)?|[Ss]peak(?:ing)?|[Cc]hat(?:ting)?|[Rr]each(?:ing)? out|[Cc]onnect(?:ing)?|[Gg]et(?:ting)? in touch|[Aa]sk(?:ing)?|[Cc]ontact(?:ing)?|[Ee]mail(?:ing)?|[Tt]ry)";
-var TARGET = [
-  /\b(my|our) ([a-z]+ ){0,2}?(colleague|teammate|coworker|co-worker|friend|manager|boss|partner|counterpart|director|lead|vp|associate|recruiter|mentor|classmate)s?\b/i,
-  new RegExp(`\\b(?:connect|introduce|intro|put) you (?:in touch )?(?:with|to) ${NAME}`, "i"),
-  /\b(on|in) (my|our) ([a-z]+ ){1,3}?(team|group|desk)\b/i,
-  /\bsomeone (on|in|at|from) (my|our|the)\b/i,
-  /\b(recruiting|recruitment|talent|campus|university|hr|people) team\b/i,
-  /[\w.+-]+@[\w-]+\.[\w.]+/,
-  new RegExp(`\\b${POINT_VERB}(?: to| with)? (?:my friend )?${NAME}`),
-  /\b(talk(ing)?|speak(ing)?|reach(ing)? out|connect(ing)?) (to|with) my (friend|colleague|teammate) [a-z]+\b/i,
-  /\b[A-Z][a-z]+( [A-Z][a-z]+)? \((cc'?d|cc|copied|bcc'?d)\)/
-];
-var RECOMMEND = [
-  /\b(you|u)( should| might| could| may|'d)( (also|def|definitely|really|probably|totally))?( want to)? (talk|speak|chat|reach out|connect|get in touch|meet)( (to|with))?\b/i,
-  /\b(i'?d|i would|i)( also)? (recommend|suggest) (talking|reaching out|speaking|connecting|contacting|chatting|you (talk|reach out|connect))\b/i,
-  new RegExp(`\\b[Tt]ry ${NAME}`),
-  /\b(colleague|teammate|coworker|someone on (my|our) team)\b[^.?!]{0,40}\b(would be|is|might be|could)\b/i,
-  /\b(would|could|might) (also )?be a (good|great) (person|contact) to\b/i
-];
-var INTRO_ACT = [
-  new RegExp(
-    `\\b(?<!(?:nice|great|good|lovely|pleasure|glad|happy|excited|wonderful) to )(?<!(?:let'?s|we could|we can|could we|can we|to) )[Mm]eet ${NAME}`
-  ),
-  new RegExp(`\\b[A-Z][a-z]+,? (please )?meet ${NAME}`),
-  /\bi'?d like you to meet\b/i,
-  /\b(connecting|introducing) (you|the two of you)( two| both)?( as promised| with| to)?\b/i,
-  new RegExp(`\\b(?:[Ww]anted|[Ww]ant|[Ww]ould like|'d like) to introduce (you to )?${NAME}`),
-  new RegExp(`\\b[Ii]ntroducing ${NAME}`)
-];
-var PASS_ALONG = "pass (?:(?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) )?along|pass (?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) on|pass on your";
-var OFFERER = "(?:i(?:'ll| will| can| could| would|(?:'d| would) be (?:happy|glad|more than happy) to|(?:'m| am) (?:happy|glad) to)|happy to|glad to|more than happy to|let me)\\s+(?:also\\s+|definitely\\s+|gladly\\s+|totally\\s+|happily\\s+)?";
-var OFFER_REFER = new RegExp(
-  `\\b(${OFFERER}(refer|put in (a|an|my) (\\w+ )?referral|put (a|an|my) (\\w+ )?referral in|${PASS_ALONG}|pass (it|this|that|these|them|your \\w+) (on )?to|put in a (good )?word|forward (your|it|this|them)|send (it|your resume)|pass (your|it along|along)|flag (you|your)|submit (you|your|a referral|(a|an|my) (\\w+ )?referral)|put (your name|your resume|your application) (in|forward|through|up)|put you forward|pass this along)|i (passed|forwarded|sent|submitted) your (resume|info|name|application)|forwarded your (resume|info|application)|(just )?submitted (a|my) referral|referred you|put in a (good )?word|${PASS_ALONG})\\b`,
-  "i"
-);
-var OFFER_INTRO = new RegExp(
-  `\\b(${OFFERER}(intro|introduce|connect you|put you in touch|make (an|that|the|a few|some) intros?|do an intro|make (the|a|an|that) (connection|introduction))|(want|like|need) an? intro|intro(duction)? to (anyone|someone|my|our|a few)|connect you (with|two)|put you in touch|(would you like|do you want|did you want|want|would it help( if)?|should|shall|can|could|may) (me to|i) (intro|introduce|introduced|connect|put) you|(interested in|open to) an? intro(duction)?)\\b`,
-  "i"
-);
-var POSTPONE_LATER = new RegExp(
-  `\\bpostpon\\w*\\b[^.?!]{0,30}?\\b(?:until|till|to|into)\\s+${LATER_WHEN}`,
-  "i"
-);
-var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
-for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/entity/notPerson.ts
-import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
 
 // packages/core/src/text/personName.ts
 import { getDomain, getDomainWithoutSuffix } from "npm:tldts@7.4.18";
@@ -3477,6 +3254,559 @@ var MARKS = {
 };
 for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
 
+// packages/core/src/style/card.ts
+var PLAIN = new Set(
+  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
+);
+var FILLER = new Set(
+  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
+    "|"
+  )
+);
+
+// packages/core/src/suggestions/calendar.ts
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
+);
+
+// packages/core/src/drafts/sector.ts
+var RECRUITER_TITLE = new RegExp(
+  [
+    String.raw`\brecruit(?:er|ers|ing|ment)\b`,
+    String.raw`\b(?:talent|technical|tech|recruiting)\s+sourc(?:er|ing)\b`,
+    String.raw`\bsourcer\b`,
+    String.raw`\btalent\s+(?:acquisition|partner|lead|manager|advisor|specialist|team|attraction)\b`,
+    String.raw`\b(?:head|director|vp|vice president|manager)\s*(?:of|,)?\s*talent\b`,
+    String.raw`\b(?:early|emerging)\s+(?:careers?|talent)\b`,
+    String.raw`\b(?:university|campus|college|student)\s+(?:relations|recruiting|programs?\s+(?:lead|manager|coordinator))\b`,
+    String.raw`\b(?:hr|human resources|people)\s+(?:business\s+)?partner\b`,
+    String.raw`\b(?:hr|human resources)\s+(?:generalist|manager|director|lead|specialist|coordinator|associate)\b`,
+    "^(?:hr|human resources)$"
+  ].join("|"),
+  "i"
+);
+
+// packages/core/src/drafts/zone.ts
+var STATES = [
+  ["CT", "connecticut", "America/New_York"],
+  ["DE", "delaware", "America/New_York"],
+  ["DC", "district of columbia", "America/New_York"],
+  ["FL", "florida", "America/New_York"],
+  ["GA", "georgia", "America/New_York"],
+  ["IN", "indiana", "America/New_York"],
+  ["KY", "kentucky", "America/New_York"],
+  ["ME", "maine", "America/New_York"],
+  ["MD", "maryland", "America/New_York"],
+  ["MA", "massachusetts", "America/New_York"],
+  ["MI", "michigan", "America/New_York"],
+  ["NH", "new hampshire", "America/New_York"],
+  ["NJ", "new jersey", "America/New_York"],
+  ["NY", "new york", "America/New_York"],
+  ["NC", "north carolina", "America/New_York"],
+  ["OH", "ohio", "America/New_York"],
+  ["PA", "pennsylvania", "America/New_York"],
+  ["RI", "rhode island", "America/New_York"],
+  ["SC", "south carolina", "America/New_York"],
+  ["VT", "vermont", "America/New_York"],
+  ["VA", "virginia", "America/New_York"],
+  ["WV", "west virginia", "America/New_York"],
+  ["AL", "alabama", "America/Chicago"],
+  ["AR", "arkansas", "America/Chicago"],
+  ["IL", "illinois", "America/Chicago"],
+  ["IA", "iowa", "America/Chicago"],
+  ["KS", "kansas", "America/Chicago"],
+  ["LA", "louisiana", "America/Chicago"],
+  ["MN", "minnesota", "America/Chicago"],
+  ["MS", "mississippi", "America/Chicago"],
+  ["MO", "missouri", "America/Chicago"],
+  ["NE", "nebraska", "America/Chicago"],
+  ["ND", "north dakota", "America/Chicago"],
+  ["OK", "oklahoma", "America/Chicago"],
+  ["SD", "south dakota", "America/Chicago"],
+  ["TN", "tennessee", "America/Chicago"],
+  ["TX", "texas", "America/Chicago"],
+  ["WI", "wisconsin", "America/Chicago"],
+  ["CO", "colorado", "America/Denver"],
+  ["ID", "idaho", "America/Denver"],
+  ["MT", "montana", "America/Denver"],
+  ["NM", "new mexico", "America/Denver"],
+  ["UT", "utah", "America/Denver"],
+  ["WY", "wyoming", "America/Denver"],
+  ["AZ", "arizona", "America/Phoenix"],
+  ["CA", "california", "America/Los_Angeles"],
+  ["NV", "nevada", "America/Los_Angeles"],
+  ["OR", "oregon", "America/Los_Angeles"],
+  ["WA", "washington", "America/Los_Angeles"],
+  ["AK", "alaska", "America/Anchorage"],
+  ["HI", "hawaii", "Pacific/Honolulu"]
+];
+var BY_ABBR = new Map(STATES.map(([a, , z4]) => [a, z4]));
+var BY_NAME = new Map(STATES.map(([, n, z4]) => [n, z4]));
+
+// packages/core/src/drafts/templates.ts
+var ROLE_VERBS = {
+  work: ["works", "working"],
+  cover: ["covers", "covering"],
+  trade: ["trades", "trading"],
+  focus: ["focuses", "focusing"],
+  invest: ["invests", "investing"],
+  advise: ["advises", "advising"],
+  build: ["builds", "building"],
+  support: ["supports", "supporting"],
+  lead: ["leads", "leading"],
+  run: ["runs", "running"],
+  manage: ["manages", "managing"],
+  own: ["owns", "owning"],
+  started: ["started"],
+  built: ["built"],
+  founded: ["founded"],
+  led: ["led"]
+};
+var WHY_THEM = "Why them";
+var WHY_THEM_GAP = new RegExp(`\\[${WHY_THEM}:[^\\]]*\\]`);
+var SCHOOL_DEMONYM = {
+  Cornell: "Cornellian",
+  Princeton: "Princetonian",
+  Harvard: "Harvard alum"
+};
+for (const table of [ROLE_VERBS, SCHOOL_DEMONYM]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/validate.ts
+var NEED_DETAIL = {
+  news: "Say what you are congratulating them on.",
+  target: "Name the person you would like to be introduced to.",
+  answer: "Answer their question in your own words.",
+  role: "Name the role and company you are applying to.",
+  takeaway: "Add one thing they said that stuck with you.",
+  posting: "Add the link to the posting they asked for.",
+  mutual: "Name the person you both know, so they can place the connection."
+};
+var COMMON_CAPS = new Set(
+  `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
+  monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
+  january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
+  et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
+  would could can will should do does did is are was were have has had may might must
+  what which why how when where who whatever whenever however
+  quick small just also and but so or if as at in on for to of from by with about after before since though
+  the a an this that these those there here it its my your our their his her we you they he she
+  no yes not completely totally absolutely happy glad sorry hope hoping looking last one two few next
+  any anything anyone someone something all some most many much more still even only really
+  saw read found noticed met came floating following followed surfacing congratulations congrats well
+  speaking also especially again either neither both each every other another mostly for context
+  resume cv professor prof dr phd postdoc lab undergraduate it's it'll it'd that's that'd there's let's you're you'll you'd
+  we're we'll we'd they're they'll they'd isn't aren't wasn't don't doesn't didn't can't won't wouldn't couldn't
+  api apis ai ml llm llms sql ui ux pm cs ceo cto coo cfo vp mba ib
+  json csv html css sdk sdks ios aws gcp gpu gpus nlp cv saas b2b b2c mvp seo kpi okr crm url urls pdf faq`.split(
+    /\s+/
+  )
+);
+for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/email/triage.ts
+var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
+var LATER_INVITE = new RegExp(
+  `\\b(?:circle back|check back|come back|get back in touch|reach (?:back )?out|reconnect|ping me|hit me up|try me|follow up|revisit|try again|(?:e-?mail|write|message|text) me|ask (?:me )?again)(?: again| back)?(?:[^.?!]{0,20}?\\s)?${LATER_WHEN}`,
+  "i"
+);
+var NAME = "(?!(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\\b|(?:January|February|March|April|May|June|July|August|September|October|November|December)\\b|(?:Zoom|Teams|Google|Slack|LinkedIn|Tomorrow|Today|Next|This)\\b)[A-Z][a-z]+\\b";
+var POINT_VERB = "(?:[Tt]alk(?:ing)?|[Ss]peak(?:ing)?|[Cc]hat(?:ting)?|[Rr]each(?:ing)? out|[Cc]onnect(?:ing)?|[Gg]et(?:ting)? in touch|[Aa]sk(?:ing)?|[Cc]ontact(?:ing)?|[Ee]mail(?:ing)?|[Tt]ry)";
+var TARGET = [
+  /\b(my|our) ([a-z]+ ){0,2}?(colleague|teammate|coworker|co-worker|friend|manager|boss|partner|counterpart|director|lead|vp|associate|recruiter|mentor|classmate)s?\b/i,
+  new RegExp(`\\b(?:connect|introduce|intro|put) you (?:in touch )?(?:with|to) ${NAME}`, "i"),
+  /\b(on|in) (my|our) ([a-z]+ ){1,3}?(team|group|desk)\b/i,
+  /\bsomeone (on|in|at|from) (my|our|the)\b/i,
+  /\b(recruiting|recruitment|talent|campus|university|hr|people) team\b/i,
+  /[\w.+-]+@[\w-]+\.[\w.]+/,
+  new RegExp(`\\b${POINT_VERB}(?: to| with)? (?:my friend )?${NAME}`),
+  /\b(talk(ing)?|speak(ing)?|reach(ing)? out|connect(ing)?) (to|with) my (friend|colleague|teammate) [a-z]+\b/i,
+  /\b[A-Z][a-z]+( [A-Z][a-z]+)? \((cc'?d|cc|copied|bcc'?d)\)/
+];
+var RECOMMEND = [
+  /\b(you|u)( should| might| could| may|'d)( (also|def|definitely|really|probably|totally))?( want to)? (talk|speak|chat|reach out|connect|get in touch|meet)( (to|with))?\b/i,
+  /\b(i'?d|i would|i)( also)? (recommend|suggest) (talking|reaching out|speaking|connecting|contacting|chatting|you (talk|reach out|connect))\b/i,
+  new RegExp(`\\b[Tt]ry ${NAME}`),
+  /\b(colleague|teammate|coworker|someone on (my|our) team)\b[^.?!]{0,40}\b(would be|is|might be|could)\b/i,
+  /\b(would|could|might) (also )?be a (good|great) (person|contact) to\b/i
+];
+var INTRO_ACT = [
+  new RegExp(
+    `\\b(?<!(?:nice|great|good|lovely|pleasure|glad|happy|excited|wonderful) to )(?<!(?:let'?s|we could|we can|could we|can we|to) )[Mm]eet ${NAME}`
+  ),
+  new RegExp(`\\b[A-Z][a-z]+,? (please )?meet ${NAME}`),
+  /\bi'?d like you to meet\b/i,
+  /\b(connecting|introducing) (you|the two of you)( two| both)?( as promised| with| to)?\b/i,
+  new RegExp(`\\b(?:[Ww]anted|[Ww]ant|[Ww]ould like|'d like) to introduce (you to )?${NAME}`),
+  new RegExp(`\\b[Ii]ntroducing ${NAME}`)
+];
+var PASS_ALONG = "pass (?:(?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) )?along|pass (?:it|this|that|these|them|your resume|your info|your name|your note|your email|the resume|the note) on|pass on your";
+var OFFERER = "(?:i(?:'ll| will| can| could| would|(?:'d| would) be (?:happy|glad|more than happy) to|(?:'m| am) (?:happy|glad) to)|happy to|glad to|more than happy to|let me)\\s+(?:also\\s+|definitely\\s+|gladly\\s+|totally\\s+|happily\\s+)?";
+var OFFER_REFER = new RegExp(
+  `\\b(${OFFERER}(refer|put in (a|an|my) (\\w+ )?referral|put (a|an|my) (\\w+ )?referral in|${PASS_ALONG}|pass (it|this|that|these|them|your \\w+) (on )?to|put in a (good )?word|forward (your|it|this|them)|send (it|your resume)|pass (your|it along|along)|flag (you|your)|submit (you|your|a referral|(a|an|my) (\\w+ )?referral)|put (your name|your resume|your application) (in|forward|through|up)|put you forward|pass this along)|i (passed|forwarded|sent|submitted) your (resume|info|name|application)|forwarded your (resume|info|application)|(just )?submitted (a|my) referral|referred you|put in a (good )?word|${PASS_ALONG})\\b`,
+  "i"
+);
+var OFFER_INTRO = new RegExp(
+  `\\b(${OFFERER}(intro|introduce|connect you|put you in touch|make (an|that|the|a few|some) intros?|do an intro|make (the|a|an|that) (connection|introduction))|(want|like|need) an? intro|intro(duction)? to (anyone|someone|my|our|a few)|connect you (with|two)|put you in touch|(would you like|do you want|did you want|want|would it help( if)?|should|shall|can|could|may) (me to|i) (intro|introduce|introduced|connect|put) you|(interested in|open to) an? intro(duction)?)\\b`,
+  "i"
+);
+var POSTPONE_LATER = new RegExp(
+  `\\bpostpon\\w*\\b[^.?!]{0,30}?\\b(?:until|till|to|into)\\s+${LATER_WHEN}`,
+  "i"
+);
+var SEASON_MONTH = { spring: 3, summer: 6, fall: 9, autumn: 9, winter: 12 };
+for (const table of [SEASON_MONTH]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/safety/rules.ts
+function messageHash(m) {
+  const s = [m.channel, m.subject ?? "", m.body, ...m.attachments ?? []].join("\0");
+  let h1 = 2166136261;
+  let h2 = 16777619;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619) >>> 0;
+    h2 = Math.imul(h2 ^ c, 2246822519) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+var AFTER_ACCEPT_MIN_DELAY_MS = 5 * 6e4;
+var AFTER_ACCEPT_JITTER_MS = 10 * 6e4;
+var AFTER_ACCEPT_APPROVAL_DAYS = 30;
+var AFTER_ACCEPT_NOTICE_MS = 2 * 36e5;
+var AFTER_ACCEPT_LOCAL_GAP_MS = 25 * 6e4;
+function afterAcceptHash(body2) {
+  return messageHash({ channel: "linkedin", subject: null, body: body2.trim() });
+}
+function afterAcceptDelay(random = Math.random) {
+  const r = Math.min(Math.max(random(), 0), 0.999999);
+  return AFTER_ACCEPT_MIN_DELAY_MS + Math.floor(r * AFTER_ACCEPT_JITTER_MS);
+}
+function afterAcceptSendAt(acceptedAt, noticedAt, random = Math.random) {
+  const accepted = Math.min(acceptedAt.getTime(), noticedAt.getTime());
+  if (!Number.isFinite(accepted)) return void 0;
+  if (noticedAt.getTime() - accepted > AFTER_ACCEPT_NOTICE_MS) return void 0;
+  const delay = afterAcceptDelay(random);
+  const fromAccept = accepted + delay;
+  return new Date(fromAccept >= noticedAt.getTime() ? fromAccept : noticedAt.getTime() + delay);
+}
+function clockWords(at2, timeZone) {
+  return at2.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
+}
+
+// supabase/functions/_shared/rows.ts
+function iso(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// supabase/functions/_shared/zones.ts
+function validZone(tz) {
+  if (!tz) return void 0;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return void 0;
+  }
+}
+
+// supabase/functions/_shared/sending/requests.ts
+async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
+  const when2 = /* @__PURE__ */ new Map();
+  for (const a of accepted) {
+    const { personId, acceptedAt } = typeof a === "string" ? { personId: a, acceptedAt: null } : a;
+    const t = acceptedAt ? new Date(acceptedAt) : now;
+    const at2 = Number.isNaN(t.getTime()) || t > now ? now : t;
+    const had = when2.get(personId);
+    if (!had || at2 < had) when2.set(personId, at2);
+  }
+  const personIds = [...when2.keys()];
+  if (!personIds.length) return [];
+  const ready = await db2.sql`
+    update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
+     where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
+       and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
+    returning id, person_id, body, ask`;
+  if (!ready.length) return [];
+  const people = [...new Set(ready.map((r) => r.person_id))];
+  const names = await db2.sql`
+    select id, display_name, first_name, do_not_contact from orbit.people where id = any(${people}::uuid[])`;
+  const byId = new Map(names.map((p) => [p.id, p]));
+  const [u2] = await db2.sql`
+    select timezone from orbit.users where id = ${userId}::uuid`;
+  const zone = validZone(u2?.timezone ?? "") ?? "America/New_York";
+  const out = [];
+  const goes = /* @__PURE__ */ new Map();
+  for (const r of ready) {
+    const acceptedAt = when2.get(r.person_id) ?? now;
+    await db2.sql`
+      update orbit.drafts set ask = coalesce(ask, '{}'::jsonb) || ${{ accepted_at: iso(acceptedAt) }}::jsonb
+       where id = ${r.id}::uuid`;
+    const sendAt = await sendsOnItsOwn(db2, userId, r, byId.get(r.person_id), acceptedAt, now, opts.random);
+    if (!sendAt) {
+      out.push({ draftId: r.id, personId: r.person_id });
+      continue;
+    }
+    const [row] = await db2.sql`
+      update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
+                              ask = coalesce(ask, '{}'::jsonb) || '{"send_time":"after_accept"}'::jsonb
+       where id = ${r.id}::uuid and status = 'draft' and error = ${DRAFT_ACCEPTED}
+      returning id`;
+    if (!row) {
+      out.push({ draftId: r.id, personId: r.person_id });
+      continue;
+    }
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'system', 'draft.schedule', 'drafts', ${r.id},
+              ${{ reason: "after_accept", send_at: iso(sendAt), accepted_at: iso(acceptedAt) }}::jsonb)`;
+    await opts.queue?.enqueue(
+      {
+        kind: "send.draft",
+        userId,
+        payload: { draftId: r.id },
+        dedupeKey: `send:${r.id}:after_accept:${iso(sendAt)}`
+      },
+      { delaySec: Math.max(1, Math.ceil((sendAt.getTime() - now.getTime()) / 1e3)) }
+    );
+    const had = goes.get(r.person_id);
+    if (!had || sendAt < had) goes.set(r.person_id, sendAt);
+    out.push({ draftId: r.id, personId: r.person_id, sendAt: iso(sendAt) });
+  }
+  for (const id of people) {
+    const p = byId.get(id);
+    if (!p) continue;
+    const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
+    const at2 = goes.get(id);
+    const body2 = at2 ? `Your follow up sends about ${clockWords(at2, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
+    await db2.sql`
+      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
+      values (${userId}::uuid, 'system', ${`${first} accepted your request`}, ${body2},
+              ${at2 ? "/inbox?tab=scheduled" : "/inbox"}, ${now}::timestamptz, ${now}::timestamptz)`;
+  }
+  return out;
+}
+async function sendsOnItsOwn(db2, userId, r, person, acceptedAt, now, random) {
+  const hash = r.ask?.after_accept?.hash;
+  if (!hash || !person || person.do_not_contact || hash !== afterAcceptHash(r.body)) return void 0;
+  const [a] = await db2.sql`
+    select created_at from orbit.audit_log
+     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${r.id}
+       and action = 'draft.confirm' and actor = 'user' and details->>'hash' = ${hash}
+       and details->>'after_accept' = 'true'
+       and created_at >= ${new Date(now.getTime() - AFTER_ACCEPT_APPROVAL_DAYS * 864e5)}::timestamptz
+     order by created_at desc limit 1`;
+  if (!a) return void 0;
+  if (await wroteSince(db2, userId, r.person_id, new Date(a.created_at))) return void 0;
+  return afterAcceptSendAt(acceptedAt, now, random);
+}
+async function wroteSince(db2, userId, personId, since) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.chats c
+                    where c.user_id = ${userId}::uuid and c.person_id = ${personId}::uuid
+                      and (c.data->>'lastInboundAt') is not null
+                      and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
+        or exists (select 1 from orbit.threads t
+                    where t.user_id = ${userId}::uuid and ${personId}::uuid = any(t.participant_person_ids)
+                      and coalesce(t.participant_count, 2) <= 2
+                      and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
+  return !!r?.wrote;
+}
+
+// supabase/functions/_shared/google.ts
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
+var G = "https://www.googleapis.com/auth/";
+var PHASE1_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  `${G}gmail.readonly`,
+  `${G}gmail.send`,
+  `${G}calendar.readonly`,
+  `${G}contacts.other.readonly`,
+  `${G}contacts.readonly`
+];
+var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
+
+// packages/core/src/notes/callNotes.ts
+var CALL_MATCH_WINDOW_MS = 30 * 6e4;
+
+// supabase/functions/_shared/zoom.ts
+async function saveZoomState(db2, userId, patch) {
+  await db2.sql`
+    update orbit.integration_accounts
+       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
+                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
+     where user_id = ${userId}::uuid and provider = 'zoom'`;
+}
+async function hmacSha256Hex(secret, message) {
+  const enc2 = new TextEncoder();
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    enc2.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key2, enc2.encode(message)));
+  return Array.from(sig, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
+var READY_KEEP = 20;
+async function zoomWebhook(db2, secret, raw, headers, now) {
+  const ts = Number(headers.timestamp);
+  if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
+  const at2 = ts > 1e12 ? ts : ts * 1e3;
+  if (Math.abs(now.getTime() - at2) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
+  const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
+  if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
+  let body2 = {};
+  try {
+    body2 = JSON.parse(raw);
+  } catch {
+    return { status: 200, body: { ok: true } };
+  }
+  if (body2.event === "endpoint.url_validation") {
+    const plainToken = body2.payload?.plainToken;
+    if (typeof plainToken !== "string" || !plainToken || plainToken.length > 200) return { status: 400 };
+    return { status: 200, body: { plainToken, encryptedToken: await hmacSha256Hex(secret, plainToken) } };
+  }
+  if (body2.event !== "recording.transcript_completed") return { status: 200, body: { ok: true } };
+  const obj = body2.payload?.object ?? {};
+  if (typeof obj.host_id !== "string" || obj.id === void 0) return { status: 200, body: { ok: true } };
+  const rows = await db2.sql`
+    select user_id, sync_state->'zoom'->'ready' as ready from orbit.integration_accounts
+     where provider = 'zoom' and external_account_id = ${obj.host_id} and status = 'active'
+     limit 5`;
+  const entry = {
+    meetingId: String(obj.id),
+    ...typeof obj.uuid === "string" ? { uuid: obj.uuid } : {},
+    at: now.toISOString()
+  };
+  for (const row of rows) {
+    const ready = [...(row.ready ?? []).filter((r) => r.meetingId !== entry.meetingId), entry].slice(
+      -READY_KEEP
+    );
+    await saveZoomState(db2, row.user_id, { ready });
+  }
+  return { status: 200, body: { ok: true }, userId: rows[0]?.user_id };
+}
+
+// supabase/functions/_shared/slots/slots.ts
+var STATE_TTL_MS = 10 * 6e4;
+async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
+  const [c] = await db2.sql`
+    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  if (!c || c.stage === to) return;
+  await db2.sql`
+    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
+     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  await db2.sql`
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
+}
+
+// supabase/functions/_shared/ingest/chatTimes.ts
+var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
+var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
+var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
+var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
+var timesSql = (messages, chatsWhere) => `
+  with m as (${messages}),
+  x as (
+    select c.id, c.stage,
+           ${at("lastInboundAt")} as had_in,
+           ${at("lastOutboundAt")} as had_out,
+           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
+           greatest(
+             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
+             (select max(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
+           least(
+             ${at("firstOutreachAt")},
+             ${at("introducedAt")},
+             ${at("lastOutboundAt")},
+             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
+                 and m.sent_at >= c.created_at - interval '14 days'),
+             (select min(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
+                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
+             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
+      from orbit.chats c
+     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
+  ),
+  y as (
+    select x.id,
+           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
+                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
+           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
+      from x
+  )
+  update orbit.chats c set data = c.data
+         || case when y.new_in is null then '{}'::jsonb
+                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
+         || case when y.new_out is null then '{}'::jsonb
+                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
+    from y
+   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
+  returning c.id`;
+var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
+var BY_THREADS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
+  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
+                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
+);
+var BY_CHATS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and not m.is_automated
+      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
+        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
+  "c.id = any($5::uuid[])"
+);
+var LINK_THREADS = `
+  update orbit.threads t set chat_id = l.chat_id
+    from (select distinct on (t2.id) t2.id, d.chat_id
+            from orbit.threads t2
+            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
+                               and d.channel = t2.provider
+           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
+             and d.status = 'sent' and d.chat_id is not null
+           order by t2.id, d.sent_at desc) l
+   where t.id = l.id and t.chat_id is null`;
+async function keepChatTimes(db2, userId, scope) {
+  const byThreads = "threadIds" in scope;
+  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
+  if (!ids.length) return [];
+  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
+  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
+    userId,
+    ISO_LIKE,
+    [...AWAITING_FIRST_REPLY],
+    ISO_FORMAT,
+    ids
+  ]);
+  return rows.map((r) => r.id);
+}
+async function keepChatTimesQuietly(db2, userId, scope) {
+  try {
+    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
+  } catch (e) {
+    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+// packages/core/src/entity/notPerson.ts
+import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
+
 // packages/core/src/entity/resolve.ts
 import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
 
@@ -5256,16 +5586,6 @@ var ADMIN_PURPOSE = new RegExp(
   "u"
 );
 
-// packages/core/src/style/card.ts
-var PLAIN = new Set(
-  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
-);
-var FILLER = new Set(
-  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
-    "|"
-  )
-);
-
 // packages/core/src/style/voice.ts
 var VOICE_NOTES_MAX = 8;
 var GLUE = new Set(
@@ -6201,7 +6521,7 @@ async function recountThread(db2, threadId, self) {
 
 // supabase/functions/_shared/ingest/linkedin.ts
 var CHAT_MAX_ATTENDEES = 3;
-async function ingestRelations(db2, userId, relations, now) {
+async function ingestRelations(db2, userId, relations, now, opts = {}) {
   const items = relations.map((r) => {
     const { title, company } = parseHeadline(r.headline);
     return {
@@ -6238,7 +6558,16 @@ async function ingestRelations(db2, userId, relations, now) {
     const { title, company } = parseHeadline(r.headline);
     if (company) await upsertCurrentEmployment(db2, userId, pid, company, title, "linkedin", now);
   }
-  await readyAfterAccept(db2, userId, [...new Set(byMember.values())], now);
+  await readyAfterAccept(
+    db2,
+    userId,
+    relations.flatMap((r) => {
+      const personId = byMember.get(r.memberId);
+      return personId ? [{ personId, acceptedAt: r.connectedAt ?? null }] : [];
+    }),
+    now,
+    { queue: opts.queue }
+  );
   return { byMember, created: res.created.size };
 }
 async function upsertCurrentEmployment(db2, userId, personId, company, title, source, now) {
@@ -6901,7 +7230,8 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
             connectedAt: now.toISOString()
           }
         ],
-        now
+        now,
+        { queue: queueFor2(tx) }
       );
       const personIds = [...r.byMember.values()];
       if (personIds.length)

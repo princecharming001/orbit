@@ -45,6 +45,16 @@
  * (`receives_your_dm`) and charges both reads to the student's X budget; the sent DM is written in the personal lane
  * at once (the touch).
  *
+ * After a connection request (core linkedin/afterAccept.ts, docs/pacing.md): the one exception to the fresh tap. The
+ * press that sent the request may also approve the follow-up's exact words (`afterAccept`, recorded as `draft.approve`
+ * and `draft.confirm` with `after_accept`, and on the draft as `ask.after_accept`). When the person accepts,
+ * sending/requests.ts approves it for 5 to 15 minutes later (`ask.send_time = 'after_accept'`). At its time it goes
+ * without a fresh tap only when that approval is the student's, for these words, at most AFTER_ACCEPT_APPROVAL_DAYS
+ * old, and the person is a connection now; every other check holds as for any send (the stop button, do-not-contact,
+ * a cold pitch or hidden, the unanswered limit, the day's limit, which puts it back as a draft). They wrote first:
+ * it is a ready draft again. Any LinkedIn message that follows an accept (`ask.accepted_at`), a tap too, waits until
+ * AFTER_ACCEPT_MIN_DELAY_MS after the accept.
+ *
  * Messages (`imessage`): a draft moved to Messages is the student's handoff. The server keeps it but never sends it:
  * approving one is refused, and a send job that finds one holds it as a draft.
  *
@@ -53,6 +63,12 @@
  */
 import { FIRST_TOUCH_KINDS } from '@orbit/core/drafts/compose';
 import { placeholderIn } from '@orbit/core/drafts/validate';
+import {
+  afterAcceptApprovalHolds,
+  afterAcceptEarliest,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
+} from '@orbit/core/linkedin/afterAccept';
 import { cancelIfReplied } from '@orbit/core/pipeline/cadence';
 import {
   LINKEDIN_PACE,
@@ -118,7 +134,8 @@ export const NOT_SENT_LATER = 'not_sent_later';
  */
 export function orbitTimed(approvals: Approval[], hash: string): boolean {
   const last = approvals.find((a) => a.action === 'draft.approve' && a.details?.hash === hash);
-  if (!last || last.details?.picked_time === true) return false;
+  // the student's own time, or their tap held to 5 minutes after an accept: neither is a time Orbit planned
+  if (!last || last.details?.picked_time === true || last.details?.after_accept_wait === true) return false;
   const at = typeof last.details?.send_at === 'string' ? Date.parse(last.details.send_at) : Number.NaN;
   if (!Number.isFinite(at)) return false;
   return at - new Date(last.created_at).getTime() > SOON_MS;
@@ -251,6 +268,8 @@ export async function approveDraft(
       'needs_confirmation',
       `every ${channelName(d.channel)} message needs your tap to send`,
     );
+  // the follow-up for after a connection request: approved by this press to go once they accept, nothing sent now
+  if (req.afterAccept === true) return approveAfterAccept(s, userId, d);
   // Send to many's one click: only LinkedIn, always with the press (`confirm`) and the time it was paced for
   const paced = req.paced === true;
   // pacing off: Orbit never times a send itself, and LinkedIn is never paced
@@ -276,7 +295,13 @@ export async function approveDraft(
   // Level 0 always, whatever an older assist or autopilot setting left stored on the student or the goal.
   const level = 0;
   let sendAt: Date;
-  if (isTap(d.channel) && !paced) sendAt = now;
+  // a message that follows an accepted request goes at least 5 minutes after the accept, a tap too
+  const earliest =
+    d.channel === 'linkedin' && typeof d.ask?.accepted_at === 'string'
+      ? afterAcceptEarliest(d.ask.accepted_at)
+      : undefined;
+  const heldForAccept = isTap(d.channel) && !paced && !!earliest && earliest > now;
+  if (isTap(d.channel) && !paced) sendAt = heldForAccept ? earliest! : now;
   else if (req.sendAt) {
     const t = new Date(req.sendAt);
     if (Number.isNaN(t.getTime())) throw new HttpError(400, 'bad_request', 'sendAt must be an ISO time');
@@ -315,6 +340,7 @@ export async function approveDraft(
     level,
     ...clicked,
     ...(picked ? { picked_time: true } : {}),
+    ...(heldForAccept ? { after_accept_wait: true } : {}),
   });
   if (isTap(row.channel))
     await audit(db, userId, 'user', 'draft.confirm', row.id, {
@@ -358,6 +384,88 @@ function clickTime(said: unknown, now: Date): Date {
   return Number.isFinite(t) && t <= now.getTime() + 5_000 && now.getTime() - t <= PACED_CLICK_SKEW_MS
     ? new Date(Math.min(t, now.getTime()))
     : now;
+}
+
+/**
+ * The press that sent a connection request approves the follow-up's exact words to go once the person accepts
+ * (core linkedin/afterAccept.ts): only a LinkedIn draft, to someone with a request out who is not a connection yet.
+ * The draft waits (DRAFT_AFTER_ACCEPT); nothing is sent now. Its words are approved as they stand.
+ */
+async function approveAfterAccept(s: Services, userId: string, d: DraftRow): Promise<ServerDraft> {
+  const db = s.db;
+  if (d.channel !== 'linkedin')
+    throw new HttpError(409, 'not_linkedin', 'only a LinkedIn message waits for a request to be accepted');
+  if (!['draft', 'failed'].includes(d.status) && !(d.status === 'cancelled' && d.cancel_reason === 'user'))
+    throw new HttpError(409, 'not_approvable', `a ${d.status} draft cannot be approved`);
+  const [p] = await db.sql<{
+    id: string;
+    linkedin_slug: string | null;
+    linkedin_member_id: string | null;
+    linkedin_connected_on: Date | null;
+  }>`
+    select id, linkedin_slug, linkedin_member_id, linkedin_connected_on
+      from orbit.people where id = ${d.person_id}::uuid and user_id = ${userId}::uuid`;
+  if (!p) throw new HttpError(404, 'person_not_found', 'Orbit does not have this person on your account yet');
+  if (p.linkedin_connected_on)
+    throw new HttpError(409, 'already_connected', 'you are connected already: send it now');
+  if (!(await requestOut(db, userId, p)))
+    throw new HttpError(409, 'no_request_out', 'there is no connection request out to them');
+  const row = await recordAfterAcceptApproval(db, userId, d, s.now());
+  return toServerDraft(row ?? (await draftById(db, d.id))!);
+}
+
+/**
+ * The student's approval of a follow-up for after their connection request (their press on the request): the draft
+ * waits marked DRAFT_AFTER_ACCEPT with the hash and time on it (`ask.after_accept`, what the app shows), and the audit
+ * log holds the approval the send checks (`draft.approve` and `draft.confirm`, both `after_accept`).
+ */
+export async function recordAfterAcceptApproval(
+  db: Db,
+  userId: string,
+  d: Pick<DraftRow, 'id' | 'channel' | 'subject' | 'body'>,
+  now: Date,
+): Promise<DraftRow | undefined> {
+  const body = d.body.trim();
+  const hash = hashOf({ channel: d.channel, subject: d.subject, body });
+  const mark = { after_accept: { hash, approved_at: iso(now) } };
+  const [row] = await db.sql<DraftRow>`
+    update orbit.drafts set status = 'draft', error = ${DRAFT_AFTER_ACCEPT}, body = ${body}, send_at = null,
+                            cancel_reason = null,
+                            ask = (coalesce(ask, '{}'::jsonb) - 'send_time' - 'accepted_at') || ${mark}::jsonb
+     where id = ${d.id}::uuid and user_id = ${userId}::uuid
+       and (status in ('draft', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
+    returning *`;
+  if (!row) return undefined;
+  await audit(db, userId, 'user', 'draft.approve', d.id, {
+    hash,
+    channel: d.channel,
+    level: 0,
+    after_accept: true,
+  });
+  await audit(db, userId, 'user', 'draft.confirm', d.id, { hash, after_accept: true });
+  return row;
+}
+
+/**
+ * The student's after-accept approval of these exact words, when it still holds: their own confirmation (`user`),
+ * marked `after_accept`, made at most AFTER_ACCEPT_APPROVAL_DAYS ago, and the hash the draft carries.
+ */
+export function afterAcceptApprovalOf(
+  approvals: Approval[],
+  hash: string,
+  meta: Pick<DraftMeta, 'after_accept'> | null | undefined,
+  now: Date,
+): { approvedAt: Date } | undefined {
+  if (meta?.after_accept?.hash !== hash) return undefined;
+  const a = approvals.find(
+    (x) =>
+      x.action === 'draft.confirm' &&
+      x.actor === 'user' &&
+      x.details?.after_accept === true &&
+      x.details?.hash === hash &&
+      afterAcceptApprovalHolds(new Date(x.created_at), now),
+  );
+  return a ? { approvedAt: new Date(a.created_at) } : undefined;
 }
 
 /** `generated_by` on a draft the student wrote themselves in the app: their words, never Orbit's. */
@@ -477,6 +585,17 @@ export async function cancelDraft(db: Db, userId: string, draftId: unknown): Pro
   const d = await loadDraft(db, userId, draftId);
   if (d.status === 'sending' || d.status === 'sent')
     throw new HttpError(409, 'too_late', 'it has already gone out');
+  // a LinkedIn message waiting to follow an accepted request: a ready draft again ("Jane accepted your request")
+  if (d.channel === 'linkedin' && d.status === 'approved' && typeof d.ask?.accepted_at === 'string') {
+    const [ready] = await db.sql<DraftRow>`
+      update orbit.drafts set status = 'draft', error = ${DRAFT_ACCEPTED}, cancel_reason = null, send_at = null,
+                              ask = coalesce(ask, '{}'::jsonb) - 'send_time'
+       where id = ${d.id}::uuid and status = 'approved' returning *`;
+    if (ready) {
+      await audit(db, userId, 'user', 'draft.cancel', d.id, { after_accept: true });
+      return toServerDraft(ready);
+    }
+  }
   const [row] = await db.sql<DraftRow>`
     update orbit.drafts set status = 'cancelled', cancel_reason = 'user'
      where id = ${d.id}::uuid and status in ('draft', 'approved', 'scheduled', 'failed') returning *`;
@@ -609,6 +728,38 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     return { status: 'held', reason: 'needs_input' };
   }
 
+  const meta = (d.ask ?? {}) as DraftMeta;
+  // a LinkedIn message that follows an accepted connection request (core linkedin/afterAccept.ts), and one the
+  // student approved with the request to go on its own then
+  const followsAccept = d.channel === 'linkedin' && typeof meta.accepted_at === 'string';
+  const autoAfterAccept = followsAccept && meta.send_time === 'after_accept';
+  /** it should not go on its own now: a ready draft again ("Jane accepted your request"), for the student's tap */
+  const readyAgain = async (reason: string) => {
+    await db.sql`
+      update orbit.drafts set status = 'draft', error = ${DRAFT_ACCEPTED}, cancel_reason = null, send_at = null,
+                              ask = coalesce(ask, '{}'::jsonb) - 'send_time'
+       where id = ${d.id}::uuid`;
+    await audit(db, userId, 'system', 'draft.hold', d.id, { reason, after_accept: true });
+    return { status: 'held' as const, reason };
+  };
+  // never sooner than 5 minutes after the accept: still approved, and due then
+  if (followsAccept) {
+    const earliest = afterAcceptEarliest(meta.accepted_at!);
+    if (earliest.getTime() > now.getTime() + 1000) {
+      await settle('approved', { send_at: earliest });
+      await s.queue.enqueue(
+        {
+          kind: 'send.draft',
+          userId,
+          payload: { draftId: d.id },
+          dedupeKey: `send:${d.id}:after_accept:${iso(earliest)}`,
+        },
+        { delaySec: Math.max(1, Math.ceil((earliest.getTime() - now.getTime()) / 1000)) },
+      );
+      return { status: 'held', reason: 'after_accept_wait' };
+    }
+  }
+
   // 1. a newer inbound message cancels it (§9.3)
   const [person] = await db.sql<{
     display_name: string;
@@ -645,6 +796,8 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   if (!replied.cancel && d.channel === 'gmail' && d.thread_external_id)
     live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt));
   if (replied.cancel || live) {
+    // they wrote first after accepting: the follow-up stays a draft, and their message comes first
+    if (followsAccept) return readyAgain('replied');
     await settle('cancelled', { cancel_reason: 'replied' });
     await audit(db, userId, 'system', 'draft.cancel', d.id, { reason: 'replied' });
     return { status: 'cancelled', reason: 'replied' };
@@ -678,6 +831,13 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   // (pacing off: no paced approval counts, so a paced LinkedIn message needs a fresh tap like any other)
   const paced =
     PACING_ENABLED && d.channel === 'linkedin' ? pacedApprovalOf(approvals, hash, now) : undefined;
+  // the press on the connection request, for these words, within its days, to someone who is a connection now: the
+  // one approval that stands in for a fresh tap. Anything less makes it a ready draft for the student's tap.
+  const afterAccepted =
+    autoAfterAccept && person.linkedin_connected_on
+      ? afterAcceptApprovalOf(approvals, hash, meta, now)
+      : undefined;
+  if (autoAfterAccept && !afterAccepted) return readyAgain('after_accept_not_approved');
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) =>
@@ -686,7 +846,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
         a.details?.hash === hash &&
         now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS,
     );
-    if (!fresh && !paced) {
+    if (!fresh && !paced && !afterAccepted) {
       const reason = `${d.channel}_needs_fresh_approval`;
       await settle('draft', { error: reason });
       await audit(db, userId, 'system', 'draft.hold', d.id, { reason });
@@ -706,7 +866,6 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   }
 
   // 3. hard rules (§14.6)
-  const meta = (d.ask ?? {}) as DraftMeta;
   const violations: SafetyViolation[] = checkSend(
     { kind: d.kind as never, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
     {
@@ -742,6 +901,17 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   }
   // 3b. a paced message, right before it goes: they wrote back since, or they are now hidden or a cold pitch
   // (do-not-contact is one of the hard rules above). A message the student cancelled was never claimed.
+  // the same for a follow-up going on its own after the accept: they wrote first (a ready draft again), or they are
+  // hidden or a cold pitch now
+  if (afterAccepted) {
+    const stop = await pacedStop(db, userId, d);
+    if (stop === 'replied') return readyAgain('replied');
+    if (stop) {
+      await settle('cancelled', { cancel_reason: stop });
+      await audit(db, userId, 'system', 'draft.cancel', d.id, { reason: stop, after_accept: true });
+      return { status: 'cancelled', reason: stop };
+    }
+  }
   if (paced) {
     const stop = await pacedStop(db, userId, d);
     if (stop) {
@@ -957,7 +1127,11 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
                             thread_external_id = ${threadId ?? null}, error = null,
                             chat_id = coalesce(chat_id, ${chatId}::uuid)
      where id = ${d.id}::uuid`;
-  await audit(db, userId, 'user', 'draft.sent', d.id, { channel: d.channel, kind: d.kind });
+  await audit(db, userId, 'user', 'draft.sent', d.id, {
+    channel: d.channel,
+    kind: d.kind,
+    ...(afterAccepted ? { after_accept: true } : {}),
+  });
   // a LinkedIn chat is stored as it is sent, so their answer has a thread and a person to land on. It went out
   // whatever happens here: a failure is logged, never a reason to call the send failed
   if (d.channel === 'linkedin' && out.chatId)
@@ -1206,7 +1380,16 @@ async function pacedInviteCapReached(
 type Approval = {
   actor: string;
   action: string;
-  details: { hash?: string; paced?: boolean; clicked_at?: string; send_at?: string; picked_time?: boolean };
+  details: {
+    hash?: string;
+    paced?: boolean;
+    clicked_at?: string;
+    send_at?: string;
+    picked_time?: boolean;
+    after_accept?: boolean;
+    /** a tap held until 5 minutes after the accept (at most 5 minutes): still the student's own tap */
+    after_accept_wait?: boolean;
+  };
   created_at: Date;
 };
 

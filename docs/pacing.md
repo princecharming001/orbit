@@ -80,9 +80,46 @@ morning (8:00 am) and a date and time, with one Schedule button (`apps/web/src/c
   checked again (limits, a reply since, do-not-contact). A picked time missed by more than 12 hours waits for Send now.
 - Server: `/drafts/approve` with `sendAt` and `pickedTime: true` keeps `ask.send_time = 'student'` on the draft and
   `picked_time` on the approval in the audit log (no migration); the send job sends it at its time.
-- LinkedIn is never scheduled: the server needs a fresh tap within minutes of a LinkedIn send, outside the paced path.
+- LinkedIn is never scheduled: the server needs a fresh tap within minutes of a LinkedIn send, outside the paced path
+  and the follow-up after an accept (below).
 - In the chat, "schedule my drafts for Tuesday 9am" schedules every email listed for that time once approved; with no
   time named, Orbit asks when.
+
+## The follow-up after a connection request (kept either way)
+
+The owner's rule: the follow-up to a LinkedIn connection request goes about 5 minutes after the person accepts, never
+sooner, so it reads as a person and not a bot. This is the one LinkedIn message the server sends without a fresh tap,
+and only because the student approved its exact words when they sent the request. Pacing off does not change it.
+
+- **The approval.** The press that sends the request approves the follow-up as it stands: "Send a request without a
+  note" (the note becomes the follow-up), "Save for when they accept", or a note sent as a request with step 2 filled
+  in on the chat's LinkedIn card. Step 2 says "Sends on its own about 5 minutes after Bach accepts. Edit or cancel any
+  time." The approval binds the words' hash and is good for `AFTER_ACCEPT_APPROVAL_DAYS` (30). On the server it is
+  `draft.approve` and `draft.confirm` with `after_accept: true` in the audit log and `ask.after_accept` on the draft; in
+  the browser, `afterAccept` on the row and `message.approved` with reason `after_accept`. No migration.
+- **The accept.** When the relation sync or the webhook sees the new connection (`readyAfterAccept` in
+  `supabase/functions/_shared/sending/requests.ts`), the draft is approved for the accept plus 5 to 15 minutes
+  (`AFTER_ACCEPT_MIN_DELAY_MS` plus a random part of `AFTER_ACCEPT_JITTER_MS`, `afterAcceptSendAt` in
+  `packages/core/src/linkedin/afterAccept.ts`), `ask.send_time = 'after_accept'`, and its send job is queued. The
+  student is told "Your follow up sends about 3:45 pm. Cancel it in Drafts, Scheduled." It shows under Drafts >
+  Scheduled as "Sends about 3:45 pm, after Bach accepted" with Cancel, and on the timeline once it goes. An accept seen
+  later than `AFTER_ACCEPT_NOTICE_MS` (2 hours) is not followed by a send: it is a ready draft.
+- **The send.** The normal send job (`sendDraft`) with every check: the owner's stop button for sends, a reply since,
+  do-not-contact, three unanswered, the hard rules, a cold pitch or hidden person, the day's LinkedIn limit (over it, a
+  draft again with the reason), and the hash. The only exception to the 15-minute fresh tap is `afterAcceptApprovalOf`:
+  the student's own `after_accept` confirmation of these exact words, within 30 days, on a draft whose time is
+  `after_accept`, to someone who is a connection now. Any other LinkedIn message still needs a tap within 15 minutes.
+- **What stops it.** They wrote first, the words changed after the press, the approval is too old: a ready draft
+  ("Bach accepted your request") for the student's tap. Do-not-contact, a cold pitch, hidden, three unanswered: on the
+  server cancelled, in the browser a ready draft. Cancel in Scheduled: a ready draft. An edited waiting follow-up says
+  "You changed this, so it waits for your tap once Bach accepts." with "Send it on its own" to approve the new words.
+- **A tap.** Any LinkedIn message that follows an accept waits at least 5 minutes after it, a tap too: a tap 2 minutes
+  after says "Sends at 3:42 pm, 5 minutes after Bach accepted" with Cancel. The 10-second undo stays for other taps.
+- **Without an account.** The browser does the same while the app is open (`noticeAcceptedRequests` in
+  `apps/web/src/engine/blankRequest.ts`, `dueAfterAccept` in `apps/web/src/engine/send.ts`): it queues the follow-up
+  only when it was watching for accepts just before (the last look within `AFTER_ACCEPT_LOCAL_GAP_MS`, 25 minutes), and
+  one found more than 10 minutes after its time is a draft again. If the app was closed when they accepted, it waits
+  as a draft that asks: "Bach accepted. Send it now?"
 
 ## Warm-ups
 

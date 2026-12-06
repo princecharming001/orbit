@@ -26395,6 +26395,40 @@ ${p2.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
   };
 }
 
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+var AFTER_ACCEPT_MIN_DELAY_MS = 5 * 6e4;
+var AFTER_ACCEPT_JITTER_MS = 10 * 6e4;
+var AFTER_ACCEPT_APPROVAL_DAYS = 30;
+var AFTER_ACCEPT_NOTICE_MS = 2 * 36e5;
+var AFTER_ACCEPT_LOCAL_GAP_MS = 25 * 6e4;
+function afterAcceptHash(body2) {
+  return messageHash({ channel: "linkedin", subject: null, body: body2.trim() });
+}
+function afterAcceptDelay(random = Math.random) {
+  const r = Math.min(Math.max(random(), 0), 0.999999);
+  return AFTER_ACCEPT_MIN_DELAY_MS + Math.floor(r * AFTER_ACCEPT_JITTER_MS);
+}
+function afterAcceptSendAt(acceptedAt, noticedAt, random = Math.random) {
+  const accepted = Math.min(acceptedAt.getTime(), noticedAt.getTime());
+  if (!Number.isFinite(accepted)) return void 0;
+  if (noticedAt.getTime() - accepted > AFTER_ACCEPT_NOTICE_MS) return void 0;
+  const delay = afterAcceptDelay(random);
+  const fromAccept = accepted + delay;
+  return new Date(fromAccept >= noticedAt.getTime() ? fromAccept : noticedAt.getTime() + delay);
+}
+function afterAcceptEarliest(acceptedAt) {
+  return new Date(new Date(acceptedAt).getTime() + AFTER_ACCEPT_MIN_DELAY_MS);
+}
+function afterAcceptApprovalHolds(approvedAt, now) {
+  const t = new Date(approvedAt).getTime();
+  return Number.isFinite(t) && t <= now.getTime() + 6e4 && now.getTime() - t <= AFTER_ACCEPT_APPROVAL_DAYS * 864e5;
+}
+function clockWords(at2, timeZone) {
+  return at2.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
+}
+
 // packages/core/src/compose/window.ts
 function zonedParts2(d, tz) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -26689,10 +26723,6 @@ function parseHeadline(headline) {
   return { title: r.title, company: r.org };
 }
 
-// packages/core/src/linkedin/afterAccept.ts
-var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
-var DRAFT_ACCEPTED = "linkedin_accepted";
-
 // supabase/functions/_shared/sending/requests.ts
 function requestTargets(slug, memberId) {
   return [
@@ -26719,26 +26749,106 @@ async function markRequestSent(db2, userId, person, now, invitationId = null) {
     on conflict (user_id, target) do update set status = 'sent', sent_at = excluded.sent_at,
       person_id = coalesce(orbit.linkedin_connects.person_id, excluded.person_id)`;
 }
-async function readyAfterAccept(db2, userId, personIds, now) {
+async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
+  const when3 = /* @__PURE__ */ new Map();
+  for (const a of accepted) {
+    const { personId, acceptedAt } = typeof a === "string" ? { personId: a, acceptedAt: null } : a;
+    const t = acceptedAt ? new Date(acceptedAt) : now;
+    const at2 = Number.isNaN(t.getTime()) || t > now ? now : t;
+    const had = when3.get(personId);
+    if (!had || at2 < had) when3.set(personId, at2);
+  }
+  const personIds = [...when3.keys()];
   if (!personIds.length) return [];
   const ready = await db2.sql`
     update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
      where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
        and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
-    returning id, person_id`;
+    returning id, person_id, body, ask`;
   if (!ready.length) return [];
   const people = [...new Set(ready.map((r) => r.person_id))];
   const names = await db2.sql`
-    select id, display_name, first_name from orbit.people where id = any(${people}::uuid[])`;
-  for (const p2 of names) {
+    select id, display_name, first_name, do_not_contact from orbit.people where id = any(${people}::uuid[])`;
+  const byId = new Map(names.map((p2) => [p2.id, p2]));
+  const [u2] = await db2.sql`
+    select timezone from orbit.users where id = ${userId}::uuid`;
+  const zone = validZone(u2?.timezone ?? "") ?? "America/New_York";
+  const out = [];
+  const goes = /* @__PURE__ */ new Map();
+  for (const r of ready) {
+    const acceptedAt = when3.get(r.person_id) ?? now;
+    await db2.sql`
+      update orbit.drafts set ask = coalesce(ask, '{}'::jsonb) || ${{ accepted_at: iso3(acceptedAt) }}::jsonb
+       where id = ${r.id}::uuid`;
+    const sendAt = await sendsOnItsOwn(db2, userId, r, byId.get(r.person_id), acceptedAt, now, opts.random);
+    if (!sendAt) {
+      out.push({ draftId: r.id, personId: r.person_id });
+      continue;
+    }
+    const [row] = await db2.sql`
+      update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
+                              ask = coalesce(ask, '{}'::jsonb) || '{"send_time":"after_accept"}'::jsonb
+       where id = ${r.id}::uuid and status = 'draft' and error = ${DRAFT_ACCEPTED}
+      returning id`;
+    if (!row) {
+      out.push({ draftId: r.id, personId: r.person_id });
+      continue;
+    }
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'system', 'draft.schedule', 'drafts', ${r.id},
+              ${{ reason: "after_accept", send_at: iso3(sendAt), accepted_at: iso3(acceptedAt) }}::jsonb)`;
+    await opts.queue?.enqueue(
+      {
+        kind: "send.draft",
+        userId,
+        payload: { draftId: r.id },
+        dedupeKey: `send:${r.id}:after_accept:${iso3(sendAt)}`
+      },
+      { delaySec: Math.max(1, Math.ceil((sendAt.getTime() - now.getTime()) / 1e3)) }
+    );
+    const had = goes.get(r.person_id);
+    if (!had || sendAt < had) goes.set(r.person_id, sendAt);
+    out.push({ draftId: r.id, personId: r.person_id, sendAt: iso3(sendAt) });
+  }
+  for (const id of people) {
+    const p2 = byId.get(id);
+    if (!p2) continue;
     const first = p2.first_name?.trim() || p2.display_name.split(/\s+/)[0] || "They";
+    const at2 = goes.get(id);
+    const body2 = at2 ? `Your follow up sends about ${clockWords(at2, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
     await db2.sql`
       insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
-      values (${userId}::uuid, 'system', ${`${first} accepted your request`},
-              ${"Your message is ready to send."}, ${"/inbox"}, ${now}::timestamptz,
-              ${now}::timestamptz)`;
+      values (${userId}::uuid, 'system', ${`${first} accepted your request`}, ${body2},
+              ${at2 ? "/inbox?tab=scheduled" : "/inbox"}, ${now}::timestamptz, ${now}::timestamptz)`;
   }
-  return ready.map((r) => ({ draftId: r.id, personId: r.person_id }));
+  return out;
+}
+async function sendsOnItsOwn(db2, userId, r, person, acceptedAt, now, random) {
+  const hash = r.ask?.after_accept?.hash;
+  if (!hash || !person || person.do_not_contact || hash !== afterAcceptHash(r.body)) return void 0;
+  const [a] = await db2.sql`
+    select created_at from orbit.audit_log
+     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${r.id}
+       and action = 'draft.confirm' and actor = 'user' and details->>'hash' = ${hash}
+       and details->>'after_accept' = 'true'
+       and created_at >= ${new Date(now.getTime() - AFTER_ACCEPT_APPROVAL_DAYS * 864e5)}::timestamptz
+     order by created_at desc limit 1`;
+  if (!a) return void 0;
+  if (await wroteSince(db2, userId, r.person_id, new Date(a.created_at))) return void 0;
+  return afterAcceptSendAt(acceptedAt, now, random);
+}
+async function wroteSince(db2, userId, personId, since) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.chats c
+                    where c.user_id = ${userId}::uuid and c.person_id = ${personId}::uuid
+                      and (c.data->>'lastInboundAt') is not null
+                      and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
+        or exists (select 1 from orbit.threads t
+                    where t.user_id = ${userId}::uuid and ${personId}::uuid = any(t.participant_person_ids)
+                      and coalesce(t.participant_count, 2) <= 2
+                      and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
+  return !!r?.wrote;
 }
 
 // supabase/functions/_shared/ingest/chatTimes.ts
@@ -29773,7 +29883,7 @@ function relationFromUnipile(r) {
     connectedAt: unipileTime(r.created_at)
   };
 }
-async function ingestRelations(db2, userId, relations, now) {
+async function ingestRelations(db2, userId, relations, now, opts = {}) {
   const items = relations.map((r) => {
     const { title, company } = parseHeadline(r.headline);
     return {
@@ -29810,7 +29920,16 @@ async function ingestRelations(db2, userId, relations, now) {
     const { title, company } = parseHeadline(r.headline);
     if (company) await upsertCurrentEmployment(db2, userId, pid, company, title, "linkedin", now);
   }
-  await readyAfterAccept(db2, userId, [...new Set(byMember.values())], now);
+  await readyAfterAccept(
+    db2,
+    userId,
+    relations.flatMap((r) => {
+      const personId = byMember.get(r.memberId);
+      return personId ? [{ personId, acceptedAt: r.connectedAt ?? null }] : [];
+    }),
+    now,
+    { queue: opts.queue }
+  );
   return { byMember, created: res.created.size };
 }
 async function fillRolesFromHeadlines(db2, userId, now, limit2 = 500) {
@@ -33559,7 +33678,7 @@ var SOON_MS = 9e4;
 var NOT_SENT_LATER = "not_sent_later";
 function orbitTimed(approvals, hash) {
   const last = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash);
-  if (!last || last.details?.picked_time === true) return false;
+  if (!last || last.details?.picked_time === true || last.details?.after_accept_wait === true) return false;
   const at2 = typeof last.details?.send_at === "string" ? Date.parse(last.details.send_at) : Number.NaN;
   if (!Number.isFinite(at2)) return false;
   return at2 - new Date(last.created_at).getTime() > SOON_MS;
@@ -33607,6 +33726,13 @@ async function postalAddress(db2, userId) {
 }
 async function salesFirstTouch(db2, d) {
   return d.channel === "gmail" && FIRST_TOUCH_KINDS.has(d.kind) && await goalKindOf(db2, d.goal_id) === "sales";
+}
+function afterAcceptApprovalOf(approvals, hash, meta2, now) {
+  if (meta2?.after_accept?.hash !== hash) return void 0;
+  const a = approvals.find(
+    (x) => x.action === "draft.confirm" && x.actor === "user" && x.details?.after_accept === true && x.details?.hash === hash && afterAcceptApprovalHolds(new Date(x.created_at), now)
+  );
+  return a ? { approvedAt: new Date(a.created_at) } : void 0;
 }
 var SendRetry = class extends Error {
   constructor(code) {
@@ -33686,6 +33812,33 @@ ${d.body}`)) {
     await settle2("draft", { error: "needs_input" });
     return { status: "held", reason: "needs_input" };
   }
+  const meta2 = d.ask ?? {};
+  const followsAccept = d.channel === "linkedin" && typeof meta2.accepted_at === "string";
+  const autoAfterAccept = followsAccept && meta2.send_time === "after_accept";
+  const readyAgain = async (reason2) => {
+    await db2.sql`
+      update orbit.drafts set status = 'draft', error = ${DRAFT_ACCEPTED}, cancel_reason = null, send_at = null,
+                              ask = coalesce(ask, '{}'::jsonb) - 'send_time'
+       where id = ${d.id}::uuid`;
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, after_accept: true });
+    return { status: "held", reason: reason2 };
+  };
+  if (followsAccept) {
+    const earliest = afterAcceptEarliest(meta2.accepted_at);
+    if (earliest.getTime() > now.getTime() + 1e3) {
+      await settle2("approved", { send_at: earliest });
+      await s.queue.enqueue(
+        {
+          kind: "send.draft",
+          userId,
+          payload: { draftId: d.id },
+          dedupeKey: `send:${d.id}:after_accept:${iso3(earliest)}`
+        },
+        { delaySec: Math.max(1, Math.ceil((earliest.getTime() - now.getTime()) / 1e3)) }
+      );
+      return { status: "held", reason: "after_accept_wait" };
+    }
+  }
   const [person] = await db2.sql`
     select display_name, first_name, primary_email, title, headline, do_not_contact, linkedin_member_id,
            linkedin_slug, linkedin_connected_on, email_confidence, email_checked_at
@@ -33709,6 +33862,7 @@ ${d.body}`)) {
   if (!replied.cancel && d.channel === "gmail" && d.thread_external_id)
     live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt));
   if (replied.cancel || live) {
+    if (followsAccept) return readyAgain("replied");
     await settle2("cancelled", { cancel_reason: "replied" });
     await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: "replied" });
     return { status: "cancelled", reason: "replied" };
@@ -33733,11 +33887,13 @@ ${d.body}`)) {
     return { status: "held", reason: "not_approved" };
   }
   const paced = PACING_ENABLED && d.channel === "linkedin" ? pacedApprovalOf(approvals, hash, now) : void 0;
+  const afterAccepted = autoAfterAccept && person.linkedin_connected_on ? afterAcceptApprovalOf(approvals, hash, meta2, now) : void 0;
+  if (autoAfterAccept && !afterAccepted) return readyAgain("after_accept_not_approved");
   if (isTap(d.channel)) {
     const fresh = approvals.some(
       (a) => a.action === "draft.confirm" && a.actor === "user" && a.details?.hash === hash && now.getTime() - new Date(a.created_at).getTime() <= LINKEDIN_CONFIRM_MS
     );
-    if (!fresh && !paced) {
+    if (!fresh && !paced && !afterAccepted) {
       const reason2 = `${d.channel}_needs_fresh_approval`;
       await settle2("draft", { error: reason2 });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
@@ -33753,7 +33909,6 @@ ${d.body}`)) {
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: NOT_SENT_LATER });
     return { status: "held", reason: NOT_SENT_LATER };
   }
-  const meta2 = d.ask ?? {};
   const violations = checkSend(
     { kind: d.kind, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
     {
@@ -33785,6 +33940,15 @@ ${d.body}`)) {
   if (await salesFirstTouch(db2, d) && (!await postalAddress(db2, userId) || !meta2.footer)) {
     await settle2("draft", { error: "needs_postal_address" });
     return { status: "held", reason: "needs_postal_address" };
+  }
+  if (afterAccepted) {
+    const stop = await pacedStop(db2, userId, d);
+    if (stop === "replied") return readyAgain("replied");
+    if (stop) {
+      await settle2("cancelled", { cancel_reason: stop });
+      await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: stop, after_accept: true });
+      return { status: "cancelled", reason: stop };
+    }
   }
   if (paced) {
     const stop = await pacedStop(db2, userId, d);
@@ -33963,7 +34127,11 @@ ${d.body}`)) {
                             thread_external_id = ${threadId ?? null}, error = null,
                             chat_id = coalesce(chat_id, ${chatId}::uuid)
      where id = ${d.id}::uuid`;
-  await audit2(db2, userId, "user", "draft.sent", d.id, { channel: d.channel, kind: d.kind });
+  await audit2(db2, userId, "user", "draft.sent", d.id, {
+    channel: d.channel,
+    kind: d.kind,
+    ...afterAccepted ? { after_accept: true } : {}
+  });
   if (d.channel === "linkedin" && out.chatId)
     await db2.begin(
       async (tx) => recordLinkedinSend(tx, userId, await loadSelf(tx, userId), {
@@ -45570,7 +45738,8 @@ function linkedinHandlers(deps) {
               connectedAt: now.toISOString()
             }
           ],
-          now
+          now,
+          { queue: ctx.queue }
         );
         await scorePeople2(ctx, userId, [...r.byMember.values()], `${job.msgId}`);
         return;
@@ -45642,7 +45811,7 @@ function linkedinHandlers(deps) {
           const page3 = await call(() => unipile.relations(accountId, state.cursor));
           if (!page3.ok) throw new Error(`unipile relations ${page3.status ?? page3.kind}`);
           const rels = page3.value.items.map(relationFromUnipile).filter((r2) => !!r2);
-          const r = await ingestRelations(ctx.db, userId, rels, now);
+          const r = await ingestRelations(ctx.db, userId, rels, now, { queue: ctx.queue });
           for (const pid of r.byMember.values()) touched.add(pid);
           const resumeAt = state.resume ? state.chatsAfter : void 0;
           if (resumeAt && page3.value.cursor && rels.some((x) => !!x.connectedAt && x.connectedAt <= resumeAt)) {

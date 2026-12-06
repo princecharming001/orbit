@@ -193,6 +193,21 @@ export async function runApproval(
         ttl: 15_000,
         action: { label: 'Open LinkedIn', onClick: () => openHandoff(url) },
       });
+  } else if ((r.status === 'queued' || r.status === 'scheduled') && r.afterAccept) {
+    // tapped within 5 minutes of their accept: it waits until 5 minutes after it, and says when, with Cancel
+    toast.push({
+      text: `${r.afterAccept}.`,
+      tone: 'good',
+      ttl: 10_000,
+      action: {
+        label: 'Cancel',
+        onClick: () => {
+          undoQueued(user, draft.id).then((undone) =>
+            toast.push({ text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.' }),
+          );
+        },
+      },
+    });
   } else if (r.status === 'queued') {
     // counts down with the line on the page, and stays until the message goes, so Undo is there the whole window
     const until = Date.parse(r.sendAt);

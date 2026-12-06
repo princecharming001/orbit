@@ -20,6 +20,17 @@ import {
 } from '@orbit/core/server/mappers';
 import { WARMUP_PRIVATE_COLUMNS, WARMUP_STEPS_SQL, warmupRunFrom } from '../_shared/warmup/shape.ts';
 
+/** A draft's after-accept approval and accept time (drafts.ask), in the browser's names (core linkedin/afterAccept). */
+function afterAcceptFields(ask: unknown): Record<string, unknown> {
+  const a = (ask ?? {}) as { after_accept?: { hash?: string; approved_at?: string }; accepted_at?: string };
+  return {
+    ...(a.after_accept?.hash
+      ? { afterAccept: { hash: a.after_accept.hash, approvedAt: a.after_accept.approved_at } }
+      : {}),
+    ...(typeof a.accepted_at === 'string' ? { acceptedAt: a.accepted_at } : {}),
+  };
+}
+
 /** The off rule's people test over a person id column (plan 43 §3.2). */
 const personInUse = (col: string) =>
   `not exists (select 1 from orbit.people q where q.id = ${col}
@@ -233,6 +244,8 @@ export const PULL_TABLES: PullTable[] = [
       ...(r.status === 'approved' && (r.ask as { send_time?: string } | null)?.send_time === 'student'
         ? { pickedTime: true }
         : {}),
+      // a LinkedIn follow-up approved with its connection request, and when they accepted (core linkedin/afterAccept)
+      ...afterAcceptFields(r.ask),
     }),
   },
   { table: 'notes', key: 'id', cursor: 'updated_at' },

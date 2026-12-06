@@ -35,6 +35,8 @@ import type {
   WarmUpRun,
 } from '@orbit/core';
 import {
+  afterAcceptEarliest,
+  afterAcceptHash,
   approvedCommentError,
   autoWarmUpSchedule,
   DRAFT_ACCEPTED,
@@ -2000,6 +2002,20 @@ export function createFakeOrbitApi(
           return error(409, 'needs_confirm', 'LinkedIn messages need a tap to confirm');
         if (/\[ASK USER:/.test(d.body))
           return error(409, 'needs_input', 'answer the question in the draft first');
+        // a follow-up for after a connection request: approved by this press to go once they accept, as the server's
+        // approveAfterAccept does (nothing is sent now)
+        if (body.afterAccept === true) {
+          if (d.channel !== 'linkedin') return error(409, 'not_linkedin', 'only a LinkedIn message waits');
+          const text = typeof body.body === 'string' ? body.body.trim() : d.body.trim();
+          Object.assign(d, {
+            status: 'draft',
+            body: text,
+            sendAt: null,
+            error: DRAFT_AFTER_ACCEPT,
+            afterAccept: { hash: afterAcceptHash(text), approvedAt: iso(Date.now()) },
+          });
+          return json(200, { draft: d });
+        }
         // as the server answers (plan 29 §B2.1): approved, with the student's words and the undo window kept
         d.status = 'approved';
         if (typeof body.body === 'string') d.body = body.body;
@@ -2022,6 +2038,13 @@ export function createFakeOrbitApi(
               return json(200, { draft: d });
             }
           }
+          // a message that follows an accepted request goes at least 5 minutes after the accept (the server's
+          // afterAcceptEarliest): approved for then, nothing sent now
+          const earliest = d.acceptedAt ? afterAcceptEarliest(d.acceptedAt).getTime() : 0;
+          if (earliest > Date.now() + 1000) {
+            Object.assign(d, { status: 'approved', sendAt: iso(earliest), error: null });
+            return json(200, { draft: d });
+          }
           const now = iso(Date.now());
           if (state.linkedin.sendError)
             Object.assign(d, { status: 'failed', error: state.linkedin.sendError });
@@ -2034,6 +2057,16 @@ export function createFakeOrbitApi(
       case '/drafts/discard': {
         const d = state.drafts.get(String(body.draftId));
         if (!d) return error(404, 'not_found', 'no such draft');
+        // a follow-up waiting for its time after an accept: a ready draft again, as the server's cancelDraft does
+        if (
+          route === '/drafts/cancel' &&
+          d.channel === 'linkedin' &&
+          d.status === 'approved' &&
+          d.acceptedAt
+        ) {
+          Object.assign(d, { status: 'draft', error: DRAFT_ACCEPTED, sendAt: null });
+          return json(200, { draft: d });
+        }
         d.status = route === '/drafts/cancel' ? 'cancelled' : 'discarded';
         return json(200, { draft: d });
       }
@@ -2339,7 +2372,10 @@ function connectKept(state: FakeState, body: Record<string, unknown>, clock: num
     const d =
       state.drafts.get(keep.draftId) ?? draftRow(keep.draftId, personId, 'linkedin', keep.body, clock);
     d.kind = keep.kind;
-    Object.assign(d, { status: 'draft', error: mark, body: keep.body, sendAt: null });
+    Object.assign(d, { status: 'draft', error: mark, body: keep.body.trim(), sendAt: null });
+    // the press that sends the request approves the kept words for after they accept (the server's keepAs)
+    if (mark === DRAFT_AFTER_ACCEPT)
+      d.afterAccept = { hash: afterAcceptHash(keep.body), approvedAt: iso(Date.now()) };
     state.drafts.set(d.id, d);
     return true;
   };

@@ -465,6 +465,7 @@ export async function unipileEvent(
           },
         ],
         now,
+        { queue: queueFor(tx) },
       );
       const personIds = [...r.byMember.values()];
       if (personIds.length)
