@@ -70,7 +70,18 @@ import { isServerUser } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';
 import { useOnline } from '../state/useOnline';
-import { Avatar, Button, ButtonLink, cx, Input, relDate, SendVia, Textarea, useToast } from '../ui';
+import {
+  Avatar,
+  Button,
+  ButtonLink,
+  ChannelMark,
+  cx,
+  Input,
+  relDate,
+  SendVia,
+  Textarea,
+  useToast,
+} from '../ui';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { copyText, handoffToast, openHandoff, runApproval, sendingLine } from './approve';
 import { DraftFiles } from './DraftFiles';
@@ -404,13 +415,23 @@ export function DraftEditor({
   const connectionNote = !afterAccept && isConnectionNote(draft, person ?? undefined, chats ?? []);
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
   // A LinkedIn message shows it as the blue mark on Send instead of a grey line; the words stay for a screen reader.
+  // An email shows the Gmail mark and the address ("To lena@ramp.com"): the mark says it is an email, not the words.
+  const where = whereLine(draft, person ?? undefined, { connectionNote });
+  const isEmail = draft.channel === 'gmail';
   const whereNote = (
     <p
-      className={cx('mb-2 min-w-0 truncate text-[12.5px] text-ink-3', isLinkedIn && 'sr-only')}
-      title={whereLine(draft, person ?? undefined, { connectionNote })}
+      className={cx(
+        'mb-2 flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3',
+        isLinkedIn && 'sr-only',
+      )}
+      title={where}
       data-testid="draft-where"
     >
-      {whereLine(draft, person ?? undefined, { connectionNote })}
+      {isEmail && <ChannelMark channel="gmail" size={12} />}
+      <span className="truncate">
+        {isEmail && <span className="sr-only">Email </span>}
+        {isEmail ? where.replace(/^Email to /, 'To ') : where}
+      </span>
     </p>
   );
   const needs = (draft.needsInput ?? []).filter((n): n is PromptNeed => n !== 'post' && n !== 'resume');

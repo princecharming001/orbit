@@ -140,9 +140,11 @@ describe('the words that say where a message goes', () => {
 });
 
 describe('the editor says where the message goes before Send (PL-12)', () => {
-  it('a card in Drafts (the full editor, no To line) starts with "Email to lena@ramp.com", above the subject and the message', async () => {
+  it('a card in Drafts (the full editor, no To line) starts with the Gmail mark and "To lena@ramp.com", above the subject and the message', async () => {
     const ui = await mount(emailId);
-    expect(ui.q('draft-where')!.textContent).toBe('Email to lena@ramp.com');
+    // the mark says it is an email; the word stays for a screen reader only
+    expect(ui.q('draft-where')!.textContent).toBe('Email To lena@ramp.com');
+    expect(ui.q('draft-where')!.querySelector('.sr-only')?.textContent).toBe('Email ');
     const where = ui.q('draft-where')!;
     const subject = ui.host.querySelector('input[placeholder="Subject"]')!;
     const box = ui.host.querySelector('textarea')!;

@@ -695,9 +695,7 @@ function DraftHead({
       title={
         name ? (
           <>
-            <span className="font-normal text-ink-3">
-              {draft.channel === 'gmail' ? 'Email to ' : twoSteps ? 'Two messages to ' : 'To '}
-            </span>
+            <span className="font-normal text-ink-3">{twoSteps ? 'Two messages to ' : 'To '}</span>
             <Link to={profile} className="hover:underline underline-offset-2" data-testid="draft-to">
               {name}
             </Link>
