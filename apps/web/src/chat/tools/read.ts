@@ -2329,7 +2329,6 @@ export const getSettings = defineTool({
             dailySendCapLinkedin: settings.dailySendCapLinkedin,
             maxBumps: settings.maxBumps,
             warmUpEnabled: settings.warmUpEnabled,
-            warmUpDays: settings.warmUpDays,
             warmUpAuto: settings.warmUpAuto !== false,
             schedulingLink: settings.schedulingLink,
             briefTimeLocal: settings.briefTimeLocal,

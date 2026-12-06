@@ -671,10 +671,12 @@ export function PersonPage() {
                     className="w-1.5 h-1.5 rounded-full"
                     style={{ background: STAGE_COLOR[chat.stage] }}
                   />
-                  {/* a warm-up Orbit has finished reads as done, not as still going */}
-                  {chat.stage === 'warming' && chat.warmUp?.auto?.status === 'done'
-                    ? 'Warmed up'
-                    : STAGE_LABELS[chat.stage]}
+                  {/* a warm-up whose request went reads as that, not as still going */}
+                  {chat.stage === 'warming' && chat.connectionRequestedAt
+                    ? 'Request sent'
+                    : chat.stage === 'warming' && chat.warmUp?.auto?.status === 'done'
+                      ? 'Warmed up'
+                      : STAGE_LABELS[chat.stage]}
                   <ChevronDown size={12} aria-hidden className="text-ink-3" />
                   <div className="absolute inset-0 opacity-0">
                     <Select
@@ -960,15 +962,16 @@ export function PersonPage() {
             <p data-testid="warmup-choice-auto">
               You only have {person.firstName} on LinkedIn and you haven't talked yet. Cold messages get far
               more replies when your name is already familiar, so Orbit suggests a short warm-up first. Orbit
-              does it for you from your LinkedIn: it views their profile, likes one recent post and leaves one
-              comment that you approve first. Then it tells you it is done and offers your first message.
+              runs it from your LinkedIn: a profile view and a like, then the connection request the next day,
+              with a note and a follow-up you can edit. Someone not active on LinkedIn gets the request the
+              same day.
             </p>
           ) : (
             <p>
               You only have {person.firstName} on LinkedIn and you haven't talked yet. Cold messages get far
               more replies when your name is already familiar, so Orbit suggests a short warm-up first: view
-              their profile, then react to or comment on one of their posts over the next few days. Each step
-              shows up in Drafts, and the message is drafted when the warm-up is done.
+              their profile and react to one of their posts today, then send the connection request tomorrow.
+              Each step shows up in Drafts.
             </p>
           )}
           <div className="flex flex-wrap gap-2 pt-1">

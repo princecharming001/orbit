@@ -40,7 +40,6 @@ export async function createLocalUser(partial: Partial<User> = {}): Promise<User
     maxBumps: 2,
     tonePreset: 'warm',
     warmUpEnabled: true,
-    warmUpDays: 4,
   };
   await db.users.put(user);
   await db.settings.put(settings);

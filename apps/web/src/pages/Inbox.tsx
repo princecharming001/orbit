@@ -22,6 +22,7 @@ import { Queue } from '../components/Queue';
 import { LinePill } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
+import { warmUpStatusLine } from '../components/WarmUpTimeline';
 import { openWeekReview } from '../components/WeekReview';
 import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
@@ -791,17 +792,7 @@ function ComingUp({
                   title="See the plan"
                   data-testid="upcoming-warmup-open"
                 >
-                  {chat.warmUp!.auto?.status === 'running'
-                    ? 'Orbit is warming up'
-                    : chat.warmUp!.auto?.status === 'done'
-                      ? 'Warmed up'
-                      : 'Warm-up'}{' '}
-                  ·{' '}
-                  {next
-                    ? `next step ${new Date(next.dueAt) <= now ? 'today' : relDate(next.dueAt, now)}`
-                    : new Date(chat.warmUp!.readyAt) <= now || chat.warmUp!.auto?.status === 'done'
-                      ? 'first message ready'
-                      : `first message ${relDate(chat.warmUp!.readyAt, now)}`}
+                  {warmUpStatusLine({ chat, person: p, now, tz: user?.timezone })}
                 </button>
               </div>
               {next && (

@@ -208,7 +208,6 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     maxBumps: 2,
     tonePreset: 'warm' as const,
     warmUpEnabled: true,
-    warmUpDays: 4,
   };
   return {
     userId,
@@ -1378,6 +1377,11 @@ export async function draftForSuggestion(
   const withFile = await withKeptResume(user.id, msg);
   await db.outbound.add(withFile);
   await db.suggestions.update(s.id, { outboundMessageId: msg.id });
+  // the request a warm-up ends with: its follow-up is kept with it by default, naming what the warm-up learned
+  if (channel === 'linkedin' && kind === 'outreach' && chat?.warmUp && !person.linkedinConnectedOn)
+    await (await import('./warmupSend'))
+      .keepWarmUpFollowUp(person, chat, { id: msg.id, body: msg.bodyDraft })
+      .catch(() => undefined);
   return withFile;
 }
 
@@ -2236,7 +2240,7 @@ export async function refreshPersonSummary(user: User, personId: string): Promis
   await db.people.update(personId, { summary, summaryUpdatedAt: new Date().toISOString(), talkingPoints });
 }
 
-/** A cold LinkedIn-only contact gets a few days of light engagement before the first message (13-linkedin-warm-up). */
+/** A cold LinkedIn-only contact gets a warm-up, two days at most, before the connection request (docs/pacing.md). */
 export function needsWarmUp(
   person: Pick<Person, 'strength' | 'linkedinSlug'>,
   channel: 'gmail' | 'linkedin',
@@ -2285,7 +2289,6 @@ export async function startWarmUpOrOutreach(
     plan?: WarmUpPlan;
   } = {},
 ): Promise<{ chat?: CoffeeChat; draft?: OutboundMessage }> {
-  const settings = await db.settings.get(user.id);
   const person = (await db.people.get(personId))!;
   const now = new Date();
   let chat = await db.chats
@@ -2295,8 +2298,11 @@ export async function startWarmUpOrOutreach(
     .first();
   // a person someone pointed the student to is written to now, naming who suggested it: no warm-up
   const cold = !!opts.plan || (!opts.skipWarmUp && (await startsWithWarmUp(user, personId, channel)));
+  // how a by-hand warm-up ends: the connection request, or a message to someone they can already write to
+  const needsRequest =
+    cold && !opts.plan ? await (await import('./warmupSend')).personNeedsRequest(personId) : true;
   const planFor = () =>
-    opts.plan ?? buildWarmUpPlan(person.linkedinSlug!, now, settings?.warmUpDays ?? 4, user.timezone);
+    opts.plan ?? buildWarmUpPlan(person.linkedinSlug!, now, user.timezone, { needsRequest });
   // a first message the student already started for this person is the one they continue: a second click (or a page
   // that asks again while the first draft is still being written) never makes a second copy
   const started = await unsentDraftOf(personId, 'outreach');

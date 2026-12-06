@@ -1330,7 +1330,7 @@ function MoveRow({
         >
           <p className="text-ink-2">
             You only have {first} on LinkedIn and have never talked, so Orbit suggests a short warm-up before
-            your first message.
+            the connection request.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button
@@ -1354,7 +1354,7 @@ function MoveRow({
                 })
               }
             >
-              Start warm-up
+              Warm up
             </Button>
             <Button
               size="sm"

@@ -443,8 +443,8 @@ export const markWarmupStep = defineTool({
         ? ` The next step shows in Drafts on ${fmtDay(next.dueAt, ctx)}.`
         : ' The next step is in Drafts.'
       : prog.ready
-        ? ' Your first message is ready in Drafts.'
-        : ` Orbit suggests your first message from ${fmtDay(prog.readyFrom, ctx)}.`;
+        ? ' Your connection request is ready in Drafts.'
+        : ` The connection request is next, from ${fmtDay(prog.readyFrom, ctx)}.`;
     const out = {
       chatId: after.id,
       done: prog.done,

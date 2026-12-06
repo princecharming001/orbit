@@ -470,28 +470,6 @@ export function routeEarly(
     }
   }
 
-  // "shorter warm-ups please", "make warm-ups 3 days", "set the warm-up length to a week"
-  {
-    const m = lower.match(
-      /\bwarm-?ups?\b.*?\b(\d+|a|one|two|three|four|five) (days?|weeks?)\b|^(shorter|longer) warm-?ups/,
-    );
-    if (m) {
-      const n = m[3]
-        ? m[3] === 'shorter'
-          ? 2
-          : 7
-        : (Number(m[1]) ||
-            ({ a: 1, one: 1, two: 2, three: 3, four: 4, five: 5 } as Record<string, number>)[m[1]!] ||
-            3) * (m[2]!.startsWith('week') ? 7 : 1);
-      return h.viaTool(
-        'update_limits',
-        { warmUpDays: Math.max(1, Math.min(14, n)) },
-        undefined,
-        'change the warm-up length',
-      );
-    }
-  }
-
   // "I'm no longer targeting Bain", "drop Figma" (a target company)
   {
     const m = text.match(

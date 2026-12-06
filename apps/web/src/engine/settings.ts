@@ -220,7 +220,6 @@ export type LimitsPatch = Partial<
     | 'dailySendCapLinkedin'
     | 'maxBumps'
     | 'warmUpEnabled'
-    | 'warmUpDays'
     | 'warmUpAuto'
   >
 >;
@@ -234,7 +233,6 @@ export const LIMIT_RANGES = {
   dailySendCapGmail: [1, SEND_CAPS.gmailPerDay],
   dailySendCapLinkedin: [1, SEND_CAPS.linkedinPerDay],
   maxBumps: [0, 2],
-  warmUpDays: [2, 10],
 } as const;
 
 /**

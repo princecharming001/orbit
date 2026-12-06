@@ -456,7 +456,11 @@ export async function morningDeck(
       add({
         id: `wu:${c.id}`,
         kind: 'write',
-        text: `Write your first message to ${p.firstName}`,
+        // the last step of a warm-up the student sends themselves: the request, or a message to a connection
+        text:
+          prog.sendStep?.kind === 'message'
+            ? `Send your message to ${p.firstName}`
+            : `Send ${p.firstName} the connection request`,
         sub: c.warmUp.auto?.status === 'done' ? 'Orbit finished the warm-up' : 'The warm-up is done',
         href: `/people/${p.id}`,
         personId: p.id,
@@ -785,10 +789,10 @@ export function decisionActions(
         return [
           {
             id: 'start_warm_up',
-            label: 'Start warm-up',
+            label: 'Warm up',
             effect: 'resolve',
             primary: true,
-            hint: `A few light steps on LinkedIn before your first message to ${first}`,
+            hint: `Two days at most on LinkedIn, then the connection request to ${first}`,
           },
           {
             id: 'review',

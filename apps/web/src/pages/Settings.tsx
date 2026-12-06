@@ -1811,23 +1811,23 @@ function LinkedInWarmUps() {
     <PanelSection title="Warm-ups" testId="settings-warmups">
       <div className="divide-y divide-line-2">
         <PanelRow
-          label="Warm up before messaging strangers"
-          description="A profile view, a like and one comment over a few days, before the message."
+          label="Warm up before connecting with strangers"
+          description="Two days at most: a profile view and a like, then the connection request."
           control={
             <Switch
               checked={settings.warmUpEnabled}
               onChange={(on) => upd({ warmUpEnabled: on })}
-              label="Warm up before messaging strangers on LinkedIn"
+              label="Warm up before connecting with strangers on LinkedIn"
             />
           }
         />
-        {/* Orbit running the steps itself is off (AUTO_WARMUP_ENABLED in core): every step is the student's to do */}
+        {/* shown where Orbit can run a warm-up: an Orbit account, or the sample student (AUTO_WARMUP_ENABLED in core) */}
         {AUTO_WARMUP_ENABLED &&
           settings.warmUpEnabled &&
           (isServerUser(user.id) || usesMockConnectors(user.id)) && (
             <PanelRow
               label="Run warm-ups for me"
-              description="Orbit does the steps you approved, from your LinkedIn. Off, it reminds you to do each one."
+              description="One press of Warm up and Orbit runs it from your LinkedIn, the request included. Off, the steps are yours."
               control={
                 <Switch
                   checked={settings.warmUpAuto !== false}

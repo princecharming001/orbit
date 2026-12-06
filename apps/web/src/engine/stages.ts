@@ -486,9 +486,21 @@ async function runTimedStageRulesOnce(userId: string, settingsMaxBumps: number, 
       await db.chats.update(c.id, { archivedAt: undefined });
       c.archivedAt = undefined;
     }
-    // a warm-up the student fell behind on moves its steps left forward, so no card lists a day already over
+    // a by-hand warm-up is brought up to date whenever it is read (core `replanWarmUp`, never destructive): a plan
+    // from before the two-day warm-up gets its last step, the request (or the message, for someone the student can
+    // already write to); a request that went closes it; and steps the student fell behind on move forward, so no
+    // card lists a day already over
     if (c.stage === 'warming' && c.warmUp) {
-      const re = replanWarmUp(c.warmUp, now, tz);
+      const { needsConnectionRequest } = await import('./warmupSend');
+      const who = await db.people.get(c.personId);
+      const re = replanWarmUp(c.warmUp, now, tz, {
+        needsRequest: needsConnectionRequest(
+          who,
+          chats.filter((x) => x.personId === c.personId),
+        ),
+        sentAt: c.connectionRequestedAt ?? c.firstOutreachAt,
+        ...(who?.linkedinSlug ? { slug: who.linkedinSlug } : {}),
+      });
       if (re) {
         await db.chats.update(c.id, { warmUp: re, updatedAt: now.toISOString() });
         c.warmUp = re;

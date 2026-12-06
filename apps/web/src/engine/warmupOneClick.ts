@@ -1,21 +1,28 @@
 /**
- * Start a warm-up in one click, from anywhere a warm-up starts (the person's page, the pipeline card, Discover, the
- * warm-up card on Drafts, the morning brief, the chat). There is no sheet to read first: the steps that post no words
- * (the profile view, the like) are scheduled at once, and the comment Orbit drafts waits for the student's OK on the
- * plan (components/WarmUpComment.tsx), so nothing is posted from their LinkedIn without their approval of the exact
- * words. The answer is always plain words with the next step, never a server message:
+ * Warm up in one press, from anywhere a warm-up starts (the person's page, the pipeline card, a company's people,
+ * Find people, the morning brief, the chat). Nothing opens first and nothing asks for a second press: Orbit starts
+ * running it at once, and the answer is plain words, never a server message:
  *
- *   started   "Warm-up started. Orbit views Sean's profile today." (See plan)
+ *   started   "Warm-up started. The request goes tomorrow." Someone not active on LinkedIn lately gets no warm-up
+ *             stages: "Not active on LinkedIn lately, so the request goes today."
  *   already   a run is under way for them: the plan opens
- *   by hand   "Run warm-ups for me" is off, warm-ups are paused, or Orbit cannot reach LinkedIn: the hand-run warm-up
- *             (reminders with links) starts at once, and the toast says so ("Turn on" when the setting is off)
- *   refused   LinkedIn not connected or signed out ("Connect"), the person blocked, hidden or gone, or Orbit could not
- *             start it after one quiet retry ("Retry")
+ *   by hand   Orbit cannot run it (LinkedIn is not connected, this is the local copy, "Run warm-ups for me" is off,
+ *             or warm-ups are paused): the by-hand plan starts at once, the same two days, and the toast says
+ *             "Connect LinkedIn and Orbit runs this for you" with Connect
+ *   refused   the person blocked, hidden or gone, or Orbit could not start it after one quiet retry ("Retry")
  */
-import { AUTO_WARMUP_ENABLED, autoDayLabel, type CoffeeChat, type User, type WarmUpRun } from '@orbit/core';
+import {
+  AUTO_WARMUP_ENABLED,
+  autoDayLabel,
+  buildWarmUpPlan,
+  type CoffeeChat,
+  type User,
+  type WarmUpRun,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import { startWarmUpOrOutreach } from './brief';
 import { goAutoWarmUp, type StartOutcome } from './warmupAuto';
+import { needsConnectionRequest } from './warmupSend';
 
 /** What the toast's one button does. */
 export type NoticeAction = 'see_plan' | 'connect' | 'turn_on' | 'retry';
@@ -34,28 +41,39 @@ export type OneClickResult =
   | { kind: 'refused'; notice: WarmUpNotice };
 
 export const COULD_NOT_START = 'Could not start it. Try again.';
+/** What every surface says where Orbit could run a warm-up but LinkedIn is not connected. */
+export const CONNECT_LINE = 'Connect LinkedIn and Orbit runs this for you.';
 
-const possessive = (first: string) => (/s$/i.test(first) ? `${first}'` : `${first}'s`);
-
-/** "today", "tomorrow", "on Monday", "on Mon, Dec 14": when the first step happens, after "Orbit views …'s profile". */
+/** "today", "tomorrow", "on Monday", "on Mon, Dec 14": the day the request goes. */
 function whenWords(iso: string, now: Date, tz?: string): string {
   const day = autoDayLabel(iso, now, tz);
   return day === 'Today' || day === 'Tomorrow' ? day.toLowerCase() : `on ${day}`;
 }
 
-/** The toast for a run that started: what happens today (or on the first step's day). */
+/** The toast for a run that started: when the request goes, and why it goes today for someone not active. */
 export function startedNotice(
   run: WarmUpRun,
-  firstName: string,
+  _firstName: string,
   now = new Date(),
   tz?: string,
 ): WarmUpNotice {
-  const view = run.steps.find((s) => s.kind === 'view_profile' && s.status === 'pending');
-  const first = firstName.trim();
+  const send = run.steps.find((s) => s.kind === 'connect' || s.kind === 'message');
+  const when = send ? whenWords(send.dueAt, now, tz) : undefined;
+  const goes =
+    send?.kind === 'message'
+      ? `your message is ready ${when}`
+      : when
+        ? `the request goes ${when}`
+        : undefined;
+  const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
   return {
-    text: view
-      ? `Warm-up started. Orbit views ${first ? possessive(first) : 'their'} profile ${whenWords(view.dueAt, now, tz)}.`
-      : 'Warm-up started. Orbit runs the steps from your LinkedIn.',
+    text: !goes
+      ? 'Warm-up started. Orbit runs it from your LinkedIn.'
+      : run.activity === 'quiet'
+        ? `Not active on LinkedIn lately, so ${goes}.`
+        : run.activity === 'unknown'
+          ? `Could not read their posts, so ${goes}.`
+          : `Warm-up started. ${cap(goes)}.`,
     tone: 'good',
     action: 'see_plan',
   };
@@ -70,7 +88,7 @@ export function refusalNotice(outcome: Extract<StartOutcome, { ok: false }>, fir
   switch (outcome.reason) {
     case 'not_connected':
     case 'sign_in':
-      return { text: 'Connect LinkedIn to let Orbit run warm-ups.', tone: 'neutral', action: 'connect' };
+      return { text: CONNECT_LINE, tone: 'neutral', action: 'connect' };
     case 'blocked':
       return {
         text: outcome.inTouch
@@ -92,7 +110,7 @@ export function refusalNotice(outcome: Extract<StartOutcome, { ok: false }>, fir
     case 'off':
       return AUTO_WARMUP_ENABLED
         ? { text: 'Run warm-ups for me is off in Settings.', tone: 'neutral', action: 'turn_on' }
-        : { text: 'Warm-up steps are yours to do, one a day in Drafts.', tone: 'neutral' };
+        : { text: 'The warm-up steps are yours to do.', tone: 'neutral' };
     default:
       // busy, unknown_person, unconfigured, running without a run, a network or server failure: after the quiet
       // retry, one sentence and a Retry
@@ -100,10 +118,30 @@ export function refusalNotice(outcome: Extract<StartOutcome, { ok: false }>, fir
   }
 }
 
+/** The reasons Orbit will not run it now, for which the by-hand plan starts instead. */
+const BY_HAND: ReadonlySet<string> = new Set(['off', 'paused', 'unconfigured', 'not_connected', 'sign_in']);
+
 /**
- * The one click. `goAutoWarmUp` (engine/warmupAuto.ts) asks Orbit to make the plan and start it; when Orbit will not
- * run warm-ups now (the setting is off, or they are paused), the hand-run warm-up starts instead, so the click still
- * starts something.
+ * The by-hand warm-up for this person: the same two days, ending with the connection request, the steps the
+ * student's to do. One already under way is kept as it is.
+ */
+async function startByHand(user: User, personId: string, source: CoffeeChat['source'], now: Date) {
+  const person = await db.people.get(personId);
+  const chats = await db.chats.where('personId').equals(personId).toArray();
+  const warming = chats.find((c) => c.stage === 'warming' && !!c.warmUp && !c.archivedAt);
+  if (warming) return { chat: warming };
+  if (!person?.linkedinSlug) return startWarmUpOrOutreach(user, personId, 'linkedin', source);
+  return startWarmUpOrOutreach(user, personId, 'linkedin', source, {
+    plan: buildWarmUpPlan(person.linkedinSlug, now, user.timezone, {
+      needsRequest: needsConnectionRequest(person, chats),
+    }),
+  });
+}
+
+/**
+ * The one press. `goAutoWarmUp` (engine/warmupAuto.ts) asks Orbit to make the plan and start running it; when Orbit
+ * cannot run it (LinkedIn not connected, the setting off, warm-ups paused), the by-hand plan starts instead, so the
+ * press still starts something, and the toast says how Orbit would run it.
  */
 export async function startWarmUpOneClick(
   user: User,
@@ -133,33 +171,73 @@ export async function startWarmUpOneClick(
           }
         : startedNotice(r.run, first, now, user.timezone),
     };
-  if (r.reason === 'off' || r.reason === 'paused' || r.reason === 'unconfigured') {
-    // Orbit will not run it now: the student's own steps start, with reminders and links, and the toast says why
+  if (BY_HAND.has(r.reason) && person && !person.doNotContact && !person.hiddenAt) {
+    // Orbit cannot run it now: the student's own steps start, and the toast says why
     try {
-      const m = await startWarmUpOrOutreach(user, personId, 'linkedin', source);
+      const m = await startByHand(user, personId, source, now);
+      const started = 'Warm-up started. The steps are yours to do.';
       return {
         kind: 'manual',
         ...(m.chat ? { chat: m.chat } : {}),
         notice:
-          r.reason === 'off' && !AUTO_WARMUP_ENABLED
-            ? { text: 'Warm-up started. The steps are yours, one a day in Drafts.', tone: 'good' }
-            : r.reason === 'off'
-              ? {
-                  text: 'Warm-up started. Automated warm-ups are off, so the steps are yours, one a day in Drafts.',
-                  tone: 'good',
-                  action: 'turn_on',
-                }
-              : {
-                  text:
-                    r.reason === 'paused'
-                      ? 'Warm-up started. Warm-ups are paused for now, so the steps are yours, one a day in Drafts.'
-                      : 'Warm-up started. Orbit cannot reach LinkedIn right now, so the steps are yours, one a day in Drafts.',
-                  tone: 'good',
-                },
+          r.reason === 'not_connected' || r.reason === 'sign_in'
+            ? { text: `${started} ${CONNECT_LINE}`, tone: 'good', action: 'connect' }
+            : r.reason === 'off' && AUTO_WARMUP_ENABLED
+              ? { text: `${started} Run warm-ups for me is off.`, tone: 'good', action: 'turn_on' }
+              : r.reason === 'paused'
+                ? { text: `${started} Orbit has warm-ups paused for now.`, tone: 'good' }
+                : { text: started, tone: 'good' },
       };
     } catch {
       return { kind: 'refused', notice: { text: COULD_NOT_START, tone: 'bad', action: 'retry' } };
     }
   }
   return { kind: 'refused', notice: refusalNotice(r, first) };
+}
+
+/**
+ * "Run all": the by-hand warm-ups handed to Orbit in one press. Each becomes a run of its own, one after another;
+ * Orbit's limits (core WARMUP_AUTO_CAPS) spread their steps over the days. It stops asking at the first answer that
+ * would be the same for everyone (LinkedIn not connected, the setting off). Returns how many started.
+ */
+export async function runByHandWarmUps(
+  user: User,
+  chatIds: string[],
+  now = new Date(),
+): Promise<{ started: number; failed: number; notice: WarmUpNotice }> {
+  let started = 0;
+  let failed = 0;
+  let stop: Extract<StartOutcome, { ok: false }> | undefined;
+  for (const id of chatIds) {
+    const chat = await db.chats.get(id);
+    if (!chat || chat.stage !== 'warming' || !chat.warmUp) continue;
+    if (stop) {
+      failed++;
+      continue;
+    }
+    let r: StartOutcome;
+    try {
+      r = await goAutoWarmUp(user, chat.personId, chat.source, now);
+    } catch {
+      failed++;
+      continue;
+    }
+    if (r.ok) started++;
+    else {
+      failed++;
+      if (BY_HAND.has(r.reason) || r.reason === 'signed_out') stop = r;
+    }
+  }
+  const n = (k: number) => `${k} ${k === 1 ? 'warm-up' : 'warm-ups'}`;
+  const notice: WarmUpNotice = stop
+    ? refusalNotice(stop, '')
+    : started === 0
+      ? { text: COULD_NOT_START, tone: 'bad' }
+      : {
+          text: failed
+            ? `Orbit is running ${n(started)}. ${failed} could not start yet.`
+            : `Orbit is running ${n(started)}.`,
+          tone: 'good',
+        };
+  return { started, failed, notice };
 }

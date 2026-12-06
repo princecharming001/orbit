@@ -141,6 +141,7 @@ import type {
   WarmUpPreviewResult,
   WarmUpRun,
   WarmUpStartResult,
+  WarmUpWordsResult,
   ZoomConnectStartResponse,
   ZoomMeetingRequest,
   ZoomMeetingResponse,
@@ -523,8 +524,24 @@ export interface ApiRoutes {
   // the owner's cost view (plan 34 E3); anyone else gets 404
   '/admin/costs': [Record<string, never>, CostDigestResponse];
   // the automated LinkedIn warm-up: the plan before anything runs, Start with the approved comment, Stop, and "seen"
-  '/warmups/go': [{ personId: string; source?: string; warmUpDays?: number }, WarmUpStartResult];
-  '/warmups/preview': [{ personId: string; warmUpDays?: number }, WarmUpPreviewResult];
+  '/warmups/go': [
+    {
+      personId: string;
+      source?: string;
+      /** the words of the request and of the message after the accept; the press of Warm up approves them */
+      note?: string | null;
+      followUp?: string | null;
+      /** false: they can be messaged already, so the run ends with the student's message, not a request */
+      needsRequest?: boolean;
+    },
+    WarmUpStartResult,
+  ];
+  '/warmups/words': [
+    { warmupId?: string; personId?: string; note?: string | null; followUp?: string | null },
+    WarmUpWordsResult,
+  ];
+  '/warmups/now': [{ warmupId?: string; personId?: string }, WarmUpWordsResult];
+  '/warmups/preview': [{ personId: string; needsRequest?: boolean }, WarmUpPreviewResult];
   '/warmups/start': [{ warmupId: string; personId?: string; comment?: string | null }, WarmUpStartResult];
   '/warmups/comment': [{ warmupId: string; comment: string | null }, WarmUpCommentResult];
   '/warmups/stop': [{ warmupId?: string; personId?: string }, { stopped: boolean; run?: WarmUpRun }];

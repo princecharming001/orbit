@@ -1,10 +1,10 @@
 /**
- * A warm-up's progress as a thin segmented bar: one segment per step, with a small node where each step falls. Done
- * steps are filled, the next step has a ring, later steps are light. A step skipped on the way (no post to like, a
- * comment left out) reads as passed once a later step is done or next, so the bar is full up to where the warm-up
- * stands, with no grey gap; the line up to the next step is filled too. Hovering or focusing a node names the step with
- * its day and where it stands ("Viewed Sean's profile · Mon", "Comment on that post · waiting for your OK"); a click
- * or a tap on it opens the plan (`onOpen`), as a tap anywhere on the bar does where the bar sits on a card.
+ * A warm-up's progress as a thin segmented bar: one segment per step, with a small node where each step falls, the
+ * connection request last. Done steps are filled, the next step has a ring, later steps are light. A step left out
+ * on the way reads as passed once a later step is done or next, so the bar is full up to where the warm-up stands,
+ * with no grey gap; the line up to the next step is filled too. Hovering or focusing a node names the step with its
+ * day ("Viewed Sean's profile · Mon", "Connection request · Tue"); a click or a tap on it opens the plan (`onOpen`).
+ * `plain` draws the bar alone, with nothing to press: the face of a pipeline card.
  *
  * Used wherever a warm-up's progress shows: the pipeline card, the person page's warm-up card and the plan's header.
  */
@@ -14,6 +14,7 @@ import {
   type WarmUpAction,
   type WarmUpStepNote,
   warmUpCommentState,
+  warmUpSendStep,
 } from '@orbit/core';
 import { Fragment } from 'react';
 import { cx } from '../ui';
@@ -38,6 +39,13 @@ const SKIP_WORDS: Record<WarmUpStepNote, string> = {
   no_profile: 'no LinkedIn profile found',
   not_approved: 'the comment had no OK',
   left_out: 'you left the comment out',
+  sent_no_note: 'the request went with no note',
+  request_unconfirmed: 'LinkedIn did not confirm the request',
+  request_refused: 'LinkedIn did not take the request',
+  already_requested: 'a request was already waiting',
+  moved_limit: 'moved to stay under the daily limit',
+  message_ready: 'your message is in Drafts',
+  sent_sooner: 'you sent the request sooner',
 };
 
 const noteOf = (words: string | undefined): WarmUpStepNote | undefined =>
@@ -64,7 +72,7 @@ function dayWord(iso: string, now: Date, tz?: string, upcoming = false): string 
 function stepText(a: WarmUpAction, whose: string, waiting: boolean, day: string): string {
   if (a.skippedAt && !a.doneAt) {
     const note = noteOf(a.autoNote);
-    return `Skipped: ${note ? SKIP_WORDS[note] : 'you skipped it'}`;
+    return `Left out: ${note ? SKIP_WORDS[note] : 'you skipped it'}`;
   }
   const done = !!a.doneAt;
   switch (a.kind) {
@@ -76,6 +84,10 @@ function stepText(a: WarmUpAction, whose: string, waiting: boolean, day: string)
       return done
         ? `Commented on that post · ${day}`
         : `Comment on that post · ${waiting ? 'waiting for your OK' : day}`;
+    case 'connect':
+      return done ? `Connection request sent · ${day}` : `Connection request · ${day}`;
+    case 'message':
+      return done ? `Your message sent · ${day}` : `Your message · ${day}`;
     default:
       return `${done ? 'Followed' : 'Follow'} them · ${day}`;
   }
@@ -109,6 +121,9 @@ export function warmUpProgressSteps(o: {
     const day = dayWord(a.doneAt ?? a.dueAt, now, o.tz, open);
     return { key: a.id, state, text: stepText(a, whose, waiting && a.kind === 'comment_post', day) };
   });
+  // the plan ends with its own last step, the connection request (or the message): nothing is added after it
+  if (warmUpSendStep(o.plan)) return out;
+  // below: a plan from before the request was the last step
   // Orbit's plan for someone who posted nothing lately is the view alone: the like and the comment still have their
   // nodes, saying why they are skipped
   if (o.plan.auto && !o.plan.actions.some((a) => a.kind === 'react_post' || a.kind === 'comment_post'))
@@ -151,6 +166,7 @@ export function WarmUpProgress({
   steps,
   auto,
   onOpen,
+  plain,
   className,
 }: {
   steps: ProgressStep[];
@@ -158,11 +174,41 @@ export function WarmUpProgress({
   auto: boolean;
   /** a click or tap on a node: the plan */
   onOpen?: () => void;
+  /** the bar alone, slim, with nothing to press or hover: a card's face */
+  plain?: boolean;
   className?: string;
 }) {
   if (!steps.length) return null;
   const filled = filledSteps(steps);
   const done = filled.filter(Boolean).length;
+  if (plain)
+    return (
+      <div
+        className={cx('flex items-center gap-[3px] h-[3px]', className)}
+        role="img"
+        aria-label={`Warm-up steps, ${done} of ${steps.length} done`}
+        data-testid="warmup-bar"
+      >
+        {steps.map((s, i) => (
+          <span
+            key={s.key}
+            className={cx(
+              'h-[3px] flex-1 rounded-full',
+              filled[i]
+                ? auto
+                  ? 'bg-accent'
+                  : 'bg-ink-3'
+                : s.state === 'next'
+                  ? 'bg-accent/35'
+                  : 'bg-line-2',
+            )}
+            data-testid="warmup-bar-segment"
+            data-state={s.state}
+            data-filled={filled[i] || undefined}
+          />
+        ))}
+      </div>
+    );
   return (
     <div
       className={cx('relative z-20 flex items-center h-[7px]', className)}

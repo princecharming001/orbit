@@ -3,9 +3,11 @@
  * shows its working state in place, then says what happened in a toast with its one next step (See plan, Connect,
  * Turn on, Retry). A run already under way opens its plan instead. Nothing opens before the warm-up starts.
  */
-import type { CoffeeChat } from '@orbit/core';
+import { type CoffeeChat, warmUpPressLabel } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { db } from '../db/schema';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { type NoticeAction, type OneClickResult, startWarmUpOneClick } from '../engine/warmupOneClick';
 import { useSession } from '../state/session';
@@ -69,7 +71,7 @@ export function useStartWarmUp() {
 export function StartWarmUpButton({
   personId,
   source = 'manual',
-  label = 'Start warm-up',
+  label = 'Warm up',
   variant = 'secondary',
   size = 'sm',
   className,
@@ -105,9 +107,10 @@ export function StartWarmUpButton({
 }
 
 /**
- * "Start warm-up" beside Write on a person's page, for someone a first message should start with a warm-up (known
- * only from LinkedIn, never talked to) when Orbit can run it: one click and it is under way. Nothing shows for anyone
- * else, or once a warm-up is on.
+ * "Warm up" beside Write on a person's page, for someone a first message should start with a warm-up (known only
+ * from LinkedIn, never talked to) when Orbit can run it: one press and it is under way. It reads "Connect" for
+ * someone Orbit knows is not active on LinkedIn, since their request goes the same day (core `warmUpPressLabel`).
+ * Nothing shows for anyone else, or once a warm-up is on.
  */
 export function StartWarmUpOffer({
   personId,
@@ -118,6 +121,7 @@ export function StartWarmUpOffer({
 }) {
   const { user } = useSession();
   const [fits, setFits] = useState(false);
+  const person = useLiveQuery(() => db.people.get(personId), [personId]);
   const on = !!chat?.warmUp && chat.stage === 'warming';
   const userId = user?.id;
   useEffect(() => {
@@ -142,5 +146,12 @@ export function StartWarmUpOffer({
     };
   }, [userId, personId, on]);
   if (!fits || on) return null;
-  return <StartWarmUpButton personId={personId} source="manual" data-testid="person-start-warmup" />;
+  return (
+    <StartWarmUpButton
+      personId={personId}
+      source="manual"
+      label={warmUpPressLabel(person)}
+      data-testid="person-start-warmup"
+    />
+  );
 }

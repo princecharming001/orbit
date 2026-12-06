@@ -564,7 +564,6 @@ const LIMIT_WORDS: Record<string, (v: number | boolean) => [ask: string, done: s
     v ? 'Turn warm-ups on' : 'Turn warm-ups off',
     v ? 'Warm-ups are on.' : 'Warm-ups are off.',
   ],
-  warmUpDays: (v) => [`Make warm-ups last ${v} working days`, `Warm-ups last ${v} working days.`],
   warmUpAuto: (v) => [
     v ? 'Let Orbit run warm-ups for you' : 'Stop Orbit running warm-ups for you, so you do each step',
     v ? 'Orbit runs warm-ups for you.' : 'You do each warm-up step yourself.',
@@ -580,7 +579,7 @@ export const updateLimitsTool = defineTool({
   name: 'update_limits',
   kind: 'risky',
   description:
-    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), hours between messages to the same person, emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), warm-ups on or off, their length in working days (2 to 10) and whether Orbit runs them itself, or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
+    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), hours between messages to the same person, emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), warm-ups on or off and whether Orbit runs them itself (a warm-up is always two days at most), or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
   input: z.object({
     weeklyOutreachTarget: z.number().int().optional().describe('First messages a week, 1 to 350.'),
     perPersonCooldownHours: z
@@ -592,7 +591,6 @@ export const updateLimitsTool = defineTool({
     dailySendCapLinkedin: z.number().int().optional().describe('LinkedIn messages per day, at most.'),
     maxBumps: z.number().int().optional().describe('Follow-ups when someone has not replied (0 to 2).'),
     warmUpEnabled: z.boolean().optional().describe('Warm up before messaging strangers on LinkedIn.'),
-    warmUpDays: z.number().int().optional().describe('Warm-up length in working days (2 to 10).'),
     warmUpAuto: z
       .boolean()
       .optional()
@@ -643,7 +641,6 @@ export const updateLimitsTool = defineTool({
             dailySendCapLinkedin: settings.dailySendCapLinkedin,
             maxBumps: settings.maxBumps,
             warmUpEnabled: settings.warmUpEnabled,
-            warmUpDays: settings.warmUpDays,
             warmUpAuto: settings.warmUpAuto !== false,
           }
         : undefined,

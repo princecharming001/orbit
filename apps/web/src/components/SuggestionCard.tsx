@@ -1,5 +1,5 @@
 import type { OutboundStatus, Person, Suggestion } from '@orbit/core';
-import { draftWarmUpComment, STAGE_LABELS, warmUpProgress } from '@orbit/core';
+import { draftWarmUpComment, STAGE_LABELS, warmUpProgress, warmUpSendStep } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronUp, Copy, ExternalLink, Sparkles } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -338,15 +338,15 @@ export function SuggestionCard({
         ? (() => {
             const prog = warmUpProgress(after.warmUp, new Date(), user.timezone);
             return prog.ready
-              ? ' Your first message is ready in Drafts.'
-              : ` Orbit suggests your first message from ${day(prog.readyFrom)}.`;
+              ? ' Your connection request is ready in Drafts.'
+              : ` The connection request is next, from ${day(prog.readyFrom)}.`;
           })()
         : '';
     toast.push({
       text: `${
         done
           ? postClaim.trim()
-            ? 'Logged. Your first message will mention the post.'
+            ? 'Logged. Your follow-up will mention the post.'
             : 'Nice. Logged the warm-up.'
           : 'Skipped.'
       }${when}`,
@@ -422,7 +422,7 @@ export function SuggestionCard({
     actions = coldStart ? (
       <>
         <Button variant="primary" size={sm} onClick={startWarmUp} disabled={busy}>
-          Start warm-up
+          Warm up
         </Button>
         <Button size={sm} variant="ghost" onClick={() => setOpen(true)} data-testid="draft-review">
           Write now instead
@@ -456,7 +456,7 @@ export function SuggestionCard({
           Skip this step
         </Button>
         {canAutoWarmUp && person && chat && (
-          // an Orbit account with LinkedIn connected: the steps left can be handed to Orbit
+          // an Orbit account with LinkedIn connected: Orbit runs the rest, the request included
           <Button
             size={sm}
             variant="ghost"
@@ -464,7 +464,7 @@ export function SuggestionCard({
             onClick={() => void oneClick.start(person.id, chat.source)}
             data-testid="warmup-hand-over"
           >
-            Start warm-up
+            Run it
           </Button>
         )}
       </>
@@ -706,7 +706,7 @@ export function SuggestionCard({
         // the same rule as Discover: someone known only from LinkedIn gets a warm-up first
         <p className="mt-2 text-[12.5px] text-warn" data-testid="card-warmup-first">
           You only have {first} on LinkedIn and have never talked, so Orbit suggests a short warm-up before
-          your first message.
+          the connection request.
         </p>
       )}
 
@@ -723,7 +723,10 @@ export function SuggestionCard({
               </li>
             );
           })}
-          <li>Then your first message, from {shortDay(chat.warmUp.readyAt)}.</li>
+          {/* a plan from before the request was its last step */}
+          {!warmUpSendStep(chat.warmUp) && (
+            <li>Then your first message, from {shortDay(chat.warmUp.readyAt)}.</li>
+          )}
         </ol>
       )}
       {s.kind === 'warm_up_engage' && warmAction && warmAction.kind !== 'view_profile' && (

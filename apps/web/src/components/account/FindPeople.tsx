@@ -808,7 +808,7 @@ export function FindPeople({
     if (!rows.length) return;
     const n = rows.length;
     toast.push({
-      text: `Warming up ${nameOf(rows)}. Orbit views ${n === 1 ? 'their profile' : 'each profile'} and likes a recent post over the next few days. No comment is posted.`,
+      text: `Warming up ${nameOf(rows)}. Orbit views ${n === 1 ? 'their profile' : 'each profile'} and likes a recent post, then sends the connection request. Two days at most.`,
       tone: 'good',
       ttl: 9000,
     });
@@ -877,7 +877,7 @@ export function FindPeople({
             label: 'Warm up',
             detail: linkedInRows.length ? ofN(linkedInRows.length) : 'No profiles',
             disabled: !linkedInRows.length,
-            title: 'Orbit views their profile and likes a recent post, over a few days. No comment is posted',
+            title: 'Orbit warms up over two days at most, then sends the connection request',
             testId: 'find-act-warmup',
             onSelect: warmUpPicked,
           },

@@ -66,7 +66,8 @@ export function NextStepPill({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
 
 /**
  * A first message as the card's action: a real button with a pen ("Write first message"), at the foot of a board
- * card, rather than a chip that reads like a label. It opens the step in the same panel the pill does.
+ * card, rather than a chip that reads like a label. It opens the step in the same panel the pill does. For the last
+ * step of a by-hand warm-up it reads "Send request". A warm-up Orbit runs has no such button: Orbit sends the request.
  */
 export function WriteFirstButton({
   s,
@@ -78,20 +79,28 @@ export function WriteFirstButton({
   className?: string;
 }) {
   const { open, expanded } = useStepButton(s);
+  // the last step of a by-hand warm-up: the connection request, or a message to someone already connected
+  const ends = s.signals?.warmUpSend as 'connect' | 'message' | undefined;
   return (
     <Button
       size="sm"
       variant="secondary"
       onClick={open}
       className={cx('relative z-10', className)}
-      aria-label={`Write the first message to ${name}`}
+      aria-label={
+        ends === 'connect'
+          ? `Send the connection request to ${name}`
+          : ends === 'message'
+            ? `Send your message to ${name}`
+            : `Write the first message to ${name}`
+      }
       aria-haspopup="dialog"
       aria-expanded={expanded}
       data-testid="chat-next"
       data-kind={s.kind}
     >
       <PenLine size={14} className="text-accent" aria-hidden />
-      Write first message
+      {ends === 'connect' ? 'Send request' : ends === 'message' ? 'Send message' : 'Write first message'}
     </Button>
   );
 }

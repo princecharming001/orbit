@@ -1585,13 +1585,6 @@ export const CAPABILITIES: readonly Capability[] = [
     utterances: ['turn off LinkedIn warm-ups', 'enable warm-up', 'stop suggesting warm-ups'],
   },
   {
-    id: 'limits_warmup_days',
-    area: 'Settings and account',
-    title: 'Set the warm-up length in working days',
-    kind: 'risky',
-    utterances: ['make warm-ups 3 days', 'set the warm-up length to a week', 'shorter warm-ups please'],
-  },
-  {
     id: 'limits_scheduling_link',
     area: 'Settings and account',
     title: 'Set your scheduling link',

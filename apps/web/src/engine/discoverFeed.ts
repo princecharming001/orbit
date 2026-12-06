@@ -1274,15 +1274,11 @@ export async function undoFoundSave(
 }
 
 /**
- * Turn the "to contact" chat the add opened into a warm-up (a few days of light LinkedIn engagement before the first
- * message), the way Start warm-up does for someone already in Orbit.
+ * Turn the "to contact" chat the add opened into a warm-up (two days at most, ending with the connection request),
+ * the way Warm up does for someone already in Orbit.
  */
 async function startWarmUp(user: User, personId: string, chatId: string, now: Date): Promise<void> {
-  const [settings, person, chat] = await Promise.all([
-    db.settings.get(user.id),
-    db.people.get(personId),
-    db.chats.get(chatId),
-  ]);
+  const [person, chat] = await Promise.all([db.people.get(personId), db.chats.get(chatId)]);
   if (!person?.linkedinSlug || !chat || chat.stage !== 'identified' || chat.warmUp) {
     await startWarmUpOrOutreach(user, personId, 'linkedin', 'recommendation');
     return;
@@ -1292,7 +1288,9 @@ async function startWarmUp(user: User, personId: string, chatId: string, now: Da
     stage: 'warming',
     stageEnteredAt: at,
     source: 'recommendation',
-    warmUp: buildWarmUpPlan(person.linkedinSlug, now, settings?.warmUpDays ?? 4, user.timezone),
+    warmUp: buildWarmUpPlan(person.linkedinSlug, now, user.timezone, {
+      needsRequest: await (await import('./warmupSend')).personNeedsRequest(personId),
+    }),
     updatedAt: at,
   } satisfies Partial<CoffeeChat>);
   await db.stageEvents.add({

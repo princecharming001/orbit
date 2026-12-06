@@ -1,24 +1,29 @@
 /**
  * The automated LinkedIn warm-up in the browser (docs/plan/13-linkedin-warm-up.md §8).
  *
- * With an Orbit account and the student's own LinkedIn connected, Orbit's server runs the steps: this file starts
- * one in one click (`goAutoWarmUp`: the plan is made and started in one call, nothing for the browser to hold), keeps
- * the student's OK of the exact words of the comment (`approveAutoComment`; without it no comment is posted), stops it
- * (`stopWarmUp`) and says once that it is done (`warmUpsToTell`). `previewAutoWarmUp` and `startAutoWarmUp` are the
- * plan and its Start as two calls. The run comes down with the sync and is copied onto the chat by
- * engine/warmupMirror.ts. Every refusal comes back as a reason; engine/warmupOneClick.ts puts it in plain words.
+ * With an Orbit account and the student's own LinkedIn connected, Orbit's server runs the whole warm-up: one press
+ * of Warm up starts it (`goAutoWarmUp`: the plan is made and started in one call, nothing for the browser to hold),
+ * and it ends with the connection request, sent by the server on its last day. Someone active on LinkedIn gets two
+ * days (a profile view and a like, then the request); anyone else gets one profile view and the request the same day
+ * (core warmup/activity.ts). The words of the request and of the follow-up after the accept are written at the press
+ * (engine/warmupSend.ts) and go with it: the press approves them, and the student can change them until the request
+ * goes. `stopWarmUp` stops a run, `warmUpsToTell` says once that it is done. The run comes down with the sync and is
+ * copied onto the chat by engine/warmupMirror.ts. Every refusal comes back as a reason; engine/warmupOneClick.ts puts
+ * it in plain words. No comment is posted by a run; `approveAutoComment` is kept for runs from before that.
  *
- * The local copy has no server and keeps the manual flow: `autoWarmUpMode` is undefined there, and every caller falls
- * back to the reminders. The demo, once its sample LinkedIn is connected, simulates the run in this browser with the
- * mock connector's posts, so the feature can be tried: nothing leaves the browser.
+ * The local copy has no server and keeps the by-hand plan: `autoWarmUpMode` is undefined there, and every caller
+ * falls back to it. The demo, once its sample LinkedIn is connected, simulates the run in this browser, so the
+ * feature can be tried: nothing leaves the browser.
  */
 import {
   AUTO_WARMUP_ENABLED,
   type AutoActionLog,
+  afterAcceptHash,
   approvedCommentError,
   autoWarmUpSchedule,
   type CoffeeChat,
-  draftWarmUpComment,
+  DRAFT_AFTER_ACCEPT,
+  linkedinActivityOf,
   newId,
   type Person,
   planFromRun,
@@ -35,11 +40,18 @@ import { notify } from '../db/repo';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi, isAccountMode, isServerUser, isSignedIn } from '../integrations/orbitApi';
-import { evaluateImmediateSuggestions, startsWithWarmUp, startWarmUpOrOutreach } from './brief';
+import {
+  draftMessage,
+  evaluateImmediateSuggestions,
+  startsWithWarmUp,
+  startWarmUpOrOutreach,
+  unsentDraftOf,
+} from './brief';
 import { moveChat } from './move';
 import { freshLinkedinStatus, pushOutbox, serverIdOf } from './serverSync';
 import { retireSuggestions } from './stages';
 import { applyWarmUpRuns } from './warmupMirror';
+import { personNeedsRequest, warmUpWords } from './warmupSend';
 
 export type AutoWarmUpMode = 'server' | 'demo';
 
@@ -58,7 +70,7 @@ async function demoLinkedInConnected(userId: string): Promise<boolean> {
  * copy, LinkedIn not connected, or "Run warm-ups for me" turned off): the steps are the student's to do by hand.
  */
 export async function autoWarmUpMode(user: Pick<User, 'id'>): Promise<AutoWarmUpMode | undefined> {
-  // Orbit no longer runs warm-up steps itself (AUTO_WARMUP_ENABLED in core): every warm-up is the hand-run one
+  // Orbit's own switch (AUTO_WARMUP_ENABLED in core): off, every warm-up is the by-hand one
   if (!AUTO_WARMUP_ENABLED) return undefined;
   const settings = await db.settings.get(user.id);
   if (settings?.warmUpAuto === false) return undefined;
@@ -137,20 +149,30 @@ const DEMO_POSTS = [
   },
 ];
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-const demoPreviews = new Map<string, { preview: WarmUpPreview; topic?: string; url?: string }>();
+const demoPreviews = new Map<
+  string,
+  { preview: WarmUpPreview; topic?: string; url?: string; active: boolean; needsRequest: boolean }
+>();
+
+/**
+ * The demo's stand-in for the read of their posts: a few sample people post nothing lately, so both paths can be
+ * seen. A verdict already on the person (the seed's, or an earlier press) is believed, as the server believes its own.
+ */
+async function demoActivity(person: Person, now: Date): Promise<'active' | 'quiet'> {
+  const known = linkedinActivityOf(person, now);
+  if (known !== 'unknown') return known;
+  const verdict = hash(person.id) % 4 === 3 ? 'quiet' : 'active';
+  await db.people.update(person.id, {
+    linkedinActivity: { verdict, at: now.toISOString(), posts: verdict === 'active' ? 3 : 0 },
+  });
+  return verdict;
+}
 
 async function demoPreview(user: User, person: Person, now: Date): Promise<PreviewOutcome> {
-  const settings = await db.settings.get(user.id);
-  // a few demo people post nothing, so the "profile view only" plan can be seen too
-  const picked = hash(person.id) % 4 === 3 ? undefined : DEMO_POSTS[hash(person.id) % DEMO_POSTS.length];
-  const comment = picked ? draftWarmUpComment(picked.topic, { seed: person.id }).text : null;
-  const sched = autoWarmUpSchedule({
-    now,
-    warmUpDays: settings?.warmUpDays,
-    tz: user.timezone,
-    hasPost: !!picked,
-    withComment: !!picked,
-  });
+  const active = (await demoActivity(person, now)) === 'active';
+  const picked = active ? DEMO_POSTS[hash(person.id) % DEMO_POSTS.length] : undefined;
+  const needsRequest = await personNeedsRequest(person.id);
+  const sched = autoWarmUpSchedule({ now, tz: user.timezone, hasPost: !!picked, needsRequest, active });
   const url = person.linkedinSlug
     ? `https://www.linkedin.com/in/${person.linkedinSlug}/recent-activity/all/`
     : undefined;
@@ -158,11 +180,11 @@ async function demoPreview(user: User, person: Person, now: Date): Promise<Previ
     id: newId('wup'),
     personId: person.id,
     post: picked ? { excerpt: postExcerpt(picked.text), ...(url ? { url } : {}) } : null,
-    comment: comment || null,
+    comment: null,
     steps: sched.steps,
     timezone: user.timezone,
   };
-  demoPreviews.set(preview.id, { preview, topic: picked?.topic, url });
+  demoPreviews.set(preview.id, { preview, topic: picked?.topic, url, active, needsRequest });
   return { ok: true, preview, mode: 'demo' };
 }
 
@@ -196,13 +218,11 @@ export async function previewAutoWarmUp(
       message: `You are already in touch with ${person.firstName}, so there is nothing to warm up.`,
     };
   if (mode === 'demo') return demoPreview(user, person, now);
-  const settings = await db.settings.get(user.id);
-  const days = settings?.warmUpDays;
   // someone added a moment ago goes up first, so the server knows who the plan is for
   await pushOutbox().catch(() => undefined);
   const r = await callApi('/warmups/preview', {
     personId: serverIdOf(person.id) ?? person.id,
-    ...(typeof days === 'number' && days >= 2 && days <= 10 ? { warmUpDays: Math.round(days) } : {}),
+    needsRequest: await personNeedsRequest(person.id),
   });
   if (!r.ok) return failed(r);
   if (!r.value.ok) {
@@ -234,9 +254,8 @@ export type StartOutcome =
   | { ok: false; reason: StartRefusal; message: string; inTouch?: boolean };
 
 /**
- * Start on a preview. `comment` is the text the student approved (their edits included), or null when they left the
- * comment out; unset, the comment Orbit drafted waits for their OK on the plan (`approveAutoComment`) and is posted
- * only then. Whatever is approved is sent as it is and is the only text Orbit ever posts for this warm-up.
+ * Start on a preview (the plan and its Start as two calls; the one press is `goAutoWarmUp`). `comment` is from when a
+ * run could post one: Orbit's server takes it and schedules no comment.
  */
 export async function startAutoWarmUp(
   user: User,
@@ -257,16 +276,12 @@ export async function startAutoWarmUp(
   let run: WarmUpRun;
   if (mode === 'demo') {
     const kept = demoPreviews.get(preview.id);
-    const settings = await db.settings.get(user.id);
     const hasPost = !!preview.post;
-    const decided = comment !== undefined;
-    const sched = autoWarmUpSchedule({
-      now,
-      warmUpDays: settings?.warmUpDays,
-      tz: user.timezone,
-      hasPost,
-      withComment: hasPost && (decided ? comment !== null : !!preview.comment),
-    });
+    const active = kept?.active ?? hasPost;
+    const needsRequest = kept?.needsRequest ?? (await personNeedsRequest(person.id));
+    const sched = autoWarmUpSchedule({ now, tz: user.timezone, hasPost, needsRequest, active });
+    // the words of the request and of the follow-up, written now: the press approves them
+    const words = needsRequest ? await warmUpWords(user, person, { hook: kept?.topic, now }) : undefined;
     run = {
       id: newId('wu'),
       userId: user.id,
@@ -281,9 +296,10 @@ export async function startAutoWarmUp(
             },
           }
         : {}),
-      comment: hasPost && decided ? comment : null,
-      ...(decided ? { commentApprovedAt: now.toISOString() } : {}),
-      ...(!decided && hasPost && preview.comment ? { commentDraft: preview.comment } : {}),
+      comment: null,
+      note: words?.note || null,
+      followUp: words?.followUp || null,
+      activity: active ? 'active' : 'quiet',
       steps: sched.steps.map((s) => ({
         id: newId('wus'),
         seq: s.seq,
@@ -386,11 +402,15 @@ export async function goAutoWarmUp(
     if (!pre.ok) return pre;
     return startAutoWarmUp(user, pre.preview, undefined, source, now);
   }
-  const days = (await db.settings.get(user.id))?.warmUpDays;
+  // how it ends (a request, or a message to someone they can already write to) and the words that go with the
+  // request: written here from templates, sent with the press, which approves them
+  const needsRequest = await personNeedsRequest(person.id);
+  const words = needsRequest ? await warmUpWords(user, person, { now }) : undefined;
   const body = {
     personId: serverIdOf(person.id) ?? person.id,
     source,
-    ...(typeof days === 'number' && days >= 2 && days <= 10 ? { warmUpDays: Math.round(days) } : {}),
+    needsRequest,
+    ...(words ? { note: words.note || null, followUp: words.followUp || null } : {}),
   };
   const ask = async () => {
     // someone added a moment ago goes up first, so the server knows who the plan is for
@@ -413,7 +433,19 @@ export async function goAutoWarmUp(
       return onChat(user, person, await keepRun(user.id, person.id, r.value.run), source, now, true);
     return refused(r.value.reason);
   }
-  const run = await keepRun(user.id, person.id, r.value.run);
+  let run = await keepRun(user.id, person.id, r.value.run);
+  // the post Orbit picked is known now: the follow-up names it, when the student has not changed the words since
+  const hook = run.post?.topic;
+  if (words && hook && !r.value.already && (run.followUp ?? '') === words.followUp) {
+    const named = await warmUpWords(user, person, { hook, now });
+    if (named.followUp && named.followUp !== words.followUp) {
+      const w = await callApi('/warmups/words', {
+        warmupId: r.value.run.id,
+        followUp: named.followUp,
+      }).catch(() => undefined);
+      if (w?.ok && w.value.ok) run = await keepRun(user.id, person.id, w.value.run);
+    }
+  }
   return onChat(user, person, run, source, now, !!r.value.already);
 }
 
@@ -635,9 +667,43 @@ export async function tellWarmUpDone(
     await evaluateImmediateSuggestions(user.id, { chatId: chat.id, personId: run.personId }, now).catch(
       () => undefined,
     );
-  const title =
-    ran > 0 ? `Orbit finished the warm-up for ${first}.` : `Orbit could not run the warm-up for ${first}.`;
-  const body = ran > 0 ? 'Your first message is ready to write.' : 'You can still write to them without it.';
+  // how it ended, in the server's own words (supabase/functions/_shared/warmup/warmup.ts): the request went, their
+  // message is ready, or the request is theirs to send
+  const last = run.steps
+    .slice()
+    .sort((a, b) => b.seq - a.seq)
+    .find((s) => s.kind === 'connect' || s.kind === 'message');
+  let title: string;
+  let body: string;
+  if (last?.kind === 'connect' && last.status === 'done') {
+    if (last.note === 'already_requested') {
+      title = `Orbit finished the warm-up for ${first}.`;
+      body = 'A connection request to them was already waiting.';
+    } else if (last.note === 'request_unconfirmed') {
+      title = `Check your request to ${first} on LinkedIn.`;
+      body = 'LinkedIn did not confirm it. Orbit did not send it twice.';
+    } else {
+      title = `Orbit sent ${first} your connection request.`;
+      body = run.followUp
+        ? 'Your follow-up goes a few minutes after they accept.'
+        : 'It went from your LinkedIn.';
+    }
+  } else if (last?.kind === 'connect') {
+    title = `Orbit finished the warm-up for ${first}.`;
+    body = 'LinkedIn did not take the request. You can send it yourself.';
+  } else if (last?.kind === 'message') {
+    // the message is theirs to send: it is put in Drafts now, so the line is true
+    const full = person && chat ? await db.users.get(user.id) : undefined;
+    if (full && person && !(await unsentDraftOf(person.id, 'outreach')))
+      await draftMessage(full, person.id, 'outreach', 'linkedin', chat?.id).catch(() => undefined);
+    title = `Your message to ${first} is ready.`;
+    body = 'It is in Drafts for you to send.';
+  } else {
+    title =
+      ran > 0 ? `Orbit finished the warm-up for ${first}.` : `Orbit could not run the warm-up for ${first}.`;
+    body =
+      ran > 0 ? 'Your connection request is ready to send.' : 'You can still send them a request without it.';
+  }
   await notify(user.id, 'system', title, body, `/people/${run.personId}`);
   return { text: `${title} ${body}`, personId: run.personId };
 }
@@ -724,8 +790,10 @@ export async function tickDemoWarmUps(
           log.push({ kind: s.kind, at: s.dueAt, personId: run.personId, stepId: s.id });
         }
         s.status = 'done';
-        s.attempts = 1;
+        s.attempts = s.kind === 'message' ? 0 : 1;
         s.ranAt = s.dueAt;
+        // the last step: the request went (simulated), or the message is the student's to send from Drafts
+        if (s.kind === 'message') s.note = 'message_ready';
         moved = true;
       }
       if (moved) {
@@ -738,9 +806,40 @@ export async function tickDemoWarmUps(
     next.updatedAt = now.toISOString();
     await db.warmups.put(next);
     await applyWarmUpRuns(user.id, [next], now);
+    await demoKeepFollowUp(user.id, run, next, chat?.id);
     changed++;
   }
   return changed;
+}
+
+/**
+ * The demo only, as the server does when a run's request goes: the follow-up is kept as a draft that waits for the
+ * accept, approved by the press of Warm up (or by the student's last edit of its words).
+ */
+async function demoKeepFollowUp(userId: string, was: WarmUpRun, now: WarmUpRun, chatId?: string) {
+  const sentAt = (r: WarmUpRun) => r.steps.find((s) => s.kind === 'connect' && s.status === 'done')?.ranAt;
+  const at = sentAt(now);
+  const text = now.followUp?.trim();
+  if (!at || sentAt(was) || !text) return;
+  const rows = await db.outbound.where('personId').equals(now.personId).toArray();
+  if (rows.some((o) => o.channel === 'linkedin' && o.error === DRAFT_AFTER_ACCEPT)) return;
+  const person = await db.people.get(now.personId);
+  await db.outbound.add({
+    id: newId('out'),
+    userId,
+    personId: now.personId,
+    ...(chatId ? { chatId } : {}),
+    channel: 'linkedin',
+    kind: 'bump',
+    toLinkedinUrl: person?.linkedinUrl,
+    bodyDraft: text,
+    status: 'draft',
+    error: DRAFT_AFTER_ACCEPT,
+    afterAccept: { hash: afterAcceptHash(text), approvedAt: at },
+    generatedBy: 'template',
+    draftedAt: at,
+    createdAt: at,
+  });
 }
 
 /** The demo only: bring the next step of a simulated run to now, so the whole sequence can be watched in a minute. */

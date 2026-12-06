@@ -461,13 +461,14 @@ export const createDraft = defineTool({
         return ok('text', out, out, text, `/people/${person.id}`);
       }
     }
-    // Starting a warm-up opens a card on the pipeline (Warming up) and a few days of steps. That is the student's own
+    // Starting a warm-up opens a card on the pipeline (Warming up) and two days of steps. That is the student's own
     // choice: the Warm up first button on the choice card, or their exact words read by the router. A model's turn
     // never starts one: its "start" gets the choice back, with the buttons, and nothing begins
     const byStudent = !!ctx.tapped || ctx.caller !== 'llm';
     // Orbit can run the warm-up itself (an Orbit account with LinkedIn connected): the student asked to start it (the
-    // Warm up first button, or their own words), so it starts in one click. The profile view and the like are
-    // scheduled; the comment Orbit drafts waits for the student's OK on the plan and is never posted without it.
+    // Warm up first button, or their own words), so it starts in one press and Orbit runs all of it: the profile
+    // view and the like, then the connection request with the note and follow-up written at the press (the student
+    // can change them until the request goes). No comment is posted.
     if (
       kind === 'outreach' &&
       input.warmUp === 'start' &&
@@ -490,7 +491,7 @@ export const createDraft = defineTool({
         out,
         out,
         r.kind === 'started'
-          ? `${r.notice.text} The comment Orbit drafted waits for the student's OK on the plan (Post this comment, Edit or Skip); it is never posted without it. Orbit says when the warm-up is done and offers the first message.`
+          ? `${r.notice.text} Orbit runs it and sends the connection request itself, with the note and the follow-up on the plan. The student can edit both, send the request sooner, or stop it, on the person's pipeline card. Nothing more is needed from them.`
           : r.notice.text,
         `/people/${person.id}`,
       );
@@ -525,7 +526,7 @@ export const createDraft = defineTool({
         out,
         input.warmUp === 'start'
           ? `Nothing has started. A warm-up puts ${person.firstName} on the pipeline under Warming up, so the student starts it themselves: the card has two buttons, Warm up first and Write now. Tell them to press one.`
-          : `You only have ${person.firstName} on LinkedIn and have not talked yet. Cold messages get far more replies when your name is already familiar, so Orbit suggests a short warm-up first (a few LinkedIn steps over a few days, then the message). The card has two buttons, Warm up first and Write now: ask the student which, and let them press it. If they say to write now, call again with warmUp skip. You cannot start the warm-up for them.`,
+          : `You only have ${person.firstName} on LinkedIn and have not talked yet. Cold messages get far more replies when your name is already familiar, so Orbit suggests a short warm-up first (two days at most on LinkedIn, ending with the connection request). The card has two buttons, Warm up first and Write now: ask the student which, and let them press it. If they say to write now, call again with warmUp skip. You cannot start the warm-up for them.`,
         `/people/${person.id}`,
       );
     }
@@ -545,7 +546,7 @@ export const createDraft = defineTool({
         'text',
         out,
         out,
-        `Warm-up started for ${person.firstName}. The first step is in Drafts; the first message is drafted when the warm-up is done.`,
+        `Warm-up started for ${person.firstName}. The steps are theirs to do, two days at most: the first is in Drafts, and the last is the connection request.`,
         `/inbox?person=${person.id}`,
       );
     }

@@ -2273,7 +2273,7 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
         />
         <p className="text-[13px] text-ink-2">
           You have not talked yet. Cold notes get far more replies once your name is familiar, so Orbit
-          suggests a short warm-up first: a few LinkedIn steps over a few days, then the message.
+          suggests a short warm-up first: two days at most on LinkedIn, then the connection request.
         </p>
         <NextSteps steps={cardSteps('create_draft', env)} send={actions.send} />
       </GlassCard>

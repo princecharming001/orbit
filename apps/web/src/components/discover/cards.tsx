@@ -25,7 +25,7 @@ export function foundActionLabel(c: FoundCard, action: FoundAction = c.action): 
   if (action === 'intro' && c.colleague) return `Ask ${c.colleague.firstName} for an intro`;
   if (action === 'save') return 'Save for later';
   if (action === 'write') return 'Write first message';
-  return 'Start warm-up';
+  return 'Warm up';
 }
 
 /** The key one card action runs under (`busy`), so the button clicked, and only it, shows the spinner. */
@@ -225,7 +225,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             data-testid="rec-start"
             data-channel={outreachChannelFor(p)}
           >
-            {card.action === 'warm_up' ? 'Start warm-up' : 'Write first message'}
+            {card.action === 'warm_up' ? 'Warm up' : 'Write first message'}
           </Button>
         )}
         {cold && (
@@ -345,7 +345,7 @@ export function SuggestionCard({
               onClick={() => network.onStart(p.id)}
               data-testid="suggest-action"
             >
-              {card.action === 'warm_up' ? 'Start warm-up' : 'Write first message'}
+              {card.action === 'warm_up' ? 'Warm up' : 'Write first message'}
             </Button>
           )}
         </div>

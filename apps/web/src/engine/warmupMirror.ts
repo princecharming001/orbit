@@ -35,8 +35,8 @@ function chatFor(chats: CoffeeChat[], run: WarmUpRun): CoffeeChat | undefined {
 
 /**
  * Copy runs onto their chats. Returns the chats that changed. A step Orbit ran becomes a done action (and a touch on
- * the person's timeline, once); a run that finished makes the plan ready; a run that stopped hands the steps left back
- * to the student; a run the student stopped on another device takes the chat out of the warm-up here too.
+ * the person's timeline, once); the request Orbit sent is marked on the chat; a run that stopped hands the steps left
+ * back to the student; a run the student stopped on another device takes the chat out of the warm-up here too.
  */
 export async function applyWarmUpRuns(
   userId: string,
@@ -103,8 +103,18 @@ export async function applyWarmUpRuns(
       changed.push(chat.id);
       continue;
     }
-    if (same(chat.warmUp, plan)) continue;
-    await db.chats.update(chat.id, { warmUp: plan, updatedAt: at });
+    // the run's request went: the card says so ("Request sent"), and no second request is offered. Orbit's server
+    // writes the same on its copy of the chat; this is the browser's, at once (and the sample student's only copy).
+    const sent = plan.actions.find((a) => a.kind === 'connect' && a.doneAt);
+    const requested =
+      sent && !chat.connectionRequestedAt
+        ? {
+            connectionRequestedAt: sent.doneAt,
+            outreachChannel: chat.outreachChannel ?? ('linkedin' as const),
+          }
+        : undefined;
+    if (same(chat.warmUp, plan) && !requested) continue;
+    await db.chats.update(chat.id, { warmUp: plan, updatedAt: at, ...requested });
     // while Orbit runs it there is no step for the student: a card left from the manual plan goes
     if (seen.status !== 'stopped') await retireStepCards(chat.id, 'warmup:orbit_runs_it', now);
     for (const a of plan.actions) {
@@ -121,7 +131,9 @@ export async function applyWarmUpRuns(
             ? 'Orbit viewed their LinkedIn profile for you'
             : a.kind === 'react_post'
               ? 'Orbit liked their post for you'
-              : 'Orbit left your comment on their post',
+              : a.kind === 'connect'
+                ? 'Orbit sent your connection request'
+                : 'Orbit left your comment on their post',
         weight: 0.15,
       });
     }
