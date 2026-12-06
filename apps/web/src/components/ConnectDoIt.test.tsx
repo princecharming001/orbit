@@ -201,7 +201,10 @@ describe('Do it on a connection request', () => {
   });
 
   it('skips the question when a warm-up is already running or done (the engine decides)', async () => {
-    await charlize({}, { stage: 'warming', warmUp: { steps: [], days: 4 } as unknown as CoffeeChat['warmUp'] });
+    await charlize(
+      {},
+      { stage: 'warming', warmUp: { steps: [], days: 4 } as unknown as CoffeeChat['warmUp'] },
+    );
     expect(await connectOffer(user, P)).toBe('send');
     await db.chats.update('8d4f2a3b-5c6e-4f70-9b1c-2d3e4f5a6b7c', { stage: 'identified' });
     // done: the plan is still on the chat, so they are not asked again
@@ -290,7 +293,11 @@ describe('Do it on a connection request', () => {
   it('a long note is cut to 200 characters, never mid-word', async () => {
     await charlize({ strength: 0.6 });
     // the student's own long words in the draft Orbit wrote
-    const r = await composeDraft(user, P, 'outreach', { channel: 'linkedin', confirmed: true, skipWarmUp: true });
+    const r = await composeDraft(user, P, 'outreach', {
+      channel: 'linkedin',
+      confirmed: true,
+      skipWarmUp: true,
+    });
     if (r.kind !== 'draft') throw new Error('no draft');
     const long =
       'Hi Charlize, I am a junior studying computer science and I follow the payments work at Stripe closely. Your talk on reliable ledgers stayed with me for weeks. I would like to learn how your team decides what to build first. I have been building a small budgeting tool this term. Could we talk for fifteen minutes about how you got started?';
@@ -350,7 +357,10 @@ describe('when the request cannot go', () => {
   it('do not contact: says so, sends nothing', async () => {
     await charlize({ strength: 0.6, doNotContact: true } as Partial<Person>);
     const r = await sendConnectionRequestNow(user, P);
-    expect(r).toMatchObject({ kind: 'refused', text: 'Charlize asked not to be contacted, so Orbit sends nothing.' });
+    expect(r).toMatchObject({
+      kind: 'refused',
+      text: 'Charlize asked not to be contacted, so Orbit sends nothing.',
+    });
     expect(approvals()).toHaveLength(0);
   });
 

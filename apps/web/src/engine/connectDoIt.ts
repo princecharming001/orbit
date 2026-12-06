@@ -55,7 +55,10 @@ async function requestWaiting(personId: string): Promise<boolean> {
  * A warm-up is offered only for someone the student has not warmed up before (no warm-up running or done) and when
  * Orbit offers one for them: the same test the Warm up button on their page uses (`orbitRunsWarmUp`).
  */
-export async function connectOffer(user: Pick<User, 'id'>, personId: string): Promise<'warm_up_first' | 'send'> {
+export async function connectOffer(
+  user: Pick<User, 'id'>,
+  personId: string,
+): Promise<'warm_up_first' | 'send'> {
   const person = await db.people.get(personId);
   if (!person || canMessageDirectly(person) || (await requestWaiting(personId))) return 'send';
   const chats = await db.chats.where('personId').equals(personId).toArray();
@@ -83,7 +86,11 @@ const refuse = (text: string, fix?: ConnectFix): ConnectOutcome => ({ kind: 'ref
 const connectFix = (block: LinkedInBlock = 'not_connected'): ConnectFix | undefined => {
   const fix = LINKEDIN_BLOCKS[block].fix;
   return fix
-    ? { kind: 'connect_linkedin', label: block === 'not_connected' ? 'Connect LinkedIn' : fix.label, to: fix.to }
+    ? {
+        kind: 'connect_linkedin',
+        label: block === 'not_connected' ? 'Connect LinkedIn' : fix.label,
+        to: fix.to,
+      }
     : undefined;
 };
 
@@ -126,7 +133,10 @@ async function run(
   const first = person.firstName || person.displayName.split(/\s+/)[0] || 'them';
   if (person.doNotContact) return refuse(`${first} asked not to be contacted, so Orbit sends nothing.`);
   if (canMessageDirectly(person))
-    return refuse(`You are already connected with ${first}.`, { kind: 'write_message', label: 'Write a message' });
+    return refuse(`You are already connected with ${first}.`, {
+      kind: 'write_message',
+      label: 'Write a message',
+    });
   if (await requestWaiting(personId)) return refuse(`Your request to ${first} is still waiting.`);
 
   const composed = await composeDraft(user, personId, 'outreach', {
@@ -212,7 +222,10 @@ async function untilSent(draftId: string): Promise<Settled> {
     if (row.status === 'sent') return { kind: 'sent' };
     if (row.status === 'draft' || row.status === 'cancelled') return { kind: 'undone' };
     if (row.status === 'failed')
-      return { kind: 'failed', error: row.error || 'LinkedIn did not take it just now. Try again in a moment.' };
+      return {
+        kind: 'failed',
+        error: row.error || 'LinkedIn did not take it just now. Try again in a moment.',
+      };
     await new Promise((r) => setTimeout(r, 400));
   }
   return { kind: 'sent' };
