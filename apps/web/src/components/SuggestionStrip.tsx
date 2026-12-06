@@ -30,6 +30,11 @@ export interface StripItem {
   /** what the check does, said to a screen reader and on hover; the action's words by default */
   doLabel?: string;
   onDo: () => void;
+  /**
+   * What stands in the place of the two buttons, when the action is done right here on the card (a connection request:
+   * a quiet "Warm up first?", then Sending, then the result). It lives as long as the tile does.
+   */
+  footer?: ReactNode;
   /** the check is working (an intro ask being drafted) */
   busy?: boolean;
   /** what the X does ("Not now: Email Isa ...") */
@@ -116,20 +121,22 @@ export function SuggestionStrip({
                 {it.note}
               </p>
             )}
-            <div className="flex items-center gap-2 md:justify-end">
-              <WordButton label={it.dismissLabel} onClick={it.onDismiss} testId="strip-dismiss">
-                Not now
-              </WordButton>
-              <WordButton
-                label={it.doLabel ?? `Do it: ${it.action}`}
-                onClick={it.onDo}
-                primary
-                busy={it.busy}
-                testId="strip-do"
-              >
-                Do it
-              </WordButton>
-            </div>
+            {it.footer ?? (
+              <div className="flex items-center gap-2 md:justify-end">
+                <WordButton label={it.dismissLabel} onClick={it.onDismiss} testId="strip-dismiss">
+                  Not now
+                </WordButton>
+                <WordButton
+                  label={it.doLabel ?? `Do it: ${it.action}`}
+                  onClick={it.onDo}
+                  primary
+                  busy={it.busy}
+                  testId="strip-do"
+                >
+                  Do it
+                </WordButton>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -138,7 +145,7 @@ export function SuggestionStrip({
 }
 
 /** A button that says what it does. Tall enough for a thumb on a phone; the full action is its name for a screen reader. */
-function WordButton({
+export function WordButton({
   label,
   onClick,
   primary,
