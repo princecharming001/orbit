@@ -61,7 +61,8 @@ export interface NextMove {
 export function bestNextMove(find: CompanyFind, can: { warmUp: boolean }): NextMove {
   if (find.through?.personId) return { move: 'ask', label: `Ask ${find.through.firstName}` };
   if (can.warmUp && find.distance !== 1) return { move: 'warm_up', label: 'Warm up' };
-  // "first" only for someone new to Orbit: with someone in People, or a connection, it may not be the first
+  // "Write first message" as every other list says it; only "Write" for someone in People or a connection, where it
+  // may not be the first
   return { move: 'write', label: find.personId || find.distance === 1 ? 'Write' : 'Write first message' };
 }
 

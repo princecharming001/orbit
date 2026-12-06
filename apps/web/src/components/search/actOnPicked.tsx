@@ -87,8 +87,13 @@ export function useEscapeClears(anyPicked: boolean, clear: () => void): void {
     if (!anyPicked) return;
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      const t = e.target as HTMLElement | null;
-      if (t?.closest('input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]'))
+      const t = e.target instanceof Element ? e.target : null;
+      // a circle just ticked keeps the focus, and is not a box being typed in: Escape still clears from there
+      if (
+        t?.closest(
+          'input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]',
+        )
+      )
         return;
       if (document.querySelector('[role="menu"], [role="dialog"]')) return;
       clear();
