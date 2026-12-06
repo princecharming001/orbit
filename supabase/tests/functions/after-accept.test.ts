@@ -260,16 +260,21 @@ describe('when they accept', () => {
 describe('what stops it', () => {
   it('they wrote first: before the accept it is a ready draft, after the schedule it goes back to one', async () => {
     const s = await requested();
+    // times come from the approval's own stamp (the database's clock), never from this process's clock
+    const [a] = await t.db.sql<{ at: Date }>`
+      select created_at as at from orbit.audit_log
+       where target_id = ${s.draftId} and action = 'draft.confirm' order by created_at desc limit 1`;
+    const approvedAt = new Date(a!.at).getTime();
     await addThread(
       t,
       s.userId,
       s.personId,
-      [{ direction: 'in', at: new Date().toISOString(), body: 'Hi there' }],
+      [{ direction: 'in', at: new Date(approvedAt + SEC).toISOString(), body: 'Hi there' }],
       {
         provider: 'linkedin',
       },
     );
-    const [r] = await s.accept(new Date(Date.now() + SEC));
+    const [r] = await s.accept(new Date(approvedAt + 2 * SEC));
     expect(r!.sendAt).toBeUndefined();
     expect(await draft(s.draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
 

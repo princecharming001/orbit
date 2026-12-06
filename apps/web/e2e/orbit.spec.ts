@@ -2212,9 +2212,22 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await expect(card).toContainText(asked);
     await expect(card.getByTestId('rec-write-now')).toBeVisible();
     // no card says someone could introduce them while its button says write
-    for (const c of await page.getByTestId('rec-card').all())
-      if (!(await c.getByTestId('rec-intro').count()))
-        await expect(c).not.toContainText(/could introduce you|warmest way in/);
+    // (a card's button can land a moment after its text, so this is checked until the whole deck agrees)
+    await expect
+      .poll(
+        async () => {
+          const bad: string[] = [];
+          for (const c of await page.getByTestId('rec-card').all())
+            if (
+              !(await c.getByTestId('rec-intro').count()) &&
+              /could introduce you|warmest way in/.test((await c.textContent()) ?? '')
+            )
+              bad.push((await c.textContent())!.slice(0, 60));
+          return bad;
+        },
+        { timeout: 10_000 },
+      )
+      .toEqual([]);
     await card.getByTestId('rec-write-now').click();
     // writing now opens the first message over the list, with no warm-up choice in the way
     const panel = page.getByTestId('draft-panel');
