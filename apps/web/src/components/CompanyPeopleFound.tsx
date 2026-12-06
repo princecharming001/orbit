@@ -50,6 +50,8 @@ export interface NextMove {
   move: 'ask' | 'warm_up' | 'write';
   /** the words on the button */
   label: string;
+  /** the first of those words, shown alone where the list is narrow (a phone, a side panel) so the row stays one line */
+  short?: string;
 }
 
 /**
@@ -61,9 +63,10 @@ export interface NextMove {
 export function bestNextMove(find: CompanyFind, can: { warmUp: boolean }): NextMove {
   if (find.through?.personId) return { move: 'ask', label: `Ask ${find.through.firstName}` };
   if (can.warmUp && find.distance !== 1) return { move: 'warm_up', label: 'Warm up' };
-  // "Write first message" as every other list says it; only "Write" for someone in People or a connection, where it
-  // may not be the first
-  return { move: 'write', label: find.personId || find.distance === 1 ? 'Write' : 'Write first message' };
+  // only "Write" for someone in People or a connection, where it may not be the first message
+  if (find.personId || find.distance === 1) return { move: 'write', label: 'Write' };
+  // as every other list says it
+  return { move: 'write', label: 'Write first message', short: 'Write' };
 }
 
 /** At most `n` of the tasks handed to it run at once; the rest wait their turn. */
@@ -421,10 +424,13 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
   const [warming, setWarming] = useState<ReadonlySet<string>>(() => new Set());
   /**
    * Warm up from the pick menu: the same start as a row's own button (`start`), for each one picked, a few at a time.
-   * Every row says it is starting at once; nothing opens, and one line at the end says how many started and how many
-   * could not.
+   * Every row says it is starting at once; nothing opens, and one line at the end says how many started, who got a
+   * message written instead (someone Orbit does not warm up to, a connection say), and how many could not start.
    */
-  const warmUpMany = (finds: CompanyFind[]) => {
+  const warmUpMany = (picks: CompanyFind[]) => {
+    // a row already starting from its own button goes on as it is
+    const finds = picks.filter((f) => !inFlight.current.has(`cf:${f.memberId}`));
+    if (!finds.length) return;
     const keys = finds.map((f) => f.memberId);
     setWarming((w) => new Set([...w, ...keys]));
     const gate = limiter(3);
@@ -433,28 +439,33 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
         run(
           `cf:${f.memberId}`,
           () =>
-            gate(async () => {
+            gate(async (): Promise<'warm' | 'draft' | undefined> => {
               const r = await startFromCompanyFind(user, f, 'warm_up');
-              if (!r.ok) return false;
-              if (!r.oneClick) return true;
-              return (await startWarmUpOneClick(user, r.personId, 'reach')).kind !== 'refused';
+              if (!r.ok) return undefined;
+              if (!r.oneClick) return r.draftId ? 'draft' : 'warm';
+              return (await startWarmUpOneClick(user, r.personId, 'reach')).kind === 'refused'
+                ? undefined
+                : 'warm';
             }),
           true,
         ),
       ),
     )
       .then((got) => {
-        const done = got.filter((ok) => ok === true).length;
-        const missed = finds.length - done;
-        toast.push({
-          text: !done
-            ? 'No warm-up could start. Try again.'
-            : `Warm-up started for ${
-                finds.length === 1 ? first(finds[0]!) : done === 1 ? '1 person' : `${done} people`
-              }.${missed ? ` ${missed} could not start.` : ''}`,
-          tone: missed ? 'bad' : 'good',
-          ttl: 8000,
-        });
+        const warm = got.filter((g) => g === 'warm').length;
+        const drafts = got.filter((g) => g === 'draft').length;
+        const missed = finds.length - warm - drafts;
+        const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
+        const said = [
+          warm ? `Warm-up started for ${finds.length === 1 ? first(finds[0]!) : people(warm)}.` : '',
+          drafts ? `Orbit wrote to ${people(drafts)} instead. It is in Drafts, not sent.` : '',
+          missed
+            ? warm || drafts
+              ? `${missed} could not start.`
+              : 'No warm-up could start. Try again.'
+            : '',
+        ].filter(Boolean);
+        toast.push({ text: said.join(' '), tone: missed ? 'bad' : 'good', ttl: 8000 });
       })
       .finally(() =>
         setWarming((w) => {
@@ -524,7 +535,8 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
     });
 
   return (
-    <div data-testid="company-people-list">
+    // a container: the rows fit themselves to the list's own width (a page, a chat card, a side panel)
+    <div className="@container" data-testid="company-people-list">
       <div className="mb-1 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
         <Pick
           checked={allOn}
@@ -564,7 +576,7 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
               data-member-id={f.memberId}
               data-picked={on || undefined}
             >
-              <div className="flex items-start gap-3 min-w-0 flex-1 basis-56">
+              <div className="flex items-start gap-3 min-w-0 flex-1 basis-44">
                 <Pick
                   checked={on}
                   label={`Pick ${f.name}`}
@@ -655,8 +667,17 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
                     onClick={() => void (next.move === 'ask' ? askThrough(f) : start(f, next.move))}
                     data-testid={next.move === 'ask' ? 'company-people-ask' : 'company-people-action'}
                     data-move={next.move}
+                    aria-label={next.short ? next.label : undefined}
                   >
-                    {next.label}
+                    {next.short ? (
+                      // the whole of it where there is room; on a narrow list the first word, beside the name
+                      <span>
+                        {next.short}
+                        <span className="hidden @md:inline">{next.label.slice(next.short.length)}</span>
+                      </span>
+                    ) : (
+                      next.label
+                    )}
                   </Button>
                 )}
               </div>

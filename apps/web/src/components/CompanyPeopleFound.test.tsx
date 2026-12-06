@@ -447,6 +447,8 @@ describe('the best next move for a row (bestNextMove)', () => {
     expect(bestNextMove(find({ distance: 2 }), { warmUp: false })).toEqual({
       move: 'write',
       label: 'Write first message',
+      // on a narrow list the row shows the first word only, and stays one line
+      short: 'Write',
     });
     expect(bestNextMove(find({ distance: 2, personId: 'p1' }), { warmUp: false }).label).toBe('Write');
   });
@@ -737,6 +739,52 @@ describe('picking several and acting on them, as on Find people', () => {
     ]);
     expect($$('company-people-starting')).toHaveLength(0);
     calm(toasts());
+  });
+
+  it('Warm up for several: someone Orbit writes to instead is said, and nothing opens or is sent', async () => {
+    h.autoWarmUpMode.mockResolvedValue('server');
+    // a hand-run warm-up for the first, a message written for the second (a connection, say), nothing for the third
+    h.start.mockImplementation(async (_u: unknown, f: CompanyFind) =>
+      f.memberId === 'm1'
+        ? { ok: true, personId: 'p_m1', warming: true }
+        : f.memberId === 'm2'
+          ? { ok: true, personId: 'p_m2', draftId: 'd2', warming: false }
+          : { ok: false, message: 'LinkedIn did not answer.' },
+    );
+    await show(base({ warmUp: true, people: three() }));
+    await click($('company-people-pick-all'));
+    await settle();
+    await click($('company-people-act'));
+    await click($('company-people-act-warmup'));
+    await until(() => /Warm-up started/.test(toasts()), 'the line');
+    expect(toasts()).toContain(
+      'Warm-up started for 1 person. Orbit wrote to 1 person instead. It is in Drafts, not sent. 1 could not start.',
+    );
+    // a row's own button opens the draft it wrote; several at once never take the student off the list
+    expect($('where')!.textContent).toBe('/');
+    expect(h.oneClick).not.toHaveBeenCalled();
+    calm(toasts());
+  });
+
+  it('a row already starting from its own button is not started again by the menu', async () => {
+    h.autoWarmUpMode.mockResolvedValue('server');
+    const waits: (() => void)[] = [];
+    h.start.mockImplementation(
+      () => new Promise((r) => waits.push(() => r({ ok: true, personId: 'p_new', warming: true }))),
+    );
+    await show(base({ warmUp: true, people: three().slice(0, 2) }));
+    await click($$('company-people-action')[0]);
+    await click($('company-people-pick-all'));
+    await settle();
+    await click($('company-people-act'));
+    await click($('company-people-act-warmup'));
+    // one start each: the first row's own, and the menu's for the second
+    expect(h.start.mock.calls.map((c) => (c[1] as CompanyFind).memberId)).toEqual(['m1', 'm2']);
+    await act(async () => {
+      for (const w of waits) w();
+    });
+    await until(() => /Warm-up started/.test(toasts()), 'the line');
+    expect(toasts()).toContain('Warm-up started for Omar.');
   });
 
   it('the mail mark is only on someone in People: it opens the email to them over the list', async () => {
