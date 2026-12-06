@@ -104,10 +104,13 @@ export function nextStepTitle(kind: Suggestion['kind'], firstName?: string): str
 
 /**
  * A pending card whose moment has passed (a time to confirm or a chat to prep that already started) is hidden at once,
- * even before the engine retires it.
+ * even before the engine retires it. So is a duplicate question: it is never a card.
  */
 export function stillTrue(s: Suggestion, now: Date): boolean {
   if (RETIRED_CARD_KINDS.has(s.kind)) return false;
+  // "possible duplicate" is never a card in Today, Drafts or the morning brief: the few Orbit cannot decide itself
+  // wait on People (engine/people.ts `openDuplicateQuestions`); a card an older version made is not shown
+  if (s.kind === 'confirm_merge') return false;
   if (s.kind === 'schedule_confirm') {
     const start = (s.payload.time as { startIso?: string } | undefined)?.startIso;
     if (start && new Date(start) <= now) return false;

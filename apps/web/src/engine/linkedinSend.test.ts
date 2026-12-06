@@ -97,6 +97,25 @@ describe('the browser side of a LinkedIn send', () => {
       url: 'https://proxy.test/functions/v1/orbit-connectors/send',
       body: { accountId: 'acc_1', token: 'tok', slug: 'dana-lee', text: 'Hi Dana', invite: true },
     });
+    // a conversation already open with them: the message names that chat, and a request never does
+    await sendLinkedInMessage('acc_1', { slug: 'dana-lee' }, 'Hi again', false, {
+      fetch: fake,
+      token: 'tok',
+      chatId: 'chat-dana',
+    });
+    expect(calls[1]!.body).toEqual({
+      accountId: 'acc_1',
+      token: 'tok',
+      slug: 'dana-lee',
+      text: 'Hi again',
+      invite: false,
+      chatId: 'chat-dana',
+    });
+    await sendLinkedInMessage('acc_1', { slug: 'dana-lee' }, 'Hi', true, {
+      fetch: fake,
+      chatId: 'chat-dana',
+    });
+    expect(calls[2]!.body).not.toHaveProperty('chatId');
     const refused = (async () =>
       new Response(
         JSON.stringify({ ok: false, message: 'Recipient cannot be reached' }),

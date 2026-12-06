@@ -5,20 +5,33 @@
  * Orbit already knows this month's notes are used up), the draft card offers one thing: "Send a request without a
  * note". That tap (Connect on click) sends one request with no note from the student's own LinkedIn, keeps the note
  * as their draft, marked to wait (DRAFT_AFTER_ACCEPT), and puts the person in Warming up with the request on their
- * card. When they accept, the draft is a ready message ("Jane accepted your request") with no note limit, and the
- * student sends it. Nothing sends on its own, and a person with a request already out is never sent a second one.
+ * card. The same tap approves the kept words (core linkedin/afterAccept.ts): when they accept, the message goes on its
+ * own about 5 to 15 minutes later, checked again at that time. Words changed since, an accept seen too late, or no way
+ * to send from Orbit: a ready message ("Jane accepted your request") with no note limit, for the student's tap. A
+ * person with a request already out is never sent a second one.
  *
  *   An Orbit account: POST /source/connect with `keep` (the server sends it, once per person, with every limit).
  *   No account, LinkedIn connected live in this browser (or the sample student): the connector sends the request.
  *   Otherwise Orbit cannot send a request, and the card keeps "Copy note & open LinkedIn".
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
-import { afterAcceptState, DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core';
+import {
+  afterAcceptApproved,
+  afterAcceptAskLine,
+  afterAcceptHash,
+  afterAcceptSendAt,
+  afterAcceptState,
+  clockWords,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
+  sha256Hex,
+} from '@orbit/core';
 import { audit, notify } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
-import { followUpFor, saveFollowUp } from './afterAccept';
+import { followUpFor, saveFollowUp, watchingForAccepts } from './afterAccept';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
+import { messageableOnLinkedIn } from './linkedinReach';
 import { applyStage } from './stages';
 
 /** LinkedIn gives a free account its few notes a month: a refusal is remembered this long, then Orbit tries again. */
@@ -45,18 +58,18 @@ export type BlankRequestResult =
   /** `waiting`: the request went or one was out, the message waits; `ready`: they are connected, send it now */
   { ok: true; state: 'waiting' | 'ready'; text: string } | { ok: false; error: string };
 
-/** "Request sent. Your message waits until Jane accepts." and the rest, for the toast and the card. */
+/** "Request sent. Your message goes about 5 minutes after Jane accepts." and the rest, for the toast and the card. */
 export function blankRequestWords(
   first: string,
   outcome: 'sent' | 'already' | 'unconfirmed' | 'connected',
 ): string {
   switch (outcome) {
     case 'sent':
-      return `Request sent. Your message waits until ${first} accepts.`;
+      return `Request sent. Your message goes about 5 minutes after ${first} accepts.`;
     case 'already':
-      return `Your request to ${first} is still waiting. Your message waits until ${first} accepts.`;
+      return `Your request to ${first} is still waiting. Your message goes about 5 minutes after they accept.`;
     case 'unconfirmed':
-      return `LinkedIn did not confirm the request. Your message waits until ${first} accepts. Check their profile on LinkedIn.`;
+      return `LinkedIn did not confirm the request. Your message goes about 5 minutes after ${first} accepts. Check their profile on LinkedIn.`;
     case 'connected':
       return `You are already connected with ${first}. Your message is ready to send.`;
   }
@@ -104,6 +117,10 @@ export async function sendRequestWithoutNote(
   const first = person.firstName || person.displayName.split(/\s+/)[0] || 'them';
   if (person.doNotContact)
     return { ok: false, error: 'They asked not to be contacted, so Orbit sends nothing.' };
+  // a conversation is already open with them, whatever their degree (core linkedin/reach.ts): no request goes, the
+  // words are a message. A connection keeps the path below, which marks the message ready.
+  if (!person.linkedinConnectedOn && (await messageableOnLinkedIn(person)))
+    return { ok: false, error: `You can already message ${first} on LinkedIn. Send this as a message.` };
   const words = await wordsToKeep(draft, body);
   const way = await linkedInSendWay(user, person, draft.id, { now: true });
   if (!way.inApp) return { ok: false, error: way.text ?? 'Orbit cannot send LinkedIn requests from here.' };
@@ -138,7 +155,7 @@ async function onServer(
   const { sent, code, reason, kept } = r.value;
   if (!kept) return { ok: false, error: refusalWords(code, reason) };
   const ready = code === 'already_connected';
-  await keepHere(draft, body, ready);
+  await keepHere(draft, body, ready, now);
   await audit(user.id, 'linkedin.request_without_note', {
     objectTable: 'outbound',
     objectId: draft.id,
@@ -166,7 +183,7 @@ async function here(
   now: Date,
 ): Promise<BlankRequestResult> {
   if (person.linkedinConnectedOn) {
-    await keepHere(draft, body, true);
+    await keepHere(draft, body, true, now);
     return { ok: true, state: 'ready', text: blankRequestWords(first, 'connected') };
   }
   const chats = await db.chats.where('personId').equals(person.id).toArray();
@@ -180,24 +197,33 @@ async function here(
     }
     if (r.ok) outcome = 'sent';
   }
-  await keepHere(draft, body, false);
+  await keepHere(draft, body, false, now);
   await requestOnCard(user, person, draft, now);
   await audit(user.id, 'linkedin.request_without_note', {
     objectTable: 'outbound',
     objectId: draft.id,
     metadata: { sent: outcome === 'sent' },
   }).catch(() => undefined);
+  await audit(user.id, 'message.approved', {
+    objectTable: 'outbound',
+    objectId: draft.id,
+    metadata: { channel: 'linkedin', kind: draft.kind, hash: afterAcceptHash(body), reason: 'after_accept' },
+  }).catch(() => undefined);
   return { ok: true, state: 'waiting', text: blankRequestWords(first, outcome) };
 }
 
-/** This browser's row: a draft again, its words kept, marked to wait for them to accept (or ready, if they have). */
-async function keepHere(draft: OutboundMessage, body: string, ready: boolean): Promise<void> {
+/**
+ * This browser's row: a draft again, its words kept, marked to wait for them to accept (or ready, if they have).
+ * Waiting, the tap that sent the request approved these words to go on their own once they accept.
+ */
+async function keepHere(draft: OutboundMessage, body: string, ready: boolean, now: Date): Promise<void> {
   await db.outbound.update(draft.id, {
     status: 'draft',
     error: ready ? DRAFT_ACCEPTED : DRAFT_AFTER_ACCEPT,
     bodyFinal: body,
     sendAt: undefined,
     queuedAt: undefined,
+    afterAccept: ready ? undefined : { hash: afterAcceptHash(body), approvedAt: now.toISOString() },
   });
 }
 
@@ -237,11 +263,21 @@ export async function noteRequestSent(draft: Pick<OutboundMessage, 'personId' | 
 }
 
 /**
- * The messages kept for after a request whose person has accepted since (LinkedIn now lists them as a connection):
- * each becomes a ready draft. Without an account the student is told once here; an account's server tells them
- * (sending/requests.ts), so this only brings the browser's own rows up to date. Nothing is sent.
+ * The messages kept for after a request whose person has accepted since (LinkedIn now lists them as a connection).
+ * An account's server decides what happens and tells the student (sending/requests.ts), so for an account this only
+ * brings the browser's own rows up to date. Without an account, one the student approved with the request goes on
+ * its own about 5 to 15 minutes from now (queued in this browser's outbox, checked again at its time) when the app was
+ * watching for accepts just before (so the accept is minutes old) and nothing stops it: they are not hidden or
+ * do-not-contact and did not write first. Otherwise it is a ready draft, and the student is told once. Returns how
+ * many messages changed.
  */
-export async function noticeAcceptedRequests(user: Pick<User, 'id'>): Promise<number> {
+export async function noticeAcceptedRequests(
+  user: Pick<User, 'id'> & { timezone?: string },
+  now = new Date(),
+): Promise<number> {
+  const server = isServerUser(user.id);
+  // the gap since the last look: an accept seen after the app was closed is not followed by a surprise send
+  const watching = !server && (await watchingForAccepts(user.id, now));
   const rows = await db.outbound
     .where('userId')
     .equals(user.id)
@@ -251,16 +287,51 @@ export async function noticeAcceptedRequests(user: Pick<User, 'id'>): Promise<nu
   for (const o of rows) {
     const person = await db.people.get(o.personId);
     if (afterAcceptState(o, person) !== 'accepted') continue;
-    await db.outbound.update(o.id, { error: DRAFT_ACCEPTED });
     n++;
-    if (!isServerUser(user.id) && person)
+    if (server) {
+      await db.outbound.update(o.id, { error: DRAFT_ACCEPTED });
+      continue;
+    }
+    const first = person?.firstName || person?.displayName.split(/\s+/)[0] || 'They';
+    const approved = afterAcceptApproved(o, now);
+    if (approved && watching && person && !(await stopsAfterAccept(person, o.afterAccept!.approvedAt))) {
+      const sendAt = afterAcceptSendAt(now, now)!;
+      const words = o.bodyFinal ?? o.bodyDraft;
+      await db.outbound.update(o.id, {
+        status: 'queued',
+        autopilot: true,
+        sendAt: sendAt.toISOString(),
+        queuedAt: sendAt.toISOString(),
+        bodyFinal: words,
+        bodyFinalHash: await sha256Hex(words),
+        approvedAt: o.afterAccept!.approvedAt,
+        acceptedAt: now.toISOString(),
+        error: undefined,
+      });
       await notify(
         user.id,
         'system',
-        `${person.firstName || person.displayName} accepted your request`,
-        'Your message is ready to send.',
-        '/inbox',
+        `${first} accepted your request`,
+        `Your follow up sends about ${clockWords(sendAt, user.timezone || undefined)}. Cancel it in Drafts, Scheduled.`,
+        '/inbox?tab=scheduled',
       ).catch(() => undefined);
+      continue;
+    }
+    await db.outbound.update(o.id, { error: DRAFT_ACCEPTED, acceptedAt: now.toISOString() });
+    await notify(
+      user.id,
+      'system',
+      approved ? afterAcceptAskLine(first) : `${first} accepted your request`,
+      approved ? 'Your follow up is ready in Drafts.' : 'Your message is ready to send.',
+      '/inbox',
+    ).catch(() => undefined);
   }
   return n;
+}
+
+/** Why an approved follow-up does not go on its own after all: hidden, do-not-contact, or they wrote first since. */
+async function stopsAfterAccept(person: Person, approvedAt: string): Promise<boolean> {
+  if (person.hiddenAt || person.doNotContact) return true;
+  const chats = await db.chats.where('personId').equals(person.id).toArray();
+  return chats.some((c) => !!c.lastInboundAt && c.lastInboundAt > approvedAt);
 }

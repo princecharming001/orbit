@@ -14,7 +14,10 @@
  *                                                       subject approves the student's words and keeps the edit;
  *                                                       `write` {personId, kind, channel: 'linkedin'} with confirm
  *                                                       and body: a LinkedIn message the student wrote in the app
- *                                                       is kept under draftId and sent on this tap
+ *                                                       is kept under draftId and sent on this tap;
+ *                                                       afterAccept: true with confirm: a LinkedIn follow-up to
+ *                                                       someone with a request out, approved to go on its own a few
+ *                                                       minutes after they accept (nothing goes now)
  *   POST /drafts/cancel {draftId}                      → {draft} (an approved send that has not gone out)
  *   POST /drafts/discard {draftId}                     → {draft}
  */
@@ -195,6 +198,8 @@ async function approve(ctx: Ctx): Promise<Response> {
     confirm: b.confirm === true,
     ...(b.paced === true ? { paced: true } : {}),
     ...(b.pickedTime === true ? { pickedTime: true } : {}),
+    // a LinkedIn follow-up approved to go on its own once the person accepts the request (nothing goes now)
+    ...(b.afterAccept === true ? { afterAccept: true } : {}),
     ...(typeof b.clickedAt === 'string' ? { clickedAt: b.clickedAt } : {}),
     ...(typeof b.undoSec === 'number' ? { undoSec: b.undoSec } : {}),
     // the words as the student left them (plan 29 §B2.4)

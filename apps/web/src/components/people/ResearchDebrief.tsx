@@ -629,8 +629,7 @@ function Debrief({
       {sources.length > 0 && (
         <details className="mt-4 pt-3 border-t border-line-2 text-[12.5px]" data-testid="debrief-sources">
           <summary className="cursor-pointer text-ink-3 hover:text-ink w-fit">
-            {sources.length} source{sources.length === 1 ? '' : 's'}
-            {v.confidence ? ` · ${v.confidence} confidence` : ''} · updated {relDate(v.updatedAt)}
+            {sources.length} source{sources.length === 1 ? '' : 's'} · updated {relDate(v.updatedAt)}
           </summary>
           <ol className="mt-2 space-y-1.5">
             {sources.map((s) => (

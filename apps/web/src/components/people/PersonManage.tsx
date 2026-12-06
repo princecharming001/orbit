@@ -1,16 +1,17 @@
 /**
- * The person page's More menu, and what it opens (audit PL-13, PL-35): Find an intro, Edit details, Merge duplicates,
- * the two ways to set someone aside in plain words (not interested in networking, was selling to me), Remove with Undo,
- * and how the student knows them. The page itself carries none of these: fewer controls, one menu.
+ * What a person's page can do to the person besides writing to them. `FindIntroButton` sits beside "Write to" in the
+ * header: one quiet button that opens who could introduce the student. `PersonManage` is the quiet foot of About: how
+ * the student knows them, then Edit details, Merge duplicates, the two ways to set someone aside in plain words (hide
+ * from my lists, selling to me) and Remove with Undo (audit PL-13, PL-35). There is no More menu.
  */
 import type { Person } from '@orbit/core';
-import { RELATIONSHIP_LABELS } from '@orbit/core';
-import { ChevronDown } from 'lucide-react';
+import { DIRECT_TIE_SCORE, RELATIONSHIP_LABELS } from '@orbit/core';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../../data/companies';
 import { hasLink, isEmailShape, linkedInLinkProblem } from '../../data/profileInput';
 import { db } from '../../db/schema';
+import { tieScoreOf } from '../../engine/graph';
 import {
   editPersonDetails,
   hidePerson,
@@ -27,10 +28,8 @@ import { Avatar, Button, cx, Input, Label, Modal, useToast } from '../../ui';
 import { Suggest } from '../../ui/Suggest';
 import { MergePair } from '../MergePair';
 import { ColdPitchAction } from './ColdPitchLine';
-import { DismissDetails } from './DismissDetails';
-import { MenuItem } from './MenuItem';
 
-/** "Hidden" beside the name, with the way back right there (it was one More away). */
+/** "Hidden" beside the name, with the way back right there. */
 export function HiddenMark({ person }: { person: Pick<Person, 'id' | 'firstName' | 'hiddenAt'> }) {
   const toast = useToast();
   if (!person.hiddenAt) return null;
@@ -52,59 +51,134 @@ export function HiddenMark({ person }: { person: Pick<Person, 'id' | 'firstName'
   );
 }
 
-export function PersonMore({ person, onFindIntro }: { person: Person; onFindIntro: () => void }) {
+/**
+ * Someone the student knows well enough to write to: a Warm tie or closer (core DIRECT_TIE_SCORE), the number the page
+ * shows as "How close". The intro lookup holds the same line (warmIntrosFor offers no intros to them), so the button
+ * that opens it would lead nowhere. An accepted LinkedIn connection they never talked to is under it, and still gets
+ * intros: that is why this is not core `reallyKnows`, which counts every accepted connection.
+ */
+export function needsNoIntro(person: Person): boolean {
+  return tieScoreOf(person) >= DIRECT_TIE_SCORE;
+}
+
+/**
+ * "Find intro" beside "Write to": who the student knows that could introduce them. Not shown for someone the student
+ * already knows well (`needsNoIntro`), who is written to, not asked for.
+ */
+export function FindIntroButton({ person, onFindIntro }: { person: Person; onFindIntro: () => void }) {
+  if (needsNoIntro(person)) return null;
+  return (
+    <Button
+      size="sm"
+      onClick={onFindIntro}
+      title={`Who you know that could introduce you to ${person.firstName}`}
+      data-testid="person-find-intro"
+    >
+      Find intro
+    </Button>
+  );
+}
+
+/** A quiet text link in the row under "How you know them": plain words, darker under the pointer. */
+const QUIET_LINK =
+  'inline-flex items-center rounded-sm hover:text-ink pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
+
+export function PersonManage({ person }: { person: Person }) {
   const toast = useToast();
   const nav = useNavigate();
   const [dialog, setDialog] = useState<'edit' | 'merge' | 'remove'>();
   /** a record the edit found had the same address: Merge opens with it picked */
   const [mergeWith, setMergeWith] = useState<string>();
   const first = person.firstName;
-  const closeMenu = () =>
-    document.querySelector<HTMLDetailsElement>('[data-testid="person-more"]')?.removeAttribute('open');
-  const open = (d: 'edit' | 'merge' | 'remove') => {
-    closeMenu();
-    setDialog(d);
-  };
   return (
     <>
-      <DismissDetails className="relative group/more" data-testid="person-more">
-        <summary
-          className="list-none cursor-pointer h-8 px-3 rounded-full inline-flex items-center gap-1 text-[13px] text-ink-2 hover:text-ink hover:bg-canvas-2 [&::-webkit-details-marker]:hidden"
-          aria-label="More actions"
+      <section data-testid="person-manage">
+        {/* how they know them, as one tap: the chosen one is filled, tapped again it is cleared */}
+        <div role="group" aria-labelledby={`rel-${person.id}`} data-testid="person-relationship">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <h2 id={`rel-${person.id}`} className="section-title">
+              How you know them
+            </h2>
+            <span className="text-[12.5px] text-ink-3">Sets the tone of your drafts</span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {Object.entries(RELATIONSHIP_LABELS)
+              .filter(([k]) => k !== 'unknown')
+              .map(([k, l]) => {
+                const on = person.relationshipType === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      const before = person.relationshipType;
+                      void setRelationshipType(person.id, (on ? 'unknown' : k) as never);
+                      toast.push({
+                        text: on
+                          ? `Cleared how you know ${first}.`
+                          : `${l} saved. Drafts to ${first} will fit.`,
+                        action: {
+                          label: 'Undo',
+                          onClick: () => void setRelationshipType(person.id, before),
+                        },
+                        ttl: 6000,
+                      });
+                    }}
+                    className={cx(
+                      'h-7 px-2.5 rounded-full text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                      on
+                        ? 'bg-ink text-white chip-on'
+                        : 'border border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
+                    )}
+                  >
+                    {l}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+        {/* the rarer things, as one quiet row: each says what it does on hover, and again once it is done */}
+        <div
+          className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3"
+          data-testid="person-manage-links"
         >
-          More <ChevronDown size={14} aria-hidden />
-        </summary>
-        <div className="pop-in absolute right-0 z-20 mt-1 w-72 rounded-[var(--radius-card)] border border-line bg-canvas p-1.5 shadow-[var(--shadow-card)] max-sm:fixed max-sm:inset-x-4 max-sm:w-auto max-sm:max-h-[50dvh] max-sm:overflow-y-auto max-sm:overscroll-contain">
-          <MenuItem
-            label="Find an intro"
-            hint={`Who you know that could introduce you to ${first}`}
-            onClick={() => {
-              closeMenu();
-              onFindIntro();
-            }}
-            testId="person-find-intro"
-          />
-          <MenuItem label="Edit details" onClick={() => open('edit')} testId="person-edit" />
-          <MenuItem label="Merge duplicates" onClick={() => open('merge')} testId="person-merge" />
-          <div className="my-1 border-t border-line" />
+          <button
+            type="button"
+            className={QUIET_LINK}
+            onClick={() => setDialog('edit')}
+            data-testid="person-edit"
+          >
+            Edit details
+          </button>
+          <button
+            type="button"
+            className={QUIET_LINK}
+            onClick={() => setDialog('merge')}
+            data-testid="person-merge"
+          >
+            Merge duplicates
+          </button>
           {person.hiddenAt ? (
-            <MenuItem
-              label="Show again"
-              hint={`Put ${first} back in People, Today and the map`}
-              testId="person-unhide"
+            <button
+              type="button"
+              className={QUIET_LINK}
+              title={`Put ${first} back in People, Today and the map`}
+              data-testid="person-unhide"
               onClick={async () => {
-                closeMenu();
                 await unhidePerson(person.id);
                 toast.push({ text: `${first} is back in People, Today and the map.` });
               }}
-            />
+            >
+              Show again
+            </button>
           ) : (
-            <MenuItem
-              label="Hide from my lists"
-              hint={`Off People, Today and the map. Nothing is deleted`}
-              testId="person-hide"
+            <button
+              type="button"
+              className={QUIET_LINK}
+              title="Off People, Today and the map. Nothing is deleted"
+              data-testid="person-hide"
               onClick={async () => {
-                closeMenu();
                 await hidePerson(person.id);
                 toast.push({
                   text: `${first} is hidden from People, Today and the map. Nothing was deleted.`,
@@ -112,69 +186,23 @@ export function PersonMore({ person, onFindIntro }: { person: Person; onFindIntr
                   ttl: 8000,
                 });
               }}
-            />
+            >
+              Hide from my lists
+            </button>
           )}
           {/* someone selling to the student: out of every suggestion, still in People */}
-          <ColdPitchAction person={person} onDone={closeMenu} />
-          <MenuItem
-            label="Remove"
-            hint={`Delete ${first} from Orbit. You can undo it`}
-            onClick={() => open('remove')}
-            testId="person-remove"
-            danger
-          />
-          {/* how they know them, as one tap: the chosen one is filled, tapped again it is cleared */}
-          <div
-            className="mt-1 border-t border-line px-2.5 pt-2.5 pb-1.5"
-            role="group"
-            aria-labelledby={`rel-${person.id}`}
-            data-testid="person-relationship"
+          <ColdPitchAction person={person} className={QUIET_LINK} />
+          <button
+            type="button"
+            className={cx(QUIET_LINK, 'hover:text-bad')}
+            title={`Delete ${first} from Orbit. You can undo it`}
+            onClick={() => setDialog('remove')}
+            data-testid="person-remove"
           >
-            <div className="flex items-baseline justify-between gap-2 mb-2">
-              <span id={`rel-${person.id}`} className="text-[12px] font-medium text-ink-2">
-                How you know them
-              </span>
-              <span className="text-[11px] text-ink-3">Sets the tone</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {Object.entries(RELATIONSHIP_LABELS)
-                .filter(([k]) => k !== 'unknown')
-                .map(([k, l]) => {
-                  const on = person.relationshipType === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => {
-                        const before = person.relationshipType;
-                        void setRelationshipType(person.id, (on ? 'unknown' : k) as never);
-                        toast.push({
-                          text: on
-                            ? `Cleared how you know ${first}.`
-                            : `${l} saved. Drafts to ${first} will fit.`,
-                          action: {
-                            label: 'Undo',
-                            onClick: () => void setRelationshipType(person.id, before),
-                          },
-                          ttl: 6000,
-                        });
-                      }}
-                      className={cx(
-                        'h-7 px-2.5 rounded-full text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-                        on
-                          ? 'bg-ink text-white chip-on'
-                          : 'border border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
-                      )}
-                    >
-                      {l}
-                    </button>
-                  );
-                })}
-            </div>
-          </div>
+            Remove
+          </button>
         </div>
-      </DismissDetails>
+      </section>
       {dialog === 'edit' && (
         <EditDetails
           person={person}
@@ -514,7 +542,7 @@ function MergeDuplicates({
               >
                 <p className="text-[13px]">
                   Merge {other.displayName} into {person.displayName}? Their emails, notes and chats are
-                  combined under {person.displayName}. This cannot be undone.
+                  combined under {person.displayName}. You can undo this on People for 30 days.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button

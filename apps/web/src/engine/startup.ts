@@ -17,7 +17,8 @@ import { runEnrichment } from './enrichment';
 import { autoSyncFathom } from './fathom';
 import { liveLinkedInAccount, resumeLinkedInConnect, syncLinkedInLive } from './linkedinLive';
 import { autoSyncMeetingApps } from './meetingApps';
-import { repairHeadlineCompanies } from './people';
+import { dropOldMergeRecords } from './mergeUndo';
+import { repairHeadlineCompanies, settleSamePeople } from './people';
 import { repairClaims } from './repair';
 
 const quiet = (p: Promise<unknown>): Promise<void> =>
@@ -35,11 +36,16 @@ export function startupPasses(u: User): Promise<void> {
     quiet(resumeLinkedInConnect(u)),
     // what is already in the lists follows today's rules at once, not only what is made from now on: no duplicate
     // question about two LinkedIn profiles, no draft with a blank to fill (fixed again below once lookups land)
-    quiet(retireTwoProfileMerges(u.id)).then(() => quiet(fillWhyThemGaps(u))),
+    // and the questions Orbit now decides itself (the only one by that name) are merged, not asked
+    quiet(retireTwoProfileMerges(u.id))
+      .then(() => quiet(settleSamePeople(u.id)))
+      .then(() => quiet(fillWhyThemGaps(u))),
     // a connection note Orbit wrote before its notes were held to 200 characters, never changed by the student, is fitted
     quiet(refitLongNotes(u)),
     // research briefs past their 90 days go, with the facts they wrote
     quiet(expireBriefs(u.id)),
+    // a merge can be undone for 30 days: what older ones kept for that goes
+    quiet(dropOldMergeRecords()),
     // first, once: clear what older versions saved from guesses (chats from mail never answered, and so on)
     quiet(cleanUpGuesses(u))
       .then(() => quiet(repairHeadlineCompanies(u.id)))

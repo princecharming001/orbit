@@ -34,6 +34,7 @@ import type { ClaudeResult } from '../claude.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
 import { firstNameOf, iso, lastNameOf } from '../rows.ts';
+import { linkedinReachOf } from '../sending/reach.ts';
 import type { Services } from '../services.ts';
 import { slotsFor } from '../slots/slots.ts';
 import { NO_SOURCES, offeredOf, sourcesFor } from '../sources/states.ts';
@@ -392,8 +393,9 @@ export async function prepareCompose(
 
   // thread
   const thread = await threadContext(db, req.userId, person.id, req.kind, replyTo, req.channel);
-  // a LinkedIn message to someone who is not a connection, with no chat open with them there, goes with a connection
-  // request (sending/send.ts): a note. Every note Orbit writes is at most 200 characters (@orbit/core drafts/note).
+  // a LinkedIn message to someone the student cannot write to yet (core linkedin/reach.ts: not a connection, no
+  // conversation open with them) goes with a connection request (sending/send.ts): a note. Every note Orbit writes
+  // is at most 200 characters (@orbit/core drafts/note). Anyone they can already message gets a plain message.
   const asNote =
     req.channel === 'linkedin' && !replyTo && (await goesAsConnectionNote(db, req.userId, person.id));
   const replyClass = (replyTo?.reply_class ?? undefined) as ReplyClass | undefined;
@@ -680,18 +682,21 @@ export async function prepareCompose(
 }
 
 /**
- * Whether a LinkedIn draft to them goes as the note on a connection request: they are not a connection and there is
- * no LinkedIn chat with them to write into. The same two facts the send reads (sending/send.ts: the chat it finds,
- * `linkedin_connected_on`).
+ * Whether a LinkedIn draft to them goes as the note on a connection request: the student cannot write to them there
+ * yet. The one rule the send reads (core linkedin/reach.ts, through sending/reach.ts): a connection, or anyone with a
+ * LinkedIn conversation open whatever their degree, gets a plain message, never a note and never the note limit.
  */
 async function goesAsConnectionNote(db: Db, userId: string, personId: string): Promise<boolean> {
-  const [row] = await db.sql<{ open: boolean }>`
-    select (p.linkedin_connected_on is not null or exists (
-              select 1 from orbit.threads t
-               where t.user_id = p.user_id and t.provider = 'linkedin' and p.id = any(t.participant_person_ids))) as open
-      from orbit.people p
-     where p.id = ${personId}::uuid and p.user_id = ${userId}::uuid`;
-  return !!row && !row.open;
+  const [row] = await db.sql<{
+    id: string;
+    linkedin_connected_on: Date | null;
+    linkedin_slug: string | null;
+    linkedin_member_id: string | null;
+  }>`
+    select id, linkedin_connected_on, linkedin_slug, linkedin_member_id
+      from orbit.people
+     where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+  return !!row && !(await linkedinReachOf(db, userId, row)).messageable;
 }
 
 /** The student's own links (GitHub, a portfolio, LinkedIn) in their context, which a message may use. */

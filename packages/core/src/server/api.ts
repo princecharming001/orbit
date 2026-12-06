@@ -296,7 +296,9 @@ export interface SourceConnectRequest {
   /**
    * With `personId`: the student's LinkedIn note, kept as the message to send once they accept. A free account can
    * put a note on only a few requests a month, so the request goes with no note and the words wait in Drafts
-   * (`DRAFT_AFTER_ACCEPT`). `draftId` is the draft's server id; `body` is the words as the student left them.
+   * (`DRAFT_AFTER_ACCEPT`). This press approves those exact words to go on their own about 5 to 15 minutes after the
+   * accept (core linkedin/afterAccept.ts); words changed since wait for a tap. `draftId` is the draft's server id;
+   * `body` is the words as the student left them.
    */
   keep?: { draftId: string; body: string; kind: MessageKind };
 }
@@ -305,6 +307,8 @@ export type SourceConnectCode =
   /** a request from the student to them is already out: nothing is sent twice */
   | 'already_requested'
   | 'already_connected'
+  /** a LinkedIn conversation is already open with them, whatever their degree: they are written to, not asked */
+  | 'can_message'
   /** Orbit has no LinkedIn profile for them */
   | 'no_profile'
   /** LinkedIn could not find the profile */
@@ -344,6 +348,7 @@ export interface SourceConnectResponse {
 export const SOURCE_CONNECT_REASONS: Record<SourceConnectCode, string> = {
   already_requested: 'You already sent them a connection request. Saved to People.',
   already_connected: 'You are already connected on LinkedIn. Saved to People.',
+  can_message: 'You already have a LinkedIn conversation with them, so no request was sent. Saved to People.',
   no_profile: 'Orbit has no LinkedIn profile for them. Saved to People instead.',
   profile_not_found: 'LinkedIn could not find their profile. Saved to People instead.',
   linkedin_not_active: 'LinkedIn is not connected. Saved to People instead.',
@@ -481,6 +486,13 @@ export interface ServerDraft {
   note?: string;
   /** approved for a `sendAt` the student picked themselves (Schedule send) */
   pickedTime?: boolean;
+  /**
+   * A LinkedIn message kept for after a connection request, approved by the press that sent the request to go on its
+   * own once they accept (core linkedin/afterAccept.ts): the hash of those words and when
+   */
+  afterAccept?: { hash: string; approvedAt: string };
+  /** when Orbit saw them accept the request this message follows */
+  acceptedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -534,6 +546,12 @@ export interface DraftApproveRequest {
    * core) a later `sendAt` needs this: Orbit never picks a send time itself.
    */
   pickedTime?: boolean;
+  /**
+   * A LinkedIn message for after a connection request (with `confirm`): the press approves these words to go on their
+   * own once the person accepts, about 5 to 15 minutes after (core linkedin/afterAccept.ts), and sends nothing now.
+   * Only for someone with a request out to them who is not yet a connection; the draft waits (`DRAFT_AFTER_ACCEPT`).
+   */
+  afterAccept?: boolean;
 }
 /** Who a message the student wrote in the app is for and what kind it is (POST /drafts/approve `write`). */
 export interface DraftWrite {

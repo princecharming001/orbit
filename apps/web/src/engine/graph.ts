@@ -939,6 +939,8 @@ export interface CompanyRoute {
   line: string;
   /** the first person on a warm route, who is asked for the intro */
   via?: { id: string; name: string };
+  /** cold only because no route was looked for yet (a big company routes its most reachable people first) */
+  unrouted?: true;
 }
 
 export interface CompanyPerson {
@@ -1088,7 +1090,8 @@ export async function reachCompany(
   userId: string,
   orgQuery: string,
   asked?: Date,
-  opts: { pool?: WarmPool } = {},
+  /** `routed`: how many people past the ones the student knows get a full route (COMPANY_ROUTED; more looks deeper) */
+  opts: { pool?: WarmPool; routed?: number } = {},
 ): Promise<CompanyReach> {
   const now = asked ?? new Date();
   const pool = opts.pool ?? 'close';
@@ -1196,6 +1199,7 @@ export async function reachCompany(
       g,
       [...direct, ...saved].map((d) => d.person),
       pool,
+      opts.routed,
     ),
   };
 }
@@ -1217,17 +1221,23 @@ function tieWordsOf(p: Person): string {
  * COMPANY_ROUTED most reachable of them, at a big company), starting with a qualified connector unless `pool` is
  * `all`; with none, cold. Sorted by team (Other last), then route score, alumni first within a tie.
  */
-export function companyPeople(g: WeightedGraph, here: Person[], pool: WarmPool = 'close'): CompanyPerson[] {
+export function companyPeople(
+  g: WeightedGraph,
+  here: Person[],
+  pool: WarmPool = 'close',
+  /** how many people past the ones the student knows get a full route */
+  routedMax = COMPANY_ROUTED,
+): CompanyPerson[] {
   const tieOf = (p: Person) => Math.round((g.adj.get(USER_NODE)?.get(p.id)?.weight ?? 0) * 100);
   const known = here.filter((p) => tieOf(p) >= DIRECT_TIE_SCORE);
   const knownIds = new Set(known.map((p) => p.id));
   const rest = here.filter((p) => !knownIds.has(p.id));
   // a big company: full routes for the ones the network reaches best by the quick estimate (one search for all)
   const routed = new Set(
-    (rest.length > COMPANY_ROUTED
+    (rest.length > routedMax
       ? [...rest]
           .sort((a, b) => bestPathStrength(g, b.id, pool) - bestPathStrength(g, a.id, pool))
-          .slice(0, COMPANY_ROUTED)
+          .slice(0, routedMax)
       : rest
     ).map((p) => p.id),
   );
@@ -1276,7 +1286,13 @@ export function companyPeople(g: WeightedGraph, here: Person[], pool: WarmPool =
           band: best.band,
           line: `You know ${person.firstName || person.displayName} only slightly`,
         };
-      } else route = { kind: 'cold', score: 0, line: 'No one you know knows them yet' };
+      } else
+        route = {
+          kind: 'cold',
+          score: 0,
+          line: 'No one you know knows them yet',
+          ...(routed.has(person.id) ? {} : { unrouted: true as const }),
+        };
     }
     const action: CompanyPerson['action'] =
       route.kind === 'warm'

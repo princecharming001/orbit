@@ -3,6 +3,7 @@ import type {
   DraftWrite,
   EmailMessage,
   EmailThread,
+  LinkedInFacts,
   OutboundMessage,
   OutboundStatus,
   Person,
@@ -11,7 +12,13 @@ import type {
   User,
 } from '@orbit/core';
 import {
+  afterAcceptApproved,
+  afterAcceptAskLine,
+  afterAcceptEarliest,
+  afterAcceptHash,
   afterAcceptState,
+  afterAcceptTapLine,
+  canMessageOnLinkedIn,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   declineReengage,
@@ -35,6 +42,7 @@ import {
   SCHEDULE_MIN_LEAD_MS,
   SEND_CAPS,
   sectorOf,
+  sendsAfterAccept,
   sha256Hex,
   validateDraft,
 } from '@orbit/core';
@@ -51,11 +59,13 @@ import {
   messageIdTokens,
 } from '../integrations/google';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { keepFollowUpAfterRequest } from './afterAccept';
 import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequest';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
 import { linkedInSendActive, linkedInSendWay, sendLinkedInLive } from './linkedinLive';
+import { linkedinReachFor, messageableAmong, messageableOnLinkedIn } from './linkedinReach';
 import {
   blockForStatus,
   LINKEDIN_BLOCKS,
@@ -214,7 +224,13 @@ export async function checkSendAllowed(
   channel: OutboundMessage['channel'],
   kind: OutboundMessage['kind'],
   now = new Date(),
-  opts: { chatId?: string; excludeMessageId?: string; goalId?: string } = {},
+  opts: {
+    chatId?: string;
+    excludeMessageId?: string;
+    goalId?: string;
+    /** they accepted the connection request this message follows, then: the accept answers the request */
+    acceptedAt?: string;
+  } = {},
 ): Promise<SendAllowed> {
   const settings = await db.settings.get(userId);
   const person = await db.people.get(personId);
@@ -294,6 +310,7 @@ export async function checkSendAllowed(
     if (lastAt && now.getTime() - lastAt.getTime() < cooldownHours * HOUR) {
       const chats = await db.chats.where('personId').equals(personId).toArray();
       const answered =
+        (!!opts.acceptedAt && new Date(opts.acceptedAt) > lastAt) ||
         chats.some((c) => !!c.lastInboundAt && new Date(c.lastInboundAt) > lastAt) ||
         (!!chat && ANSWER_STAGES.includes(chat.stage) && new Date(chat.stageEnteredAt) >= lastAt);
       if (!answered)
@@ -486,44 +503,35 @@ function issueText(code: string, detail: string, person: Person): string {
   }
 }
 
-type ChatEvidence = Pick<
-  CoffeeChat,
-  'stage' | 'outreachChannel' | 'lastInboundAt' | 'completedAt' | 'followedUpAt'
->;
-
 /**
- * Did they answer this chat that started on LinkedIn? Its stage says so while it is in an answered stage or Nurturing
- * (only answered chats get there), and its dates say so after it moves on, for example to Archived.
- */
-function answeredOnLinkedin(c: ChatEvidence): boolean {
-  if (c.outreachChannel !== 'linkedin') return false;
-  return (
-    ANSWERED_STAGES.includes(c.stage) ||
-    c.stage === 'nurturing' ||
-    !!c.lastInboundAt ||
-    !!c.completedAt ||
-    !!c.followedUpAt
-  );
-}
-
-/**
- * Is this LinkedIn message a connection note? It is unless they are a connection: in the imported connections, or they
- * ever answered a chat that started on LinkedIn (they accepted the request, so LinkedIn lets the student message them).
- * A note goes with Connect, Add a note, and LinkedIn caps it at 300 characters, whatever kind of message it is.
+ * Is this LinkedIn message a connection note? It is unless LinkedIn lets the student write to them (the one rule,
+ * core linkedin/reach.ts): a 1st degree connection, or anyone with an open LinkedIn conversation, whatever their
+ * degree. A note goes with Connect, Add a note, and LinkedIn caps it at 300 characters, whatever kind of message it is.
  */
 export function isConnectionNote(
   msg: Pick<OutboundMessage, 'channel'>,
-  person?: Pick<Person, 'linkedinConnectedOn'>,
-  chats: ChatEvidence[] = [],
+  person?: Partial<Pick<Person, 'linkedinConnectedOn' | 'linkedinUrl' | 'linkedinSlug' | 'linkedinMemberId'>>,
+  facts: LinkedInFacts = {},
 ): boolean {
-  if (msg.channel !== 'linkedin' || person?.linkedinConnectedOn) return false;
-  return !chats.some(answeredOnLinkedin);
+  if (msg.channel !== 'linkedin') return false;
+  return !canMessageOnLinkedIn(person, facts);
+}
+
+/** The follow-up kept for after this draft's connection request (engine/afterAccept.ts), let go. */
+async function dropKeptFollowUp(msg: Pick<OutboundMessage, 'id' | 'personId'>): Promise<void> {
+  try {
+    const { followUpFor, saveFollowUp } = await import('./afterAccept');
+    const kept = await followUpFor(msg.personId);
+    if (kept?.noteDraftId === msg.id) await saveFollowUp(msg.personId, '', msg.id);
+  } catch {
+    // never a reason a send does not go
+  }
 }
 
 /** Whether this LinkedIn message would go as a connection note (capped at 300 characters), not a message. */
 export async function connectionNoteFor(msg: OutboundMessage, person: Person): Promise<boolean> {
-  if (msg.channel !== 'linkedin' || person.linkedinConnectedOn) return false;
-  return isConnectionNote(msg, person, await db.chats.where('personId').equals(person.id).toArray());
+  if (msg.channel !== 'linkedin') return false;
+  return !(await messageableOnLinkedIn(person));
 }
 
 /**
@@ -629,9 +637,13 @@ export async function socialSendsFromOrbit(userId: string, platform: 'instagram'
 }
 
 export type ApproveResult =
-  | { ok: true; status: 'queued'; sendAt: string }
+  /**
+   * `afterAccept`: a LinkedIn message tapped within 5 minutes of the person accepting the request it follows waits
+   * until 5 minutes after the accept, and this says so ("Sends at 3:42 pm, 5 minutes after Bach accepted")
+   */
+  | { ok: true; status: 'queued'; sendAt: string; afterAccept?: string }
   /** an account's email, approved on the server, which sends it at `sendAt` (plan 29 §B2.1) */
-  | { ok: true; status: 'scheduled'; sendAt: string }
+  | { ok: true; status: 'scheduled'; sendAt: string; afterAccept?: string }
   | { ok: true; status: 'sent' }
   | { ok: true; status: 'handed_off'; handoffUrl: string; via: HandoffVia; threaded: boolean }
   /**
@@ -867,16 +879,41 @@ async function sendLinkedInOnServer(
     }
     // an intro ask goes alone, and the note to forward waits as a second message for its own tap
     if (note) await queueNoteMessage(user, msg, note, now);
-    // a note went with a request: this month's notes are not used up after all (a new month, or Premium)
+    // a note went with a request: this month's notes are not used up after all (a new month, or Premium), and the
+    // follow-up kept with it is approved by this same tap to go once they accept
     const to = await db.people.get(msg.personId);
-    if (to && (await connectionNoteFor(msg, to))) await forgetNoteLimit(user.id);
+    if (to && (await connectionNoteFor(msg, to))) {
+      await forgetNoteLimit(user.id);
+      await keepFollowUpAfterRequest(user, { ...msg, approvedAt: now.toISOString() }, now).catch(
+        () => undefined,
+      );
+    }
     return { ok: true, status: 'sent' };
   }
-  // LinkedIn was busy and the server tries once more in a minute, inside the window this tap covers
+  // LinkedIn was busy and the server tries once more in a minute, inside the window this tap covers; or they
+  // accepted the request this follows less than 5 minutes ago, and it goes 5 minutes after the accept
   if (d.status === 'approved' || d.status === 'scheduled' || d.status === 'sending') {
     const sendAt = d.sendAt ?? new Date(now.getTime() + 60_000).toISOString();
     await settle({ status: 'approved', sendAt });
-    return { ok: true, status: 'scheduled', sendAt };
+    const to = await db.people.get(msg.personId);
+    const waits =
+      !!d.acceptedAt &&
+      Date.parse(sendAt) - now.getTime() > 30_000 &&
+      Date.parse(sendAt) <= afterAcceptEarliest(d.acceptedAt).getTime() + 1000;
+    return {
+      ok: true,
+      status: 'scheduled',
+      sendAt,
+      ...(waits
+        ? {
+            afterAccept: afterAcceptTapLine(
+              to?.firstName || to?.displayName || 'they',
+              new Date(sendAt),
+              user.timezone || undefined,
+            ),
+          }
+        : {}),
+    };
   }
   // it did not go: the reason in words, on the draft too, which stays to be sent again
   const code = d.error ?? d.cancelReason;
@@ -1124,6 +1161,9 @@ export async function approveAndSend(
       ok: false,
       error: `Your request to ${person.firstName || person.displayName} is still waiting. Send this once they accept.`,
     };
+  // a plain message (to a connection, or into a conversation already open) has no connect step: a follow-up kept
+  // for "when they accept" from an earlier look at this draft as a note is let go, so it is never drafted later
+  if (msg.channel === 'linkedin' && !(await connectionNoteFor(msg, person))) await dropKeptFollowUp(msg);
   // with pacing off (core PACING_ENABLED) a time is only ever one the student picked, and only for an email
   if (opts.scheduleAt && !PACING_ENABLED) {
     const refused = pickedTimeProblem(msg, opts.scheduleAt, !!opts.pickedTime, now);
@@ -1151,6 +1191,7 @@ export async function approveAndSend(
       chatId: msg.chatId,
       excludeMessageId: msg.id,
       goalId: msg.goalId,
+      ...(msg.acceptedAt ? { acceptedAt: msg.acceptedAt } : {}),
     },
   );
   if (!allowed.allowed)
@@ -1340,6 +1381,37 @@ export async function approveAndSend(
     });
     return { ok: true, status: 'queued', sendAt };
   }
+  // a LinkedIn message that follows an accepted request goes at least 5 minutes after the accept, a tap too: it waits
+  // in the outbox until then, with Cancel, and goes after the same checks as one approved with the request
+  const earliest =
+    direct && msg.channel === 'linkedin' && msg.acceptedAt ? afterAcceptEarliest(msg.acceptedAt) : undefined;
+  if (earliest && earliest.getTime() > now.getTime() + (opts.undoWindowMs ?? UNDO_WINDOW_MS)) {
+    const sendAt = earliest.toISOString();
+    const claimed = await transition(msg.id, ['draft', 'failed', 'cancelled'], {
+      ...approval,
+      status: 'queued',
+      queuedAt: sendAt,
+      sendAt,
+      autopilot: true,
+      afterAccept: { hash: afterAcceptHash(sent), approvedAt: now.toISOString() },
+    });
+    if (!claimed) return { ok: false, error: alreadyText((await db.outbound.get(msg.id))?.status) };
+    await audit(user.id, 'message.approved', {
+      objectTable: 'outbound',
+      objectId: msg.id,
+      metadata: { channel: msg.channel, kind: msg.kind, hash, sendAt, reason: 'after_accept' },
+    });
+    return {
+      ok: true,
+      status: 'queued',
+      sendAt,
+      afterAccept: afterAcceptTapLine(
+        person.firstName || person.displayName,
+        earliest,
+        user.timezone || undefined,
+      ),
+    };
+  }
   if (direct) {
     if (msg.channel === 'gmail' && !msg.toEmail)
       return { ok: false, error: `There is no email address for ${person.firstName}.` };
@@ -1446,8 +1518,10 @@ export async function undoQueued(user: User, messageId: string): Promise<boolean
     if (!r.ok) return false;
     await sync.keepServerDraft(r.value.draft, user.id);
     await audit(user.id, 'message.undone', { objectTable: 'outbound', objectId: messageId });
-    return r.value.draft.status === 'cancelled';
+    // a follow-up after an accept comes back as a ready draft, any other as cancelled (approvable again)
+    return r.value.draft.status === 'cancelled' || r.value.draft.status === 'draft';
   }
+  const was = held?.status === 'queued' && sendsAfterAccept(held);
   const m = await transition(messageId, ['queued'], {
     status: 'draft',
     sendAt: undefined,
@@ -1455,6 +1529,8 @@ export async function undoQueued(user: User, messageId: string): Promise<boolean
     approvedAt: undefined,
     autopilot: undefined,
     pickedTime: undefined,
+    // a follow-up waiting for its time after the accept: a ready message again, for the student's tap
+    ...(was ? { error: DRAFT_ACCEPTED } : {}),
   });
   if (m) await audit(user.id, 'message.undone', { objectTable: 'outbound', objectId: messageId });
   return !!m;
@@ -1772,6 +1848,13 @@ export async function sendDueQueued(
           });
           continue;
         }
+        // a LinkedIn follow-up approved with its connection request (or tapped within 5 minutes of the accept): it
+        // goes at its time, a few minutes after the accept, checked again first
+        if (sendsAfterAccept(o)) {
+          const r = await dueAfterAccept(user, o, now);
+          if (r) out.push(r);
+          continue;
+        }
         // pacing off (core PACING_ENABLED): only a time the student picked goes on its own. One Orbit timed (a paced
         // batch, the chat's plan, from before) waits under Drafts, Scheduled, for the student's Send now or Cancel
         if (!PACING_ENABLED && !o.pickedTime) continue;
@@ -1896,9 +1979,13 @@ async function invitesToday(userId: string, now: Date, zone: string): Promise<nu
         paceDay(new Date(o.sentAt), zone) === today,
     )
     .toArray();
-  const people = await db.people.bulkGet([...new Set(rows.map((o) => o.personId))]);
-  const notConnected = new Set(people.filter((p) => p && !p.linkedinConnectedOn).map((p) => p!.id));
-  return rows.filter((o) => notConnected.has(o.personId)).length;
+  const people = (await db.people.bulkGet([...new Set(rows.map((o) => o.personId))])).filter(
+    (p): p is Person => !!p,
+  );
+  // a message to someone the student can write to (a connection, or an open conversation) was no request
+  const messageable = await messageableAmong(people);
+  const known = new Set(people.map((p) => p.id));
+  return rows.filter((o) => known.has(o.personId) && !messageable.has(o.personId)).length;
 }
 
 /**
@@ -1914,6 +2001,58 @@ async function pacedStopHere(o: OutboundMessage): Promise<string | undefined> {
   if (chats.some((c) => !!c.lastInboundAt && c.lastInboundAt > o.createdAt))
     return `${person.firstName} wrote back since. Read their message first.`;
   return undefined;
+}
+
+/** A follow-up found this long after its time (Orbit was closed) does not go late on its own: it is a draft again. */
+export const AFTER_ACCEPT_MISSED_MS = 10 * 60_000;
+
+/**
+ * A LinkedIn follow-up whose time after the accept came, in this browser (an account's goes from the server): it goes
+ * only while the student's approval holds (these words, within its days), never sooner than 5 minutes after the accept
+ * and not long after its time (Orbit was closed), and after every check a send gets (hidden, do-not-contact, a cold
+ * pitch, the day's limit, a cooldown, the unanswered limit). They wrote first, or anything else stops it: a ready
+ * draft again ("Jane accepted your request"), for the student's tap.
+ */
+async function dueAfterAccept(
+  user: User,
+  o: OutboundMessage,
+  now: Date,
+): Promise<{ id: string; ok: boolean; error?: string } | undefined> {
+  if (now.getTime() < Date.parse(o.sendAt!)) return undefined;
+  if (now.getTime() < afterAcceptEarliest(o.acceptedAt!).getTime()) return undefined;
+  const ready = async (why?: string) => {
+    const m = await transition(o.id, ['queued'], {
+      status: 'draft',
+      sendAt: undefined,
+      queuedAt: undefined,
+      autopilot: undefined,
+      error: DRAFT_ACCEPTED,
+    });
+    if (!m) return undefined;
+    const person = await db.people.get(o.personId);
+    if (why)
+      await notify(user.id, 'system', afterAcceptAskLine(person?.firstName || 'They'), why, '/inbox').catch(
+        () => undefined,
+      );
+    return { id: o.id, ok: false, error: why };
+  };
+  if (now.getTime() - Date.parse(o.sendAt!) > AFTER_ACCEPT_MISSED_MS)
+    return ready('Orbit was closed when your follow up was due, so it waits for you in Drafts.');
+  if (!afterAcceptApproved({ ...o, bodyDraft: o.bodyFinal ?? o.bodyDraft }, now))
+    return ready('Your follow up changed after you approved it, so it waits for you in Drafts.');
+  const stop = await pacedStopHere(o);
+  if (stop) return ready(`Your follow up did not go: ${stop}`);
+  const still = await checkSendAllowed(user.id, o.personId, o.channel, o.kind, now, {
+    chatId: o.chatId,
+    excludeMessageId: o.id,
+    goalId: o.goalId,
+    acceptedAt: o.acceptedAt,
+  });
+  if (!still.allowed) return ready(`Your follow up did not go: ${still.reason ?? 'it is not a good time'}`);
+  const claimed = await transition(o.id, ['queued'], { status: 'sending' });
+  if (!claimed) return undefined;
+  const r = await deliver(user, claimed, now);
+  return r.ok ? { id: o.id, ok: true } : { id: o.id, ok: false, error: r.error };
 }
 
 /**
@@ -2078,8 +2217,11 @@ async function deliverLinkedIn(
   now: Date,
   fail: (error: string) => Promise<{ ok: false; error: string }>,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const invite = await connectionNoteFor(msg, person);
-  const r = await sendLinkedInLive(user, person, msg.bodyFinal!, invite);
+  // the one rule (core linkedin/reach.ts): a message, into the conversation already open with them when there is
+  // one, or a connection request with the note
+  const reach = await linkedinReachFor(person);
+  const invite = !reach.messageable;
+  const r = await sendLinkedInLive(user, person, msg.bodyFinal!, invite, reach.chatId);
   if (!r.ok) {
     // this month's notes are used up: the next note offers the request with no note first
     if (r.code === 'note_limit') await rememberNoteLimit(user.id, now);
@@ -2089,6 +2231,8 @@ async function deliverLinkedIn(
     await forgetNoteLimit(user.id);
     // a note goes as a request: the card remembers it, so a second note waits for them to accept instead
     await noteRequestSent(msg, now).catch(() => undefined);
+    // the follow-up kept with the note: approved by the press that sent the note, to go once they accept
+    await keepFollowUpAfterRequest(user, msg, now).catch(() => undefined);
   }
   try {
     await finalizeSent(user, msg, { providerMessageId: r.messageId, providerThreadId: r.chatId }, now);

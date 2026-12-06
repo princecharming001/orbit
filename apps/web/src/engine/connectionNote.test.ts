@@ -4,13 +4,13 @@
  * itself is tested in @orbit/core (note-fit.test.ts, note-guard.test.ts); here the app's own writers are run on the
  * demo: every kind of message, to people the student is not connected to on LinkedIn.
  */
-import type { MessageKind, OutboundMessage, Person, User } from '@orbit/core';
+import type { EmailMessage, EmailThread, MessageKind, OutboundMessage, Person, User } from '@orbit/core';
 import { DRAFT_AFTER_ACCEPT, LINKEDIN_NOTE_TARGET } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
-import { followUpFor } from './afterAccept';
+import { followUpFor, saveFollowUp } from './afterAccept';
 import { draftMessage, regenerateDraft } from './brief';
-import { goesAsNote, keepFullForAfterAccept, orbitWords } from './connectionNote';
+import { goesAsNote, keepFullForAfterAccept, orbitWords, refitLongNotes } from './connectionNote';
 import { loadDemo } from './demo';
 import { connectionNoteFor } from './send';
 
@@ -108,5 +108,87 @@ describe('orbitWords: the one place a draft meets the rule', () => {
     // and a note already short enough is returned as it is
     const short = `Hi ${p.firstName}, could we talk for 15 minutes about your team?`;
     expect(await orbitWords(short, draft, p)).toEqual({ body: short });
+  });
+});
+
+/** A LinkedIn conversation with them in the store, as the reader keeps it. */
+async function linkedinThread(p: Person, id: string, msgs: { dir: 'inbound' | 'outbound'; text: string }[]) {
+  const at = '2026-11-20T15:00:00.000Z';
+  await db.threads.put({
+    id,
+    userId: user.id,
+    externalThreadId: `linkedin:${id}`,
+    channel: 'linkedin',
+    messageCount: msgs.length,
+    participantEmails: [],
+    participantPersonIds: [p.id],
+    isNetworking: true,
+    lastMessageAt: at,
+  } as EmailThread);
+  await db.messages.bulkPut(
+    msgs.map(
+      (m, i) =>
+        ({
+          id: `${id}_m${i}`,
+          userId: user.id,
+          threadId: id,
+          externalMessageId: `linkedin:${id}_m${i}`,
+          channel: 'linkedin',
+          direction: m.dir,
+          fromEmail: '',
+          toEmails: [],
+          ccEmails: [],
+          sentAt: at,
+          bodyText: m.text,
+          headers: {},
+          isAutomated: false,
+        }) as EmailMessage,
+    ),
+  );
+}
+
+describe('the one LinkedIn rule decides what is a note (core linkedin/reach.ts)', () => {
+  const whole = (first: string) =>
+    `Hi ${first}, I run the robotics club at Cornell and we shipped a warehouse picking arm last spring that two local grocers now use every day in their stores. I read your post on how your team tests in the field before the lab. I am applying to the hardware internship. Could we talk for 15 minutes about how you test?`;
+  /** a draft Orbit wrote long before the rule, never touched by the student */
+  const oldDraft = async (p: Person): Promise<OutboundMessage> => {
+    await db.outbound.where('personId').equals(p.id).delete();
+    const d = await draftMessage(user, p.id, 'outreach', 'linkedin', null);
+    await db.outbound.update(d.id, { bodyDraft: whole(p.firstName ?? 'there'), claims: d.claims ?? [] });
+    return (await db.outbound.get(d.id))!;
+  };
+
+  it('someone not connected who the student already writes with gets a plain message: never fitted to 200', async () => {
+    const p = strangers[3]!;
+    const text = whole(p.firstName ?? 'there');
+    expect(text.length).toBeGreaterThan(LINKEDIN_NOTE_TARGET);
+    // 2nd degree still, and they wrote back: LinkedIn lets the student write to them
+    await linkedinThread(p, 'li_open', [
+      { dir: 'outbound', text: 'Hi, would love to connect.' },
+      { dir: 'inbound', text: 'Sure, happy to chat. What are you working on?' },
+    ]);
+    expect(p.linkedinConnectedOn).toBeUndefined();
+    const draft = { channel: 'linkedin', personId: p.id, userId: user.id } as OutboundMessage;
+    expect(await goesAsNote(draft, p)).toBe(false);
+    expect(await orbitWords(text, draft, p)).toEqual({ body: text });
+    // a draft saved long to them stays whole when the app opens, and nothing is set aside for "after they accept"
+    // (what an earlier test here kept for them is let go first, as dropping its note does)
+    await saveFollowUp(p.id, '', 'gone');
+    const d = await oldDraft(p);
+    await refitLongNotes(user);
+    expect((await db.outbound.get(d.id))!.bodyDraft).toBe(text);
+    expect(await followUpFor(p.id)).toBeUndefined();
+  });
+
+  it('a bare note the student sent, never answered, is not a conversation: the draft is still a note of 200', async () => {
+    const p = strangers[4]!;
+    const text = whole(p.firstName ?? 'there');
+    await linkedinThread(p, 'li_note_only', [{ dir: 'outbound', text: 'Hi, would love to connect.' }]);
+    const draft = { channel: 'linkedin', personId: p.id, userId: user.id } as OutboundMessage;
+    expect(await goesAsNote(draft, p)).toBe(true);
+    expect((await orbitWords(text, draft, p)).body.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
+    const d = await oldDraft(p);
+    expect(await refitLongNotes(user)).toBeGreaterThan(0);
+    expect((await db.outbound.get(d.id))!.bodyDraft.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
   });
 });

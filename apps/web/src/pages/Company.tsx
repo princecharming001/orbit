@@ -1,4 +1,4 @@
-import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User } from '@orbit/core';
+import { normalizeCompany, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
@@ -9,6 +9,7 @@ import { CompanyLogo } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { StepDrawers, useIntroAsks, useOpenDraft } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
+import { BestWaysIn } from '../components/map/BestWaysIn';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { PersonRow } from '../components/PersonRow';
 import { useStartWarmUp } from '../components/StartWarmUp';
@@ -26,12 +27,13 @@ import {
   type CompanyTeam,
   reachCompany,
 } from '../engine/graph';
-import { setTargetStatus } from '../engine/settings';
 import { taglineOf } from '../engine/tagline';
 import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
+import { strongestWaysIn } from '../engine/waysIn';
 import { usePageName } from '../RouteTitle';
 import { useSession } from '../state/session';
+import { useShowReasoning } from '../state/showReasoning';
 import {
   Avatar,
   Button,
@@ -205,8 +207,6 @@ export function CompanyPage() {
       <CompanyBackLink />
       <StepDrawers />
       <PageHeader
-        // the five status chips are wider than a phone leaves beside the name: they take their own row there
-        stack
         title={
           <span className="inline-flex items-center gap-3">
             <CompanyLogo name={org.name} orgId={org.id} size={32} decorative />
@@ -219,9 +219,7 @@ export function CompanyPage() {
         actions={
           tc === undefined ? (
             <Skeleton className="h-9 w-28 rounded-full" />
-          ) : tc ? (
-            <TargetChips target={tc} />
-          ) : (
+          ) : tc ? undefined : (
             <Button
               variant="primary"
               onClick={setAsTarget}
@@ -295,35 +293,6 @@ export function CompanyPage() {
   );
 }
 
-/** Where the application stands, one tap to change it. */
-function TargetChips({ target }: { target: TargetCompany }) {
-  return (
-    <div
-      className="flex flex-wrap items-center gap-1.5"
-      role="group"
-      aria-label="Application"
-      data-testid="company-target"
-    >
-      <span className="label-mono mr-1">Target</span>
-      {(Object.keys(TARGET_STATUS_LABELS) as TargetCompany['status'][]).map((s) => (
-        <button
-          key={s}
-          type="button"
-          onClick={() => void setTargetStatus(target.id, s)}
-          aria-pressed={target.status === s}
-          className={cx(
-            'h-7 px-2.5 rounded-full border text-[12px] transition-colors pointer-coarse:h-11',
-            target.status === s ? 'bg-ink text-white border-ink' : 'border-line text-ink-2 hover:bg-canvas-2',
-          )}
-          data-testid="company-target-status"
-        >
-          {TARGET_STATUS_LABELS[s]}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function CompanyBody({
   user,
   name,
@@ -389,6 +358,21 @@ function CompanyBody({
   // one definition for each word, the Map's: "know" is any tie of the student's own (everyone the Map lists under "People
   // you know there"), "warm" a Warm tie or closer (the Map's "2 warm"), "through someone" a route past the first hop
   const { known, warm, through, alumni } = companyCounts(reach);
+  // the strongest ways in, the same list in the same order as the Map's company panel and "Plan my way in"
+  const ways = useMemo(() => strongestWaysIn(people), [people]);
+  const reasons = useShowReasoning();
+  // the people a route goes through are not at the company: read by id, for their names and photos
+  const viaIds = useMemo(
+    () => [
+      ...new Set(ways.ways.flatMap((w) => w.entry.route.path?.hops.slice(0, -1).map((h) => h.toId) ?? [])),
+    ],
+    [ways],
+  );
+  const vias = useLiveQuery(() => db.people.bulkGet(viaIds), [viaIds.join(',')]);
+  const viaById = useMemo(
+    () => new Map((vias ?? []).flatMap((p) => (p ? [[p.id, p] as const] : []))),
+    [vias],
+  );
   const best = people.reduce<CompanyPerson | undefined>(
     (b, c) => (c.route.path && (!b || c.route.score > b.route.score) ? c : b),
     undefined,
@@ -421,9 +405,33 @@ function CompanyBody({
           why="The strongest way in to anyone there, out of 100: your own tie when you write to them, the chance the intro happens when it goes through someone."
         />
       </dl>
+      {/* first: the three strongest paths in (the Map's "Best ways in"), then everyone there by team */}
+      {people.length > 0 && (
+        <BestWaysIn
+          className="max-w-[560px]"
+          ways={ways}
+          named={(id) => viaById.get(id)}
+          reasons={reasons}
+          askState={(viaId, targetId) => asks?.get(`${viaId}:${targetId}`)}
+          onAsk={(w) => onAct(w.entry)}
+          asking={(w) => !!busy && busy === actKey(w.entry)}
+          onWrite={(w) => onAct(w.entry)}
+          writing={(w) => !!busy && busy === actKey(w.entry)}
+          onOpen={(id) => navTo(`/map?reach=${id}`)}
+          // nothing warm: the people Orbit finds there on LinkedIn, without being asked
+          fallback={<CompanyPeopleFound company={name} longShots={longShots(reach)} />}
+        />
+      )}
+      {/* every way in is a long shot: the people to write to directly, under the routes that say so */}
+      {(people.length === 0 || ways.warm > 0) && !hasWarmPath(reach) && (
+        <CompanyPeopleFound
+          company={name}
+          weak={ways.warm > 0}
+          longShots={ways.warm > 0 ? undefined : longShots(reach)}
+        />
+      )}
       {/* plan 29 §A1: "Through friends: 3 people", with names and how well the friend knows each */}
       <ThroughFriends user={user} target={{ company: name, domain: reach.org?.domains?.[0] }} />
-      {!hasWarmPath(reach) && <CompanyPeopleFound company={name} longShots={longShots(reach)} />}
       {people.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Team" data-testid="company-teams">
           <TeamChip on={filter === 'all'} onClick={() => setFilter('all')} label="All teams" />

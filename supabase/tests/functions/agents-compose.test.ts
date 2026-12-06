@@ -451,6 +451,31 @@ describe('compose (§7)', () => {
     expect(m.status).toBe(200);
     expect(m.body.draft.body.length).toBeGreaterThan(200);
   });
+
+  it('a bare note the student sent, never answered, is not a conversation: the next draft is still a note of 200', async () => {
+    const claude = anthropic(() => LONG_NOTE);
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    // LinkedIn can show an unanswered connection note as a chat (core linkedin/reach.ts): they still cannot be written to
+    await addThread(
+      t,
+      userId,
+      jane,
+      [{ direction: 'out', at: iso(3 * DAY), body: 'Hi Jane, would love to connect.' }],
+      {
+        provider: 'linkedin',
+      },
+    );
+    const r = await call<{ draft: { body: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'linkedin',
+    });
+    expect(r.status).toBe(200);
+    expect(systemText(claude.requests[0]!)).toContain('At most 200 characters, never more');
+    expect(r.body.draft.body.length).toBeLessThanOrEqual(200);
+  });
 });
 
 let wraps = 0;

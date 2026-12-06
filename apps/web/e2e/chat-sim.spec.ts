@@ -78,7 +78,8 @@ for (const size of [
       await ask(page, 'who went quiet');
       const pipeline = lastTurn(page).getByTestId('result-pipeline');
       await expect(pipeline).toBeVisible({ timeout: 20_000 });
-      const step = pipeline.getByTestId('next-step').first();
+      // the card's steps are the suggestion pills under the answer
+      const step = lastTurn(page).getByTestId('next-step').first();
       await expect(step).toBeVisible();
       const turns = await page.getByTestId('turn-user').count();
       await step.click();

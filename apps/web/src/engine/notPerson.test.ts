@@ -16,7 +16,13 @@ import { db, wipeDatabase } from '../db/schema';
 import { generateBrief, retireTwoProfileMerges } from './brief';
 import { cleanUpGuesses, setAsideNonPeople } from './cleanup';
 import { ingestEmails, type RawEmail } from './ingest';
-import { addPersonByHand, isNonPerson, peopleActedOn, suggestDuplicateMerges } from './people';
+import {
+  addPersonByHand,
+  isNonPerson,
+  openDuplicateQuestions,
+  peopleActedOn,
+  suggestDuplicateMerges,
+} from './people';
 
 const NOW = new Date('2026-12-03T16:00:00Z');
 const NPDI = 'National Parliamentary Debate Invitational';
@@ -254,7 +260,9 @@ describe('what is already stored', () => {
     expect(by.get('p_li')?.isHuman).toBe(true);
     expect((await db.merges.get('mrg_tab'))?.status).toBe('stale');
     expect((await db.merges.get('mrg_priya'))?.status).toBe('pending');
-    expect((await mergeCards()).map((c) => c.id)).toEqual(['sg_priya']);
+    // the real question stays a question, but never a card: it waits on People
+    expect(await mergeCards()).toEqual([]);
+    expect((await openDuplicateQuestions(user.id)).map((q) => q.mergeId)).toEqual(['mrg_priya']);
     // once per profile
     await db.people.update('p_brew', { isHuman: true });
     expect(await setAsideNonPeople(user, NOW)).toBe(0);
@@ -265,15 +273,17 @@ describe('what is already stored', () => {
     await legacy();
     await cleanUpGuesses(user, NOW);
     expect((await db.people.get('p_tab_a'))?.isHuman).toBe(false);
-    expect((await mergeCards()).map((c) => c.id)).toEqual(['sg_priya']);
+    expect(await mergeCards()).toEqual([]);
+    expect((await openDuplicateQuestions(user.id)).map((q) => q.mergeId)).toEqual(['mrg_priya']);
   });
 
   it('the brief never asks the question, with or without the pass', async () => {
     await legacy();
     await generateBrief(user, 'daily', NOW);
-    const cards = await mergeCards();
-    expect(cards.map((c) => c.reasonText)).toEqual(['Are Priya Patel and Priya Patel the same person?']);
+    // no duplicate question is a card in the brief any more, the real one included (it waits on People)
+    expect(await mergeCards()).toEqual([]);
     expect((await db.merges.get('mrg_tab'))?.status).toBe('stale');
+    expect((await db.merges.get('mrg_priya'))?.status).toBe('pending');
   });
 
   it('no new question is made about them, and the app closes one that arrives', async () => {
@@ -304,5 +314,25 @@ describe('what is already stored', () => {
     expect(r?.created).toBe(false);
     expect((await db.people.get('p_tab_a'))?.isHuman).toBe(true);
     expect(isNonPerson((await db.people.get('p_tab_a'))!, acted)).toBe(false);
+  });
+});
+
+describe('LinkedIn Member', () => {
+  it('is not a person: LinkedIn only stands it in for a private profile', async () => {
+    const { isNonPerson } = await import('./people');
+    const base = {
+      id: 'p_lm',
+      userId: 'u1',
+      firstName: 'LinkedIn',
+      lastName: 'Member',
+      isHuman: true,
+      tags: [],
+      sources: ['linkedin_csv'],
+      emails: [],
+      linkedinUrl: 'https://www.linkedin.com/in/ACoAAxxxx',
+    };
+    expect(isNonPerson({ ...base, displayName: 'LinkedIn Member' } as never)).toBe(true);
+    expect(isNonPerson({ ...base, displayName: 'linkedin  member ' } as never)).toBe(true);
+    expect(isNonPerson({ ...base, displayName: 'Lin Kedin' } as never)).toBe(false);
   });
 });

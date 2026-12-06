@@ -28,6 +28,7 @@ import {
 } from '../../engine/drafts';
 import { saysAttached } from '../../engine/files';
 import { linkedInSendWay } from '../../engine/linkedinLive';
+import { linkedinReachFor } from '../../engine/linkedinReach';
 import { requestTrouble } from '../../engine/linkedinSendWords';
 import { ASK_SEND_TIME } from '../../engine/pickTime';
 import { cancelSend, isScheduled } from '../../engine/queue';
@@ -42,7 +43,6 @@ import {
   approveAndSend,
   checkSendAllowed,
   confirmHandoff,
-  connectionNoteFor,
   draftEnvelope,
   emailSendsFromOrbit,
   googleSendActive,
@@ -151,8 +151,17 @@ export async function onAskedChannel(
         d.bodyFinal ? 'a draft you edited was already started there' : 'the thread with them is there'
       }`,
     };
-  if (d.channel === 'linkedin' && (await connectionNoteFor(d, person)))
-    return { draft: d, note: 'a connection note, you are not connected yet' };
+  if (d.channel === 'linkedin') {
+    // the one LinkedIn rule (core linkedin/reach.ts): a message to someone the student can write to, a note with
+    // a request to anyone else, and never a second request while one is waiting
+    const reach = await linkedinReachFor(person);
+    if (reach.move === 'wait')
+      return {
+        draft: d,
+        note: 'your connection request to them is still waiting, so this is kept for when they accept; no second request goes',
+      };
+    if (!reach.messageable) return { draft: d, note: 'a connection note, you are not connected yet' };
+  }
   return { draft: d };
 }
 

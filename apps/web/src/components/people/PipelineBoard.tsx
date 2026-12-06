@@ -6,6 +6,7 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
+import { useMessageableOnLinkedIn } from '../../engine/linkedinReach';
 import { detectedLabel } from '../../engine/notNetworking';
 import { useSession } from '../../state/session';
 import { readView, writeView } from '../../state/viewState';
@@ -392,11 +393,7 @@ function BoardCard({
       {/* a connection request out and not accepted yet: the message waits for it, so the card says so */}
       {chat.connectionRequestedAt &&
         !person.linkedinConnectedOn &&
-        (stage === 'warming' || stage === 'identified') && (
-          <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
-            Request sent · waiting for {person.firstName || 'them'} to accept
-          </div>
-        )}
+        (stage === 'warming' || stage === 'identified') && <RequestWaiting person={person} />}
       {/* the first message is the card's action: a button at its foot, on the right, under where the warm-up stands */}
       {next?.kind === 'new_outreach' && (
         <div className="mt-2.5 flex justify-end">
@@ -445,6 +442,20 @@ export const needsLabel = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you
 export const moreLabel = (n: number) => `${n} more`;
 
 /** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
+/**
+ * "Request sent, waiting": only while LinkedIn does not let the student write to them yet. Someone who wrote back
+ * without accepting is not waited on (the one LinkedIn rule, core linkedin/reach.ts).
+ */
+function RequestWaiting({ person }: { person: Person }) {
+  const messageable = useMessageableOnLinkedIn(person);
+  if (messageable) return null;
+  return (
+    <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
+      Request sent · waiting for {person.firstName || 'them'} to accept
+    </div>
+  );
+}
+
 function Board({ children, count }: { children: React.ReactNode; count: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(0);
@@ -643,6 +654,8 @@ function WarmUpLine({
 }) {
   const { user } = useSession();
   const { start, busy } = useStartWarmUp();
+  // someone the student can already write to on LinkedIn has no connection request step (core linkedin/reach.ts)
+  const messageable = useMessageableOnLinkedIn(person);
   const total = warmUp.actions.length;
   const done = warmUp.actions.filter((a) => a.doneAt || a.skippedAt).length;
   const next = warmUp.actions.find((a) => !a.doneAt && !a.skippedAt);
@@ -670,7 +683,7 @@ function WarmUpLine({
     firstName: person.firstName,
     tz: user?.timezone,
     chat,
-    connected: !!person.linkedinConnectedOn,
+    connected: messageable,
   });
   const open = () => openWarmUpPlan({ chatId: chat.id });
   return (

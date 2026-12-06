@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { computeFeatures, findDuplicatePairs, resolveIdentity } from '../entity/resolve';
+import {
+  assumeSamePair,
+  computeFeatures,
+  differentCities,
+  findDuplicatePairs,
+  isVeryCommonFullName,
+  mailboxSpellsName,
+  resolveIdentity,
+} from '../entity/resolve';
 import type { Person } from '../types';
 
 const base = (over: Partial<Person>): Person => ({
@@ -451,5 +459,179 @@ describe('an initial plus the surname (L22)', () => {
         { people: [priya] },
       ).kind,
     ).toBe('new');
+  });
+});
+
+describe('the only one by that name, with a common surname (the Avni Gupta question)', () => {
+  // the morning card that asked: one record from mail, one from LinkedIn, the same full name, nobody else by it
+  const mail = base({
+    id: 'mail',
+    displayName: 'Avni Gupta',
+    firstName: 'Avni',
+    lastName: 'Gupta',
+    nameNormalized: 'avni gupta',
+    primaryEmail: 'guptavni245@gmail.com',
+    emails: ['guptavni245@gmail.com'],
+    sources: ['gmail'],
+    createdAt: '2026-11-01T00:00:00Z',
+  });
+  const li = base({
+    id: 'li',
+    displayName: 'Avni Gupta',
+    firstName: 'Avni',
+    lastName: 'Gupta',
+    nameNormalized: 'avni gupta',
+    linkedinUrl: 'https://www.linkedin.com/in/avni-gupta-9a1b2c',
+    linkedinSlug: 'avni-gupta-9a1b2c',
+    headline: 'Junior at Washington High School',
+    school: 'Washington High School',
+    location: 'Fremont, California',
+    sources: ['linkedin_csv'],
+    createdAt: '2026-11-02T00:00:00Z',
+  });
+  const other = base({ id: 'x', displayName: 'Daniel Okafor', firstName: 'Daniel', lastName: 'Okafor' });
+
+  it('her Gmail and her LinkedIn are one person, decided without asking, whichever came first', () => {
+    expect(assumeSamePair(mail, li, { people: [mail, li, other] })).toBe(true);
+    expect(assumeSamePair(li, mail, { people: [mail, li, other] })).toBe(true);
+    // the LinkedIn record first, then her mail
+    expect(
+      resolveIdentity(
+        { displayName: 'Avni Gupta', email: 'guptavni245@gmail.com', source: 'gmail' },
+        { people: [li, other] },
+      ),
+    ).toMatchObject({ kind: 'probable', personId: 'li' });
+    // her mail first, then the LinkedIn row
+    expect(
+      resolveIdentity(
+        {
+          firstName: 'Avni',
+          lastName: 'Gupta',
+          linkedinUrl: 'https://www.linkedin.com/in/avni-gupta-9a1b2c',
+          title: 'Junior',
+          school: 'Washington High School',
+          location: 'Fremont, California',
+          source: 'linkedin_csv',
+        },
+        { people: [mail, other] },
+      ),
+    ).toMatchObject({ kind: 'probable', personId: 'mail' });
+  });
+
+  it('the mailbox spelling both parts of the name is the extra sign (guptavni245 has gupta and avni)', () => {
+    expect(mailboxSpellsName('guptavni245@gmail.com', 'Avni Gupta')).toBe(true);
+    expect(mailboxSpellsName('avni.gupta@gmail.com', 'Avni Gupta')).toBe(true);
+    expect(mailboxSpellsName('agupta@gmail.com', 'Avni Gupta')).toBe(false);
+    expect(mailboxSpellsName('gupta88@gmail.com', 'Avni Gupta')).toBe(false);
+    // a Gmail record with something else on it, under a mailbox that does not spell the name: still a question
+    const busy = {
+      ...mail,
+      primaryEmail: 'ag88@gmail.com',
+      emails: ['ag88@gmail.com'],
+      currentTitle: 'Student',
+    };
+    expect(assumeSamePair(busy, li, { people: [busy, li] })).toBe(false);
+    // the bare Gmail record and her LinkedIn: the usual pair, decided even when the mailbox says less
+    const bare = { ...mail, primaryEmail: 'ag88@gmail.com', emails: ['ag88@gmail.com'] };
+    expect(assumeSamePair(bare, li, { people: [bare, li] })).toBe(true);
+  });
+
+  it('a third Avni Gupta among her people keeps it a question', () => {
+    const third = base({
+      id: 'third',
+      displayName: 'Avni Gupta',
+      firstName: 'Avni',
+      lastName: 'Gupta',
+      nameNormalized: 'avni gupta',
+      primaryEmail: 'avni@northwind.com',
+      emails: ['avni@northwind.com'],
+    });
+    expect(assumeSamePair(mail, li, { people: [mail, li, third] })).toBe(false);
+    expect(
+      resolveIdentity(
+        { displayName: 'Avni Gupta', email: 'guptavni245@gmail.com', source: 'gmail' },
+        { people: [li, third] },
+      ).kind,
+    ).not.toBe('probable');
+  });
+
+  it('different employers, schools or cities on the two records keep it a question', () => {
+    const atStripe = { ...mail, currentOrganizationRaw: 'Stripe' };
+    const atGoogle = { ...li, currentOrganizationRaw: 'Google', school: undefined, location: undefined };
+    expect(assumeSamePair(atStripe, atGoogle, { people: [atStripe, atGoogle] })).toBe(false);
+    expect(
+      resolveIdentity(
+        { displayName: 'Avni Gupta', email: 'guptavni245@gmail.com', companyRaw: 'Stripe', source: 'gmail' },
+        { people: [atGoogle] },
+      ).kind,
+    ).toBe('suggest');
+    const otherSchool = { ...mail, school: 'Mission San Jose High School' };
+    expect(assumeSamePair(otherSchool, li, { people: [otherSchool, li] })).toBe(false);
+    const boston = { ...mail, location: 'Boston, MA' };
+    expect(assumeSamePair(boston, li, { people: [boston, li] })).toBe(false);
+    const phones = [
+      { ...mail, phones: ['+15105550101'] },
+      { ...li, phones: ['+15105550199'] },
+    ];
+    expect(assumeSamePair(phones[0]!, phones[1]!, { people: phones })).toBe(false);
+  });
+
+  it('two LinkedIn profiles are never merged, however alike', () => {
+    const li2 = {
+      ...mail,
+      linkedinUrl: 'https://www.linkedin.com/in/avni-gupta-ucla',
+      linkedinSlug: 'avni-gupta-ucla',
+    };
+    expect(assumeSamePair(li2, li, { people: [li2, li] })).toBe(false);
+    expect(findDuplicatePairs([li2, li])).toEqual([]);
+    expect(
+      resolveIdentity(
+        {
+          displayName: 'Avni Gupta',
+          email: 'guptavni245@gmail.com',
+          linkedinUrl: 'https://www.linkedin.com/in/avni-gupta-ucla',
+          source: 'linkedin_csv',
+        },
+        { people: [li] },
+      ).kind,
+    ).toBe('new');
+  });
+
+  it('an initial is never merged on its own', () => {
+    expect(
+      resolveIdentity(
+        { displayName: 'A. Gupta', email: 'guptavni245@gmail.com', source: 'gmail' },
+        { people: [li] },
+      ).kind,
+    ).not.toBe('probable');
+    const initial = { ...mail, displayName: 'A. Gupta', firstName: 'A.', nameNormalized: 'a gupta' };
+    expect(assumeSamePair(initial, li, { people: [initial, li] })).toBe(false);
+  });
+
+  it('a very common full name, or a numbered work address, stays a question', () => {
+    expect(isVeryCommonFullName('Michael Chen')).toBe(true);
+    expect(isVeryCommonFullName('Avni Gupta')).toBe(false);
+    expect(isVeryCommonFullName('Michael Okonkwo')).toBe(false);
+    const chen = { ...li, displayName: 'Michael Chen', firstName: 'Michael', lastName: 'Chen' };
+    expect(
+      resolveIdentity(
+        { displayName: 'Michael Chen', email: 'michaelchen@gmail.com', source: 'gmail' },
+        { people: [chen] },
+      ).kind,
+    ).toBe('suggest');
+    const atGoogle = { ...li, currentOrganizationRaw: 'Google', school: undefined };
+    expect(
+      resolveIdentity(
+        { displayName: 'Avni Gupta', email: 'avni.gupta2@google.com', source: 'gmail' },
+        { people: [atGoogle] },
+      ).kind,
+    ).toBe('suggest');
+  });
+
+  it('reads two places as different cities only when both name a city', () => {
+    expect(differentCities('Fremont, California', 'Boston, MA')).toBe(true);
+    expect(differentCities('San Francisco, CA', 'San Francisco Bay Area')).toBe(false);
+    expect(differentCities('Fremont, California', 'United States')).toBe(false);
+    expect(differentCities('New York, NY', 'New York City, New York')).toBe(false);
   });
 });

@@ -2280,6 +2280,9 @@ function isPersonalEmailDomain(domain) {
   const brand = getDomainWithoutSuffix2(d);
   return !!brand && PERSONAL_MAIL_BRANDS.has(brand);
 }
+var VERY_COMMON_GIVEN = new Set(
+  "james john robert michael william david richard joseph thomas charles christopher chris daniel dan matthew matt anthony mark donald steven steve paul andrew andy joshua josh kevin brian george edward ryan jason jacob eric jonathan justin brandon benjamin ben samuel sam alex alexander nicholas nick tyler kyle adam aaron nathan mary patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy lisa margaret betty sandra ashley emily michelle amanda melissa stephanie rebecca laura emma olivia sophia hannah grace rachel anna jessie amy kim katie lauren megan jasmine nicole priya rahul amit raj ravi rohan arjun vikram neha pooja anjali sanjay ankit aditya wei li ming jun yan hui jing ying lei hao yu xin min ji hyun jin young seung mohammed muhammad mohammad ahmed ali omar hassan fatima aisha jose juan carlos luis maria ana jorge miguel".split(/\s+/)
+);
 
 // supabase/functions/_shared/research/guards.ts
 function norm(s) {

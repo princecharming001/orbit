@@ -1,14 +1,15 @@
 /**
  * With pacing off (PACING_ENABLED in core, docs/pacing.md): the emails the student scheduled themselves, by day, each
  * with Send now, Change (another time) and Cancel; a send Orbit timed before waits for the student ("Waiting") with
- * Send now and Cancel. Moving to the next day and the daily-limit note are pacing's and stay off.
+ * Send now and Cancel. Moving to the next day and the daily-limit note are pacing's and stay off. A LinkedIn follow-up
+ * approved with its connection request says when it goes ("Sends about 3:45 pm, after Bach accepted"), with Cancel.
  *
  * Drafts, Scheduled (plan 38 §C): one line with how many emails and LinkedIn messages wait and Cancel all, then the
  * messages by day with the time each one goes, and on each row Send now, Move to the next day and Cancel. The LinkedIn
  * ones are those Send to many's one click paced, one at a time. A day says the daily limit only when it has reached it.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
-import { draftKindLabel, PACING_ENABLED } from '@orbit/core';
+import { afterAcceptScheduledLine, draftKindLabel, PACING_ENABLED, sendsAfterAccept } from '@orbit/core';
 import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -35,6 +36,8 @@ export function Queue({
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
+  // the scheduled message opened to read, all of it (a row shows one line)
+  const [reading, setReading] = useState<string>();
   const [cap, setCap] = useState(15);
   const [liCap, setLiCap] = useState(10);
   useEffect(() => {
@@ -159,13 +162,42 @@ export function Queue({
                         </Link>
                         {p && <PersonCompanyLogo person={p} size={13} />}
                         {o.channel === 'linkedin' && <ChannelMark channel="linkedin" size={13} />}
-                        <span className="text-[12px] text-ink-3 truncate">
-                          {draftKindLabel(o.kind, p && lastTouch(p))}
-                        </span>
+                        {!sendsAfterAccept(o) && (
+                          <span className="text-[12px] text-ink-3 truncate">
+                            {draftKindLabel(o.kind, p && lastTouch(p))}
+                          </span>
+                        )}
                       </div>
-                      <p className="text-[12.5px] text-ink-3 truncate">
-                        {o.subject || (o.bodyFinal ?? o.bodyDraft)}
-                      </p>
+                      {sendsAfterAccept(o) && (
+                        // a LinkedIn follow-up the student approved with the request: on its own after the accept,
+                        // on its own line so the name keeps its room on a phone
+                        <p className="text-[12.5px] text-ink-2" data-testid="scheduled-after-accept">
+                          {afterAcceptScheduledLine(
+                            p?.firstName || p?.displayName || 'they',
+                            new Date(o.sendAt!),
+                            user.timezone || undefined,
+                          )}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setReading((id) => (id === o.id ? undefined : o.id))}
+                        aria-expanded={reading === o.id}
+                        aria-label={`${reading === o.id ? 'Fold' : 'Read'} the message to ${p?.firstName ?? 'them'}`}
+                        className="block w-full rounded-[6px] text-left text-[12.5px] text-ink-3 hover:text-ink-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 pointer-coarse:min-h-11"
+                        data-testid="scheduled-text"
+                      >
+                        {reading === o.id ? (
+                          <span className="block text-ink-2" data-testid="scheduled-whole">
+                            {o.subject && <span className="block font-medium text-ink">{o.subject}</span>}
+                            <span className="block whitespace-pre-wrap text-[13px] leading-relaxed">
+                              {o.bodyFinal ?? o.bodyDraft}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="block truncate">{o.subject || (o.bodyFinal ?? o.bodyDraft)}</span>
+                        )}
+                      </button>
                     </div>
                     <span className="flex items-center gap-0.5 shrink-0">
                       <Button

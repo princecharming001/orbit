@@ -264,7 +264,9 @@ test.describe('a free LinkedIn account out of notes', () => {
     await expect(card.getByRole('button', { name: 'Try again' })).toHaveCount(0);
 
     await blank.click();
-    await expect(page.getByText('Request sent. Your message waits until Jane accepts.')).toBeVisible({
+    await expect(
+      page.getByText('Request sent. Your message goes about 5 minutes after Jane accepts.'),
+    ).toBeVisible({
       timeout: 20_000,
     });
     // one request, with the note kept for after: no message, no second request, no LinkedIn tab

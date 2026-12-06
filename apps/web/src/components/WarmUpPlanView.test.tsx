@@ -274,6 +274,15 @@ describe('the warm-up plan', () => {
     expect(rows.map((r) => r.kind)).toEqual(['view_profile', 'react_post', 'message']);
     // already connected: only the first message is left to send
     expect(rows.at(-1)?.text).toBe('Your first message is ready for you to send');
+    // not a connection, but a LinkedIn conversation with them is open: no connection request step either
+    const chat2 = { stage: 'warming' as const, warmUp: planFromRun(runningRun(null, false), 'priya-rao') };
+    const who = { firstName: 'Priya', displayName: 'Priya Rao' };
+    expect(
+      warmUpPlanRows({ chat: chat2, person: who, messageable: true, now: new Date(), tz: TZ }).at(-1)?.text,
+    ).toBe('Your first message is ready for you to send');
+    expect(warmUpPlanRows({ chat: chat2, person: who, now: new Date(), tz: TZ }).at(-1)?.text).toBe(
+      'Your connection request and first message are ready for you to send',
+    );
   });
 
   it("says the day and the time in the student's time zone", () => {

@@ -132,7 +132,7 @@ describe('Writing style: the example and the controls that change it', () => {
     unmount();
   }, 30_000);
 
-  it('applies typed feedback and a fix from the review', async () => {
+  it('applies typed feedback', async () => {
     const { host, unmount } = await mount();
     await type(host, 'never say "circle back"');
     await click(q(host, 'coach-apply'));
@@ -140,14 +140,8 @@ describe('Writing style: the example and the controls that change it', () => {
     expect(q(host, 'coach-log')?.textContent).toMatch(/never say "circle back"/);
     expect(q(host, 'style-saved')?.textContent).toContain('never say "circle back"');
 
-    const fix = host.querySelector('[data-testid^="coach-fix-"]');
-    if (fix) {
-      const n = (await styleTuningLog(user.id)).length;
-      await click(fix);
-      const log = await styleTuningLog(user.id);
-      expect(log.length).toBe(n + 1);
-      expect(log[0]!.by).toBe('coach');
-    }
+    // the "things to change in what you sent" review is gone on purpose: nothing to fix there
+    expect(host.querySelector('[data-testid="coach-review"]')).toBeNull();
     unmount();
   }, 30_000);
 });

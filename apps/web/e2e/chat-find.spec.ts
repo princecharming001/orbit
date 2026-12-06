@@ -166,16 +166,13 @@ test.describe('someone the student already knows', () => {
     const turn = page.getByTestId('turn-assistant').last();
     await expect(turn).toContainText('You already know Daniel Okafor', { timeout: 60_000 });
     await expect(turn).toContainText('have not heard back');
-    // every name on a route opens that person's profile
+    // every name on a route opens that person's profile: the open route by full names, the others by first names
     const routes = page.getByTestId('result-routes').last();
     await expect(routes.getByRole('link', { name: 'Maya Chen' }).first()).toHaveAttribute(
       'href',
       /\/people\//,
     );
-    await expect(routes.getByRole('link', { name: 'Amara Adeyemi' }).first()).toHaveAttribute(
-      'href',
-      /\/people\//,
-    );
+    await expect(routes.getByRole('link', { name: /^Amara/ }).first()).toHaveAttribute('href', /\/people\//);
     await shot(page, 'already-know-1280');
   });
 });

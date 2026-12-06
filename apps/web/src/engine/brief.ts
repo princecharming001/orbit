@@ -72,6 +72,7 @@ import {
   retireIntroductionQuestion,
   staleIntroductionQuestion,
 } from './introductions';
+import { messageableOnLinkedIn } from './linkedinReach';
 import { mailAddress } from './mailAddress';
 import { noteMatchCandidate } from './notes';
 import { isNonPerson, peopleActedOn } from './people';
@@ -1136,7 +1137,9 @@ export async function buildDraftContext(
       isAlumni: person.isAlumni,
       relationshipType: person.relationshipType,
       strength: person.strength,
-      linkedinConnected: !!person.linkedinConnectedOn,
+      // LinkedIn lets the student write to them: a connection, or a conversation already open with them, whatever
+      // their degree (the one rule, core linkedin/reach.ts). Only a real connection has a date
+      linkedinConnected: await messageableOnLinkedIn(person),
       linkedinConnectedAt: person.linkedinConnectedOn,
       previousOrg: previous?.nameRaw,
       previousTitle: previous?.title,
@@ -1312,10 +1315,11 @@ function bodyFor(
   out: ReturnType<typeof generateDraft>,
   channel: 'gmail' | 'linkedin',
   kind: MessageKind,
+  /** LinkedIn lets the student write to them (`messageableOnLinkedIn`): a connection, or an open conversation */
   connected: boolean,
 ): string {
-  // LinkedIn: the short version for people we are not connected to; a message otherwise. What is saved then goes
-  // through orbitWords (connectionNote.ts): a draft that goes as a connection note is at most 200 characters
+  // LinkedIn: the short version for someone the student cannot write to yet; a message otherwise. What is saved then
+  // goes through orbitWords (connectionNote.ts): a draft that goes as a connection note is at most 200 characters
   if (channel === 'linkedin' && kind === 'outreach' && out.bodyShort && !connected) return out.bodyShort;
   return out.body;
 }
@@ -1353,7 +1357,7 @@ export async function draftForSuggestion(
   const chat = s.chatId && kind !== 'report_back' ? await db.chats.get(s.chatId) : undefined;
   const { externalThreadId, inReplyTo } = channel === 'linkedin' ? {} : await threadFor(kind, chat, ctx);
   const words = await orbitWords(
-    bodyFor(out, channel, kind, !!person.linkedinConnectedOn),
+    bodyFor(out, channel, kind, await messageableOnLinkedIn(person)),
     { channel },
     person,
     kind,
@@ -1488,7 +1492,7 @@ export async function draftMessage(
   const words = grouped
     ? { body: grouped }
     : await orbitWords(
-        forGoal ? forGoal.body : bodyFor(out, written, kind, !!person.linkedinConnectedOn),
+        forGoal ? forGoal.body : bodyFor(out, written, kind, await messageableOnLinkedIn(person)),
         { channel: written },
         person,
         kind,
@@ -1619,7 +1623,7 @@ export async function regenerateDraft(
     subject: msg.externalThreadId || merged ? msg.subject : (out.subject ?? msg.subject),
     bodyDraft: (
       await orbitWords(
-        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, !!person.linkedinConnectedOn),
+        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, await messageableOnLinkedIn(person)),
         msg,
         person,
         msg.kind,
@@ -1703,6 +1707,9 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
       stale.push(s);
   }
   await retireSuggestions(stale, 'different_linkedin_profiles', now);
+  // a question that is still open is not a card any more either: it waits on People, not in the brief
+  const quiet = cards.filter((s) => !stale.includes(s));
+  await retireSuggestions(quiet, 'duplicates_on_people_page', now);
   return closed + stale.length;
 }
 
@@ -1746,7 +1753,7 @@ export async function fillWhyThemGaps(user: User, now = new Date()): Promise<num
       subject: d.externalThreadId ? d.subject : (out.subject ?? d.subject),
       bodyDraft: (
         await orbitWords(
-          bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+          bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, await messageableOnLinkedIn(person)),
           d,
           person,
           d.kind,
@@ -1799,7 +1806,7 @@ export async function refreshPendingDrafts(
       chat,
     );
     const { body } = await orbitWords(
-      bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+      bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, await messageableOnLinkedIn(person)),
       d,
       person,
       d.kind,
@@ -1854,7 +1861,7 @@ export async function refreshDatedDrafts(user: User, now = new Date()): Promise<
       );
       if (out.needsInput.length > (d.needsInput?.length ?? 0)) continue;
       const { body } = await orbitWords(
-        bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+        bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, await messageableOnLinkedIn(person)),
         d,
         person,
         d.kind,
@@ -2077,40 +2084,10 @@ async function addConfirmationCards(userId: string, now: Date): Promise<void> {
       await retireSuggestions(shown, 'different_linkedin_profiles', now);
       continue;
     }
-    // a guess with little behind it (different first names, no shared address) waits behind "can wait"; it does not
-    // take one of the few spots in the brief
-    const lower = (x?: string) => (x ?? '').trim().toLowerCase();
-    const emails = new Set([a.primaryEmail, ...a.emails].filter(Boolean).map((e) => lower(e)));
-    const sharedEmail = [b.primaryEmail, ...b.emails].some((e) => e && emails.has(lower(e)));
-    const weak = !sharedEmail && lower(a.firstName) !== lower(b.firstName);
-    // different first names and different employers: the guess argues against itself, so it is not asked at all
-    const orgA = lower(a.currentOrganizationRaw);
-    const orgB = lower(b.currentOrganizationRaw);
-    if (weak && orgA && orgB && orgA !== orgB) {
-      const shown = await db.suggestions.where('dedupeKey').equals(`merge:${m.id}`).toArray();
-      await retireSuggestions(shown, 'weak_merge_guess', now);
-      continue;
-    }
-    await upsertSuggestions(
-      userId,
-      [
-        {
-          kind: 'confirm_merge',
-          personId: a.id,
-          dedupeKey: `merge:${m.id}`,
-          reasonText: `Are ${a.displayName} and ${b.displayName} the same person?`,
-          signals: { score: m.score },
-          payload: { mergeId: m.id, otherPersonId: b.id },
-          urgency: 0.4,
-          goalRelevance: 0.3,
-          confidence: m.score,
-          priorityScore: 0.25,
-        },
-      ],
-      now,
-      undefined,
-      { deferred: weak },
-    );
+    // the question itself is never a card (not in the morning deck, not in Today, not counted): the few Orbit cannot
+    // decide wait quietly on People (engine/people.ts `openDuplicateQuestions`). A card older versions made is closed.
+    const shown = await db.suggestions.where('dedupeKey').equals(`merge:${m.id}`).toArray();
+    await retireSuggestions(shown, 'duplicates_on_people_page', now);
   }
   const unmatched = await db.notes
     .where('userId')

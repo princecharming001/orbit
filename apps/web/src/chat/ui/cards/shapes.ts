@@ -326,8 +326,20 @@ export interface RouteView {
   bandLabel?: string;
   score: number;
   names: string[];
-  /** the people on the route in order, with the LinkedIn profile to open when Orbit has it */
-  hops: { id?: string; name: string; linkedinUrl?: string }[];
+  /**
+   * the people on the route in order, with the LinkedIn profile to open when Orbit has it, and what each hop rests on
+   * as the tool said it (how well the pair knows each other, the evidence in words), for the Map's route card
+   */
+  hops: {
+    id?: string;
+    name: string;
+    linkedinUrl?: string;
+    tie?: number;
+    kind?: string;
+    how?: string;
+    band?: 'close' | 'know' | 'connected' | 'unclear';
+    fading?: boolean;
+  }[];
   text: string[];
   /** plan 43 §3.7: the platforms a hop rests on (Instagram, X), named on the row */
   platforms: ('instagram' | 'x')[];
@@ -336,6 +348,9 @@ export interface RouteView {
   /** a direct route to someone the student knows only slightly */
   cold?: boolean;
 }
+
+/** How well the two people on a hop know each other, as the routes say it. */
+const HOP_BANDS = ['close', 'know', 'connected', 'unclear'] as const;
 
 /** Which platform a hop rests on, from its kind or, for older answers, its words. */
 function hopPlatform(h: Record<string, unknown>): 'instagram' | 'x' | undefined {
@@ -397,8 +412,11 @@ export function readRoutes(d: unknown): {
   routes: RouteView[];
   stories: string[];
   warmIntros: WarmIntro[];
-  /** the student knows them themselves (the server's word on it), so no introduction is needed */
-  direct?: { band?: string; text?: string };
+  /**
+   * the student knows them themselves (Warm or better), so no introduction is needed: their tie out of 100 when the
+   * tool gave it, the same number as on the person's page and the Map
+   */
+  direct?: { band?: string; text?: string; score?: number };
   /** the lookup failed for this person */
   failed?: boolean;
 } {
@@ -422,7 +440,18 @@ export function readRoutes(d: unknown): {
           str(h.toLinkedin) ??
           (isPerson(p) ? p.linkedinUrl : undefined) ??
           (id && id === to?.id ? to?.linkedinUrl : undefined);
-        return { id, name, linkedinUrl };
+        const said = str(h.band);
+        const band = HOP_BANDS.find((b) => b === said);
+        return {
+          id,
+          name,
+          linkedinUrl,
+          ...((num(h.tie) ?? num(h.weight)) !== undefined ? { tie: num(h.tie) ?? num(h.weight) } : {}),
+          ...((str(h.kind) ?? str(h.type)) ? { kind: str(h.kind) ?? str(h.type) } : {}),
+          ...((str(h.how) ?? str(h.text)) ? { how: str(h.how) ?? str(h.text) } : {}),
+          ...(band ? { band } : {}),
+          ...(h.fading === true ? { fading: true } : {}),
+        };
       });
       return {
         band: str(r.band),
@@ -446,7 +475,13 @@ export function readRoutes(d: unknown): {
       .filter(present),
     warmIntros,
     ...(o.direct && typeof o.direct === 'object'
-      ? { direct: { band: str(obj(o.direct).band), text: str(obj(o.direct).text) } }
+      ? {
+          direct: {
+            band: str(obj(o.direct).band),
+            text: str(obj(o.direct).text),
+            ...(num(obj(o.direct).score) !== undefined ? { score: num(obj(o.direct).score) } : {}),
+          },
+        }
       : {}),
     ...(o.failed === true ? { failed: true } : {}),
   };

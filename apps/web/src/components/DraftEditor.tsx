@@ -1,12 +1,14 @@
 import type { DraftNeed, OutboundMessage, Person } from '@orbit/core';
 import {
+  afterAcceptApproved,
+  afterAcceptEdited,
   afterAcceptState,
+  afterAcceptStepLine,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   fitConnectionNote,
   LINKEDIN_NOTE_MAX,
   LINKEDIN_NOTE_TARGET,
-  MAX_WORDS,
   MESSAGE_KIND_LABELS,
   placeholderIn,
   plainWhyThem,
@@ -14,7 +16,6 @@ import {
   suggestedWhyThem,
   WHY_THEM,
   WHY_THEM_GAP,
-  wordsIn,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Copy } from 'lucide-react';
@@ -22,7 +23,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { addressNote } from '../engine/addressNote';
-import { defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
+import { approveAfterAccept, defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from '../engine/blankRequest';
 import { regenerateDraft } from '../engine/brief';
 import { researchOpeners } from '../engine/deepResearch';
@@ -30,6 +31,7 @@ import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts'
 import { saysAttached } from '../engine/files';
 import { enableGmailSend } from '../engine/integrations';
 import { linkedInSendWay } from '../engine/linkedinLive';
+import { linkedinFactsForMany } from '../engine/linkedinReach';
 import {
   LINKEDIN_BLOCKS,
   linkedinSendError,
@@ -298,6 +300,15 @@ export function DraftEditor({
     () => db.chats.where('personId').equals(draft.personId).toArray(),
     [draft.personId],
   );
+  // what Orbit knows about LinkedIn with them (their conversations there, Orbit's chats): the one rule reads it to
+  // tell a message from a connection note (core linkedin/reach.ts). Undefined while it is read.
+  const linkedinFacts = useLiveQuery(
+    async () =>
+      draft.channel === 'linkedin'
+        ? ((await linkedinFactsForMany(draft.userId, [draft.personId])).get(draft.personId) ?? {})
+        : {},
+    [draft.channel, draft.userId, draft.personId],
+  );
   // a second favour asked of the same person while the first is still waiting (a referral ask and an intro ask)
   const otherAsk = useLiveQuery(
     () =>
@@ -404,8 +415,6 @@ export function DraftEditor({
       clearTimeout(t);
     };
   }, [user, draft, body, subject]);
-  const wc = wordsIn(body);
-  const max = MAX_WORDS[draft.kind];
   const edited = body.trim() !== draft.bodyDraft.trim();
   const isLinkedIn = draft.channel === 'linkedin';
   // an address Orbit built or guessed for them: said beside it, quietly, before anything is sent
@@ -413,7 +422,10 @@ export function DraftEditor({
   // a message kept for after a request (engine/blankRequest): waiting for them to accept, or ready now they have.
   // Either way it is a message, not a note: no note cap, and never a second request.
   const afterAccept = afterAcceptState(draft, person ?? undefined);
-  const connectionNote = !afterAccept && isConnectionNote(draft, person ?? undefined, chats ?? []);
+  // someone the student can already write to (a connection, or an open conversation, whatever their degree) gets
+  // one plain message: no note, no follow-up step, no note limit. Not called a note until the facts are read.
+  const connectionNote =
+    !afterAccept && !!linkedinFacts && isConnectionNote(draft, person ?? undefined, linkedinFacts);
   // what Reset goes back to: Orbit's text, and a connection note of Orbit's is never over 200 characters
   const suggested = connectionNote ? fitConnectionNote(draft.bodyDraft) : draft.bodyDraft;
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
@@ -517,21 +529,49 @@ export function DraftEditor({
       setRequesting(false);
     }
   };
+  // an edited follow-up: the student's own press approves the new words to go on their own once they accept
+  const reapprove = async () => {
+    if (!user) return;
+    setError(undefined);
+    setRequesting(true);
+    try {
+      const r = await approveAfterAccept(user, draft.id, body);
+      if (!r.ok) return setError(r.error);
+      toast.push({ text: `It sends on its own about 5 minutes after ${first} accepts.`, tone: 'good' });
+    } finally {
+      setRequesting(false);
+    }
+  };
   // the line that says where a kept message stands, or why the request with no note is offered
   const requestLine: ReactNode | undefined =
-    afterAccept === 'waiting' ? (
+    afterAccept === 'waiting' && afterAcceptApproved({ ...draft, bodyFinal: body }) ? (
+      <>Request sent. This sends on its own about 5 minutes after {firstLink} accepts.</>
+    ) : afterAccept === 'waiting' && afterAcceptEdited({ ...draft, bodyFinal: body }) ? (
+      <>
+        You changed this, so it waits for your tap once {firstLink} accepts.{' '}
+        <button
+          type="button"
+          className="underline underline-offset-2 hover:text-ink disabled:opacity-50"
+          disabled={busy || requesting || offline || !body.trim()}
+          onClick={() => void reapprove()}
+          data-testid="draft-after-accept-reapprove"
+        >
+          Send it on its own
+        </button>
+      </>
+    ) : afterAccept === 'waiting' ? (
       <>Request sent. This message waits until {firstLink} accepts.</>
     ) : afterAccept === 'accepted' ? (
       <>{firstLink} accepted your request. Your message is ready.</>
     ) : savesForLater && trouble !== 'already_invited' ? (
       <>
-        You already have a request out to {firstLink}. LinkedIn takes no second one, so this waits until they
-        accept.
+        You already have a request out to {firstLink}. LinkedIn takes no second one, so this goes about 5
+        minutes after they accept.
       </>
     ) : offerBlank && !trouble ? (
       <>
-        Your notes look used up this month. Send the request without one, and this waits until {firstLink}{' '}
-        accepts.
+        Your notes look used up this month. Send the request without one, and this goes about 5 minutes after{' '}
+        {firstLink} accepts.
       </>
     ) : undefined;
   const pickBlank =
@@ -1204,11 +1244,6 @@ export function DraftEditor({
               </span>
             )}
             {note && pickBlank}
-            {wc > max && (
-              <span className="tabular text-warn" data-testid="draft-word-count">
-                {wc} words, aim for {max}
-              </span>
-            )}
             {edited && (
               <button
                 type="button"
@@ -1456,11 +1491,6 @@ export function DraftEditor({
             onConfirm={setAttached}
             part="actions"
           />
-        )}
-        {wc > max && (
-          <span className="tabular text-warn" data-testid="draft-word-count">
-            {wc} words (aim for {max} or fewer)
-          </span>
         )}
         {isLinkedIn && connectionNote && (
           <span
@@ -2074,7 +2104,9 @@ export function noteGoes(sendsNow: boolean | undefined): string {
 
 /**
  * A connection note and the follow-up after it (the chat's LinkedIn card): step 1 is the note, sent now; step 2 is the
- * ask, kept until they accept, then drafted for a tap (engine/afterAccept.ts). LinkedIn never sends on its own.
+ * ask, kept until they accept (engine/afterAccept.ts). When Orbit sends the note, the same Send approves step 2's words
+ * to go on their own about 5 minutes after they accept (core linkedin/afterAccept.ts); when the student sends the note
+ * on LinkedIn themselves, step 2 is drafted for a tap once they accept.
  */
 function AfterAcceptSteps({
   draft,
@@ -2102,10 +2134,12 @@ function AfterAcceptSteps({
   );
   const [follow, setFollow] = useState<string>();
   const shown = follow ?? (kept ? kept.text : defaultFollowUp(first, person?.currentOrganizationRaw));
-  // the follow-up is kept from the start, so a note sent without touching step 2 still gets it
+  // the follow-up is kept from the start, so a note sent without touching step 2 still gets it. Only once the person
+  // is read: the default greets them by name, and the press that sends the note approves these exact words
+  const named = !!person;
   useEffect(() => {
-    if (kept === false) void saveFollowUp(draft.personId, shown, draft.id);
-  }, [kept === false, draft.id]);
+    if (kept === false && named) void saveFollowUp(draft.personId, shown, draft.id);
+  }, [kept === false, named, draft.id]);
   const she = first;
   // the follow-up reads whole as well, like the note above it
   useFitHeight(`${bodyId}-follow`, [shown]);
@@ -2148,16 +2182,25 @@ function AfterAcceptSteps({
           <Textarea
             id={`${bodyId}-follow`}
             value={shown}
-            onChange={(e) => setFollow(e.target.value)}
+            onChange={(e) => {
+              // kept as it is typed: the press that sends the note approves these exact words
+              setFollow(e.target.value);
+              void saveFollowUp(draft.personId, e.target.value, draft.id);
+            }}
             onBlur={() => void saveFollowUp(draft.personId, shown, draft.id)}
             rows={3}
             className="mt-1 resize-none !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0"
             aria-label="Follow up after they accept"
             data-testid="draft-follow-up"
           />
-          <p className="text-[12px] text-ink-3">
-            When {she} accepts, Orbit drafts this for you. It goes on your tap.
-          </p>
+          {/* nothing while Orbit is still finding out how the note goes, so the line never flips */}
+          {sendsNow !== undefined && (
+            <p className="text-[12px] text-ink-3" data-testid="draft-follow-up-line">
+              {sendsNow
+                ? afterAcceptStepLine(she)
+                : `When ${she} accepts, Orbit drafts this for you. It goes on your tap.`}
+            </p>
+          )}
         </div>
       </li>
     </ol>

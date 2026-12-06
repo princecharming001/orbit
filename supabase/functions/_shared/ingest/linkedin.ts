@@ -15,6 +15,7 @@
 import { normalizeLinkedInUrl } from '@orbit/core/text/normalize';
 import type { Db } from '../db.ts';
 import { parseHeadline, type UnipileRelation, unipileTime } from '../providers/unipileSync.ts';
+import type { Queue } from '../queue.ts';
 import { readyAfterAccept } from '../sending/requests.ts';
 import { keepChatTimesQuietly } from './chatTimes.ts';
 import { recountThread } from './gmail.ts';
@@ -55,6 +56,8 @@ export async function ingestRelations(
   userId: string,
   relations: RelationInput[],
   now: Date,
+  /** the send queue: a follow-up the student approved with the request is queued for a few minutes after the accept */
+  opts: { queue?: Queue } = {},
 ): Promise<{ byMember: Map<string, string>; created: number }> {
   const items: Incoming[] = relations.map((r) => {
     const { title, company } = parseHeadline(r.headline);
@@ -93,8 +96,18 @@ export async function ingestRelations(
     const { title, company } = parseHeadline(r.headline);
     if (company) await upsertCurrentEmployment(db, userId, pid, company, title, 'linkedin', now);
   }
-  // a connection is an accepted request: a message kept for after they accept is ready to send now (never sent here)
-  await readyAfterAccept(db, userId, [...new Set(byMember.values())], now);
+  // a connection is an accepted request: a message kept for after they accept is ready to send now, or, approved
+  // with the request, goes a few minutes after the accept (sending/requests.ts; never sent here)
+  await readyAfterAccept(
+    db,
+    userId,
+    relations.flatMap((r) => {
+      const personId = byMember.get(r.memberId);
+      return personId ? [{ personId, acceptedAt: r.connectedAt ?? null }] : [];
+    }),
+    now,
+    { queue: opts.queue },
+  );
   return { byMember, created: res.created.size };
 }
 

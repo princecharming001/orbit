@@ -9,6 +9,7 @@ import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
 import { Avatar, cx, LinkedInMark, PickCircle } from '../../../ui';
 import { type NextStep, StepPill } from './parts';
+import { useOfferSteps } from './Suggestions';
 import { useStepGo } from './stepGo';
 
 /** "Co-Founder at Turnstone (YC W26)": the words without the batch, and the batch as its own tag. */
@@ -347,8 +348,8 @@ export function useRowFold<T>(rows: T[], fold = 8) {
 }
 
 /**
- * The foot of a people card: "Show all", then either what to do with the picked people or the card's next steps.
- * Hidden when there is nothing to put in it.
+ * The foot of a people card: "Show all", then what to do with the picked people. The card's next steps are its
+ * turn's suggestion pills; only a card drawn outside a turn keeps them here. Hidden when there is nothing to put in it.
  */
 export function PeopleFooter({
   fold,
@@ -356,7 +357,7 @@ export function PeopleFooter({
   picked,
   onClear,
   pickedSteps,
-  steps,
+  steps: offered,
   send,
 }: {
   fold: { folds: boolean; open: boolean; toggle: () => void };
@@ -367,6 +368,10 @@ export function PeopleFooter({
   steps: NextStep[];
   send: (text: string) => Promise<void> | void;
 }) {
+  // in a chat turn the steps are the turn's suggestion pills, under the answer; with people picked, the bar here
+  // says what to do with them instead
+  const handed = useOfferSteps(picked > 0 ? [] : offered, send);
+  const steps = handed ? [] : offered;
   if (!fold.folds && !picked && !steps.length) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 border-t border-line-2 px-3 py-2">
@@ -417,7 +422,7 @@ export function PeopleFooter({
           <div
             className="flex flex-wrap items-center gap-1.5"
             role="group"
-            aria-label="Next steps"
+            aria-label="Suggestions"
             data-testid="next-steps"
           >
             {steps.slice(0, 3).map((s) => (

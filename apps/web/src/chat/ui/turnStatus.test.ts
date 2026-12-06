@@ -39,7 +39,7 @@ describe('a working turn reads as one status line until the answer starts', () =
       currentStep([
         { type: 'web', id: 'w', query: 'Stripe interns', sources: [], status: 'searching' } as Block,
       ]),
-    ).toBe('Searching the web for Stripe interns');
+    ).toBe('');
     expect(
       currentStep([
         tool({

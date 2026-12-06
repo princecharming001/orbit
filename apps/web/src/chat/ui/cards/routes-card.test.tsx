@@ -76,27 +76,27 @@ describe('the routes card shows warm intros', () => {
       href: '/map?reach=p1',
     });
     const card = $('[data-testid="result-routes"]')!;
-    expect(card.textContent).toMatch(/Routes to Daniel/);
-    // the warm intro runs along the same chain as the route: one row carries both, not two lists saying it twice
-    const rows = $$('[data-testid="warm-intro"]');
+    expect(card.querySelector('[data-testid="routes-person-name"]')?.textContent).toBe('Daniel Okafor');
+    // the warm intro runs along the same chain as the route: one route card carries both, not two lists saying it twice
+    const rows = $$('[data-testid="reach-path"]');
     expect(rows).toHaveLength(1);
     expect($('[data-testid="warm-intros"]')).toBeNull();
     const row = rows[0]!;
-    expect(row.textContent).toContain('Maya Chen');
+    // the route drawn as the Map draws it: You, Maya, Daniel, each name opening their page
+    expect(
+      [...row.querySelectorAll('[data-testid="reach-hop-name"]')].map((a) => a.getAttribute('href')),
+    ).toEqual(['/people/p9', '/people/p1']);
     // how far it goes in plain words, never "warm" or "good" (audit F-15): Maya is one step from Daniel
-    expect(row.textContent).toContain('Knows them');
-    expect(row.textContent).not.toMatch(/warm|good/);
-    expect(row.textContent).toContain('You → Maya Chen → Daniel Okafor');
-    // why it goes through Maya: a tooltip by default, a grey line once explanations are on
-    expect(row.textContent).not.toContain('Worked together at Stripe');
-    expect(row.querySelector('[title*="Worked together at Stripe"]')).not.toBeNull();
-    // the introducer opens their profile; no raw warmth number is shown
-    expect(row.querySelector('a')?.getAttribute('href')).toBe('/people/p9');
+    expect(row.querySelector('[data-testid="reach-village"]')?.textContent).toContain(
+      'Warm-intro service: knows them',
+    );
+    expect(row.textContent).not.toMatch(/\bwarm\b|\bgood\b/);
+    // no raw warmth number is shown: the ring is the route's own number, as on the Map
     expect(card.textContent).not.toMatch(/0\.74|74/);
-    // the next step asks the first person on the best route for the intro
-    // the ask sits on the route's own row, as one press (one tidy list)
+    expect(row.querySelector('[data-testid="reach-path-score"]')?.getAttribute('data-score')).toBe('40');
+    // the ask sits on the route's own card, as one press
     const ask = row.querySelector('[data-role="route-ask"]');
-    expect(ask?.textContent).toBe('Ask Maya');
+    expect(ask?.textContent).toBe('Ask Maya for an intro');
     expect(ask?.getAttribute('title')).toMatch(/Maya/);
   });
 
@@ -118,7 +118,7 @@ describe('the routes card shows warm intros', () => {
         'No route to Daniel Okafor through people you know yet. 2 warm intros too, the best through Lee Park (warm).',
     });
     expect($('[data-testid="result-routes"]')).not.toBeNull();
-    expect($('[data-testid="result-routes"]')!.textContent).toMatch(/No route to Daniel Okafor/);
+    expect($('[data-testid="result-routes"]')!.textContent).toMatch(/No warm route yet/);
     expect($$('[data-testid="warm-intro"]').map((r) => r.textContent)).toEqual([
       expect.stringContaining('Lee ParkKnows them'),
       expect.stringContaining('Ana RuizKnows them'),
@@ -149,37 +149,5 @@ describe('the routes card shows warm intros', () => {
     expect($('[data-testid="result-company"] [data-testid="warm-intros-map"]')?.getAttribute('href')).toMatch(
       /\/map\?reach=1&company=Stripe/,
     );
-  });
-});
-
-describe('a route row on a phone (CA-23)', () => {
-  it('keeps the name when the word for how strong it is is long: the word wraps under it, the path gets two lines', async () => {
-    await render({
-      kind: 'routes',
-      data: {
-        ui: {
-          target,
-          routes: [
-            {
-              band: 'weak',
-              cold: true,
-              score: 0.2,
-              hops: [{ from: 'you', to: 'Daniel Okafor', toId: 'p1', how: 'Connected on LinkedIn' }],
-            },
-          ],
-        },
-        forModel: {},
-      },
-      summary: '1 route to Daniel Okafor.',
-    });
-    const line = $('[data-testid="route-name-line"]')!;
-    expect(line.className).toContain('flex-wrap');
-    expect(line.textContent).toContain('Daniel Okafor');
-    expect(line.textContent).toContain('you know them a little');
-    // the word is not held at full width beside the name, so the name is never squeezed out
-    const word = [...line.querySelectorAll('span')].find((x) => x.textContent === 'you know them a little')!;
-    expect(word.className).not.toContain('shrink-0');
-    const path = $$('[data-testid="route"] div').find((d) => d.textContent?.startsWith('You →'))!;
-    expect(path.className).toContain('max-sm:line-clamp-2');
   });
 });

@@ -10,7 +10,18 @@ import type { SourceConnectResponse } from '@orbit/core/server/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ingestRelations } from '../../functions/_shared/ingest/linkedin.ts';
 import { forgetSwitches } from '../../functions/_shared/switches.ts';
-import { addPerson, api, fakeNet, jsonRes, type NetCall, signedInUser, UNIPILE } from '../helpers/agents.ts';
+import {
+  addPerson,
+  addThread,
+  api,
+  DAY,
+  fakeNet,
+  iso,
+  jsonRes,
+  type NetCall,
+  signedInUser,
+  UNIPILE,
+} from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
 let t: TestDb;
@@ -602,6 +613,41 @@ describe('POST /source/connect with keep', () => {
     expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
   });
 
+  it('a conversation already open with them, whatever their degree: no request, and the words stay a plain message', async () => {
+    const s = await setup();
+    const p = await inPeople(s, 'Robert Bly');
+    // not a connection, but they have written to the student on LinkedIn
+    await addThread(
+      t,
+      s.userId,
+      p.personId,
+      [
+        {
+          direction: 'out',
+          at: iso(40 * DAY),
+          body: 'Hi Robert, I applied to the analyst role on your team.',
+        },
+        { direction: 'in', at: iso(39 * DAY), body: 'Thanks for reaching out. Happy to help.' },
+      ],
+      { provider: 'linkedin', externalId: 'chat-robert-bly' },
+    );
+    const draftId = crypto.randomUUID();
+    const r = await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      sent: false,
+      code: 'can_message',
+      reason: 'You already have a LinkedIn conversation with them, so no request was sent. Saved to People.',
+    });
+    expect(r.body.kept).toBeUndefined();
+    // nothing was asked of LinkedIn, no request is marked, and the chat did not move to Warming up
+    expect(s.unipile()).toEqual([]);
+    expect(await s.markers()).toEqual([]);
+    expect((await s.chatOf(p.chatId)).stage).toBe('identified');
+    // the words are kept as a plain draft: no "waits until they accept" mark on them
+    expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: null, body: NOTE });
+  });
+
   it('LinkedIn refuses the request too (the weekly limit): nothing waits, and the answer says why', async () => {
     const s = await setup((c) =>
       c.url.endsWith('/api/v1/users/invite')
@@ -643,12 +689,12 @@ describe('POST /source/connect with keep', () => {
     expect(s.invites()).toHaveLength(1);
   });
 
-  it('when they accept (a new relation), the kept words become a ready draft with one notification; nothing is sent', async () => {
+  it('when they accept (a new relation), the words the press approved are set to go 5 to 15 minutes later, with one notification; nothing is sent then', async () => {
     const s = await setup();
     const p = await inPeople(s);
     const draftId = crypto.randomUUID();
     await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
-    const at = new Date('2026-12-04T15:00:00.000Z');
+    const at = new Date();
     const jane = {
       memberId: p.memberId,
       publicIdentifier: 'jane-rhee',
@@ -658,15 +704,23 @@ describe('POST /source/connect with keep', () => {
     };
     const r = await ingestRelations(t.db, s.userId, [jane], at);
     expect(r.byMember.get(p.memberId)).toBe(p.personId);
-    expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED, body: NOTE });
+    expect(await draftOf(draftId)).toMatchObject({ status: 'approved', error: null, body: NOTE });
+    const [due] = await t.db.sql<{
+      send_at: Date;
+    }>`select send_at from orbit.drafts where id = ${draftId}::uuid`;
+    const wait = due!.send_at.getTime() - at.getTime();
+    expect(wait).toBeGreaterThanOrEqual(5 * 60_000);
+    expect(wait).toBeLessThan(15 * 60_000);
     const notes = await t.db.sql<{ kind: string; title: string; body: string; link: string }>`
       select kind, title, body, link from orbit.notifications where user_id = ${s.userId}::uuid`;
     expect(notes).toEqual([
       {
         kind: 'system',
         title: 'Jane accepted your request',
-        body: 'Your message is ready to send.',
-        link: '/inbox',
+        body: expect.stringMatching(
+          /^Your follow up sends about \d{1,2}:\d{2} [ap]m\. Cancel it in Drafts, Scheduled\.$/,
+        ),
+        link: '/inbox?tab=scheduled',
       },
     ]);
     // the same relation again changes nothing and tells them once

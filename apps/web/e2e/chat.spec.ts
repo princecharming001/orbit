@@ -619,19 +619,14 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('result-draft').getByLabel('Message body')).toBeVisible();
   });
 
-  test('a web search shows what was searched and the sources as links, and the answer stands under it', async ({
-    page,
-  }) => {
+  test('a web search is never shown: no query or source links, only the answer', async ({ page }) => {
     await home(page);
     await ask(page, 'search the web');
     const turn = page.getByTestId('turn-assistant');
     await expect(turn).toContainText('opens its 2027 internships', { timeout: 30_000 });
-    const web = page.getByTestId('web-search');
-    await expect(web).toHaveCount(1);
-    await expect(web).toContainText('Stripe internship deadline 2027');
-    await expect(web.getByTestId('web-source')).toHaveCount(4);
-    await expect(web).toContainText('1 more');
-    // one search is not work to fold, and the answer carries no address: the chips do
+    await expect(page.getByTestId('web-search')).toHaveCount(0);
+    await expect(turn).not.toContainText('Stripe internship deadline 2027');
+    // one search is not work to fold, and the answer carries no address
     await expect(page.getByTestId('work-log')).toHaveCount(0);
     await expect(turn.locator('[data-testid="md"]')).not.toContainText('http');
     await shot(page, 'e2e-laptop-web-search');
@@ -647,7 +642,7 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('turn-error-reload')).toBeVisible();
   });
 
-  test('a turn that mixes a web search with lookups folds the lookups and keeps the search line', async ({
+  test('a turn that mixes a web search with lookups folds the lookups and shows no search line', async ({
     page,
   }) => {
     await home(page);
@@ -656,8 +651,8 @@ test.describe('Chat home', () => {
     await expect(turn).toContainText('you know two people there', { timeout: 30_000 });
     await expect(page.getByTestId('work-log')).toHaveCount(1);
     await expect(page.getByTestId('work-log')).toContainText('Looked through 2 things');
-    await expect(page.getByTestId('web-search')).toHaveCount(1);
-    await expect(page.getByTestId('web-search')).toContainText('Stripe layoffs 2026');
+    await expect(page.getByTestId('web-search')).toHaveCount(0);
+    await expect(turn).not.toContainText('Stripe layoffs 2026');
     // the person the answer is about stays beside it; the other lookups fold
     await expect(turn.getByTestId('result-people')).toHaveCount(0);
     await expect(turn.getByTestId('result-person')).toHaveCount(1);

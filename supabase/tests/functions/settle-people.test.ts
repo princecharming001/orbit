@@ -63,6 +63,20 @@ describe('as people come in', () => {
     expect(p!.primary_email).toBe('aadhyar@gmail.com');
   });
 
+  it('a common surname joins too when her mailbox spells her name (guptavni245@ for Avni Gupta)', async () => {
+    const { userId } = await signedInUser(t, { firstName: 'Kai' });
+    const li = await addPerson(t, userId, linkedIn('Avni Gupta', 'ACoAAA9'));
+    const r = await resolvePeople(
+      t.db,
+      userId,
+      [{ key: 'm', email: 'guptavni245@gmail.com', name: 'Avni Gupta', source: 'gmail' }],
+      { now },
+    );
+    expect(r.byKey.get('m')).toBe(li);
+    expect(await live(userId)).toEqual(['Avni Gupta']);
+    expect(await questions(userId)).toBe(0);
+  });
+
   it('a very common surname, or two people by the name, is still a question', async () => {
     const { userId } = await signedInUser(t, { firstName: 'Sol' });
     await addPerson(t, userId, linkedIn('Michael Chen', 'ACoBBB1'));
@@ -137,6 +151,48 @@ describe('the questions already waiting, and doubles of one profile', () => {
     expect(gone!.merged_into).toBe(li1);
     // a second run has nothing left to do
     expect(await settleSamePeople(t.db, userId)).toMatchObject({ sameProfile: 0, assumed: 0 });
+  });
+
+  it('a common surname is settled when the mailbox spells the name (the Avni Gupta question), and an audit row says so', async () => {
+    const { userId } = await signedInUser(t, { firstName: 'Ira' });
+    // the morning card's pair: her Gmail on one record, her LinkedIn on the other, nobody else by the name
+    const li = await addPerson(t, userId, linkedIn('Avni Gupta', 'ACoHHH1'));
+    await t.db.sql`update orbit.people set location = 'Fremont, California',
+                     headline = 'Junior at Washington High School' where id = ${li}::uuid`;
+    const mail = await addPerson(t, userId, { name: 'Avni Gupta', email: 'guptavni245@gmail.com' });
+    await ask(userId, li, mail);
+    // two Rohan Mehtas: which one is a question, mailbox or not
+    const r1 = await addPerson(t, userId, linkedIn('Rohan Mehta', 'ACoHHH2'));
+    const r2 = await addPerson(t, userId, { name: 'Rohan Mehta', email: 'rohanmehta7@gmail.com' });
+    await addPerson(t, userId, { name: 'Rohan Mehta', email: 'rohan@northwind.com' });
+    await ask(userId, r1, r2);
+    // the same name at two employers: a question
+    const s1 = await addPerson(t, userId, linkedIn('Tanvi Sharma', 'ACoHHH3', 'Google'));
+    const s2 = await addPerson(t, userId, {
+      name: 'Tanvi Sharma',
+      email: 'tanvisharma@gmail.com',
+      org: 'Stripe',
+    });
+    await ask(userId, s1, s2);
+
+    const out = await settleSamePeople(t.db, userId);
+    expect(out).toMatchObject({ sameProfile: 0, assumed: 1 });
+    expect(out.survivors).toEqual([li]);
+    expect(await questions(userId)).toBe(2);
+    const [gone] = await t.db.sql<{ merged_into: string | null }>`
+      select merged_into from orbit.people where id = ${mail}::uuid`;
+    expect(gone!.merged_into).toBe(li);
+    // recorded as Orbit's own merge, like every merge it makes without asking
+    const audit = await t.db.sql<{ actor: string; target_id: string; details: { merged: string } }>`
+      select actor, target_id, details from orbit.audit_log where user_id = ${userId}::uuid and action = 'people.merge'`;
+    // and it keeps what undoes it (ingest/unmerge.ts): the merge can be taken back from People
+    expect(audit).toEqual([
+      {
+        actor: 'system',
+        target_id: li,
+        details: { merged: mail, undo: expect.objectContaining({ v: 1 }) },
+      },
+    ]);
   });
 
   it('two rows for one LinkedIn profile are one person; and once they are, a question that waited on it is settled', async () => {

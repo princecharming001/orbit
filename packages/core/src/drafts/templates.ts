@@ -218,6 +218,10 @@ export interface DraftContext {
     isAlumni?: boolean;
     relationshipType: string;
     strength: number;
+    /**
+     * LinkedIn lets the student write to them: a 1st degree connection, or a conversation already open with them
+     * whatever their degree (linkedin/reach.ts). A LinkedIn first message is then a message, not a connection note
+     */
     linkedinConnected?: boolean;
     /** when they accepted the connection (a "thanks for connecting" only makes sense for a recent one) */
     linkedinConnectedAt?: string;

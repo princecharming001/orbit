@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fieldsIn, fillTemplate, likeness, nearTwins } from './batchText';
+import { fieldsIn, fillTemplate } from './batchText';
 
 const priya = {
   firstName: 'Priya',
@@ -26,27 +26,5 @@ describe('fillTemplate', () => {
   });
   it('lists the fields a message uses', () => {
     expect(fieldsIn('Hi {first}, {company} and {first}')).toEqual(['first', 'company']);
-  });
-});
-
-describe('likeness', () => {
-  const base =
-    'Hi Priya, I am a junior at Cornell studying computer science and I would love to learn about the PM internship at Stripe this summer.';
-  it('the same words to two people read as the same, once the names are out', () => {
-    const other = base.replace('Priya', 'Sam').replace('Stripe', 'Ramp');
-    expect(likeness(base, other, ['Priya', 'Stripe', 'Sam', 'Ramp'])).toBeGreaterThan(0.8);
-  });
-  it('two different messages do not', () => {
-    const other =
-      'Hey Sam, your talk on payments infrastructure at the Ramp offsite stuck with me; could I ask two questions about your team?';
-    expect(likeness(base, other, ['Priya', 'Sam'])).toBeLessThan(0.2);
-  });
-  it('counts how many have a near twin', () => {
-    const msgs = [
-      { body: base, names: ['Priya', 'Stripe'] },
-      { body: base.replace('Priya', 'Sam').replace('Stripe', 'Ramp'), names: ['Sam', 'Ramp'] },
-      { body: 'Something else entirely, written only for this one person about their own work.', names: [] },
-    ];
-    expect(nearTwins(msgs)).toBe(2);
   });
 });

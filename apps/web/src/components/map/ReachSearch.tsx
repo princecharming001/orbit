@@ -172,6 +172,12 @@ export function ReachSearch({
     withLinkedIn && !link && !/^\s*(https?:\/\/|www\.)/i.test(query) ? query : '',
   );
   const [open, setOpen] = useState(!compact);
+  // someone is chosen (a route or a company is open below): the list of matches goes and stays gone until the student
+  // types again. Coming back to the page (the box is rebuilt with its old words before the choice loads) or to the tab
+  // (the box takes focus back) must not bring the picking list up over what they chose.
+  useEffect(() => {
+    if (compact) setOpen(false);
+  }, [compact]);
   const [at, setAt] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
@@ -265,7 +271,9 @@ export function ReachSearch({
             setOpen(true);
             setAt(-1);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            if (!compact) setOpen(true);
+          }}
           onKeyDown={(e) => {
             if (!rows.length) return;
             if (e.key === 'ArrowDown') {

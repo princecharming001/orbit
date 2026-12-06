@@ -5,9 +5,10 @@
  * nothing goes on its own.
  */
 import type { FriendIntroAsk, ServerDraft, User } from '@orbit/core';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { approveServerDraft } from '../../engine/replies';
 import { Button, cx, relDate, Textarea, useToast } from '../../ui';
+import { useFitHeight } from '../useFitHeight';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -58,6 +59,9 @@ export function ReceivedAskRow({
   const toast = useToast();
   const [draft, setDraft] = useState<ServerDraft | null>(null);
   const [body, setBody] = useState('');
+  const bodyId = useId();
+  // the whole note shows, never a scroll inside the box (it mounts with the draft)
+  useFitHeight(bodyId, [body, draft]);
   const [approving, setApproving] = useState(false);
   const [approved, setApproved] = useState<string>();
   const askerFirst = ask.askerName.split(' ')[0];
@@ -124,10 +128,11 @@ export function ReceivedAskRow({
           </div>
           {draft.subject && <div className="text-[13px] font-medium">{draft.subject}</div>}
           <Textarea
+            id={bodyId}
             value={body}
             onChange={(e) => setBody(e.target.value)}
             rows={8}
-            className="text-[13px]"
+            className="resize-none overflow-hidden text-[13px]"
             aria-label="The note to forward"
             data-testid="draft-body"
           />

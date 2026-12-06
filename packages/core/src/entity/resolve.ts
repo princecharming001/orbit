@@ -48,6 +48,8 @@ export interface IncomingIdentity {
   companyRaw?: string;
   title?: string;
   school?: string;
+  /** where they live or work, as the source wrote it ("Fremont, California") */
+  location?: string;
   source: PersonSource;
   /**
    * The person this identity already belongs to, when it is being re-resolved (a merge pass, an identity seen
@@ -601,6 +603,91 @@ const sameFolded = (a: FoldedName, b: FoldedName) =>
   a.given === b.given && a.surnames.join(' ') === b.surnames.join(' ');
 
 /**
+ * Given names so common that with a common surname the whole name says nothing about who this is (Michael Chen,
+ * David Kim, Priya Patel, Wei Zhang): two of them in one student's mail and LinkedIn are easily two people.
+ */
+const VERY_COMMON_GIVEN = new Set(
+  (
+    'james john robert michael william david richard joseph thomas charles christopher chris daniel dan matthew matt ' +
+    'anthony mark donald steven steve paul andrew andy joshua josh kevin brian george edward ryan jason jacob eric ' +
+    'jonathan justin brandon benjamin ben samuel sam alex alexander nicholas nick tyler kyle adam aaron nathan ' +
+    'mary patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy lisa margaret betty sandra ' +
+    'ashley emily michelle amanda melissa stephanie rebecca laura emma olivia sophia hannah grace rachel anna ' +
+    'jessie amy kim katie lauren megan jasmine nicole ' +
+    'priya rahul amit raj ravi rohan arjun vikram neha pooja anjali sanjay ankit aditya ' +
+    'wei li ming jun yan hui jing ying lei hao yu xin min ji hyun jin young seung ' +
+    'mohammed muhammad mohammad ahmed ali omar hassan fatima aisha ' +
+    'jose juan carlos luis maria ana jorge miguel'
+  ).split(/\s+/),
+);
+
+/**
+ * A full name too common to say who this is on its own: a common surname (core social `isRareName`) with one of
+ * the most common given names. Never joined on the name, however unique it looks among the student's people.
+ */
+export function isVeryCommonFullName(name: string | NameParts): boolean {
+  const f = foldName(name);
+  if (!f.given || !f.surnames.length) return false;
+  return !f.surnames.every((x) => isRareName(x)) && VERY_COMMON_GIVEN.has(f.given);
+}
+
+/**
+ * The mailbox spells the whole name: the given name and the surname are both in its letters, digits and dots aside
+ * (guptavni245@gmail.com for Avni Gupta, aadhya.raghavan@ for Aadhya Raghavan). An initial alone is not enough.
+ */
+export function mailboxSpellsName(email: string, name: string | NameParts): boolean {
+  const e = normalizeEmail(email);
+  if (!e.includes('@')) return false;
+  const letters = fold(emailLocalPart(e).replace(/\+.*$/, '')).replace(/[^a-z]/g, '');
+  const f = foldName(name);
+  const surname = f.surnames.join('');
+  if (f.given.length < 2 || surname.length < 2) return false;
+  return letters.includes(f.given) && letters.includes(surname);
+}
+
+/** A record that is only an address: no LinkedIn, employer, title, school, place, headline or phone number. */
+function addressOnlyRecord(
+  p: Pick<
+    Person,
+    'currentOrganizationRaw' | 'currentTitle' | 'school' | 'location' | 'headline' | 'phones'
+  > & {
+    linkedinUrl?: string;
+    linkedinSlug?: string;
+    linkedinMemberId?: string;
+  },
+  addresses: string[],
+): boolean {
+  return (
+    addresses.length > 0 &&
+    !hasLinkedIn(p) &&
+    !p.currentOrganizationRaw &&
+    !p.currentTitle &&
+    !p.school &&
+    !p.location &&
+    !p.headline &&
+    !p.phones?.length
+  );
+}
+
+/**
+ * Two places that are clearly not one city: both written as "city, region" with cities that share nothing ("Fremont,
+ * California" and "Boston, MA"). A region alone, a metro area or "Remote" says too little to disagree with anything.
+ */
+export function differentCities(a: string | undefined, b: string | undefined): boolean {
+  const city = (s: string | undefined) => {
+    if (!s || !/,/.test(s)) return '';
+    return fold(s.split(',')[0] ?? '')
+      .replace(/\b(greater|metropolitan|metro|area|city of)\b/g, ' ')
+      .replace(/[^a-z ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+  const x = city(a);
+  const y = city(b);
+  return !!x && !!y && !x.includes(y) && !y.includes(x);
+}
+
+/**
  * "The only one by that name": the case Orbit decides for the student instead of asking.
  *
  * Nearly every question Orbit asked was the same one: two records under exactly the same first and last name (most
@@ -609,14 +696,18 @@ const sameFolded = (a: FoldedName, b: FoldedName) =>
  * that pair is one person, without a question, when all of this holds:
  *   - the names are the same name in full (not an initial, a nickname or a spelling that only sounds alike), with
  *     a first and a last name;
- *   - the surname is not one of the very common ones (Chen, Kim, Smith, Patel): two John Smiths are easily two
- *     people, and that stays a question unless a work address already settled it;
  *   - nobody else the student has carries that name: with two Priya Raghavans, which one this is stays a question;
+ *   - the name is not a very common one (Michael Chen, David Kim: a common surname with a very common given name);
  *   - they are not two LinkedIn profiles (LinkedIn gives each person one), and nothing speaks against it: no
- *     numbered address (mraghavan2@), and no work address at one employer, spelled nothing like the name, for
- *     someone LinkedIn puts at another.
+ *     numbered work address (mraghavan2@google.com says the employer has two), no different employers, schools,
+ *     cities or phone numbers on the two records, and no work address at one employer, spelled nothing like the name,
+ *     for someone LinkedIn puts at another;
+ *   - a common surname (Gupta, Chen, Smith), or a numbered personal mailbox (guptavni245@gmail.com), also needs one
+ *     more sign: the mailbox spells both parts of the name, or one record is only an address (someone's Gmail) and
+ *     the other is their LinkedIn.
  * An address with no name on it is assumed only when it spells the name in full at the employer the record names.
- * The student can still part two people who were joined; a pair they said is not one person is never joined.
+ * Every merge this makes is recorded (the server's audit log, the browser's), and a pair the student said is not one
+ * person is never joined.
  */
 export function assumeSamePerson(
   inc: IncomingIdentity,
@@ -627,18 +718,21 @@ export function assumeSamePerson(
   if (!cand.isHuman) return false;
   const email = inc.email ? normalizeEmail(inc.email) : undefined;
   if (hasLinkedIn(inc) && hasLinkedIn(cand)) return false;
-  const addresses = [...addressesOf(cand), ...(email ? [email] : [])];
-  if (addresses.some(numberedAddress)) return false;
+  const candAddresses = addressesOf(cand);
+  const addresses = [...candAddresses, ...(email ? [email] : [])];
+  const personal = (e: string) => isPersonalEmailDomain(emailDomain(normalizeEmail(e)));
+  // a numbered work address says the employer has more than one person by that name
+  if (addresses.some((e) => numberedAddress(e) && !personal(e))) return false;
   const incName = incomingName(inc);
   if (!incName.full || isPlaceholderName(cand)) {
     // a bare address: its own letters have to say the name, at the employer the record names
-    return f.email_name_sim >= 0.95 && f.domain_org_match > 0;
+    return !addresses.some(numberedAddress) && f.email_name_sim >= 0.95 && f.domain_org_match > 0;
   }
   const names = namesOf(inc, cand);
   if (names.given !== 'same' || names.surname !== 'same' || names.swapped) return false;
   const mine = foldName(incName);
   if (!mine.given || !mine.surnames.length) return false;
-  if (!mine.surnames.every((x) => isRareName(x))) return false;
+  if (isVeryCommonFullName(incName)) return false;
   // nobody else by that name
   const others = ctx.people.filter(
     (p) => p.id !== cand.id && p.id !== inc.personId && p.isHuman && !isPlaceholderName(p),
@@ -646,11 +740,35 @@ export function assumeSamePerson(
   if (others.some((p) => sameFolded(foldName(p.displayName), mine))) return false;
   // the two records name different employers, or one that only looks like the other (Bain Capital, Bain & Company)
   if (f.org_match < 0 || employerConflict(inc, cand, ctx, f)) return false;
+  // different schools, cities or phone numbers on the two records: two people
+  if (inc.school && cand.school && normalizeCompany(inc.school) !== normalizeCompany(cand.school))
+    return false;
+  if (differentCities(inc.location, cand.location)) return false;
+  if (differentPhones({ phones: inc.phones }, cand, !!inc.phonesVerified)) return false;
   // a work address somewhere else, spelled nothing like the name, is evidence against
   if (f.domain_org_match === 0 && f.email_name_sim < 0.3) {
-    const work = addresses.some((e) => !isPersonalEmailDomain(emailDomain(e)));
+    const work = addresses.some((e) => !personal(e));
     const employer = normalizeCompany(inc.companyRaw) || normalizeCompany(cand.currentOrganizationRaw);
     if (work && employer) return false;
+  }
+  // a common surname, or a numbered personal mailbox, needs one more sign that these are one person
+  const common = !mine.surnames.every((x) => isRareName(x));
+  if (common || addresses.some(numberedAddress)) {
+    const spelled = addresses.some((e) => mailboxSpellsName(e, incName));
+    const incRecord = {
+      currentOrganizationRaw: inc.companyRaw,
+      currentTitle: inc.title,
+      school: inc.school,
+      location: inc.location,
+      phones: inc.phones,
+      linkedinUrl: inc.linkedinUrl,
+      linkedinMemberId: inc.linkedinMemberId,
+    };
+    // someone's Gmail on one record and their LinkedIn on the other, with nothing else on the Gmail one
+    const mailAndLinkedIn =
+      (addressOnlyRecord(incRecord, email ? [email] : []) && hasLinkedIn(cand) && !candAddresses.length) ||
+      (addressOnlyRecord(cand, candAddresses) && hasLinkedIn(inc) && !email);
+    if (!spelled && !mailAndLinkedIn) return false;
   }
   return true;
 }
@@ -669,6 +787,11 @@ export function assumeSamePair(a: Person, b: Person, ctx: ResolveContext): boole
     linkedinMemberId: p.linkedinMemberId,
     companyRaw: p.currentOrganizationRaw,
     title: p.currentTitle,
+    school: p.school,
+    location: p.location,
+    phones: p.phones,
+    // a stored person's numbers come from Contacts (or were theirs already)
+    phonesVerified: true,
     source: 'gmail',
     personId: p.id,
   });

@@ -141,7 +141,7 @@ export async function applyLinkedInProfile(
       if (await rejectedPair(user.id, person.id, other.id)) continue;
       const [survivor, gone]: [Person, Person] =
         other.createdAt <= person.createdAt ? [other, person] : [person, other];
-      await mergePeople(user.id, survivor.id, gone.id);
+      await mergePeople(user.id, survivor.id, gone.id, { by: 'system', rule: 'same_address' });
       await deleteRecord(gone.id);
       merged.push(gone.id);
       const kept: Person | undefined = await db.people.get(survivor.id);

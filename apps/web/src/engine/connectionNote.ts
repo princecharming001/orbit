@@ -11,8 +11,11 @@
  *   - notes saved before this rule (`refitLongNotes`): one Orbit wrote and the student never changed is fitted when
  *     the app opens.
  *
- * What makes a draft a connection note is the editor's own rule (send.ts `connectionNoteFor`): LinkedIn, not a
- * connection, never answered there. A message kept for after they accept is a message, with no note limit.
+ * What makes a draft a connection note is the one LinkedIn rule (core linkedin/reach.ts, read here through send.ts
+ * `connectionNoteFor` and linkedinReach.ts `messageableOnLinkedIn`), the same one the editor, the send and Connect
+ * read: someone the student can already write to (a connection, or anyone with a LinkedIn conversation open, whatever
+ * their degree) gets a plain message, never a note and never fitted to 200. Only someone who needs a connection
+ * request gets the note. A message kept for after they accept is a message too, with no note limit.
  */
 import type { MessageKind, OutboundMessage, Person, User } from '@orbit/core';
 import {

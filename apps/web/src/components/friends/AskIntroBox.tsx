@@ -9,9 +9,10 @@
  * id.
  */
 import type { Friend, FriendShare, User } from '@orbit/core';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { CLOSENESS_WORDS, closenessPhrase, friendShares } from '../../engine/friends';
 import { Button, Input, Textarea } from '../../ui';
+import { useFitHeight } from '../useFitHeight';
 
 const TAP = 'pointer-coarse:min-h-11';
 export const ASK_NOTE_MAX = 600;
@@ -46,6 +47,9 @@ export function AskIntroBox({
   const [found, setFound] = useState<FriendShare[]>();
   const [query, setQuery] = useState('');
   const [note, setNote] = useState('');
+  const noteId = useId();
+  // the whole note shows, never a scroll inside the box
+  useFitHeight(noteId, [note]);
   const [picked, setPicked] = useState<FriendShare>();
   const seq = useRef(0);
   useEffect(() => {
@@ -150,9 +154,11 @@ export function AskIntroBox({
         </p>
       )}
       <Textarea
+        id={noteId}
         value={note}
         onChange={(e) => setNote(e.target.value.slice(0, ASK_NOTE_MAX))}
         rows={4}
+        className="resize-none overflow-hidden"
         placeholder={`The note ${first} can forward as it is: who you are, why ${picked?.displayName.split(' ')[0] ?? 'this person'}, the ask, an out.`}
         aria-label="The note your friend forwards"
         data-testid="friend-ask-note"
