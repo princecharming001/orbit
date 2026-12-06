@@ -146,7 +146,10 @@ describe('tap-to-answer choices', () => {
     expect($$('[data-testid="choice-pill"]')).toHaveLength(2);
     await act(() => threadActions(engine).send('who is on my list'));
     await settle();
-    expect($('[data-testid="result-choices"]')).toBeNull();
+    // nothing is left under the answer that offered them (the new answer has its own row: its card's steps)
+    const offered = $$('[data-testid="turn-assistant"]')[0]!;
+    expect(offered.querySelector('[data-testid="result-choices"]')).toBeNull();
+    expect(offered.querySelectorAll('[data-suggestion]')).toHaveLength(0);
     expect($$('[data-testid="choice-pill"]')).toHaveLength(0);
   });
 
