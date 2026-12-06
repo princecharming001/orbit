@@ -182,16 +182,16 @@ describe('a direct route to someone barely known (CH-39)', () => {
           to: { id: 'p9', name: 'Daniel Okafor' },
           routes: [
             {
-              band: 'strong',
-              bandLabel: 'Strong route',
-              score: 0.9,
+              band: 'long_shot',
+              bandLabel: 'Long shot',
+              score: 0.12,
               cold: true,
-              hops: [{ to: 'Daniel Okafor', toId: 'p9', how: 'You emailed him once' }],
+              hops: [{ to: 'Daniel Okafor', toId: 'p9', tie: 0.12, how: 'You emailed him once' }],
             },
             {
               band: 'possible',
               bandLabel: 'Possible route',
-              score: 0.5,
+              score: 0.4,
               hops: [
                 { to: 'Maya', toId: 'p1', how: 'Your classmate' },
                 { to: 'Daniel Okafor', toId: 'p9', how: 'Her old manager' },
@@ -204,10 +204,12 @@ describe('a direct route to someone barely known (CH-39)', () => {
       summary: '2 routes to Daniel Okafor.',
     };
     await mount(<ResultCard block={card(env, 'find_routes')} actions={actions} />);
-    const text = host.textContent ?? '';
-    expect(text).toContain('you know them a little');
-    expect(text).not.toMatch(/strong route/i);
-    expect(text).toMatch(/possible route/i);
+    // the rings say it in the Map's words: the student's own faint tie, and the route through Maya
+    const words = [...host.querySelectorAll<HTMLElement>('[data-testid="reach-path-score"]')].map(
+      (r) => r.dataset.word,
+    );
+    expect(words).toEqual(['Possible route', 'Faint tie']);
+    expect(words[1]).not.toMatch(/strong route/i);
   });
 });
 

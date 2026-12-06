@@ -10,6 +10,7 @@ import { loadDemo } from '../../engine/demo';
 import { clearPrefs } from '../../integrations/prefs';
 import { execute } from '../registry';
 import { alreadyKnow, introLine } from '../tools/read';
+import { routePlan } from '../ui/cards/RoutesPlan';
 import { readCompany, readRoutes } from '../ui/cards/shapes';
 import { cardSteps } from '../ui/cards/steps';
 import { makeCtx, NOW } from './helpers';
@@ -157,5 +158,11 @@ describe('who can introduce me to someone the student already knows', () => {
     const { routes } = readRoutes(env.data);
     // the row that is the student's own tie is not offered as a way in to the person they know
     for (const r of routes) expect(r.names.length).toBeGreaterThan(1);
+    // the card still has the tie's own number, the Map's: once, as the row above the routes or as one of them
+    const entry = readRoutes(env.data);
+    expect(entry.direct?.score).toBeGreaterThan(0);
+    const plan = routePlan(entry);
+    const ties = plan.routes.filter((x) => x.path.hops.length === 1).length + (plan.direct ? 1 : 0);
+    expect(ties).toBe(1);
   });
 });

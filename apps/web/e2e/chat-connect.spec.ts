@@ -117,11 +117,19 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     await ask(page, 'warm intro to Daniel Okafor');
     const routes = page.getByTestId('result-routes').last();
     await expect(routes).toBeVisible();
-    const warm = routes.getByTestId('warm-intro');
-    await expect(warm.first()).toBeVisible();
-    await expect(warm.first()).toContainText(/You → .+ → Daniel Okafor/);
-    // how far the intro goes, in the words the Map uses too (warmIntros introWay), never "warm" in one place only
-    await expect(warm.first()).toContainText(/Knows them|Through one person|A long way in/);
+    // the route the Warm-intro service also knows is drawn as the Map draws it, from You to Daniel, the service's word
+    // on it said on the route (warmIntros introWay), never "warm" in one place only
+    const warm = routes.getByTestId('reach-village').first();
+    await expect(warm).toContainText(/Warm-intro service: (knows them|through one person|a long way in)/);
+    const route = routes
+      .getByTestId('reach-path')
+      .filter({ has: page.getByTestId('reach-village') })
+      .first();
+    // a route that is not the open one opens on its ring, into the timeline from You
+    if ((await route.getAttribute('data-selected')) !== 'true')
+      await route.locator('[data-route-pick]').click();
+    await expect(route.getByTestId('reach-you')).toBeVisible();
+    await expect(route.getByTestId('reach-hop-name').last()).toHaveText('Daniel Okafor');
     await ask(page, 'warm intro to Stripe');
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible();
