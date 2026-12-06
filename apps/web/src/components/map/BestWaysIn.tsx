@@ -11,7 +11,7 @@
 import type { Person } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { shownAtFirst, showMore, type WayIn, type WaysIn } from '../../engine/waysIn';
+import { showMore, shownAtFirst, type WayIn, type WaysIn } from '../../engine/waysIn';
 import { Button, cx } from '../../ui';
 import { CometLoader } from '../../ui/CometLoader';
 import { askLabel } from '../DraftDrawer';

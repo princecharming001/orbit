@@ -146,7 +146,7 @@ describe('the company panel leads with the best ways in', () => {
   });
 
   const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
-  const before = (a: Element, b: Element) =>
+  const comesBefore = (a: Element, b: Element) =>
     !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   it('under the company name: the strongest paths, then the people lists, then Plan my way in', async () => {
@@ -157,7 +157,7 @@ describe('the company panel leads with the best ways in', () => {
     expect(ways).not.toBeNull();
     // the first thing in the panel's answer after the company's name
     const name = [...body.querySelectorAll('span')].find((el) => el.textContent === 'Google')!;
-    expect(before(name, ways)).toBe(true);
+    expect(comesBefore(name, ways)).toBe(true);
     expect(body.children[1]).toBe(ways);
     // writing to Nishita, whom the student knows, then the intro to Shrey through Yash: one list, strongest first
     const cards = [...ways.querySelectorAll('[data-testid="way-in"]')];
@@ -174,10 +174,10 @@ describe('the company panel leads with the best ways in', () => {
       'People you know there',
       'Saved to contact',
     ]);
-    expect(before(ways, lists[0]!)).toBe(true);
+    expect(comesBefore(ways, lists[0]!)).toBe(true);
     const plan = q('company-plan')!;
     expect(plan.textContent).toBe('Plan my way in');
-    expect(before(lists.at(-1)!, plan)).toBe(true);
+    expect(comesBefore(lists.at(-1)!, plan)).toBe(true);
     // the old section is gone: its routes are the cards above
     expect(body.textContent).not.toContain('Routes through people you know');
   });

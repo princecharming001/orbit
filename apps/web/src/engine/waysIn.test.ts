@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_BRIDGE_USES } from '../../../../supabase/functions/_shared/sourcing/warmth';
 import { type CompanyPerson, companyPeople, reachGraphFrom } from './graph';
 import { planPicks } from './targetPlan';
-import { belowWays, shownAtFirst, showMore, strongestWaysIn, WAYS_SHOWN } from './waysIn';
+import { belowWays, showMore, shownAtFirst, strongestWaysIn, WAYS_SHOWN } from './waysIn';
 
 const NOW = new Date('2026-10-20T15:00:00Z');
 

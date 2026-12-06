@@ -33,8 +33,8 @@ import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { strongestWaysIn } from '../engine/waysIn';
 import { usePageName } from '../RouteTitle';
-import { useShowReasoning } from '../state/showReasoning';
 import { useSession } from '../state/session';
+import { useShowReasoning } from '../state/showReasoning';
 import {
   Avatar,
   Button,
