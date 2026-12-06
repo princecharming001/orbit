@@ -1,5 +1,6 @@
 import type { ComposedMessage, GoalKind, MessageKind, PersonFact, StyleCard } from '../types';
 import { NICHE_FORM, type Niche, nicheWords } from './niche';
+import { LINKEDIN_NOTE_TARGET } from './note';
 import { BANNED_SUBJECT_PATTERNS, MAX_WORDS, MIN_WORDS, wordsIn } from './templates';
 import { unsupportedDetails, type ValidationIssue, validateDraft } from './validate';
 
@@ -57,7 +58,8 @@ export interface ComposeContext {
 
 export const READING_GRADE_MAX = 7;
 export const LINKEDIN_MESSAGE_MAX = 400;
-export const CONNECTION_NOTE_MAX = 200;
+/** A connection note Orbit writes: the one limit in ./note. */
+export const CONNECTION_NOTE_MAX = LINKEDIN_NOTE_TARGET;
 export const SUBJECT_MAX_CHARS = 45;
 
 /** Kinds that open a conversation: they need a hook with a source (§7.1). */

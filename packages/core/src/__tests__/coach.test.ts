@@ -11,7 +11,7 @@ import {
   reviewMessage,
   reviewOutreach,
 } from '../drafts/coach';
-import { LINKEDIN_NOTE_TARGET } from '../drafts/templates';
+import { LINKEDIN_NOTE_TARGET } from '../drafts/note';
 import { defaultStyleCard } from '../style/card';
 
 const NOW = new Date('2026-10-22T14:00:00Z');

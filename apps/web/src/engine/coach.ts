@@ -14,7 +14,14 @@ import type {
   User,
   UserSettings,
 } from '@orbit/core';
-import { coachSample, coachSampleContext, coachTypeOf, generateDraft, wordsIn } from '@orbit/core';
+import {
+  coachSample,
+  coachSampleContext,
+  coachTypeOf,
+  fitConnectionNote,
+  generateDraft,
+  wordsIn,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import { llmDraft, llmEnabled, llmStyleFeedback, toLlmError } from '../integrations/anthropic';
 import { asNote, changesFromLlm, interpretFeedback } from './coachTuning';
@@ -85,7 +92,8 @@ export async function claudeSampleFor(
   const template = generateDraft(ctx);
   const d = await llmDraft(ctx, template);
   if (!d) return undefined;
-  const body = (type === 'linkedin_note' ? (d.bodyShort ?? d.body) : d.body).trim();
+  // the example of a connection note is one Orbit would write: at most 200 characters
+  const body = (type === 'linkedin_note' ? fitConnectionNote(d.bodyShort ?? d.body) : d.body).trim();
   return {
     type,
     subject: type === 'cold_email' ? (d.subject ?? template.subject) : undefined,

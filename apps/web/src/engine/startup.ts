@@ -11,6 +11,7 @@ import type { User } from '@orbit/core';
 import { fillWhyThemGaps, retireTwoProfileMerges } from './brief';
 import { CALL_APPS, refreshCallApp } from './callNotes';
 import { cleanUpGuesses } from './cleanup';
+import { refitLongNotes } from './connectionNote';
 import { expireBriefs } from './deepResearch';
 import { runEnrichment } from './enrichment';
 import { autoSyncFathom } from './fathom';
@@ -39,6 +40,8 @@ export function startupPasses(u: User): Promise<void> {
     quiet(retireTwoProfileMerges(u.id))
       .then(() => quiet(settleSamePeople(u.id)))
       .then(() => quiet(fillWhyThemGaps(u))),
+    // a connection note Orbit wrote before its notes were held to 200 characters, never changed by the student, is fitted
+    quiet(refitLongNotes(u)),
     // research briefs past their 90 days go, with the facts they wrote
     quiet(expireBriefs(u.id)),
     // a merge can be undone for 30 days: what older ones kept for that goes

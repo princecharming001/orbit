@@ -372,8 +372,20 @@ describe('Do it on a connection request', () => {
     expect(done, JSON.stringify(done)).toMatchObject({ kind: 'sent' });
     const sent = noteApprovals()[0]!.body.body as string;
     expect(sent.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
-    expect(long.startsWith(sent)).toBe(true);
-    expect(long.slice(sent.length, sent.length + 1)).toMatch(/\s/);
+    // the one fitter for every note (core drafts/note.ts `fitConnectionNote`) keeps whole sentences, the greeting and
+    // the ask, where a plain cut at 200 kept the opening and lost the ask: so the note is no longer a prefix of the
+    // long text. It still opens as the student wrote it, ends on the ask, and every word in it is a whole word of
+    // theirs, in their order: nothing cut mid-word and nothing Orbit made up
+    expect(sent, sent).toMatch(/^Hi Charlize, I am a junior studying computer science/);
+    expect(sent, sent).toMatch(/Could we talk for fifteen minutes[^.]*\?$/);
+    const wordsOf = (t: string) => t.split(/\s+/).map((w) => w.replace(/[.,;:?]+$/, ''));
+    const theirs = wordsOf(long);
+    let at = 0;
+    for (const w of wordsOf(sent)) {
+      const found = theirs.indexOf(w, at);
+      expect(found, `"${w}" is a whole word of the student, in order: ${sent}`).toBeGreaterThanOrEqual(at);
+      at = found + 1;
+    }
   });
 });
 

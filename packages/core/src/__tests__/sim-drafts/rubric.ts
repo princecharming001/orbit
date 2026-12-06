@@ -342,9 +342,8 @@ export function grade(b: Built, d: DraftOutput): Graded {
     const n = d.bodyShort ?? '';
     g.li_note = !n
       ? ok(false, 'no connection note (bodyShort)')
-      : ok(n.length <= 300 && /\?/.test(n), `${n.length} chars${/\?/.test(n) ? '' : ', no ask'}`);
-    if (g.li_note.pass && n.length > 200)
-      g.li_note = { pass: true, detail: `${n.length} chars (over the free-account 200)` };
+      : // a note Orbit writes is at most 200 characters, always (drafts/note.ts)
+        ok(n.length <= 200 && /\?/.test(n), `${n.length} chars${/\?/.test(n) ? '' : ', no ask'}`);
   } else g.li_note = NA;
 
   // why you: something only true of the recipient (impossible when nothing is known: not applicable)

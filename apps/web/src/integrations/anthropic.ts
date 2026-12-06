@@ -24,8 +24,8 @@ import type {
 } from '@orbit/core';
 // The SDK's zodOutputFormat helper is built on zod/v4 and cannot read zod v3 schemas.
 import {
+  fitConnectionNote,
   fmtWindow,
-  LINKEDIN_NOTE_MAX,
   LINKEDIN_NOTE_TARGET,
   MAX_WORDS,
   nicheWords,
@@ -814,11 +814,8 @@ export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promis
     history: ctx.history,
     promises: ctx.promises,
     recentOpenings: ctx.recentOpenings,
-    limits: {
-      maxWords,
-      linkedinNoteMaxChars: LINKEDIN_NOTE_MAX,
-      linkedinNoteTargetChars: LINKEDIN_NOTE_TARGET,
-    },
+    // a connection note is 200 characters at most: there is no longer limit to aim past
+    limits: { maxWords, linkedinNoteMaxChars: LINKEDIN_NOTE_TARGET },
   };
   // Everything about the recipient comes from email headers and bodies, signatures, meeting notes
   // or imports: other people's words, so it is wrapped as untrusted data.
@@ -852,7 +849,7 @@ export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promis
       `4. Stay under ${maxWords} words between greeting and sign-off, and inside the length the niche rules give.`,
       '5. Banned: "I hope this email finds you well", "reach out", "pick your brain", "leverage", "passionate about", "impressed by your background", "any advice you have", exclamation marks beyond one, and any em dash or en dash (use a comma or a period).',
       '6. A follow-up adds one new, true line and repeats the ask in one line; never "in case it got buried", "just bumping" or "circling back" as its point. Thank-yous name where the memory lives (when, what they said) and a permission line to follow up; say what the student did or will do about it only if the context says so, and never state what the student felt or did that is not in the context. Nurture notes carry an update or a question about something they mentioned and end with "no reply needed". Referral asks make it a two-minute task.',
-      `7. Do not repeat any sentence in \`recentOpenings\`. For LinkedIn outreach also return body_short that still carries the connection and the ask, under ${LINKEDIN_NOTE_TARGET} characters where possible and never over ${LINKEDIN_NOTE_MAX}. When \`history\` is set, the student has been in touch with this person before (\`history.channel\` says where: an email, a LinkedIn chat or texts): pick that exchange back up, never introduce the student as a stranger, and name it for what it was (a LinkedIn chat is a "message", never an "email"). Keep the template's greeting line as it is: on LinkedIn, someone the student has talked to before gets "Hey {first}," the way a chat is picked back up. When the last message asked the student something (\`thread.asksOfUser\`), answer it before anything else, using only \`answer\` for questions. Keep every promise in \`promises\` that the template keeps.`,
+      `7. Do not repeat any sentence in \`recentOpenings\`. For LinkedIn outreach also return body_short, the connection note: one short paragraph of at most ${LINKEDIN_NOTE_TARGET} characters, never more (count them; LinkedIn cuts a longer note), that still carries the connection and the ask. No courtesy closer and no thanks line in it: the greeting, who the student is or the tie, the ask. When \`history\` is set, the student has been in touch with this person before (\`history.channel\` says where: an email, a LinkedIn chat or texts): pick that exchange back up, never introduce the student as a stranger, and name it for what it was (a LinkedIn chat is a "message", never an "email"). Keep the template's greeting line as it is: on LinkedIn, someone the student has talked to before gets "Hey {first}," the way a chat is picked back up. When the last message asked the student something (\`thread.asksOfUser\`), answer it before anything else, using only \`answer\` for questions. Keep every promise in \`promises\` that the template keeps.`,
       '7b. `conversation` is what the student and this person last said to each other, oldest first, on any channel. When it is set, write as the next message in that conversation: build on what was said (what they told the student, what the student asked, what was left open), never ask again what was already asked or answered, never repeat a line the student already sent, and never write as if this were the first contact. Quote nothing from it word for word.',
       '8. Never mention a person, company, school, post, article, event, mutual connection, number, grade or achievement that does not appear in the student context, the recipient context or the template. Do not say you read their post or met them unless the connection says so. Times must be exactly the windows in the template.',
       '9. Facts are stored in the third person from the student\'s notes ("They recommended ..."). Rewrite them to address the recipient ("you recommended ...") and keep them grammatical; never paste a fact sentence verbatim.',
@@ -885,7 +882,8 @@ export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promis
     introReply: template.introReply,
     subject: r.subject ?? undefined,
     body: withBcc,
-    bodyShort: r.body_short ?? undefined,
+    // the model counts badly: whatever it returned, the note leaves here at 200 characters or fewer (no second call)
+    bodyShort: r.body_short ? fitConnectionNote(r.body_short) : undefined,
     claims: r.claims.map((c) => ({
       text: c.text,
       factId: c.fact_id ?? undefined,
