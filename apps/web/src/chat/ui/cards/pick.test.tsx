@@ -161,21 +161,20 @@ describe('the routes to several people card', () => {
     );
     const rows = $$('[data-testid="routes-many-person"]');
     expect(rows).toHaveLength(2);
-    // the person once, linked to their profile; the way in plainly, through whom
+    // the person once, linked to their profile; the way in as the Map draws it, through whom
     const names = rows[0]!.querySelectorAll('[data-testid="routes-person-name"]');
     expect(names).toHaveLength(1);
     expect(names[0]!.textContent).toBe('Daniel Okafor');
     expect(names[0]!.getAttribute('href')).toBe('/people/p1');
-    expect(rows[0]!.querySelector('[data-testid="route-way"]')?.textContent).toContain(
-      'Through Maya Chen, a possible route',
+    const path = rows[0]!.querySelector('[data-testid="reach-path"]')!;
+    expect(path.dataset.selected).toBe('true');
+    expect(path.querySelector('[data-testid="reach-hop-name"]')?.getAttribute('href')).toBe('/people/p9');
+    expect(path.querySelector('[data-testid="reach-path-score"]')?.getAttribute('data-word')).toBe(
+      'Possible route',
     );
-    expect(rows[0]!.querySelector('[data-testid="route-via"]')?.getAttribute('href')).toBe('/people/p9');
-    // one clear button, and writing directly as the quiet second choice; no "Next steps" header
+    // one clear button on the route; no "Next steps" header
     expect(rows[0]!.querySelector('[data-testid="routes-primary"]')?.textContent).toBe(
       'Ask Maya for an intro',
-    );
-    expect(rows[0]!.querySelector('[data-testid="routes-write-direct"]')?.textContent).toBe(
-      'Write to Daniel directly',
     );
     expect(host.textContent).not.toMatch(/next steps/i);
     expect(rows[1]!.textContent).toContain('No warm route yet');
