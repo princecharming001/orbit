@@ -1875,7 +1875,8 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const started = page.getByTestId('drafts-to-send').getByTestId('started-draft');
     await expect(started).toHaveCount(1);
     await expect(started).toContainText('Daniel Kim');
-    await expect(started).toContainText('Glad to');
+    // the closed row does not repeat the message: its words show once it is opened (below)
+    await expect(started).not.toContainText('Glad to');
     await expect(page.getByText(/started by you/i)).toHaveCount(0);
     await expect(page.getByTestId('outbox-item').filter({ hasText: 'Daniel Kim' })).toHaveCount(0);
     await expect(started.getByRole('button', { name: /continue writing|discard draft/i })).toHaveCount(0);
