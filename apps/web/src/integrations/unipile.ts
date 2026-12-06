@@ -323,7 +323,8 @@ export type LinkedInSendRefusal = ReturnType<typeof connectorFailure> & { code?:
 /**
  * Send one approved message from the student's own LinkedIn: a message to a connection, or, with `invite`, a
  * connection request carrying the text as its note. Who it goes to is their member id when Orbit has it, else their
- * public profile name. `text` empty with `invite`: a request with no note (a free account's few notes a month are used
+ * public profile name; with `chatId` (a conversation already open with them, whatever their degree) the message
+ * goes into that conversation. `text` empty with `invite`: a request with no note (a free account's few notes a month are used
  * up, and the note waits in Orbit for after they accept).
  */
 export async function sendLinkedInMessage(
@@ -331,7 +332,8 @@ export async function sendLinkedInMessage(
   to: { memberId?: string; slug?: string },
   text: string,
   invite: boolean,
-  opts: CallOpts = {},
+  /** `chatId`: the LinkedIn conversation already open with them; a message goes into it instead of a new chat */
+  opts: CallOpts & { chatId?: string } = {},
 ): Promise<ConnectorOutcome<LinkedInSent> | LinkedInSendRefusal> {
   const r = await call<{
     ok?: boolean;
@@ -341,7 +343,19 @@ export async function sendLinkedInMessage(
     chatId?: string;
     memberId?: string;
     reason?: string;
-  }>('/send', { accountId, token: opts.token, memberId: to.memberId, slug: to.slug, text, invite }, opts);
+  }>(
+    '/send',
+    {
+      accountId,
+      token: opts.token,
+      memberId: to.memberId,
+      slug: to.slug,
+      text,
+      invite,
+      ...(opts.chatId && !invite ? { chatId: opts.chatId } : {}),
+    },
+    opts,
+  );
   if (!r.ok) return r;
   // a refused request says why: `note_limit`, `invite_limit`, `already_invited` (the connector reads LinkedIn's answer)
   if (r.value.ok === false)

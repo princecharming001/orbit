@@ -32,6 +32,7 @@ import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts'
 import { saysAttached } from '../engine/files';
 import { enableGmailSend } from '../engine/integrations';
 import { linkedInSendWay } from '../engine/linkedinLive';
+import { linkedinFactsForMany } from '../engine/linkedinReach';
 import {
   LINKEDIN_BLOCKS,
   linkedinSendError,
@@ -300,6 +301,15 @@ export function DraftEditor({
     () => db.chats.where('personId').equals(draft.personId).toArray(),
     [draft.personId],
   );
+  // what Orbit knows about LinkedIn with them (their conversations there, Orbit's chats): the one rule reads it to
+  // tell a message from a connection note (core linkedin/reach.ts). Undefined while it is read.
+  const linkedinFacts = useLiveQuery(
+    async () =>
+      draft.channel === 'linkedin'
+        ? ((await linkedinFactsForMany(draft.userId, [draft.personId])).get(draft.personId) ?? {})
+        : {},
+    [draft.channel, draft.userId, draft.personId],
+  );
   // a second favour asked of the same person while the first is still waiting (a referral ask and an intro ask)
   const otherAsk = useLiveQuery(
     () =>
@@ -415,7 +425,10 @@ export function DraftEditor({
   // a message kept for after a request (engine/blankRequest): waiting for them to accept, or ready now they have.
   // Either way it is a message, not a note: no note cap, and never a second request.
   const afterAccept = afterAcceptState(draft, person ?? undefined);
-  const connectionNote = !afterAccept && isConnectionNote(draft, person ?? undefined, chats ?? []);
+  // someone the student can already write to (a connection, or an open conversation, whatever their degree) gets
+  // one plain message: no note, no follow-up step, no note limit. Not called a note until the facts are read.
+  const connectionNote =
+    !afterAccept && !!linkedinFacts && isConnectionNote(draft, person ?? undefined, linkedinFacts);
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
   // A LinkedIn message shows it as the blue mark on Send instead of a grey line; the words stay for a screen reader.
   // An email shows the Gmail mark and the address ("To lena@ramp.com"): the mark says it is an email, not the words.

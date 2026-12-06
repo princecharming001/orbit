@@ -172,6 +172,102 @@ describe('LinkedIn sent from Orbit', () => {
     expect(s.unipile().some((c) => c.url.endsWith('/users/invite'))).toBe(false);
   });
 
+  // ---- the one rule (core linkedin/reach.ts): a conversation already open is written into, whatever their degree --
+
+  it('a 2nd degree person the student already writes with gets the message in that conversation, never a request', async () => {
+    const s = await setup(
+      (c) =>
+        c.url.endsWith('/chats/chat-robert/messages') ? jsonRes(201, { message_id: 'm-open' }) : undefined,
+      { memberId: 'ACoAALou' },
+    );
+    // not a connection: the two of them have written back and forth all the same
+    await addThread(
+      t,
+      s.userId,
+      s.personId,
+      [
+        { direction: 'out', at: iso(60 * DAY), body: 'Hi Lou, I saw the role your team posted.' },
+        { direction: 'in', at: iso(59 * DAY), body: 'Happy to talk. What would you like to know?' },
+      ],
+      { provider: 'linkedin', externalId: 'chat-robert' },
+    );
+    // longer than a connection note could ever be: it is a message, so no note limit applies
+    const long = `Hi Lou, ${'I would love to hear how you think about product. '.repeat(8)}`;
+    expect(long.length).toBeGreaterThan(300);
+    const r = await s.send(long);
+    expect(r.body.draft.status).toBe('sent');
+    expect(s.unipile().map((c) => `${c.method} ${c.url.slice(UNIPILE.length)}`)).toEqual([
+      'POST /api/v1/chats/chat-robert/messages',
+    ]);
+    const [d] = await t.db.sql<{ thread_external_id: string | null }>`
+      select thread_external_id from orbit.drafts where id = ${s.draftId}::uuid`;
+    expect(d!.thread_external_id).toBe('chat-robert');
+    // no request went, so none is marked as waiting
+    const marks = await t.db.sql`select 1 from orbit.linkedin_connects where user_id = ${s.userId}::uuid`;
+    expect(marks).toEqual([]);
+  });
+
+  it('the message goes into their one-to-one chat, never a group chat they are both in', async () => {
+    const s = await setup(
+      (c) => (c.url.endsWith('/chats/chat-one/messages') ? jsonRes(201, { message_id: 'm-one' }) : undefined),
+      { memberId: 'ACoAALou' },
+    );
+    await addThread(
+      t,
+      s.userId,
+      s.personId,
+      [{ direction: 'in', at: iso(30 * DAY), body: 'Good to meet you at the panel.' }],
+      { provider: 'linkedin', externalId: 'chat-one' },
+    );
+    // a newer chat with two other people in it
+    const other = await addPerson(t, s.userId, { name: 'Gia Group', memberId: 'ACoAAGia' });
+    const group = await addThread(
+      t,
+      s.userId,
+      s.personId,
+      [{ direction: 'in', at: iso(1 * DAY), body: 'See everyone Thursday.' }],
+      { provider: 'linkedin', externalId: 'chat-group' },
+    );
+    await t.db.sql`
+      update orbit.threads set participant_person_ids = ${[s.personId, other]}::uuid[]
+       where id = ${group.threadId}::uuid`;
+    expect((await s.send()).body.draft.status).toBe('sent');
+    expect(s.unipile().map((c) => `${c.method} ${c.url.slice(UNIPILE.length)}`)).toEqual([
+      'POST /api/v1/chats/chat-one/messages',
+    ]);
+  });
+
+  it('someone who answered a chat that started on LinkedIn is never sent a request when LinkedIn refuses the chat', async () => {
+    const s = await setup((c) => (c.url.endsWith('/api/v1/chats') ? jsonRes(422, {}) : undefined), {
+      memberId: 'ACoAALou',
+    });
+    await t.db.sql`
+      insert into orbit.chats (user_id, person_id, stage, data)
+      values (${s.userId}::uuid, ${s.personId}::uuid, 'replied', ${{ bumpCount: 0, outreachChannel: 'linkedin' }}::jsonb)`;
+    expect((await s.send()).body.draft).toMatchObject({ status: 'failed', error: 'unipile_422' });
+    expect(s.unipile().some((c) => c.url.endsWith('/users/invite'))).toBe(false);
+  });
+
+  it('a bare note with no answer is not a conversation: with nothing else known the words still go as a request', async () => {
+    // no thread, no reply, not connected: the rule says connect (the case every other test here starts from)
+    const s = await setup(
+      (c) =>
+        c.url.endsWith('/api/v1/chats')
+          ? jsonRes(422, { detail: 'recipient cannot be reached' })
+          : c.url.endsWith('/api/v1/users/invite')
+            ? jsonRes(201, { invitation_id: 'inv-note' })
+            : undefined,
+      { memberId: 'ACoAALou' },
+    );
+    // they answered by email only: that says nothing about LinkedIn
+    await addThread(t, s.userId, s.personId, [
+      { direction: 'out', at: iso(20 * DAY), body: 'Hi Lou, quick question about your team.' },
+      { direction: 'in', at: iso(19 * DAY), body: 'Sure, ask away.' },
+    ]);
+    expect((await s.send()).body.draft.status).toBe('sent');
+    expect(s.unipile().some((c) => c.url.endsWith('/users/invite'))).toBe(true);
+  });
+
   // ---- a message the student wrote in the app (a person's page, Drafts): the server never composed it -------------
 
   it('keeps a message the student wrote in the app and sends it on the tap, like one it composed', async () => {

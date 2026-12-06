@@ -23,6 +23,7 @@ import {
 } from '@orbit/core';
 import { ExternalLink } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useMessageableOnLinkedIn } from '../engine/linkedinReach';
 import { autoWarmUpMode, demoRunNextStep, stopWarmUp } from '../engine/warmupAuto';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { openWarmUpPlan } from '../state/warmUpPlan';
@@ -149,6 +150,8 @@ export function WarmUpCard({
   const canAuto = useAutoWarmUp(user);
   const { stop, stopping } = useStopWarmUp(user);
   const { start, busy } = useStartWarmUp();
+  // someone the student can already write to on LinkedIn has no connection request step (core linkedin/reach.ts)
+  const messageable = useMessageableOnLinkedIn(person);
   const plan = chat.warmUp;
   if (!plan) return null;
   const auto = plan.auto;
@@ -162,7 +165,7 @@ export function WarmUpCard({
         now,
         tz: user.timezone,
         chat,
-        connected: !!person.linkedinConnectedOn,
+        connected: messageable,
       })}
       auto={!!auto && auto.status !== 'stopped'}
       onOpen={() => openWarmUpPlan({ chatId: chat.id })}
@@ -207,7 +210,7 @@ export function WarmUpCard({
               </span>
             </li>
           ))}
-          {warmUpPlanRows({ chat, person, now, tz: user.timezone })
+          {warmUpPlanRows({ chat, person, now, tz: user.timezone, messageable })
             .filter((r) => r.kind === 'no_post' || r.kind === 'message')
             .map((r) => (
               <li key={r.key} className="flex items-start gap-2" data-testid={`warmup-step-${r.kind}`}>

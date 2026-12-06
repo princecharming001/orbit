@@ -8,6 +8,7 @@ import { type NextAction, newId, nextActions, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { type ActionDismissalRow, db } from '../db/schema';
 import { requestIntro } from './drafts';
+import { messageableAmong } from './linkedinReach';
 
 /** Where the people put away from the old "write to the people you added" card were kept: still honoured. */
 export const TO_WRITE_SKIP = (userId: string) => `drafts:toWrite:skip:${userId}`;
@@ -57,9 +58,16 @@ export async function loadNextActions(userId: string, now = new Date()): Promise
       if (t?.subject) subjects.set(c.id, t.subject);
     }
   }
+  // the one LinkedIn rule: someone with an open conversation gets "Message", never a second connection request
+  const messageable = await messageableAmong(
+    people.filter(
+      (p) => p.sources.includes('manual') && !p.primaryEmail && (p.linkedinUrl || p.linkedinSlug),
+    ),
+  );
   return nextActions({
     now,
     tz: user?.timezone,
+    messageable,
     people,
     chats,
     suggestions,
