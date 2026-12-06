@@ -1,4 +1,4 @@
-import { normalizeCompany, TARGET_STATUS_LABELS, type TargetCompany, type User } from '@orbit/core';
+import { normalizeCompany, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
@@ -26,7 +26,6 @@ import {
   type CompanyTeam,
   reachCompany,
 } from '../engine/graph';
-import { setTargetStatus } from '../engine/settings';
 import { taglineOf } from '../engine/tagline';
 import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
@@ -205,8 +204,6 @@ export function CompanyPage() {
       <CompanyBackLink />
       <StepDrawers />
       <PageHeader
-        // the five status chips are wider than a phone leaves beside the name: they take their own row there
-        stack
         title={
           <span className="inline-flex items-center gap-3">
             <CompanyLogo name={org.name} orgId={org.id} size={32} decorative />
@@ -219,9 +216,7 @@ export function CompanyPage() {
         actions={
           tc === undefined ? (
             <Skeleton className="h-9 w-28 rounded-full" />
-          ) : tc ? (
-            <TargetChips target={tc} />
-          ) : (
+          ) : tc ? undefined : (
             <Button
               variant="primary"
               onClick={setAsTarget}
@@ -291,35 +286,6 @@ export function CompanyPage() {
           />
         </section>
       )}
-    </div>
-  );
-}
-
-/** Where the application stands, one tap to change it. */
-function TargetChips({ target }: { target: TargetCompany }) {
-  return (
-    <div
-      className="flex flex-wrap items-center gap-1.5"
-      role="group"
-      aria-label="Application"
-      data-testid="company-target"
-    >
-      <span className="label-mono mr-1">Target</span>
-      {(Object.keys(TARGET_STATUS_LABELS) as TargetCompany['status'][]).map((s) => (
-        <button
-          key={s}
-          type="button"
-          onClick={() => void setTargetStatus(target.id, s)}
-          aria-pressed={target.status === s}
-          className={cx(
-            'h-7 px-2.5 rounded-full border text-[12px] transition-colors pointer-coarse:h-11',
-            target.status === s ? 'bg-ink text-white border-ink' : 'border-line text-ink-2 hover:bg-canvas-2',
-          )}
-          data-testid="company-target-status"
-        >
-          {TARGET_STATUS_LABELS[s]}
-        </button>
-      ))}
     </div>
   );
 }

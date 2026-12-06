@@ -43,7 +43,7 @@ import {
   templateMayWrite,
   undoDiscard,
 } from '../engine/batch';
-import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
+import { FIELD_LABELS, fieldsIn, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
 import { mailAddress } from '../engine/mailAddress';
@@ -275,19 +275,6 @@ function SendManyNow() {
   const goEmails = canSend === false ? [] : emails;
   const goLinkedIn = goable.filter((d) => d.channel === 'linkedin');
   const canSchedule = useCanSchedule(goEmails[0]);
-  const twins = useMemo(
-    () =>
-      nearTwins(
-        goable.map((d) => {
-          const p = rows?.find((r) => r.draftId === d.id)?.person;
-          return {
-            body: d.bodyFinal ?? d.bodyDraft,
-            names: [p?.firstName ?? '', p?.lastName ?? '', p?.currentOrganizationRaw ?? ''],
-          };
-        }),
-      ),
-    [goable.map((d) => `${d.id}:${(d.bodyFinal ?? d.bodyDraft).length}`).join(',')],
-  );
   const stillWriting = ready.some((r) => r.writing || (!r.draftId && !r.error));
   const needsLine = ready.filter((r) => r.draftId && byId.get(r.draftId) && gapIn(byId.get(r.draftId)!));
   // the ones the shared message leaves alone: a follow-up, a reply, or a draft that was there before the batch
@@ -608,11 +595,6 @@ function SendManyNow() {
               </button>
             )}
           </div>
-          {twins >= 3 && twins >= goable.length * 0.3 && (
-            <p className="mt-2 text-[12.5px] text-warn" data-testid="send-many-similar">
-              {twins} of these read nearly the same. A line about each person keeps them out of spam.
-            </p>
-          )}
         </>
       )}
 
