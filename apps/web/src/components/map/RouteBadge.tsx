@@ -1,7 +1,7 @@
 import { type ReachPath, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { isColdDirect, ROUTE_LONG_SHOT, ROUTE_STRONG, type WarmReachPath } from '../../engine/graph';
 import { cx } from '../../ui';
-import { strengthWord, StrengthRing } from './StrengthRing';
+import { StrengthRing, strengthWord } from './StrengthRing';
 
 /** A route's number out of 100: for writing to someone, your tie to them; through someone, the chance the intro happens. */
 export const routeScore = (p: { score: number }) => Math.round(Math.max(0, Math.min(1, p.score)) * 100);
