@@ -24,7 +24,7 @@ import {
   withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, Building2, X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import {
   type CSSProperties,
   useEffect,
@@ -45,7 +45,8 @@ import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { ThroughFriends } from '../components/friends/ThroughFriends';
 import { LinkedInImportButton } from '../components/LinkedInImport';
-import { CompanyRoutes, PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
+import { BestWaysIn } from '../components/map/BestWaysIn';
+import { PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
 import { LensList } from '../components/map/LensList';
 import { MapHelpButton, MapLegend, useMapLegend } from '../components/map/MapHelp';
 import { MapPersonCard } from '../components/map/MapPersonCard';
@@ -71,6 +72,7 @@ import { hasWarmPath, longShots } from '../engine/companyFinds';
 import { useFeature } from '../engine/features';
 import {
   buildReachGraph,
+  COMPANY_ROUTED,
   type CompanyReach,
   connectorsIn,
   isColdDirect,
@@ -82,7 +84,6 @@ import {
   reachCompany,
   reachPersonIn,
   targetCompanyMatcher,
-  WARMER_ROUTES_WHY,
   type WarmReachPath,
 } from '../engine/graph';
 import { checkHops, checkState, hopEvidenceVersion, subscribeHopEvidence } from '../engine/hopEvidence';
@@ -101,6 +102,7 @@ import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
 import { introChainNote, introWay } from '../engine/warmIntros';
+import { belowWays, strongestWaysIn } from '../engine/waysIn';
 import { isWarmTie, warmNote, warmCount as warmPeopleCount } from '../engine/warmWord';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
@@ -132,6 +134,8 @@ export const EMPTY_MAP_LINE = 'People you add show up here by city and school.';
 
 /** The side panel's width until the student drags it. */
 const PANEL_W = 320;
+/** How many people a list in the company panel shows before "Show all". */
+const LIST_SHOWN = 4;
 
 /** How many people the pending-suggestion ripple marks at most: those behind the highest-priority suggestions. */
 const RIPPLE_TOP = 3;
@@ -799,6 +803,8 @@ export function MapPage() {
     if (!(params.get('reach') === '1' && params.get('company') === label))
       setParams({ reach: '1', company: label });
     companyAsked.current = { query: orgIdOrName, label };
+    companyRouted.current = undefined;
+    setWaysShown([]);
     try {
       const found = await reachCompany(userId, orgIdOrName, undefined, { pool: poolRef.current });
       if (viewReq.current === req) setCompany({ ...found, label });
@@ -815,17 +821,37 @@ export function MapPage() {
   };
   // the student switched who may introduce them: the company's ways in again, through that pool
   const companyAsked = useRef<{ query: string; label: string } | undefined>(undefined);
+  /** how many people at the company get a full route: more after "Show more ways in" has looked further */
+  const companyRouted = useRef<number | undefined>(undefined);
   const companyLabel = company?.label;
   useEffect(() => {
     const asked = companyAsked.current;
     if (!userId || !asked || companyLabel !== asked.label) return;
     const req = viewReq.current;
-    void reachCompany(userId, asked.query, undefined, { pool })
+    void reachCompany(userId, asked.query, undefined, { pool, routed: companyRouted.current })
       .then((found) => {
         if (viewReq.current === req) setCompany({ ...found, label: asked.label });
       })
       .catch(() => undefined);
   }, [pool]);
+  // the company's strongest ways in, in the one order the panel and "Plan my way in" share (engine/waysIn.ts)
+  const companyWays = useMemo(() => (company ? strongestWaysIn(company.people) : undefined), [company]);
+  /** the people the "Best ways in" cards show: the lists under them need not lead with the same names */
+  const [waysShown, setWaysShown] = useState<string[]>([]);
+  // "Show more ways in" at the end of the list, at a big company: routes for the next people there
+  const lookDeeper = async () => {
+    const asked = companyAsked.current;
+    if (!userId || !asked) return;
+    const req = viewReq.current;
+    companyRouted.current = (companyRouted.current ?? COMPANY_ROUTED) + 2 * COMPANY_ROUTED;
+    // the loader is drawn before the routes are worked out
+    await new Promise((r) => setTimeout(r, 60));
+    const found = await reachCompany(userId, asked.query, undefined, {
+      pool: poolRef.current,
+      routed: companyRouted.current,
+    }).catch(() => undefined);
+    if (found && viewReq.current === req) setCompany({ ...found, label: asked.label });
+  };
   // a company link opened directly (or a reload) focuses that company again
   const companyParam = params.get('company');
   useEffect(() => {
@@ -1498,7 +1524,8 @@ export function MapPage() {
           {wide && searchBox}
           {wide === false && searchSlot && searchBox && createPortal(searchBox, searchSlot)}
           {/* who may introduce the student: close ties (the default) or anyone they are connected with */}
-          {reachMode && (target || companyFocus) && <WarmPoolToggle pool={pool} onChange={setPool} />}
+          {/* a company keeps the same choice small, beside "Best ways in" */}
+          {reachMode && target && <WarmPoolToggle pool={pool} onChange={setPool} />}
           {/* keyed on what the panel shows, so its cards cascade in again when the target changes; the search above
               stays the same element, so what the student types while a result lands is never lost */}
           <div
@@ -2012,6 +2039,52 @@ export function MapPage() {
                     />
                   )}
                 </div>
+                {/* first: the three strongest paths in, writing to someone close or an intro, in one ranked list */}
+                {companyWays && (
+                  <BestWaysIn
+                    key={pool}
+                    ways={companyWays}
+                    named={(id) => byId.get(id) ?? peopleById.get(id)}
+                    reasons={reasons}
+                    askState={(viaId, targetId) => asks.get(`${viaId}:${targetId}`)}
+                    onAsk={(w) => {
+                      const path = w.entry.route.path!;
+                      void askIntroVia(path.hops[0]!.toId, w.entry.person.id, path.score, path.hops);
+                    }}
+                    asking={(w) => isAsking(w.entry.route.path!.hops[0]!.toId, w.entry.person.id)}
+                    onWrite={(w) => void writeHere(w.entry.person.id)}
+                    writing={(w) => working.busy === writeKey(w.entry.person.id)}
+                    onOpen={(id) => setParams({ reach: id })}
+                    onShown={setWaysShown}
+                    toggle={<WarmPoolToggle pool={pool} onChange={setPool} compact />}
+                    none={
+                      company.direct.length === 0 ? (
+                        <span data-testid="company-none">No one you know works there yet.</span>
+                      ) : undefined
+                    }
+                    // nothing warm: the people Orbit finds there on LinkedIn, without being asked
+                    fallback={
+                      <CompanyPeopleFound
+                        company={company.org?.name ?? company.label}
+                        longShots={longShots(company)}
+                        testId="map-company-people"
+                      />
+                    }
+                    deeper={{
+                      left: company.people.filter((c) => c.route.unrouted).length,
+                      run: lookDeeper,
+                    }}
+                  />
+                )}
+                {/* every way in is a long shot: the people to write to directly, under the routes that say so */}
+                {companyWays && companyWays.warm > 0 && (
+                  <CompanyPeopleFound
+                    company={company.org?.name ?? company.label}
+                    enabled={!hasWarmPath(company)}
+                    weak
+                    testId="map-company-people"
+                  />
+                )}
                 {user && (
                   <WarmIntrosPanel
                     user={user}
@@ -2026,27 +2099,6 @@ export function MapPage() {
                   user={user}
                   target={{ company: company.org?.name ?? company.label, domain: company.org?.domains?.[0] }}
                 />
-                {company.direct.length === 0 && (
-                  <StateCard
-                    tone="empty"
-                    size="inline"
-                    icon={Building2}
-                    title="No one you know works there yet"
-                    body={
-                      company.twoHop.length
-                        ? 'The routes below go through people you know.'
-                        : 'Plan your way in, and Orbit finds who to write to.'
-                    }
-                    testId="company-none"
-                  />
-                )}
-                {/* no route in: the people Orbit finds there on LinkedIn, without being asked */}
-                <CompanyPeopleFound
-                  company={company.org?.name ?? company.label}
-                  enabled={!hasWarmPath(company)}
-                  longShots={longShots(company)}
-                  testId="map-company-people"
-                />
                 {(
                   [
                     ['People you know there', company.direct],
@@ -2056,59 +2108,58 @@ export function MapPage() {
                 )
                   // a list with no one in it is left out, not shown as an empty heading
                   .filter(([, list]) => list.length > 0)
-                  .map(([title, list]) => (
-                    <div key={title} data-testid="company-list" data-count={list.length}>
-                      <PanelLabel
-                        title={title}
-                        count={list.length}
-                        // the same count the legend line and the chip on the map say, from the same rule
-                        note={title === 'People you know there' ? warmNote(warmPeopleCount(list)) : undefined}
-                      />
-                      <ul className="space-y-1.5">
-                        {(showAll === title ? list : list.slice(0, 6)).map((d) => (
-                          <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
-                            <Avatar
-                              name={d.person.displayName}
-                              src={d.person.photoUrl}
-                              id={d.person.id}
-                              size={22}
-                            />
-                            <button
-                              className={cx('hover:underline truncate text-left', TAP)}
-                              onClick={() => setParams({ reach: d.person.id })}
-                            >
-                              {d.person.displayName}
-                            </button>
-                            {d.person.isAlumni && <Chip>Alum</Chip>}
-                            {title === 'People you know there' && isWarmTie(d.strength) && (
-                              <span className="text-[12px] text-ink-3" data-testid="company-person-warm">
-                                Warm
+                  .map(([title, all]) => {
+                    // whoever a card above already shows comes last here: the same name does not lead twice
+                    const list = belowWays(all, waysShown);
+                    return (
+                      <div key={title} data-testid="company-list" data-count={list.length}>
+                        <PanelLabel
+                          title={title}
+                          count={list.length}
+                          // the same count the legend line and the chip on the map say, from the same rule
+                          note={
+                            title === 'People you know there' ? warmNote(warmPeopleCount(list)) : undefined
+                          }
+                        />
+                        <ul className="space-y-1.5">
+                          {(showAll === title ? list : list.slice(0, LIST_SHOWN)).map((d) => (
+                            <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
+                              <Avatar
+                                name={d.person.displayName}
+                                src={d.person.photoUrl}
+                                id={d.person.id}
+                                size={22}
+                              />
+                              <button
+                                className={cx('hover:underline truncate text-left', TAP)}
+                                onClick={() => setParams({ reach: d.person.id })}
+                              >
+                                {d.person.displayName}
+                              </button>
+                              {d.person.isAlumni && <Chip>Alum</Chip>}
+                              {title === 'People you know there' && isWarmTie(d.strength) && (
+                                <span className="text-[12px] text-ink-3" data-testid="company-person-warm">
+                                  Warm
+                                </span>
+                              )}
+                              <span className="ml-auto">
+                                <StrengthDots v={d.strength} />
                               </span>
-                            )}
-                            <span className="ml-auto">
-                              <StrengthDots v={d.strength} />
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      {list.length > 6 && showAll !== title && (
-                        <button
-                          className={cx(SHOW_ALL, TAP)}
-                          onClick={() => setShowAll(title)}
-                          data-testid="company-show-all"
-                        >
-                          Show all {list.length}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                {/* the route Reach finds for each person in Orbit's own records (Reach adds LinkedIn mutuals) */}
-                <CompanyRoutes
-                  routes={company.twoHopAll}
-                  named={(id) => byId.get(id) ?? peopleById.get(id)}
-                  onOpen={(id) => setParams({ reach: id })}
-                  why={reasons ? WARMER_ROUTES_WHY : undefined}
-                />
+                            </li>
+                          ))}
+                        </ul>
+                        {list.length > LIST_SHOWN && showAll !== title && (
+                          <button
+                            className={cx(SHOW_ALL, TAP)}
+                            onClick={() => setShowAll(title)}
+                            data-testid="company-show-all"
+                          >
+                            Show all {list.length}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
                   {user && (
                     <Button
