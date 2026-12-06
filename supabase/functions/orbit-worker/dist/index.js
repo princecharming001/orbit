@@ -24740,30 +24740,80 @@ function scorePair(inc, cand, ctx) {
 var hasLinkedIn = (x) => !!(x.linkedinMemberId || x.linkedinSlug || linkedInSlug(x.linkedinUrl));
 var addressesOf = (p2) => [p2.primaryEmail, ...p2.emails].filter((e) => !!e);
 var sameFolded = (a, b) => a.given === b.given && a.surnames.join(" ") === b.surnames.join(" ");
+var VERY_COMMON_GIVEN = new Set(
+  "james john robert michael william david richard joseph thomas charles christopher chris daniel dan matthew matt anthony mark donald steven steve paul andrew andy joshua josh kevin brian george edward ryan jason jacob eric jonathan justin brandon benjamin ben samuel sam alex alexander nicholas nick tyler kyle adam aaron nathan mary patricia jennifer linda elizabeth barbara susan jessica sarah karen nancy lisa margaret betty sandra ashley emily michelle amanda melissa stephanie rebecca laura emma olivia sophia hannah grace rachel anna jessie amy kim katie lauren megan jasmine nicole priya rahul amit raj ravi rohan arjun vikram neha pooja anjali sanjay ankit aditya wei li ming jun yan hui jing ying lei hao yu xin min ji hyun jin young seung mohammed muhammad mohammad ahmed ali omar hassan fatima aisha jose juan carlos luis maria ana jorge miguel".split(/\s+/)
+);
+function isVeryCommonFullName(name) {
+  const f = foldName(name);
+  if (!f.given || !f.surnames.length) return false;
+  return !f.surnames.every((x) => isRareName(x)) && VERY_COMMON_GIVEN.has(f.given);
+}
+function mailboxSpellsName(email, name) {
+  const e = normalizeEmail(email);
+  if (!e.includes("@")) return false;
+  const letters = fold3(emailLocalPart(e).replace(/\+.*$/, "")).replace(/[^a-z]/g, "");
+  const f = foldName(name);
+  const surname = f.surnames.join("");
+  if (f.given.length < 2 || surname.length < 2) return false;
+  return letters.includes(f.given) && letters.includes(surname);
+}
+function addressOnlyRecord(p2, addresses) {
+  return addresses.length > 0 && !hasLinkedIn(p2) && !p2.currentOrganizationRaw && !p2.currentTitle && !p2.school && !p2.location && !p2.headline && !p2.phones?.length;
+}
+function differentCities(a, b) {
+  const city = (s) => {
+    if (!s || !/,/.test(s)) return "";
+    return fold3(s.split(",")[0] ?? "").replace(/\b(greater|metropolitan|metro|area|city of)\b/g, " ").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  };
+  const x = city(a);
+  const y = city(b);
+  return !!x && !!y && !x.includes(y) && !y.includes(x);
+}
 function assumeSamePerson(inc, cand, f, ctx) {
   if (!cand.isHuman) return false;
   const email = inc.email ? normalizeEmail(inc.email) : void 0;
   if (hasLinkedIn(inc) && hasLinkedIn(cand)) return false;
-  const addresses = [...addressesOf(cand), ...email ? [email] : []];
-  if (addresses.some(numberedAddress)) return false;
+  const candAddresses = addressesOf(cand);
+  const addresses = [...candAddresses, ...email ? [email] : []];
+  const personal = (e) => isPersonalEmailDomain(emailDomain(normalizeEmail(e)));
+  if (addresses.some((e) => numberedAddress(e) && !personal(e))) return false;
   const incName = incomingName(inc);
   if (!incName.full || isPlaceholderName(cand)) {
-    return f.email_name_sim >= 0.95 && f.domain_org_match > 0;
+    return !addresses.some(numberedAddress) && f.email_name_sim >= 0.95 && f.domain_org_match > 0;
   }
   const names = namesOf(inc, cand);
   if (names.given !== "same" || names.surname !== "same" || names.swapped) return false;
   const mine = foldName(incName);
   if (!mine.given || !mine.surnames.length) return false;
-  if (!mine.surnames.every((x) => isRareName(x))) return false;
+  if (isVeryCommonFullName(incName)) return false;
   const others = ctx.people.filter(
     (p2) => p2.id !== cand.id && p2.id !== inc.personId && p2.isHuman && !isPlaceholderName(p2)
   );
   if (others.some((p2) => sameFolded(foldName(p2.displayName), mine))) return false;
   if (f.org_match < 0 || employerConflict(inc, cand, ctx, f)) return false;
+  if (inc.school && cand.school && normalizeCompany(inc.school) !== normalizeCompany(cand.school))
+    return false;
+  if (differentCities(inc.location, cand.location)) return false;
+  if (differentPhones({ phones: inc.phones }, cand, !!inc.phonesVerified)) return false;
   if (f.domain_org_match === 0 && f.email_name_sim < 0.3) {
-    const work = addresses.some((e) => !isPersonalEmailDomain(emailDomain(e)));
+    const work = addresses.some((e) => !personal(e));
     const employer = normalizeCompany(inc.companyRaw) || normalizeCompany(cand.currentOrganizationRaw);
     if (work && employer) return false;
+  }
+  const common = !mine.surnames.every((x) => isRareName(x));
+  if (common || addresses.some(numberedAddress)) {
+    const spelled = addresses.some((e) => mailboxSpellsName(e, incName));
+    const incRecord = {
+      currentOrganizationRaw: inc.companyRaw,
+      currentTitle: inc.title,
+      school: inc.school,
+      location: inc.location,
+      phones: inc.phones,
+      linkedinUrl: inc.linkedinUrl,
+      linkedinMemberId: inc.linkedinMemberId
+    };
+    const mailAndLinkedIn = addressOnlyRecord(incRecord, email ? [email] : []) && hasLinkedIn(cand) && !candAddresses.length || addressOnlyRecord(cand, candAddresses) && hasLinkedIn(inc) && !email;
+    if (!spelled && !mailAndLinkedIn) return false;
   }
   return true;
 }
@@ -24776,6 +24826,11 @@ function assumeSamePair(a, b, ctx) {
     linkedinMemberId: p2.linkedinMemberId,
     companyRaw: p2.currentOrganizationRaw,
     title: p2.currentTitle,
+    school: p2.school,
+    location: p2.location,
+    phones: p2.phones,
+    // a stored person's numbers come from Contacts (or were theirs already)
+    phonesVerified: true,
     source: "gmail",
     personId: p2.id
   });
