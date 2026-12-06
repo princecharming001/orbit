@@ -289,7 +289,9 @@ jobs:
           path: apps/web/dist
 
   deploy:
-    if: github.event_name != 'pull_request'
+    # explicit, because the default condition is false when any job earlier in the chain was skipped (the repeat tests
+    # are skipped on purpose when the pull request already passed them), even if the build just before succeeded
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result == 'success' }}
     needs: build
     runs-on: ubuntu-24.04
     # one publish at a time; the checks before it run in parallel
