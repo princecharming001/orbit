@@ -11,6 +11,7 @@ import {
 import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
 import { type DraftInputs, regenerateDraft } from '../../engine/brief';
+import { chatWords, keepFullForAfterAccept } from '../../engine/connectionNote';
 import {
   chatHeld,
   composeDraft,
@@ -649,7 +650,7 @@ export const updateDraftBody = defineTool({
   name: 'update_draft_body',
   kind: 'write',
   description:
-    'Call this when the student asks to change a draft\'s wording or subject ("shorten it", "change the second sentence", "make the subject Quick question about Evercore"). Pass the full new body (the whole message as it should read) and/or the subject. Only a draft that has not been sent can change.',
+    'Call this when the student asks to change a draft\'s wording or subject ("shorten it", "change the second sentence", "make the subject Quick question about Evercore"). Pass the full new body and/or the subject. A connection note: 200 characters at most. Only a draft that has not been sent can change.',
   input: z.object({
     draftId: z.string().describe('The draft id.'),
     body: z.string().optional().describe('The whole message text as it should now read.'),
@@ -671,8 +672,17 @@ export const updateDraftBody = defineTool({
     if (input.body === undefined && input.subject === undefined)
       throw new Error('Give the new body or subject.');
     if (input.body !== undefined && !input.body.trim()) throw new Error('The message cannot be empty.');
-    const fresh = await setDraftText(draft.id, { body: input.body, subject: input.subject });
+    // a connection note the assistant wrote is at most 200 characters, always; the student's own words stay theirs
+    const words =
+      input.body === undefined
+        ? undefined
+        : await chatWords(input.body, draft, await db.people.get(draft.personId), {
+            assistant: ctx.caller === 'llm',
+            said: ctx.said,
+          });
+    const fresh = await setDraftText(draft.id, { body: words?.body, subject: input.subject });
     if (!fresh) throw new Error('The draft could not be updated.');
+    if (words?.fitted) await keepFullForAfterAccept(draft.personId, draft.id, words.full);
     const issues = await reviewDraft(ctx.user, fresh, fresh.bodyFinal ?? fresh.bodyDraft, fresh.subject);
     const out = {
       ...(await draftOut(ctx, fresh)),
@@ -683,7 +693,7 @@ export const updateDraftBody = defineTool({
       'draft',
       out,
       out,
-      `Saved your edits.${heldFromBatch ? ' It is off the schedule until you approve it again.' : ''}${blocking.length ? ` Before sending, fix: ${blocking.map((i) => i.text).join(' ')}` : ''}`,
+      `Saved your edits.${words?.fitted ? ` It is a connection note, so it is trimmed to ${(fresh.bodyFinal ?? fresh.bodyDraft).length} characters (200 at most).` : ''}${heldFromBatch ? ' It is off the schedule until you approve it again.' : ''}${blocking.length ? ` Before sending, fix: ${blocking.map((i) => i.text).join(' ')}` : ''}`,
       `/inbox?draft=${fresh.id}`,
     );
   },

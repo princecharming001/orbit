@@ -59,6 +59,7 @@ import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/re
 import { db } from '../db/schema';
 import { describeLlmFailure, hasLlm, llmDraft, llmSummary, toLlmError } from '../integrations/anthropic';
 import { refreshColdPitches } from './coldPitch';
+import { keepFullForAfterAccept, orbitWords } from './connectionNote';
 import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from './conversation';
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
@@ -1313,7 +1314,8 @@ function bodyFor(
   kind: MessageKind,
   connected: boolean,
 ): string {
-  // LinkedIn: a connection note (<= 300 chars) for people we are not connected to; a message otherwise
+  // LinkedIn: the short version for people we are not connected to; a message otherwise. What is saved then goes
+  // through orbitWords (connectionNote.ts): a draft that goes as a connection note is at most 200 characters
   if (channel === 'linkedin' && kind === 'outreach' && out.bodyShort && !connected) return out.bodyShort;
   return out.body;
 }
@@ -1350,6 +1352,12 @@ export async function draftForSuggestion(
   const channel = onLinkedIn ? 'linkedin' : writtenChannel(out, asked0Channel, person);
   const chat = s.chatId && kind !== 'report_back' ? await db.chats.get(s.chatId) : undefined;
   const { externalThreadId, inReplyTo } = channel === 'linkedin' ? {} : await threadFor(kind, chat, ctx);
+  const words = await orbitWords(
+    bodyFor(out, channel, kind, !!person.linkedinConnectedOn),
+    { channel },
+    person,
+    kind,
+  );
   const msg: OutboundMessage = {
     id: newId('out'),
     userId: user.id,
@@ -1366,7 +1374,7 @@ export async function draftForSuggestion(
     // a reply in an existing thread keeps the thread's subject; anything else carries the subject the template
     // wrote for its kind (never a generic "Quick question" on a check-in or a thank-you)
     subject: externalThreadId && kind !== 'outreach' ? undefined : out.subject,
-    bodyDraft: bodyFor(out, channel, kind, !!person.linkedinConnectedOn),
+    bodyDraft: words.body,
     status: 'draft',
     generatedBy,
     claims: out.claims,
@@ -1377,6 +1385,7 @@ export async function draftForSuggestion(
   };
   const withFile = await withKeptResume(user.id, msg);
   await db.outbound.add(withFile);
+  await keepFullForAfterAccept(person.id, msg.id, words.full);
   await db.suggestions.update(s.id, { outboundMessageId: msg.id });
   return withFile;
 }
@@ -1476,6 +1485,14 @@ export async function draftMessage(
     written === 'gmail'
       ? await import('./funnels').then((f) => f.funnelWordsForDraft(user, person, kind, chat))
       : undefined;
+  const words = grouped
+    ? { body: grouped }
+    : await orbitWords(
+        forGoal ? forGoal.body : bodyFor(out, written, kind, !!person.linkedinConnectedOn),
+        { channel: written },
+        person,
+        kind,
+      );
   const msg: OutboundMessage = {
     id: newId('out'),
     userId: user.id,
@@ -1490,8 +1507,7 @@ export async function draftMessage(
     toEmail: mailAddress(person),
     toLinkedinUrl: person.linkedinUrl,
     subject: forGoal ? (written === 'gmail' ? forGoal.subject : undefined) : out.subject,
-    bodyDraft:
-      grouped ?? (forGoal ? forGoal.body : bodyFor(out, written, kind, !!person.linkedinConnectedOn)),
+    bodyDraft: words.body,
     status: 'draft',
     generatedBy: grouped || forGoal ? 'template' : generatedBy,
     claims: forGoal || grouped ? undefined : out.claims,
@@ -1502,6 +1518,7 @@ export async function draftMessage(
   };
   const withFile = await withKeptResume(user.id, msg);
   await db.outbound.add(withFile);
+  await keepFullForAfterAccept(personId, msg.id, 'full' in words ? words.full : undefined);
   return withFile;
 }
 
@@ -1600,7 +1617,14 @@ export async function regenerateDraft(
   const changes: Partial<OutboundMessage> = {
     // the student's own subject stays when their text is kept
     subject: msg.externalThreadId || merged ? msg.subject : (out.subject ?? msg.subject),
-    bodyDraft: bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, !!person.linkedinConnectedOn),
+    bodyDraft: (
+      await orbitWords(
+        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, !!person.linkedinConnectedOn),
+        msg,
+        person,
+        msg.kind,
+      )
+    ).body,
     bodyFinal: merged,
     bodyFinalHash: undefined,
     generatedBy,
@@ -1720,7 +1744,14 @@ export async function fillWhyThemGaps(user: User, now = new Date()): Promise<num
     if (placeholderIn(out.body) || out.needsInput.some((n) => n !== 'resume' && n !== 'post')) continue;
     await db.outbound.update(d.id, {
       subject: d.externalThreadId ? d.subject : (out.subject ?? d.subject),
-      bodyDraft: bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+      bodyDraft: (
+        await orbitWords(
+          bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+          d,
+          person,
+          d.kind,
+        )
+      ).body,
       bodyFinal: undefined,
       bodyFinalHash: undefined,
       generatedBy,
@@ -1767,7 +1798,12 @@ export async function refreshPendingDrafts(
       {},
       chat,
     );
-    const body = bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn);
+    const { body } = await orbitWords(
+      bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+      d,
+      person,
+      d.kind,
+    );
     if (body === d.bodyDraft) continue;
     if (out.needsInput.length > (d.needsInput?.length ?? 0)) continue;
     await db.outbound.update(d.id, {
@@ -1817,7 +1853,12 @@ export async function refreshDatedDrafts(user: User, now = new Date()): Promise<
         now,
       );
       if (out.needsInput.length > (d.needsInput?.length ?? 0)) continue;
-      const body = bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn);
+      const { body } = await orbitWords(
+        bodyFor(out, d.channel as 'gmail' | 'linkedin', d.kind, !!person.linkedinConnectedOn),
+        d,
+        person,
+        d.kind,
+      );
       await db.outbound.update(d.id, {
         draftedAt: now.toISOString(),
         ...(body === d.bodyDraft

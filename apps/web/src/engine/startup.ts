@@ -11,6 +11,7 @@ import type { User } from '@orbit/core';
 import { fillWhyThemGaps, retireTwoProfileMerges } from './brief';
 import { CALL_APPS, refreshCallApp } from './callNotes';
 import { cleanUpGuesses } from './cleanup';
+import { refitLongNotes } from './connectionNote';
 import { expireBriefs } from './deepResearch';
 import { runEnrichment } from './enrichment';
 import { autoSyncFathom } from './fathom';
@@ -35,6 +36,8 @@ export function startupPasses(u: User): Promise<void> {
     // what is already in the lists follows today's rules at once, not only what is made from now on: no duplicate
     // question about two LinkedIn profiles, no draft with a blank to fill (fixed again below once lookups land)
     quiet(retireTwoProfileMerges(u.id)).then(() => quiet(fillWhyThemGaps(u))),
+    // a connection note Orbit wrote before its notes were held to 200 characters, never changed by the student, is fitted
+    quiet(refitLongNotes(u)),
     // research briefs past their 90 days go, with the facts they wrote
     quiet(expireBriefs(u.id)),
     // first, once: clear what older versions saved from guesses (chats from mail never answered, and so on)

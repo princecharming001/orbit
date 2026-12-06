@@ -195,7 +195,7 @@ describe('the ask and its note', () => {
     if (!out.ok) expect(out.error).toMatch(/note to forward/i);
   });
 
-  it('as a LinkedIn connection note (300 characters) the ask goes alone, with no pointer to a note', async () => {
+  it('as a LinkedIn connection note (200 characters at most) the ask goes alone, with no pointer to a note', async () => {
     live.on = true;
     try {
       await db.people.put({ ...KENJI, primaryEmail: undefined, emails: [], linkedinSlug: 'kenji-w' });
@@ -203,6 +203,10 @@ describe('the ask and its note', () => {
       const ask = (await db.outbound.get(r.draft!.id))!;
       expect(ask.channel).toBe('linkedin');
       expect(ask.bodyDraft).not.toMatch(/short note/i);
+      // a note Orbit writes is never over 200 characters, and it still names who the introduction is to
+      expect(ask.bodyDraft.length, ask.bodyDraft).toBeLessThanOrEqual(200);
+      expect(ask.bodyDraft).toMatch(/^Hi Kenji,/);
+      expect(ask.bodyDraft).toContain('Priya');
       expect(ask.forwardNote).toBeUndefined();
       const out = await approveAndSend(user, ask.id, ask.bodyDraft, undefined, NOW);
       expect(out).toMatchObject({ ok: true, status: 'queued' });

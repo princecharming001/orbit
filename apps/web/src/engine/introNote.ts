@@ -136,7 +136,7 @@ export function withNoteInline(body: string, note: string): string {
 }
 
 /**
- * The ask alone, with no pointer to a note: for a LinkedIn connection note, where 300 characters leave no room for one.
+ * The ask alone, with no pointer to a note: for a LinkedIn connection note, where 200 characters leave no room for one.
  */
 export function withoutNotePointer(body: string): string {
   return body

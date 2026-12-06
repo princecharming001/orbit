@@ -3,6 +3,7 @@ import {
   afterAcceptState,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
+  fitConnectionNote,
   LINKEDIN_NOTE_MAX,
   LINKEDIN_NOTE_TARGET,
   MAX_WORDS,
@@ -413,6 +414,8 @@ export function DraftEditor({
   // Either way it is a message, not a note: no note cap, and never a second request.
   const afterAccept = afterAcceptState(draft, person ?? undefined);
   const connectionNote = !afterAccept && isConnectionNote(draft, person ?? undefined, chats ?? []);
+  // what Reset goes back to: Orbit's text, and a connection note of Orbit's is never over 200 characters
+  const suggested = connectionNote ? fitConnectionNote(draft.bodyDraft) : draft.bodyDraft;
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
   // A LinkedIn message shows it as the blue mark on Send instead of a grey line; the words stay for a screen reader.
   // An email shows the Gmail mark and the address ("To lena@ramp.com"): the mark says it is an email, not the words.
@@ -1213,7 +1216,7 @@ export function DraftEditor({
                 title="Back to the suggested text"
                 onClick={() => {
                   const mine = body;
-                  setBody(draft.bodyDraft);
+                  setBody(suggested);
                   toast.push({
                     text: 'Back to the suggested text.',
                     about: `draft-text:${draft.id}`,
@@ -1484,7 +1487,7 @@ export function DraftEditor({
             className="underline underline-offset-2"
             onClick={() => {
               const mine = body;
-              setBody(draft.bodyDraft);
+              setBody(suggested);
               toast.push({
                 text: 'Back to the suggested text.',
                 about: `draft-text:${draft.id}`,
