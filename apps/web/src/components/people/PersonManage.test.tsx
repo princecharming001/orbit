@@ -1,7 +1,8 @@
 /**
- * The person page's More menu (audit PL-13, PL-35): Edit details, Merge duplicates and Remove with Undo live behind it, the
- * two ways to set someone aside are named in plain words with a line saying what each does, and a hidden person has the
- * way back beside the word Hidden.
+ * What a person's page does besides writing to them. The More menu is gone: beside "Write to" there is one button,
+ * Find intro, and the rest (audit PL-13, PL-35) is a quiet row at the foot of About: Edit details, Merge duplicates,
+ * the two ways to set someone aside named in plain words, and Remove with Undo. A hidden person has the way back beside
+ * the word Hidden.
  */
 import 'fake-indexeddb/auto';
 import type { Person, User } from '@orbit/core';
@@ -15,7 +16,7 @@ import { db, wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
 import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
-import { editProblems, HiddenMark, PersonMore } from './PersonMore';
+import { editProblems, FindIntroButton, HiddenMark, PersonManage } from './PersonManage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 30_000 });
@@ -52,7 +53,9 @@ function Probe() {
   where.path = useLocation().pathname;
   return null;
 }
-/** The page's own wiring: the person read live, the mark beside the name, and the menu. */
+/** how many times Find intro asked for the intro lookup (the page opens Who they know) */
+let asked = 0;
+/** The page's own wiring: the person read live, the mark beside the name, Find intro, and the foot of About. */
 function Host({ id }: { id: string }) {
   const person = useLiveQuery(() => db.people.get(id), [id]);
   if (!person) return <p data-testid="gone">No such person</p>;
@@ -60,7 +63,13 @@ function Host({ id }: { id: string }) {
     <div>
       <h1>{person.displayName}</h1>
       <HiddenMark person={person} />
-      <PersonMore person={person} onFindIntro={() => undefined} />
+      <FindIntroButton
+        person={person}
+        onFindIntro={() => {
+          asked++;
+        }}
+      />
+      <PersonManage person={person} />
     </div>
   );
 }
@@ -108,10 +117,11 @@ async function mount(id = 'lena') {
       </MemoryRouter>,
     ),
   );
-  await until(() => !!q('person-more'), 'the menu');
+  await until(() => !!q('person-manage'), 'the foot of About');
 }
 
 beforeEach(async () => {
+  asked = 0;
   await wipeDatabase();
   user = await createLocalUser({ fullName: 'Sam Rivera', email: 'sam@cornell.edu' });
   await db.users.update(user.id, { onboardingCompletedAt: new Date().toISOString() });
@@ -146,25 +156,83 @@ describe('editProblems', () => {
   });
 });
 
-describe('the More menu', () => {
-  it('lists Find an intro, Edit details, Merge duplicates, hide, selling and Remove, each plain, with no dash or bang', async () => {
+describe('Find intro', () => {
+  it('is one plain button, not a More menu, and pressing it asks for the intro lookup', async () => {
     await mount();
-    const menu = q('person-more')!;
-    const labels = [...menu.querySelectorAll('button > span:first-child')].map((s) => s.textContent);
-    expect(labels).toEqual([
-      'Find an intro',
+    // the menu is gone: no More, no dropdown, no chevron
+    expect(q('person-more')).toBeNull();
+    expect(host!.querySelector('details, summary, [aria-haspopup], svg')).toBeNull();
+    expect([...host!.querySelectorAll('button')].some((b) => /^More\b/.test(b.textContent ?? ''))).toBe(
+      false,
+    );
+    const find = q('person-find-intro')!;
+    expect(find.tagName).toBe('BUTTON');
+    expect(find.textContent).toBe('Find intro');
+    expect(asked).toBe(0);
+    await click(find);
+    expect(asked).toBe(1);
+  });
+
+  it('is not shown for someone the student knows well (a Warm tie or closer), and is for everyone else', async () => {
+    // the line the intro lookup itself holds: at 40 of 100 they are written to, not asked for
+    await put('close', 'Kevin Liu', { strength: 0.62 });
+    await put('warm', 'Dana Whitfield', { strength: 0.4 });
+    await put('faint', 'Maya Ortiz', { strength: 0.39 });
+    // an accepted LinkedIn connection they never talked to still gets intros, and so does someone only saved
+    await put('conn', 'Priya Ahmed', { linkedinConnectedOn: '2026-05-30', sources: ['linkedin_csv'] });
+    await put('saved', 'Robert Hale', { sources: ['manual'] });
+    for (const [id, shown] of [
+      ['close', false],
+      ['warm', false],
+      ['faint', true],
+      ['conn', true],
+      ['saved', true],
+    ] as const) {
+      await mount(id);
+      expect(!!q('person-find-intro'), id).toBe(shown);
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  });
+});
+
+describe('the foot of About', () => {
+  it('lists Edit details, Merge duplicates, hide, selling and Remove, each plain, with no dash or bang', async () => {
+    await mount();
+    const row = q('person-manage-links')!;
+    const links = [...row.querySelectorAll('button')];
+    expect(links.map((b) => b.textContent)).toEqual([
       'Edit details',
       'Merge duplicates',
       'Hide from my lists',
       'Selling to me',
       'Remove',
     ]);
-    expect(menu.textContent).not.toMatch(/[—–!]/);
+    // Find intro is the button beside Write to, not one more link down here
+    expect(row.textContent).not.toMatch(/intro/i);
+    const words = `${q('person-manage')!.textContent} ${links.map((b) => b.title).join(' ')}`;
+    expect(words).not.toMatch(/[—–!]/);
     // the old words are gone: "Hide Lena" and "cold pitch" said nothing to a first-year student
-    expect(menu.textContent).not.toMatch(/Hide Lena|cold pitch/i);
-    // each of the two ways to set someone aside says what it does, in one line
-    expect(q('person-hide')!.textContent).toContain('Nothing is deleted');
-    expect(q('person-mark-cold-pitch')!.textContent).toContain('stops suggesting');
+    expect(words).not.toMatch(/Hide Lena|cold pitch/i);
+    // each of the two ways to set someone aside says what it does, in one line: on hover, and in the toast once done
+    expect(q('person-hide')!.title).toContain('Nothing is deleted');
+    expect(q('person-mark-cold-pitch')!.title).toContain('stops suggesting');
+  });
+
+  it('How you know them is one tap, filled once chosen, with Undo', async () => {
+    await mount();
+    const chip = () =>
+      [...q('person-relationship')!.querySelectorAll('button')].find((b) => b.textContent === 'Mentor')!;
+    expect(chip().getAttribute('aria-pressed')).toBe('false');
+    await click(chip());
+    await until(
+      async () => (await db.people.get('lena'))!.relationshipType === 'mentor',
+      'Mentor to be saved',
+    );
+    await until(() => chip().getAttribute('aria-pressed') === 'true', 'the chip to fill');
+    expect(toastText()).toContain('Mentor saved. Drafts to Lena will fit.');
+    await click(toastButton('Undo'));
+    await until(async () => (await db.people.get('lena'))!.relationshipType === 'unknown', 'Undo');
   });
 
   it('Hide takes them off the lists with Undo, and the page then offers Show again beside Hidden', async () => {
@@ -175,7 +243,7 @@ describe('the More menu', () => {
     await until(() => !!q('person-hidden'), 'the Hidden mark');
     expect(q('person-hidden')!.textContent).toContain('Hidden');
     expect(q('person-show-again')).toBeTruthy();
-    // the menu now offers the way back, not the way out
+    // the row now offers the way back, not the way out
     expect(q('person-hide')).toBeNull();
     expect(q('person-unhide')).toBeTruthy();
     await click(q('person-show-again'));
