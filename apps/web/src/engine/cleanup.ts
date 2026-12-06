@@ -32,7 +32,7 @@ import { retireSuggestions } from './stages';
 
 export const CLEANUP_VERSION = '2026-10-22';
 /** The rule that says what is not a person; bump it when the rule changes, and stored people are read again. */
-export const NOT_PEOPLE_VERSION = '2026-12-03';
+export const NOT_PEOPLE_VERSION = '2026-12-06';
 const OUTBOUND = new Set(['email_out', 'linkedin_out', 'text_out', 'meeting', 'manual_log']);
 
 export interface CleanupStats {

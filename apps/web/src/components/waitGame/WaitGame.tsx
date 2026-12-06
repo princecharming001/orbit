@@ -8,7 +8,7 @@
  * pixels tall and 320 wide (the full width on a phone). The game's code is its own chunk (SpaceGame.tsx), fetched when a wait begins, never on the first page
  * load; if that chunk cannot load, the slot just stays empty. Nothing in it calls the network or sends anything.
  */
-import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { type ComponentType, lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 import { useToast } from '../../ui';
 import type { SpaceGameProps } from './SpaceGame';
 
@@ -20,7 +20,8 @@ const SpaceGame = lazy(load);
 /** How long a wait runs before the game shows. */
 export const WAIT_GAME_DELAY_MS = 3000;
 
-export function WaitGame({
+// memo: the chat redraws its thread many times a second while it works; the game has no reason to redraw with it
+export const WaitGame = memo(function WaitGame({
   delayMs = WAIT_GAME_DELAY_MS,
   fill = false,
   hold = true,
@@ -70,4 +71,4 @@ export function WaitGame({
       ) : null}
     </div>
   );
-}
+});

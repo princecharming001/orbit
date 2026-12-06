@@ -91,21 +91,29 @@ test.describe('Pipeline QA fixes', () => {
     }
   });
 
-  test('a person page: Escape closes More, and a 300-character word does not make the page scroll sideways (PP-22, PP-18)', async ({
+  test('a person page: Find intro beside Write to and no More menu, and a 300-character word does not make the page scroll sideways (PP-22, PP-18)', async ({
     page,
   }) => {
     await loadDemo(page);
     await page.goto('people');
     await page.getByRole('link', { name: 'Jonah Reyes' }).first().click();
     await expect(page).toHaveURL(/\/people\//);
-    const more = page.getByTestId('person-more');
-    await more.locator('summary').click();
-    await expect(more).toHaveAttribute('open', '');
-    await page.keyboard.press('Escape');
-    await expect(more).not.toHaveAttribute('open', '');
-    await expect(more.locator('summary')).toBeFocused();
+    // PP-22 was about a More menu that would not close: there is no menu now, only the two buttons
+    const header = page.getByTestId('person-header');
+    await expect(header.getByTestId('person-write')).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Find intro', exact: true })).toBeVisible();
+    await expect(page.getByTestId('person-more')).toHaveCount(0);
+    await expect(header.getByRole('button', { name: /^More/ })).toHaveCount(0);
 
     await page.getByRole('tab', { name: /^About/ }).click();
+    // what the menu held is one quiet row at the foot of About
+    await expect(page.getByTestId('person-manage-links').getByRole('button')).toHaveText([
+      'Edit details',
+      'Merge duplicates',
+      'Hide from my lists',
+      'Selling to me',
+      'Remove',
+    ]);
     const word = `https://example.com/${'a'.repeat(280)}`;
     await page.getByLabel('New fact').fill(word);
     await page.getByLabel('New fact').press('Enter');

@@ -1482,6 +1482,7 @@ async function unipileError(res: Response): Promise<string> {
  * Send one message the student approved, from their own LinkedIn: a direct message when they are connected, else a
  * connection request with the text as its note (LinkedIn allows only a request to someone they are not connected
  * to). The recipient is their LinkedIn member id when Orbit has it, else their public profile name, looked up first.
+ * With `chatId`, the conversation already open with them, the message goes into that conversation.
  *
  * A request with no text is a request with no note: what a free account sends once its few notes a month are used up,
  * while the note waits in Orbit for after they accept. A refused request says why in `reason`: `note_limit` (a request
@@ -1502,6 +1503,34 @@ export async function unipileSend(deps: ConnectorDeps, body: Record<string, unkn
     };
   let providerId = typeof body.memberId === 'string' ? body.memberId.trim() : '';
   const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+  // a conversation is already open with them (core linkedin/reach.ts): the message goes into it, whatever their
+  // degree. No lookup and never a request.
+  const chatId = !invite && typeof body.chatId === 'string' ? body.chatId.trim() : '';
+  if (chatId) {
+    const form = new FormData();
+    form.append('account_id', accountId);
+    form.append('text', text);
+    const res = await doFetch(`${deps.unipileBase}/api/v1/chats/${encodeURIComponent(chatId)}/messages`, {
+      method: 'POST',
+      headers: { accept: 'application/json', 'X-API-KEY': deps.unipileKey! },
+      body: form,
+    });
+    // a chat LinkedIn no longer has (kept from another account, or deleted there): written to as a new chat below,
+    // still a message and never a request
+    if (res.status !== 404) {
+      if (res.status >= 400 && res.status < 500)
+        return { ok: false, reason: 'refused', message: await unipileError(res) };
+      if (!res.ok) throw new Error(`unipile ${res.status}`);
+      const b = (await res.json()) as { message_id?: string; id?: string };
+      return {
+        ok: true,
+        invited: false,
+        chatId,
+        messageId: b.message_id ?? b.id,
+        ...(providerId ? { memberId: providerId } : {}),
+      };
+    }
+  }
   if (!providerId) {
     if (!slug)
       return { ok: false, reason: 'bad_request', message: 'Orbit has no LinkedIn profile for them.' };

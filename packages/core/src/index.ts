@@ -51,6 +51,7 @@ export * from './labels';
 export * from './linkedin/afterAccept';
 export * from './linkedin/csv';
 export * from './linkedin/headline';
+export * from './linkedin/reach';
 export * from './memory/extract';
 export * from './memory/vocab';
 export * from './notes/callNotes';

@@ -69,6 +69,7 @@ import {
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
 } from '@orbit/core/linkedin/afterAccept';
+import { linkedinReach } from '@orbit/core/linkedin/reach';
 import { cancelIfReplied } from '@orbit/core/pipeline/cadence';
 import {
   LINKEDIN_PACE,
@@ -113,6 +114,7 @@ import { recordDraftEdit } from '../voice/voice.ts';
 import { validZone, zonedTime } from '../zones.ts';
 import { draftFiles } from './files.ts';
 import { buildMime } from './mime.ts';
+import { linkedinReachOf, linkedinThreadFacts } from './reach.ts';
 import { markRequestSent, requestOut } from './requests.ts';
 import {
   gmailSend,
@@ -1061,7 +1063,11 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       await settle('failed', { error: 'linkedin_not_connected' });
       return { status: 'failed', error: 'linkedin_not_connected' };
     }
-    const chatId = d.thread_external_id ?? (await linkedinChatId(db, userId, d.person_id));
+    // the one rule (core linkedin/reach.ts): someone the student can already write to, a connection or anyone with
+    // a conversation open whatever their degree, gets a message, into that conversation when Orbit has it, and
+    // never a connection request
+    const reach = await linkedinReachOf(db, userId, { id: d.person_id, ...person });
+    const chatId = d.thread_external_id ?? reach.chatId ?? null;
     const attendee = chatId
       ? null
       : await linkedinAttendee(db, userId, d.person_id, person.linkedin_member_id);
@@ -1070,7 +1076,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       chatId,
       attendeeId: attendee,
       slug: person.linkedin_slug,
-      connected: !!person.linkedin_connected_on,
+      connected: reach.messageable,
       text: d.body,
       // connection requests have their own day and week (the cap table), counted as they go; a paced one also its own
       // lower day. A request already out to them (Connect, a request sent without a note) gets no second one: the
@@ -1508,12 +1514,9 @@ async function lastMessageId(
   return m?.rfc_message_id ?? null;
 }
 
+/** The one-to-one LinkedIn chat stored with this person, as the one rule picks it (never a group, never an ad). */
 async function linkedinChatId(db: Db, userId: string, personId: string): Promise<string | null> {
-  const [t] = await db.sql<{ external_id: string }>`
-    select external_id from orbit.threads
-     where user_id = ${userId}::uuid and provider = 'linkedin' and ${personId}::uuid = any(participant_person_ids)
-     order by last_at desc nulls last limit 1`;
-  return t?.external_id ?? null;
+  return linkedinReach({}, { threads: await linkedinThreadFacts(db, userId, personId) }).chatId ?? null;
 }
 
 async function linkedinAttendee(

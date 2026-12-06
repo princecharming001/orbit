@@ -14,14 +14,14 @@
  */
 import { type OutboundMessage, PACING_ENABLED, type Person, SEND_CAPS, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, ChevronRight, X } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check, ChevronRight, X } from 'lucide-react';
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
+import { FitTextarea } from '../components/FitTextarea';
 import { previewText } from '../components/previewText';
 import { ScheduleButton, useCanSchedule } from '../components/ScheduleSend';
-import { useFitHeight } from '../components/useFitHeight';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
 import {
@@ -43,7 +43,7 @@ import {
   templateMayWrite,
   undoDiscard,
 } from '../engine/batch';
-import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
+import { FIELD_LABELS, fieldsIn, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
 import { mailAddress } from '../engine/mailAddress';
@@ -60,7 +60,6 @@ import {
   Modal,
   PageHeader,
   Skeleton,
-  Textarea,
   useToast,
   Working,
 } from '../ui';
@@ -103,6 +102,45 @@ function gapIn(d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 
   );
 }
 
+/** A message that already went: sent, or approved and on its way (so a reload shows it as sent, not as a draft). */
+const WENT = new Set<OutboundMessage['status']>(['sent', 'approved', 'queued', 'sending']);
+const wentAlready = (d: Pick<OutboundMessage, 'status'> | undefined): boolean => !!d && WENT.has(d.status);
+
+/** Longer than this from now and a message Orbit holds was set for a time, not sent now. */
+const SOON_MS = 2 * 60_000;
+
+/**
+ * What a row that went says: "Sent", or "Scheduled for 3:40 pm" (with the day when it is not today) for an email held
+ * for a time. Undefined while it is still a draft.
+ */
+export function wentWords(
+  d: Pick<OutboundMessage, 'status' | 'sendAt' | 'pickedTime'> | undefined,
+  now = new Date(),
+): string | undefined {
+  if (!wentAlready(d)) return undefined;
+  const at = d!.sendAt ? new Date(d!.sendAt) : undefined;
+  // a time the student picked, or one Orbit holds here for later; a message the server holds for its undo window, or for
+  // the moment it goes, was sent on the tap
+  const held = d!.pickedTime || d!.status === 'queued';
+  if (d!.status !== 'sent' && held && at && at.getTime() - now.getTime() > SOON_MS) {
+    const today = at.toDateString() === now.toDateString();
+    return `Scheduled for ${today ? clockWords(at) : whenWords(at, now)}`;
+  }
+  return 'Sent';
+}
+
+const clockWords = (d: Date): string =>
+  d
+    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    .replace(/\s?AM$/, ' am')
+    .replace(/\s?PM$/, ' pm');
+
+/** What the Send on one row is doing: going now, or why it did not go. */
+interface OneState {
+  state: 'sending' | 'failed';
+  error?: string;
+}
+
 /** Send to many: with pacing on (core PACING_ENABLED) the paced page as it was, else this one. */
 export function SendManyPage() {
   return PACING_ENABLED ? <SendManyPacedPage /> : <SendManyNow />;
@@ -133,6 +171,17 @@ function SendManyNow() {
   const [done, setDone] = useState(false);
   // the time the student picked for every email (the clock beside Send all), once they were scheduled
   const [pickedAt, setPickedAt] = useState<Date>();
+  // the emails that clock held for that time: said apart from the ones that went now (a message sent on its own row)
+  const [heldFor, setHeldFor] = useState<Record<string, Date>>({});
+  // what the Send on each row is doing, by draft: going now, or the plain reason it did not go. Each row on its own.
+  const [one, setOne] = useState<Record<string, OneState>>({});
+  // sends go one after another underneath (a day's limit is counted message by message), though each row answers at once
+  const line = useRef<Promise<unknown>>(Promise.resolve());
+  const inLine = <T,>(run: () => Promise<T>): Promise<T> => {
+    const next = line.current.then(run);
+    line.current = next.catch(() => undefined);
+    return next;
+  };
   const writingRef = useRef(false);
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
@@ -174,6 +223,22 @@ function SendManyNow() {
             x.status === 'draft' &&
             (x.channel === 'gmail' || (x.channel === 'linkedin' && linkedIn)),
         );
+        // a message of this batch that already went (an earlier press, or Send on its own row): it stays in the list
+        // as sent, whatever the chat says about them now
+        const gone = d ? undefined : drafts.find((x) => x.personId === p.id && wentAlready(x));
+        if (gone) {
+          out.push({
+            person: p,
+            state: {
+              state: 'ready',
+              ...(gone.channel === 'linkedin' ? { channel: 'linkedin' as const } : {}),
+            },
+            channel: gone.channel === 'linkedin' ? 'linkedin' : 'gmail',
+            draftId: gone.id,
+            kept: kept.has(gone.id),
+          });
+          continue;
+        }
         // who they are to the student now: someone already talking, with a draft of another kind, or with a message
         // on its way is left out, whatever was written for them before
         const now = await recipientState(user, p, new Date(), { linkedIn, via, ownDraftIds: own });
@@ -266,7 +331,8 @@ function SendManyNow() {
 
   // the messages that can go now, in the order listed; one a press already took is not offered again while its new
   // status is on its way
-  const tried = new Set(outcomes?.map((o) => o.draftId));
+  const going = Object.keys(one).filter((id) => one[id]?.state === 'sending');
+  const tried = new Set([...(outcomes?.map((o) => o.draftId) ?? []), ...going]);
   const goable = ready
     .map((r) => (r.draftId ? byId.get(r.draftId) : undefined))
     .filter((d): d is OutboundMessage => !!d && d.status === 'draft' && !gapIn(d) && !tried.has(d.id));
@@ -275,28 +341,21 @@ function SendManyNow() {
   const goEmails = canSend === false ? [] : emails;
   const goLinkedIn = goable.filter((d) => d.channel === 'linkedin');
   const canSchedule = useCanSchedule(goEmails[0]);
-  const twins = useMemo(
-    () =>
-      nearTwins(
-        goable.map((d) => {
-          const p = rows?.find((r) => r.draftId === d.id)?.person;
-          return {
-            body: d.bodyFinal ?? d.bodyDraft,
-            names: [p?.firstName ?? '', p?.lastName ?? '', p?.currentOrganizationRaw ?? ''],
-          };
-        }),
-      ),
-    [goable.map((d) => `${d.id}:${(d.bodyFinal ?? d.bodyDraft).length}`).join(',')],
-  );
   const stillWriting = ready.some((r) => r.writing || (!r.draftId && !r.error));
+  // who already went, from the drafts' own state (so it holds after leaving the page and coming back) and from this
+  // page's own presses, which the drafts catch up with a moment later
+  const wentIds = new Set(outcomes?.filter((o) => o.ok).map((o) => o.draftId));
+  const hasGone = (r: Row) => !!r.draftId && (wentIds.has(r.draftId) || wentAlready(byId.get(r.draftId)));
+  const unsentRows = ready.filter((r) => !hasGone(r));
+  const allWent = ready.length > 0 && unsentRows.length === 0;
   const needsLine = ready.filter((r) => r.draftId && byId.get(r.draftId) && gapIn(byId.get(r.draftId)!));
   // the ones the shared message leaves alone: a follow-up, a reply, or a draft that was there before the batch
   const keptIds = ready.filter((r) => r.kept && r.draftId).map((r) => r.draftId!);
-  const keepsOwn = ready.filter((r) => {
+  const keepsOwn = unsentRows.filter((r) => {
     const d = r.draftId ? byId.get(r.draftId) : undefined;
     return !!d && !templateMayWrite(d, { keptDraftIds: keptIds });
   });
-  const canWrite = ready.length - keepsOwn.length;
+  const canWrite = unsentRows.length - keepsOwn.length;
   // today's limits: what fits goes on the press, the rest stay drafts (nothing is set up for later)
   const fitEmails = room ? goEmails.slice(0, room.gmail) : goEmails;
   const fitLinkedIn = room ? goLinkedIn.slice(0, room.linkedin) : goLinkedIn;
@@ -305,8 +364,24 @@ function SendManyNow() {
   if (!user) return null;
 
   /**
+   * The group's funnel, with these people in it (the ones an earlier press took stay): it is kept before anything goes,
+   * so a fast reply already finds it: three times offered to an interested reply, and the follow-up left for Orbit to
+   * write.
+   */
+  const joinFunnel = async (b: BatchRow, personIds: string[]) => {
+    const had = (await db.settings.get(user.id))?.replyFunnels?.find((f) => f.id === b.id)?.personIds ?? [];
+    await saveFunnel(user.id, {
+      id: b.id,
+      name: b.name,
+      personIds: [...new Set([...had, ...personIds])],
+      interested: 'slots',
+      createdAt: b.createdAt,
+    });
+  };
+
+  /**
    * The press: the reply settings kept with the batch, then every message that fits today sent now, one after the
-   * other. What does not fit stays a draft in the batch.
+   * other. What does not fit stays a draft in the batch. Only the people not sent yet are in it.
    */
   const go = async () => {
     if (!batch) return;
@@ -319,25 +394,20 @@ function SendManyNow() {
       const order = new Map(goable.map((d, i) => [d.id, i]));
       take.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
       const left = goable.filter((d) => !take.includes(d));
-      // the group's funnel goes first, so a fast reply already finds it: three times offered to an interested reply,
-      // and the follow-up left for Orbit to write (the people an earlier press took stay in it)
-      const had =
-        (await db.settings.get(user.id))?.replyFunnels?.find((f) => f.id === batch.id)?.personIds ?? [];
-      await saveFunnel(user.id, {
-        id: batch.id,
-        name: batch.name,
-        personIds: [...new Set([...had, ...take.map((d) => d.personId)])],
-        interested: 'slots',
-        createdAt: batch.createdAt,
-      });
-      // a name that only counted who was picked now counts who the batch holds to go
-      const n = goable.length;
+      // a name that only counted who was picked now counts who the batch holds to go (the ones sent on their own row too)
+      const n = goable.length + ready.length - unsentRows.length;
       const name = /^\d+ (people|person), /.test(batch.name)
         ? batch.name.replace(/^\d+ (people|person)/, `${n} ${n === 1 ? 'person' : 'people'}`)
         : batch.name;
       await db.batches.update(batch.id, { name, ...(mode === 'own' ? { template } : {}) });
       setBatch({ ...batch, name });
-      const out = await sendBatchNow(user, batch.id, take, (i, total) => setProgress({ n: i, total }));
+      const out = await inLine(async () => {
+        await joinFunnel(
+          batch,
+          take.map((d) => d.personId),
+        );
+        return sendBatchNow(user, batch.id, take, (i, total) => setProgress({ n: i, total }));
+      });
       // what did not fit today: kept as drafts, said on the end screen
       const kept: Outcome[] = left.map((d) => ({
         draftId: d.id,
@@ -347,13 +417,65 @@ function SendManyNow() {
         overLimit: true,
       }));
       const all = [...out, ...kept];
-      setOutcomes(all);
+      // what went on a row's own Send stays counted: the end screen says all of them
+      setOutcomes((before) => [...(before?.filter((o) => o.ok) ?? []), ...all]);
       setDone(true);
       const sent = all.filter((o) => o.ok).length;
       if (sent) toast.push({ text: `Sent ${sent}.`, tone: 'good' });
     } finally {
       setSending(false);
       setProgress(undefined);
+    }
+  };
+
+  /** Why this message must not go now, in the words the page uses for people it leaves out; undefined when it may. */
+  const stoppedFor = async (d: OutboundMessage): Promise<string | undefined> => {
+    const person = await db.people.get(d.personId);
+    if (!person) return 'That person is gone.';
+    const linkedIn = await linkedInBatchReady(user).catch(() => false);
+    const now = await recipientState(user, person, new Date(), {
+      linkedIn,
+      via,
+      ownDraftIds: new Set([...(batch?.draftIds ?? []), d.id]),
+    });
+    // a draft already written goes the way it was written, whatever the way for someone new would be
+    if (['ready', 'wait', 'no_email', 'bad_email'].includes(now.state)) return undefined;
+    const words = stateWords(now, person.firstName);
+    return words ? `${words}.` : 'This one cannot go now.';
+  };
+
+  /**
+   * Send on one row: that person's message, now, as the student's own tap. The same send and the same checks as the
+   * press (a daily limit, Stop all sends, do not contact, a reply since, a gap left in the message). The row answers in
+   * place; nothing else on the page changes, and the other rows stay as they were.
+   */
+  const sendOne = async (r: Row) => {
+    const id = r.draftId;
+    if (!id || !batch || one[id]?.state === 'sending') return;
+    setOne((m) => ({ ...m, [id]: { state: 'sending' } }));
+    const failed = (error: string) => setOne((m) => ({ ...m, [id]: { state: 'failed', error } }));
+    try {
+      const out = await inLine(async (): Promise<Outcome> => {
+        const d = await db.outbound.get(id);
+        if (!d) return { draftId: id, ok: false, error: 'That draft is gone.', channel: r.channel };
+        // who they are to the student now, read again right before it goes: someone who asked not to be contacted, who
+        // wrote back, or who has a message on its way is not sent a cold note on a tap made minutes ago
+        const stopped = await stoppedFor(d);
+        if (stopped) return { draftId: id, ok: false, error: stopped, channel: d.channel };
+        const b = (await db.batches.get(batch.id)) ?? batch;
+        await joinFunnel(b, [d.personId]);
+        const [o] = await sendBatchNow(user, batch.id, [d]);
+        return o ?? { draftId: id, ok: false, error: 'Orbit could not send this one.', channel: d.channel };
+      });
+      if (out.ok) {
+        setOutcomes((before) => [...(before ?? []), out]);
+        setOne((m) => {
+          const { [id]: _gone, ...rest } = m;
+          return rest;
+        });
+      } else failed(out.error);
+    } catch {
+      failed('Orbit could not send this one. Try again.');
     }
   };
 
@@ -412,7 +534,8 @@ function SendManyNow() {
         .filter((d) => d.channel !== 'gmail')
         .map((d): Outcome => ({ draftId: d.id, ok: false, error: LINKEDIN_NOW_ONLY, channel: d.channel })),
     ];
-    setOutcomes(out);
+    setOutcomes((before) => [...(before?.filter((o) => o.ok) ?? []), ...out]);
+    setHeldFor((m) => ({ ...m, ...Object.fromEntries(r.filter((o) => o.ok).map((o) => [o.id, at])) }));
     setPickedAt(at);
     setDone(true);
     return undefined;
@@ -424,16 +547,41 @@ function SendManyNow() {
     return go();
   };
 
-  if (done && batch)
+  // the end page: after a press, or once the last message that was left has gone on its own row. It counts everything
+  // that went in this batch, whichever press sent it, from the drafts' own state as well as from this page's presses.
+  if ((done || allWent) && batch) {
+    const gone = new Set((outcomes ?? []).filter((o) => o.ok).map((o) => o.draftId));
+    const durable = ready.flatMap((r): Outcome[] => {
+      const d = r.draftId ? byId.get(r.draftId) : undefined;
+      return d && wentAlready(d) && !gone.has(d.id) ? [{ draftId: d.id, ok: true, channel: d.channel }] : [];
+    });
+    const out = [...(outcomes ?? []), ...durable];
+    const scheduled = new Map<string, Date>();
+    for (const o of out) {
+      if (!o.ok) continue;
+      const w = wentWords(byId.get(o.draftId));
+      const sendAt = byId.get(o.draftId)?.sendAt;
+      if (heldFor[o.draftId]) scheduled.set(o.draftId, heldFor[o.draftId]!);
+      else if (w?.startsWith('Scheduled') && sendAt) scheduled.set(o.draftId, new Date(sendAt));
+    }
     return (
-      <Done user={user} batch={batch} out={outcomes ?? []} rows={rows ?? []} before={before} at={pickedAt} />
+      <Done
+        user={user}
+        batch={batch}
+        out={out}
+        rows={rows ?? []}
+        before={before}
+        at={pickedAt}
+        scheduled={scheduled}
+      />
     );
+  }
 
   const total = goEmails.length + goLinkedIn.length;
   const fits = fitEmails.length + fitLinkedIn.length;
   const started = !!outcomes;
   // while the messages are still being written the button already carries the number it is for, so it never counts up
-  const shown = stillWriting ? ready.length : total;
+  const shown = stillWriting ? unsentRows.length : total;
   const label = progress
     ? `Sending ${progress.n} of ${progress.total}`
     : shown <= 1
@@ -472,8 +620,7 @@ function SendManyNow() {
         }
         actions={
           rows &&
-          batch &&
-          !started && (
+          batch && (
             <Button
               size="sm"
               variant="ghost"
@@ -562,7 +709,24 @@ function SendManyNow() {
                   onDone={() => setEditing((e) => (e === r.person.id ? undefined : e))}
                   onEdited={() => patch(r.person.id, { edited: true })}
                   onRemove={() => setRows((rs) => rs?.filter((x) => x.person.id !== r.person.id))}
-                  sent={!!outcomes?.some((o) => o.draftId === r.draftId)}
+                  went={
+                    hasGone(r)
+                      ? (wentWords(r.draftId ? byId.get(r.draftId) : undefined) ?? 'Sent')
+                      : undefined
+                  }
+                  one={r.draftId ? one[r.draftId] : undefined}
+                  onSend={() => void sendOne(r)}
+                  // why Send is not there yet: the same words the press uses
+                  blocked={
+                    sending
+                      ? 'Sending all now'
+                      : (r.channel === 'gmail' || (r.draftId && byId.get(r.draftId)?.channel === 'gmail')) &&
+                          canSend === false
+                        ? 'The email waits until Gmail can send for you.'
+                        : !batch
+                          ? 'One moment'
+                          : undefined
+                  }
                 />
               ))}
             </ul>
@@ -608,11 +772,6 @@ function SendManyNow() {
               </button>
             )}
           </div>
-          {twins >= 3 && twins >= goable.length * 0.3 && (
-            <p className="mt-2 text-[12.5px] text-warn" data-testid="send-many-similar">
-              {twins} of these read nearly the same. A line about each person keeps them out of spam.
-            </p>
-          )}
         </>
       )}
 
@@ -731,8 +890,8 @@ function OwnPreview({
     <div className="mt-4 rounded-[10px] bg-canvas-2/60 p-3.5 text-[13.5px]" data-testid="send-many-preview">
       <div className="mb-1 text-[12.5px] text-ink-3">For {first.person.firstName}, it reads</div>
       {d.channel === 'gmail' && d.subject && <div className="font-medium">{d.subject}</div>}
-      <p className="whitespace-pre-line text-ink-2 line-clamp-6">
-        {previewText(d.bodyFinal ?? d.bodyDraft, 360)}
+      <p className="whitespace-pre-line text-ink-2" data-testid="send-many-preview-body">
+        {d.bodyFinal ?? d.bodyDraft}
       </p>
       {short.length > 0 && (
         <p className="mt-2 text-[12.5px] text-warn">
@@ -776,9 +935,9 @@ function TemplateEditor({
         placeholder="Subject, for the emails"
         data-testid="send-many-template-subject"
       />
-      <Textarea
+      <FitTextarea
         ref={body}
-        rows={8}
+        minRows={8}
         value={template.body}
         onChange={(e) => onChange({ ...template, body: e.target.value })}
         aria-label="Your message"
@@ -808,8 +967,9 @@ function TemplateEditor({
 }
 
 /**
- * One person and their message, ready. A click on the message opens it in place to change (the email's subject
- * too); it is kept when the box loses focus. x leaves them out of this batch.
+ * One person and their message, ready. A click on the message opens it in place, all of it, to change (the email's
+ * subject too); it is kept when the box loses focus. Send on the row sends just this one, now. x leaves them out of
+ * this batch. Once it went the row is calm: where it went, "Sent", and the words as they were sent.
  */
 function MessageRow({
   row,
@@ -819,7 +979,10 @@ function MessageRow({
   onDone,
   onEdited,
   onRemove,
-  sent,
+  went,
+  one,
+  onSend,
+  blocked,
 }: {
   row: Row;
   draft?: OutboundMessage;
@@ -828,8 +991,14 @@ function MessageRow({
   onDone: () => void;
   onEdited: () => void;
   onRemove: () => void;
-  /** it went (or was planned) on an earlier press: no more changes or leaving out */
-  sent: boolean;
+  /** it went (or was set for a time), on an earlier press or on this row's own Send: "Sent" or "Scheduled for 3:40 pm" */
+  went?: string;
+  /** what this row's Send is doing: going now, or why it did not go */
+  one?: OneState;
+  /** Send on this row: this message only */
+  onSend: () => void;
+  /** a reason the page gives for Send not being there now (it says so as the button's title) */
+  blocked?: string;
 }) {
   const p = row.person;
   const channel =
@@ -843,15 +1012,51 @@ function MessageRow({
       setSubject(draft?.subject ?? '');
     }
   }, [body, draft?.subject, editing]);
-  const gap = draft ? gapIn(draft) : false;
-  // the box is as tall as the message, on open and as it is typed: the whole draft reads with no scrolling inside it
-  const bodyId = useId();
-  useFitHeight(bodyId, [text, editing]);
+  const sent = went !== undefined;
+  const sending = one?.state === 'sending';
+  // what is typed counts while the box is open: a gap filled in is no longer a gap before the box is left
+  const dirty = editing && (text !== body || subject !== (draft?.subject ?? ''));
+  const gap = draft
+    ? dirty
+      ? gapIn({ ...draft, bodyFinal: text, subject, needsInput: undefined })
+      : gapIn(draft)
+    : false;
   const save = async () => {
     if (!draft) return;
     if (text === body && subject === (draft.subject ?? '')) return;
     await setDraftText(draft.id, { body: text, subject });
     onEdited();
+  };
+  // why Send is not there yet, in the words the press uses; nothing here sends without the student's tap
+  const why =
+    blocked ?? (gap ? 'Needs a line before it can go' : !text.trim() ? 'The message is empty' : undefined);
+  /** What is on the screen is what goes: the open box is kept first, then this one message is sent. */
+  const sendThis = async () => {
+    if (why || sending || sent) return;
+    await save();
+    onDone();
+    onSend();
+  };
+  const sendButton = !sent && !sending && draft && !row.writing && !row.error && (
+    <Button
+      size="sm"
+      variant="ghost"
+      className={cx(TAP, 'shrink-0')}
+      disabled={!!why}
+      title={why}
+      aria-label={`Send to ${p.firstName}`}
+      onClick={() => void sendThis()}
+      data-testid="send-many-row-send"
+    >
+      Send
+    </Button>
+  );
+  // Cmd or Ctrl and Enter in an open box sends that one message
+  const sendKey = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void sendThis();
+    }
   };
   // an email names its address under the box; where a message goes is the mark beside the name
   const address = channel === 'gmail' ? (draft?.toEmail ?? mailAddress(p)) : undefined;
@@ -861,6 +1066,7 @@ function MessageRow({
       data-testid="send-many-row"
       data-person-id={p.id}
       data-channel={channel}
+      data-sent={sent ? 'true' : undefined}
     >
       <Link to={`/people/${p.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
         <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={32} />
@@ -871,24 +1077,45 @@ function MessageRow({
             {p.displayName}
           </Link>
           <ChannelMark channel={channel} size={14} />
-          {gap && (
+          {gap && !sent && (
             <span className="shrink-0 text-[12px] font-medium text-warn" data-testid="send-many-needs-line">
               Needs a line
             </span>
           )}
-          {!sent && (
-            <button
-              type="button"
-              // 44 px square on a phone, where a thumb has to land on it (the row does not grow: the margin gives it back)
-              className="ml-auto -mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink max-sm:-my-2 max-sm:h-11 max-sm:w-11 pointer-coarse:-my-2 pointer-coarse:h-11 pointer-coarse:w-11"
-              aria-label={`Leave ${p.firstName} out`}
-              title={`Leave ${p.firstName} out`}
-              onClick={onRemove}
-              data-testid="send-many-remove"
-            >
-              <X size={14} aria-hidden />
-            </button>
-          )}
+          <span className="ml-auto flex shrink-0 items-center gap-0.5">
+            {sent ? (
+              <span
+                className="inline-flex items-center gap-1 text-[12.5px] text-ink-3"
+                data-testid="send-many-went"
+              >
+                <Check size={13} aria-hidden />
+                {went}
+              </span>
+            ) : sending ? (
+              <span
+                className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-3"
+                role="status"
+                data-testid="send-many-row-sending"
+              >
+                <Working /> Sending...
+              </span>
+            ) : (
+              <>
+                {!editing && sendButton}
+                <button
+                  type="button"
+                  // 44 px square on a phone, where a thumb has to land on it (the row does not grow: the margin gives it back)
+                  className="-mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink max-sm:-my-2 max-sm:h-11 max-sm:w-11 pointer-coarse:-my-2 pointer-coarse:h-11 pointer-coarse:w-11"
+                  aria-label={`Leave ${p.firstName} out`}
+                  title={`Leave ${p.firstName} out`}
+                  onClick={onRemove}
+                  data-testid="send-many-remove"
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </>
+            )}
+          </span>
         </div>
         {row.writing || (!draft && !row.error) ? (
           <span className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-ink-3">
@@ -896,6 +1123,14 @@ function MessageRow({
           </span>
         ) : row.error ? (
           <p className="mt-1 text-[13px] text-bad">{row.error}</p>
+        ) : sent ? (
+          // it went: the words as they were sent, quiet, no more changes
+          <div className="mt-0.5 text-[13.5px] leading-relaxed text-ink-3" data-testid="send-many-sent-text">
+            {channel === 'gmail' && draft?.subject && (
+              <span className="block font-medium">{draft.subject}</span>
+            )}
+            <span className="line-clamp-2 whitespace-pre-line">{previewText(body, 220)}</span>
+          </div>
         ) : editing && draft ? (
           <div className="mt-1.5 space-y-1.5" data-testid="send-many-editor">
             {channel === 'gmail' && (
@@ -903,14 +1138,15 @@ function MessageRow({
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 onBlur={() => void save()}
+                onKeyDown={sendKey}
                 aria-label={`Subject to ${p.firstName}`}
                 className="h-8 text-[13.5px]"
               />
             )}
-            <Textarea
-              id={bodyId}
-              rows={4}
+            {/* as tall as the whole message, on open and as it is typed: nothing to scroll to inside the box */}
+            <FitTextarea
               value={text}
+              minRows={4}
               autoFocus
               onChange={(e) => setText(e.target.value)}
               onBlur={() => void save()}
@@ -918,23 +1154,26 @@ function MessageRow({
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   void save().then(onDone);
-                }
+                } else sendKey(e);
               }}
               aria-label={`Message to ${p.firstName}`}
-              className="resize-none overflow-hidden text-[13.5px]"
+              className="text-[13.5px]"
               data-testid="send-many-editor-body"
             />
             <div className="flex items-center justify-between gap-2 text-[12px] text-ink-3">
-              <span className="truncate" data-testid="send-many-editor-to">
+              <span className="min-w-0 truncate" data-testid="send-many-editor-to">
                 {address ? `To ${address}` : ''}
               </span>
-              <button
-                type="button"
-                className="shrink-0 font-medium text-ink-2 hover:text-ink"
-                onClick={() => void save().then(onDone)}
-              >
-                Done
-              </button>
+              <span className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  className="rounded-[6px] px-2 py-1 font-medium text-ink-2 hover:text-ink pointer-coarse:min-h-11"
+                  onClick={() => void save().then(onDone)}
+                >
+                  Done
+                </button>
+                {sendButton}
+              </span>
             </div>
             {row.missing?.length ? (
               <p className="text-[12.5px] text-warn">
@@ -948,7 +1187,7 @@ function MessageRow({
             type="button"
             className="mt-0.5 block w-full rounded-[6px] text-left text-[13.5px] leading-relaxed text-ink-2 hover:bg-canvas-2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:hover:bg-transparent"
             onClick={onEdit}
-            disabled={sent}
+            disabled={sending}
             aria-label={`Change the message to ${p.firstName}`}
           >
             {channel === 'gmail' && draft?.subject && (
@@ -956,6 +1195,11 @@ function MessageRow({
             )}
             <span className="line-clamp-4 whitespace-pre-line">{previewText(body, 220)}</span>
           </button>
+        )}
+        {one?.state === 'failed' && one.error && !sent && (
+          <p className="mt-1 text-[12.5px] text-bad" role="alert" data-testid="send-many-row-error">
+            {one.error}
+          </p>
         )}
       </div>
     </li>
@@ -968,6 +1212,7 @@ function Done({
   rows,
   before,
   at,
+  scheduled,
 }: {
   user: User;
   batch: BatchRow;
@@ -977,8 +1222,13 @@ function Done({
   before?: { label: string; go: () => void };
   /** the emails were scheduled for this time the student picked, not sent */
   at?: Date;
+  /** the emails held for a time (by draft), apart from the ones that went now */
+  scheduled?: Map<string, Date>;
 }) {
-  const emails = out.filter((o) => o.ok && o.channel === 'gmail');
+  const okEmails = out.filter((o) => o.ok && o.channel === 'gmail');
+  // held for a time: said with the time; the rest went now. A split send (some on their own row) says both.
+  const held_ = okEmails.filter((o) => scheduled?.has(o.draftId));
+  const emails = okEmails.filter((o) => !scheduled?.has(o.draftId));
   const sentLi = out.filter((o) => o.ok && o.channel === 'linkedin');
   const bad = out.filter((o): o is Extract<Outcome, { ok: false }> => !o.ok);
   const overLimit = bad.filter((o) => o.overLimit);
@@ -988,14 +1238,16 @@ function Done({
   const name = (draftId: string) => rows.find((r) => r.draftId === draftId)?.person;
   // the people the page left out, apart from the ones that went: the same words the page had at the top
   const leftOutWords = leftOutLine(rows.filter((r) => r.state.state !== 'ready').map((r) => r.state));
-  const title = at
-    ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} scheduled for ${whenWords(at)}`
-    : [
-        emails.length ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} sent` : '',
-        sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
-      ]
-        .filter(Boolean)
-        .join(', ');
+  const times = [...new Set(held_.map((o) => whenWords(scheduled!.get(o.draftId)!)))];
+  const title = [
+    held_.length
+      ? `${held_.length} ${held_.length === 1 ? 'email' : 'emails'} scheduled${times.length === 1 ? ` for ${times[0]}` : ''}`
+      : '',
+    emails.length ? `${emails.length} ${emails.length === 1 ? 'email' : 'emails'} sent` : '',
+    sentLi.length ? `${sentLi.length} sent on LinkedIn` : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <div className="max-w-[760px]" data-testid="send-many-done">
       <PageHeader title={title || 'Nothing went'} subtitle={batch.name} />
@@ -1046,9 +1298,9 @@ function Done({
             Back to People
           </ButtonLink>
         )}
-        {(bad.length > 0 || (at && emails.length > 0)) && (
+        {(bad.length > 0 || held_.length > 0) && (
           <ButtonLink
-            to={at && emails.length > 0 ? '/inbox?tab=scheduled' : '/inbox'}
+            to={held_.length > 0 ? '/inbox?tab=scheduled' : '/inbox'}
             variant="secondary"
             data-testid="send-many-see-queue"
           >

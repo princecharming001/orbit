@@ -11,6 +11,7 @@ import {
   byHandWarmUps,
   keepWarmUpFollowUp,
   needsConnectionRequest,
+  personNeedsRequest,
   sendWarmUpRequestNow,
   setWarmUpWords,
   skipWarmUpToRequest,
@@ -102,7 +103,31 @@ describe('does this person need a connection request', () => {
     expect(needsConnectionRequest(person('a', { linkedinConnectedOn: '2025-03-02' }))).toBe(false);
     // they wrote back on LinkedIn: the student can message them, whatever the import says
     const replied = [{ stage: 'replied', outreachChannel: 'linkedin' }] as CoffeeChat[];
-    expect(needsConnectionRequest(person('a'), replied)).toBe(false);
+    expect(needsConnectionRequest(person('a'), { chats: replied })).toBe(false);
+    // a LinkedIn conversation they wrote in is open, whatever their degree: the one LinkedIn rule (core reach.ts)
+    expect(needsConnectionRequest(person('a'), { threads: [{ inbound: 1, outbound: 0 }] })).toBe(false);
+    // a single short note of the student's with no answer is not a conversation
+    expect(needsConnectionRequest(person('a'), { threads: [{ inbound: 0, outbound: 1 }] })).toBe(true);
+  });
+
+  it('read from this browser: a chat they answered on LinkedIn means no request', async () => {
+    expect(await personNeedsRequest(P)).toBe(true);
+    await db.chats.put({
+      id: 'c-answered',
+      userId: user.id,
+      personId: P,
+      stage: 'replied',
+      stageEnteredAt: '2026-11-01T12:00:00.000Z',
+      source: 'manual',
+      goalTags: [],
+      outreachChannel: 'linkedin',
+      bumpCount: 0,
+      priority: 2,
+      createdAt: '2026-11-01T12:00:00.000Z',
+      updatedAt: '2026-11-01T12:00:00.000Z',
+    } as CoffeeChat);
+    expect(await personNeedsRequest(P)).toBe(false);
+    expect(await personNeedsRequest('nobody')).toBe(true);
   });
 });
 

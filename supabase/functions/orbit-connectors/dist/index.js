@@ -2464,6 +2464,30 @@ async function unipileSend(deps, body, doFetch) {
     };
   let providerId = typeof body.memberId === "string" ? body.memberId.trim() : "";
   const slug = typeof body.slug === "string" ? body.slug.trim() : "";
+  const chatId = !invite && typeof body.chatId === "string" ? body.chatId.trim() : "";
+  if (chatId) {
+    const form2 = new FormData();
+    form2.append("account_id", accountId);
+    form2.append("text", text3);
+    const res2 = await doFetch(`${deps.unipileBase}/api/v1/chats/${encodeURIComponent(chatId)}/messages`, {
+      method: "POST",
+      headers: { accept: "application/json", "X-API-KEY": deps.unipileKey },
+      body: form2
+    });
+    if (res2.status !== 404) {
+      if (res2.status >= 400 && res2.status < 500)
+        return { ok: false, reason: "refused", message: await unipileError2(res2) };
+      if (!res2.ok) throw new Error(`unipile ${res2.status}`);
+      const b2 = await res2.json();
+      return {
+        ok: true,
+        invited: false,
+        chatId,
+        messageId: b2.message_id ?? b2.id,
+        ...providerId ? { memberId: providerId } : {}
+      };
+    }
+  }
   if (!providerId) {
     if (!slug)
       return { ok: false, reason: "bad_request", message: "Orbit has no LinkedIn profile for them." };

@@ -61,6 +61,9 @@ export function RouteCard({
   reasons,
   reading,
   action,
+  targetLine,
+  fullLast,
+  captionOf,
 }: {
   path: WarmReachPath;
   index: number;
@@ -77,12 +80,18 @@ export function RouteCard({
   /** Orbit is still reading LinkedIn for this pair */
   reading: (from?: Person, to?: Person) => boolean;
   action: ReactNode;
+  /** what the person at the end does (their title there), under their name: a company's ways in say it */
+  targetLine?: string;
+  /** the one-line route writes the last person's whole name: the card is about them */
+  fullLast?: boolean;
+  /** the card's own name for screen readers, in place of "Route 2 · 2 hops" */
+  captionOf?: (hops: number) => string;
 }) {
   const head = path.hops[0]!;
   const first = named(head.toId);
   const hops = path.hops.length;
   const tieScore = first ? Math.round(userTieWeight(first) * 100) : 0;
-  const caption = `Route ${index + 1} · ${hops} ${hops === 1 ? 'hop' : 'hops'}`;
+  const caption = captionOf?.(hops) ?? `Route ${index + 1} · ${hops} ${hops === 1 ? 'hop' : 'hops'}`;
   const ring = (
     <button
       type="button"
@@ -167,6 +176,15 @@ export function RouteCard({
                         …
                       </span>
                     )}
+                    {last && targetLine && (
+                      <span
+                        className="block truncate text-[12px] leading-[16px] text-ink-3"
+                        title={targetLine}
+                        data-testid="reach-target-line"
+                      >
+                        {targetLine}
+                      </span>
+                    )}
                     <span className="block text-[12px] leading-[16px] text-ink-3">
                       {k === 0 ? (
                         <>
@@ -216,7 +234,20 @@ export function RouteCard({
           </>
         ) : (
           <div className="flex items-center gap-3">
-            <RouteChain hops={path.hops} named={named} />
+            {targetLine ? (
+              <div className="min-w-0 flex-1">
+                <RouteChain hops={path.hops} named={named} fullLast={fullLast} />
+                <div
+                  className="mt-1 truncate text-[12px] leading-[16px] text-ink-3"
+                  title={targetLine}
+                  data-testid="reach-target-line"
+                >
+                  {targetLine}
+                </div>
+              </div>
+            ) : (
+              <RouteChain hops={path.hops} named={named} fullLast={fullLast} />
+            )}
             {ring}
           </div>
         )}

@@ -88,6 +88,14 @@ export function unnamedProfile(name: string | undefined): boolean {
   return !s || /^linkedin member$/i.test(s) || !/\p{L}{2}/u.test(s);
 }
 
+/**
+ * LinkedIn's stand-in for someone whose profile is private to the student ("LinkedIn Member"). Not a real person to
+ * Orbit: nothing to write to, no name to say, so they are kept out of routes, lists, searches and suggestions.
+ */
+export function isLinkedInMemberName(name: string | undefined | null): boolean {
+  return /^linkedin member$/i.test((name ?? '').replace(PICTO, ' ').replace(/\s+/g, ' ').trim());
+}
+
 // ---- roles --------------------------------------------------------------------------------------------------------
 
 /** Words people open a description of themselves with: never the first word of a job title. */

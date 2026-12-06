@@ -15,9 +15,10 @@ import {
   WARMUP_AUTO_CAPS,
   warmUpCommentState,
 } from '@orbit/core';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { approveAutoComment } from '../engine/warmupAuto';
 import { Button, Textarea, useToast } from '../ui';
+import { useFitHeight } from './useFitHeight';
 
 export function WarmUpCommentOk({
   user,
@@ -32,6 +33,9 @@ export function WarmUpCommentOk({
   const st = warmUpCommentState(chat.warmUp);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(st.state === 'waiting' ? st.draft : '');
+  const textId = useId();
+  // the whole comment shows, never a scroll inside the box
+  useFitHeight(textId, [text, editing]);
   const [busy, setBusy] = useState<'post' | 'skip'>();
   const [problem, setProblem] = useState<string>();
   if (st.state !== 'waiting') return null;
@@ -70,12 +74,14 @@ export function WarmUpCommentOk({
       {editing ? (
         <>
           <Textarea
+            id={textId}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
               setProblem(undefined);
             }}
             rows={3}
+            className="resize-none overflow-hidden"
             aria-label="Your comment"
             placeholder="Write your comment here"
             data-testid="warmup-comment-text"

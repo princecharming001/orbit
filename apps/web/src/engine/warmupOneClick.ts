@@ -22,7 +22,7 @@ import {
 import { db } from '../db/schema';
 import { startWarmUpOrOutreach } from './brief';
 import { goAutoWarmUp, type StartOutcome } from './warmupAuto';
-import { needsConnectionRequest } from './warmupSend';
+import { personNeedsRequest } from './warmupSend';
 
 /** What the toast's one button does. */
 export type NoticeAction = 'see_plan' | 'connect' | 'turn_on' | 'retry';
@@ -133,7 +133,7 @@ async function startByHand(user: User, personId: string, source: CoffeeChat['sou
   if (!person?.linkedinSlug) return startWarmUpOrOutreach(user, personId, 'linkedin', source);
   return startWarmUpOrOutreach(user, personId, 'linkedin', source, {
     plan: buildWarmUpPlan(person.linkedinSlug, now, user.timezone, {
-      needsRequest: needsConnectionRequest(person, chats),
+      needsRequest: await personNeedsRequest(personId),
     }),
   });
 }

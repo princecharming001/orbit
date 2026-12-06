@@ -83,7 +83,7 @@ import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
 import { isUnsetZone, ZonePicker, zoneForProfile } from '../components/settings/ZonePicker';
 import { TextsRow } from '../components/TextsRow';
-import { useWeeklyLimits, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
+import { WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import { companyNote, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import {
@@ -140,14 +140,7 @@ import { fmtFailureTime } from '../integrations/anthropic';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
 import { isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
-import {
-  dailyLlmCaps,
-  envGoogleClientId,
-  readPrefs,
-  subscribePrefs,
-  todaysLlmUsage,
-  writePrefs,
-} from '../integrations/prefs';
+import { envGoogleClientId, readPrefs, subscribePrefs, writePrefs } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import {
@@ -1418,9 +1411,6 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
   useEffect(() => {
     if (moreOn) setMore(true);
   }, [moreOn]);
-  const last = Object.values(reports)
-    .filter((r) => r.connected && r.lastSyncedAt)
-    .sort((a, b) => b.lastSyncedAt!.localeCompare(a.lastSyncedAt!))[0];
   const scheduling = (
     <PanelSection title="Links in your messages">
       <BookingLinkRow user={user} />
@@ -1478,19 +1468,6 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
           <ClaudeCard />
           <ResearchCard />
         </SettingsCard>
-        {/* one real thing to say, or nothing: the last sync of anything connected */}
-        {last?.lastSyncedAt && (
-          <section data-testid="settings-recent">
-            <SectionHead
-              title="Recent activity"
-              description={
-                <span data-testid="settings-recent-activity">
-                  {last.name} synced {relDate(last.lastSyncedAt)}.
-                </span>
-              }
-            />
-          </section>
-        )}
       </SettingsStack>
     </div>
   );
@@ -1634,6 +1611,7 @@ function ResumeRow({ user, resume }: { user: User; resume?: Resume }) {
 function ResearchCard() {
   const { user } = useSession();
   const panel = useConnectorPanel('research');
+  // the count left follows each research run
   const spend = useLiveQuery(() => (user ? researchSpend(user.id) : undefined), [user?.id]);
   const [left, setLeft] = useState<Allowance>();
   // where nothing can research anyone (no research service in this copy), "15 left" would promise what cannot happen
@@ -1666,16 +1644,7 @@ function ResearchCard() {
     >
       <PanelBody
         status={<RowStatus>{left ? `${left.left} of ${left.limit} left this month` : 'Built in'}</RowStatus>}
-      >
-        {spend?.briefs ? (
-          <p data-testid="research-spend">
-            {spend.briefs} {spend.briefs === 1 ? 'person' : 'people'} researched, ${spend.usd.toFixed(2)} this
-            month
-          </p>
-        ) : (
-          <p className="text-ink-3">Nobody researched yet this month.</p>
-        )}
-      </PanelBody>
+      />
     </ConnectorRow>
   );
 }
@@ -1690,8 +1659,6 @@ function ClaudeCard() {
   const [prefs, setPrefs] = useState(readPrefs);
   // Stay in step with changes made by Claude calls and by Orbit open in another tab.
   useEffect(() => subscribePrefs(setPrefs), []);
-  const usage = todaysLlmUsage(prefs);
-  const reqCap = dailyLlmCaps(prefs).requests;
   const keySaved = !!prefs.anthropicApiKey;
   // one true statement about whether Claude works here, the same one the chat home and the landing page give
   const claude = claudeState();
@@ -1720,9 +1687,7 @@ function ClaudeCard() {
           <RowStatus testId="ai-chat-row">
             {on ? (
               <>
-                <Check size={12} />{' '}
-                {keySaved ? `Key saved. ${usage.requests} of ${reqCap}` : `Built in. ${usage.requests}`}{' '}
-                {usage.requests === 1 && !keySaved ? 'request' : 'requests'} today
+                <Check size={12} /> {keySaved ? 'Key saved.' : 'Built in.'}
               </>
             ) : (
               claudeSentence(claude)
@@ -1889,7 +1854,6 @@ const limitHelp = (what: string, [lo, hi]: readonly [number, number]) => `${what
  */
 function SendingLimits() {
   const { user, settings, upd } = useLimitSettings();
-  const limits = useWeeklyLimits(user.id);
   if (!settings) return <FormLoading fields={4} />;
   return (
     <>
@@ -1905,7 +1869,6 @@ function SendingLimits() {
               value={settings.weeklyOutreachTarget}
               onChange={(v) => upd({ weeklyOutreachTarget: v })}
               testId="settings-weekly"
-              limits={limits}
               plain
             />
           </SettingsRow>

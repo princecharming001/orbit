@@ -38,7 +38,7 @@ import {
 } from '../components/onboarding/OnboardingLayout';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
 import { ReadyChecklist } from '../components/sync/ReadyChecklist';
-import { useWeeklyLimits, WEEKLY_TARGET_DEFAULT, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
+import { WEEKLY_TARGET_DEFAULT, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { clipWords } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
@@ -666,7 +666,6 @@ function ambitionFor(weekly: number): 1 | 2 | 3 {
  */
 function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
   const user = useSession().user!;
-  const limits = useWeeklyLimits(user.id);
   // null once read and absent; undefined only while loading
   const goals = useLiveQuery(async () => (await db.goals.get(user.id)) ?? null, [user.id]);
   const tcs =
@@ -917,7 +916,7 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
         </div>
         <div>
           <ObLabel>First messages a week</ObLabel>
-          <WeeklyTargetSlider value={weekly} onChange={setWeekly} testId="ob-pace" limits={limits} />
+          <WeeklyTargetSlider value={weekly} onChange={setWeekly} testId="ob-pace" />
           <p className="mt-2 text-[12.5px] text-ink-3">
             New people you will write to each week. You can change it in Settings, Goals.
           </p>

@@ -128,6 +128,8 @@ export function RowMenu({
           type="button"
           size="sm"
           variant={triggerVariant}
+          // a thumb's worth of height on a phone
+          className="pointer-coarse:min-h-11"
           onClick={toggle}
           disabled={disabled}
           aria-haspopup="menu"
@@ -185,7 +187,7 @@ export function RowMenu({
                 it.onSelect();
               }}
               className={cx(
-                'flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-canvas-2 focus-visible:bg-canvas-2 whitespace-nowrap',
+                'flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-canvas-2 focus-visible:bg-canvas-2 whitespace-nowrap pointer-coarse:min-h-11',
                 it.tone === 'bad' ? 'text-bad' : 'text-ink',
                 it.disabled && 'cursor-not-allowed opacity-45 hover:bg-transparent',
               )}

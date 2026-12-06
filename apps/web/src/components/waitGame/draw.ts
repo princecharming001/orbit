@@ -6,9 +6,47 @@
 import { type Game, GROUND, HEIGHT, SHIP_X } from './game';
 import { cells, GLYPHS, type Grid, PX, SHIP } from './sprites';
 
+/**
+ * Each sprite drawn once per colour onto a small canvas of its own, then stamped with one drawImage a frame instead of
+ * one fillRect per square (a rock is twenty squares, the score line well over a hundred). Where a canvas cannot be
+ * made (tests), the squares are filled one by one as before.
+ */
+const stamps = new Map<string, WeakMap<Grid, HTMLCanvasElement | null>>();
+function stamp(grid: Grid, ink: string): HTMLCanvasElement | null {
+  let byGrid = stamps.get(ink);
+  if (!byGrid) {
+    if (stamps.size > 4) stamps.clear();
+    byGrid = new WeakMap();
+    stamps.set(ink, byGrid);
+  }
+  if (byGrid.has(grid)) return byGrid.get(grid) ?? null;
+  let out: HTMLCanvasElement | null = null;
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = (grid[0]?.length ?? 0) * PX;
+    cv.height = grid.length * PX;
+    const cx = cv.getContext('2d');
+    if (cx && cv.width && cv.height) {
+      cx.fillStyle = ink;
+      for (const [i, j] of cells(grid)) cx.fillRect(i * PX, j * PX, PX, PX);
+      out = cv;
+    }
+  } catch {
+    out = null;
+  }
+  byGrid.set(grid, out);
+  return out;
+}
+
+let inkNow = '#0a0a0a';
 function sprite(c: CanvasRenderingContext2D, grid: Grid, x: number, y: number): void {
   const ox = Math.round(x);
   const oy = Math.round(y);
+  const s = stamp(grid, inkNow);
+  if (s) {
+    c.drawImage(s, ox, oy);
+    return;
+  }
   for (const [i, j] of cells(grid)) c.fillRect(ox + i * PX, oy + j * PX, PX, PX);
 }
 
@@ -29,6 +67,7 @@ const pad = (n: number) => String(Math.min(99999, Math.max(0, Math.floor(n)))).p
 export function draw(c: CanvasRenderingContext2D, g: Game, ink: string, now: number): void {
   c.clearRect(0, 0, g.width, HEIGHT);
   c.fillStyle = ink;
+  inkNow = ink;
 
   for (const s of g.stars) {
     c.globalAlpha = s.far ? 0.22 : 0.5;

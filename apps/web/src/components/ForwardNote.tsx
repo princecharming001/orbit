@@ -4,18 +4,22 @@
  * ask's note; Settings changes the student's lines for every ask after.
  */
 import type { OutboundMessage } from '@orbit/core';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { db } from '../db/schema';
 import { checkIntroNote } from '../engine/introNote';
 import { useSession } from '../state/session';
 import { Button, Textarea, useToast } from '../ui';
 import { copyText } from './approve';
+import { useFitHeight } from './useFitHeight';
 
 export function ForwardNote({ draft, introducer }: { draft: OutboundMessage; introducer: string }) {
   const { user } = useSession();
   const toast = useToast();
   const [text, setText] = useState(draft.forwardNote ?? '');
   useEffect(() => setText(draft.forwardNote ?? ''), [draft.id]);
+  const noteId = useId();
+  // the whole note shows, never a scroll inside the box
+  useFitHeight(noteId, [text, draft.forwardNote === undefined || !user]);
   if (draft.forwardNote === undefined || !user) return null;
   const problems = checkIntroNote(text, user);
   return (
@@ -35,13 +39,14 @@ export function ForwardNote({ draft, introducer }: { draft: OutboundMessage; int
         </Button>
       </div>
       <Textarea
+        id={noteId}
         value={text}
         onChange={(e) => {
           setText(e.target.value);
           void db.outbound.update(draft.id, { forwardNote: e.target.value });
         }}
         rows={3}
-        className="resize-y !text-[13px]"
+        className="resize-none overflow-hidden !text-[13px]"
         aria-label={`The note ${introducer} can forward`}
         data-testid="forward-note-text"
       />

@@ -5,7 +5,8 @@
 import { mulberry32, type Person, type PostingInfo } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import type { CompanyPerson, CompanyTeam } from './graph';
-import { planPicks, roleOf } from './targetPlan';
+import { planPicks } from './targetPlan';
+import { strongestWaysIn } from './waysIn';
 
 const TITLES: [string, CompanyTeam][] = [
   ['Software Engineer', 'engineering'],
@@ -80,8 +81,8 @@ describe('the plan over 300 made-up students (plan 23 §4.1)', () => {
   const students = Array.from({ length: 300 }, (_, i) => ({ seed: i + 1, ...student(i + 1) }));
 
   it('holds the coach rules on every plan', () => {
-    let full = 0;
-    let fillable = 0;
+    let withRoles = 0;
+    let threeWays = 0;
     for (const s of students) {
       const picks = planPicks({ people: s.people, chats: s.chats, posting: POSTING, now: NOW });
       const byId = new Map(s.people.map((c) => [c.person.id, c]));
@@ -97,39 +98,30 @@ describe('the plan over 300 made-up students (plan 23 §4.1)', () => {
         expect(step.roleText.length).toBeGreaterThan(5);
         expect(step.route.line.length).toBeGreaterThan(5);
         expect(`${step.roleText} ${step.route.line}`).not.toMatch(/[–—]/);
-        // a warm pick never outranks a strong direct tie who could fill the same role
-        if (step.route.kind === 'warm' && step.role !== 'alum')
-          for (const other of s.people)
-            if (
-              other.route.kind === 'direct' &&
-              other.route.score >= 0.6 &&
-              !other.person.doNotContact &&
-              !live.has(other.person.id) &&
-              !picks.steps.some((x) => x.personId === other.person.id) &&
-              roleOf(other, POSTING).includes(step.role)
-            )
-              expect(other.route.score, `seed ${s.seed}`).toBeLessThanOrEqual(step.route.score);
       }
-      // the three roles are filled when the network allows
-      const can = (role: 'recruiter' | 'team' | 'manager') =>
-        s.people.some(
-          (c) => !c.person.doNotContact && !live.has(c.person.id) && roleOf(c, POSTING).includes(role),
-        );
-      const distinct = new Set(
-        s.people.filter((c) => !c.person.doNotContact && !live.has(c.person.id)).map((c) => c.person.id),
-      ).size;
-      if (can('recruiter') && can('team') && can('manager') && distinct >= 3) {
-        fillable++;
-        const roles = new Set(picks.steps.map((p) => p.role));
-        if (roles.has('recruiter') && roles.has('team') && roles.has('manager')) full++;
+      // the plan is the strongest ways in, in the order the Map's "Best ways in" lists them: the same people, the
+      // same first move, and nobody stronger left out
+      const free = s.people.filter((c) => !c.person.doNotContact && !live.has(c.person.id));
+      const ways = strongestWaysIn(free).ways.map((w) => w.entry.person.id);
+      const picked = picks.steps.map((p) => p.personId);
+      const warm = picked.filter((id) => byId.get(id)!.route.kind !== 'cold');
+      expect(new Set(warm), `seed ${s.seed}`).toEqual(new Set(ways.slice(0, 3)));
+      if (ways.length) expect(picked[0], `seed ${s.seed}`).toBe(ways[0]);
+      // someone with no way to them yet is in the plan only when fewer than three ways in are there
+      if (picked.length > warm.length) expect(ways.length).toBeLessThan(3);
+      if (ways.length >= 3) {
+        threeWays++;
+        // what each is to the posting is still said: a role their title fills, when it fills one
+        if (picks.steps.every((p) => p.roleText !== 'works there')) withRoles++;
       }
       // the first step goes today; a held step waits on someone who is in the plan
       if (picks.steps.length) expect(picks.steps[0]!.when.kind).toBe('today');
       for (const step of picks.steps.filter((x) => x.status === 'held'))
         expect(picks.steps.some((x) => x.personId === step.when.afterPersonId)).toBe(true);
     }
-    // three roles, one person each, nearly always when the network has them (a person can hold two)
-    expect(full / Math.max(1, fillable)).toBeGreaterThan(0.9);
+    // the simulation does reach plans of three ways in, and some name a role for every pick
+    expect(threeWays).toBeGreaterThan(50);
+    expect(withRoles).toBeGreaterThan(0);
   });
 
   it('nobody is picked twice across two postings in a week', () => {

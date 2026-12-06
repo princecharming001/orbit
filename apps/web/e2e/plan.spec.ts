@@ -112,7 +112,7 @@ test.describe('the plan from a job link', () => {
       .filter({ hasText: /^Stripe$/ })
       .first()
       .click();
-    await expect(page.getByTestId('company-page').getByRole('group', { name: 'Application' })).toBeVisible();
+    await expect(page.getByTestId('company-page')).toBeVisible();
     await expect(page.getByTestId('company-plan-card').getByTestId('target-plan')).toBeVisible();
   });
 });

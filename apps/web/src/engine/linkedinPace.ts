@@ -10,6 +10,7 @@ import { addDaysKey, LINKEDIN_PACE, paceDay, planLinkedInPace, SEND_CAPS, zonedP
 import { db } from '../db/schema';
 import type { BatchOutcome } from './batch';
 import { companyKey, seeded } from './batchTime';
+import { messageableAmong } from './linkedinReach';
 import { approveAndSend, connectionNoteFor } from './send';
 
 const MIN = 60_000;
@@ -55,9 +56,11 @@ export async function linkedInTaken(
       .filter((p): p is Person => !!p)
       .map((p) => [p.id, p]),
   );
+  // a message to someone the student can write to (a connection, or an open conversation) is no request
+  const messageable = await messageableAmong([...people.values()]);
   return rows.map((o) => ({
     at: new Date(o.status === 'sent' ? o.sentAt! : o.status === 'sending' ? now : o.sendAt!),
-    invite: !people.get(o.personId)?.linkedinConnectedOn,
+    invite: !messageable.has(o.personId),
   }));
 }
 

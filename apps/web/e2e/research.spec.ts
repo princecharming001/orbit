@@ -120,10 +120,10 @@ test.describe('Research', () => {
     await expect(openers).not.toContainText('Public professional sources only');
     await page.getByTestId('prep-close').click();
 
-    // Settings has the dollars, in the Deep research panel; the About tab only the count
+    // Settings has the count left in the Deep research panel, and no dollars (on purpose: nobody acts on them)
     await page.goto('settings/integrations');
     await page.getByTestId('settings-research-manage').click();
-    await expect(page.getByTestId('research-spend')).toContainText('1 person researched, $0.00');
+    await expect(page.getByTestId('research-spend')).toHaveCount(0);
     await page.keyboard.press('Escape');
 
     // a brief can be deleted, and the facts it wrote go with it

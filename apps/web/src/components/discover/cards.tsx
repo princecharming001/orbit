@@ -16,7 +16,7 @@ import { Avatar, Button, buttonLook, cx, Working } from '../../ui';
 import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
-import { DegreeBadge, DismissMenu, LinkedText, ScoreBars, WhyThem } from './parts';
+import { DegreeBadge, DismissMenu, LinkedText, WhyThem } from './parts';
 
 const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 
@@ -89,15 +89,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
         )}
       </div>
       <WhyThem reasons={card.why} firstName={first} testId="found-reason" compact />
-      {/* the meters and the actions sit at the foot, so across a row every card's meters are level */}
-      <div className="mt-auto">
-        <ScoreBars
-          fit={card.metrics.match}
-          reach={card.metrics.reach}
-          odds={card.metrics.odds}
-          testId="found-scores"
-        />
-      </div>
+      <div className="mt-auto" />
       <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
         <Button
           variant="primary"
@@ -191,15 +183,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
         </button>
       </div>
       <WhyThem reasons={card.why} points={card.points} firstName={p.firstName} testId="rec-why" compact />
-      {/* the meters and the actions sit at the foot, so across a row every card's meters are level */}
-      <div className="mt-auto">
-        <ScoreBars
-          fit={card.metrics.match}
-          reach={card.metrics.reach}
-          odds={card.metrics.odds}
-          testId="rec-scores"
-        />
-      </div>
+      <div className="mt-auto" />
       <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
         {card.action === 'intro' && introducer ? (
           // the card names who would introduce them, and the button says the same: ask that person

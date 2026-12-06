@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
+import { useMessageableOnLinkedIn } from '../../engine/linkedinReach';
 import { detectedLabel } from '../../engine/notNetworking';
 import { runByHandWarmUps } from '../../engine/warmupOneClick';
 import { byHandWarmUps, followUpAfterRequest } from '../../engine/warmupSend';
@@ -453,11 +454,11 @@ function BoardCard({
         </div>
       )}
       {/* a connection request out and not accepted yet: the message waits for it, so the card says so */}
-      {!warm && chat.connectionRequestedAt && !person.linkedinConnectedOn && stage === 'identified' && (
-        <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
-          Request sent · waiting for {person.firstName || 'them'} to accept
-        </div>
-      )}
+      {/* (a warm-up card says it in its own line) */}
+      {!warm &&
+        chat.connectionRequestedAt &&
+        !person.linkedinConnectedOn &&
+        (stage === 'warming' || stage === 'identified') && <RequestWaiting person={person} />}
       {/* the card's action: a button at its foot, on the right. A warm-up Orbit runs has none: Orbit sends the
         request, and the card moves on its own when they answer. A by-hand plan keeps its last step here. */}
       {next?.kind === 'new_outreach' && (
@@ -507,6 +508,20 @@ export const needsLabel = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you
 export const moreLabel = (n: number) => `${n} more`;
 
 /** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
+/**
+ * "Request sent, waiting": only while LinkedIn does not let the student write to them yet. Someone who wrote back
+ * without accepting is not waited on (the one LinkedIn rule, core linkedin/reach.ts).
+ */
+function RequestWaiting({ person }: { person: Person }) {
+  const messageable = useMessageableOnLinkedIn(person);
+  if (messageable) return null;
+  return (
+    <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
+      Request sent · waiting for {person.firstName || 'them'} to accept
+    </div>
+  );
+}
+
 function Board({ children, count }: { children: React.ReactNode; count: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(0);

@@ -71,9 +71,98 @@ function PathCell({ row, tieOnly }: { row: ResultRow; tieOnly?: boolean }) {
 }
 
 /**
- * Their LinkedIn page and their email. The mail mark opens Orbit's own draft to them (never the computer's mail app):
- * in colour when Orbit has their address, grey when it does not, and then the press looks the address up first.
+ * The mail mark on a row, the same on every list of people. A press opens Orbit's own draft to them (never the
+ * computer's mail app): in colour when Orbit has their address, grey when it does not, and then the press looks the
+ * address up first (`canFind`). With neither, the grey mark only says there is no email yet.
  */
+export function MailMark({
+  name,
+  email,
+  emailConfidence,
+  emailStatus,
+  canFind,
+  busy,
+  onPress,
+  ids = 'find',
+  className,
+}: {
+  name: string;
+  email?: string;
+  emailConfidence?: ResultRow['emailConfidence'];
+  emailStatus?: ResultRow['emailStatus'];
+  /** no address yet, and one can be looked up for them */
+  canFind?: boolean;
+  /** this mark is working: looking the address up, or writing the draft */
+  busy?: boolean;
+  onPress: () => void;
+  /** what its test ids start with: "find", "company-people" */
+  ids?: string;
+  className?: string;
+}) {
+  const look = cx(
+    'inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait',
+    className,
+  );
+  if (email)
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onPress}
+        className={look}
+        title={
+          emailConfidence === 'guess'
+            ? `Write to ${email} (a guess, not confirmed)`
+            : emailConfidence === 'pattern'
+              ? `Write to ${email} (the company's usual pattern)`
+              : `Write to ${email}`
+        }
+        aria-label={`Write an email to ${name} at ${email}`}
+        data-testid={`${ids}-email`}
+      >
+        {busy ? <Spinner /> : <GmailLogo />}
+      </button>
+    );
+  if (canFind)
+    return (
+      // no address yet: the logo greyed out, and a click looks theirs up, then opens the draft
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onPress}
+        className={cx(look, '[&:hover_svg]:opacity-70')}
+        title={
+          emailStatus === 'not found'
+            ? 'No email found yet. Click to look again'
+            : emailStatus === 'could not check'
+              ? 'Could not check just now. Click to try again'
+              : 'Find their email and write to them'
+        }
+        aria-label={
+          emailStatus === 'not found'
+            ? `No email found for ${name} yet. Look again`
+            : emailStatus === 'could not check'
+              ? `Could not check for the email of ${name} just now. Try again`
+              : `Find the email of ${name} and write to them`
+        }
+        data-testid={emailStatus === 'not found' ? `${ids}-email-none` : `${ids}-email-lookup`}
+      >
+        {busy ? <Spinner /> : <GmailLogo muted />}
+      </button>
+    );
+  return (
+    <span
+      className={cx('inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center', className)}
+      title="No email yet"
+      role="img"
+      aria-label="No email yet"
+    >
+      <GmailLogo muted />
+    </span>
+  );
+}
+
+/** Their LinkedIn page and their email (the mail mark above). */
 function ProfileLinks({
   row: r,
   finding,
@@ -90,59 +179,15 @@ function ProfileLinks({
       ) : (
         <span className="w-[18px]" />
       )}
-      {r.email ? (
-        <button
-          type="button"
-          disabled={finding === r.key}
-          onClick={() => onEmail(r)}
-          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait"
-          title={
-            r.emailConfidence === 'guess'
-              ? `Write to ${r.email} (a guess, not confirmed)`
-              : r.emailConfidence === 'pattern'
-                ? `Write to ${r.email} (the company's usual pattern)`
-                : `Write to ${r.email}`
-          }
-          aria-label={`Write an email to ${r.name} at ${r.email}`}
-          data-testid="find-email"
-        >
-          {finding === r.key ? <Spinner /> : <GmailLogo />}
-        </button>
-      ) : r.recommendationId || r.personId ? (
-        // no address yet: the logo greyed out, and a click looks theirs up, then opens the draft
-        <button
-          type="button"
-          disabled={finding === r.key}
-          onClick={() => onEmail(r)}
-          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded hover:bg-canvas-2 disabled:cursor-wait [&:hover_svg]:opacity-70"
-          title={
-            r.emailStatus === 'not found'
-              ? 'No email found yet. Click to look again'
-              : r.emailStatus === 'could not check'
-                ? 'Could not check just now. Click to try again'
-                : 'Find their email and write to them'
-          }
-          aria-label={
-            r.emailStatus === 'not found'
-              ? `No email found for ${r.name} yet. Look again`
-              : r.emailStatus === 'could not check'
-                ? `Could not check for the email of ${r.name} just now. Try again`
-                : `Find the email of ${r.name} and write to them`
-          }
-          data-testid={r.emailStatus === 'not found' ? 'find-email-none' : 'find-email-lookup'}
-        >
-          {finding === r.key ? <Spinner /> : <GmailLogo muted />}
-        </button>
-      ) : (
-        <span
-          className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center"
-          title="No email yet"
-          role="img"
-          aria-label="No email yet"
-        >
-          <GmailLogo muted />
-        </span>
-      )}
+      <MailMark
+        name={r.name}
+        email={r.email}
+        emailConfidence={r.emailConfidence}
+        emailStatus={r.emailStatus}
+        canFind={!!(r.recommendationId || r.personId)}
+        busy={finding === r.key}
+        onPress={() => onEmail(r)}
+      />
     </span>
   );
 }

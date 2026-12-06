@@ -7,17 +7,20 @@
  * up approves them; the student can change them until the request goes (`setWarmUpWords`), send the request sooner
  * (`sendWarmUpRequestNow`), or stop the run (engine/warmupAuto.ts `stopWarmUp`).
  *
- * `needsConnectionRequest` is the ONE place that decides whether a person gets a request at all: someone the student
- * can already message gets none, and their warm-up ends with a message in Drafts for the student's own tap.
+ * `needsConnectionRequest` is the ONE place a warm-up asks whether a person gets a request at all: someone the
+ * student can already message gets none, and their warm-up ends with a message in Drafts for the student's own tap.
+ * It answers from the one LinkedIn rule (core linkedin/reach.ts), so a warm-up never disagrees with a draft or a send.
  */
 import {
   type CoffeeChat,
+  canMessageOnLinkedIn,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   fitNote,
   followUpWords,
   generateDraft,
   LINKEDIN_NOTE_TARGET,
+  type LinkedInFacts,
   type Person,
   replanWarmUp,
   skipToSendStep,
@@ -30,29 +33,32 @@ import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi } from '../integrations/orbitApi';
 import { followUpFor, saveFollowUp } from './afterAccept';
 import { buildDraftContext, evaluateImmediateSuggestions } from './brief';
-import { isConnectionNote } from './send';
+import { messageableOnLinkedIn } from './linkedinReach';
 import { serverIdOf } from './serverSync';
 import { retireSuggestions } from './stages';
 import { applyWarmUpRuns } from './warmupMirror';
 
-type ChatEvidence = Parameters<typeof isConnectionNote>[2];
-
 /**
- * Does this person need a connection request before the student can message them on LinkedIn? Yes, unless they are a
- * connection already (in the imported connections, or they answered a chat on LinkedIn). Every warm-up asks here how
- * it ends: with the request, or with a message.
+ * Does this person need a connection request before the student can message them on LinkedIn? Yes, unless LinkedIn
+ * lets the student write to them already: a connection, or anyone with an open LinkedIn conversation, whatever their
+ * degree (the one LinkedIn rule, core linkedin/reach.ts `canMessageOnLinkedIn`). Every warm-up asks here how it ends:
+ * with the request, or with a message. `facts` is what Orbit knows about LinkedIn with them (their conversations and
+ * the chats with them); `personNeedsRequest` reads it from this browser.
  */
 export function needsConnectionRequest(
-  person: Pick<Person, 'linkedinConnectedOn'> | undefined,
-  chats: ChatEvidence = [],
+  person:
+    | Partial<Pick<Person, 'linkedinConnectedOn' | 'linkedinUrl' | 'linkedinSlug' | 'linkedinMemberId'>>
+    | undefined,
+  facts: LinkedInFacts = {},
 ): boolean {
-  return isConnectionNote({ channel: 'linkedin' }, person, chats);
+  return !canMessageOnLinkedIn(person, facts);
 }
 
-/** The same, looked up for a person in this browser. */
+/** The same, looked up for a person in this browser (their LinkedIn conversations and chats, from the store). */
 export async function personNeedsRequest(personId: string): Promise<boolean> {
   const person = await db.people.get(personId);
-  return needsConnectionRequest(person, await db.chats.where('personId').equals(personId).toArray());
+  if (!person) return true;
+  return !(await messageableOnLinkedIn(person));
 }
 
 export interface WarmUpWords {
@@ -252,11 +258,10 @@ export async function skipWarmUpToRequest(userId: string, chatId: string, now = 
   if (chat.warmUp.auto && chat.warmUp.auto.status !== 'stopped') return;
   const user = await db.users.get(userId);
   const person = await db.people.get(chat.personId);
-  const chats = await db.chats.where('personId').equals(chat.personId).toArray();
   // a plan from before the two-day warm-up gets its last step first
   const current =
     replanWarmUp(chat.warmUp, now, user?.timezone, {
-      needsRequest: needsConnectionRequest(person, chats),
+      needsRequest: await personNeedsRequest(chat.personId),
       ...(person?.linkedinSlug ? { slug: person.linkedinSlug } : {}),
     }) ?? chat.warmUp;
   await db.chats.update(chatId, { warmUp: skipToSendStep(current, now), updatedAt: now.toISOString() });

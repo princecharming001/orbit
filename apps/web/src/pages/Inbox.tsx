@@ -459,7 +459,7 @@ export function InboxPage() {
             </p>
           )}
           {shown === 'pending' && waiting.batches.length > 0 && <BatchesWaiting batches={waiting.batches} />}
-          {shown === 'pending' && actions.length > 0 && <NextActionStrip actions={actions} byId={byId} />}
+          {shown === 'pending' && <NextActionStrip actions={actions} byId={byId} />}
           {shown === 'pending' &&
             split &&
             (pending.length > 0 || messages.length > 0 || otherCards.length + otherMore.length > 0) && (

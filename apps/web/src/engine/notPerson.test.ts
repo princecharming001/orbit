@@ -316,3 +316,23 @@ describe('what is already stored', () => {
     expect(isNonPerson((await db.people.get('p_tab_a'))!, acted)).toBe(false);
   });
 });
+
+describe('LinkedIn Member', () => {
+  it('is not a person: LinkedIn only stands it in for a private profile', async () => {
+    const { isNonPerson } = await import('./people');
+    const base = {
+      id: 'p_lm',
+      userId: 'u1',
+      firstName: 'LinkedIn',
+      lastName: 'Member',
+      isHuman: true,
+      tags: [],
+      sources: ['linkedin_csv'],
+      emails: [],
+      linkedinUrl: 'https://www.linkedin.com/in/ACoAAxxxx',
+    };
+    expect(isNonPerson({ ...base, displayName: 'LinkedIn Member' } as never)).toBe(true);
+    expect(isNonPerson({ ...base, displayName: 'linkedin  member ' } as never)).toBe(true);
+    expect(isNonPerson({ ...base, displayName: 'Lin Kedin' } as never)).toBe(false);
+  });
+});

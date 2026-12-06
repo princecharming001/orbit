@@ -387,6 +387,51 @@ test.describe('Send to many, on an account (plan 38)', () => {
     await expect(page.getByTestId('drafts-scheduled')).toHaveCount(0);
   });
 
+  test('Send on one row: a long message reads whole, goes alone, and then the bar sends only the rest', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const { api } = await sendManyToRecruiters(page);
+    const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
+    const first = page.getByTestId('send-many-row').first();
+    await first.getByRole('button', { name: /^Change the message to / }).click();
+    const box = first.getByTestId('send-many-editor-body');
+    const long = Array.from(
+      { length: 8 },
+      (_, i) =>
+        `Paragraph ${i + 1}: I have been following the work your team does on payments for small shops, and I would like to hear how you got started.`,
+    ).join('\n\n');
+    await box.fill(long);
+    // the whole message is in view: nothing left to scroll to inside the box
+    const { scroll, client, overflow } = await box.evaluate((el) => ({
+      scroll: el.scrollHeight,
+      client: el.clientHeight,
+      overflow: getComputedStyle(el).overflowY,
+    }));
+    expect(scroll - client).toBeLessThanOrEqual(1);
+    expect(overflow).toBe('hidden');
+    // Send, beside Done, sends this one alone
+    await first.getByTestId('send-many-row-send').click();
+    await expect(first.getByTestId('send-many-went')).toHaveText('Sent', { timeout: 30_000 });
+    expect(approvals()).toHaveLength(1);
+    expect(approvals()[0]!.body.body).toBe(long);
+    // the row stays, calm; the others are still drafts, and the bar counts only them
+    await expect(page.getByTestId('send-many-row')).toHaveCount(3);
+    await expect(first.getByTestId('send-many-remove')).toHaveCount(0);
+    await expect(page.getByTestId('send-many-schedule')).toHaveText('Send all 2');
+    // coming back shows it as sent, not as a draft
+    await page.goto('inbox');
+    await page.goBack();
+    await expect(page.getByTestId('send-many-row')).toHaveCount(3, { timeout: 60_000 });
+    await expect(page.getByTestId('send-many-went')).toHaveCount(1);
+    await expect(page.getByTestId('send-many-schedule')).toHaveText('Send all 2');
+    await page.getByTestId('send-many-schedule').click();
+    await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 emails sent');
+    expect(approvals()).toHaveLength(3);
+    expect(new Set(approvals().map((c) => c.body.draftId)).size).toBe(3);
+  });
+
   test('Schedule send on an account: the server holds every email for the one time picked, marked as the student own', async ({
     page,
   }) => {

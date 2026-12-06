@@ -320,6 +320,17 @@ export interface TextDaysRequest {
   people: TextPersonUpload[];
 }
 
+/** A merge Orbit made on its own on the server that can still be undone (POST /people/merged). */
+export interface ServerMerged {
+  id: string;
+  /** the person kept, and the one folded into them */
+  personId: string;
+  mergedId: string;
+  name: string;
+  at: string;
+  by: 'orbit';
+}
+
 /** Every route the client calls: [request body, response body]. */
 export interface ApiRoutes {
   // plan 43: optional sources (GET, and PUT per source) and the texts a signed-in student's browser sends up
@@ -365,6 +376,9 @@ export interface ApiRoutes {
     { status: SocialLookupStatus; result: SocialLookupResult | null },
   ];
   '/texts/days': [TextDaysRequest, { written: number; people?: Record<string, string> }];
+  // the merges Orbit made on its own on the server (the last 30 days, at most 20), and taking one back
+  '/people/merged': [Record<string, never>, { merged: ServerMerged[] }];
+  '/people/unmerge': [{ mergeId: string }, { undone: true; personId: string; restoredId: string }];
   '/auth/logout': [{ refreshToken?: string }, { ok: boolean }];
   '/auth/me': [Record<string, never>, { user: AccountUser; isOwner?: boolean; features?: string[] }];
   // plan 44: Roles. Every route posts; a search is read in steps (/roles/search, then /roles/more until done), each

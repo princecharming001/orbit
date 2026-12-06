@@ -491,13 +491,10 @@ async function runTimedStageRulesOnce(userId: string, settingsMaxBumps: number, 
     // already write to); a request that went closes it; and steps the student fell behind on move forward, so no
     // card lists a day already over
     if (c.stage === 'warming' && c.warmUp) {
-      const { needsConnectionRequest } = await import('./warmupSend');
+      const { personNeedsRequest } = await import('./warmupSend');
       const who = await db.people.get(c.personId);
       const re = replanWarmUp(c.warmUp, now, tz, {
-        needsRequest: needsConnectionRequest(
-          who,
-          chats.filter((x) => x.personId === c.personId),
-        ),
+        needsRequest: await personNeedsRequest(c.personId),
         sentAt: c.connectionRequestedAt ?? c.firstOutreachAt,
         ...(who?.linkedinSlug ? { slug: who.linkedinSlug } : {}),
       });

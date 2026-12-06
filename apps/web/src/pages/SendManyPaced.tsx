@@ -29,6 +29,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
+import { FitTextarea } from '../components/FitTextarea';
 import { PacedProgress } from '../components/PacedProgress';
 import { PacedSendDialog } from '../components/PacedSendDialog';
 import { previewText } from '../components/previewText';
@@ -57,7 +58,7 @@ import {
   templateMayWrite,
   undoDiscard,
 } from '../engine/batch';
-import { FIELD_LABELS, fieldsIn, nearTwins, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
+import { FIELD_LABELS, fieldsIn, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { BATCH_PACES, type BatchPace, perDayFor, planDays, weeksSpanned } from '../engine/batchTime';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
@@ -75,7 +76,6 @@ import {
   Modal,
   PageHeader,
   Skeleton,
-  Textarea,
   useToast,
   Working,
 } from '../ui';
@@ -351,19 +351,6 @@ export function SendManyPacedPage() {
   }, [confirming]);
 
   const days = useMemo(() => planDays(plan.map((p) => p.at)), [plan]);
-  const twins = useMemo(
-    () =>
-      nearTwins(
-        goable.map((d) => {
-          const p = rows?.find((r) => r.draftId === d.id)?.person;
-          return {
-            body: d.bodyFinal ?? d.bodyDraft,
-            names: [p?.firstName ?? '', p?.lastName ?? '', p?.currentOrganizationRaw ?? ''],
-          };
-        }),
-      ),
-    [goable.map((d) => `${d.id}:${(d.bodyFinal ?? d.bodyDraft).length}`).join(',')],
-  );
   const stillWriting = ready.some((r) => r.writing || (!r.draftId && !r.error));
   const needsLine = ready.filter((r) => r.draftId && byId.get(r.draftId) && gapIn(byId.get(r.draftId)!));
   // the ones the shared message leaves alone: a follow-up, a reply, or a draft that was there before the batch
@@ -775,11 +762,6 @@ export function SendManyPacedPage() {
               </button>
             )}
           </div>
-          {twins >= 3 && twins >= goable.length * 0.3 && (
-            <p className="mt-2 text-[12.5px] text-warn" data-testid="send-many-similar">
-              {twins} of these read nearly the same. A line about each person keeps them out of spam.
-            </p>
-          )}
           {more && !started && <MorePanel pace={pace} setPace={setPace} cap={cap} />}
         </>
       )}
@@ -936,8 +918,8 @@ function OwnPreview({
     <div className="mt-4 rounded-[10px] bg-canvas-2/60 p-3.5 text-[13.5px]" data-testid="send-many-preview">
       <div className="mb-1 text-[12.5px] text-ink-3">For {first.person.firstName}, it reads</div>
       {d.channel === 'gmail' && d.subject && <div className="font-medium">{d.subject}</div>}
-      <p className="whitespace-pre-line text-ink-2 line-clamp-6">
-        {previewText(d.bodyFinal ?? d.bodyDraft, 360)}
+      <p className="whitespace-pre-line text-ink-2" data-testid="send-many-preview-body">
+        {d.bodyFinal ?? d.bodyDraft}
       </p>
       {short.length > 0 && (
         <p className="mt-2 text-[12.5px] text-warn">
@@ -981,9 +963,9 @@ function TemplateEditor({
         placeholder="Subject, for the emails"
         data-testid="send-many-template-subject"
       />
-      <Textarea
+      <FitTextarea
         ref={body}
-        rows={8}
+        minRows={8}
         value={template.body}
         onChange={(e) => onChange({ ...template, body: e.target.value })}
         aria-label="Your message"
@@ -1109,8 +1091,8 @@ function MessageRow({
                 className="h-8 text-[13.5px]"
               />
             )}
-            <Textarea
-              rows={Math.min(10, Math.max(4, text.split('\n').length + 1))}
+            <FitTextarea
+              minRows={4}
               value={text}
               autoFocus
               onChange={(e) => setText(e.target.value)}

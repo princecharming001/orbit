@@ -67,7 +67,8 @@ test.describe('Instagram and X on the demo', () => {
     await ask(page, 'warm intro to Jules Moreau');
     const routes = page.getByTestId('result-routes').last();
     await expect(routes).toBeVisible({ timeout: 30_000 });
-    await expect(routes.getByTestId('route-platform').first()).toContainText('on Instagram');
+    // on the route as the Map draws it: the hop's own words, and the name's hover
+    await expect(routes.locator('[title*="on Instagram"]').first()).toBeAttached();
     await page.screenshot({ path: 'test-results/social-routes.png' });
 
     // the Map says it too: on a route, or in the list of who is close to her
@@ -120,7 +121,7 @@ test.describe('Instagram and X on the demo', () => {
     ).toBeVisible({
       timeout: 30_000,
     });
-    await expect(page.getByTestId('route-platform')).toHaveCount(0);
+    await expect(page.getByTestId('result-routes').last().locator('[title*="on Instagram"]')).toHaveCount(0);
     expect(external).toEqual([]);
   });
 
