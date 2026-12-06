@@ -10,6 +10,7 @@ import type {
   Touchpoint,
 } from '@orbit/core';
 import {
+  assumeSamePair,
   companyIdentity,
   companyKeyAlternatives,
   compareNames,
@@ -33,8 +34,9 @@ import {
   storedPersonVerdict,
 } from '@orbit/core';
 import { isEmailShape } from '../data/profileInput';
-import { feedback, recomputePersonStrength } from '../db/repo';
+import { audit, feedback, recomputePersonStrength } from '../db/repo';
 import { db, type TextThread } from '../db/schema';
+import { isServerUser } from '../integrations/orbitApi';
 
 export async function upsertOrganization(
   nameRaw: string | undefined,
@@ -943,7 +945,8 @@ export function isNonPerson(p: Person, acted?: ReadonlySet<string>): boolean {
 
 /**
  * Look for people who are probably the same person across the whole list (run after every import) and
- * record a merge suggestion for each pair the student has not already decided on. Returns how many were added.
+ * record a merge suggestion for each pair the student has not already decided on; the pairs Orbit decides itself
+ * (`settleSamePeople`) are merged at once. Returns how many questions were added and are still waiting.
  */
 export async function suggestDuplicateMerges(userId: string, now = new Date()): Promise<number> {
   const { people, orgDomains } = await loadPeopleCache(userId);
@@ -965,7 +968,7 @@ export async function suggestDuplicateMerges(userId: string, now = new Date()): 
   const pairs = found.filter(({ a, b }) => !nonPerson(a) && !nonPerson(b));
   if (!pairs.length) return 0;
   // read again and written in one step: two imports finishing together would otherwise both ask about the same pair
-  return db.transaction('rw', db.merges, async () => {
+  const added = await db.transaction('rw', db.merges, async () => {
     const known = new Set(
       (await db.merges.where('userId').equals(userId).toArray()).map((m) =>
         [m.personAId, m.personBId].sort().join('|'),
@@ -993,6 +996,65 @@ export async function suggestDuplicateMerges(userId: string, now = new Date()): 
     }
     return added;
   });
+  // the pairs Orbit decides itself (the only one by that name) are merged now, not asked
+  const settled = await settleSamePeople(userId, now).catch(() => 0);
+  return Math.max(0, added - settled);
+}
+
+/**
+ * The "same person?" questions waiting in the browser that Orbit now decides without asking (core `assumeSamePair`:
+ * the same full name, nobody else by it, nothing against it, and for a common surname a mailbox that spells the name
+ * or a bare address beside a LinkedIn profile). Each is merged like a "Same person" answer (the LinkedIn record stays,
+ * else the older one), recorded in the audit log as Orbit's own merge, and its card is closed. With an Orbit account
+ * the server settles them (functions/_shared/ingest/people.ts `settleSamePeople`) and the browser only follows.
+ * Returns how many were merged.
+ */
+export async function settleSamePeople(userId: string, now = new Date()): Promise<number> {
+  if (isServerUser(userId)) return 0;
+  const open = await db.merges
+    .where('userId')
+    .equals(userId)
+    .filter((m) => m.status === 'pending')
+    .toArray();
+  if (!open.length) return 0;
+  const { people: all, orgDomains } = await loadPeopleCache(userId);
+  const doNotMerge = await loadDoNotMerge(userId);
+  let people = all.filter((p) => p.isHuman);
+  let merged = 0;
+  for (const m of open.sort((x, y) => x.createdAt.localeCompare(y.createdAt))) {
+    const a = people.find((p) => p.id === m.personAId);
+    const b = people.find((p) => p.id === m.personBId);
+    if (!a || !b || a.hiddenAt || b.hiddenAt) continue;
+    if (!assumeSamePair(a, b, { people, doNotMerge, orgDomains })) continue;
+    // the LinkedIn record stays (a sync keeps it up to date), else the older one
+    const linked = (p: Person) => !!(p.linkedinMemberId || p.linkedinSlug);
+    const keep = linked(a) === linked(b) ? (a.createdAt <= b.createdAt ? a : b) : linked(a) ? a : b;
+    const lose = keep === a ? b : a;
+    await mergePeople(userId, keep.id, lose.id);
+    await db.merges.update(m.id, { status: 'accepted' });
+    await audit(userId, 'people.merge', {
+      actor: 'system',
+      objectTable: 'people',
+      objectId: keep.id,
+      metadata: { merged: lose.id, mergeId: m.id, rule: 'only_one_by_that_name' },
+      createdAt: now.toISOString(),
+    });
+    const cards = await db.suggestions
+      .where('userId')
+      .equals(userId)
+      .filter(
+        (s) =>
+          s.kind === 'confirm_merge' &&
+          s.payload.mergeId === m.id &&
+          (s.status === 'pending' || s.status === 'snoozed'),
+      )
+      .toArray();
+    for (const s of cards)
+      await db.suggestions.update(s.id, { status: 'done', decidedAt: now.toISOString() });
+    people = people.filter((p) => p.id !== lose.id);
+    merged++;
+  }
+  return merged;
 }
 
 export interface ManualPersonInput {
@@ -1221,6 +1283,52 @@ export async function possibleDuplicatesOf(userId: string, personId: string): Pr
       return o && o.isHuman ? [o] : [];
     })
     .slice(0, 5);
+}
+
+export interface DuplicateQuestion {
+  mergeId: string;
+  /** the record that stays when they are merged ("Same person" folds `b` into it, as `decideMerge` does) */
+  a: Person;
+  b: Person;
+}
+
+/**
+ * The "same person?" questions Orbit could not decide itself, for the one quiet line on People: never a card in Today,
+ * Drafts or the morning brief. Left out: a pair with a side gone, hidden or not a person, two LinkedIn profiles, a
+ * guess that argues against itself (different first names at different employers, no shared address), and a pair
+ * Orbit decides without asking (core `assumeSamePair`; with an Orbit account the server merges it on its next pass).
+ */
+export async function openDuplicateQuestions(userId: string): Promise<DuplicateQuestion[]> {
+  const open = await db.merges
+    .where('userId')
+    .equals(userId)
+    .filter((m) => m.status === 'pending')
+    .toArray();
+  if (!open.length) return [];
+  const { people, orgDomains } = await loadPeopleCache(userId);
+  const doNotMerge = await loadDoNotMerge(userId);
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const acted = await peopleActedOn(userId);
+  const lower = (x?: string) => (x ?? '').trim().toLowerCase();
+  const seen = new Set<string>();
+  const out: DuplicateQuestion[] = [];
+  for (const m of open.sort((x, y) => y.score - x.score || x.createdAt.localeCompare(y.createdAt))) {
+    const x = byId.get(m.personAId);
+    const y = byId.get(m.personBId);
+    if (!x || !y || x.id === y.id || x.hiddenAt || y.hiddenAt) continue;
+    const key = doNotMergeKey(x.id, y.id);
+    if (seen.has(key) || doNotMerge.has(key)) continue;
+    seen.add(key);
+    if (isNonPerson(x, acted) || isNonPerson(y, acted) || differentLinkedInProfiles(x, y)) continue;
+    const emails = new Set([x.primaryEmail, ...x.emails].filter(Boolean).map((e) => lower(e)));
+    const sharedEmail = [y.primaryEmail, ...y.emails].some((e) => e && emails.has(lower(e)));
+    const orgX = lower(x.currentOrganizationRaw);
+    const orgY = lower(y.currentOrganizationRaw);
+    if (!sharedEmail && lower(x.firstName) !== lower(y.firstName) && orgX && orgY && orgX !== orgY) continue;
+    if (assumeSamePair(x, y, { people, doNotMerge, orgDomains })) continue;
+    out.push({ mergeId: m.id, a: x, b: y });
+  }
+  return out;
 }
 
 /** What two records have in common and where they differ, in plain words, so the student can judge a merge. */

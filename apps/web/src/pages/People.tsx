@@ -17,6 +17,7 @@ import { AddPersonButton } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { CompaniesView, companiesSummary } from '../components/people/CompaniesView';
+import { DuplicatesLine } from '../components/people/Duplicates';
 import { PeopleList, SelectionBar } from '../components/people/PeopleList';
 import { BoardSkeleton, type ChatRow, PipelineBoard } from '../components/people/PipelineBoard';
 import { QUIET_DAYS, STAGE_COLOR, useNarrow, wentQuiet } from '../components/people/shared';
@@ -528,6 +529,8 @@ export function People() {
           </dl>
         </div>
       )}
+      {/* the few "same person?" questions Orbit could not decide: one quiet line, never a card in Today */}
+      {!nobody && !loading && <DuplicatesLine />}
       {loading ? (
         // the shape of the view that is coming: rows for the list and the companies, columns for the board
         view !== 'board' ? (

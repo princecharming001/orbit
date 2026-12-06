@@ -261,8 +261,10 @@ describe('hundreds of morning briefs', () => {
     expect(report).toEqual([]);
     expect(decks).toBeGreaterThanOrEqual(300);
     expect(decisions).toBeGreaterThan(500);
-    // every kind of card was put in front of the deck at least once
-    for (const k of KINDS) expect(kindsSeen, k).toContain(k);
+    // every kind of card was put in front of the deck at least once, except "possible duplicate": the accounts hold
+    // plenty of them, and none is ever a decision in the deck (they wait on People)
+    for (const k of KINDS) if (k !== 'confirm_merge') expect(kindsSeen, k).toContain(k);
+    expect([...kindsSeen]).not.toContain('confirm_merge');
   }, 240_000);
 });
 

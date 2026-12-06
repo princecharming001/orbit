@@ -16,7 +16,7 @@ import { runEnrichment } from './enrichment';
 import { autoSyncFathom } from './fathom';
 import { liveLinkedInAccount, resumeLinkedInConnect, syncLinkedInLive } from './linkedinLive';
 import { autoSyncMeetingApps } from './meetingApps';
-import { repairHeadlineCompanies } from './people';
+import { repairHeadlineCompanies, settleSamePeople } from './people';
 import { repairClaims } from './repair';
 
 const quiet = (p: Promise<unknown>): Promise<void> =>
@@ -34,7 +34,10 @@ export function startupPasses(u: User): Promise<void> {
     quiet(resumeLinkedInConnect(u)),
     // what is already in the lists follows today's rules at once, not only what is made from now on: no duplicate
     // question about two LinkedIn profiles, no draft with a blank to fill (fixed again below once lookups land)
-    quiet(retireTwoProfileMerges(u.id)).then(() => quiet(fillWhyThemGaps(u))),
+    // and the questions Orbit now decides itself (the only one by that name) are merged, not asked
+    quiet(retireTwoProfileMerges(u.id))
+      .then(() => quiet(settleSamePeople(u.id)))
+      .then(() => quiet(fillWhyThemGaps(u))),
     // research briefs past their 90 days go, with the facts they wrote
     quiet(expireBriefs(u.id)),
     // first, once: clear what older versions saved from guesses (chats from mail never answered, and so on)
