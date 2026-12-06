@@ -234,6 +234,24 @@ describe('the ways in from a real network', () => {
     expect(picks.steps[0]!.personId).toBe('Shrey');
     expect(picks.inPipeline.map((x) => x.personId)).toEqual(['Nishita']);
   });
+
+  it('a big company: people not looked at yet are marked, and a deeper look finds their ways in', () => {
+    // only the most reachable person past the ones the student knows gets a route at first
+    const first = companyPeople(g, [nishita, shrey, felix, dana], 'close', 1);
+    expect(first.filter((c) => c.route.unrouted)).toHaveLength(2);
+    expect(strongestWaysIn(first).ways).toHaveLength(2);
+    // "Show more ways in" at the end of the list looks at the rest
+    const deeper = companyPeople(g, [nishita, shrey, felix, dana], 'close', 3);
+    expect(deeper.filter((c) => c.route.unrouted)).toHaveLength(0);
+    expect(strongestWaysIn(deeper).ways).toHaveLength(4);
+    // someone with no way to them at all is cold, and not waiting on a look
+    const omar = person('Omar');
+    const { g: g2 } = reachGraphFrom([nishita, omar], [], NOW);
+    expect(companyPeople(g2, [nishita, omar]).find((c) => c.person.id === 'Omar')!.route).toMatchObject({
+      kind: 'cold',
+    });
+    expect(companyPeople(g2, [nishita, omar]).some((c) => c.route.unrouted)).toBe(false);
+  });
 });
 
 describe('"Show more ways in"', () => {

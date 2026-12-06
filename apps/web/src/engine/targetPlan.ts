@@ -334,10 +334,7 @@ export function planPicks(input: PlanInput): Picks {
       status: when.kind === 'after_reply' ? 'held' : 'proposed',
     };
   });
-  // in the order they go out: the picks' own order, a step that waits on a reply last
-  const order = (s: TargetPlanStep) => (s.when.kind === 'today' ? 0 : s.when.kind === 'on' ? 1 : 2);
-  const at = new Map(steps.map((s, i) => [s, i]));
-  steps.sort((a, b) => order(a) - order(b) || at.get(a)! - at.get(b)!);
+  // the steps stay in the picks' own order, strongest first, as the Map lists them: each says its own day
   const reachable = free.filter((c) => c.route.kind !== 'cold' && !taken.has(c.person.id)).length;
   const missing = (['recruiter', 'team', 'manager'] as const).filter(
     (r) => !chosen.some((x) => x.role === r),

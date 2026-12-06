@@ -2087,15 +2087,6 @@ export function MapPage() {
                     testId="map-company-people"
                   />
                 )}
-                {user && (
-                  <WarmIntrosPanel
-                    user={user}
-                    company={company.org?.name ?? company.label}
-                    onAsk={askIntroVia}
-                    isAsking={isAsking}
-                    pool={pool}
-                  />
-                )}
                 {/* plan 29 §A5: the people friends on Orbit know there */}
                 <ThroughFriends
                   user={user}
@@ -2162,6 +2153,16 @@ export function MapPage() {
                       </div>
                     );
                   })}
+                {/* the sample student's intros from the Warm-intro service: under the student's own ways in */}
+                {user && (
+                  <WarmIntrosPanel
+                    user={user}
+                    company={company.org?.name ?? company.label}
+                    onAsk={askIntroVia}
+                    isAsking={isAsking}
+                    pool={pool}
+                  />
+                )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
                   {user && (
                     <Button

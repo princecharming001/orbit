@@ -43,7 +43,7 @@ export function WarmPoolToggle({
             className={cx(
               'rounded-full border shrink-0 whitespace-nowrap transition-colors',
               compact
-                ? 'h-6 px-2 text-[11.5px] pointer-coarse:h-9 pointer-coarse:px-2.5'
+                ? 'h-6 px-2 text-[11.5px] pointer-coarse:h-11 pointer-coarse:px-3 pointer-coarse:text-[12.5px]'
                 : 'h-7 px-2.5 text-[12px] pointer-coarse:h-11 pointer-coarse:px-3.5 pointer-coarse:text-[13px]',
               compact
                 ? pool === k

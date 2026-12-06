@@ -9,6 +9,7 @@
  * line and shows `fallback` (the people Orbit found there to write to directly).
  */
 import type { Person } from '@orbit/core';
+import { ChevronDown } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { shownAtFirst, showMore, type WayIn, type WaysIn } from '../../engine/waysIn';
 import { Button, cx } from '../../ui';
@@ -205,11 +206,12 @@ export function BestWaysIn({
             ) : more > 0 || further ? (
               <button
                 type="button"
-                className={cx(QUIET, TAP)}
+                className={cx(QUIET, TAP, 'inline-flex items-center gap-1')}
                 onClick={() => (more > 0 ? setShown(showMore(count, list.length)) : void lookFurther())}
                 data-testid="ways-more"
               >
                 Show more ways in
+                <ChevronDown size={13} className="text-ink-3" aria-hidden />
               </button>
             ) : (
               <p className="text-[12.5px] leading-[18px] text-ink-3" data-testid="ways-done">
