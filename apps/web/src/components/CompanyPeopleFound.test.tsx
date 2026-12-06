@@ -221,6 +221,48 @@ describe('the people Orbit found at a company', () => {
     );
   });
 
+  it('Warm up answers in its own row at once, and the other rows can be pressed right after', async () => {
+    const waits: (() => void)[] = [];
+    h.start.mockImplementation(
+      () => new Promise((r) => waits.push(() => r({ ok: true, personId: 'p_new', warming: true }))),
+    );
+    await show(
+      base({
+        warmUp: true,
+        people: [
+          find({}),
+          find({ id: 'li:m2', memberId: 'm2', name: 'Omar Diaz' }),
+          find({ id: 'li:m3', memberId: 'm3', name: 'Ines Roy' }),
+        ],
+      }),
+    );
+    await act(async () => $$('company-people-action')[0]!.click());
+    // the first row says it is starting; the others keep their buttons, none greyed out
+    expect($$('company-people-starting')).toHaveLength(1);
+    expect($$('company-people-action')).toHaveLength(2);
+    expect($$('company-people-action').every((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+    expect($$('company-people-save').every((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+    await act(async () => $$('company-people-action')[0]!.click());
+    await act(async () => $$('company-people-action')[0]!.click());
+    expect(h.start).toHaveBeenCalledTimes(3);
+    expect(h.start.mock.calls.map((c) => (c[1] as CompanyFind).memberId)).toEqual(['m1', 'm2', 'm3']);
+    expect($$('company-people-starting')).toHaveLength(3);
+    // no page-wide working toast holds the screen while they run
+    expect(document.body.textContent).not.toContain('Starting a warm-up with');
+    await act(async () => {
+      for (const w of waits) w();
+    });
+    expect($$('company-people-starting')).toHaveLength(0);
+  });
+
+  it('a failed Warm up says so and gives that row its buttons back', async () => {
+    h.start.mockRejectedValueOnce(new Error('LinkedIn did not answer.'));
+    await show(base({ warmUp: true, people: [find({})] }));
+    await act(async () => $('company-people-action')!.click());
+    expect($('company-people-starting')).toBeNull();
+    expect($('company-people-action')?.textContent).toBe('Warm up');
+  });
+
   it('Save adds them to People without a pipeline card', async () => {
     await show(base({ people: [find({})] }));
     await act(async () => $('company-people-save')!.click());

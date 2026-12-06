@@ -3,7 +3,6 @@ import {
   ChevronDown,
   CircleStop,
   Copy,
-  Globe,
   KeyRound,
   ListChecks,
   type LucideIcon,
@@ -32,7 +31,7 @@ import { type CardActions, editingDraftId, ResultCard } from './cards/ResultCard
 import { readDraft, readPerson } from './cards/shapes';
 import { Markdown } from './Markdown';
 import { cardNames, type NamedPerson, namedPeople } from './names';
-import type { AssistantTurn, Block, ErrorKind, ToolBlock, Turn, WebBlock } from './threadStore';
+import type { AssistantTurn, Block, ErrorKind, ToolBlock, Turn } from './threadStore';
 
 export interface ThreadActions extends CardActions {
   retry: (turnId: string) => void;
@@ -689,12 +688,16 @@ export function answerStarted(blocks: Block[]): boolean {
   return chars >= ANSWER_MIN_CHARS;
 }
 
-/** The step under way, in the student's words: the running tool's label, a web search, or the latest finished step. */
+/** The step under way, in the student's words: the running tool's label or the latest finished step. */
 export function currentStep(blocks: Block[]): string {
   for (let i = blocks.length - 1; i >= 0; i--) {
     const b = blocks[i]!;
     if (b.type === 'tool' && b.status === 'running') return b.progress ?? humanTool(b.toolName);
-    if (b.type === 'web' && b.status === 'searching') return `Searching the web for ${b.query}`;
+    // a web search shows no query: the rotating word carries the wait
+    if (b.type === 'web') {
+      if (b.status === 'searching') return '';
+      continue;
+    }
     // a step that failed is the assistant's to work around, never a line the student reads
     if (b.type === 'tool' && b.envelope?.kind === 'error') continue;
     if (b.type === 'tool' && b.envelope && !QUIET_TOOLS.has(b.toolName))
@@ -756,7 +759,8 @@ function BlockView({
   if (b.type === 'text') return <Markdown text={b.text} people={people} />;
   if (b.type === 'progress')
     return showReasoning ? <ProgressLine text={b.text} live={streaming && i === last} /> : null;
-  if (b.type === 'web') return <WebSearchLine block={b} live={streaming} />;
+  // a web search is the assistant's own homework: the student reads the answer, never the query or the pages
+  if (b.type === 'web') return null;
   // a playbook lookup is the assistant reading its own notes: one quiet line, the answer follows in words
   if (QUIET_TOOLS.has(b.toolName) && b.status !== 'pending' && b.envelope?.kind !== 'error')
     return <ProgressLine text="Checked the playbook" live={false} />;
@@ -853,76 +857,6 @@ function ProgressLine({ text, live }: { text: string; live: boolean }) {
         className={cx('w-1.5 h-1.5 rounded-full shrink-0', live ? 'bg-accent animate-pulse' : 'bg-line')}
       />
       <span className={live ? 'shimmer' : undefined}>{text}</span>
-    </div>
-  );
-}
-
-/** The host of a link, without "www.", for a source chip. */
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    return url;
-  }
-}
-
-const SOURCES_SHOWN = 4;
-
-/**
- * Claude searched the web: the query while it runs, then what it found as small links to the pages, so the student
- * can check where an answer came from. A few at first, the rest a tap away.
- */
-function WebSearchLine({ block, live }: { block: WebBlock; live: boolean }) {
-  const [all, setAll] = useState(false);
-  const q = block.query ? `“${block.query}”` : '';
-  const searching = block.status === 'searching';
-  const shown = all ? block.sources : block.sources.slice(0, SOURCES_SHOWN);
-  return (
-    <div className="my-2" data-testid="web-search" data-status={block.status}>
-      <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
-        <Globe
-          size={13}
-          className={cx('shrink-0', searching && live && 'text-accent animate-pulse')}
-          aria-hidden
-        />
-        <span className={cx('min-w-0 truncate', searching && live && 'shimmer')}>
-          {block.status === 'failed'
-            ? `The web search${q ? ` for ${q}` : ''} did not go through`
-            : searching
-              ? `Searching the web${q ? ` for ${q}` : ''}…`
-              : `Searched the web${q ? ` for ${q}` : ''}`}
-        </span>
-      </div>
-      {shown.length > 0 && (
-        <ul className="mt-1.5 flex flex-wrap gap-1.5" data-testid="web-sources">
-          {shown.map((s) => (
-            <li key={s.url} className="max-w-[260px] min-w-0">
-              <a
-                href={s.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={s.title}
-                className="flex items-center gap-1.5 h-7 rounded-[6px] border border-line bg-canvas px-2.5 text-[12px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
-                data-testid="web-source"
-              >
-                <span className="font-medium text-ink truncate">{hostOf(s.url)}</span>
-                <span className="truncate text-ink-3">{s.title === s.url ? '' : s.title}</span>
-              </a>
-            </li>
-          ))}
-          {!all && block.sources.length > SOURCES_SHOWN && (
-            <li>
-              <button
-                type="button"
-                onClick={() => setAll(true)}
-                className="h-7 rounded-[6px] px-2.5 text-[12px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
-              >
-                {block.sources.length - SOURCES_SHOWN} more
-              </button>
-            </li>
-          )}
-        </ul>
-      )}
     </div>
   );
 }

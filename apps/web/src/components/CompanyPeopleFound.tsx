@@ -6,7 +6,7 @@
  * two share. A quiet Save adds them to People without a pipeline card. Nobody joins Orbit until one of those.
  */
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { addCompanyFind, type CompanyFind, startFromCompanyFind } from '../engine/companyFinds';
 import { FROM_FILE_LINE } from '../engine/linkedinFile';
@@ -188,33 +188,50 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
   const { ask } = useAskIntro(user, working);
   const { start: startWarmUp } = useStartWarmUp();
   const [all, setAll] = useState(false);
+  const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlight = useRef(new Set<string>());
   const shown = all ? found.people : found.people.slice(0, SHOWN);
   if (!user) return null;
   const first = (f: CompanyFind) => f.name.trim().split(/\s+/)[0] ?? f.name;
+  // each row runs on its own: a press answers in that row at once, and the other rows stay pressable meanwhile
+  const run = async (key: string, fn: () => Promise<void>) => {
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
+    setPending((s) => new Set(s).add(key));
+    try {
+      await fn();
+    } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      toast.push({ text: m && m.length < 160 ? m : 'That did not work. Try again.', tone: 'bad' });
+    } finally {
+      inFlight.current.delete(key);
+      setPending((s) => {
+        const n = new Set(s);
+        n.delete(key);
+        return n;
+      });
+    }
+  };
   const start = (f: CompanyFind, step: 'warm_up' | 'write') =>
-    working.run(
-      `cf:${f.memberId}`,
-      step === 'warm_up' ? `Starting a warm-up with ${first(f)}…` : `Writing to ${first(f)}…`,
-      async () => {
-        const r = await startFromCompanyFind(user, f, step);
-        if (!r.ok) {
-          toast.push({ text: r.message, tone: 'bad' });
-          return;
-        }
-        if (r.oneClick) {
-          await startWarmUp(r.personId, 'reach');
-          return;
-        }
-        if (r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
-        else
-          toast.push({
-            text: `Warm-up started for ${first(f)}. The first step is in Drafts.`,
-            tone: 'good',
-          });
-      },
-    );
+    run(`cf:${f.memberId}`, async () => {
+      const r = await startFromCompanyFind(user, f, step);
+      if (!r.ok) {
+        toast.push({ text: r.message, tone: 'bad' });
+        return;
+      }
+      if (r.oneClick) {
+        await startWarmUp(r.personId, 'reach');
+        return;
+      }
+      if (r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
+      else
+        toast.push({
+          text: `Warm-up started for ${first(f)}. The first step is in Drafts.`,
+          tone: 'good',
+        });
+    });
   const save = (f: CompanyFind) =>
-    working.run(`cfs:${f.memberId}`, `Saving ${first(f)}…`, async () => {
+    run(`cfs:${f.memberId}`, async () => {
       const r = await addCompanyFind(user, f, { pipeline: false });
       toast.push(
         r.ok ? { text: `Saved ${first(f)} to People.`, tone: 'good' } : { text: r.message, tone: 'bad' },
@@ -243,7 +260,8 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
       </div>
       <ul className="divide-y divide-line-2">
         {shown.map((f) => {
-          const busy = working.busy === `cf:${f.memberId}` || working.busy === `cfs:${f.memberId}`;
+          const starting = pending.has(`cf:${f.memberId}`);
+          const saving = pending.has(`cfs:${f.memberId}`);
           const viaFirst = f.through?.firstName;
           return (
             <li
@@ -302,6 +320,14 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
                   >
                     In your People
                   </Link>
+                ) : starting || saving ? (
+                  <span
+                    className="text-[13px] text-ink-3 shimmer pointer-coarse:min-h-11 inline-flex items-center"
+                    role="status"
+                    data-testid="company-people-starting"
+                  >
+                    {saving ? 'Saving…' : found.warmUp ? 'Starting warm-up…' : 'Writing…'}
+                  </span>
                 ) : (
                   <>
                     {f.through?.personId ? (
@@ -309,7 +335,6 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
                         size="sm"
                         variant="primary"
                         className="pointer-coarse:min-h-11"
-                        disabled={!!working.busy}
                         onClick={() => void askThrough(f)}
                         data-testid="company-people-ask"
                       >
@@ -320,8 +345,6 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
                         size="sm"
                         variant="primary"
                         className="pointer-coarse:min-h-11"
-                        loading={working.busy === `cf:${f.memberId}`}
-                        disabled={!!working.busy && !busy}
                         onClick={() => void start(f, found.warmUp ? 'warm_up' : 'write')}
                         data-testid="company-people-action"
                       >
@@ -332,8 +355,6 @@ function Rows({ found, weak }: { found: CompanyPeople; weak?: boolean }) {
                       size="sm"
                       variant="ghost"
                       className="pointer-coarse:min-h-11"
-                      loading={working.busy === `cfs:${f.memberId}`}
-                      disabled={!!working.busy && !busy}
                       onClick={() => void save(f)}
                       data-testid="company-people-save"
                     >
