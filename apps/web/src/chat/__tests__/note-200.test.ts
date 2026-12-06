@@ -157,6 +157,22 @@ describe('a connection note the chat writes is at most 200 characters', () => {
     expect(text((await db.outbound.get(d.id))!)).toBe(typed);
   });
 
+  it('with no key, the shortening Orbit does of a note the student typed long is held to 200 too', async () => {
+    const d = await noteDraft();
+    // their own long note on the card, then "shorten my draft": the no-key router passes Orbit's cut of it
+    const mine = `${longNote(person.firstName ?? 'there')} I would also love to hear how you got started there.`;
+    await execute('update_draft_body', { draftId: d.id, body: mine }, makeCtx(user, { caller: 'ui' }));
+    const cut = longNote(person.firstName ?? 'there');
+    await execute(
+      'update_draft_body',
+      { draftId: d.id, body: cut },
+      makeCtx(user, { caller: 'router', said: `shorten my draft to ${person.displayName}` }),
+    );
+    const note = text((await db.outbound.get(d.id))!);
+    expect(note.length, note).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
+    expect(note).toContain('Would you be open to a 15 min call');
+  });
+
   it('a message to a connection is not a note: the model may write it long', async () => {
     const d = await noteDraft();
     await db.people.update(person.id, { linkedinConnectedOn: '2026-01-10' });

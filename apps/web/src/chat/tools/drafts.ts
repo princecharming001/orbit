@@ -677,7 +677,8 @@ export const updateDraftBody = defineTool({
       input.body === undefined
         ? undefined
         : await chatWords(input.body, draft, await db.people.get(draft.personId), {
-            assistant: ctx.caller === 'llm',
+            // the model's rewrite, or Orbit's own shortening without a key: anything but the student's hand on the card
+            assistant: ctx.caller !== 'ui',
             said: ctx.said,
           });
     const fresh = await setDraftText(draft.id, { body: words?.body, subject: input.subject });
