@@ -16,8 +16,8 @@ import type {
 } from '../types';
 import { shapeLength } from './length';
 import { forbidsSchool, forbidsStudent } from './neverDo';
-import { fitConnectionNote, LINKEDIN_NOTE_TARGET } from './note';
 import type { Niche } from './niche';
+import { fitConnectionNote, LINKEDIN_NOTE_TARGET } from './note';
 import {
   article,
   cap1,

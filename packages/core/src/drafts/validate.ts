@@ -1,7 +1,7 @@
 import type { Channel, MessageKind, PersonFact } from '../types';
 import { brokenNeverRules } from './neverDo';
-import { schoolShort } from './phrasing';
 import { LINKEDIN_NOTE_MAX, LINKEDIN_NOTE_TARGET } from './note';
+import { schoolShort } from './phrasing';
 import type { DraftOutput } from './templates';
 import { BANNED_PHRASES, BANNED_SUBJECT_PATTERNS, MAX_WORDS, MIN_WORDS, wordsIn } from './templates';
 

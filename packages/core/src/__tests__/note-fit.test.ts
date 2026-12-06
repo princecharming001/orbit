@@ -33,7 +33,8 @@ describe('fitConnectionNote', () => {
   });
 
   it('leaves a note that already fits exactly as it is', () => {
-    const short = 'Hi Robert, Berkeley junior here. Would you have 15 minutes to talk about your path? Thanks, Anish';
+    const short =
+      'Hi Robert, Berkeley junior here. Would you have 15 minutes to talk about your path? Thanks, Anish';
     expect(fitConnectionNote(short)).toBe(short);
     expect(fitConnectionNoteParts(short)).toEqual({ text: short, lost: 'nothing' });
     const exact = `Hi Robert, ${'a'.repeat(189)}`;
@@ -72,7 +73,13 @@ describe('fitConnectionNote', () => {
 
   it('knows a sign-off in each shape it is written in', () => {
     const body = `Hi Sam, ${'I study design at RISD and build tools for small studios. '.repeat(2)}Would you have 15 minutes for a few questions?`;
-    for (const sign of [' Thanks, Anish', ' Anish', '\n\nThanks,\nAnish', '\nBest,\nAnish Rao', ' Thank you, Anish']) {
+    for (const sign of [
+      ' Thanks, Anish',
+      ' Anish',
+      '\n\nThanks,\nAnish',
+      '\nBest,\nAnish Rao',
+      ' Thank you, Anish',
+    ]) {
       const out = fitConnectionNote(`${body}${sign}`, body.length);
       expect(out).toBe(body);
     }
@@ -270,7 +277,12 @@ describe('fitConnectionNote', () => {
       "I'd love to hear how you decided between banking and consulting if you have time.",
       'Could we talk for 20 minutes about what the first year on the desk is really like, and what you wish you had known?',
     ];
-    const ends = [' Totally fine if not. Thanks, Anish', ' Happy to work around your schedule. Maximiliano', '\n\nBest,\nAnish', ''];
+    const ends = [
+      ' Totally fine if not. Thanks, Anish',
+      ' Happy to work around your schedule. Maximiliano',
+      '\n\nBest,\nAnish',
+      '',
+    ];
     let checked = 0;
     for (const g of greetings)
       for (const w of whos)

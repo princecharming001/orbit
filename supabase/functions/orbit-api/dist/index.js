@@ -5645,9 +5645,7 @@ function fitConnectionNoteParts(text5, max = LINKEDIN_NOTE_TARGET) {
   const lead = body3()[0];
   if (lead) {
     const whole = lead.text;
-    const heads = [...whole.matchAll(CLAUSE)].map((m) => headOf(whole, m.index)).filter(
-      (h) => words(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, ""))
-    );
+    const heads = [...whole.matchAll(CLAUSE)].map((m) => headOf(whole, m.index)).filter((h) => words(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, "")));
     for (const h of heads.reverse()) {
       lead.text = h;
       if (fits()) return done2();

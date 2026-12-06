@@ -348,9 +348,7 @@ export function fitConnectionNoteParts(text: string, max: number = LINKEDIN_NOTE
     const whole = lead.text;
     const heads = [...whole.matchAll(CLAUSE)]
       .map((m) => headOf(whole, m.index))
-      .filter(
-        (h) => words(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, '')),
-      );
+      .filter((h) => words(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, '')));
     for (const h of heads.reverse()) {
       lead.text = h;
       if (fits()) return done();
