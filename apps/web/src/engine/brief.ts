@@ -1212,6 +1212,8 @@ async function materializeDraft(
   inputs: DraftInputs = {},
   chat?: CoffeeChat,
   now?: Date,
+  /** `model: false`: the template only, never the model (the connect composer's instant prefill) */
+  how: { model?: boolean } = {},
 ): Promise<{
   out: ReturnType<typeof generateDraft>;
   generatedBy: OutboundMessage['generatedBy'];
@@ -1237,7 +1239,7 @@ async function materializeDraft(
     asks: kind === 'schedule' || kind === 'reply' ? ctx.thread?.asksOfUser : undefined,
     neverDo: ctx.user.neverDo,
   });
-  if (hasLlm() && !template.needsInput.length) {
+  if (how.model !== false && hasLlm() && !template.needsInput.length) {
     const llm = await llmDraft(ctx, template).catch((e) => surfaceLlmFailure(user.id, e));
     if (llm) {
       const grounded = `${contextText(ctx)}\n${template.subject ?? ''}\n${template.body}\n${template.bodyShort ?? ''}`;
@@ -1316,6 +1318,32 @@ function bodyFor(
   // LinkedIn: a connection note (<= 300 chars) for people we are not connected to; a message otherwise
   if (channel === 'linkedin' && kind === 'outreach' && out.bodyShort && !connected) return out.bodyShort;
   return out.body;
+}
+
+/**
+ * The connection note Orbit writes to them, the same words a first LinkedIn draft to them would start with: the
+ * template at once (`model: false`), or the model's version when there is a model and it passes the same checks.
+ * `person` may be someone not saved yet (a search row): nothing is written to the database. Undefined when the note
+ * still needs a line only the student can give.
+ */
+export async function connectionNoteDraft(
+  user: User,
+  person: Person,
+  opts: { model?: boolean; inputs?: DraftInputs } = {},
+): Promise<{ note: string; generatedBy: OutboundMessage['generatedBy'] } | undefined> {
+  const { out, generatedBy } = await materializeDraft(
+    user,
+    person,
+    'outreach',
+    'linkedin',
+    undefined,
+    opts.inputs ?? {},
+    undefined,
+    undefined,
+    { model: opts.model },
+  );
+  if (out.needsInput.length) return undefined;
+  return { note: bodyFor(out, 'linkedin', 'outreach', false), generatedBy };
 }
 
 export async function draftForSuggestion(
