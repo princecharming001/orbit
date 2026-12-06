@@ -31,7 +31,7 @@ describe('the Map search with an Orbit account', () => {
   const settle = async (ms = 60) => {
     for (let i = 0; i < ms / 5; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
   };
-  const show = async (query: string) => {
+  const show = async (query: string, compact = false) => {
     await act(async () =>
       root.render(
         <MemoryRouter>
@@ -45,6 +45,7 @@ describe('the Map search with an Orbit account', () => {
             onPickLinkedIn={(f) => picked.push(f)}
             onSubmit={(q) => submitted.push(q)}
             autoFocus={false}
+            compact={compact}
           />
         </MemoryRouter>,
       ),
@@ -244,5 +245,23 @@ describe('the Map search with an Orbit account', () => {
     // never read as a job posting
     await submit();
     expect(submitted).toEqual([]);
+  });
+
+  it('once someone is chosen the matches stay closed: back on the page or the tab, only typing brings them up', async () => {
+    api.state.linkedin = { status: 'active', relations: 120, found: REDDYS };
+    // the page comes back with the words still in the box, before the choice below has loaded
+    await show('sanya reddy');
+    await settle(900);
+    expect(rows().length).toBeGreaterThan(0);
+    // the choice loads: the list goes
+    await show('sanya reddy', true);
+    await settle(60);
+    expect(rows()).toHaveLength(0);
+    // the tab takes the box's focus back: still closed
+    const input = host.querySelector<HTMLInputElement>('[data-testid="reach-input"]')!;
+    await act(async () => input.dispatchEvent(new FocusEvent('focus')));
+    await act(async () => input.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    await settle(60);
+    expect(rows()).toHaveLength(0);
   });
 });
