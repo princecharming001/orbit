@@ -1566,9 +1566,9 @@ test.describe('Setup without Google', () => {
     );
     // a consultant is not called a banker
     await expect(page.getByTestId('rec-card').filter({ hasText: 'Marcus Webb' })).toHaveCount(0);
-    // Warm up keeps the student on the list; the sample student has no LinkedIn connected, so the steps are theirs
+    // Warm up keeps the student on the list; with no Orbit account the steps are theirs, and the first is in Drafts
     await priya.getByRole('button', { name: /^warm up$/i }).click();
-    await expect(toast).toContainText('Warm-up started. The steps are yours to do.');
+    await expect(toast).toContainText(/warm-up started for priya/i);
     await expect(page).toHaveURL(/\/discover$/);
     // a note about someone the student met in person (never messaged) leads to a thank-you, not a cold first message
     await page.goto('notes/new');

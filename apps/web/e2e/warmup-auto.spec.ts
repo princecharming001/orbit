@@ -137,6 +137,9 @@ test.describe('One press of Warm up and Orbit runs it', () => {
       timeout: 20_000,
     });
     await expect(card.getByTestId('warmup-line')).toHaveText(/^Day 1 of 2 · request goes /);
+    // the warm-up ends with the request, so the page offers no second way to send one beside Write
+    await expect(page.getByTestId('person-start-warmup')).toHaveCount(0);
+    await expect(page.getByTestId('connect-open')).toHaveCount(0);
     await expect(card.getByTestId('warmup-plan-step-text')).toHaveText([
       'View profile',
       'Like a post',

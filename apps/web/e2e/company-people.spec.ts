@@ -127,10 +127,13 @@ test('a company with no warm path: people there, listed without a click, added o
   await actOn.click();
   // a real menu: the arrow keys move in it, and Escape closes it and keeps the pick
   await expect(page.getByRole('menu')).toBeVisible();
+  // Warm up is in the menu: the owner changed the rule, so Orbit runs warm-ups again once LinkedIn is connected
+  // (AUTO_WARMUP_ENABLED in core is on), and one press starts it for the picked
   await expect(page.getByRole('menuitem')).toHaveText([
     'Add to pipeline',
     'Message on LinkedIn',
     'EmailNo addresses',
+    'Warm up',
     'Save to People',
   ]);
   await expect(page.getByTestId('company-people-act-pipeline')).toBeFocused();
