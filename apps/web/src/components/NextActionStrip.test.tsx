@@ -9,7 +9,7 @@ import { db } from '../db/schema';
 import { dismissedKeys, loadNextActions, TO_WRITE_SKIP, useNextActions } from '../engine/nextActions';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
-import { NextActionStrip } from './NextActionStrip';
+import { NextActionStrip, shortAction } from './NextActionStrip';
 
 /**
  * The suggestion strip on Drafts: each tile says the exact action, the X puts that one away in one click (kept as a
@@ -127,14 +127,17 @@ describe('the next actions strip', () => {
   it('says the exact action on each tile, with why now', async () => {
     const userId = await student();
     await mount(userId);
+    // the name is on the line above, so the tile says only the action
     expect(all('strip-action').map((e) => e.textContent)).toEqual([
-      'Email Isa about product roles at Stealth Startup',
-      'LinkedIn connection request to Lena',
+      'Email about product roles at Stealth Startup',
+      'Connection request',
     ]);
     expect(all('strip-card')[0]!.textContent).toContain('Added today');
-    // the buttons say what they do in words, and their names carry the words and the action
-    expect(all('strip-do')[0]!.textContent).toBe('Do it');
-    expect(all('strip-dismiss')[0]!.textContent).toBe('Not now');
+    // two small round buttons with a mark, a tooltip in plain words and the whole sentence as their name
+    expect(all('strip-do')[0]!.textContent).toBe('');
+    expect(all('strip-do')[0]!.getAttribute('title')).toBe('Do it');
+    expect(all('strip-dismiss')[0]!.getAttribute('title')).toBe('Not now');
+    expect(all('strip-do')[0]!.className).toContain('pointer-coarse:size-11');
     expect(all('strip-do')[0]!.getAttribute('aria-label')).toBe(
       'Do it: Email Isa about product roles at Stealth Startup',
     );
@@ -148,7 +151,7 @@ describe('the next actions strip', () => {
     await mount(userId);
     await act(async () => all('strip-dismiss')[0]!.click());
     await until(() => all('strip-card').length === 1, 'the tile to go');
-    expect(all('strip-action')[0]!.textContent).toBe('LinkedIn connection request to Lena');
+    expect(all('strip-action')[0]!.textContent).toBe('Connection request');
     const rows = await db.actionDismissals.where('userId').equals(userId).toArray();
     expect(rows).toMatchObject([
       { actionKey: `first:${userId}-isa`, kind: 'email', personId: `${userId}-isa` },
@@ -191,5 +194,31 @@ describe('the next actions strip', () => {
     expect((await loadNextActions(userId)).map((a) => a.label)).toEqual([
       'Email Isa about product roles at Stealth Startup',
     ]);
+  });
+});
+
+describe('the tile says the action, never the name above it', () => {
+  const lena = { firstName: 'Lena', displayName: 'Lena Ortiz' };
+  const act = (kind: string, label: string) => ({ kind, label }) as never;
+  it.each([
+    ['linkedin_connect', 'LinkedIn connection request to Lena', 'Connection request'],
+    ['email', 'Email Lena about product roles at Ramp', 'Email about product roles at Ramp'],
+    ['email', 'Email Lena', 'Email'],
+    [
+      'linkedin_message',
+      'Message Lena on LinkedIn about their work at Stripe',
+      'Message on LinkedIn about their work at Stripe',
+    ],
+    ['follow_up', 'Follow up with Lena on your Oct 12 email', 'Follow up on your Oct 12 email'],
+    [
+      'follow_up',
+      'Follow up with Lena on your Oct 12 LinkedIn message',
+      'Follow up on your Oct 12 LinkedIn message',
+    ],
+    ['thank_you', 'Thank Lena for the chat', 'Say thanks for the chat'],
+    ['intro_ask', 'Ask Maya to introduce you to Lena', 'Ask Maya for an intro'],
+  ])('%s: %s', (kind, label, short) => {
+    expect(shortAction(act(kind, label), lena)).toBe(short);
+    expect(short).not.toMatch(/\bLena\b/);
   });
 });

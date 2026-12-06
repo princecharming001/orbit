@@ -11,14 +11,14 @@
  *
  * The tile stays up for a few seconds after it is done (`hold`), then leaves Drafts with the live list.
  */
-import type { Person, User } from '@orbit/core';
+import type { User } from '@orbit/core';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { type ConnectFix, connectOffer, sendConnectionRequestNow } from '../engine/connectDoIt';
 import { undoQueued } from '../engine/send';
 import { cx } from '../ui';
 import { useStartWarmUp } from './StartWarmUp';
-import { WordButton } from './SuggestionStrip';
+import { type StripItem, TileBody } from './SuggestionStrip';
 
 /** How long the result stays on the tile before it leaves. */
 export const RESULT_STAYS_MS = 6000;
@@ -71,18 +71,16 @@ function Small({
 
 export function ConnectDoIt({
   user,
-  person,
-  dismissLabel,
-  onDismiss,
+  item,
   hold,
 }: {
   user: User;
-  person: Person;
-  dismissLabel: string;
-  onDismiss: () => void;
+  /** the tile as the strip would draw it (its person, words and Not now); this draws it with the answer in place */
+  item: StripItem;
   /** keep the tile up while this is true (the list may already have dropped the action it stands for) */
   hold: (on: boolean) => void;
 }) {
+  const { person, onDismiss } = item;
   const [phase, setPhase] = useState<Phase>({ kind: 'rest' });
   const nav = useNavigate();
   const warm = useStartWarmUp();
@@ -176,7 +174,7 @@ export function ConnectDoIt({
       }
     };
     return (
-      <Small primary onClick={act} testId="connect-fix">
+      <Small onClick={act} testId="connect-fix">
         {fix.label}
       </Small>
     );
@@ -188,30 +186,20 @@ export function ConnectDoIt({
   };
   const line = 'text-[12.5px] leading-snug text-ink-2';
 
+  const body = (status: ReactNode) => <TileBody it={item} controls={null} status={status} />;
   switch (phase.kind) {
     case 'rest':
     case 'checking':
       return (
-        <div className="flex items-center gap-2 md:justify-end">
-          <WordButton label={dismissLabel} onClick={putAway} testId="strip-dismiss">
-            Not now
-          </WordButton>
-          <WordButton
-            label={`Do it: LinkedIn connection request to ${first}`}
-            onClick={() => void press()}
-            primary
-            busy={phase.kind === 'checking'}
-            testId="strip-do"
-          >
-            Do it
-          </WordButton>
-        </div>
+        <TileBody
+          it={{ ...item, onDismiss: putAway, onDo: () => void press(), busy: phase.kind === 'checking' }}
+        />
       );
     case 'ask':
-      return (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="connect-ask">
+      return body(
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="connect-ask">
           <p className={cx(line, 'min-w-0 flex-1')}>Warm up first?</p>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <Small onClick={() => void warmUp()} busy={phase.starting} testId="connect-warm-up">
               Warm up
             </Small>
@@ -219,10 +207,10 @@ export function ConnectDoIt({
               Send now
             </Small>
           </div>
-        </div>
+        </div>,
       );
     case 'sending':
-      return (
+      return body(
         <div className="flex items-center justify-between gap-3" data-testid="connect-sending">
           <p className={line} role="status">
             Sending...
@@ -237,10 +225,10 @@ export function ConnectDoIt({
               Undo
             </button>
           )}
-        </div>
+        </div>,
       );
     case 'sent':
-      return (
+      return body(
         <div className="flex items-end justify-between gap-3" data-testid="connect-sent">
           <p className={line} role="status">
             {phase.text}
@@ -252,27 +240,27 @@ export function ConnectDoIt({
           >
             See it
           </Link>
-        </div>
+        </div>,
       );
     case 'warming':
-      return (
+      return body(
         <p className={line} role="status" data-testid="connect-warming">
           Warming up
-        </p>
+        </p>,
       );
     case 'refused':
-      return (
+      return body(
         <div className="flex flex-col gap-2" data-testid="connect-refused">
           <p className={line} role="status">
             {phase.text}
           </p>
-          <div className="flex items-center gap-2 md:justify-end">
+          <div className="flex items-center gap-1.5">
+            {phase.fix && fixButton(phase.fix)}
             <Small onClick={putAway} testId="strip-dismiss">
               Not now
             </Small>
-            {phase.fix && fixButton(phase.fix)}
           </div>
-        </div>
+        </div>,
       );
   }
 }

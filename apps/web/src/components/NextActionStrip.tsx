@@ -22,6 +22,38 @@ const ICON: Record<NextActionKind, typeof Mail> = {
   thank_you: HeartHandshake,
 };
 
+/** Escape a person's name for a pattern. */
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * What the tile says: the action without the person, whose name is on the line above ("Connection request", "Email
+ * about product roles at Stealth Startup", "Follow up on your Oct 12 email"). The whole sentence stays the button's
+ * name for a screen reader and the tile's tooltip.
+ */
+export function shortAction(a: NextAction, p: Pick<Person, 'firstName' | 'displayName'>): string {
+  switch (a.kind) {
+    case 'linkedin_connect':
+      return 'Connection request';
+    case 'intro_ask': {
+      const via = /^Ask (.+?) to introduce you to /.exec(a.label)?.[1];
+      return via ? `Ask ${via} for an intro` : 'Ask for an intro';
+    }
+    case 'thank_you':
+      return 'Say thanks for the chat';
+    default: {
+      // "Email Isa about ...", "Message Lena on LinkedIn ...", "Follow up with Marcus on your ...": the name goes
+      const names = [p.firstName, p.displayName.split(/\s+/)[0]].filter(Boolean) as string[];
+      for (const n of names) {
+        const out = a.label
+          .replace(new RegExp(`^(Follow up) with ${esc(n)}\\b`), '$1')
+          .replace(new RegExp(`\\s${esc(n)}\\b`), '');
+        if (out !== a.label) return out;
+      }
+      return a.label;
+    }
+  }
+}
+
 export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId: Map<string, Person> }) {
   const { user } = useSession();
   const toast = useToast();
@@ -59,7 +91,8 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
       key: a.key,
       person: p,
       line: [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ') || undefined,
-      action: a.label,
+      action: shortAction(a, p),
+      actionFull: a.label,
       icon: <Icon size={13} aria-hidden />,
       note: a.reason,
       busy: busy === a.key,
@@ -73,21 +106,10 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
       },
       dismissLabel,
       onDismiss,
-      // a LinkedIn connection request is done right on the tile: no page opens (components/ConnectDoIt.tsx)
-      ...(a.kind === 'linkedin_connect'
-        ? {
-            footer: (
-              <ConnectDoIt
-                user={user}
-                person={p}
-                dismissLabel={dismissLabel}
-                onDismiss={() => void onDismiss()}
-                hold={hold(a, at)}
-              />
-            ),
-          }
-        : {}),
     };
+    // a LinkedIn connection request is done right on the tile: no page opens (components/ConnectDoIt.tsx)
+    if (a.kind === 'linkedin_connect')
+      item.custom = <ConnectDoIt user={user} item={item} hold={hold(a, at)} />;
     return [item];
   });
   return <SuggestionStrip label="Next steps" items={items} testId="drafts-to-write" />;
