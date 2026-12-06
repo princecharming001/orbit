@@ -5,7 +5,9 @@
  */
 import type { Person } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { recomputePersonStrength } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
+import { listMerged, undoMerge } from './mergeUndo';
 import { mergePeople, upsertPerson } from './people';
 
 const U = 'u1';
@@ -44,6 +46,18 @@ function mentions(row: unknown, id: string, path = ''): string[] {
   if (row && typeof row === 'object')
     return Object.entries(row).flatMap(([k, v]) => mentions(v, id, path ? `${path}.${k}` : k));
   return [];
+}
+
+/** Every row of every table but the logs and the merge questions (a person's `updatedAt` moves on its own). */
+async function rows(): Promise<Record<string, unknown[]>> {
+  const out: Record<string, unknown[]> = {};
+  for (const t of db.tables) {
+    if (['audit', 'feedback', 'kv', 'merges', 'outbox'].includes(t.name)) continue;
+    out[t.name] = ((await t.toArray()) as Record<string, unknown>[])
+      .map((r) => (t.name === 'people' ? { ...r, updatedAt: undefined } : r))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  }
+  return out;
 }
 
 describe('mergePeople', () => {
@@ -201,6 +215,8 @@ describe('mergePeople', () => {
     await db.introRequests.put({ id: 'ir1', userId: U, targetPersonId: M, introducerPersonId: X });
     await db.tieLabels.put({ personId: M, userId: U, closeness: 4, updatedAt: NOW });
 
+    for (const id of [S, M, X]) await recomputePersonStrength(id, new Date(NOW));
+    const before = await rows();
     await mergePeople(U, S, M);
 
     expect(await db.people.get(M)).toBeUndefined();
@@ -210,6 +226,8 @@ describe('mergePeople', () => {
       for (const row of await t.toArray()) {
         // the card about these two is the record of this merge
         if (t.name === 'merges' && (row as { id: string }).id === 'mrg_this') continue;
+        // and what the merge keeps so it can be undone names the folded record on purpose (engine/mergeUndo.ts)
+        if (t.name === 'kv' && String((row as { key: string }).key).startsWith('merge.undo:')) continue;
         for (const at of mentions(row, M)) left.push(`${t.name}.${at}`);
       }
     }
@@ -233,6 +251,12 @@ describe('mergePeople', () => {
     expect((await db.threads.get('th1'))!.participantPersonIds).toEqual([S]);
     // a tie between the merged person and someone else is now the survivor's
     expect(await db.edges.where('personAId').equals(S).count()).toBe(1);
+
+    // and the merge can be taken back: every row in every table is as it was, the two are people again
+    const [entry] = await listMerged(U, new Date(NOW));
+    expect(await undoMerge(U, entry!.id, new Date(NOW))).toBe('undone');
+    expect(await rows()).toEqual(before);
+    expect((await db.merges.get('mrg_this'))?.status).toBe('rejected');
   });
 
   it('keeps one copy of what both records had (a touch, an employer) and drops a tie between them', async () => {

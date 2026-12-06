@@ -10,7 +10,18 @@ import type { SourceConnectResponse } from '@orbit/core/server/api';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ingestRelations } from '../../functions/_shared/ingest/linkedin.ts';
 import { forgetSwitches } from '../../functions/_shared/switches.ts';
-import { addPerson, api, fakeNet, jsonRes, type NetCall, signedInUser, UNIPILE } from '../helpers/agents.ts';
+import {
+  addPerson,
+  addThread,
+  api,
+  DAY,
+  fakeNet,
+  iso,
+  jsonRes,
+  type NetCall,
+  signedInUser,
+  UNIPILE,
+} from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
 let t: TestDb;
@@ -600,6 +611,41 @@ describe('POST /source/connect with keep', () => {
     expect(r.body).toMatchObject({ sent: false, code: 'already_connected', kept: true });
     expect(s.unipile()).toEqual([]);
     expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+  });
+
+  it('a conversation already open with them, whatever their degree: no request, and the words stay a plain message', async () => {
+    const s = await setup();
+    const p = await inPeople(s, 'Robert Bly');
+    // not a connection, but they have written to the student on LinkedIn
+    await addThread(
+      t,
+      s.userId,
+      p.personId,
+      [
+        {
+          direction: 'out',
+          at: iso(40 * DAY),
+          body: 'Hi Robert, I applied to the analyst role on your team.',
+        },
+        { direction: 'in', at: iso(39 * DAY), body: 'Thanks for reaching out. Happy to help.' },
+      ],
+      { provider: 'linkedin', externalId: 'chat-robert-bly' },
+    );
+    const draftId = crypto.randomUUID();
+    const r = await s.connect({ personId: p.personId, keep: { draftId, body: NOTE, kind: 'outreach' } });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      sent: false,
+      code: 'can_message',
+      reason: 'You already have a LinkedIn conversation with them, so no request was sent. Saved to People.',
+    });
+    expect(r.body.kept).toBeUndefined();
+    // nothing was asked of LinkedIn, no request is marked, and the chat did not move to Warming up
+    expect(s.unipile()).toEqual([]);
+    expect(await s.markers()).toEqual([]);
+    expect((await s.chatOf(p.chatId)).stage).toBe('identified');
+    // the words are kept as a plain draft: no "waits until they accept" mark on them
+    expect(await draftOf(draftId)).toMatchObject({ status: 'draft', error: null, body: NOTE });
   });
 
   it('LinkedIn refuses the request too (the weekly limit): nothing waits, and the answer says why', async () => {

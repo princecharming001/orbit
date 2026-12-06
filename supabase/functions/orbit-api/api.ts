@@ -56,6 +56,7 @@ import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { INTEGRATION_ROUTES } from './routes/integrations.ts';
 import { memoryRoutes } from './routes/memory.ts';
+import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
 import { pathRoutes } from './routes/paths.ts';
 import { replyRoutes } from './routes/replies.ts';
@@ -203,6 +204,8 @@ const ROUTES: Record<string, Route> = {
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,
+  // People, "Merged for you": the merges Orbit made on its own, and taking one back
+  ...mergeRoutes,
   ...messageRoutes,
   ...researchRoutes,
   ...sourceRoutes,

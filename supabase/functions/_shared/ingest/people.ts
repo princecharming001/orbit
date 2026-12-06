@@ -43,6 +43,7 @@ import {
 import type { Person, PersonSource } from '@orbit/core/types';
 import type { Db } from '../db.ts';
 import { refuseSocialMerge, SocialMergeRefused } from '../social/links.ts';
+import { KEPT_FIELDS, type MergeUndo, MOVED_LISTS, pick } from './unmerge.ts';
 import { PERSON_COLUMNS, toPerson } from './util.ts';
 
 export type IngestSource = 'gmail' | 'calendar' | 'contacts' | 'linkedin';
@@ -599,9 +600,35 @@ export async function mergePeople(
   if (blocked.length) return false;
   return db.begin(async (tx) => {
     const p = [userId, loser, survivor];
-    await tx.query(
-      `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p,
+    // What it takes to undo this merge is gathered as it goes and kept in its audit row (ingest/unmerge.ts): the two
+    // people's fields as they are now, the ids of the rows pointed at the survivor, and the rows deleted.
+    const was = await tx.query<{ id: string; row: Record<string, unknown> }>(
+      `select q.id::text as id, to_jsonb(q) as row from orbit.people q
+        where q.user_id = $1::uuid and q.id = any($2::uuid[])`,
+      [userId, [survivor, loser]],
+    );
+    const fieldsOf = (id: string) => pick(was.find((r) => r.id === id.toLowerCase())?.row ?? {}, KEPT_FIELDS);
+    const undo: MergeUndo = {
+      v: 1,
+      survivor: fieldsOf(survivor),
+      loser: fieldsOf(loser),
+      moved: {},
+      deleted: {},
+      survivorHadLabel: false,
+    };
+    const moved = (key: string, rows: { id: string }[]) => {
+      if (rows.length) undo.moved[key] = rows.map((r) => r.id);
+    };
+    const gone = (table: string, rows: { row: Record<string, unknown> }[]) => {
+      if (rows.length) undo.deleted[table] = rows.map((r) => r.row);
+    };
+    moved(
+      'person_identities.person_id',
+      await tx.query<{ id: string }>(
+        `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+         returning id`,
+        p,
+      ),
     );
     await tx.query(
       `update orbit.people s set
@@ -624,10 +651,30 @@ export async function mergePeople(
          linkedin_slug = null where id = $2::uuid and user_id = $1::uuid`,
       p,
     );
-    await tx.query(
-      `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid`,
-      p,
+    moved(
+      'messages.from_person_id',
+      await tx.query<{ id: string }>(
+        `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid
+         returning id`,
+        p,
+      ),
     );
+    // lists of people: which rows named the loser, and which named both (one entry is dropped below)
+    for (const [table, column] of MOVED_LISTS) {
+      const rows = await tx.query<{ id: string; both: boolean }>(
+        `select id, ($3::uuid = any(${column})) as both from orbit.${table}
+          where user_id = $1::uuid and $2::uuid = any(${column})`,
+        p,
+      );
+      moved(
+        `${table}.${column}`,
+        rows.filter((r) => !r.both),
+      );
+      moved(
+        `${table}.${column}+`,
+        rows.filter((r) => r.both),
+      );
+    }
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray('to_person_ids')},
          cc_person_ids = ${dedupeArray('cc_person_ids')}
@@ -658,25 +705,52 @@ export async function mergePeople(
       'memories',
       'action_dismissals',
     ])
-      await tx.query(
-        `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-        p,
+      moved(
+        `${table}.person_id`,
+        await tx.query<{ id: string }>(
+          `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+           returning id`,
+          p,
+        ),
       );
-    await tx.query(
-      `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
-         and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)`,
-      p,
+    gone(
+      'dossiers',
+      await tx.query<{ row: Record<string, unknown> }>(
+        `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
+           and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)
+         returning to_jsonb(d) as row`,
+        p,
+      ),
     );
-    await tx.query(
-      `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p,
+    moved(
+      'dossiers.person_id',
+      await tx.query<{ id: string }>(
+        `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+         returning id`,
+        p,
+      ),
     );
-    await tx.query(
-      `update orbit.intro_requests set target_person_id = case when target_person_id = $2::uuid then $3::uuid else target_person_id end,
-         introducer_person_id = case when introducer_person_id = $2::uuid then $3::uuid else introducer_person_id end
-       where user_id = $1::uuid and $2::uuid in (target_person_id, introducer_person_id)`,
-      p,
-    );
+    for (const column of ['target_person_id', 'introducer_person_id'])
+      moved(
+        `intro_requests.${column}`,
+        await tx.query<{ id: string }>(
+          `update orbit.intro_requests set ${column} = $3::uuid where user_id = $1::uuid and ${column} = $2::uuid
+           returning id`,
+          p,
+        ),
+      );
+    {
+      const labels = await tx.query<{ id: string; row: Record<string, unknown> }>(
+        `select t.person_id::text as id, to_jsonb(t) as row from orbit.tie_labels t
+          where t.user_id = $1::uuid and t.person_id = any($2::uuid[])`,
+        [userId, [survivor, loser]],
+      );
+      undo.survivorHadLabel = labels.some((l) => l.id === survivor.toLowerCase());
+      gone(
+        'tie_labels',
+        labels.filter((l) => l.id === loser.toLowerCase()),
+      );
+    }
     await tx.query(
       `insert into orbit.tie_labels (user_id, person_id, closeness, created_at)
        select user_id, $3::uuid, closeness, created_at from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid
@@ -687,9 +761,13 @@ export async function mergePeople(
       `delete from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid`,
       p.slice(0, 2),
     );
-    await tx.query(
-      `delete from orbit.tie_scores where user_id = $1::uuid and person_id = $2::uuid`,
-      p.slice(0, 2),
+    gone(
+      'tie_scores',
+      await tx.query<{ row: Record<string, unknown> }>(
+        `delete from orbit.tie_scores t where t.user_id = $1::uuid and t.person_id = $2::uuid
+         returning to_jsonb(t) as row`,
+        p.slice(0, 2),
+      ),
     );
     await tx.query(
       `delete from orbit.ties where user_id = $1::uuid and (a_person_id = $2::uuid or b_person_id = $2::uuid)`,
@@ -700,6 +778,15 @@ export async function mergePeople(
         where user_id = $1::uuid and status = 'open'
           and ((person_a = $2::uuid and person_b = $3::uuid) or (person_a = $3::uuid and person_b = $2::uuid))`,
       p,
+    );
+    // the other questions open about the loser, as they are before they move or go
+    gone(
+      'merge_suggestions',
+      await tx.query<{ row: Record<string, unknown> }>(
+        `select to_jsonb(m) as row from orbit.merge_suggestions m
+          where m.user_id = $1::uuid and m.status = 'open' and (m.person_a = $2::uuid or m.person_b = $2::uuid)`,
+        p.slice(0, 2),
+      ),
     );
     // A question that was open about the record folded away is now a question about the one it became: it moves
     // over, unless the same question is already open there. (It used to be deleted, so "is this address the same
@@ -723,11 +810,13 @@ export async function mergePeople(
       p.slice(0, 2),
     );
     if (picked) await moveSocialRows(tx, p);
+    // Orbit's own merge keeps what undoes it (People, "Merged for you"). The student's pick after attaching an account
+    // also moved what the account layer holds, which is not kept: that one says it cannot be undone.
     await tx.query(
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
-               jsonb_build_object('merged', $2::text) || case when $4::text = 'user' then '{"undoable": false}'::jsonb else '{}'::jsonb end)`,
-      [...p, picked ? 'user' : 'system'],
+               jsonb_build_object('merged', $2::text) || $5::jsonb)`,
+      [...p, picked ? 'user' : 'system', picked ? { undoable: false } : { undo }],
     );
     return true;
   });

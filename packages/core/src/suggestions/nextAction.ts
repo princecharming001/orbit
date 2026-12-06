@@ -116,6 +116,11 @@ export interface NextActionInput {
   subjects?: Map<string, string>;
   /** keys of the actions the student put away */
   dismissed?: ReadonlySet<string>;
+  /**
+   * the people LinkedIn lets the student write to now, by id (linkedin/reach.ts): a connection, or anyone with an
+   * open LinkedIn conversation. Left out, only a connection counts
+   */
+  messageable?: ReadonlySet<string>;
   /** at most this many (default 10) */
   limit?: number;
 }
@@ -265,8 +270,8 @@ export function targetRolesOf(
 
 /**
  * The first message to someone not written to yet: an intro ask when a friend is the way in, an email when there is
- * an address, a LinkedIn message when they are connected, a connection request when they are not. Undefined when
- * there is no way to reach them.
+ * an address, a LinkedIn message when LinkedIn lets the student write to them (a connection, or an open conversation:
+ * linkedin/reach.ts), a connection request when it does not. Undefined when there is no way to reach them.
  */
 export function firstContactAction(
   person: ActionPerson,
@@ -275,6 +280,8 @@ export function firstContactAction(
     tz?: string;
     roles?: readonly string[];
     introducer?: Pick<ActionPerson, 'id' | 'firstName' | 'displayName' | 'primaryEmail'>;
+    /** LinkedIn lets the student write to them now (linkedin/reach.ts); left out, only a connection counts */
+    messageable?: boolean;
   },
 ): NextAction | undefined {
   const first = firstOf(person);
@@ -309,7 +316,7 @@ export function firstContactAction(
       reason,
     };
   if (!person.linkedinUrl && !person.linkedinSlug) return undefined;
-  if (person.linkedinConnectedOn)
+  if (ctx.messageable ?? !!person.linkedinConnectedOn)
     return {
       key,
       kind: 'linkedin_message',
@@ -484,7 +491,15 @@ export function nextActions(inp: NextActionInput): NextAction[] {
   for (const p of fresh) {
     const viaId = introducerOf(recs.get(p.id));
     const via = viaId ? byId.get(viaId) : undefined;
-    push(firstContactAction(p, { now, tz, roles, introducer: usable(via) ? via : undefined }));
+    push(
+      firstContactAction(p, {
+        now,
+        tz,
+        roles,
+        introducer: usable(via) ? via : undefined,
+        ...(inp.messageable ? { messageable: !!p.linkedinConnectedOn || inp.messageable.has(p.id) } : {}),
+      }),
+    );
   }
   return out.slice(0, inp.limit ?? 10);
 }

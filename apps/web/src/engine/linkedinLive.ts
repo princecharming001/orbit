@@ -1048,6 +1048,8 @@ export async function sendLinkedInLive(
   person: Person,
   text: string,
   invite: boolean,
+  /** the conversation already open with them (core linkedin/reach.ts): the message goes into it */
+  chatId?: string,
 ): Promise<LinkedInSendResult> {
   if (usesMockConnectors(user.id))
     return { ok: true, invited: invite, messageId: `demo-li-${Date.now().toString(36)}` };
@@ -1058,7 +1060,7 @@ export async function sendLinkedInLive(
     { memberId: person.linkedinMemberId, slug: person.linkedinSlug },
     text,
     invite,
-    { token: row.accessToken },
+    { token: row.accessToken, ...(chatId && !invite ? { chatId } : {}) },
   );
   if (!r.ok) {
     const code = 'code' in r ? r.code : undefined;

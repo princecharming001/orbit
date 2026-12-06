@@ -5791,6 +5791,30 @@ async function refuseSocialMerge(db2, userId, personIds) {
   if (r) throw new SocialMergeRefused(r.id);
 }
 
+// supabase/functions/_shared/ingest/unmerge.ts
+var MOVED_LISTS = [
+  ["messages", "to_person_ids"],
+  ["messages", "cc_person_ids"],
+  ["threads", "participant_person_ids"],
+  ["calendar_events", "attendee_person_ids"],
+  ["notes", "person_ids"]
+];
+var TAKEN_FIELDS = [
+  "primary_email",
+  "headline",
+  "title",
+  "org_id",
+  "org_raw",
+  "location",
+  "school",
+  "photo_url",
+  "linkedin_url",
+  "linkedin_slug",
+  "linkedin_member_id"
+];
+var KEPT_FIELDS = [...TAKEN_FIELDS, "sources", "first_seen_at", "last_interaction_at"];
+var pick = (row, keys) => Object.fromEntries(keys.map((k) => [k, row[k] ?? null]));
+
 // packages/core/src/server/mappers.ts
 var u = (v) => v === null ? void 0 : v;
 function compact(o) {
@@ -6301,9 +6325,33 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
   if (blocked.length) return false;
   return db2.begin(async (tx) => {
     const p = [userId, loser, survivor];
-    await tx.query(
-      `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p
+    const was = await tx.query(
+      `select q.id::text as id, to_jsonb(q) as row from orbit.people q
+        where q.user_id = $1::uuid and q.id = any($2::uuid[])`,
+      [userId, [survivor, loser]]
+    );
+    const fieldsOf = (id) => pick(was.find((r) => r.id === id.toLowerCase())?.row ?? {}, KEPT_FIELDS);
+    const undo = {
+      v: 1,
+      survivor: fieldsOf(survivor),
+      loser: fieldsOf(loser),
+      moved: {},
+      deleted: {},
+      survivorHadLabel: false
+    };
+    const moved = (key2, rows) => {
+      if (rows.length) undo.moved[key2] = rows.map((r) => r.id);
+    };
+    const gone = (table, rows) => {
+      if (rows.length) undo.deleted[table] = rows.map((r) => r.row);
+    };
+    moved(
+      "person_identities.person_id",
+      await tx.query(
+        `update orbit.person_identities set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+         returning id`,
+        p
+      )
     );
     await tx.query(
       `update orbit.people s set
@@ -6326,10 +6374,29 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
          linkedin_slug = null where id = $2::uuid and user_id = $1::uuid`,
       p
     );
-    await tx.query(
-      `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid`,
-      p
+    moved(
+      "messages.from_person_id",
+      await tx.query(
+        `update orbit.messages set from_person_id = $3::uuid where user_id = $1::uuid and from_person_id = $2::uuid
+         returning id`,
+        p
+      )
     );
+    for (const [table, column] of MOVED_LISTS) {
+      const rows = await tx.query(
+        `select id, ($3::uuid = any(${column})) as both from orbit.${table}
+          where user_id = $1::uuid and $2::uuid = any(${column})`,
+        p
+      );
+      moved(
+        `${table}.${column}`,
+        rows.filter((r) => !r.both)
+      );
+      moved(
+        `${table}.${column}+`,
+        rows.filter((r) => r.both)
+      );
+    }
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
          cc_person_ids = ${dedupeArray("cc_person_ids")}
@@ -6360,25 +6427,52 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       "memories",
       "action_dismissals"
     ])
-      await tx.query(
-        `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-        p
+      moved(
+        `${table}.person_id`,
+        await tx.query(
+          `update orbit.${table} set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+           returning id`,
+          p
+        )
       );
-    await tx.query(
-      `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
-         and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)`,
-      p
+    gone(
+      "dossiers",
+      await tx.query(
+        `delete from orbit.dossiers d where d.user_id = $1::uuid and d.person_id = $2::uuid
+           and exists (select 1 from orbit.dossiers s where s.user_id = $1::uuid and s.person_id = $3::uuid)
+         returning to_jsonb(d) as row`,
+        p
+      )
     );
-    await tx.query(
-      `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid`,
-      p
+    moved(
+      "dossiers.person_id",
+      await tx.query(
+        `update orbit.dossiers set person_id = $3::uuid where user_id = $1::uuid and person_id = $2::uuid
+         returning id`,
+        p
+      )
     );
-    await tx.query(
-      `update orbit.intro_requests set target_person_id = case when target_person_id = $2::uuid then $3::uuid else target_person_id end,
-         introducer_person_id = case when introducer_person_id = $2::uuid then $3::uuid else introducer_person_id end
-       where user_id = $1::uuid and $2::uuid in (target_person_id, introducer_person_id)`,
-      p
-    );
+    for (const column of ["target_person_id", "introducer_person_id"])
+      moved(
+        `intro_requests.${column}`,
+        await tx.query(
+          `update orbit.intro_requests set ${column} = $3::uuid where user_id = $1::uuid and ${column} = $2::uuid
+           returning id`,
+          p
+        )
+      );
+    {
+      const labels = await tx.query(
+        `select t.person_id::text as id, to_jsonb(t) as row from orbit.tie_labels t
+          where t.user_id = $1::uuid and t.person_id = any($2::uuid[])`,
+        [userId, [survivor, loser]]
+      );
+      undo.survivorHadLabel = labels.some((l) => l.id === survivor.toLowerCase());
+      gone(
+        "tie_labels",
+        labels.filter((l) => l.id === loser.toLowerCase())
+      );
+    }
     await tx.query(
       `insert into orbit.tie_labels (user_id, person_id, closeness, created_at)
        select user_id, $3::uuid, closeness, created_at from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid
@@ -6389,9 +6483,13 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       `delete from orbit.tie_labels where user_id = $1::uuid and person_id = $2::uuid`,
       p.slice(0, 2)
     );
-    await tx.query(
-      `delete from orbit.tie_scores where user_id = $1::uuid and person_id = $2::uuid`,
-      p.slice(0, 2)
+    gone(
+      "tie_scores",
+      await tx.query(
+        `delete from orbit.tie_scores t where t.user_id = $1::uuid and t.person_id = $2::uuid
+         returning to_jsonb(t) as row`,
+        p.slice(0, 2)
+      )
     );
     await tx.query(
       `delete from orbit.ties where user_id = $1::uuid and (a_person_id = $2::uuid or b_person_id = $2::uuid)`,
@@ -6402,6 +6500,14 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
         where user_id = $1::uuid and status = 'open'
           and ((person_a = $2::uuid and person_b = $3::uuid) or (person_a = $3::uuid and person_b = $2::uuid))`,
       p
+    );
+    gone(
+      "merge_suggestions",
+      await tx.query(
+        `select to_jsonb(m) as row from orbit.merge_suggestions m
+          where m.user_id = $1::uuid and m.status = 'open' and (m.person_a = $2::uuid or m.person_b = $2::uuid)`,
+        p.slice(0, 2)
+      )
     );
     await tx.query(
       `update orbit.merge_suggestions m
@@ -6425,8 +6531,8 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     await tx.query(
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
-               jsonb_build_object('merged', $2::text) || case when $4::text = 'user' then '{"undoable": false}'::jsonb else '{}'::jsonb end)`,
-      [...p, picked ? "user" : "system"]
+               jsonb_build_object('merged', $2::text) || $5::jsonb)`,
+      [...p, picked ? "user" : "system", picked ? { undoable: false } : { undo }]
     );
     return true;
   });

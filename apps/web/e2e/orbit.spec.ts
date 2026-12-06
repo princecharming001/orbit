@@ -1271,7 +1271,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(names).toHaveCount(2);
     for (const n of await names.all()) expect(await n.getAttribute('href')).toMatch(/\/people\//);
     await merge.getByTestId('people-duplicate-merge').click();
-    await expect(merge.getByRole('alertdialog')).toContainText(/cannot be undone/i);
+    await expect(merge.getByRole('alertdialog')).toContainText(/undo this on People for 30 days/i);
     await merge.getByRole('button', { name: /^cancel$/i }).click();
     await expect(merge.getByTestId('people-duplicate-confirm')).toHaveCount(0);
     await openDrafts(page);
@@ -1783,13 +1783,22 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(strip.getByRole('heading', { name: 'Next steps' })).toBeVisible();
     await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
-    await expect(daniel.getByTestId('strip-action')).toHaveText('LinkedIn connection request to Daniel');
+    // the name is on the line above: the tile says only the action
+    await expect(daniel.getByTestId('strip-action')).toHaveText('Connection request');
     await expect(daniel).toContainText('Added today');
     await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
       'Do it: LinkedIn connection request to Daniel',
     );
-    await expect(daniel.getByTestId('strip-do')).toHaveText('Do it');
-    await expect(daniel.getByTestId('strip-dismiss')).toHaveText('Not now');
+    await expect(daniel.getByTestId('strip-do')).toHaveAttribute('title', 'Do it');
+    await expect(daniel.getByTestId('strip-dismiss')).toHaveAttribute('title', 'Not now');
+    // Do it on a connection request answers on the tile: no page, no pop-up. This student has no LinkedIn linked, so
+    // it says so in one line with the one step (Connect LinkedIn), and Not now still puts the tile away
+    const here = page.url();
+    await daniel.getByTestId('strip-do').click();
+    await expect(daniel.getByTestId('connect-refused')).toContainText('LinkedIn is not connected');
+    await expect(daniel.getByTestId('connect-fix')).toHaveText('Connect LinkedIn');
+    expect(page.url()).toBe(here);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await daniel.getByTestId('strip-dismiss').click();
     await expect(cards).toHaveCount(1);
     await expect(strip).not.toContainText('Daniel Kim');
@@ -1815,7 +1824,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       .getByTestId('drafts-to-write')
       .getByTestId('strip-card')
       .filter({ hasText: 'Maya Chen' });
-    await expect(tile.getByTestId('strip-action')).toHaveText(/^Email Maya about .*Ramp$/);
+    await expect(tile.getByTestId('strip-action')).toHaveText(/^Email about .*Ramp$/);
     await tile.getByTestId('strip-do').click();
     // her page, with the email open in the composer: nothing went out
     await expect(page).toHaveURL(/\/people\//, { timeout: 20_000 });
@@ -1844,7 +1853,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       1,
     );
     await openDrafts(page);
-    await page.getByTestId('drafts-to-write').getByTestId('strip-do').click();
+    // Do it on a connection request is done on the tile itself (no page opens): to write by hand, open his page
+    await page.getByTestId('drafts-to-write').getByRole('link', { name: 'Daniel Kim' }).click();
+    await page.getByTestId('person-write').click();
     await expect(page.getByTestId('warmup-choice')).toBeVisible();
     await page.getByTestId('warmup-skip').click();
     const box = page.getByLabel('Message body');
@@ -2797,37 +2808,13 @@ test.describe('Discover: a feed of new people', () => {
     const picks = page.getByTestId('suggest-card');
     await expect(picks.first()).toBeVisible();
     await expect(picks.first().getByTestId('suggest-action')).toHaveCount(1);
-    // new people have photos, a reason and their scores
+    // new people have photos and a reason
     const first = cards.first();
     await expect(first.locator('img').first()).toBeVisible();
     await expect(first.getByTestId('found-reason')).not.toBeEmpty();
-    await expect(first.getByRole('meter', { name: 'Match' })).toBeVisible();
-    // three meters on every card, each five segments lit by band like a signal meter, the number for screen readers
-    for (const name of ['Match', 'Reach', 'Reply odds']) {
-      const meter = first.getByRole('meter', { name });
-      await expect(meter).toBeVisible();
-      await expect(meter.getByTestId('meter-segment')).toHaveCount(5);
-      const value = Number(await meter.getAttribute('aria-valuenow'));
-      expect(value).toBeGreaterThanOrEqual(0);
-      expect(value).toBeLessThanOrEqual(100);
-      const lit = await meter.locator('[data-testid="meter-segment"][data-lit="true"]').count();
-      expect(lit).toBe(value > 0 ? Math.min(5, Math.max(1, Math.ceil(value / 20))) : 0);
-      await expect(meter).toHaveAttribute('aria-valuetext', new RegExp(`^${value} out of 100`));
-    }
-    await expect(page.getByTestId('discover-sort-odds')).toContainText('Reply odds');
-    // the sort: by one meter (highest first), and back to best first
-    const feed = page.getByTestId('discover-feed');
-    const reachOf = async () =>
-      (await feed
-        .getByRole('meter', { name: 'Reach' })
-        .evaluateAll((els) => els.map((e) => Number(e.getAttribute('aria-valuenow'))))) as number[];
-    await page.getByTestId('discover-sort-reach').click();
-    await expect(page).toHaveURL(/by=reach/);
-    await expect(page.getByTestId('discover-sort-reach')).toHaveAttribute('aria-checked', 'true');
-    const sortedReach = await reachOf();
-    expect(sortedReach).toEqual([...sortedReach].sort((x, y) => y - x));
-    await page.getByTestId('discover-sort-best').click();
-    await expect(page).not.toHaveURL(/by=/);
+    // no Match, Reach or Reply odds meters and no sort by them: the order is Orbit's, said in the reason (on purpose)
+    await expect(first.getByRole('meter')).toHaveCount(0);
+    await expect(page.getByTestId('discover-filters')).toHaveCount(0);
     // nobody is suggested with nothing behind them, and no pick is justified by a count of mutual connections
     await expect(page.getByTestId('discover-feed')).not.toContainText(
       /That's all Orbit knows|Not much known/,
@@ -2892,12 +2879,6 @@ test.describe('Discover: a feed of new people', () => {
     const card = (await page.getByTestId('found-card').first().boundingBox())!;
     expect(card.x).toBeGreaterThanOrEqual(0);
     expect(card.x + card.width).toBeLessThanOrEqual(376);
-    // the three meters sit side by side inside the card, with their labels whole
-    const meters = page.getByTestId('found-card').first().getByTestId('found-scores');
-    const mb = (await meters.boundingBox())!;
-    expect(mb.x + mb.width).toBeLessThanOrEqual(card.x + card.width);
-    await expect(meters.getByRole('meter')).toHaveCount(3);
-    await expect(meters.getByText('Reply odds', { exact: true })).toBeVisible();
     // the keyboard reaches a card's actions
     await page.getByTestId('found-card').first().getByTestId('found-primary').focus();
     await expect(page.getByTestId('found-card').first().getByTestId('found-primary')).toBeFocused();
@@ -2932,11 +2913,7 @@ test.describe('Wide screens use the room', () => {
     expect(cb.x).toBeGreaterThan(sb.x + sb.width - 1);
     // the page is wider than the old 1120px column
     await page.goto('discover');
-    const scores = page.getByTestId('rec-scores').first();
-    await expect(scores).toBeVisible();
-    await expect(scores.getByRole('meter', { name: 'Match' })).toBeVisible();
-    await expect(scores.getByRole('meter', { name: 'Reach' })).toBeVisible();
-    await expect(scores.getByRole('meter', { name: 'Reply odds' })).toBeVisible();
+    await expect(page.getByTestId('rec-card').first().getByRole('meter')).toHaveCount(0);
     // people in the network are on Discover only for a specific reason: never with "that's all Orbit knows"
     await expect(page.getByTestId('rec-card').first()).toBeVisible();
     for (const t of await page.getByTestId('rec-card').allInnerTexts())
@@ -3366,22 +3343,51 @@ test.describe('Morning brief', () => {
     // it waits on People, one quiet line that opens both records, each name a link to their page in Orbit
     await page.goto('people');
     await expect(page.getByTestId('morning-brief')).toBeHidden();
-    await expect(page.getByTestId('people-duplicates')).toHaveText('1 possible duplicate');
+    // the page has just been loaded again: the line is there once People has read everything (4 to 6 seconds here)
+    await expect(page.getByTestId('people-duplicates')).toHaveText('1 possible duplicate', {
+      timeout: 15_000,
+    });
     await page.getByTestId('people-duplicates').click();
     const pair = page.getByTestId('people-duplicate').first();
     const names = pair.getByTestId('merge-record-name');
     await expect(names).toHaveCount(2);
     expect(await names.first().getAttribute('href')).toMatch(/\/people\//);
     expect(await names.nth(1).getAttribute('href')).toMatch(/\/people\//);
-    // merging asks first, since it cannot be undone; the safe answer is the main button
+    // merging asks first, and says it can be taken back; the safe answer is the main button
     await expect(pair.getByTestId('people-duplicate-keep')).toHaveText('Different people');
     await pair.getByTestId('people-duplicate-merge').click();
-    await expect(pair.getByRole('alertdialog')).toContainText(/cannot be undone/i);
+    await expect(pair.getByRole('alertdialog')).toContainText(/undo this on People for 30 days/i);
     await pair.getByRole('button', { name: /^cancel$/i }).click();
     // opening the second record shows their page
     await names.nth(1).click();
     await expect(page).toHaveURL(/\/people\/[^/?]+/);
     await expect(page.getByTestId('people-duplicates-dialog')).toHaveCount(0);
+    // a merge can be taken back: the same line lists it, Undo asks once, and both people are there again
+    await page.goto('people');
+    const people = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as { __orbitDb: { people: { count(): Promise<number> } } }
+        ).__orbitDb.people.count(),
+      );
+    const before = await people();
+    await page.getByTestId('people-duplicates').click();
+    await page.getByTestId('people-duplicate-merge').first().click();
+    await page.getByTestId('people-duplicate-confirm').click();
+    await expect(page.getByTestId('people-duplicates-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('people-duplicates')).toHaveText('1 merged by you');
+    expect(await people()).toBe(before - 1);
+    await page.getByTestId('people-duplicates').click();
+    const row = page.getByTestId('people-merged-row');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(/ · merged today/);
+    await row.getByTestId('people-merged-undo').click();
+    await expect(row).toContainText(/two people again\?/);
+    await row.getByTestId('people-merged-confirm').click();
+    await expect(page.getByTestId('toasts')).toContainText(/is two people again\./);
+    // nothing left to answer (the two are marked different people) and nothing merged: no line
+    await expect(page.getByTestId('people-duplicates')).toHaveCount(0);
+    expect(await people()).toBe(before);
   });
 });
 

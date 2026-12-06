@@ -16,6 +16,7 @@ import { runEnrichment } from './enrichment';
 import { autoSyncFathom } from './fathom';
 import { liveLinkedInAccount, resumeLinkedInConnect, syncLinkedInLive } from './linkedinLive';
 import { autoSyncMeetingApps } from './meetingApps';
+import { dropOldMergeRecords } from './mergeUndo';
 import { repairHeadlineCompanies, settleSamePeople } from './people';
 import { repairClaims } from './repair';
 
@@ -40,6 +41,8 @@ export function startupPasses(u: User): Promise<void> {
       .then(() => quiet(fillWhyThemGaps(u))),
     // research briefs past their 90 days go, with the facts they wrote
     quiet(expireBriefs(u.id)),
+    // a merge can be undone for 30 days: what older ones kept for that goes
+    quiet(dropOldMergeRecords()),
     // first, once: clear what older versions saved from guesses (chats from mail never answered, and so on)
     quiet(cleanUpGuesses(u))
       .then(() => quiet(repairHeadlineCompanies(u.id)))

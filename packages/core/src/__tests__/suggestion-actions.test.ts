@@ -93,6 +93,34 @@ describe('the first message to someone added by hand', () => {
     expect(firstContactAction(person({ id: 'x', displayName: 'No Way' }), { now: NOW })).toBeUndefined();
   });
 
+  it('messages someone LinkedIn lets the student write to, whatever their degree (linkedin/reach.ts)', () => {
+    // not a connection, but a conversation with them is open: a message, never a second connection request
+    expect(firstContactAction(lena, { now: NOW, tz: TZ, messageable: true })).toMatchObject({
+      kind: 'linkedin_message',
+      label: 'Message Lena on LinkedIn about their work at Figma',
+    });
+    expect(firstContactAction(lena, { now: NOW, tz: TZ, messageable: false })).toMatchObject({
+      kind: 'linkedin_connect',
+    });
+    const base = { now: NOW, tz: TZ, chats: [], suggestions: [], outbound: [] };
+    const fresh = { ...lena, sources: ['manual' as const], createdAt: NOW.toISOString() };
+    expect(nextActions({ ...base, people: [fresh] })[0]).toMatchObject({ kind: 'linkedin_connect' });
+    expect(nextActions({ ...base, people: [fresh], messageable: new Set([fresh.id]) })[0]).toMatchObject({
+      kind: 'linkedin_message',
+    });
+    // the set given and they are not in it: a request, unless they are a connection
+    expect(nextActions({ ...base, people: [fresh], messageable: new Set() })[0]).toMatchObject({
+      kind: 'linkedin_connect',
+    });
+    expect(
+      nextActions({
+        ...base,
+        people: [{ ...fresh, linkedinConnectedOn: '2025-01-01' }],
+        messageable: new Set(),
+      })[0],
+    ).toMatchObject({ kind: 'linkedin_message' });
+  });
+
   it('asks the friend on the warm route for an introduction', () => {
     const maya = person({
       id: 'maya',
