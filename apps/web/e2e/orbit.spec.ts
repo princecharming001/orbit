@@ -1783,13 +1783,22 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(strip.getByRole('heading', { name: 'Next steps' })).toBeVisible();
     await expect(strip.getByRole('button', { name: /^more/i })).toHaveCount(0);
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
-    await expect(daniel.getByTestId('strip-action')).toHaveText('LinkedIn connection request to Daniel');
+    // the name is on the line above: the tile says only the action
+    await expect(daniel.getByTestId('strip-action')).toHaveText('Connection request');
     await expect(daniel).toContainText('Added today');
     await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
       'Do it: LinkedIn connection request to Daniel',
     );
-    await expect(daniel.getByTestId('strip-do')).toHaveText('Do it');
-    await expect(daniel.getByTestId('strip-dismiss')).toHaveText('Not now');
+    await expect(daniel.getByTestId('strip-do')).toHaveAttribute('title', 'Do it');
+    await expect(daniel.getByTestId('strip-dismiss')).toHaveAttribute('title', 'Not now');
+    // Do it on a connection request answers on the tile: no page, no pop-up. This student has no LinkedIn linked, so
+    // it says so in one line with the one step (Connect LinkedIn), and Not now still puts the tile away
+    const here = page.url();
+    await daniel.getByTestId('strip-do').click();
+    await expect(daniel.getByTestId('connect-refused')).toContainText('LinkedIn is not connected');
+    await expect(daniel.getByTestId('connect-fix')).toHaveText('Connect LinkedIn');
+    expect(page.url()).toBe(here);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await daniel.getByTestId('strip-dismiss').click();
     await expect(cards).toHaveCount(1);
     await expect(strip).not.toContainText('Daniel Kim');
@@ -1815,7 +1824,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       .getByTestId('drafts-to-write')
       .getByTestId('strip-card')
       .filter({ hasText: 'Maya Chen' });
-    await expect(tile.getByTestId('strip-action')).toHaveText(/^Email Maya about .*Ramp$/);
+    await expect(tile.getByTestId('strip-action')).toHaveText(/^Email about .*Ramp$/);
     await tile.getByTestId('strip-do').click();
     // her page, with the email open in the composer: nothing went out
     await expect(page).toHaveURL(/\/people\//, { timeout: 20_000 });
@@ -1844,7 +1853,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       1,
     );
     await openDrafts(page);
-    await page.getByTestId('drafts-to-write').getByTestId('strip-do').click();
+    // Do it on a connection request is done on the tile itself (no page opens): to write by hand, open his page
+    await page.getByTestId('drafts-to-write').getByRole('link', { name: 'Daniel Kim' }).click();
+    await page.getByTestId('person-write').click();
     await expect(page.getByTestId('warmup-choice')).toBeVisible();
     await page.getByTestId('warmup-skip').click();
     const box = page.getByLabel('Message body');
