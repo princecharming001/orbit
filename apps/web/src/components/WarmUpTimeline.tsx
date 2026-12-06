@@ -386,8 +386,10 @@ function EditableWords({
 
 // ---- the timeline ---------------------------------------------------------------------------------------------------
 
-const quiet =
-  'relative inline-flex h-8 items-center rounded-md px-1.5 text-[12.5px] text-ink-2 underline underline-offset-2 decoration-line hover:text-ink hover:decoration-ink-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 pointer-coarse:h-11 disabled:opacity-50';
+/** A quiet text action: underlined, a full touch target on a phone. `quietBare` sits inside a line of text. */
+const quietBare =
+  'relative inline-flex h-8 items-center rounded-md text-[12.5px] text-ink-2 underline underline-offset-2 decoration-line hover:text-ink hover:decoration-ink-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 pointer-coarse:h-11 disabled:opacity-50';
+const quiet = `${quietBare} px-1.5`;
 
 function Dot({ status }: { status: PlanStatus }) {
   return (
@@ -400,7 +402,7 @@ function Dot({ status }: { status: PlanStatus }) {
             ? 'border-[1.5px] border-accent bg-canvas'
             : status === 'skipped'
               ? 'bg-line'
-              : 'border border-line-2 bg-canvas',
+              : 'border-[1.5px] border-ink-3/40 bg-canvas',
       )}
       aria-hidden
     />
@@ -525,7 +527,7 @@ export function WarmUpTimeline({
                     href={r.url}
                     target="_blank"
                     rel="noreferrer"
-                    className={cx(quiet, 'px-0')}
+                    className={quietBare}
                     data-testid="warmup-step-open"
                   >
                     Open on LinkedIn
@@ -533,7 +535,7 @@ export function WarmUpTimeline({
                   {r.kind !== 'connect' && r.kind !== 'message' && r.actionId && (
                     <button
                       type="button"
-                      className={cx(quiet, 'px-0')}
+                      className={quietBare}
                       onClick={() => void markWarmUpAction(user.id, chat.id, r.actionId!, true)}
                       data-testid="warmup-step-done"
                     >
@@ -596,11 +598,14 @@ export function WarmUpTimeline({
 
       {byHand &&
         (canAuto ? (
-          <p className="mt-3 text-ink-3" data-testid="warmup-run-it-line">
-            Orbit can run this for you.{' '}
+          <p
+            className="mt-3 flex flex-wrap items-center gap-x-1.5 text-ink-3"
+            data-testid="warmup-run-it-line"
+          >
+            <span>Orbit can run this for you.</span>
             <button
               type="button"
-              className={cx(quiet, 'px-0 text-accent decoration-accent/40')}
+              className={cx(quietBare, 'text-accent decoration-accent/40')}
               disabled={busy === person.id}
               onClick={() => void start(person.id, chat.source)}
               data-testid="warmup-run-it"
@@ -609,12 +614,15 @@ export function WarmUpTimeline({
             </button>
           </p>
         ) : (
-          <p className="mt-3 text-ink-3" data-testid="warmup-connect-line">
-            {CONNECT_LINE}{' '}
+          <p
+            className="mt-3 flex flex-wrap items-center gap-x-1.5 text-ink-3"
+            data-testid="warmup-connect-line"
+          >
+            <span>{CONNECT_LINE}</span>
             <Link
               to="/settings/integrations"
               onClick={onNavigate}
-              className={cx(quiet, 'px-0 text-accent decoration-accent/40')}
+              className={cx(quietBare, 'text-accent decoration-accent/40')}
               data-testid="warmup-connect"
             >
               Connect
@@ -622,7 +630,7 @@ export function WarmUpTimeline({
           </p>
         ))}
 
-      <div className="mt-2 -mx-1.5 flex flex-wrap items-center gap-x-2" data-testid="warmup-actions">
+      <div className="mt-2 -ml-1.5 flex flex-wrap items-center gap-x-2" data-testid="warmup-actions">
         {warming && !requestOut && send?.kind === 'connect' && (canEdit || byHand) && (
           <button
             type="button"

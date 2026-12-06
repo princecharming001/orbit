@@ -642,13 +642,15 @@ export async function warmUpsToTell(userId: string): Promise<WarmUpRun[]> {
 
 /**
  * Mark a finished warm-up as told (here at once, and on the server so no other device says it again), make its
- * "ready to message" card now, and leave a line in the notifications. Returns the words for the toast.
+ * "ready to message" card now, and leave a line in the notifications. Returns the words for the toast, and whether
+ * something is left for the student to send (`toSend`: their message, or a request Orbit could not send); when the
+ * request went there is nothing to write, and the toast leads to the plan instead.
  */
 export async function tellWarmUpDone(
   user: Pick<User, 'id'>,
   run: WarmUpRun,
   now = new Date(),
-): Promise<{ text: string; personId: string } | undefined> {
+): Promise<{ text: string; personId: string; chatId?: string; toSend: boolean } | undefined> {
   const kept = await db.warmups.get(run.id);
   if (!kept || kept.toldAt) return undefined;
   await db.warmups.update(run.id, { toldAt: now.toISOString() });
@@ -675,7 +677,9 @@ export async function tellWarmUpDone(
     .find((s) => s.kind === 'connect' || s.kind === 'message');
   let title: string;
   let body: string;
+  let toSend = true;
   if (last?.kind === 'connect' && last.status === 'done') {
+    toSend = false;
     if (last.note === 'already_requested') {
       title = `Orbit finished the warm-up for ${first}.`;
       body = 'A connection request to them was already waiting.';
@@ -705,7 +709,7 @@ export async function tellWarmUpDone(
       ran > 0 ? 'Your connection request is ready to send.' : 'You can still send them a request without it.';
   }
   await notify(user.id, 'system', title, body, `/people/${run.personId}`);
-  return { text: `${title} ${body}`, personId: run.personId };
+  return { text: `${title} ${body}`, personId: run.personId, ...(chat ? { chatId: chat.id } : {}), toSend };
 }
 
 // ---- the demo's simulated run -----------------------------------------------------------------------------------------

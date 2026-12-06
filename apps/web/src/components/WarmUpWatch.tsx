@@ -6,6 +6,7 @@ import { stopMovedWarmUps, tellWarmUpDone, tickDemoWarmUps, warmUpsToTell } from
 import { mirrorWarmUpRuns } from '../engine/warmupMirror';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { useSession } from '../state/session';
+import { openWarmUpPlan } from '../state/warmUpPlan';
 import { useToast } from '../ui';
 
 /** How often the demo's simulated warm-ups catch up with the clock while the app is open. */
@@ -16,8 +17,9 @@ export const DEMO_TICK_MS = 60_000;
  *
  * - When the app opens, every run is copied onto its chat (engine/warmupMirror.ts), in case a pull brought one while
  *   the tab was closed.
- * - A run that finished is said once: one toast with a way to the person, one line in the notifications, and the
- *   "ready to message" card on Drafts. `toldAt` on the run (kept on the server too) is what makes it once.
+ * - A run that finished is said once: one toast (See plan when the request went, Open in Drafts when a message is
+ *   left for the student to send) and one line in the notifications. `toldAt` on the run (kept on the server too) is
+ *   what makes it once.
  * - In the demo the run is simulated here, so the clock is checked every minute.
  */
 export function WarmUpWatch() {
@@ -77,7 +79,15 @@ export function WarmUpWatch() {
             tone: 'good',
             ttl: 10_000,
             sticky: true,
-            action: { label: 'Write to them', onClick: () => nav(`/inbox?person=${said.personId}`) },
+            // the request went: nothing to write, so the way on is the plan; a message or a request left for
+            // the student opens in Drafts
+            action: said.toSend
+              ? { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${said.personId}`) }
+              : {
+                  label: 'See plan',
+                  onClick: () =>
+                    said.chatId ? openWarmUpPlan({ chatId: said.chatId }) : nav(`/people/${said.personId}`),
+                },
           });
         })
         .catch(() => undefined);

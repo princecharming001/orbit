@@ -82,6 +82,23 @@ async function pressWarmUp(page: Page, id = PRIYA, name = 'Priya Rao') {
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
 
+/**
+ * With LinkedIn not connected a person's page has no Warm up button of its own: Write to offers the warm-up, by hand,
+ * and says how Orbit would run it. It lands on Drafts with the first step.
+ */
+async function warmUpByHand(page: Page, id: string, name: string) {
+  await openPerson(page, id, name);
+  await expect(page.getByTestId('person-start-warmup')).toHaveCount(0);
+  await page.getByTestId('person-write').click();
+  const choice = page.getByTestId('warmup-choice');
+  await expect(choice).toBeVisible();
+  await expect(page.getByTestId('warmup-choice-auto')).toHaveCount(0);
+  await expect(choice.getByTestId('warmup-choice-connect')).toContainText(CONNECT_LINE);
+  await expect(choice).toContainText('then send the connection request tomorrow');
+  await page.getByTestId('warmup-first').click();
+  await expect(page).toHaveURL(/\/inbox\?person=/, { timeout: 20_000 });
+}
+
 const warmupCalls = (api: FakeOrbitApi, route?: string) =>
   api.calls.filter((c) => (route ? c.route === route : c.route.startsWith('/warmups/')));
 
@@ -259,7 +276,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     await pressWarmUp(page);
     const run = api.state.warmups.runs.find((r) => r.personId === PRIYA)!;
     // the view, the like and the request, as the server runs them
-    advanceWarmup(api, run.id, { steps: 3 });
+    advanceWarmup(api, run.id, { steps: 3, at: new Date(BROWSER_NOW + 14 * 60_000).toISOString() });
     await page.goto('people?view=board');
     await page.reload();
     const card = boardCard(page, 'Priya Rao');
@@ -273,7 +290,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     const details = card.getByTestId('card-warmup-details');
     await expect(details.getByTestId('warmup-plan-step-connect')).toHaveAttribute('data-status', 'done');
     await expect(details.getByTestId('warmup-plan-step-connect').getByTestId('warmup-plan-when')).toHaveText(
-      /^sent /,
+      /sent \w{3} \d/,
     );
     // the follow-up waits for the accept, and can still be changed
     await expect(details.getByTestId('warmup-plan-step-follow_up')).toContainText('after Priya accepts');
@@ -328,17 +345,10 @@ test.describe('Where Orbit cannot run it, the steps are by hand, and by-hand pla
   }) => {
     test.setTimeout(180_000);
     const api = await signedIn(page, 'not_connected');
-    await openPerson(page, PRIYA, 'Priya Rao');
-    const start = page.getByTestId('person-start-warmup');
-    await expect(start).toBeVisible({ timeout: 45_000 });
-    await start.click();
-    await expect(page.getByTestId('toasts')).toContainText(
-      `Warm-up started. The steps are yours to do. ${CONNECT_LINE}`,
-      { timeout: 20_000 },
-    );
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await warmUpByHand(page, PRIYA, 'Priya Rao');
     expect(warmupCalls(api)).toHaveLength(0);
     // the same two days, ending with the request, each step the student's with its link
+    await openPerson(page, PRIYA, 'Priya Rao');
     const card = page.getByTestId('warmup-card');
     await expect(card.getByTestId('warmup-state')).toHaveAttribute('data-auto', 'manual');
     await expect(card.getByTestId('warmup-plan-step-connect')).toHaveAttribute('data-who', 'you');
@@ -365,16 +375,8 @@ test.describe('Where Orbit cannot run it, the steps are by hand, and by-hand pla
   }) => {
     test.setTimeout(240_000);
     const api = await signedIn(page, 'not_connected');
-    for (const [id, name] of [
-      [PRIYA, 'Priya Rao'],
-      [BACH, 'Bach Tran'],
-    ] as const) {
-      await openPerson(page, id, name);
-      await page.getByTestId('person-start-warmup').click();
-      await expect(page.getByTestId('warmup-state')).toHaveAttribute('data-auto', 'manual', {
-        timeout: 20_000,
-      });
-    }
+    await warmUpByHand(page, PRIYA, 'Priya Rao');
+    await warmUpByHand(page, BACH, 'Bach Tran');
     // the student connects LinkedIn
     api.state.linkedin.status = 'active';
     api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a0' };

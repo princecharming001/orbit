@@ -2564,6 +2564,7 @@ export function advanceWarmup(
   const run = api.state.warmups.runs.find((r) => r.id === runId);
   if (!run) throw new Error(`no warm-up ${runId} in the fake`);
   const at = o.at ?? new Date().toISOString();
+  let keptDraft: ServerDraft | undefined;
   if (o.stop) {
     run.status = 'stopped';
     run.stopReason = o.stop;
@@ -2594,9 +2595,31 @@ export function advanceWarmup(
       run.status = 'done';
       run.finishedAt = at;
     }
+    // the request went: the server keeps the run's follow-up as the draft that waits for their accept, approved by
+    // the press of Warm up (request.ts keepFollowUp)
+    const sent = run.steps.some((x) => x.kind === 'connect' && x.status === 'done');
+    const kept = [...api.state.drafts.values()].some(
+      (d) => d.personId === run.personId && d.channel === 'linkedin' && d.error === DRAFT_AFTER_ACCEPT,
+    );
+    if (sent && run.followUp?.trim() && !kept) {
+      const d = draftRow(crypto.randomUUID(), run.personId, 'linkedin', run.followUp.trim(), Date.parse(at));
+      Object.assign(d, {
+        kind: 'outreach',
+        error: DRAFT_AFTER_ACCEPT,
+        afterAccept: { hash: afterAcceptHash(run.followUp.trim()), approvedAt: run.startedAt },
+      });
+      api.state.drafts.set(d.id, d);
+      keptDraft = d;
+    }
   }
   run.updatedAt = at;
-  api.state.pages.push({ changes: { warmups: [JSON.parse(JSON.stringify(run))] } });
+  api.state.pages.push({
+    changes: {
+      warmups: [JSON.parse(JSON.stringify(run))],
+      // the kept follow-up reaches the browser with the next pull, as any draft of the server's does
+      ...(keptDraft ? { drafts: [JSON.parse(JSON.stringify(keptDraft))] } : {}),
+    },
+  });
   const marks = api.state.status.marks ?? { changed: null, linkedin: null };
   api.state.status.marks = { ...marks, changed: `${at}#${api.state.pages.length}` };
   return run;

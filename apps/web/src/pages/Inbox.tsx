@@ -341,8 +341,12 @@ export function InboxPage() {
           : c.warmUp!.actions.find((a) => !a.doneAt && !a.skippedAt),
     }));
   // messages kept for after a connection request: they wait here, not under To send, until the person accepts
+  // (someone whose warm-up is listed just below is said once, there: its line says the request is out, and it opens
+  // the plan with the follow-up)
+  const warmingPeople = new Set(warming.map((w) => w.chat.personId));
   const requests = outbound
     .filter((o) => afterAcceptState(o, byId.get(o.personId)) === 'waiting' && byId.get(o.personId))
+    .filter((o) => !warmingPeople.has(o.personId))
     .filter((o, i, all) => all.findIndex((x) => x.personId === o.personId) === i);
   // without Google, Orbit cannot see replies: the student tells it, so the words say so
   const googleOn = (integrations ?? []).some((i) => i.provider === 'google' && i.status === 'active');

@@ -305,6 +305,10 @@ describe('a warm-up Orbit runs, on its card', () => {
     expect(cards.filter((s) => s.kind === 'new_outreach')).toHaveLength(0);
     await click(q('card-warmup-open', c));
     expect(q('warmup-plan-when', q('warmup-plan-step-connect', c)!)?.textContent).toMatch(/sent \w{3} /);
+    // the follow-up the server kept for after the accept is still on the timeline, with its words
+    await until(() => !!q('warmup-plan-step-follow_up', c), 'the follow-up kept');
+    expect(q('warmup-plan-step-follow_up', c)?.textContent).toContain('after Priya accepts');
+    expect(q('warmup-follow-up-text', c)?.textContent).toContain('Priya');
     for (const id of ['warmup-send-now', 'warmup-plan-stop', 'warmup-write-instead'])
       expect(q(id, c), id).toBeNull();
   });

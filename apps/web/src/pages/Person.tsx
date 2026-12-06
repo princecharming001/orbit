@@ -56,6 +56,7 @@ import { PersonSocialCard, SocialHandles } from '../components/SocialPeople';
 import { StartWarmUpOffer, useStartWarmUp } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
 import { useAutoWarmUp, WarmUpCard } from '../components/WarmUpCard';
+import { CONNECT_LINE } from '../engine/warmupOneClick';
 import { db } from '../db/schema';
 import { isMessageSuggestion, refreshPersonSummary } from '../engine/brief';
 import {
@@ -967,12 +968,21 @@ export function PersonPage() {
               same day.
             </p>
           ) : (
-            <p>
-              You only have {person.firstName} on LinkedIn and you haven't talked yet. Cold messages get far
-              more replies when your name is already familiar, so Orbit suggests a short warm-up first: view
-              their profile and react to one of their posts today, then send the connection request tomorrow.
-              Each step shows up in Drafts.
-            </p>
+            <>
+              <p>
+                You only have {person.firstName} on LinkedIn and you haven't talked yet. Cold messages get far
+                more replies when your name is already familiar, so Orbit suggests a short warm-up first: view
+                their profile and react to one of their posts today, then send the connection request
+                tomorrow. Each step shows up in Drafts.
+              </p>
+              {/* the steps are by hand here only because LinkedIn is not connected: say how Orbit would run it */}
+              <p className="text-[12.5px] text-ink-3" data-testid="warmup-choice-connect">
+                {CONNECT_LINE}{' '}
+                <Link to="/settings/integrations" className="underline underline-offset-2">
+                  Connect
+                </Link>
+              </p>
+            </>
           )}
           <div className="flex flex-wrap gap-2 pt-1">
             {/* the choice stays open while Claude writes, so the click shows; it closes once there is something */}
