@@ -106,8 +106,13 @@ export function WarmUpCard({
   if (!plan) return null;
   const auto = plan.auto;
   return (
-    <Card data-testid="warmup-card" data-auto={auto?.status ?? 'manual'}>
-      <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
+    <Card data-testid="warmup-card">
+      {/* who runs it, for a test and for a style: Orbit (running, done, stopped) or the student (manual) */}
+      <div
+        className="mb-2 flex flex-wrap items-baseline gap-x-2"
+        data-testid="warmup-state"
+        data-auto={auto?.status ?? 'manual'}
+      >
         <span className="font-medium">LinkedIn warm-up</span>
         <span className="text-[12.5px] text-ink-3" data-testid="warmup-line">
           {warmUpStatusLine({ chat, person, now, tz: user.timezone, followUp: kept })}

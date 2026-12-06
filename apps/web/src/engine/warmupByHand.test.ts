@@ -3,9 +3,14 @@
  * with LinkedIn connected, nothing is handed to Orbit's server; the one click starts the steps by hand and says so; a
  * run the server still has as running shows as handed back, the steps left the student's. The server is the in-memory
  * fake; nothing reaches LinkedIn.
+ *
+ * The switch is ON in the live version since the owner's change of rule ("LinkedIn never sends on its own, except
+ * Connect on click, the warm-up the student started (profile view, like, and its connection request), the follow-up
+ * 5 to 15 minutes after an accept, and student-approved paced sends"). This file used to pin it off; it now forces it
+ * off with a mock, so the off path stays working for the day the switch is turned back.
  */
-import { AUTO_WARMUP_ENABLED, type Person, type User, type WarmUpRun } from '@orbit/core';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Person, User, WarmUpRun } from '@orbit/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
@@ -14,6 +19,11 @@ import { refreshSyncStatus } from './serverSync';
 import { autoWarmUpMode, goAutoWarmUp, orbitRunsWarmUp, previewAutoWarmUp } from './warmupAuto';
 import { applyWarmUpRuns } from './warmupMirror';
 import { refusalNotice, startWarmUpOneClick } from './warmupOneClick';
+
+vi.mock('@orbit/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@orbit/core')>()),
+  AUTO_WARMUP_ENABLED: false,
+}));
 
 const AT = '2026-11-16T15:00:00.000Z';
 const P = '7a1d2c3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -59,8 +69,11 @@ describe('warm-ups by hand, on an account with LinkedIn connected', () => {
     await leaveFakeApi();
   });
 
-  it('is the switch the live version ships with', () => {
-    expect(AUTO_WARMUP_ENABLED).toBe(false);
+  it('the live version ships with the switch on (it was off until the owner changed the rule)', async () => {
+    const real = await vi.importActual<typeof import('@orbit/core')>('@orbit/core');
+    expect(real.AUTO_WARMUP_ENABLED).toBe(true);
+    // pacing of messages stays off: only the warm-up the student started runs on its own
+    expect(real.PACING_ENABLED).toBe(false);
   });
 
   it('Orbit runs nothing: no mode, no preview, no start, and the server is never asked', async () => {
@@ -70,7 +83,7 @@ describe('warm-ups by hand, on an account with LinkedIn connected', () => {
     expect(api.calls.filter((c) => c.route.startsWith('/warmups/'))).toEqual([]);
     // no "Turn on" for a setting the student cannot see
     expect(refusalNotice({ ok: false, reason: 'off', message: '' }, 'Priya')).toEqual({
-      text: 'Warm-up steps are yours to do, one a day in Drafts.',
+      text: 'The warm-up steps are yours to do.',
       tone: 'neutral',
     });
   });
@@ -79,14 +92,19 @@ describe('warm-ups by hand, on an account with LinkedIn connected', () => {
     expect(await orbitRunsWarmUp(user, P)).toBe(true);
     const r = await startWarmUpOneClick(user, P);
     expect(r.kind).toBe('manual');
-    expect(r.notice).toEqual({
-      text: 'Warm-up started. The steps are yours, one a day in Drafts.',
-      tone: 'good',
-    });
+    expect(r.notice).toEqual({ text: 'Warm-up started. The steps are yours to do.', tone: 'good' });
     const chat = (await db.chats.where('personId').equals(P).first())!;
     expect(chat.stage).toBe('warming');
     expect(chat.warmUp?.auto).toBeUndefined();
-    expect(chat.warmUp?.actions.length).toBeGreaterThan(0);
+    // the same two days, ending with the connection request
+    expect(chat.warmUp?.actions.map((a) => a.kind)).toEqual([
+      'view_profile',
+      'react_post',
+      'comment_post',
+      'connect',
+    ]);
+    const days = new Set(chat.warmUp!.actions.map((a) => a.dueAt.slice(0, 10)));
+    expect(days.size).toBeLessThanOrEqual(2);
     expect(api.calls.filter((c) => c.route.startsWith('/warmups/'))).toEqual([]);
   });
 

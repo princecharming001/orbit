@@ -254,6 +254,8 @@ export function warmUpStatusLine(o: {
   const send = warmUpSendStep(plan);
   const requestOut = (send?.kind === 'connect' && !!send.doneAt) || !!o.chat.connectionRequestedAt;
   if (requestOut) {
+    // the chat has moved on (they answered, a call is set): the warm-up is simply over
+    if (!['identified', 'warming', 'outreach_sent'].includes(o.chat.stage)) return 'Warm-up done';
     if (o.followUp?.sent) return `${Name} accepted · follow-up sent`;
     if (o.person.linkedinConnectedOn)
       return o.followUp?.sendAt
@@ -464,7 +466,7 @@ export function WarmUpTimeline({
   };
   return (
     <div className={cx('text-[12.5px] text-ink-2', className)} data-testid="warmup-timeline">
-      {auto?.status === 'stopped' && warming && (
+      {auto?.status === 'stopped' && (
         <p className="mb-2 text-ink-2" data-testid="warmup-stopped-line">
           {warmUpStopWords(auto.stopReason, first)}
         </p>

@@ -1900,7 +1900,10 @@ export async function evaluateImmediateSuggestions(
       // the reply to an email introduction is due now, not in the next morning's batch
       !!c.signals.introducedBy ||
       // and so is the first message once Orbit has finished a warm-up: it is offered when the last step has run
-      !!c.signals.warmUpByOrbit,
+      !!c.signals.warmUpByOrbit ||
+      // and the last step of a by-hand warm-up (the request, or the message) once its day has come, or the student
+      // skipped ahead to it ("Send the request now")
+      !!c.signals.warmUpSend,
   );
   const scored = selectForBrief(cands, inp.dismissCounts, 5);
   const created = await upsertSuggestions(userId, scored, now);

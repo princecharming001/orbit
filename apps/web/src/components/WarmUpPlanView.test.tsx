@@ -1,11 +1,13 @@
 import {
+  afterAcceptHash,
   buildWarmUpPlan,
   type CoffeeChat,
+  DRAFT_AFTER_ACCEPT,
+  LINKEDIN_NOTE_TARGET,
+  type OutboundMessage,
   type Person,
-  planFromRun,
   type User,
   type WarmUpPlan,
-  type WarmUpRun,
 } from '@orbit/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -13,18 +15,21 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
-import { refreshSyncStatus } from '../engine/serverSync';
+import { pullNow, refreshSyncStatus } from '../engine/serverSync';
+import { goAutoWarmUp } from '../engine/warmupAuto';
 import { SessionProvider } from '../state/session';
 import { closeWarmUpPlan, openWarmUpPlan } from '../state/warmUpPlan';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
-import type { FakeOrbitApi } from '../test/fakeOrbitApi';
+import { advanceWarmup, type FakeOrbitApi } from '../test/fakeOrbitApi';
 import { ToastProvider } from '../ui';
-import { planWhen, WarmUpPlanSheet, warmUpPlanRows } from './WarmUpPlanView';
+import { STOP_WARMUP_GRACE_MS } from './WarmUpCard';
+import { WarmUpPlanSheet } from './WarmUpPlanView';
 
 /**
- * The plan of a warm-up, opened from wherever the warm-up is listed: every step with its day and time in the
- * student's time zone, who does it, the post, the comment or that it is not written yet, and last the connection
- * request and first message, which wait for the student's Send.
+ * What is queued up for one warm-up, opened as the plan (the same timeline a pipeline card opens in place): each
+ * step with its state and time, the words of the connection note and of the follow-up in full, each the student's to
+ * change until the request goes, and the quiet actions: Send request now, Stop, Write instead, Open profile.
+ * Nothing in a warm-up Orbit runs asks the student to start or do a step.
  */
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,10 +38,7 @@ const AT = '2026-11-16T15:00:00.000Z';
 const P = '7a1d2c3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d';
 const C = 'c-warm-1';
 const TZ = 'America/New_York';
-const COMMENT = 'Did the week one rule hold once the team passed twenty people?';
-const EXCERPT = 'New analysts should ship something real in their first week.';
 const BANNED = /[–—!]/;
-const DAY = 86_400_000;
 
 let api: FakeOrbitApi;
 let user: User;
@@ -63,6 +65,25 @@ const step = (kind: string) => q(`warmup-plan-step-${kind}`);
 const stepTexts = () =>
   [...document.body.querySelectorAll('[data-testid="warmup-plan-step-text"]')].map((e) => e.textContent);
 
+/** Click the words, type new ones, and leave the field: the save. */
+async function retype(testId: string, text: string, leave: 'blur' | 'escape' = 'blur') {
+  await click(q(`${testId}-text`));
+  const box = q(`${testId}-input`) as HTMLTextAreaElement | null;
+  if (!box) throw new Error(`${testId} did not open for editing`);
+  const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    set.call(box, text);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    // Escape leaves the field by itself (the field blurs); otherwise the student clicks away
+    if (leave === 'escape')
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    else box.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+  await settle();
+}
+
 async function putChat(warmUp: WarmUpPlan, extra: Partial<CoffeeChat> = {}) {
   await db.chats.put({
     id: C,
@@ -82,48 +103,13 @@ async function putChat(warmUp: WarmUpPlan, extra: Partial<CoffeeChat> = {}) {
   } as CoffeeChat);
 }
 
-/** A run Orbit has under way: the profile view done yesterday, the like and the comment still to come. */
-function runningRun(comment: string | null, withComment = true): WarmUpRun {
-  const now = Date.now();
-  const iso = (ms: number) => new Date(ms).toISOString();
-  return {
-    id: 'run-1',
-    userId: user.id,
-    personId: P,
-    status: 'running',
-    post: {
-      url: 'https://www.linkedin.com/feed/update/urn:li:activity:1/',
-      excerpt: EXCERPT,
-      topic: 'first weeks',
-    },
-    comment,
-    steps: [
-      {
-        id: 's1',
-        seq: 1,
-        kind: 'view_profile',
-        dueAt: iso(now - DAY),
-        status: 'done',
-        attempts: 1,
-        ranAt: iso(now - DAY),
-      },
-      { id: 's2', seq: 2, kind: 'react_post', dueAt: iso(now + 2 * DAY), status: 'pending', attempts: 0 },
-      ...(withComment
-        ? [
-            {
-              id: 's3',
-              seq: 3,
-              kind: 'comment_post' as const,
-              dueAt: iso(now + 3 * DAY),
-              status: 'pending' as const,
-              attempts: 0,
-            },
-          ]
-        : []),
-    ],
-    startedAt: iso(now - DAY),
-    readyAt: iso(now + 4 * DAY),
-  };
+/** One press of Warm up: the run Orbit's server (the fake) starts, on the chat. */
+async function startRun() {
+  const r = await goAutoWarmUp(user, P);
+  if (!r.ok) throw new Error(r.message);
+  // the start saved the follow-up once more, naming the post: what the tests count is what the student changes
+  api.state.warmups.words.length = 0;
+  return r;
 }
 
 async function mount() {
@@ -149,9 +135,9 @@ async function mount() {
   await settle();
 }
 
-async function openPlan() {
+async function openPlan(chatId = C) {
   await mount();
-  await act(async () => openWarmUpPlan({ chatId: C }));
+  await act(async () => openWarmUpPlan({ chatId }));
   await until(() => !!q('warmup-plan-view'), 'the plan');
 }
 
@@ -173,12 +159,15 @@ beforeEach(async () => {
     nameNormalized: 'priya rao',
     emails: [],
     linkedinSlug: 'priya-rao',
+    linkedinUrl: 'https://www.linkedin.com/in/priya-rao',
     relationshipType: 'unknown',
     strength: 0.05,
     interactionCount: 0,
     sources: ['linkedin_csv'],
     isHuman: true,
     tags: [],
+    currentTitle: 'Head of Analytics',
+    currentOrganizationRaw: 'Northwind',
     createdAt: AT,
     updatedAt: AT,
   } as Person);
@@ -193,95 +182,228 @@ afterEach(async () => {
   await leaveFakeApi();
 });
 
-describe('the warm-up plan', () => {
-  it('a warm-up Orbit runs: each step with its time, the post, the approved comment, and the message last', async () => {
-    await putChat(planFromRun(runningRun(COMMENT), 'priya-rao'));
-    await openPlan();
-    expect(q('warmup-plan-status')?.textContent).toBe('Orbit is running it');
-    expect(stepTexts()).toEqual([
-      "Orbit views Priya's profile",
-      "Orbit likes Priya's post",
-      'Orbit comments on that post',
-      'Your connection request and first message are ready for you to send',
-    ]);
-    expect(step('view_profile')?.dataset.status).toBe('done');
-    expect(q('warmup-plan-step-status', step('view_profile')!)?.textContent).toBe('Done');
-    expect(step('react_post')?.dataset.status).toBe('upcoming');
-    expect(step('react_post')?.dataset.who).toBe('orbit');
-    // the post the like and the comment go on, with a link to it
+describe('a warm-up Orbit runs', () => {
+  it('shows each step with its time, the post, and both texts in full; nothing asks the student to start a step', async () => {
+    const { chat } = await startRun();
+    await openPlan(chat.id);
+    expect(stepTexts()).toEqual(['View profile', 'Like a post', 'Connection request', 'Follow-up']);
+    for (const kind of ['view_profile', 'react_post', 'connect', 'follow_up'])
+      expect(step(kind)?.dataset.who, kind).toBe('orbit');
+    // every step has its time; a planned one reads "about", since Orbit picks the minute
+    const whens = [...document.body.querySelectorAll('[data-testid="warmup-plan-when"]')].map(
+      (e) => e.textContent ?? '',
+    );
+    expect(whens).toHaveLength(4);
+    for (const w of whens.slice(0, 3)) expect(w).toMatch(/· \S+ about \d{1,2}(:\d{2})? (am|pm)$/);
+    expect(whens[3]).toContain('about 5 minutes after Priya accepts');
+    // the post the like goes on, by its first words, as a link
     const post = q('warmup-plan-post', step('react_post')!);
-    expect(post?.textContent).toContain(EXCERPT);
-    expect(post?.querySelector('a')?.getAttribute('href')).toContain('linkedin.com/feed/update');
-    // the comment, exactly as approved
-    expect(q('warmup-plan-comment', step('comment_post')!)?.textContent).toContain(COMMENT);
-    // the last step is the student's: nothing goes out on its own
-    const msg = step('message')!;
-    expect(msg.dataset.who).toBe('you');
-    expect(msg.textContent).toContain('Nothing goes out until you press Send.');
-    // every step has a time of day in the student's time zone
-    for (const w of document.body.querySelectorAll('[data-testid="warmup-plan-when"]'))
-      expect(w.textContent).toMatch(/, \d{1,2}:\d{2} (AM|PM)$/);
-    expect(q('warmup-plan-stop')).not.toBeNull();
-    expect(q('warmup-plan-hand-over')).toBeNull();
+    expect(post?.getAttribute('href')).toBe(api.state.warmups.post?.url ?? null);
+    // the note and the follow-up, in full, as the run holds them
+    const run = api.state.warmups.runs[0]!;
+    expect(run.followUp).toContain('Priya');
+    expect(q('warmup-follow-up-text')?.textContent).toBe(run.followUp);
+    expect(q('warmup-note-text')?.textContent).toBe(run.note || 'No note. The request goes without one.');
+    expect((run.note ?? '').length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
+    // where it stands, in one line
+    expect(q('warmup-plan-lead')?.textContent).toMatch(/request goes|Starts/);
+    // the quiet actions, and no Start or Do this step anywhere
+    expect(q('warmup-send-now')?.textContent).toBe('Send request now');
+    expect(q('warmup-plan-stop')?.textContent).toBe('Stop');
+    expect(q('warmup-write-instead')?.getAttribute('href')).toBe(
+      `/people/${P}?tab=conversation&draft=outreach&channel=linkedin`,
+    );
     expect(q('warmup-plan-profile')?.getAttribute('href')).toBe(`/people/${P}`);
-    expect(q('warmup-plan-person')?.textContent).toBe('Priya Rao');
+    for (const id of ['warmup-step-open', 'warmup-step-done', 'warmup-run-it', 'warmup-connect'])
+      expect(q(id), id).toBeNull();
+    const buttons = [...q('warmup-plan-view')!.querySelectorAll('button')].map((b) => b.textContent);
+    expect(buttons.some((t) => /start|do this/i.test(t ?? ''))).toBe(false);
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
   });
 
-  it("a warm-up done by hand: the steps are the student's, the comment is not written yet, and nothing is handed to Orbit", async () => {
-    await putChat(buildWarmUpPlan('priya-rao', new Date(Date.now() - 60_000), 4, TZ));
+  it('the note: click, type, leave the field, and the new words are the ones that go', async () => {
+    const { chat } = await startRun();
+    await openPlan(chat.id);
+    await retype('warmup-note', 'Hi Priya, your talk on first weeks was the clearest I have heard.');
+    await until(() => api.state.warmups.words.length === 1, 'the save');
+    expect(api.state.warmups.words[0]).toMatchObject({
+      note: 'Hi Priya, your talk on first weeks was the clearest I have heard.',
+    });
+    // only the note was sent: the follow-up stays as it was
+    expect('followUp' in api.state.warmups.words[0]!).toBe(false);
+    await until(
+      () => q('warmup-note-text')?.textContent?.startsWith('Hi Priya, your talk') === true,
+      'the new note on the plan',
+    );
+    expect((await db.chats.get(chat.id))?.warmUp?.auto?.note).toBe(
+      'Hi Priya, your talk on first weeks was the clearest I have heard.',
+    );
+  });
+
+  it('the follow-up: edited the same way, and cleared when emptied', async () => {
+    const { chat } = await startRun();
+    await openPlan(chat.id);
+    await retype(
+      'warmup-follow-up',
+      'Thanks for connecting, Priya. Could I ask you two questions about your team?',
+    );
+    await until(() => api.state.warmups.words.length === 1, 'the save');
+    expect(api.state.warmups.words[0]).toMatchObject({
+      followUp: 'Thanks for connecting, Priya. Could I ask you two questions about your team?',
+    });
+    await retype('warmup-follow-up', '');
+    await until(() => api.state.warmups.words.length === 2, 'the second save');
+    expect(api.state.warmups.words[1]).toMatchObject({ followUp: null });
+    await until(
+      () => q('warmup-follow-up-text')?.textContent === 'No follow-up. Click to add one.',
+      'the empty follow-up',
+    );
+  });
+
+  it('a note over the limit is not saved, and Escape keeps the old words', async () => {
+    const { chat } = await startRun();
+    await openPlan(chat.id);
+    const before = q('warmup-note-text')?.textContent;
+    await retype('warmup-note', 'x'.repeat(LINKEDIN_NOTE_TARGET + 1));
+    expect(api.state.warmups.words).toHaveLength(0);
+    expect(document.body.textContent).toContain(`Keep it under ${LINKEDIN_NOTE_TARGET} characters.`);
+    expect(q('warmup-note-text')?.textContent).toBe(before);
+    await retype('warmup-note', 'Something else entirely', 'escape');
+    expect(api.state.warmups.words).toHaveLength(0);
+    expect(q('warmup-note-text')?.textContent).toBe(before);
+    // the plan is still open: Escape in the field did not close it
+    expect(q('warmup-plan-view')).not.toBeNull();
+  });
+
+  it('Send request now leaves the warm-up steps out and the request is next', async () => {
+    const { chat, run } = await startRun();
+    await openPlan(chat.id);
+    await click(q('warmup-send-now'));
+    await until(() => api.state.warmups.nows.length === 1, 'the call');
+    expect(api.state.warmups.nows).toEqual([api.state.warmups.runs[0]!.id]);
+    await until(() => step('view_profile')?.dataset.status === 'skipped', 'the steps left out');
+    expect(step('react_post')?.dataset.status).toBe('skipped');
+    expect(step('connect')?.dataset.status).toBe('now');
+    expect(document.body.textContent).toContain('Orbit sends Priya the request in the next few minutes.');
+    expect((await db.warmups.get(run.id))?.status).toBe('running');
+    expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
+  });
+
+  it('Stop waits a few seconds with Undo, then stops the run on the server', async () => {
+    const { chat } = await startRun();
+    await openPlan(chat.id);
+    await click(q('warmup-plan-stop'));
+    expect(api.state.warmups.stopped).toHaveLength(0);
+    await act(() => new Promise((r) => setTimeout(r, STOP_WARMUP_GRACE_MS + 300)));
+    await until(() => api.state.warmups.stopped.length === 1, 'the stop');
+    await until(() => (q('warmup-plan-gone') ? true : !q('warmup-plan-stop')), 'the plan to say so');
+    expect((await db.chats.get(chat.id))?.stage).not.toBe('warming');
+  }, 20_000);
+
+  it('after the request went: when it was sent, the note as it went, and the follow-up still editable', async () => {
+    const { chat, run } = await startRun();
+    const went = advanceWarmup(api, api.state.warmups.runs[0]!.id, { steps: 3 });
+    expect(went.status).toBe('done');
+    await pullNow(user.id);
+    // the follow-up the server kept for after the accept
+    const body = run.followUp ?? 'Thanks for connecting, Priya.';
+    await db.outbound.put({
+      id: 'o-follow',
+      userId: user.id,
+      personId: P,
+      chatId: chat.id,
+      channel: 'linkedin',
+      kind: 'outreach',
+      bodyDraft: body,
+      status: 'draft',
+      error: DRAFT_AFTER_ACCEPT,
+      afterAccept: { hash: await afterAcceptHash(body), approvedAt: AT },
+      createdAt: AT,
+      updatedAt: AT,
+    } as OutboundMessage);
+    await openPlan(chat.id);
+    expect(q('warmup-plan-lead')?.textContent).toBe('Request sent · waiting for Priya to accept');
+    await until(() => stepTexts().length === 4, 'the follow-up row');
+    expect(stepTexts()).toEqual(['Viewed profile', 'Liked a post', 'Connection request', 'Follow-up']);
+    expect(q('warmup-plan-when', step('connect')!)?.textContent).toMatch(/sent \w{3} \d{1,2}:\d{2} (am|pm)$/);
+    // the note has gone: it is shown, and is no longer a field
+    expect(q('warmup-note')?.textContent).toContain('Note sent with the request');
+    expect(q('warmup-note-text')?.tagName).toBe('P');
+    // the follow-up waits for the accept and can still be changed
+    await until(() => q('warmup-follow-up-text')?.textContent === body, 'the follow-up');
+    expect(q('warmup-follow-up-text')?.tagName).toBe('BUTTON');
+    // nothing left to send now, to stop or to write instead
+    for (const id of ['warmup-send-now', 'warmup-plan-stop', 'warmup-write-instead'])
+      expect(q(id), id).toBeNull();
+    expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
+  });
+});
+
+describe('a by-hand warm-up', () => {
+  it('lists the steps as the student’s, one at a time with its link, and Orbit can run it with one press', async () => {
+    await putChat(buildWarmUpPlan('priya-rao', new Date(Date.now() - 60_000), TZ, { needsRequest: true }));
     await openPlan();
-    expect(q('warmup-plan-status')?.textContent).toBe('By hand');
-    expect(stepTexts()[0]).toContain("You look at Priya's profile and what they post about");
-    expect(stepTexts()[1]).toContain("You react to one of Priya's recent posts");
-    expect(stepTexts()[2]).toContain('You comment on that post');
-    expect(step('view_profile')?.dataset.status).toBe('today');
-    expect(step('comment_post')?.dataset.status).toBe('upcoming');
-    // each step the student does links to LinkedIn
-    expect(step('view_profile')?.querySelector('a')?.getAttribute('href')).toContain(
+    expect(stepTexts()).toEqual([
+      'Look at their profile',
+      'React to one recent post',
+      'Comment on a post, if one is worth it',
+      'Send the connection request',
+      'Follow-up',
+    ]);
+    expect(step('view_profile')?.dataset.who).toBe('you');
+    expect(q('warmup-step-open', step('view_profile')!)?.getAttribute('href')).toContain(
       'linkedin.com/in/priya-rao',
     );
-    const none = q('warmup-plan-comment', step('comment_post')!);
-    expect(q('warmup-plan-comment-none', none!)?.textContent).toBe('Comment not written yet.');
-    expect(none?.textContent).toContain('you post it yourself');
-    expect(step('message')?.textContent).toContain(
-      'Your connection request and first message are ready for you to send',
-    );
+    // only the step that is next has its link and Done
+    expect(document.body.querySelectorAll('[data-testid="warmup-step-open"]')).toHaveLength(1);
+    expect(q('warmup-send-now')?.textContent).toBe('Send the request now');
+    // no words to edit yet: the note is written when the request is opened
+    expect(q('warmup-words')).toBeNull();
+    // Orbit can run it: one line, one press, and the run starts on the same chat
+    await until(() => !!q('warmup-run-it'), 'Run it');
+    expect(q('warmup-run-it-line')?.textContent).toContain('Orbit can run this for you.');
+    expect(q('warmup-connect')).toBeNull();
+    await click(q('warmup-run-it'));
+    await until(() => api.state.warmups.went.length === 1, 'the run to start');
+    expect(api.state.warmups.went[0]).toMatchObject({ needsRequest: true });
+    await until(() => !!q('warmup-words'), 'the words of the run');
+    const chat = (await db.chats.get(C))!;
+    expect(chat.warmUp?.auto?.status).toBe('running');
+    expect(q('warmup-run-it')).toBeNull();
+    expect(q('warmup-step-open')).toBeNull();
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
-    // Orbit running warm-ups is switched off (AUTO_WARMUP_ENABLED, docs/pacing.md): nothing to hand over
-    await settle(5);
-    expect(q('warmup-plan-hand-over')).toBeNull();
+  });
+
+  it('Done marks a step, and Send the request now skips to the last one', async () => {
+    await putChat(buildWarmUpPlan('priya-rao', new Date(Date.now() - 60_000), TZ, { needsRequest: true }));
+    await openPlan();
+    await click(q('warmup-step-done'));
+    await until(() => step('view_profile')?.dataset.status === 'done', 'the step done');
+    await click(q('warmup-send-now'));
+    await until(() => step('comment_post')?.dataset.status === 'skipped', 'the steps skipped');
+    const plan = (await db.chats.get(C))!.warmUp!;
+    expect(plan.actions.map((a) => [a.kind, !!a.doneAt, !!a.skippedAt])).toEqual([
+      ['view_profile', true, false],
+      ['react_post', false, true],
+      ['comment_post', false, true],
+      ['connect', false, false],
+    ]);
+    expect(Date.parse(plan.actions[3]!.dueAt)).toBeLessThanOrEqual(Date.now());
+    expect(q('warmup-plan-lead')?.textContent).toBe('Your turn · send the request');
+    // nothing went to Orbit's server: a by-hand plan sends nothing
     expect(api.calls.filter((c) => c.route.startsWith('/warmups/'))).toHaveLength(0);
   });
 
-  it('a comment step with no words yet says so, and a run with the comment left out has no comment step', async () => {
-    const plan = planFromRun(runningRun(null), 'priya-rao');
-    // a comment step whose words are not there yet
-    delete plan.auto!.comment;
-    await putChat(plan);
+  it('with LinkedIn not connected it says how Orbit would run it, with Connect', async () => {
+    api.state.linkedin.status = 'not_connected';
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a0' };
+    await refreshSyncStatus();
+    await putChat(buildWarmUpPlan('priya-rao', new Date(Date.now() - 60_000), TZ, { needsRequest: true }));
     await openPlan();
-    const none = q('warmup-plan-comment', step('comment_post')!);
-    expect(q('warmup-plan-comment-none', none!)?.textContent).toBe('Comment not written yet.');
-    expect(none?.textContent).toContain('Orbit shows it to you before anything is posted.');
+    await until(() => !!q('warmup-connect-line'), 'the line');
+    expect(q('warmup-connect-line')?.textContent).toContain('Connect LinkedIn and Orbit runs this for you.');
+    expect(q('warmup-connect')?.getAttribute('href')).toBe('/settings/integrations');
+    expect(q('warmup-run-it')).toBeNull();
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
-
-    const rows = warmUpPlanRows({
-      chat: { stage: 'warming', warmUp: planFromRun(runningRun(null, false), 'priya-rao') },
-      person: { firstName: 'Priya', displayName: 'Priya Rao', linkedinConnectedOn: '2025-01-02' },
-      now: new Date(),
-      tz: TZ,
-    });
-    expect(rows.map((r) => r.kind)).toEqual(['view_profile', 'react_post', 'message']);
-    // already connected: only the first message is left to send
-    expect(rows.at(-1)?.text).toBe('Your first message is ready for you to send');
-  });
-
-  it("says the day and the time in the student's time zone", () => {
-    const now = new Date('2026-11-17T14:00:00Z'); // Tuesday 9:00 in New York
-    expect(planWhen('2026-11-17T15:00:00Z', now, TZ)).toBe('Today, 10:00 AM');
-    expect(planWhen('2026-11-18T15:00:00Z', now, TZ)).toBe('Tomorrow, 10:00 AM');
-    expect(planWhen('2026-11-20T15:00:00Z', now, TZ)).toBe('Friday, 10:00 AM');
-    expect(planWhen('2026-11-16T15:20:00Z', now, TZ)).toBe('Mon, Nov 16, 10:20 AM');
-    expect(planWhen('2026-11-17T15:00:00Z', now, 'Europe/London')).toBe('Today, 3:00 PM');
   });
 });

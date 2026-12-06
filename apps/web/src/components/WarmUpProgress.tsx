@@ -72,7 +72,7 @@ function dayWord(iso: string, now: Date, tz?: string, upcoming = false): string 
 function stepText(a: WarmUpAction, whose: string, waiting: boolean, day: string): string {
   if (a.skippedAt && !a.doneAt) {
     const note = noteOf(a.autoNote);
-    return `Left out: ${note ? SKIP_WORDS[note] : 'you skipped it'}`;
+    return `Skipped: ${note ? SKIP_WORDS[note] : 'you skipped it'}`;
   }
   const done = !!a.doneAt;
   switch (a.kind) {

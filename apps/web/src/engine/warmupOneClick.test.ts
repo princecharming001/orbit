@@ -30,7 +30,7 @@ describe('the refusals, in plain words', () => {
   it('LinkedIn not connected or signed out: Connect LinkedIn, with Connect', () => {
     for (const r of ['not_connected', 'sign_in'] as const)
       expect(out(r)).toEqual({
-        text: 'Connect LinkedIn to let Orbit run warm-ups.',
+        text: 'Connect LinkedIn and Orbit runs this for you.',
         tone: 'neutral',
         action: 'connect',
       });
@@ -56,10 +56,11 @@ describe('the refusals, in plain words', () => {
     expect(COULD_NOT_START).toBe('Could not start it. Try again.');
   });
 
-  it('off (Orbit running warm-ups is switched off, docs/pacing.md): the steps are the student own, nothing to turn on; paused says so', () => {
+  it('off: "Run warm-ups for me" is off in Settings, with Turn on; paused says so', () => {
     expect(out('off')).toEqual({
-      text: 'Warm-up steps are yours to do, one a day in Drafts.',
+      text: 'Run warm-ups for me is off in Settings.',
       tone: 'neutral',
+      action: 'turn_on',
     });
     expect(out('paused').text).toBe('Warm-ups are paused for now.');
   });
@@ -75,28 +76,65 @@ describe('the refusals, in plain words', () => {
 });
 
 describe('the toast when it starts', () => {
-  const run = (dueAt: string): WarmUpRun => ({
+  const run = (
+    over: Partial<WarmUpRun>,
+    sendAt: string,
+    kind: 'connect' | 'message' = 'connect',
+  ): WarmUpRun => ({
     id: 'r1',
     userId: 'u1',
     personId: 'p1',
     status: 'running',
     comment: null,
-    steps: [{ id: 's1', seq: 1, kind: 'view_profile', dueAt, status: 'pending', attempts: 0 }],
+    steps: [
+      {
+        id: 's1',
+        seq: 1,
+        kind: 'view_profile',
+        dueAt: '2026-11-18T15:05:00.000Z',
+        status: 'pending',
+        attempts: 0,
+      },
+      { id: 's2', seq: 2, kind, dueAt: sendAt, status: 'pending', attempts: 0 },
+    ],
     startedAt: '2026-11-18T15:00:00.000Z',
-    readyAt: '2026-11-20T15:00:00.000Z',
+    readyAt: sendAt,
+    ...over,
   });
   const now = new Date('2026-11-18T15:00:00.000Z');
-  it('says what Orbit does today, or on the first step’s day, with See plan', () => {
-    expect(startedNotice(run('2026-11-18T15:05:00.000Z'), 'Sean', now, 'America/New_York')).toEqual({
-      text: "Warm-up started. Orbit views Sean's profile today.",
+  const TZ = 'America/New_York';
+  it('says when the request goes, with See plan', () => {
+    expect(startedNotice(run({ activity: 'active' }, '2026-11-19T15:05:00.000Z'), 'Sean', now, TZ)).toEqual({
+      text: 'Warm-up started. The request goes tomorrow.',
       tone: 'good',
       action: 'see_plan',
     });
-    expect(startedNotice(run('2026-11-19T15:05:00.000Z'), 'Jess', now, 'America/New_York').text).toBe(
-      "Warm-up started. Orbit views Jess' profile tomorrow.",
+    // a limit moved it: the day, plainly
+    expect(startedNotice(run({ activity: 'active' }, '2026-11-20T15:05:00.000Z'), 'Sean', now, TZ).text).toBe(
+      'Warm-up started. The request goes on Friday.',
     );
-    expect(startedNotice(run('2026-11-20T15:05:00.000Z'), 'Sean', now, 'America/New_York').text).toBe(
-      "Warm-up started. Orbit views Sean's profile on Friday.",
+  });
+  it('someone not active on LinkedIn: no warm-up stages, and it says why the request goes today', () => {
+    expect(startedNotice(run({ activity: 'quiet' }, '2026-11-18T16:20:00.000Z'), 'Sean', now, TZ).text).toBe(
+      'Not active on LinkedIn lately, so the request goes today.',
     );
+    expect(
+      startedNotice(run({ activity: 'unknown' }, '2026-11-18T16:20:00.000Z'), 'Sean', now, TZ).text,
+    ).toBe('Could not read their posts, so the request goes today.');
+    // pressed late in the day: the next morning
+    expect(startedNotice(run({ activity: 'quiet' }, '2026-11-19T14:20:00.000Z'), 'Sean', now, TZ).text).toBe(
+      'Not active on LinkedIn lately, so the request goes tomorrow.',
+    );
+  });
+  it('someone already a connection: the message is ready on the last day', () => {
+    expect(
+      startedNotice(run({ activity: 'active' }, '2026-11-19T15:05:00.000Z', 'message'), 'Sean', now, TZ).text,
+    ).toBe('Warm-up started. Your message is ready tomorrow.');
+  });
+  it('never a dash or an exclamation mark', () => {
+    for (const a of ['active', 'quiet', 'unknown'] as const)
+      expect(
+        startedNotice(run({ activity: a }, '2026-11-19T15:05:00.000Z'), 'Sean', now, TZ).text,
+      ).not.toMatch(/[–—!]/);
   });
 });
