@@ -23,8 +23,9 @@ import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { addressNote } from '../engine/addressNote';
 import { approveAfterAccept, defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
-import { noteLimitKnown, sendRequestWithoutNote } from '../engine/blankRequest';
+import { forgetNoteLimit, noteLimitKnown, sendRequestWithoutNote } from '../engine/blankRequest';
 import { regenerateDraft } from '../engine/brief';
+import { requestWithoutNoteFrom } from '../engine/connectRequest';
 import { researchOpeners } from '../engine/deepResearch';
 import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts';
 import { saysAttached } from '../engine/files';
@@ -86,6 +87,7 @@ import {
 } from '../ui';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { copyText, handoffToast, openHandoff, runApproval, sendingLine } from './approve';
+import { ConnectFields } from './ConnectComposer';
 import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
 import { previewText } from './previewText';
@@ -509,12 +511,28 @@ export function DraftEditor({
   // "Send a request without a note": after LinkedIn refused the note, when this month's notes are known to be used up,
   // or (with a request out) "Save for when Jane accepts"
   const offerBlank = canRequest && (trouble === 'note_limit' || !!noteLimit || savesForLater);
-  const blankLabel = savesForLater ? `Save for when ${first} accepts` : 'Send a request without a note';
+  // the notes are used up (LinkedIn refused one lately): the note box is greyed with one line, and Send request sends
+  // the request with no note, the follow-up kept for after they accept (the connect composer's rule)
+  const noteGreyed = offerBlank && !savesForLater;
+  const blankLabel = savesForLater ? `Save for when ${first} accepts` : 'Send request';
+  /** No note, the follow-up kept: the notes are used up, or LinkedIn just refused this one (`fellBack`). */
+  const sendFollowUpOnly = async (fellBack = false) => {
+    if (!user) return;
+    const follow = await followUpFor(draft.personId).catch(() => undefined);
+    const text = follow && follow.noteDraftId === draft.id ? follow.text : '';
+    const r = await requestWithoutNoteFrom(user, draft.id, text, { fellBack });
+    if (!r.ok) return setError(r.error);
+    setError(undefined);
+    const kept = await db.outbound.get(draft.id);
+    if (kept?.bodyFinal) setBody(withoutNote(kept.bodyFinal, kept.forwardNote));
+    toast.push({ text: r.text, tone: 'good', ttl: 8000 });
+  };
   const sendBlank = async () => {
     if (!user) return;
     setError(undefined);
     setRequesting(true);
     try {
+      if (noteGreyed) return await sendFollowUpOnly();
       const r = await sendRequestWithoutNote(user, draft.id, body);
       if (!r.ok) return setError(r.error);
       // the words kept (the follow-up for after they accept joins the note): the box shows them, so the save as it
@@ -565,11 +583,6 @@ export function DraftEditor({
         You already have a request out to {firstLink}. LinkedIn takes no second one, so this goes about 5
         minutes after they accept.
       </>
-    ) : offerBlank && !trouble ? (
-      <>
-        Your notes look used up this month. Send the request without one, and this goes about 5 minutes after{' '}
-        {firstLink} accepts.
-      </>
     ) : undefined;
   const pickBlank =
     canRequest && !offerBlank ? (
@@ -582,6 +595,19 @@ export function DraftEditor({
         data-testid="draft-send-without-note"
       >
         Send without a note
+      </button>
+    ) : noteGreyed && !trouble && user ? (
+      // the notes were used up some days ago: a new month, or Premium, has them again. A quiet link: it only opens
+      // the note box again (nothing is sent), and the next refusal greys it once more
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:text-ink disabled:opacity-50"
+        disabled={busy || requesting}
+        title="Premium accounts and a new month have notes again"
+        onClick={() => void forgetNoteLimit(user.id)}
+        data-testid="draft-send-with-note"
+      >
+        Try a note anyway
       </button>
     ) : null;
   // Copy text is a hand-off like the mail app: the message waits for "I sent it", so a Gmail user can log the send
@@ -810,8 +836,10 @@ export function DraftEditor({
     socialWays.some((l) => l.platform === 'instagram' && l.followsYou === false) ||
     (draft.channel === 'instagram' &&
       socialLinks.some((l) => l.platform === 'instagram' && l.followsYou === false));
-  // the reason an in-app send is off is said once, with its fix: an error that only repeats it is left out
-  const blockSaid = !!linkedInBlock && shownError === linkedInBlock.text;
+  // the reason an in-app send is off (said once, with its fix), or the note limit the greyed note box already says, is not said twice
+  const blockSaid =
+    (!!linkedInBlock && shownError === linkedInBlock.text) ||
+    (noteGreyed && requestTrouble(shownError) === 'note_limit');
   const linkedInFix = linkedInBlock?.fix;
   // the chat's "Approve & send" card answers a question the chat asked: its own button stays the only way through
   const chatConfirm = !!compact && !!approveLabel;
@@ -819,6 +847,7 @@ export function DraftEditor({
   // It is the first of the other ways when it is offered: the reason on screen points at it.
   if (
     afterAccept !== 'waiting' &&
+    !noteGreyed &&
     ((accountLinkedIn && !chatConfirm && (!!linkedInBlock || !!shownError)) || offerBlank)
   )
     ways.unshift({
@@ -840,19 +869,6 @@ export function DraftEditor({
         }
       },
       testId: 'draft-linkedin-paste',
-    });
-  if (offerBlank && !trouble && !savesForLater)
-    ways.unshift({
-      key: 'with-note',
-      label: 'Send with the note',
-      disabled: busy || !body.trim() || blocked || offline,
-      title: 'Try the note anyway: Premium accounts and a new month have notes again',
-      run: async () => {
-        setError(undefined);
-        const e = await onApprove(body, subject || undefined);
-        if (e) setError(e);
-      },
-      testId: 'draft-send-with-note',
     });
   const [secondWay, ...moreWays] = ways;
   const secondButton = secondWay && (
@@ -940,6 +956,17 @@ export function DraftEditor({
         onClick={async () => {
           setError(undefined);
           const e = await onApprove(body, subject || undefined);
+          // LinkedIn refused the note for its monthly limit (remembered by the send): once more with no note, the
+          // follow-up kept, said in one line
+          if (e && connectionNote && canRequest && requestTrouble(e) === 'note_limit') {
+            setRequesting(true);
+            try {
+              await sendFollowUpOnly(true);
+            } finally {
+              setRequesting(false);
+            }
+            return;
+          }
           if (e) setError(e);
         }}
         data-testid="draft-send"
@@ -1193,6 +1220,8 @@ export function DraftEditor({
             sendsNow={
               direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
             }
+            outOfNotes={noteGreyed}
+            refusedNote={trouble === 'note_limit'}
           />
         )}
         {isLinkedIn && !note && (
@@ -1435,14 +1464,33 @@ export function DraftEditor({
             />
           </div>
         )}
-        <textarea
-          id={bodyId}
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-          rows={6}
-          className="block w-full resize-none overflow-hidden bg-transparent py-3.5 text-[14.5px] leading-[1.7] outline-none"
-          aria-label="Message body"
-        />
+        {isLinkedIn && connectionNote ? (
+          // a connection note: the note and the follow-up for when they accept, as in the connect composer
+          <AfterAcceptSteps
+            draft={draft}
+            person={person ?? undefined}
+            first={first}
+            body={body}
+            setBody={setBody}
+            bodyId={bodyId}
+            sendsNow={
+              direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
+            }
+            outOfNotes={noteGreyed}
+            refusedNote={trouble === 'note_limit'}
+            noteAria="Message body"
+            edge={false}
+          />
+        ) : (
+          <textarea
+            id={bodyId}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            rows={6}
+            className="block w-full resize-none overflow-hidden bg-transparent py-3.5 text-[14.5px] leading-[1.7] outline-none"
+            aria-label="Message body"
+          />
+        )}
         <ResearchChip personId={draft.personId} body={body} setBody={setBody} fallback={ownLine} />
         <ForwardNote draft={draft} introducer={first} />
         {user && (
@@ -2113,6 +2161,10 @@ function AfterAcceptSteps({
   setBody,
   bodyId,
   sendsNow,
+  outOfNotes,
+  refusedNote,
+  noteAria,
+  edge = true,
 }: {
   draft: OutboundMessage;
   person?: Person;
@@ -2122,6 +2174,14 @@ function AfterAcceptSteps({
   bodyId: string;
   /** Send goes from Orbit (true), or copies the note and opens LinkedIn for the student to send it (false) */
   sendsNow?: boolean;
+  /** the notes are used up: the note box is greyed with one line, as in the connect composer */
+  outOfNotes?: boolean;
+  /** LinkedIn refused these words as a note: with no follow-up kept yet, they are kept to go once they accept */
+  refusedNote?: boolean;
+  /** the note box's name for a screen reader (the full editor keeps "Message body", as for any message) */
+  noteAria?: string;
+  /** hairlines above and below (a chat card); the full editor's sheet has its own */
+  edge?: boolean;
 }) {
   // null while it is read, false when none is kept yet
   const kept = useLiveQuery(
@@ -2130,76 +2190,67 @@ function AfterAcceptSteps({
     null,
   );
   const [follow, setFollow] = useState<string>();
-  const shown = follow ?? (kept ? kept.text : defaultFollowUp(first, person?.currentOrganizationRaw));
+  const shown =
+    follow ??
+    (kept
+      ? kept.text
+      : refusedNote && body.trim()
+        ? body
+        : defaultFollowUp(first, person?.currentOrganizationRaw));
   // the follow-up is kept from the start, so a note sent without touching step 2 still gets it. Only once the person
   // is read: the default greets them by name, and the press that sends the note approves these exact words
   const named = !!person;
+  // once per card: a send that takes the kept words away (the request with no note keeps them on the draft) does not
+  // bring a second copy back
+  const keptOnce = useRef(false);
   useEffect(() => {
-    if (kept === false && named) void saveFollowUp(draft.personId, shown, draft.id);
-  }, [kept === false, named, draft.id]);
-  const she = first;
+    if (kept === false && named && !keptOnce.current) {
+      keptOnce.current = true;
+      void saveFollowUp(draft.personId, shown, draft.id);
+    }
+    if (kept) keptOnce.current = true;
+  }, [kept === false, !!kept, named, draft.id]);
   // the follow-up reads whole as well, like the note above it
   useFitHeight(`${bodyId}-follow`, [shown]);
   return (
-    <ol className="divide-y divide-line-2 border-y border-line-2 -mx-1" data-testid="draft-after-accept">
-      <li className="flex gap-3 px-1 py-3">
-        <span className="mt-0.5 h-6 w-6 shrink-0 rounded-full bg-accent text-white text-[12px] font-semibold inline-flex items-center justify-center">
-          1
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <label htmlFor={bodyId} className="text-[13.5px] font-medium">
-              Connection note
-            </label>
-            <span className="text-[12px] text-ink-3" data-testid="draft-note-goes">
-              {noteGoes(sendsNow)}
-            </span>
-          </div>
-          <Textarea
-            id={bodyId}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={3}
-            className="mt-1 resize-y !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0"
-            aria-label="Connection note"
-          />
-        </div>
-      </li>
-      <li className="flex gap-3 px-1 py-3">
-        <span className="mt-0.5 h-6 w-6 shrink-0 rounded-full border border-line text-ink-3 text-[12px] font-semibold inline-flex items-center justify-center">
-          2
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <label htmlFor={`${bodyId}-follow`} className="text-[13.5px] font-medium">
-              Follow up
-            </label>
-            <span className="text-[12px] text-ink-3">When {she} accepts</span>
-          </div>
-          <Textarea
-            id={`${bodyId}-follow`}
-            value={shown}
-            onChange={(e) => {
-              // kept as it is typed: the press that sends the note approves these exact words
-              setFollow(e.target.value);
-              void saveFollowUp(draft.personId, e.target.value, draft.id);
-            }}
-            onBlur={() => void saveFollowUp(draft.personId, shown, draft.id)}
-            rows={3}
-            className="mt-1 resize-none !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0"
-            aria-label="Follow up after they accept"
-            data-testid="draft-follow-up"
-          />
-          {/* nothing while Orbit is still finding out how the note goes, so the line never flips */}
-          {sendsNow !== undefined && (
+    <div className={cx(edge && 'border-y border-line-2 -mx-1 px-1')} data-testid="draft-after-accept">
+      <ConnectFields
+        first={first}
+        note={body}
+        onNote={setBody}
+        followUp={shown}
+        onFollowUp={(v) => {
+          // kept as it is typed: the press that sends the note approves these exact words
+          setFollow(v);
+          void saveFollowUp(draft.personId, v, draft.id);
+        }}
+        onFollowBlur={() => void saveFollowUp(draft.personId, shown, draft.id)}
+        outOfNotes={outOfNotes}
+        idBase={bodyId}
+        noteId={bodyId}
+        followId={`${bodyId}-follow`}
+        noteLabel="Connection note"
+        noteAria={noteAria}
+        flat
+        noteTestId="draft-note"
+        followTestId="draft-follow-up"
+        noteAside={
+          <span className="text-[12px] text-ink-3" data-testid="draft-note-goes">
+            {noteGoes(sendsNow)}
+          </span>
+        }
+        followAside={<span className="text-[12px] text-ink-3">Follow up</span>}
+        followLine={
+          // nothing while Orbit is still finding out how the note goes, so the line never flips
+          sendsNow !== undefined && (
             <p className="text-[12px] text-ink-3" data-testid="draft-follow-up-line">
               {sendsNow
-                ? afterAcceptStepLine(she)
-                : `When ${she} accepts, Orbit drafts this for you. It goes on your tap.`}
+                ? afterAcceptStepLine(first)
+                : `When ${first} accepts, Orbit drafts this for you. It goes on your tap.`}
             </p>
-          )}
-        </div>
-      </li>
-    </ol>
+          )
+        }
+      />
+    </div>
   );
 }

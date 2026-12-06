@@ -14,6 +14,7 @@ import {
   linkedinActivityNow,
   sendConnectionRequestNow,
 } from '../engine/connectDoIt';
+import { OUT_OF_NOTES_LINE } from '../engine/connectRequest';
 import { composeDraft } from '../engine/drafts';
 import { useNextActions } from '../engine/nextActions';
 import { refreshSyncStatus } from '../engine/serverSync';
@@ -71,7 +72,7 @@ const click = async (el: HTMLElement | null) => {
 const sendFromBoxes = async (edit?: () => Promise<void>) => {
   await until(() => !!q('connect-composer'), 'the two boxes');
   if (edit) await edit();
-  await click(q('connect-send-request'));
+  await click(q('connect-send'));
 };
 const type = async (id: string, value: string) => {
   const el = q(id) as HTMLTextAreaElement;
@@ -344,7 +345,7 @@ describe('Do it on a connection request', () => {
     });
     await until(() => !!q('connect-composer'), 'the two boxes');
     expect(document.body.querySelectorAll('[data-testid="connect-composer"]')).toHaveLength(1);
-    const send = q('connect-send-request')!;
+    const send = q('connect-send')!;
     await act(async () => {
       send.click();
       send.click();
@@ -398,12 +399,12 @@ describe('the two boxes in the card', () => {
     expect(note.disabled).toBe(false);
     expect(follow.value).toMatch(/^Thanks for connecting, Charlize\./);
     expect(q('connect-note-count')!.textContent).toBe(`${note.value.length}/${LINKEDIN_NOTE_TARGET}`);
-    expect(q('connect-send-request')!.textContent).toBe('Send request');
+    expect(q('connect-send')!.textContent).toBe('Send request');
     for (const id of ['connect-composer']) expect(q(id)!.textContent).not.toMatch(BANNED);
     // in place: nobody was taken anywhere, nothing went
     expect(where.path).toBe('/inbox');
     expect(approvals()).toHaveLength(0);
-    expect(q('connect-no-notes')).toBeNull();
+    expect(q('connect-out-of-notes')).toBeNull();
   });
 
   it('Send now opens the same two boxes, and Send request sends the words as written', async () => {
@@ -416,7 +417,7 @@ describe('the two boxes in the card', () => {
     expect(q('connect-ask')).toBeNull();
     const written = (q('connect-note') as HTMLTextAreaElement).value;
     expect(approvals()).toHaveLength(0);
-    await click(q('connect-send-request'));
+    await click(q('connect-send'));
     await until(() => !!q('connect-sent'), 'the result');
     expect(noteApprovals()[0]!.body.body).toBe(written);
   });
@@ -464,12 +465,10 @@ describe('the two boxes in the card', () => {
     await click(q('strip-do'));
     await until(() => !!q('connect-composer'), 'the two boxes');
     expect((q('connect-note') as HTMLTextAreaElement).disabled).toBe(true);
-    expect(q('connect-no-notes')!.textContent).toBe(
-      'Out of LinkedIn notes this month. The request goes without one.',
-    );
-    expect(q('connect-no-notes')!.textContent).not.toMatch(BANNED);
+    expect(q('connect-out-of-notes')!.textContent).toBe(OUT_OF_NOTES_LINE);
+    expect(q('connect-out-of-notes')!.textContent).not.toMatch(BANNED);
     expect(q('connect-note-count')).toBeNull();
-    await click(q('connect-send-request'));
+    await click(q('connect-send'));
     await until(() => !!q('connect-sent'), 'the result');
     expect(noteApprovals()).toHaveLength(0);
     expect(api.calls.some((c) => c.route === '/source/connect')).toBe(true);

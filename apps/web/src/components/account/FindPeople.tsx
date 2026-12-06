@@ -3,6 +3,7 @@ import { Search, SearchX, SlidersHorizontal, Sparkles, Square } from 'lucide-rea
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { db } from '../../db/schema';
+import type { ConnectResult } from '../../engine/connectRequest';
 import { hidePerson, unhidePerson } from '../../engine/people';
 import {
   type CriterionForm,
@@ -18,19 +19,14 @@ import {
   type SearchForm,
 } from '../../engine/peopleSearch';
 import { removeFromPipeline } from '../../engine/pipelineAdd';
-import {
-  addSourced,
-  canConnectOnLinkedIn,
-  connectSourced,
-  findEmail,
-  requestsWaiting,
-} from '../../engine/sourcing';
+import { addSourced, canConnectOnLinkedIn, findEmail, requestsWaiting } from '../../engine/sourcing';
 import { goAutoWarmUp } from '../../engine/warmupAuto';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { readView, useViewState, writeView } from '../../state/viewState';
 import { Button, cx, EmptyState, Spinner, useToast } from '../../ui';
 import { CometEdge, CometLoader } from '../../ui/CometLoader';
+import { ConnectComposer } from '../ConnectComposer';
 import { DraftPanel } from '../DraftDrawer';
 import {
   ActOnPicked,
@@ -132,9 +128,10 @@ export function carryFindPeople(fromKey: string, userId: string, fallback?: Find
  * in one table: the warm path to each, how well they match, and an answer for every criterion.
  *
  * The button on someone new says what it does. Connect, when the student's own LinkedIn is connected and active on
- * their Orbit account and the row has a LinkedIn profile: one click sends a connection request (no note) and saves
- * them to People, and the row reads "Request sent, open". Otherwise Save: they are saved to People and nothing is
- * sent, and the row reads "Saved, open".
+ * their Orbit account and the row has a LinkedIn profile: it opens the connection request composer beside the button
+ * (ConnectComposer), with the note and the follow-up for when they accept filled in; its one button saves them to
+ * People and sends the request, and the row reads "Request sent, open". Otherwise Save: they are saved to People and
+ * nothing is sent, and the row reads "Saved, open".
  *
  * Picking several shows one button, "Act on 6", with what can be done with them: add them to the pipeline, write to
  * them on LinkedIn or by email (Send to many, where each message is read before anything goes), warm them up when
@@ -304,57 +301,38 @@ export function FindPeople({
   };
 
   /**
-   * Connect on one row: the server saves them and sends one LinkedIn connection request from the student's own
-   * LinkedIn. Whatever LinkedIn says, the row ends up saved and says what happened; a refusal is said in a toast and
-   * kept on the row.
+   * Connect on one row opens the composer beside its button: the note and the follow-up are filled in, and its one
+   * button sends (engine/connectRequest). Whatever LinkedIn says, someone saved on the way is saved, and the row says
+   * what happened.
    */
-  const connect = async (row: ResultRow) => {
-    if (!row.recommendationId) return;
-    setError(undefined);
-    const r = await connectSourced({ id: userId }, row.recommendationId);
-    if (!r.ok) {
-      // the call itself failed: the row keeps its button, and the server sends at most one request on a retry
-      setError(r.message);
-      return;
-    }
+  const [composing, setComposing] = useState<{ row: ResultRow; at?: HTMLElement }>();
+  const savedRow = (row: ResultRow, personId: string, requestedNow: boolean) =>
     change((s) => {
       const nextPicked = new Set(s.picked);
       nextPicked.delete(row.key);
-      const nextNotes = { ...(s.notes ?? {}) };
-      if (!r.sent && r.reason) nextNotes[row.key] = r.reason;
       return {
-        added: { ...s.added, [row.key]: r.person.id },
-        requested: { ...(s.requested ?? {}), ...(r.requested ? { [row.key]: true } : {}) },
-        notes: nextNotes,
+        added: { ...s.added, [row.key]: personId },
+        requested: { ...(s.requested ?? {}), ...(requestedNow ? { [row.key]: true } : {}) },
         picked: nextPicked,
       };
     });
-    if (r.sent)
-      toast.push({
-        text: `Connection request sent to ${r.person.displayName}. Saved to People.`,
-        tone: 'good',
-      });
-    else
-      toast.push({
-        text: r.reason ?? 'No connection request was sent. Saved to People instead.',
-        // a request already out, or someone already connected, is not a failure
-        tone:
-          r.code === 'already_requested' || r.code === 'already_connected' || r.code === 'can_message'
-            ? 'neutral'
-            : 'bad',
-        ttl: 9000,
-      });
+  const connected = (row: ResultRow, r: Extract<ConnectResult, { ok: true }>) => {
+    savedRow(row, r.personId, r.requested);
+    toast.push({ text: r.text, tone: 'good', ttl: 8000 });
   };
 
   /** A press of the button on a row: one at a time per row, however fast the clicks come. */
   const acting = useRef(new Set<string>());
-  const act = async (row: ResultRow, action: RowAction) => {
+  const act = async (row: ResultRow, action: RowAction, at?: HTMLElement) => {
+    if (action === 'connect') {
+      if (row.recommendationId) setComposing((c) => (c?.row.key === row.key ? c : { row, at }));
+      return;
+    }
     if (acting.current.has(row.key)) return;
     acting.current.add(row.key);
     setAdding(row.key);
     try {
-      if (action === 'connect') await connect(row);
-      else await add([row]);
+      await add([row]);
     } finally {
       acting.current.delete(row.key);
       setAdding((k) => (k === row.key ? undefined : k));
@@ -808,7 +786,7 @@ export function FindPeople({
             }}
             added={added}
             adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
-            onAdd={(row, action) => void act(row, action)}
+            onAdd={(row, action, at) => void act(row, action, at)}
             canConnect={canConnect}
             requested={requested}
             notes={notes}
@@ -817,6 +795,24 @@ export function FindPeople({
             onEmail={(row) => void email(row)}
             compact={embedded}
           />
+          {composing?.row.recommendationId && (
+            <ConnectComposer
+              key={composing.row.key}
+              who={{
+                recommendationId: composing.row.recommendationId,
+                name: composing.row.name,
+                title: composing.row.title,
+                company: composing.row.company,
+                headline: composing.row.headline,
+                linkedinUrl: composing.row.linkedinUrl,
+              }}
+              first={composing.row.name.split(/\s+/)[0] || composing.row.name}
+              anchor={composing.at}
+              onClose={() => setComposing(undefined)}
+              onSaved={(personId) => savedRow(composing.row, personId, false)}
+              onSent={(r) => connected(composing.row, r)}
+            />
+          )}
         </div>
       ) : null}
       {more && !busy ? (

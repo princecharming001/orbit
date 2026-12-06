@@ -106,6 +106,8 @@ export async function sendRequestWithoutNote(
   draftId: string,
   body: string,
   now = new Date(),
+  /** `alone`: keep `body` as it is, never joined by a follow-up kept with the note (the connect composer's rule) */
+  opts: { alone?: boolean } = {},
 ): Promise<BlankRequestResult> {
   const draft = await db.outbound.get(draftId);
   if (!draft || draft.userId !== user.id || draft.channel !== 'linkedin')
@@ -121,7 +123,8 @@ export async function sendRequestWithoutNote(
   // words are a message. A connection keeps the path below, which marks the message ready.
   if (!person.linkedinConnectedOn && (await messageableOnLinkedIn(person)))
     return { ok: false, error: `You can already message ${first} on LinkedIn. Send this as a message.` };
-  const words = await wordsToKeep(draft, body);
+  const words = opts.alone ? body : await wordsToKeep(draft, body);
+  if (opts.alone) await saveFollowUp(draft.personId, '', draft.id).catch(() => undefined);
   const way = await linkedInSendWay(user, person, draft.id, { now: true });
   if (!way.inApp) return { ok: false, error: way.text ?? 'Orbit cannot send LinkedIn requests from here.' };
   return isServerUser(user.id)

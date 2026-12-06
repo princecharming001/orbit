@@ -20,11 +20,11 @@ import { DraftEditor } from './DraftEditor';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
- * The owner's screen: a free LinkedIn student out of notes. A connection note to Jane Rhee, 200 of 200 characters,
- * came back "Not sent". The card now says why in plain words and offers one thing: "Send a request without a note",
- * which sends the request on that tap, keeps the note as the message for after Jane accepts, and puts her in
- * Warming up. "Copy note & open LinkedIn" stays the second way. An Orbit account, with the fake Orbit API: nothing
- * reaches LinkedIn.
+ * The owner's screen: a free LinkedIn student out of notes. A connection note to Jane Rhee that LinkedIn refuses for
+ * its monthly limit is remembered, and the same press sends the request again with no note, keeping the follow-up from
+ * the card's second box for after Jane accepts (the connect composer's rule). Known to be used up, the note box is
+ * greyed with one line and Send request goes bare. An Orbit account, with the fake Orbit API: nothing reaches
+ * LinkedIn.
  */
 
 const PERSON = '7c3e1f2a-4b5d-4e6f-8a9b-0c1d2e3f4a5b';
@@ -153,35 +153,39 @@ afterEach(async () => {
 });
 
 describe('a free LinkedIn account out of notes', () => {
-  it('the card says the note was refused, offers the request with no note first, and the note waits for Jane', async () => {
+  it('LinkedIn refuses the note: remembered, and the same press sends the request again with no note, the follow-up kept for Jane', async () => {
+    // the owner's rule (the connect composer): a note refused for the monthly limit is not a dead end on the card
     api.state.linkedin.sendError = 'linkedin_note_limit';
     const ui = await mount();
+    // the card has the two boxes of every connection request: the note, and the follow-up for when Jane accepts
+    const follow = (ui.q('draft-follow-up') as HTMLTextAreaElement).value;
+    expect(follow).toMatch(/^Thanks for connecting, Jane\./);
     await click(ui.button(/^Send request to Jane$/));
-    await until(() => /Not sent: LinkedIn did not take the note/.test(ui.text()), 'the reason');
-    expect(ui.text()).toContain('Free accounts can add a note to only a few requests a month.');
-    expect(ui.text()).not.toContain('would not take this message');
-    // one main action, the paste way second, and no "Try again" that would only fail again
-    expect(ui.q('draft-request-without-note')!.textContent).toBe('Send a request without a note');
-    expect(ui.q('draft-linkedin-paste')!.textContent).toBe('Copy note & open LinkedIn');
-    expect(ui.button(/^Try again$/)).toBeUndefined();
-    expect(await noteLimitKnown(user.id)).toBe(true);
-
-    await click(ui.q('draft-request-without-note'));
     await until(() => !!ui.q('draft-request-line'), 'the request line');
+    expect(await noteLimitKnown(user.id)).toBe(true);
+    // one line says what happened
+    await until(
+      () =>
+        !!document.body.textContent?.includes(
+          'You are out of connection notes on LinkedIn, so the request to Jane went without one. Your follow up goes about 5 minutes after Jane accepts.',
+        ),
+      'the line',
+    );
     // the same tap approved the kept words to go on their own a few minutes after Jane accepts (core afterAccept)
     expect(ui.q('draft-request-line')!.textContent).toBe(
       'Request sent. This sends on its own about 5 minutes after Jane accepts.',
     );
     // Jane's name opens her page
     expect(ui.q('draft-request-line')!.querySelector('a')!.getAttribute('href')).toBe(`/people/${PERSON}`);
-    // one request, the note kept with it: nothing more goes now, and the card has no Send while it waits
+    // one try with the note, one request with none: the follow-up alone is kept (the note never went)
+    expect(api.calls.filter((c) => c.route === '/drafts/approve')).toHaveLength(1);
     expect(connects()).toHaveLength(1);
-    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: NOTE } });
+    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: follow } });
     expect(api.state.linkedin.connects).toEqual([PERSON]);
     expect(ui.button(/^Send|^Try again$|without a note/)).toBeUndefined();
     expect(ui.text()).not.toContain('Not sent');
     expect(await db.outbound.get(draftId)).toMatchObject({ status: 'draft', error: DRAFT_AFTER_ACCEPT });
-    expect((await db.outbound.get(draftId))?.afterAccept?.hash).toBe(afterAcceptHash(NOTE));
+    expect((await db.outbound.get(draftId))?.afterAccept?.hash).toBe(afterAcceptHash(follow));
     // the card moved to Warming up, with the request on it
     await until(() => !!ui.text(), 'settled');
     const chat = await db.chats.get(CHAT);
@@ -190,14 +194,37 @@ describe('a free LinkedIn account out of notes', () => {
     ui.unmount();
   });
 
-  it('notes known to be used up: the request with no note comes first before anything fails, the note second', async () => {
+  it('notes known to be used up: the note box is greyed with one line, the follow-up stays, and Send request goes bare', async () => {
     await rememberNoteLimit(user.id);
     const ui = await mount();
-    expect(ui.q('draft-request-line')!.textContent).toBe(
-      'Your notes look used up this month. Send the request without one, and this goes about 5 minutes after Jane accepts.',
+    const note = ui.q('draft-note') as HTMLTextAreaElement;
+    expect(note.disabled).toBe(true);
+    expect(ui.q('connect-out-of-notes')!.textContent).toBe(
+      'You are out of connection notes on LinkedIn for now. This request goes without one.',
     );
-    expect(ui.q('draft-request-without-note')!.textContent).toBe('Send a request without a note');
-    expect(ui.q('draft-send-with-note')!.textContent).toBe('Send with the note');
+    expect((ui.q('draft-follow-up') as HTMLTextAreaElement).disabled).toBe(false);
+    expect(ui.q('draft-request-line')).toBeNull();
+    // one main button, no pasting of a note that cannot go
+    expect(ui.q('draft-request-without-note')!.textContent).toBe('Send request');
+    expect(ui.q('draft-linkedin-paste')).toBeNull();
+    expect(api.calls.some((c) => c.route === '/drafts/approve' || c.route === '/source/connect')).toBe(false);
+    const follow = (ui.q('draft-follow-up') as HTMLTextAreaElement).value;
+    await click(ui.q('draft-request-without-note'));
+    await until(() => !!ui.q('draft-request-line'), 'the request line');
+    expect(connects()).toHaveLength(1);
+    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: follow } });
+    expect(api.calls.some((c) => c.route === '/drafts/approve')).toBe(false);
+    ui.unmount();
+  });
+
+  it('notes used up some time ago: the quiet "Try a note anyway" opens the note box again, and nothing is sent', async () => {
+    await rememberNoteLimit(user.id);
+    const ui = await mount();
+    expect(ui.q('draft-send-with-note')!.textContent).toBe('Try a note anyway');
+    await click(ui.q('draft-send-with-note'));
+    await until(() => !(ui.q('draft-note') as HTMLTextAreaElement).disabled, 'the note open again');
+    expect(await noteLimitKnown(user.id)).toBe(false);
+    expect(ui.button(/^Send request to Jane$/)).toBeTruthy();
     expect(api.calls.some((c) => c.route === '/drafts/approve' || c.route === '/source/connect')).toBe(false);
     ui.unmount();
   });
@@ -221,7 +248,10 @@ describe('a free LinkedIn account out of notes', () => {
     );
     await click(ui.button(/^Save for when Jane accepts$/));
     await until(() => /Request sent\. This sends on its own/.test(ui.text()), 'the waiting line');
-    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: NOTE } });
+    // the note never went, so it is kept, with the follow-up from the card's second box after it (one message)
+    const kept = String((connects()[0]!.body.keep as { body: string }).body);
+    expect(connects()[0]!.body).toMatchObject({ personId: PERSON });
+    expect(kept.startsWith(`${NOTE}\n\nThanks for connecting, Jane.`)).toBe(true);
     expect(api.state.linkedin.connects).toEqual([PERSON]);
     expect(api.calls.some((c) => c.route === '/drafts/approve')).toBe(false);
     ui.unmount();
@@ -244,9 +274,8 @@ describe('a free LinkedIn account out of notes', () => {
   it('the server hears Jane accepted: the next sync turns the waiting note into a ready message on the same row', async () => {
     api.state.linkedin.sendError = 'linkedin_note_limit';
     const ui = await mount();
+    // the note is refused, and the same press sends the request with no note, the follow-up kept
     await click(ui.button(/^Send request to Jane$/));
-    await until(() => !!ui.q('draft-request-without-note'), 'the request button');
-    await click(ui.q('draft-request-without-note'));
     await until(() => !!ui.q('draft-request-line'), 'the waiting line');
     // the webhook's new relation on the server (sending/requests.ts readyAfterAccept), as the next pull carries it
     const kept = [...api.state.drafts.values()].find((d) => d.personId === PERSON)!;
@@ -363,10 +392,8 @@ describe('a tap within 5 minutes of the accept (an account)', () => {
     api.state.linkedin.sendError = 'linkedin_note_limit';
     const ui = await mount();
     await click(ui.button(/^Send request to Jane$/));
-    await until(() => !!ui.q('draft-request-without-note'), 'the request button');
-    api.state.linkedin.sendError = undefined;
-    await click(ui.q('draft-request-without-note'));
     await until(() => !!ui.q('draft-request-line'), 'the waiting line');
+    api.state.linkedin.sendError = undefined;
     const kept = [...api.state.drafts.values()].find((d) => d.personId === PERSON)!;
     // Jane accepted two minutes ago, and the message was not approved to go on its own: it waits for a tap
     const accepted = new Date(Date.now() - 2 * 60_000);

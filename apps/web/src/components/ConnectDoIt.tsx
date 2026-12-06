@@ -4,7 +4,7 @@
  *
  *   rest       Not now, Do it
  *   ask        "Warm up first?" with Warm up and Send now, only when a warm-up makes sense for them
- *   composing  the note and the message for after they accept, written, with one Send request (ConnectRequestBox)
+ *   composing  the note and the message for after they accept, written, with one Send request (ConnectComposer)
  *   sending    "Sending..." (with Undo while the send is still inside its short undo window)
  *   sent       "Request sent to Lena. Your follow-up goes about 5 minutes after Lena accepts." and a quiet See it link
  *   warming    "Warming up", and the tile leaves
@@ -25,7 +25,7 @@ import {
 } from '../engine/connectDoIt';
 import { undoQueued } from '../engine/send';
 import { cx } from '../ui';
-import { ConnectRequestBox } from './ConnectRequestBox';
+import { ConnectComposer } from './ConnectComposer';
 import { useStartWarmUp } from './StartWarmUp';
 import { type StripItem, TileBody } from './SuggestionStrip';
 
@@ -261,10 +261,16 @@ export function ConnectDoIt({
       );
     case 'composing':
       return body(
-        <ConnectRequestBox
-          request={phase.request}
-          onSend={(note, followUp) => sendRequest(phase.request, note, followUp)}
-          onCancel={() => void cancel(phase.request)}
+        <ConnectComposer
+          who={{ personId: person.id }}
+          first={phase.request.first}
+          inline
+          prepared={{
+            words: { note: phase.request.note, followUp: phase.request.followUp },
+            outOfNotes: phase.request.noteLimit,
+            onSend: (w) => sendRequest(phase.request, w.note || phase.request.note, w.followUp),
+          }}
+          onClose={() => void cancel(phase.request)}
         />,
         true,
       );

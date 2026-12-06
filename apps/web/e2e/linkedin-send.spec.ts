@@ -194,9 +194,10 @@ test.describe('LinkedIn messages on an Orbit account are sent in the app', () =>
 
 /**
  * The owner's case: a free LinkedIn student out of notes. Jane Rhee is not a connection, so a first message goes as a
- * connection request with the words as its note, and LinkedIn refuses the note. The card in Drafts says why in plain
- * words and offers one thing, "Send a request without a note": that tap sends the request with no note, keeps the
- * note as the message for after Jane accepts, and puts her in Warming up. Fake Orbit API and fake LinkedIn.
+ * connection request with the words as its note, and LinkedIn refuses the note. Orbit remembers the notes are used
+ * up, so the card in Drafts greys the note with one line (the connect composer's rule), keeps her words in the box for
+ * when Jane accepts, and offers one thing, "Send request": that tap sends the request with no note, keeps the words as
+ * the message for after Jane accepts, and puts her in Warming up. Fake Orbit API and fake LinkedIn.
  */
 const JANE = '3f6b8c1d-2e4a-4b7c-9d0e-1f2a3b4c5d6e';
 const JANE_CHAT = '4a7c9d2e-3f5b-4c8d-8e1f-2a3b4c5d6e7f';
@@ -256,16 +257,23 @@ test.describe('a free LinkedIn account out of notes', () => {
     // Drafts: the card that did not go
     await page.goto('inbox');
     const card = page.getByTestId('outbox-item').filter({ hasText: 'Jane Rhee' });
-    await expect(card).toContainText('Not sent: LinkedIn did not take the note.', { timeout: 30_000 });
+    await expect(card.getByTestId('connect-out-of-notes')).toHaveText(
+      'You are out of connection notes on LinkedIn for now. This request goes without one.',
+      { timeout: 30_000 },
+    );
     await expect(card).not.toContainText('would not take this message');
+    await expect(card.getByTestId('draft-note')).toBeDisabled();
+    // her words wait for when Jane accepts, and can still be changed
+    await expect(card.getByTestId('draft-follow-up')).toHaveValue(NOTE);
+    await expect(card.getByTestId('draft-follow-up')).toBeEnabled();
     const blank = card.getByTestId('draft-request-without-note');
-    await expect(blank).toHaveText('Send a request without a note');
-    await expect(card.getByTestId('draft-linkedin-paste')).toHaveText('Copy note & open LinkedIn');
+    await expect(blank).toHaveText('Send request');
+    await expect(card.getByTestId('draft-linkedin-paste')).toHaveCount(0);
     await expect(card.getByRole('button', { name: 'Try again' })).toHaveCount(0);
 
     await blank.click();
     await expect(
-      page.getByText('Request sent. Your message goes about 5 minutes after Jane accepts.'),
+      page.getByText('Request sent to Jane. Your follow up goes about 5 minutes after Jane accepts.'),
     ).toBeVisible({
       timeout: 20_000,
     });

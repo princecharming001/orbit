@@ -14,6 +14,7 @@ import { Check, ChevronDown, Loader2, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { InPanel } from '../../../components/BackLink';
+import { KeptFollowUpBox } from '../../../components/ConnectComposer';
 import { OutboxStatus } from '../../../components/DraftEditor';
 import { previewText } from '../../../components/previewText';
 import { DraftScheduledLine, ScheduleButton, useCanSchedule } from '../../../components/ScheduleSend';
@@ -289,6 +290,17 @@ export function DraftItem({
             disabled={sending || locked}
             onChange={(body) => onText({ ...text, body })}
           />
+          {asNote && person && (
+            // a connection request: the follow-up for when they accept, as in the connect composer
+            <KeptFollowUpBox
+              draftId={draft.id}
+              personId={person.id}
+              first={person.firstName || name.split(/\s+/)[0] || name}
+              company={person.currentOrganizationRaw}
+              disabled={sending || locked}
+              testId="send-list-follow-up"
+            />
+          )}
           {stillNeeds(draft).length ? (
             <p className="text-[12.5px] text-warn" data-testid="send-list-needs">
               Still needs: {stillNeeds(draft).join(', ')}

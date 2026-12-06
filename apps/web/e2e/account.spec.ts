@@ -639,7 +639,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(rows).toHaveCount(5);
     });
 
-    test('Discover, Find people: Connect sends one LinkedIn request and the row says so; Save only saves', async ({
+    test('Discover, Find people: Connect opens the composer and one press sends the note and keeps the follow-up; Save only saves', async ({
       page,
     }) => {
       const api = await signedIn(page);
@@ -705,34 +705,54 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(lena.getByTestId('find-add')).toHaveText('Connect');
       await expect(jonas.getByTestId('find-add')).toHaveText('Save');
       await expect(cy.getByTestId('find-add')).toHaveText('Save');
-      // one click (even a double one) sends one request, saves them, and the row says so
-      await rhea.getByTestId('find-add').dblclick();
-      await expect(rhea.getByRole('link', { name: 'Request sent, open' })).toBeVisible();
+      // Connect opens the composer by the row, both boxes filled in; nothing goes until Send request
+      await rhea.getByTestId('find-add').click();
+      const composer = page.getByTestId('connect-composer');
+      await expect(composer).toBeVisible();
+      await expect(composer).toContainText('Connect with Rhea');
+      await expect(composer.getByTestId('connect-note')).toHaveValue(/Rhea/);
+      await expect(composer.getByTestId('connect-follow-up')).toHaveValue(/Rhea/);
+      expect(api.calls.some((c) => c.route === '/source/add' || c.route === '/source/connect')).toBe(false);
+      if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/find-composer.png` });
+      const note = await composer.getByTestId('connect-note').inputValue();
+      const follow = await composer.getByTestId('connect-follow-up').inputValue();
+      // one press (even a double one) saves them, sends the note as the request, and keeps the follow-up
+      await composer.getByTestId('connect-send').dblclick();
+      await expect(rhea.getByRole('link', { name: 'Request sent, open' })).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('toasts')).toContainText(
-        'Connection request sent to Rhea Kapoor. Saved to People.',
+        'Request sent to Rhea. Your follow up goes about 5 minutes after Rhea accepts.',
       );
-      expect(api.calls.filter((c) => c.route === '/source/connect').map((c) => c.body)).toEqual([
-        { recommendationId: 'rec_a' },
+      await expect(composer).toHaveCount(0);
+      expect(api.calls.filter((c) => c.route === '/source/add').map((c) => c.body)).toEqual([
+        { recommendationIds: ['rec_a'] },
       ]);
-      expect(api.state.linkedin.connects).toEqual(['rec_a']);
-      // nothing else went: no draft was written or sent
-      expect(api.calls.some((c) => c.route.startsWith('/drafts/'))).toBe(false);
-      // LinkedIn refuses the next one: said in its own words, and they are saved instead
+      const approves = api.calls.filter((c) => c.route === '/drafts/approve');
+      expect(approves.map((c) => c.body.body)).toEqual([note, follow]);
+      expect(approves[1]!.body.afterAccept).toBeTruthy();
+      expect(api.calls.filter((c) => c.route === '/source/connect')).toHaveLength(0);
+      // LinkedIn refuses the next one, sent bare: said in its own words in the composer, and they are saved instead
       api.state.linkedin.connectError = 'weekly_limit';
       await lena.getByTestId('find-add').click();
+      await expect(composer.getByTestId('connect-note')).toHaveValue(/Lena/);
+      await composer.getByTestId('connect-note').fill('');
+      await composer.getByTestId('connect-follow-up').fill('');
+      await composer.getByTestId('connect-send').click();
       const refusal = "LinkedIn's weekly limit on connection requests is reached. Saved to People instead.";
-      await expect(page.getByTestId('toasts')).toContainText(refusal);
+      await expect(composer.getByTestId('connect-line')).toHaveText(refusal);
       await expect(lena.getByRole('link', { name: 'Saved, open' })).toBeVisible();
-      await expect(lena.getByTestId('find-open')).toHaveAttribute('title', refusal);
-      expect(api.state.linkedin.connects).toEqual(['rec_a']);
+      expect(api.calls.filter((c) => c.route === '/source/connect').map((c) => c.body)).toEqual([
+        { recommendationId: 'rec_b' },
+      ]);
       if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/find-connect.png` });
+      await page.keyboard.press('Escape');
+      await expect(composer).toHaveCount(0);
       // Save sends nothing
       api.state.linkedin.connectError = undefined;
       await jonas.getByTestId('find-add').click();
       await expect(jonas.getByRole('link', { name: 'Saved, open' })).toBeVisible();
       await expect(page.getByTestId('toasts')).toContainText('Saved Jonas Weber to People.');
-      expect(api.calls.filter((c) => c.route === '/source/connect')).toHaveLength(2);
-      expect(api.calls.find((c) => c.route === '/source/add')?.body).toEqual({
+      expect(api.calls.filter((c) => c.route === '/source/connect')).toHaveLength(1);
+      expect(api.calls.filter((c) => c.route === '/source/add').map((c) => c.body)).toContainEqual({
         recommendationIds: ['rec_c'],
         pipeline: false,
       });
