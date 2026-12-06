@@ -124,13 +124,22 @@ describe('the words', () => {
 });
 
 describe('Connect or Write', () => {
-  it('is decided in one place', () => {
+  it('is decided in one place, on the one LinkedIn rule', () => {
     const li = { linkedinUrl: 'https://www.linkedin.com/in/x' };
     expect(connectOrWrite(li)).toBe('connect');
     expect(connectOrWrite({ ...li, linkedinConnectedOn: '2025-01-01' })).toBe('write');
     expect(connectOrWrite({ ...li, connected: true })).toBe('write');
-    expect(connectOrWrite(li, [], { linkedinThread: true })).toBe('write');
-    expect(connectOrWrite(li, [{ connectionRequestedAt: '2026-11-01' }])).toBe('requested');
+    // a 2nd degree person who wrote to the student, or whom the student already writes to, is Write, never Connect
+    expect(connectOrWrite(li, { threads: [{ chatId: 'c1', inbound: 1, outbound: 0 }] })).toBe('write');
+    expect(connectOrWrite(li, { threads: [{ chatId: 'c1', inbound: 0, outbound: 2 }] })).toBe('write');
+    // one short unanswered message is a connection note LinkedIn shows as a chat: still Connect
+    expect(
+      connectOrWrite(li, { threads: [{ chatId: 'c1', inbound: 0, outbound: 1, longestOutbound: 120 }] }),
+    ).toBe('connect');
+    expect(connectOrWrite(li, { chats: [{ connectionRequestedAt: '2026-11-01' }] as never })).toBe(
+      'requested',
+    );
+    expect(connectOrWrite(li, { requestIn: true })).toBe('accept');
     expect(connectOrWrite({})).toBe('none');
   });
 });

@@ -1,9 +1,10 @@
 /**
  * Paste a job link, get the plan (plan 23 §4.1). From a posting (or a company alone), Orbit picks up to three people
- * who can get the student in, one per role: someone who recruits for it, someone on the team, and someone who leads
- * it. Each comes with the way in the Map shows (the student's own tie, a warm route through someone, or cold), a day
- * (the strongest direct tie today, a warm intro ask two days on, the person who leads the team after the first one
- * replies) and the draft that fits the route. Nothing is drafted until the student says so, and nothing is sent
+ * who can get the student in: the three strongest ways into the company, the same ones in the same order as the Map's
+ * "Best ways in" (engine/waysIn.ts), each said as what they are to the posting (someone who recruits for it, someone
+ * on the team, someone who leads it). Each comes with the way in the Map shows (the student's own tie, a warm route
+ * through someone, or cold), a day (the best path today, the next ones after it, the person who leads the team after
+ * the first one replies) and the draft that fits the route. Nothing is drafted until the student says so, and nothing is sent
  * without their approval.
  *
  * The picking is pure (`planPicks`), over the company list the company page shows (engine/graph.ts companyPeople), so
@@ -11,7 +12,6 @@
  */
 import {
   type CoffeeChat,
-  DIRECT_TIE_SCORE,
   functionOf,
   normalizeCompany,
   type PostingInfo,
@@ -31,6 +31,7 @@ import { type CompanyPerson, type CompanyTeam, reachCompany, teamOf } from './gr
 import { addLinkedInFound, type FoundView, linkedInLookupReady, rememberFound } from './linkedinSearch';
 import { addTarget, findTarget, proposedTarget } from './targets';
 import { chainWhyFor } from './warmIntros';
+import { strongestWaysIn } from './waysIn';
 
 const DAY = 86_400_000;
 /** Stages that mean the student is already talking with them: shown as "already in your pipeline", never redrafted. */
@@ -212,9 +213,16 @@ function pipelineLine(chat: PlanInput['chats'][number], now: Date, tz?: string):
 }
 
 /**
- * The picks: one per role (recruiter, team, manager), the best route first and an alum ahead in a tie, never someone
- * who asked not to be contacted, who declined, who is already in the pipeline, or who is in another plan this week.
- * With a role nobody fills, the best remaining person there takes the slot under their own role. Then the days.
+ * The picks: the three strongest ways into the company, in the order the Map's company panel shows them under "Best
+ * ways in" (engine/waysIn.ts strongestWaysIn, the one list both read): writing to someone there the student really
+ * knows, or an introduction through someone they really know, strongest first. The first step is the best path; the
+ * next ones are the fallbacks. Someone the student knows only slightly comes after every warmer way, and only when
+ * what they do is what the student is going for. With slots still open, a person there saved to contact (no way to
+ * them yet) fills a role nobody above holds: a recruiter, someone on the team, someone who leads it.
+ *
+ * Never someone who asked not to be contacted, who declined, who is already in the pipeline, or who is in another plan
+ * this week. A name the posting itself gives keeps a place in the plan (the last one, unless their own path earns a
+ * higher one). Each pick says what they are to the posting (recruiter, team, manager, alum); then the days.
  */
 export function planPicks(input: PlanInput): Picks {
   const { posting, now } = input;
@@ -234,112 +242,103 @@ export function planPicks(input: PlanInput): Picks {
     free.push(c);
   }
   const fns = fitTeams(posting, input.fitRole);
-  // the student's own tie to them, out of 100 as every list shows it: a Warm tie or closer is someone they know
-  const knowsWell = (c: CompanyPerson) =>
-    c.route.kind === 'direct' && c.route.score >= DIRECT_TIE_SCORE / 100;
   // what they do is what the student is going for: the posting's or the goals' function (a recruiter fits any)
   const related = (c: CompanyPerson) =>
     fns.size === 0 ||
     c.team === 'recruiting' ||
     fns.has(c.team) ||
     fns.has(functionOf(c.person.currentTitle) as CompanyTeam);
-  // a route of three hops asks a first person who does not know them: a shorter route comes before it
-  const longChain = (c: CompanyPerson) => Math.max(0, (c.route.path?.hops.length ?? 0) - 2);
-  // a strong tie of the student's own comes first (a warm route never outranks it), then whoever is on the
-  // posting's team, then a shorter route, then the best route, an alum ahead in a tie
-  const strong = (c: CompanyPerson) => (c.route.kind === 'direct' && c.route.score >= 0.6 ? 1 : 0);
-  const rank = (a: CompanyPerson, b: CompanyPerson) =>
-    strong(b) - strong(a) ||
-    teamFit(b, posting) - teamFit(a, posting) ||
-    longChain(a) - longChain(b) ||
-    b.route.score - a.route.score ||
-    Number(b.alum) - Number(a.alum) ||
-    a.person.displayName.localeCompare(b.person.displayName);
   const named = (c: CompanyPerson, list: string[] | undefined) =>
     (list ?? []).some((n) => sameName(n, c.person.displayName));
-  const chosen: { c: CompanyPerson; role: TargetPlanStep['role'] }[] = [];
+  /** the role the posting itself names them in */
+  const namedAs = (c: CompanyPerson): TargetPlanStep['role'] | undefined =>
+    named(c, posting.namesOnPage?.recruiters)
+      ? 'recruiter'
+      : named(c, posting.namesOnPage?.managers)
+        ? 'manager'
+        : undefined;
+  type Chosen = { c: CompanyPerson; role: TargetPlanStep['role']; fits: boolean };
+  const chosen: Chosen[] = [];
   const taken = new Set<string>();
-  const usedVia = new Set<string>();
-  const missing: TargetPlanStep['role'][] = [];
+  /** What they are to the posting: the role it names them in, a role their title fills (one nobody above holds first). */
+  const pick = (c: CompanyPerson, as?: TargetPlanStep['role']) => {
+    const roles = roleOf(c, posting, input.fitRole);
+    const held = new Set(chosen.map((x) => x.role));
+    const role =
+      as ??
+      namedAs(c) ??
+      roles.find((r) => r !== 'alum' && !held.has(r)) ??
+      roles.find((r) => r !== 'alum') ??
+      (c.alum ? ('alum' as const) : undefined);
+    taken.add(c.person.id);
+    chosen.push({ c, role: role ?? 'team', fits: !!role });
+  };
+  // the ways in, strongest first: the same list, in the same order, as the Map's "Best ways in". A slight tie in a
+  // function the student is not going for is no step of a plan: a marketing associate they are only connected to is
+  // not a message of a software student's week
+  const ways = strongestWaysIn(free)
+    .ways.filter((w) => !w.slight || related(w.entry) || !!namedAs(w.entry))
+    .map((w) => w.entry);
+  for (const c of ways.slice(0, 3)) pick(c);
+  // slots still open: someone there with no way to them yet (saved to contact) who fills a role nobody above holds
+  const teamFirst = (a: CompanyPerson, b: CompanyPerson) =>
+    Number(!!namedAs(b)) - Number(!!namedAs(a)) ||
+    teamFit(b, posting) - teamFit(a, posting) ||
+    Number(b.alum) - Number(a.alum) ||
+    a.person.displayName.localeCompare(b.person.displayName);
   for (const role of ['recruiter', 'team', 'manager'] as const) {
-    // a name the posting itself gives wins its role
-    const list =
-      role === 'recruiter'
-        ? posting.namesOnPage?.recruiters
-        : role === 'manager'
-          ? posting.namesOnPage?.managers
-          : undefined;
-    const cands = free
+    if (chosen.length >= 3) break;
+    if (chosen.some((x) => x.role === role)) continue;
+    const cold = free
       .filter(
         (c) =>
-          !taken.has(c.person.id) && (roleOf(c, posting, input.fitRole).includes(role) || named(c, list)),
+          c.route.kind === 'cold' &&
+          !taken.has(c.person.id) &&
+          (namedAs(c) === role || (!namedAs(c) && roleOf(c, posting, input.fitRole).includes(role))),
       )
-      .sort((a, b) => Number(named(b, list)) - Number(named(a, list)) || rank(a, b));
-    // one introducer is not asked for three intros at once: someone else's route first, when there is one
-    const pick = cands.find((c) => !c.route.via || !usedVia.has(c.route.via.id)) ?? cands[0];
-    if (!pick) {
-      missing.push(role);
-      continue;
-    }
-    taken.add(pick.person.id);
-    if (pick.route.via) usedVia.add(pick.route.via.id);
-    chosen.push({ c: pick, role });
+      .sort(teamFirst)[0];
+    if (cold) pick(cold, role);
   }
-  // a role nobody fills: the best remaining way in takes the slot, alumni first, under what they are
-  for (const _ of missing) {
-    // never someone in a function the student is not going for unless they know them well: a marketing associate
-    // with a faint tie is not the first message of a software student's week
-    const rest = free
-      .filter((c) => !taken.has(c.person.id) && c.route.kind !== 'cold' && (related(c) || knowsWell(c)))
-      .sort(
-        (a, b) => Number(related(b)) - Number(related(a)) || Number(b.alum) - Number(a.alum) || rank(a, b),
-      );
-    const pick = rest.find((c) => !c.route.via || !usedVia.has(c.route.via.id)) ?? rest[0];
-    if (!pick) break;
-    taken.add(pick.person.id);
-    if (pick.route.via) usedVia.add(pick.route.via.id);
-    const r = roleOf(pick, posting, input.fitRole);
-    chosen.push({ c: pick, role: pick.alum ? 'alum' : (r[0] ?? 'team') });
+  // a name the posting itself gives is in the plan: in place of the last pick it does not name, never the first
+  for (const c of free) {
+    if (!namedAs(c) || taken.has(c.person.id)) continue;
+    let at = chosen.length;
+    if (at >= 3) for (at = chosen.length - 1; at > 0 && namedAs(chosen[at]!.c); ) at--;
+    if (at <= 0 && chosen.length >= 3) continue;
+    if (at < chosen.length) taken.delete(chosen.splice(at, 1)[0]!.c.person.id);
+    pick(c);
   }
-  // the days: the strongest tie of the student's own today, a warm ask two days on, the one who leads the team after
-  // a reply. A faint tie never leads: the first message of the week goes to someone they know (a Warm tie or closer),
-  // else to the best way in by the number it shows
-  const known = chosen.filter((x) => knowsWell(x.c)).sort((a, b) => b.c.route.score - a.c.route.score);
-  const bestWay = [...chosen].sort((a, b) => b.c.route.score - a.c.route.score);
-  const lead =
-    known.find((x) => x.role !== 'manager') ??
-    known[0] ??
-    bestWay.find((x) => x.role !== 'manager') ??
-    bestWay[0];
-  const steps: TargetPlanStep[] = chosen.map(({ c, role }) => {
-    const isLead = lead?.c.person.id === c.person.id;
+  // the days, in the order of the picks: the best path today, the next ones after it (a note of the student's own the
+  // next day, an intro ask two days on, never before the pick above it), the one who leads the team after a reply
+  const lead = chosen[0];
+  let last = 0;
+  const steps: TargetPlanStep[] = chosen.map(({ c, role, fits }, i) => {
     const draft: TargetPlanStep['draft'] =
       c.route.kind === 'warm' ? 'intro_request' : c.route.kind === 'cold' ? 'warm_up' : 'outreach';
     let when: TargetPlanStep['when'];
-    if (isLead) when = { kind: 'today', at: now.toISOString() };
+    if (i === 0) when = { kind: 'today', at: now.toISOString() };
     else if (role === 'manager' && lead)
       when = { kind: 'after_reply', at: addDays(now, 5).toISOString(), afterPersonId: lead.c.person.id };
-    else if (c.route.kind === 'warm') when = { kind: 'on', at: addDays(now, 2).toISOString() };
-    else when = { kind: 'on', at: addDays(now, 1).toISOString() };
+    else {
+      last = Math.max(last, c.route.kind === 'warm' ? 2 : 1);
+      when = { kind: 'on', at: addDays(now, last).toISOString() };
+    }
     return {
       personId: c.person.id,
       role,
-      roleText: roleText(
-        role,
-        c,
-        posting,
-        named(c, role === 'recruiter' ? posting.namesOnPage?.recruiters : posting.namesOnPage?.managers),
-      ),
+      // someone whose title fills no role of the posting is said as that: they work there
+      roleText: fits ? roleText(role, c, posting, !!namedAs(c)) : 'works there',
       route: stepRoute(c),
       when,
       draft,
       status: when.kind === 'after_reply' ? 'held' : 'proposed',
     };
   });
-  // in the order they go out
-  const order = (s: TargetPlanStep) => (s.when.kind === 'today' ? 0 : s.when.kind === 'on' ? 1 : 2);
-  steps.sort((a, b) => order(a) - order(b) || a.when.at.localeCompare(b.when.at));
+  // the steps stay in the picks' own order, strongest first, as the Map lists them: each says its own day
   const reachable = free.filter((c) => c.route.kind !== 'cold' && !taken.has(c.person.id)).length;
+  const missing = (['recruiter', 'team', 'manager'] as const).filter(
+    (r) => !chosen.some((x) => x.role === r),
+  );
   return { steps, inPipeline, more: reachable, missing: steps.length >= 3 ? [] : missing };
 }
 

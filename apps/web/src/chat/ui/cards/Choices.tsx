@@ -1,4 +1,7 @@
 /**
+ * Tap-to-answer pills. In a chat turn the model's own suggestions are drawn by the turn, in one row with the steps
+ * its cards offer (Suggestions.tsx); this is the same row for a card drawn on its own, and for a question a card asks.
+ *
  * Tap-to-answer pills under an assistant message. A tap sends the option's message as the student's next turn. The
  * pills wait while a turn runs; once the student has sent anything later they are gone: the option they tapped stays
  * as a quiet "You chose" line, and when they typed their own words instead nothing is left behind, so there is never
@@ -6,7 +9,6 @@
  */
 import { Check } from 'lucide-react';
 import { createContext, useContext, useRef } from 'react';
-import { cx } from '../../../ui';
 import type { ChoiceOption } from '../../types';
 import type { CardActions } from './ResultCard';
 
@@ -20,6 +22,10 @@ export interface ChoicesState {
   /** the first question back in this turn: a second one about the same ask is not shown again */
   firstClarify?: string;
 }
+
+/** One suggestion pill: the model's own choices and a card's steps under a turn look the same. */
+export const CHOICE_PILL =
+  'glass glass-hover type-chip rounded-[6px] min-h-10 px-4 text-ink-2 hover:text-ink text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none max-w-full';
 
 /** Provided by the thread for each assistant turn; the default is a live, idle thread. */
 export const ChoicesContext = createContext<ChoicesState>({ running: false });
@@ -60,9 +66,7 @@ export function Choices({
         <button
           key={o.label}
           type="button"
-          className={cx(
-            'glass glass-hover type-chip rounded-[6px] min-h-10 px-4 text-ink-2 hover:text-ink text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none max-w-full',
-          )}
+          className={CHOICE_PILL}
           disabled={running}
           data-testid="choice-pill"
           onClick={() => {

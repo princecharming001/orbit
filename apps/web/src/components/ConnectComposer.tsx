@@ -34,6 +34,7 @@ import {
   type ConnectResult,
   type ConnectState,
   type ConnectWho,
+  type ConnectWords,
   connectOrWriteFor,
   connectState,
   connectWords,
@@ -126,13 +127,15 @@ export function ConnectFields({
           <label htmlFor={noteId} className={cx('text-[13px] font-medium', outOfNotes && 'text-ink-3')}>
             {noteLabel}
           </label>
-          {noteAside ?? counter}
+          {noteAside ?? (outOfNotes ? null : counter)}
         </div>
         <Textarea
           id={noteId}
           value={note}
           onChange={(e) => onNote(e.target.value)}
           disabled={outOfNotes}
+          // a note is at most what a free account takes; the draft card shows the count and cuts it at a sentence
+          maxLength={flat ? undefined : LINKEDIN_NOTE_TARGET}
           rows={flat ? 3 : 4}
           autoFocus={autoFocusNote && !outOfNotes}
           placeholder="No note"
@@ -201,8 +204,21 @@ function placeBeside(anchor: HTMLElement | null | undefined, height: number): CS
 }
 
 /**
+ * Words already written by a flow of its own (the suggestion tile's Do it, engine/connectDoIt.ts): the composer shows
+ * them and hands the press back, instead of writing and sending through engine/connectRequest itself.
+ */
+export interface PreparedWords {
+  words: ConnectWords;
+  outOfNotes: boolean;
+  /** Send request, with the words as they stand */
+  onSend: (words: ConnectWords) => void;
+  busy?: boolean;
+}
+
+/**
  * The composer. `anchor`: the button it opens beside (a table row); `inline`: in the flow of a card instead. On a
- * phone either one opens as a sheet from the bottom.
+ * phone either one opens as a sheet from the bottom. `prepared`: the words come from the caller, and Send request is
+ * the caller's to carry out; Cancel (onClose) takes the header's place.
  */
 export function ConnectComposer({
   who,
@@ -212,6 +228,7 @@ export function ConnectComposer({
   onClose,
   onSent,
   onSaved,
+  prepared,
   testId = 'connect-composer',
 }: {
   who: ConnectWho;
@@ -224,6 +241,7 @@ export function ConnectComposer({
   onSent?: (r: Extract<ConnectResult, { ok: true }>) => void;
   /** a search row was saved to People on the way, whatever happened next */
   onSaved?: (personId: string) => void;
+  prepared?: PreparedWords;
   testId?: string;
 }) {
   const { user } = useSession();
@@ -232,10 +250,12 @@ export function ConnectComposer({
   const floating = !inline || sheet;
   // a search row becomes someone in People on the first press; a second press is for that person
   const [target, setTarget] = useState<ConnectWho>(who);
-  const [note, setNote] = useState('');
-  const [followUp, setFollowUp] = useState('');
-  const [filled, setFilled] = useState(false);
-  const [state, setState] = useState<ConnectState>();
+  const [note, setNote] = useState(prepared?.words.note ?? '');
+  const [followUp, setFollowUp] = useState(prepared?.words.followUp ?? '');
+  const [filled, setFilled] = useState(!!prepared);
+  const [state, setState] = useState<ConnectState | undefined>(
+    prepared ? { outOfNotes: prepared.outOfNotes } : undefined,
+  );
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
   // two fast presses land before the button is drawn as busy: the second one sends nothing
@@ -246,7 +266,7 @@ export function ConnectComposer({
   // both boxes at once from the template, then the model's words if they come before the student types
   // biome-ignore lint/correctness/useExhaustiveDependencies: filled once per composer, for who it opened on
   useEffect(() => {
-    if (!user) return;
+    if (!user || prepared) return;
     let live = true;
     const me = user as User;
     void connectWords(me, who)
@@ -280,6 +300,7 @@ export function ConnectComposer({
   };
 
   const send = async () => {
+    if (prepared) return prepared.onSend({ note: state?.outOfNotes ? '' : note, followUp });
     if (!user || pressed.current) return;
     pressed.current = true;
     setSending(true);
@@ -354,8 +375,9 @@ export function ConnectComposer({
       size="sm"
       className="max-sm:h-11 max-sm:w-full"
       onClick={() => void send()}
-      loading={sending}
-      disabled={!filled || !!block || !state}
+      loading={sending || !!prepared?.busy}
+      // the tile's flow sends a note with every request it can (a bare one goes when the notes are used up)
+      disabled={!filled || !!block || !state || (!!prepared && !state.outOfNotes && !note.trim())}
       data-testid="connect-send"
     >
       Send request
@@ -364,18 +386,20 @@ export function ConnectComposer({
 
   const body = (
     <>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="text-[14px] font-semibold">Connect with {first}</h2>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="-mr-1.5 inline-flex h-8 w-8 items-center justify-center rounded-[6px] text-ink-3 hover:bg-canvas-2 hover:text-ink max-sm:h-11 max-sm:w-11"
-          data-testid="connect-close"
-        >
-          <X size={16} aria-hidden />
-        </button>
-      </div>
+      {!prepared && (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-[14px] font-semibold">Connect with {first}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="-mr-1.5 inline-flex h-8 w-8 items-center justify-center rounded-[6px] text-ink-3 hover:bg-canvas-2 hover:text-ink max-sm:h-11 max-sm:w-11"
+            data-testid="connect-close"
+          >
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      )}
       <ConnectFields
         first={first}
         note={note}
@@ -395,7 +419,20 @@ export function ConnectComposer({
           {line}
         </p>
       )}
-      <div className="mt-3 flex items-center justify-end gap-2">{main}</div>
+      <div className={cx('mt-3 flex items-center gap-2', prepared ? 'justify-between' : 'justify-end')}>
+        {prepared && (
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={prepared.busy}
+            className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink disabled:opacity-60 max-sm:min-h-11"
+            data-testid="connect-cancel"
+          >
+            Cancel
+          </button>
+        )}
+        {main}
+      </div>
     </>
   );
 

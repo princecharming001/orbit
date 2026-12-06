@@ -4,6 +4,7 @@
  */
 import type {
   GoalKind,
+  Person,
   SourceConnectCode,
   SourcedCandidate,
   SourceEmailResponse,
@@ -12,6 +13,7 @@ import type {
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi, isAccountMode, isServerUser, NO_SERVER, SIGN_IN_FIRST } from '../integrations/orbitApi';
+import { messageableAmong } from './linkedinReach';
 import { blockForStatus } from './linkedinSendWords';
 import { freshLinkedinStatus, pullNow, serverIdOf } from './serverSync';
 
@@ -194,8 +196,8 @@ export async function canConnectOnLinkedIn(user: Pick<User, 'id'>): Promise<bool
 }
 
 /**
- * The people, of these, with a connection request waiting: one went from Connect (their chat says when) and they are
- * not a connection yet.
+ * The people, of these, with a connection request waiting: one went from Connect (their chat says when) and LinkedIn
+ * does not let the student write to them yet (not a connection, no open conversation).
  */
 export async function requestsWaiting(personIds: string[]): Promise<Set<string>> {
   const out = new Set<string>();
@@ -204,10 +206,10 @@ export async function requestsWaiting(personIds: string[]): Promise<Set<string>>
   const asked = [
     ...new Set(chats.filter((c) => c.connectionRequestedAt && !c.archivedAt).map((c) => c.personId)),
   ];
-  const people = await db.people.bulkGet(asked);
-  asked.forEach((id, i) => {
-    if (people[i] && !people[i]!.linkedinConnectedOn) out.add(id);
-  });
+  const people = (await db.people.bulkGet(asked)).filter((p): p is Person => !!p);
+  // someone who wrote back without accepting is not waited on: the student can write to them (linkedin/reach.ts)
+  const open = await messageableAmong(people);
+  for (const p of people) if (!open.has(p.id)) out.add(p.id);
   return out;
 }
 

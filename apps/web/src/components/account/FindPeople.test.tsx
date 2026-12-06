@@ -1086,6 +1086,11 @@ describe('Find people: adding and emails', () => {
     await pressEscape();
     expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([false, false, false]);
     expect($('find-act')).toBeNull();
+    // Escape also clears from the circle just ticked, which keeps the focus after the click (it is not a text box)
+    await click($$('find-pick')[1]!);
+    $$('find-pick')[1]!.focus();
+    await pressEscape();
+    expect($$('find-pick').map((b) => (b as HTMLInputElement).checked)).toEqual([false, false, false]);
     // unticking clears one as well
     await click($$('find-pick')[2]!);
     await click($$('find-pick')[2]!);

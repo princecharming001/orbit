@@ -3,6 +3,7 @@ import type {
   DraftWrite,
   EmailMessage,
   EmailThread,
+  LinkedInFacts,
   OutboundMessage,
   OutboundStatus,
   Person,
@@ -17,6 +18,7 @@ import {
   afterAcceptHash,
   afterAcceptState,
   afterAcceptTapLine,
+  canMessageOnLinkedIn,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   declineReengage,
@@ -63,6 +65,7 @@ import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
 import { linkedInSendActive, linkedInSendWay, sendLinkedInLive } from './linkedinLive';
+import { linkedinReachFor, messageableAmong, messageableOnLinkedIn } from './linkedinReach';
 import {
   blockForStatus,
   LINKEDIN_BLOCKS,
@@ -500,44 +503,35 @@ function issueText(code: string, detail: string, person: Person): string {
   }
 }
 
-type ChatEvidence = Pick<
-  CoffeeChat,
-  'stage' | 'outreachChannel' | 'lastInboundAt' | 'completedAt' | 'followedUpAt'
->;
-
 /**
- * Did they answer this chat that started on LinkedIn? Its stage says so while it is in an answered stage or Nurturing
- * (only answered chats get there), and its dates say so after it moves on, for example to Archived.
- */
-function answeredOnLinkedin(c: ChatEvidence): boolean {
-  if (c.outreachChannel !== 'linkedin') return false;
-  return (
-    ANSWERED_STAGES.includes(c.stage) ||
-    c.stage === 'nurturing' ||
-    !!c.lastInboundAt ||
-    !!c.completedAt ||
-    !!c.followedUpAt
-  );
-}
-
-/**
- * Is this LinkedIn message a connection note? It is unless they are a connection: in the imported connections, or they
- * ever answered a chat that started on LinkedIn (they accepted the request, so LinkedIn lets the student message them).
- * A note goes with Connect, Add a note, and LinkedIn caps it at 300 characters, whatever kind of message it is.
+ * Is this LinkedIn message a connection note? It is unless LinkedIn lets the student write to them (the one rule,
+ * core linkedin/reach.ts): a 1st degree connection, or anyone with an open LinkedIn conversation, whatever their
+ * degree. A note goes with Connect, Add a note, and LinkedIn caps it at 300 characters, whatever kind of message it is.
  */
 export function isConnectionNote(
   msg: Pick<OutboundMessage, 'channel'>,
-  person?: Pick<Person, 'linkedinConnectedOn'>,
-  chats: ChatEvidence[] = [],
+  person?: Partial<Pick<Person, 'linkedinConnectedOn' | 'linkedinUrl' | 'linkedinSlug' | 'linkedinMemberId'>>,
+  facts: LinkedInFacts = {},
 ): boolean {
-  if (msg.channel !== 'linkedin' || person?.linkedinConnectedOn) return false;
-  return !chats.some(answeredOnLinkedin);
+  if (msg.channel !== 'linkedin') return false;
+  return !canMessageOnLinkedIn(person, facts);
+}
+
+/** The follow-up kept for after this draft's connection request (engine/afterAccept.ts), let go. */
+async function dropKeptFollowUp(msg: Pick<OutboundMessage, 'id' | 'personId'>): Promise<void> {
+  try {
+    const { followUpFor, saveFollowUp } = await import('./afterAccept');
+    const kept = await followUpFor(msg.personId);
+    if (kept?.noteDraftId === msg.id) await saveFollowUp(msg.personId, '', msg.id);
+  } catch {
+    // never a reason a send does not go
+  }
 }
 
 /** Whether this LinkedIn message would go as a connection note (capped at 300 characters), not a message. */
 export async function connectionNoteFor(msg: OutboundMessage, person: Person): Promise<boolean> {
-  if (msg.channel !== 'linkedin' || person.linkedinConnectedOn) return false;
-  return isConnectionNote(msg, person, await db.chats.where('personId').equals(person.id).toArray());
+  if (msg.channel !== 'linkedin') return false;
+  return !(await messageableOnLinkedIn(person));
 }
 
 /**
@@ -1167,6 +1161,9 @@ export async function approveAndSend(
       ok: false,
       error: `Your request to ${person.firstName || person.displayName} is still waiting. Send this once they accept.`,
     };
+  // a plain message (to a connection, or into a conversation already open) has no connect step: a follow-up kept
+  // for "when they accept" from an earlier look at this draft as a note is let go, so it is never drafted later
+  if (msg.channel === 'linkedin' && !(await connectionNoteFor(msg, person))) await dropKeptFollowUp(msg);
   // with pacing off (core PACING_ENABLED) a time is only ever one the student picked, and only for an email
   if (opts.scheduleAt && !PACING_ENABLED) {
     const refused = pickedTimeProblem(msg, opts.scheduleAt, !!opts.pickedTime, now);
@@ -1982,9 +1979,13 @@ async function invitesToday(userId: string, now: Date, zone: string): Promise<nu
         paceDay(new Date(o.sentAt), zone) === today,
     )
     .toArray();
-  const people = await db.people.bulkGet([...new Set(rows.map((o) => o.personId))]);
-  const notConnected = new Set(people.filter((p) => p && !p.linkedinConnectedOn).map((p) => p!.id));
-  return rows.filter((o) => notConnected.has(o.personId)).length;
+  const people = (await db.people.bulkGet([...new Set(rows.map((o) => o.personId))])).filter(
+    (p): p is Person => !!p,
+  );
+  // a message to someone the student can write to (a connection, or an open conversation) was no request
+  const messageable = await messageableAmong(people);
+  const known = new Set(people.map((p) => p.id));
+  return rows.filter((o) => known.has(o.personId) && !messageable.has(o.personId)).length;
 }
 
 /**
@@ -2216,8 +2217,11 @@ async function deliverLinkedIn(
   now: Date,
   fail: (error: string) => Promise<{ ok: false; error: string }>,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const invite = await connectionNoteFor(msg, person);
-  const r = await sendLinkedInLive(user, person, msg.bodyFinal!, invite);
+  // the one rule (core linkedin/reach.ts): a message, into the conversation already open with them when there is
+  // one, or a connection request with the note
+  const reach = await linkedinReachFor(person);
+  const invite = !reach.messageable;
+  const r = await sendLinkedInLive(user, person, msg.bodyFinal!, invite, reach.chatId);
   if (!r.ok) {
     // this month's notes are used up: the next note offers the request with no note first
     if (r.code === 'note_limit') await rememberNoteLimit(user.id, now);

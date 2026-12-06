@@ -58,7 +58,7 @@ test.describe('the company page', () => {
     expect(await page.getByTestId('company-page').innerText()).not.toMatch(/[–—]/);
   });
 
-  test('Set as target shows the application chips; Ask on a warm row lands on the intro card', async ({
+  test('Set as target makes the plan and drops the button; Ask on a warm row lands on the intro card', async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -84,11 +84,10 @@ test.describe('the company page', () => {
     await page.goto(`companies/${orgId}`);
     await expect(page.getByTestId('company-set-target')).toBeVisible();
     await page.getByTestId('company-set-target').click();
-    const target = page.getByTestId('company-page').getByTestId('company-target');
-    await expect(target).toBeVisible();
-    await expect(target.getByRole('button', { name: 'Researching' })).toHaveAttribute('aria-pressed', 'true');
-    await target.getByRole('button', { name: 'Applied' }).click();
-    await expect(target.getByRole('button', { name: 'Applied' })).toHaveAttribute('aria-pressed', 'true');
+    // the target is made and its plan shows; the manual status row is gone on purpose (Orbit works out where it stands)
+    await expect(page.getByText('Who to write first')).toBeVisible();
+    await expect(page.getByTestId('company-set-target')).toHaveCount(0);
+    await expect(page.getByTestId('company-target')).toHaveCount(0);
     // a warm row somewhere in the demo: its button asks the first person on the route
     await openStripe(page);
     const ask = page.getByTestId('company-person-action').filter({ hasText: /^Ask / }).first();

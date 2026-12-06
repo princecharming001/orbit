@@ -2,9 +2,10 @@ import { expect, type Page, test } from '@playwright/test';
 import { loadDemo } from './helpers';
 
 /**
- * Plan 42: a card's button does its work beside the chat, not as another message in it. "Write to Lena", "Ask Arnav
+ * Plan 42: a card's step does its work beside the chat, not as another message in it. "Write to Lena", "Ask Arnav
  * for an intro", "Find warm routes" run at once and open their card in the side panel: the thread gets no new turn,
- * the step reads as done, and tapping it again opens the same card instead of writing a second one. The real engine
+ * the step reads as done, and tapping it again opens the same card instead of writing a second one. A card's steps
+ * are the suggestion pills under its answer. The real engine
  * in router mode on the demo account. CHAT_SHOTS_DIR, when set, receives chat-panel-*.png.
  */
 const SHOTS = process.env.CHAT_SHOTS_DIR;
@@ -50,6 +51,8 @@ async function pickTwo(page: Page) {
   return list;
 }
 const turns = (page: Page) => page.getByTestId('turn-user');
+/** The row of suggestion pills under the newest answer: the model's own and the steps its cards offer. */
+const suggestions = (page: Page) => page.getByTestId('turn-assistant').last().getByTestId('result-choices');
 
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
@@ -68,7 +71,12 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible({ timeout: 20_000 });
     const before = await turns(page).count();
-    const write = company.locator('[data-testid="next-step"][data-mode="panel"]').first();
+    // the card's steps are the turn's suggestion pills, under the answer: none is drawn inside the card
+    await expect(company.getByTestId('next-step')).toHaveCount(0);
+    await expect(company).not.toContainText(/next steps/i);
+    const row = suggestions(page);
+    await expect(row).toHaveAttribute('aria-label', 'Suggestions');
+    const write = row.locator('[data-testid="next-step"][data-mode="panel"]').first();
     await expect(write).toBeVisible();
     const label = (await write.innerText()).trim();
     expect(label).toMatch(/^Write to /);
@@ -84,7 +92,7 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     expect(await turns(page).count()).toBe(before);
     await expect(page.getByTestId('turn-working')).toHaveCount(0);
     // the step reads as done, and says where it went
-    const done = company.locator('[data-testid="next-step"][data-mode="panel"]').first();
+    const done = row.locator('[data-testid="next-step"][data-mode="panel"]').first();
     await expect(done).toHaveAttribute('data-state', 'done');
     await expect(done).toContainText(/Draft to .*Open/);
     await shot(page, 'draft-open');
@@ -254,7 +262,7 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     const company = page.getByTestId('result-company').last();
     await expect(company).toBeVisible({ timeout: 20_000 });
     const before = await turns(page).count();
-    await company.locator('[data-testid="next-step"][data-mode="panel"]').first().click();
+    await suggestions(page).locator('[data-testid="next-step"][data-mode="panel"]').first().click();
     await expect(panel(page).getByTestId('panel-result')).toHaveAttribute('data-kind', 'draft', {
       timeout: 20_000,
     });

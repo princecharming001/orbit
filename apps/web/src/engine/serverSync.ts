@@ -31,6 +31,7 @@ import {
   chatToRow,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
+  isLinkedInMemberName,
   isRetiredTieKind,
   linkedInProfileUrl,
   normalizeCompany,
@@ -300,6 +301,8 @@ function withDefaults(table: string, row: Record<string, unknown>, userId: strin
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       ...stripNulls(r),
+      // "LinkedIn Member" is LinkedIn's stand-in for a private profile, not a person
+      ...(isLinkedInMemberName(name) ? { isHuman: false } : {}),
       // a link stored with a lowercased member id leads to "This page doesn't exist": open the member id as it is
       ...(typeof r.linkedinUrl === 'string' || typeof r.linkedinMemberId === 'string'
         ? { linkedinUrl: linkedInProfileUrl(r.linkedinUrl as string, r.linkedinMemberId as string) }
@@ -415,6 +418,19 @@ export async function repairStoredNames(): Promise<number> {
     });
   }
   return n;
+}
+
+/**
+ * "LinkedIn Member" rows pulled before this rule are set aside here, in this browser only (a server write: nothing goes
+ * back up), so they leave routes, lists and searches at once. Anyone the server later names comes back with the name.
+ */
+export async function repairLinkedInMembers(): Promise<number> {
+  return db.transaction('rw', db.people, async (tx) => {
+    serverTx.add(tx);
+    return db.people
+      .filter((p) => p.isHuman && isLinkedInMemberName(p.displayName))
+      .modify({ isHuman: false });
+  });
 }
 
 /** The photos a person's row may carry up: LinkedIn's image host or Gravatar, as the server accepts. */
@@ -1697,6 +1713,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   void repairStoredMessages().catch(() => undefined);
   void dropRetiredTies().catch(() => undefined);
   void repairDoubledRows().catch((e) => console.warn('[orbit sync] repair doubles', e));
+  void repairLinkedInMembers().catch(() => undefined);
   void repairStoredNames()
     .catch(() => undefined)
     .then(() => backfillServerTouchpoints(o.user.id))

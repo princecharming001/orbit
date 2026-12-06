@@ -91,7 +91,7 @@ afterEach(() => {
 });
 
 describe('Drafts, wide list rows (NU-19)', () => {
-  it('a card row shows the first two lines of its message, with the school named in full', async () => {
+  it('a card row shows who and what kind, not the words of its message', async () => {
     const root = createRoot(host);
     await act(async () =>
       root.render(
@@ -109,12 +109,10 @@ describe('Drafts, wide list rows (NU-19)', () => {
         </MemoryRouter>,
       ),
     );
-    await vi.waitFor(() => expect(host.querySelector('[data-testid="drafts-row-preview"]')).not.toBeNull());
-    const preview = host.querySelector('[data-testid="drafts-row-preview"]')!;
-    expect(preview.className).toContain('line-clamp-2');
-    // `block` after `line-clamp-2` in the stylesheet replaces its display and the row shows the whole message
-    expect(preview.className.split(/\s+/)).not.toContain('block');
-    expect(preview.textContent).toContain("Hi Hannah, I'm a sophomore at Lakeview Community College");
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="drafts-row"]')).not.toBeNull());
+    // the row says who and what kind; the words of the message show only once it is opened
+    expect(host.querySelector('[data-testid="drafts-row-preview"]')).toBeNull();
+    expect(host.textContent).not.toContain('Lakeview Community College');
     // a row that asks for the person's attention is still one button
     expect(host.querySelectorAll('[data-testid="drafts-row"]')).toHaveLength(1);
     act(() => root.unmount());

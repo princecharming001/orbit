@@ -438,7 +438,7 @@ async function joinMatch(
       return {};
     }
     const [survivor, gone] = holder.createdAt <= p.createdAt ? [holder, p] : [p, holder];
-    await mergePeople(ctx.user.id, survivor.id, gone.id);
+    await mergePeople(ctx.user.id, survivor.id, gone.id, { by: 'system', rule: 'same_linkedin_profile' });
     await deleteRecord(gone.id);
     target = (await db.people.get(survivor.id)) ?? survivor;
     rec.personId = target.id;

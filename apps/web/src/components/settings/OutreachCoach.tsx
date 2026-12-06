@@ -3,25 +3,22 @@
  * example message, written by the real draft engine in their current style and switchable between the kinds of
  * outreach (cold email, LinkedIn note, LinkedIn message, reply, follow-up); under it the controls, each one changing
  * the example at once: tone, length, and anything else in their own words ("never say 'circle back'"). Every change
- * says "Saved" with an Undo, and the full list of changes sits folded underneath. When what they actually sent shows
- * something worth changing, one line says so and opens to the fixes.
+ * says "Saved" with an Undo, and the full list of changes sits folded underneath.
  */
-import type { CoachFinding, CoachSample, CoachType, User } from '@orbit/core';
+import type { CoachSample, CoachType, User } from '@orbit/core';
 import {
-  applyStyleChange,
   COACH_SAMPLE_RECIPIENT,
   COACH_TYPES,
   coachSample,
   coachTypeInfo,
   defaultStyleCard,
-  reviewOutreach,
   type StylePreset,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronDown } from 'lucide-react';
 import { type FormEvent, useMemo, useState } from 'react';
 import { db } from '../../db/schema';
-import { applyCoachFeedback, claudeSampleFor, coachSampleUser, sentForCoach } from '../../engine/coach';
+import { applyCoachFeedback, claudeSampleFor, coachSampleUser } from '../../engine/coach';
 import {
   lengthOfCard,
   STYLE_TONES,
@@ -90,7 +87,6 @@ export function OutreachCoach({ user }: { user: User }) {
   const profile = useLiveQuery(() => db.styles.get(user.id), [user.id]);
   const settings = useLiveQuery(() => db.settings.get(user.id), [user.id]);
   const goals = useLiveQuery(() => db.goals.get(user.id), [user.id]);
-  const sent = useLiveQuery(() => sentForCoach(user.id), [user.id]);
   const log = useLiveQuery(() => styleTuningLog(user.id), [user.id]) ?? [];
   const card = profile?.card ?? defaultStyleCard(settings?.tonePreset ?? 'warm', user.firstName);
 
@@ -104,7 +100,6 @@ export function OutreachCoach({ user }: { user: User }) {
       }),
     [type, card, user, goals, settings],
   );
-  const review = useMemo(() => reviewOutreach(type, sent ?? [], sample), [type, sent, sample]);
 
   // Claude's version of the example, on request; any change to the card or the kind goes back to the template's
   const [claude, setClaude] = useState<{ key: string; sample: CoachSample }>();
@@ -157,10 +152,6 @@ export function OutreachCoach({ user }: { user: User }) {
       if (saved?.ids.length) await undoStyleTunings(user, saved.ids);
       setSaved(undefined);
     });
-  const fix = async (f: CoachFinding) => {
-    if (!f.fix) return;
-    await tuneStyle(user, [f.fix.change], { by: 'coach', said: f.title, type });
-  };
   const rewrite = async () => {
     setWriting(true);
     try {
@@ -243,40 +234,6 @@ export function OutreachCoach({ user }: { user: User }) {
             )}
           </section>
           {info.blurb && <p className="mt-2 text-[12.5px] text-ink-3">{info.blurb}</p>}
-
-          {/* what they sent, read back: only when there is something to change */}
-          {review.findings.length > 0 && (
-            <details className="group/review mt-4" data-testid="coach-review">
-              <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13px] text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
-                <span className="mr-0.5 h-1.5 w-1.5 rounded-full bg-warn" aria-hidden />
-                {review.findings.length === 1
-                  ? `One thing to change in your ${noun(type, 2)}`
-                  : `${review.findings.length} things to change in your ${noun(type, 2)}`}
-                {review.basis === 'sent' && (
-                  <span className="text-ink-3 tabular" data-testid="coach-reply-rate">
-                    {' '}
-                    · {review.replied} of {review.sent} replied
-                  </span>
-                )}
-                <ChevronDown
-                  size={14}
-                  className="transition-transform group-open/review:rotate-180"
-                  aria-hidden
-                />
-              </summary>
-              <ul className="mt-2 divide-y divide-line-2" data-testid="coach-findings">
-                {review.findings.map((f) => (
-                  <FindingRow
-                    key={f.id}
-                    f={f}
-                    total={review.basis === 'sent' ? review.sent : 0}
-                    done={!!f.fix && !applyStyleChange(card, f.fix.change, user.firstName)}
-                    onFix={() => fix(f)}
-                  />
-                ))}
-              </ul>
-            </details>
-          )}
         </div>
       </SettingsPanel>
 
@@ -403,53 +360,6 @@ export function OutreachCoach({ user }: { user: User }) {
         </form>
       </SettingsPanel>
     </div>
-  );
-}
-
-function FindingRow({
-  f,
-  total,
-  done,
-  onFix,
-}: {
-  f: CoachFinding;
-  total: number;
-  done: boolean;
-  onFix: () => void;
-}) {
-  const dot = { high: 'bg-bad', medium: 'bg-warn', low: 'bg-ink-3' }[f.severity];
-  return (
-    <li className="py-3.5" data-testid={`coach-finding-${f.id}`}>
-      <div className="flex items-start gap-2.5">
-        <span className={cx('mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full', dot)} aria-hidden />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-            <span className="text-[13.5px] font-medium">{f.title}</span>
-            {total > 1 && (
-              <span className="text-[12px] text-ink-3 tabular">
-                in {f.count} of {total}
-              </span>
-            )}
-          </div>
-          {f.quote && (
-            <blockquote className="mt-1.5 border-l-2 border-line pl-3 text-[13px] italic leading-relaxed text-ink-2 break-words">
-              {f.quote}
-            </blockquote>
-          )}
-          <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-3">{f.why}</p>
-          {f.fix &&
-            (done ? (
-              <span className="mt-2 inline-flex items-center gap-1 text-[12px] text-good">
-                <Check size={13} /> In your style now
-              </span>
-            ) : (
-              <Button size="sm" className="mt-2" onClick={onFix} data-testid={`coach-fix-${f.id}`}>
-                Fix this: {f.fix.label}
-              </Button>
-            ))}
-        </div>
-      </div>
-    </li>
   );
 }
 

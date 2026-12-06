@@ -18,8 +18,15 @@
  * A note LinkedIn refuses for the monthly limit is remembered (engine/blankRequest.ts) and the request goes again,
  * once, with no note, the follow-up kept.
  */
-import type { CoffeeChat, OutboundMessage, Person, User } from '@orbit/core';
-import { fitNote, LINKEDIN_NOTE_TARGET, newId, plainWhyThem, suggestedWhyThem } from '@orbit/core';
+import type { LinkedInFacts, OutboundMessage, Person, User } from '@orbit/core';
+import {
+  fitNote,
+  LINKEDIN_NOTE_TARGET,
+  linkedinReach,
+  newId,
+  plainWhyThem,
+  suggestedWhyThem,
+} from '@orbit/core';
 import { audit } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -27,6 +34,7 @@ import { defaultFollowUp, saveFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { connectionNoteDraft } from './brief';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
+import { linkedinFactsFor } from './linkedinReach';
 import { blockForStatus, LINKEDIN_BLOCKS, type LinkedInFix, requestTrouble } from './linkedinSendWords';
 import { approveAndSend, checkSendAllowed } from './send';
 import { addSourced, connectSourced } from './sourcing';
@@ -64,43 +72,35 @@ export interface ConnectState {
 export const OUT_OF_NOTES_LINE =
   'You are out of connection notes on LinkedIn for now. This request goes without one.';
 
-/** What a person in People gets: Connect (a request), Write (they can be messaged), or neither. */
-export type ConnectOrWrite = 'connect' | 'write' | 'requested' | 'none';
+/**
+ * What a person gets: Connect (a request), Write (they can be messaged), Requested (one is waiting), Accept (they
+ * asked the student; that is done on LinkedIn), or neither.
+ */
+export type ConnectOrWrite = 'connect' | 'write' | 'requested' | 'accept' | 'none';
 
 /**
- * The one place that decides whether someone gets Connect or Write. Write: a 1st-degree connection, or a LinkedIn
- * thread with them already (they accepted, or wrote first), so a message goes with no request. Requested: a request
- * from the student is still waiting. Connect: on LinkedIn and none of those. None: no LinkedIn profile.
+ * The one place that decides whether someone gets Connect or Write, on the one LinkedIn rule (core linkedin/reach.ts,
+ * `linkedinReach`): Write for a connection or anyone with an open LinkedIn conversation (they wrote, or the student
+ * wrote a real message), so a person the student already messages is never offered a request. Requested: a request
+ * from the student is still waiting. Accept: theirs is waiting for the student. Connect: on LinkedIn and none of
+ * those. None: no LinkedIn profile. `connected` is a 1st-degree connection a search found, before Orbit has them.
  */
 export function connectOrWrite(
   person: Pick<Person, 'linkedinConnectedOn' | 'linkedinUrl' | 'linkedinSlug' | 'linkedinMemberId'> & {
-    /** a 1st-degree connection a search found */
     connected?: boolean;
   },
-  chats: Pick<CoffeeChat, 'connectionRequestedAt' | 'archivedAt'>[] = [],
-  opts: { linkedinThread?: boolean } = {},
+  facts: LinkedInFacts = {},
 ): ConnectOrWrite {
-  if (person.linkedinConnectedOn || person.connected || opts.linkedinThread) return 'write';
-  if (!person.linkedinUrl && !person.linkedinSlug && !person.linkedinMemberId) return 'none';
-  if (chats.some((c) => c.connectionRequestedAt && !c.archivedAt)) return 'requested';
-  return 'connect';
+  if (person.connected) return 'write';
+  const move = linkedinReach(person, facts).move;
+  return move === 'message' ? 'write' : move === 'wait' ? 'requested' : move;
 }
 
-/** Whether the student has a LinkedIn thread with them already (a message, theirs or the student's). */
-async function hasLinkedInThread(personId: string): Promise<boolean> {
-  const t = await db.threads
-    .filter((x) => x.channel === 'linkedin' && (x.participantPersonIds ?? []).includes(personId))
-    .first()
-    .catch(() => undefined);
-  return !!t;
-}
-
-/** The decision for someone in People, read from the database. */
+/** The decision for someone in People, read from the database (the facts linkedinReach reads). */
 export async function connectOrWriteFor(personId: string): Promise<ConnectOrWrite> {
   const person = await db.people.get(personId);
   if (!person) return 'none';
-  const chats = await db.chats.where('personId').equals(personId).toArray();
-  return connectOrWrite(person, chats, { linkedinThread: await hasLinkedInThread(personId) });
+  return connectOrWrite(person, await linkedinFactsFor(person));
 }
 
 /** A search row as a person the template can write to (never saved). */
@@ -229,6 +229,8 @@ export async function connectState(user: User, who: ConnectWho, now = new Date()
         outOfNotes,
         block: { text: `You are already connected with ${first}. Write to them instead.` },
       };
+    if (decided === 'accept')
+      return { outOfNotes, block: { text: `${first} sent you a request. Accept it on LinkedIn.` } };
     if (decided === 'none')
       return { outOfNotes, block: { text: `Orbit has no LinkedIn profile for ${first}.` } };
   }

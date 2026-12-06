@@ -784,6 +784,8 @@ export interface EmailThread {
   externalThreadId: string;
   /** unset is Gmail */
   channel?: ConversationChannel;
+  /** a LinkedIn chat that is not a plain one, as LinkedIn names it: `inmail`, `sponsored`, `linkedin_offer` */
+  contentType?: string;
   subject?: string;
   snippet?: string;
   firstMessageAt?: string;
