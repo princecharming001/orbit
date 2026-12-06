@@ -412,11 +412,15 @@ function Assistant({
   );
   // the steps this turn's cards offer: each card hands its own over, and the turn shows them as one row of pills
   const [offers, setOffers] = useState<StepOffer[]>([]);
+  const blocksRef = useRef(turn.blocks);
+  blocksRef.current = turn.blocks;
   const collector = useMemo<SuggestionCollector>(
     () => ({
       offer: (o) => setOffers((cur) => [...cur.filter((x) => x.id !== o.id), o]),
       withdraw: (id) =>
         setOffers((cur) => (cur.some((x) => x.id === id) ? cur.filter((x) => x.id !== id) : cur)),
+      // a card of this turn; a card drawn inside another card (under one person on a routes card) keeps its own
+      owns: (origin) => !origin || blocksRef.current.some((b) => b.type === 'tool' && b.toolUseId === origin),
     }),
     [],
   );

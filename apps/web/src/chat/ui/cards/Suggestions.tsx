@@ -31,6 +31,11 @@ export interface StepOffer {
 export interface SuggestionCollector {
   offer: (o: StepOffer) => void;
   withdraw: (id: string) => void;
+  /**
+   * Whether a card is one of the turn's own. A card drawn inside another (what a button under one person on a routes
+   * card wrote) is about that row: its steps stay with it.
+   */
+  owns: (origin?: string) => boolean;
 }
 
 /** Provided by each assistant turn; without one a card keeps its steps at its own foot. */
@@ -51,9 +56,10 @@ export function useOfferSteps(steps: NextStep[], send: Send): boolean {
     .join('\u0002');
   const origin = runner.origin;
   const canRun = !!runner.run;
+  const handed = !!collector && collector.owns(origin);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the steps
   useLayoutEffect(() => {
-    if (!collector || !signature) return;
+    if (!collector || !handed || !signature) return;
     collector.offer({
       id,
       origin,
@@ -62,8 +68,8 @@ export function useOfferSteps(steps: NextStep[], send: Send): boolean {
       runner: canRun ? { origin, run: (step) => latest.current.runner.run!(step) } : {},
     });
     return () => collector.withdraw(id);
-  }, [collector, id, signature, origin, canRun]);
-  return !!collector;
+  }, [collector, handed, id, signature, origin, canRun]);
+  return handed;
 }
 
 /** One pill of a turn's row: the model's own suggestion, or a card's step with the card it came from. */

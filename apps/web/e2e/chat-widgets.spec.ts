@@ -48,7 +48,10 @@ test.describe('Chat widgets', () => {
     await ask(page, 'who went quiet');
     await expect(page.getByTestId('result-people')).toBeVisible();
     await expect(page.getByTestId('choice-pill')).toHaveCount(0);
-    await expect(page.getByTestId('result-choices')).toHaveCount(0);
+    // nothing is left under the answer that offered them (the new answer has its own row: its card's steps)
+    const offered = page.getByTestId('turn-assistant').first();
+    await expect(offered.getByTestId('result-choices')).toHaveCount(0);
+    await expect(offered.locator('[data-suggestion]')).toHaveCount(0);
   });
 
   test('the LinkedIn widget connects live, imports and links to the people and the map', async ({ page }) => {

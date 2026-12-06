@@ -1,4 +1,7 @@
 /**
+ * Tap-to-answer pills. In a chat turn the model's own suggestions are drawn by the turn, in one row with the steps
+ * its cards offer (Suggestions.tsx); this is the same row for a card drawn on its own, and for a question a card asks.
+ *
  * Tap-to-answer pills under an assistant message. A tap sends the option's message as the student's next turn. The
  * pills wait while a turn runs; once the student has sent anything later they are gone: the option they tapped stays
  * as a quiet "You chose" line, and when they typed their own words instead nothing is left behind, so there is never

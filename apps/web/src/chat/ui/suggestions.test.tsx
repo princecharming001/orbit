@@ -14,7 +14,7 @@ import { fixturePerson } from '../testing/fixtures';
 import { type ResultEnvelope, type StepRun, tapActionId } from '../types';
 import { addTarget, writeTo } from './cards/next';
 import { ResultCard } from './cards/ResultCard';
-import { mergeSuggestions, SUGGESTIONS_MAX } from './cards/Suggestions';
+import { mergeSuggestions, SUGGESTIONS_MAX, TurnSuggestionsContext } from './cards/Suggestions';
 import { Thread } from './Thread';
 import type { AssistantTurn, Block, ToolBlock, Turn } from './threadStore';
 
@@ -361,6 +361,44 @@ describe('only the newest answer keeps live pills', () => {
     const older = $$('[data-testid="turn-assistant"]')[0]!;
     expect(older.querySelectorAll('button[data-suggestion]')).toHaveLength(0);
     expect(older.querySelector('[data-testid="turn-steps-done"]')?.textContent).toBe('Added to targets');
+  });
+});
+
+describe('a card drawn inside another card', () => {
+  it("keeps its steps with it: only the turn's own cards hand theirs over", async () => {
+    const offered: string[] = [];
+    const inner: ToolBlock = { ...person, toolUseId: 'tap_inner' };
+    const actions = {
+      approve: async () => undefined,
+      cancel: async () => {},
+      send: () => {},
+      runStep: async (): Promise<ResultEnvelope> => ({ kind: 'text', data: {}, summary: '' }),
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <MemoryRouter>
+          <TurnSuggestionsContext.Provider
+            value={{
+              offer: (o) => {
+                offered.push(...o.steps.map((s) => s.label));
+              },
+              withdraw: () => {},
+              owns: (origin) => origin === company.toolUseId,
+            }}
+          >
+            <ResultCard block={company} actions={actions} />
+            <ResultCard block={inner} actions={actions} />
+          </TurnSuggestionsContext.Provider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    expect(offered).toEqual(['Write to Priya', 'Add Ramp to targets']);
+    expect($('[data-testid="result-company"] [data-testid="next-step"]')).toBeNull();
+    expect(pills($('[data-testid="result-person"]')!)).toEqual(['Write to Omar', 'Find a warm intro']);
   });
 });
 
