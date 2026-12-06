@@ -106,7 +106,7 @@ function gapIn(d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 
 const WENT = new Set<OutboundMessage['status']>(['sent', 'approved', 'queued', 'sending']);
 const wentAlready = (d: Pick<OutboundMessage, 'status'> | undefined): boolean => !!d && WENT.has(d.status);
 
-/** Longer than this from now and a message was set for a time, not sent now. */
+/** Longer than this from now and a message Orbit holds was set for a time, not sent now. */
 const SOON_MS = 2 * 60_000;
 
 /**
@@ -114,12 +114,15 @@ const SOON_MS = 2 * 60_000;
  * for a time. Undefined while it is still a draft.
  */
 export function wentWords(
-  d: Pick<OutboundMessage, 'status' | 'sendAt'> | undefined,
+  d: Pick<OutboundMessage, 'status' | 'sendAt' | 'pickedTime'> | undefined,
   now = new Date(),
 ): string | undefined {
   if (!wentAlready(d)) return undefined;
   const at = d!.sendAt ? new Date(d!.sendAt) : undefined;
-  if (d!.status !== 'sent' && at && at.getTime() - now.getTime() > SOON_MS) {
+  // a time the student picked, or one Orbit holds here for later; a message the server holds for its undo window, or for
+  // the moment it goes, was sent on the tap
+  const held = d!.pickedTime || d!.status === 'queued';
+  if (d!.status !== 'sent' && held && at && at.getTime() - now.getTime() > SOON_MS) {
     const today = at.toDateString() === now.toDateString();
     return `Scheduled for ${today ? clockWords(at) : whenWords(at, now)}`;
   }
@@ -226,7 +229,10 @@ function SendManyNow() {
         if (gone) {
           out.push({
             person: p,
-            state: { state: 'ready', ...(gone.channel === 'linkedin' ? { channel: 'linkedin' as const } : {}) },
+            state: {
+              state: 'ready',
+              ...(gone.channel === 'linkedin' ? { channel: 'linkedin' as const } : {}),
+            },
             channel: gone.channel === 'linkedin' ? 'linkedin' : 'gmail',
             draftId: gone.id,
             kept: kept.has(gone.id),
@@ -409,7 +415,10 @@ function SendManyNow() {
       await db.batches.update(batch.id, { name, ...(mode === 'own' ? { template } : {}) });
       setBatch({ ...batch, name });
       const out = await inLine(async () => {
-        await joinFunnel(batch, take.map((d) => d.personId));
+        await joinFunnel(
+          batch,
+          take.map((d) => d.personId),
+        );
         return sendBatchNow(user, batch.id, take, (i, total) => setProgress({ n: i, total }));
       });
       // what did not fit today: kept as drafts, said on the end screen
@@ -432,6 +441,22 @@ function SendManyNow() {
     }
   };
 
+  /** Why this message must not go now, in the words the page uses for people it leaves out; undefined when it may. */
+  const stoppedFor = async (d: OutboundMessage): Promise<string | undefined> => {
+    const person = await db.people.get(d.personId);
+    if (!person) return 'That person is gone.';
+    const linkedIn = await linkedInBatchReady(user).catch(() => false);
+    const now = await recipientState(user, person, new Date(), {
+      linkedIn,
+      via,
+      ownDraftIds: new Set([...(batch?.draftIds ?? []), d.id]),
+    });
+    // a draft already written goes the way it was written, whatever the way for someone new would be
+    if (['ready', 'wait', 'no_email', 'bad_email'].includes(now.state)) return undefined;
+    const words = stateWords(now, person.firstName);
+    return words ? `${words}.` : 'This one cannot go now.';
+  };
+
   /**
    * Send on one row: that person's message, now, as the student's own tap. The same send and the same checks as the
    * press (a daily limit, Stop all sends, do not contact, a reply since, a gap left in the message). The row answers in
@@ -446,6 +471,10 @@ function SendManyNow() {
       const out = await inLine(async (): Promise<Outcome> => {
         const d = await db.outbound.get(id);
         if (!d) return { draftId: id, ok: false, error: 'That draft is gone.', channel: r.channel };
+        // who they are to the student now, read again right before it goes: someone who asked not to be contacted, who
+        // wrote back, or who has a message on its way is not sent a cold note on a tap made minutes ago
+        const stopped = await stoppedFor(d);
+        if (stopped) return { draftId: id, ok: false, error: stopped, channel: d.channel };
         const b = (await db.batches.get(batch.id)) ?? batch;
         await joinFunnel(b, [d.personId]);
         const [o] = await sendBatchNow(user, batch.id, [d]);
@@ -1017,7 +1046,8 @@ function MessageRow({
     onEdited();
   };
   // why Send is not there yet, in the words the press uses; nothing here sends without the student's tap
-  const why = blocked ?? (gap ? 'Needs a line before it can go' : !text.trim() ? 'The message is empty' : undefined);
+  const why =
+    blocked ?? (gap ? 'Needs a line before it can go' : !text.trim() ? 'The message is empty' : undefined);
   /** What is on the screen is what goes: the open box is kept first, then this one message is sent. */
   const sendThis = async () => {
     if (why || sending || sent) return;
@@ -1114,7 +1144,9 @@ function MessageRow({
         ) : sent ? (
           // it went: the words as they were sent, quiet, no more changes
           <div className="mt-0.5 text-[13.5px] leading-relaxed text-ink-3" data-testid="send-many-sent-text">
-            {channel === 'gmail' && draft?.subject && <span className="block font-medium">{draft.subject}</span>}
+            {channel === 'gmail' && draft?.subject && (
+              <span className="block font-medium">{draft.subject}</span>
+            )}
             <span className="line-clamp-2 whitespace-pre-line">{previewText(body, 220)}</span>
           </div>
         ) : editing && draft ? (
