@@ -1,12 +1,12 @@
 /**
  * A quiet line on the person page for someone flagged as a cold pitch (core text/coldPitch.ts): what Orbit does about
- * it, and one click to say they are not, which holds for good. `ColdPitchAction` is the reverse, for anyone, under More.
+ * it, and one click to say they are not, which holds for good. `ColdPitchAction` is the reverse, for anyone, at the
+ * foot of About.
  */
 import type { Person } from '@orbit/core';
 import { isColdPitch } from '@orbit/core';
 import { markColdPitch, restoreColdPitch } from '../../engine/coldPitch';
 import { useToast } from '../../ui';
-import { MenuItem } from './MenuItem';
 
 export function ColdPitchLine({ person }: { person: Pick<Person, 'id' | 'firstName' | 'coldPitch'> }) {
   const toast = useToast();
@@ -41,19 +41,18 @@ export function ColdPitchLine({ person }: { person: Pick<Person, 'id' | 'firstNa
   );
 }
 
-/** "Selling to me" under More, for anyone not flagged yet, with what it does in one line. */
+/** "Selling to me" in the quiet row at the foot of About, for anyone not flagged yet: what it does is on hover. */
 export function ColdPitchAction({
   person,
-  onDone,
+  className,
 }: {
   person: Pick<Person, 'id' | 'firstName' | 'coldPitch'>;
-  onDone?: () => void;
+  className?: string;
 }) {
   const toast = useToast();
   if (isColdPitch(person)) return null;
   const mark = async () => {
     const before = person.coldPitch;
-    onDone?.();
     await markColdPitch(person.id, true);
     toast.push({
       text: `${person.firstName} is kept out of suggestions.`,
@@ -62,11 +61,14 @@ export function ColdPitchAction({
     });
   };
   return (
-    <MenuItem
-      label="Selling to me"
-      hint="Orbit stops suggesting them. They stay in People"
+    <button
+      type="button"
+      className={className}
+      title="Orbit stops suggesting them. They stay in People"
       onClick={() => void mark()}
-      testId="person-mark-cold-pitch"
-    />
+      data-testid="person-mark-cold-pitch"
+    >
+      Selling to me
+    </button>
   );
 }

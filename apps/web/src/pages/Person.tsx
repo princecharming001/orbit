@@ -38,7 +38,7 @@ import { DossierCard } from '../components/people/DossierCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
 import { PersonIntros } from '../components/people/PersonIntros';
-import { HiddenMark, PersonMore } from '../components/people/PersonMore';
+import { FindIntroButton, HiddenMark, PersonManage } from '../components/people/PersonManage';
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
@@ -870,19 +870,18 @@ export function PersonPage() {
               Write to {person.firstName}
             </Button>
             <StartWarmUpOffer personId={person.id} chat={chat} />
+            {/* the one other thing to do from here: who could introduce them, under Who they know. The rarer
+                things (edit, merge, hide, remove) are at the foot of About */}
+            <FindIntroButton
+              person={person}
+              onFindIntro={() => setParams({ tab: 'connections' }, { replace: true })}
+            />
             {/* on a phone the tabs fill their row, so Prep sits up here beside Write */}
             <PrepButton
               event={nextEvent ?? pastEvent}
               variant="round"
               className="sm:hidden"
               testId="prep-open-phone"
-            />
-          </div>
-          <div className="contents text-[12px]">
-            {/* the less frequent actions wait behind More, so the header leads with writing to them */}
-            <PersonMore
-              person={person}
-              onFindIntro={() => setParams({ tab: 'connections' }, { replace: true })}
             />
           </div>
         </div>
@@ -1362,6 +1361,7 @@ export function PersonPage() {
                     </div>
                   )}
                 </section>
+                <PersonManage person={person} />
               </div>
             </div>
           )}

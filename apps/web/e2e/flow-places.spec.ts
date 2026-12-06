@@ -101,10 +101,11 @@ test.describe('Stay where you are', () => {
     await page.keyboard.press('Escape');
     await expect(page).toHaveURL(/\/discover$/);
 
-    // a profile: Find an intro shows the routes under Who they know, and the ask opens over the profile
+    // a profile: Find intro, the one button beside Write to, shows the routes under Who they know, and the ask opens
+    // over the profile
     await page.goto('people/p66');
-    await page.getByTestId('person-more').locator('summary').click();
-    await page.getByRole('button', { name: 'Find an intro' }).click();
+    await expect(page.getByTestId('person-more')).toHaveCount(0);
+    await page.getByTestId('person-header').getByRole('button', { name: 'Find intro', exact: true }).click();
     await expect(page).toHaveURL(/\/people\/p66\?tab=connections$/);
     const routes = page.getByTestId('person-intros');
     await expect(routes.getByTestId('map-warm-intro-ask').first()).toBeVisible({ timeout: 20_000 });
