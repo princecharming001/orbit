@@ -28,7 +28,7 @@ import {
   findEmail,
   requestsWaiting,
 } from '../../engine/sourcing';
-import { autoWarmUpMode, previewAutoWarmUp, startAutoWarmUp } from '../../engine/warmupAuto';
+import { autoWarmUpMode, goAutoWarmUp } from '../../engine/warmupAuto';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { readView, useViewState, writeView } from '../../state/viewState';
@@ -91,10 +91,9 @@ function savedWords(people: { displayName?: string }[]): string {
 }
 
 /**
- * The one place the pick menu starts warm-ups: each person's plan is read and started as it is, with no comment (a
- * profile view and a like; nothing is written to them). Three at a time: each plan reads the person's posts, and one
- * after another kept the last person waiting for everyone before them. A one-click start built elsewhere can take this
- * call's place.
+ * The one place the pick menu starts warm-ups: the one press for each person (`goAutoWarmUp`), so Orbit views the
+ * profile, likes a recent post and sends the connection request with its note and follow-up. Three at a time: each
+ * plan reads the person's posts, and one after another kept the last person waiting for everyone before them.
  */
 async function startWarmUps(
   user: User,
@@ -105,12 +104,7 @@ async function startWarmUps(
   const refused: string[] = [];
   const queue = [...personIds];
   const one = async (id: string) => {
-    const preview = await previewAutoWarmUp(user, id);
-    if (!preview.ok) {
-      refused.push(preview.message);
-      return;
-    }
-    const r = await startAutoWarmUp(user, preview.preview, null);
+    const r = await goAutoWarmUp(user, id);
     if (r.ok) started.push(id);
     else refused.push(r.message);
   };

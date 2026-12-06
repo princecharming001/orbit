@@ -14,8 +14,11 @@ describe('capability manifest', () => {
     // autopilot's seven are gone (the mode, its status, hold, the batch tap, its pause, autonomy, the trust ladder)
     // and one more: what someone actually said, as a thread (show_conversation)
     // and one more: drafts to the people who fit a description (draft_to_matching)
-    expect(CAPABILITIES).toHaveLength(233);
-    expect(CAPABILITY_IDS.size).toBe(233);
+    // and one fewer: the warm-up length is no longer a setting (a warm-up is two days at most), so
+    // limits_warmup_days is gone
+    expect(CAPABILITIES).toHaveLength(232);
+    expect(CAPABILITY_IDS.size).toBe(232);
+    expect(CAPABILITY_IDS.has('limits_warmup_days')).toBe(false);
     for (const gone of [
       'autopilot_mode',
       'autopilot_status',

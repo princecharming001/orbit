@@ -130,6 +130,7 @@ export function WarmUpCard({
         chat={chat}
         now={now}
         canAuto={canAuto}
+        onProfile
         className="text-[13px]"
       />
       {auto?.status === 'running' && usesMockConnectors(user.id) && (

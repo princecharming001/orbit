@@ -413,6 +413,7 @@ export function WarmUpTimeline({
   chat,
   now = new Date(),
   canAuto,
+  onProfile,
   onNavigate,
   className,
 }: {
@@ -422,6 +423,8 @@ export function WarmUpTimeline({
   now?: Date;
   /** Orbit can run warm-ups for this student (an Orbit account with their LinkedIn connected) */
   canAuto: boolean;
+  /** shown on the person's own page: no link back to it */
+  onProfile?: boolean;
   /** called when a link leaves for another page (the dialog closes itself) */
   onNavigate?: () => void;
   className?: string;
@@ -652,14 +655,16 @@ export function WarmUpTimeline({
             Write instead
           </Link>
         )}
-        <Link
-          to={`/people/${person.id}`}
-          onClick={onNavigate}
-          className={quiet}
-          data-testid="warmup-plan-profile"
-        >
-          Open profile
-        </Link>
+        {!onProfile && (
+          <Link
+            to={`/people/${person.id}`}
+            onClick={onNavigate}
+            className={quiet}
+            data-testid="warmup-plan-profile"
+          >
+            Open profile
+          </Link>
+        )}
       </div>
     </div>
   );

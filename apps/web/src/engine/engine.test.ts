@@ -1,4 +1,4 @@
-import type { User } from '@orbit/core';
+import { type User, warmUpSendStep } from '@orbit/core';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { generateBrief, markWarmUpAction, startWarmUpOrOutreach } from './brief';
@@ -109,16 +109,22 @@ describe('demo pipeline', () => {
     expect(r.reason).toMatch(/just now and they have not replied yet/);
     await db.chats.update(chat.id, { stage: chat.stage, stageEnteredAt: chat.stageEnteredAt });
   });
-  it('warm-up: marking actions done leads to an outreach suggestion', async () => {
+  it('warm-up: marking the steps done leads to its last step, the connection request', async () => {
     const chat = (await db.chats
       .where('userId')
       .equals(user.id)
       .filter((c) => c.stage === 'warming')
       .first())!;
-    const notYetDone = chat.warmUp!.actions.filter((a) => !a.doneAt).length;
-    for (const a of chat.warmUp!.actions) await markWarmUpAction(user.id, chat.id, a.id, true);
+    // a warm-up ends with the connection request: the steps before it are marked done, and the request is what is
+    // suggested next (there is no separate first message after it)
+    const send = warmUpSendStep(chat.warmUp!)!;
+    expect(send.kind).toBe('connect');
+    expect(chat.warmUp!.actions.at(-1)!.id).toBe(send.id);
+    const before = chat.warmUp!.actions.filter((a) => a.id !== send.id);
+    const notYetDone = before.filter((a) => !a.doneAt).length;
+    for (const a of before) await markWarmUpAction(user.id, chat.id, a.id, true);
     const fresh = (await db.chats.get(chat.id))!;
-    expect(fresh.warmUp!.actions.every((a) => a.doneAt)).toBe(true);
+    expect(fresh.warmUp!.actions.filter((a) => a.id !== send.id).every((a) => a.doneAt)).toBe(true);
     await generateBrief(user, 'daily');
     const s = await db.suggestions
       .where('userId')
@@ -126,6 +132,7 @@ describe('demo pipeline', () => {
       .filter((x) => x.personId === chat.personId && x.kind === 'new_outreach' && x.status === 'pending')
       .first();
     expect(s).toBeDefined();
+    expect(s!.signals?.warmUpSend).toBe('connect');
     const tps = await db.touchpoints
       .where('personId')
       .equals(chat.personId)

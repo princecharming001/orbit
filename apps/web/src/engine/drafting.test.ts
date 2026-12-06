@@ -8,6 +8,7 @@ import {
   newId,
   sectorOf,
   validateDraft,
+  warmUpSendStep,
 } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
@@ -249,14 +250,17 @@ describe('drafting against the demo data', () => {
     expect((await checkSendAllowed(user.id, fin.id, 'gmail', 'bump')).allowed).toBe(false);
   });
 
-  it('the warm-up note flows into the outreach after the warm-up', async () => {
+  it('the warm-up note flows into the request that ends the warm-up', async () => {
     const chat = (await db.chats
       .where('userId')
       .equals(user.id)
       .filter((c) => c.stage === 'warming')
       .first())!;
     const note = 'junior engineers should own a metric in their first quarter';
-    for (const a of chat.warmUp!.actions) await markWarmUpAction(user.id, chat.id, a.id, true, note);
+    // the last step is the connection request itself: the steps before it are done, and the request is drafted
+    const send = warmUpSendStep(chat.warmUp!)!;
+    for (const a of chat.warmUp!.actions.filter((x) => x.id !== send.id))
+      await markWarmUpAction(user.id, chat.id, a.id, true, note);
     await generateBrief(user, 'daily');
     const s = (await db.suggestions
       .where('userId')

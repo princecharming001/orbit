@@ -17847,6 +17847,11 @@ function nextColdPitchMark(current, v, now) {
 }
 
 // packages/core/src/warmup/rules.ts
+var WARMUP_SEND_LABEL = {
+  connect: "Send the connection request",
+  message: "Send your message"
+};
+var DAY_MS = 864e5;
 var pad2 = (n) => String(n).padStart(2, "0");
 function wallClock(ms3, tz) {
   if (!tz) {
@@ -17871,6 +17876,9 @@ function atLocalHour(key2, hour, tz, minute = 0) {
   let guess = target;
   for (let i = 0; i < 2; i++) guess = target - (wallClock(guess, tz) - guess);
   return new Date(guess);
+}
+function addDayKey(key2, n) {
+  return new Date(Date.parse(`${key2}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
 function wallKey(d, tz) {
   return new Date(wallClock(d.getTime(), tz)).toISOString().slice(0, 10);
@@ -26481,7 +26489,7 @@ var LINKEDIN_PACE = {
   approvalDays: 14
 };
 var SEC = 1e3;
-var DAY_MS = 864e5;
+var DAY_MS2 = 864e5;
 var paceDay = (d, zone) => zonedParts2(d, zone).key;
 function paceGapMs(random = Math.random) {
   const { min, max } = LINKEDIN_PACE.gapSec;
@@ -26537,12 +26545,12 @@ function pacedSlot(opts) {
   return nextPaceDaytime(at2, opts.zone, random);
 }
 function pacedApprovalHolds(clickedAt, now) {
-  return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS;
+  return now.getTime() - clickedAt.getTime() <= LINKEDIN_PACE.approvalDays * DAY_MS2;
 }
 
 // packages/core/src/safety/pacing.ts
 var PACING_ENABLED = false;
-var AUTO_WARMUP_ENABLED = false;
+var AUTO_WARMUP_ENABLED = true;
 var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
 
 // supabase/functions/_shared/providers/unipileSync.ts
@@ -33660,6 +33668,7 @@ async function linkedinSend(s, p2) {
     memberId: member
   };
 }
+var FIRST_DEGREE = /^(first_degree|distance_1|1)$/i;
 function inviteRefusal(status, body2, opts = {}) {
   const o = body2 && typeof body2 === "object" ? body2 : {};
   const said = [o.type, o.title, o.detail, o.message].filter((x) => typeof x === "string").join(" ").toLowerCase();
@@ -33671,6 +33680,70 @@ function inviteRefusal(status, body2, opts = {}) {
     return opts.note && status !== 429 ? "linkedin_note_limit" : "linkedin_invite_limit";
   if (status === 404 || /not_found|not found|invalid_recipient/.test(said)) return "no_linkedin_member";
   return `unipile_${status}`;
+}
+async function linkedinInvite(s, p2) {
+  const base2 = (s.env.unipileBase ?? "").replace(/\/+$/, "");
+  if (!s.env.unipileKey || !base2) return { ok: false, retry: false, error: "unipile_unconfigured" };
+  const headers3 = { "X-API-KEY": s.env.unipileKey, accept: "application/json" };
+  const note2 = p2.note?.trim() ?? "";
+  if (note2.length > LINKEDIN_NOTE_MAX2) return { ok: false, retry: false, error: "linkedin_note_too_long" };
+  let member = p2.memberId ?? void 0;
+  if (!member && p2.slug) {
+    if (s.targetTake && !(await s.targetTake(p2.accountId, p2.slug, "connect")).allowed)
+      return { ok: false, retry: true, error: "linkedin_busy" };
+    let res2;
+    try {
+      res2 = await s.fetch(
+        `${base2}/api/v1/users/${encodeURIComponent(p2.slug)}?account_id=${encodeURIComponent(p2.accountId)}&notify=false`,
+        { method: "GET", headers: headers3, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) }
+      );
+    } catch {
+      return { ok: false, retry: true, error: "network" };
+    }
+    if (res2.status === 429 || res2.status >= 500) {
+      await res2.body?.cancel();
+      return { ok: false, retry: true, error: `unipile_${res2.status}` };
+    }
+    if (res2.ok) {
+      const j = await res2.json().catch(() => ({}));
+      member = j.provider_id || void 0;
+      if (member && (j.is_relationship === true || FIRST_DEGREE.test(String(j.network_distance ?? ""))))
+        return { ok: false, retry: false, error: "linkedin_already_connected", memberId: member };
+      if (member && String(j.invitation?.type ?? "").toUpperCase() === "SENT" && String(j.invitation?.status ?? "").toUpperCase() === "PENDING")
+        return { ok: false, retry: false, error: "linkedin_already_invited", memberId: member };
+    } else await res2.body?.cancel();
+  }
+  if (!member) return { ok: false, retry: false, error: "no_linkedin_member" };
+  const stop = await p2.beforeInvite?.();
+  if (stop) return { ok: false, retry: false, error: stop, memberId: member };
+  let res;
+  try {
+    res = await s.fetch(`${base2}/api/v1/users/invite`, {
+      method: "POST",
+      headers: { ...headers3, "content-type": "application/json" },
+      body: JSON.stringify({
+        account_id: p2.accountId,
+        provider_id: member,
+        ...note2 ? { message: note2 } : {}
+      }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
+    });
+  } catch {
+    return { ok: false, retry: true, error: "network", ambiguous: true, memberId: member };
+  }
+  if (res.status >= 500) {
+    await res.body?.cancel();
+    return { ok: false, retry: true, error: `unipile_${res.status}`, ambiguous: true, memberId: member };
+  }
+  if (!res.ok)
+    return {
+      ok: false,
+      retry: false,
+      error: inviteRefusal(res.status, await res.json().catch(() => ({}))),
+      memberId: member
+    };
+  const b = await res.json().catch(() => ({}));
+  return { ok: true, invitationId: b.invitation_id ?? null, memberId: member };
 }
 
 // supabase/functions/_shared/sending/send.ts
@@ -33726,6 +33799,28 @@ async function postalAddress(db2, userId) {
 }
 async function salesFirstTouch(db2, d) {
   return d.channel === "gmail" && FIRST_TOUCH_KINDS.has(d.kind) && await goalKindOf(db2, d.goal_id) === "sales";
+}
+async function recordAfterAcceptApproval(db2, userId, d, now, via = {}) {
+  const body2 = d.body.trim();
+  const hash = hashOf({ channel: d.channel, subject: d.subject, body: body2 });
+  const mark = { after_accept: { hash, approved_at: iso3(now) } };
+  const [row] = await db2.sql`
+    update orbit.drafts set status = 'draft', error = ${DRAFT_AFTER_ACCEPT}, body = ${body2}, send_at = null,
+                            cancel_reason = null,
+                            ask = (coalesce(ask, '{}'::jsonb) - 'send_time' - 'accepted_at') || ${mark}::jsonb
+     where id = ${d.id}::uuid and user_id = ${userId}::uuid
+       and (status in ('draft', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
+    returning *`;
+  if (!row) return void 0;
+  await audit2(db2, userId, "user", "draft.approve", d.id, {
+    hash,
+    channel: d.channel,
+    level: 0,
+    after_accept: true,
+    ...via
+  });
+  await audit2(db2, userId, "user", "draft.confirm", d.id, { hash, after_accept: true, ...via });
+  return row;
 }
 function afterAcceptApprovalOf(approvals, hash, meta2, now) {
   if (meta2?.after_accept?.hash !== hash) return void 0;
@@ -42622,12 +42717,12 @@ function askedChecks(goal) {
   const fromFilters = goal.peopleOnly ? filterChecks(goal.filters).map((f) => ({ text: f.text, need: f.need, filter: f.key })) : [];
   return [...fromFilters, ...goal.checks ?? []];
 }
-var DAY_MS2 = 864e5;
+var DAY_MS3 = 864e5;
 var SOURCING_CACHE_TTL = {
-  exa: 7 * DAY_MS2,
-  apollo: 7 * DAY_MS2,
-  scholar: 30 * DAY_MS2,
-  searchParameters: 30 * DAY_MS2
+  exa: 7 * DAY_MS3,
+  apollo: 7 * DAY_MS3,
+  scholar: 30 * DAY_MS3,
+  searchParameters: 30 * DAY_MS3
 };
 async function cachedCall(ctx, kind, req, ttlMs, call) {
   const cache4 = ctx.deps.cache;
@@ -44043,15 +44138,23 @@ function voiceHandlers(config) {
 
 // packages/core/src/warmup/auto.ts
 var WARMUP_AUTO_CAPS = {
-  /** automated actions one student's account makes in one of their days, by kind */
-  perDay: { view_profile: 15, react_post: 10, comment_post: 4 },
+  /**
+   * automated actions one student's account makes in one of their days, by kind. `connect` is the connection requests
+   * warm-ups send in a day; every request the student sends from Orbit, by hand too, also counts toward SEND_CAPS
+   * (15 a day, 60 a week), checked just before each one goes. A `message` step sends nothing and is not counted.
+   */
+  perDay: { view_profile: 15, react_post: 10, comment_post: 4, connect: 10 },
+  /** connection requests warm-ups send for one student in any seven days */
+  connectsPerWeek: 60,
   /** any two automated actions of one student are at least this far apart */
   minGapSeconds: 90,
   /** and up to this much more, at random, so they never fall at fixed intervals */
   gapJitterSeconds: 90,
-  /** automated actions on one person in one day (a second try of the same step does not count twice) */
-  perPersonPerDay: 1,
-  /** working hours in the student's time zone: a step runs from 9:00 up to 17:00, Monday to Friday */
+  /** the like follows the profile view on the same person by at least this long, in minutes */
+  likeAfterViewMinutes: 30,
+  /** automated actions on one person in one day: the view and the like (a second try does not count twice) */
+  perPersonPerDay: 2,
+  /** daytime hours in the student's time zone: a step runs from 9:00 up to 17:00, on any day of the week */
   workStartHour: 9,
   workEndHour: 17,
   /** a step that failed is tried once more, then skipped */
@@ -44070,28 +44173,8 @@ var WARMUP_AUTO_CAPS = {
    */
   previewsPerDay: 25
 };
-var DAY_MS3 = 864e5;
 var MIN_MS = 6e4;
-function isWorkingDay(key2) {
-  const wd = (/* @__PURE__ */ new Date(`${key2}T00:00:00Z`)).getUTCDay();
-  return wd !== 0 && wd !== 6 && !usHolidays(Number(key2.slice(0, 4))).has(key2);
-}
-var addDays2 = (key2, n) => new Date(Date.parse(`${key2}T00:00:00Z`) + n * DAY_MS3).toISOString().slice(0, 10);
-function workingDayAfter(key2, n) {
-  let at2 = key2;
-  if (n === 0) {
-    while (!isWorkingDay(at2)) at2 = addDays2(at2, 1);
-    return at2;
-  }
-  for (let added = 0; added < n; ) {
-    at2 = addDays2(at2, 1);
-    if (isWorkingDay(at2)) added++;
-  }
-  return at2;
-}
 function inWorkingHours(now, tz) {
-  const key2 = wallKey(now, tz);
-  if (!isWorkingDay(key2)) return false;
   const hour = new Date(wallClock(now.getTime(), tz)).getUTCHours();
   return hour >= WARMUP_AUTO_CAPS.workStartHour && hour < WARMUP_AUTO_CAPS.workEndHour;
 }
@@ -44099,17 +44182,15 @@ var windowOf = (key2, tz) => ({
   start: atLocalHour(key2, WARMUP_AUTO_CAPS.workStartHour, tz).getTime(),
   end: atLocalHour(key2, WARMUP_AUTO_CAPS.workEndHour, tz).getTime()
 });
-function slotOn(key2, tz, random, fromMs) {
-  if (!isWorkingDay(key2)) return void 0;
+function slotOn(key2, tz, random, fromMs, beforeMs) {
   const { start, end } = windowOf(key2, tz);
   const lo = Math.max(start, fromMs ?? start);
-  const minutes = Math.floor((end - lo) / MIN_MS);
+  const minutes = Math.floor((Math.min(end, beforeMs ?? end) - lo) / MIN_MS);
   if (minutes < 1) return void 0;
   return new Date(lo + Math.floor(random() * minutes) * MIN_MS);
 }
 function nextWorkingDaySlot(now, tz, random = Math.random) {
-  const key2 = workingDayAfter(wallKey(now, tz), 1);
-  return slotOn(key2, tz, random);
+  return slotOn(addDayKey(wallKey(now, tz), 1), tz, random);
 }
 function whenWorking(at2, tz, random = Math.random) {
   if (inWorkingHours(at2, tz)) return at2;
@@ -44127,6 +44208,20 @@ function afterGap(lastAt, now, random = Math.random) {
   const wait = (WARMUP_AUTO_CAPS.minGapSeconds + Math.floor(random() * WARMUP_AUTO_CAPS.gapJitterSeconds)) * 1e3;
   return new Date(Math.max(now.getTime(), lastAt.getTime() + wait));
 }
+var AUTO_STEP_LABELS = {
+  view_profile: "Orbit views their profile",
+  react_post: "Orbit likes one recent post",
+  comment_post: "Orbit leaves the comment you approve",
+  connect: "Orbit sends the connection request",
+  message: WARMUP_SEND_LABEL.message
+};
+var MANUAL_LABELS = {
+  view_profile: "Look at their profile and what they post about",
+  react_post: "React to one recent post that you genuinely find useful",
+  comment_post: "Leave one comment if a post is worth it: a question or an added point, not praise",
+  connect: WARMUP_SEND_LABEL.connect,
+  message: WARMUP_SEND_LABEL.message
+};
 
 // supabase/functions/_shared/providers/unipileWarmup.ts
 var profileSchema2 = z.looseObject({
@@ -44141,7 +44236,9 @@ var postSchema = z.looseObject({
   text: z.string().nullish(),
   date: z.string().nullish(),
   parsed_datetime: z.string().nullish(),
-  is_repost: z.boolean().nullish()
+  is_repost: z.boolean().nullish(),
+  // the post that was reposted, when this is a repost: `text` is then the reposter's own words, if any
+  repost_content: z.looseObject({ text: z.string().nullish() }).nullish()
 });
 var postsSchema = z.looseObject({ items: z.array(postSchema).default([]) });
 var commentsSchema = z.looseObject({
@@ -44268,7 +44365,10 @@ function createUnipileWarmup(opts) {
           ...it.share_url ? { url: it.share_url } : {},
           text: it.text ?? "",
           ...Number.isFinite(t) ? { at: new Date(t).toISOString() } : {},
-          isRepost: it.is_repost === true
+          isRepost: it.is_repost === true,
+          // a repost they wrote something on: words of their own that are not the original's. With no original to
+          // compare with, it is read as a bare repost.
+          ...it.is_repost === true && it.repost_content && (it.text ?? "").trim().length > 0 && (it.text ?? "").trim() !== (it.repost_content.text ?? "").trim() ? { ownWords: true } : {}
         });
       }
       return { ok: true, value: out };
@@ -44325,6 +44425,157 @@ var schema = z7.object({
   comment: z7.string()
 });
 
+// supabase/functions/_shared/sourcing/connect.ts
+async function afterRequest(s, userId, chatId, now) {
+  const db2 = s.db;
+  const [c] = await db2.sql`
+    select stage, data from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
+  if (!c) return;
+  const early = ["identified", "warming"].includes(c.stage);
+  const data = {
+    ...c.data ?? {},
+    connectionRequestedAt: c.data?.connectionRequestedAt ?? now.toISOString(),
+    ...early || !c.data?.outreachChannel ? { outreachChannel: "linkedin" } : {}
+  };
+  await db2.sql`update orbit.chats set data = ${data}::jsonb where id = ${chatId}::uuid`;
+  if (c.stage === "identified")
+    await moveChat(db2, userId, chatId, "warming", "connection request sent", now, "user");
+}
+
+// supabase/functions/_shared/warmup/request.ts
+var LIMIT = /^(linkedin_invite_limit|linkedin_note_limit|unipile_(403|429))$/;
+async function sendWarmupRequest(s, userId, r, now) {
+  const db2 = s.db;
+  const note2 = r.note?.trim() ?? "";
+  const targets = requestTargets(r.slug, r.memberId);
+  const target = targets[0];
+  if (!target) return { kind: "refused", error: "no_linkedin_member" };
+  const [chat] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${r.personId}::uuid and archived_at is null
+     order by created_at desc limit 1`;
+  const requested = async () => {
+    if (chat) await afterRequest(s, userId, chat.id, now);
+  };
+  const [had] = await db2.sql`
+    select status, created_at from orbit.linkedin_connects
+     where user_id = ${userId}::uuid and (person_id = ${r.personId}::uuid or target = any(${targets}::text[]))
+     order by (status = 'sent') desc limit 1`;
+  if (had) {
+    const stuck = had.status === "sending" && now.getTime() - new Date(had.created_at).getTime() > STUCK_SENDING_MS;
+    if (had.status === "sending" && !stuck) return { kind: "later", error: "request_in_flight" };
+    await keepFollowUp(s, userId, r, r.followUp, now);
+    await requested();
+    return had.status === "unconfirmed" || stuck ? { kind: "unconfirmed" } : { kind: "already" };
+  }
+  const cap = await inviteCapReached(db2, userId, now);
+  if (cap) return { kind: "cap", error: cap };
+  const [claim] = await db2.sql`
+    insert into orbit.linkedin_connects (user_id, target, person_id, status, created_at)
+    values (${userId}::uuid, ${target}, ${r.personId}::uuid, 'sending', ${now}::timestamptz)
+    on conflict (user_id, target) do nothing
+    returning target`;
+  if (!claim) return { kind: "later", error: "request_in_flight" };
+  const mark = (status, invitationId = null) => db2.sql`
+      update orbit.linkedin_connects
+         set status = ${status}, invitation_id = ${invitationId},
+             sent_at = ${status === "sent" ? now : null}::timestamptz
+       where user_id = ${userId}::uuid and target = ${target}`;
+  const release2 = () => db2.sql`
+      delete from orbit.linkedin_connects
+       where user_id = ${userId}::uuid and target = ${target} and status = 'sending'`;
+  const audit3 = (action, details) => db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'system', ${action}, 'people', ${r.personId},
+              ${{ via: "warmup", warmupId: r.warmupId, ...chat ? { chatId: chat.id } : {}, ...details }}::jsonb)`;
+  const invite = (withNote) => linkedinInvite(s, {
+    accountId: r.accountId,
+    memberId: r.memberId,
+    slug: r.slug,
+    ...withNote ? { note: withNote } : {},
+    // asked again just before the request goes, as for a request sent by hand
+    beforeInvite: () => inviteCapReached(db2, userId, now)
+  });
+  let out;
+  let blank = !note2;
+  try {
+    out = await invite(note2);
+    if (!out.ok && !out.ambiguous && note2 && /^linkedin_(invite|note)_limit$/.test(out.error)) {
+      await audit3("linkedin.invite_refused", { error: out.error, note: true });
+      blank = true;
+      out = await invite("");
+    }
+  } catch (e) {
+    await release2().catch(() => void 0);
+    throw e;
+  }
+  if (out.memberId && !r.memberId)
+    await db2.sql`
+      update orbit.people set linkedin_member_id = ${out.memberId}
+       where id = ${r.personId}::uuid and user_id = ${userId}::uuid and linkedin_member_id is null`.catch(
+      () => void 0
+    );
+  if (out.ok) {
+    await mark("sent", out.invitationId);
+    await audit3("linkedin.invite", {
+      at: iso3(now),
+      note: !blank,
+      ...out.invitationId ? { invitationId: out.invitationId } : {}
+    });
+    await requested();
+    await keepFollowUp(s, userId, r, r.followUp?.trim() || (blank ? note2 : ""), now);
+    return { kind: "sent", blank: blank && !!note2 };
+  }
+  if (out.ambiguous) {
+    await mark("unconfirmed");
+    await audit3("linkedin.invite_unconfirmed", { error: out.error });
+    await keepFollowUp(s, userId, r, r.followUp, now);
+    await requested();
+    return { kind: "unconfirmed" };
+  }
+  if (out.error === "linkedin_already_invited") {
+    await mark("sent");
+    await keepFollowUp(s, userId, r, r.followUp, now);
+    await requested();
+    return { kind: "already" };
+  }
+  await release2();
+  if (out.error === "linkedin_already_connected") return { kind: "connected" };
+  if (/^linkedin_invite_(daily|weekly)_cap$/.test(out.error)) return { kind: "cap", error: out.error };
+  await audit3("linkedin.invite_refused", { error: out.error, note: !blank });
+  if (out.error === "unipile_401") return { kind: "sign_in", error: out.error };
+  if (LIMIT.test(out.error)) return { kind: "restricted", error: out.error };
+  if (out.retry) return { kind: "later", error: out.error };
+  return { kind: "refused", error: out.error };
+}
+async function keepFollowUp(s, userId, r, text4, now) {
+  const body2 = text4?.trim();
+  if (!body2) return void 0;
+  const db2 = s.db;
+  const [had] = await db2.sql`
+    select id from orbit.drafts
+     where user_id = ${userId}::uuid and person_id = ${r.personId}::uuid
+       and via ->> 'warmupId' = ${r.warmupId} limit 1`;
+  if (had) return had.id;
+  const [chat] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${r.personId}::uuid and archived_at is null
+     order by created_at desc limit 1`;
+  const [d] = await db2.sql`
+    insert into orbit.drafts (user_id, person_id, chat_id, channel, kind, subject, body, status, autonomy_level,
+                              error, via)
+    values (${userId}::uuid, ${r.personId}::uuid, ${chat?.id ?? null}::uuid, 'linkedin', 'outreach', null, ${body2},
+            'draft', 0::smallint, ${DRAFT_AFTER_ACCEPT}, ${{ warmupId: r.warmupId }}::jsonb)
+    returning id, channel, subject, body`;
+  if (!d) return void 0;
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'system', 'draft.write', 'drafts', ${d.id},
+            ${{ via: "warmup", warmupId: r.warmupId, chars: body2.length }}::jsonb)`;
+  await recordAfterAcceptApproval(db2, userId, d, now, { via: "warmup", warmupId: r.warmupId });
+  return d.id;
+}
+
 // supabase/functions/_shared/warmup/warmup.ts
 var PREVIEW_REUSE_MS = 6 * 36e5;
 var DEFAULT_ZONE = "America/New_York";
@@ -44352,7 +44603,9 @@ async function countCall(db2, accountId, kind) {
 var CALL_KIND = {
   view_profile: "profile",
   react_post: "reaction",
-  comment_post: "comment"
+  comment_post: "comment",
+  connect: "invite",
+  message: "none"
 };
 async function runWarmupStep(s, userId, stepId) {
   const db2 = s.db;
@@ -44375,6 +44628,14 @@ async function runWarmupStep(s, userId, stepId) {
     return { kind: "waiting", why, until: until.toISOString() };
   };
   const tomorrow = () => nextWorkingDaySlot(now, tz, s.random);
+  const moved = async (why) => {
+    const until = tomorrow();
+    await db2.sql`
+      update orbit.warmup_steps set due_at = ${until}::timestamptz, note = 'moved_limit'
+       where id = ${stepId}::uuid and status = 'pending'`;
+    await touch(db2, st.warmup_id);
+    return { kind: "waiting", why, until: until.toISOString() };
+  };
   if (!await actionOn(db2, "warmups"))
     return defer("paused", new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3));
   if (!AUTO_WARMUP_ENABLED) {
@@ -44387,6 +44648,24 @@ async function runWarmupStep(s, userId, stepId) {
     await stopRun(db2, userId, st.warmup_id, stop.reason, now);
     return { kind: "stopped", reason: stop.reason };
   }
+  if (st.kind === "message") {
+    await db2.sql`
+      update orbit.warmup_steps set status = 'done', note = 'message_ready', ran_at = ${now}::timestamptz
+       where id = ${stepId}::uuid and status = 'pending'`;
+    await finishIfOver(s, userId, st.warmup_id, now);
+    return { kind: "done" };
+  }
+  if (st.kind === "connect") {
+    const [cp] = await db2.sql`
+      select coalesce(cold_pitch ->> 'verdict' = 'pitch', false) as pitch
+        from orbit.people where id = ${st.person_id}::uuid and user_id = ${userId}::uuid`;
+    if (cp?.pitch) {
+      await stopRun(db2, userId, st.warmup_id, "cold_pitch", now);
+      return { kind: "stopped", reason: "cold_pitch" };
+    }
+    if (!await actionOn(db2, "sends") || !await actionOn(db2, "auto_sends"))
+      return defer("sends_paused", new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3));
+  }
   if (st.kind === "comment_post" && st.comment === null)
     return skip(st.comment_approved_at ? "left_out" : "not_approved");
   const acct = await ownLinkedin(db2, userId);
@@ -44398,11 +44677,19 @@ async function runWarmupStep(s, userId, stepId) {
   if (!engage.configured) return defer("unconfigured", tomorrow());
   if (st.attempts >= WARMUP_AUTO_CAPS.maxAttempts) {
     const ambiguousComment = st.kind === "comment_post" && lastTryUnsure(st);
-    return skip(ambiguousComment ? "unconfirmed" : "failed");
+    return skip(st.kind === "connect" ? "request_refused" : ambiguousComment ? "unconfirmed" : "failed");
   }
-  if (st.kind !== "view_profile" && !st.post_id) return skip("post_gone");
+  if ((st.kind === "react_post" || st.kind === "comment_post") && !st.post_id) return skip("post_gone");
   const target = st.target_member_id ?? st.target_slug;
   if (st.kind === "view_profile" && !target) return skip("no_profile");
+  if (st.kind === "connect") {
+    if (!target) return skip("request_refused");
+    const [wk] = await db2.sql`
+      select count(*)::int as n from orbit.warmup_actions
+       where user_id = ${userId}::uuid and kind = 'connect' and step_id is distinct from ${stepId}::uuid
+         and at > ${new Date(now.getTime() - 7 * 864e5)}::timestamptz`;
+    if (Number(wk?.n ?? 0) >= WARMUP_AUTO_CAPS.connectsPerWeek) return moved("week_cap");
+  }
   if (st.kind === "view_profile") {
     const verdict = await checkBudget(
       db2,
@@ -44419,10 +44706,11 @@ async function runWarmupStep(s, userId, stepId) {
     returning attempts`;
   if (!claimed.length) return { kind: "nothing", why: "another job has it" };
   const attempt = Number(claimed[0].attempts);
-  const unclaim = async (until) => {
+  const unclaim = async (until, note2 = null) => {
     await db2.sql`
       update orbit.warmup_steps
-         set status = 'pending', attempts = greatest(attempts - 1, 0), claimed_at = null, due_at = ${until}::timestamptz
+         set status = 'pending', attempts = greatest(attempts - 1, 0), claimed_at = null, due_at = ${until}::timestamptz,
+             note = coalesce(${note2}, note)
        where id = ${stepId}::uuid and status = 'running'`;
     await touch(db2, st.warmup_id);
   };
@@ -44430,15 +44718,104 @@ async function runWarmupStep(s, userId, stepId) {
   const [take3] = await db2.sql`
     select allowed, reason, retry_at from orbit.warmup_take(
       ${userId}::uuid, ${st.person_id}::uuid, ${stepId}::uuid, ${st.kind}, ${accountId},
-      ${dayStart2}::timestamptz, ${WARMUP_AUTO_CAPS.perDay[st.kind]}::int, ${WARMUP_AUTO_CAPS.minGapSeconds}::int,
+      ${dayStart2}::timestamptz, ${WARMUP_AUTO_CAPS.perDay[st.kind]}::int,
+      ${WARMUP_AUTO_CAPS.minGapSeconds}::int,
       ${WARMUP_AUTO_CAPS.perPersonPerDay}::int, ${now}::timestamptz)`;
   if (!take3?.allowed) {
     const lastAt = take3?.reason === "gap" && take3.retry_at ? new Date(new Date(take3.retry_at).getTime() - WARMUP_AUTO_CAPS.minGapSeconds * 1e3) : void 0;
     const until = lastAt ? whenWorking(afterGap(lastAt, now, s.random), tz, s.random) : tomorrow();
-    await unclaim(until);
+    await unclaim(until, !lastAt && st.kind === "connect" ? "moved_limit" : null);
     return { kind: "waiting", why: take3?.reason ?? "cap", until: until.toISOString() };
   }
   const untake = () => db2.sql`delete from orbit.warmup_actions where step_id = ${stepId}::uuid and at = ${now}::timestamptz`;
+  if (st.kind === "connect") {
+    const [w] = await db2.sql`
+      select note, follow_up from orbit.warmups where id = ${st.warmup_id}::uuid`;
+    let out;
+    try {
+      out = await sendWarmupRequest(
+        s,
+        userId,
+        {
+          warmupId: st.warmup_id,
+          personId: st.person_id,
+          accountId,
+          memberId: st.target_member_id,
+          slug: st.target_slug,
+          note: w?.note ?? null,
+          followUp: w?.follow_up ?? null
+        },
+        now
+      );
+    } catch (e) {
+      out = { kind: "later", error: e instanceof Error ? e.message.slice(0, 120) : "error" };
+    }
+    const close = async (status, note2) => {
+      await db2.sql`
+        update orbit.warmup_steps set status = ${status}, ran_at = ${now}::timestamptz, note = ${note2}
+         where id = ${stepId}::uuid and status = 'running'`;
+      await finishIfOver(s, userId, st.warmup_id, now);
+    };
+    switch (out.kind) {
+      case "sent":
+        await countCall(db2, accountId, CALL_KIND.connect);
+        await record({ ok: true, ...out.blank ? { blank: true } : {} });
+        await close("done", out.blank ? "sent_no_note" : null);
+        return { kind: "done" };
+      case "already":
+        await untake();
+        await record({ ok: true, already: true });
+        await close("done", "already_requested");
+        return { kind: "done" };
+      case "unconfirmed":
+        await countCall(db2, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: "unconfirmed", ambiguous: true });
+        await close("done", "request_unconfirmed");
+        return { kind: "done" };
+      case "connected":
+        await untake();
+        await record({ ok: false, error: "already_connected" });
+        await stopRun(db2, userId, st.warmup_id, "connected", now);
+        return { kind: "stopped", reason: "connected" };
+      case "restricted":
+        await countCall(db2, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: out.error });
+        await stopRun(db2, userId, st.warmup_id, "linkedin_restricted", now);
+        return { kind: "stopped", reason: "linkedin_restricted" };
+      case "sign_in":
+        await countCall(db2, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: out.error });
+        return needsStudent();
+      case "cap": {
+        await untake();
+        const until = tomorrow();
+        await unclaim(until, "moved_limit");
+        return { kind: "waiting", why: out.error, until: until.toISOString() };
+      }
+      case "later": {
+        await untake();
+        await record({ ok: false, error: out.error });
+        if (out.error === "request_in_flight") {
+          const until = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
+          await unclaim(until);
+          return { kind: "waiting", why: out.error, until: until.toISOString() };
+        }
+        if (attempt < WARMUP_AUTO_CAPS.maxAttempts) {
+          const until = retrySlot(now, tz, s.random);
+          await db2.sql`
+            update orbit.warmup_steps set status = 'pending', claimed_at = null, due_at = ${until}::timestamptz
+             where id = ${stepId}::uuid and status = 'running'`;
+          await touch(db2, st.warmup_id);
+          return { kind: "retry", error: out.error, until: until.toISOString() };
+        }
+        return finishSkip("request_refused");
+      }
+      default:
+        await countCall(db2, accountId, CALL_KIND.connect);
+        await record({ ok: false, error: out.error });
+        return finishSkip("request_refused");
+    }
+  }
   let r;
   let found = false;
   try {
@@ -44587,15 +44964,38 @@ async function finishIfOver(s, userId, warmupId, now) {
   const [p2] = await db2.sql`
     select first_name, display_name from orbit.people where id = ${personId}::uuid`;
   const [n] = await db2.sql`
-    select count(*)::int as ran from orbit.warmup_steps where warmup_id = ${warmupId}::uuid and status = 'done'`;
+    select count(*)::int as ran from orbit.warmup_steps
+     where warmup_id = ${warmupId}::uuid and status = 'done' and kind <> 'message'`;
+  const [last] = await db2.sql`
+    select kind, status, note from orbit.warmup_steps
+     where warmup_id = ${warmupId}::uuid and kind in ('connect', 'message') order by seq desc limit 1`;
+  const [kept] = await db2.sql`
+    select id from orbit.drafts
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and via ->> 'warmupId' = ${warmupId} limit 1`;
   const name = p2 ? firstNameOf(p2) : "them";
   const ran = Number(n?.ran ?? 0);
+  const said = last?.kind === "connect" && last.status === "done" ? last.note === "already_requested" ? {
+    title: `Orbit finished the warm-up for ${name}`,
+    body: "A connection request to them was already waiting."
+  } : last.note === "request_unconfirmed" ? {
+    title: `Check your request to ${name} on LinkedIn`,
+    body: "LinkedIn did not confirm it. Orbit did not send it twice."
+  } : {
+    title: `Orbit sent ${name} your connection request`,
+    body: kept ? "Your follow-up goes a few minutes after they accept." : "It went from your LinkedIn."
+  } : last?.kind === "connect" ? {
+    title: `Orbit finished the warm-up for ${name}`,
+    body: "LinkedIn did not take the request. You can send it yourself."
+  } : last?.kind === "message" ? { title: `Your message to ${name} is ready`, body: "It is in Drafts for you to send." } : ran > 0 ? {
+    title: `Orbit finished the warm-up for ${name}`,
+    body: "Your connection request is ready to send."
+  } : {
+    title: `Orbit could not run the warm-up for ${name}`,
+    body: "You can still send them a request without it."
+  };
   await db2.sql`
     insert into orbit.notifications (user_id, kind, title, body, link)
-    values (${userId}::uuid, 'system',
-            ${ran > 0 ? `Orbit finished the warm-up for ${name}` : `Orbit could not run the warm-up for ${name}`},
-            ${ran > 0 ? "Your first message is ready to write." : "You can still write to them without it."},
-            ${`/people/${personId}`})`;
+    values (${userId}::uuid, 'system', ${said.title}, ${said.body}, ${`/people/${personId}`})`;
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'system', 'warmup.done', 'warmups', ${warmupId}, ${{ stepsRan: ran }}::jsonb)`;

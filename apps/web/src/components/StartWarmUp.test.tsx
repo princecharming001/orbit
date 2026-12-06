@@ -341,6 +341,8 @@ describe('the warm-up on the person’s page', () => {
     expect(stepOf('view_profile')?.textContent).toContain('Viewed profile');
     expect(stepOf('react_post')?.dataset.status).toBe('now');
     expect(q('warmup-state')?.dataset.auto).toBe('running');
+    // on the person's own page there is no link back to it
+    expect(q('warmup-plan-profile')).toBeNull();
     advanceWarmup(api, run.id, { steps: 2, at: '2026-11-17T15:14:00.000Z' });
     await act(async () => void (await pullNow(user.id)));
     await until(() => q('warmup-state')?.dataset.auto === 'done', 'the run done');

@@ -69,8 +69,9 @@ test('the old Settings addresses land on Sending limits, Goals keeps the brief; 
   await expect(
     page.getByTestId('settings-linkedin-live-panel').getByTestId('settings-warmups'),
   ).toBeVisible();
-  // warm-ups are the student's own (AUTO_WARMUP_ENABLED in core): no "Run warm-ups for me" switch
-  await expect(page.getByTestId('settings-warmup-auto')).toHaveCount(0);
+  // the owner's rule changed: one press of Warm up and Orbit runs it (AUTO_WARMUP_ENABLED in core is on again), so
+  // the "Run warm-ups for me" switch is back, and on unless the student turns it off
+  await expect(page.getByTestId('settings-warmup-auto')).toBeChecked();
 });
 
 test('asked to turn on autopilot, the chat says in one line that Orbit drafts and the student sends', async ({

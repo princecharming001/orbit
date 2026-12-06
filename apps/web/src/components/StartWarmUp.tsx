@@ -39,7 +39,7 @@ export function useStartWarmUp() {
         const act: Record<NoticeAction, (() => void) | undefined> = {
           see_plan: chatId ? () => openWarmUpPlan({ chatId }) : undefined,
           connect: () => nav('/settings/integrations'),
-          turn_on: () => nav('/settings/limits'),
+          turn_on: () => nav('/settings/warm-ups'),
           retry: () => void start(personId, source, opts),
         };
         const label: Record<NoticeAction, string> = {

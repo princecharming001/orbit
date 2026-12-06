@@ -606,7 +606,6 @@ export const updateLimitsTool = defineTool({
     'limits_daily_caps',
     'limits_max_bumps',
     'limits_warmup_toggle',
-    'limits_warmup_days',
     'claude_caps_set',
   ],
   progress: 'Saving your limits',

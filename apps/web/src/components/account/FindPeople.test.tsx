@@ -45,8 +45,7 @@ const batch = vi.hoisted(() => ({ createBatch: vi.fn(), linkedInBatchReady: vi.f
 vi.mock('../../engine/batch', () => batch);
 const warm = vi.hoisted(() => ({
   autoWarmUpMode: vi.fn(),
-  previewAutoWarmUp: vi.fn(),
-  startAutoWarmUp: vi.fn(),
+  goAutoWarmUp: vi.fn(),
 }));
 vi.mock('../../engine/warmupAuto', () => warm);
 vi.mock('../search/filterSuggest', () => hints);
@@ -1283,33 +1282,22 @@ describe('Find people: adding and emails', () => {
       clicked.mockRestore();
     });
 
-    it('Warm up shows only when Orbit runs warm-ups, and starts one per person on LinkedIn with no comment', async () => {
+    it('Warm up shows only when Orbit runs warm-ups, and one press starts one per person on LinkedIn', async () => {
       warm.autoWarmUpMode.mockResolvedValue('server');
-      warm.previewAutoWarmUp.mockImplementation(async (_u: unknown, personId: string) => ({
-        ok: true,
-        preview: {
-          id: `w-${personId}`,
-          personId,
-          post: null,
-          comment: 'Nice post',
-          steps: [],
-          timezone: 'UTC',
-        },
-        mode: 'server',
-      }));
-      warm.startAutoWarmUp.mockResolvedValue({ ok: true, run: {}, chat: {} });
+      warm.goAutoWarmUp.mockResolvedValue({ ok: true, run: {}, chat: {} });
       await searchFor([li(own, 'ana'), fresh]);
       await click($('find-pick-all'));
       await click($('find-act'));
       expect($('find-act-warmup')!.textContent).toBe('Warm up1 of 2');
       await click($('find-act-warmup'));
       await until(() => /Warming up/.test($('toasts')!.textContent ?? ''), 'the warm-up');
-      expect(warm.startAutoWarmUp).toHaveBeenCalledTimes(1);
-      // the comment Orbit drafted is left out: nothing is written to them from here
-      expect(warm.startAutoWarmUp.mock.calls[0]![1]).toMatchObject({ id: 'w-p1' });
-      expect(warm.startAutoWarmUp.mock.calls[0]![2]).toBeNull();
+      // the one press: no plan to read first and nothing to approve, and it is the start that carries the request
+      expect(warm.goAutoWarmUp).toHaveBeenCalledTimes(1);
+      expect(warm.goAutoWarmUp.mock.calls[0]![1]).toBe('p1');
       expect($('toasts')!.textContent).toContain('Warming up Ana Own.');
-      expect($('toasts')!.textContent).toContain('No comment is posted.');
+      // the owner's rule changed: the warm-up the student started now ends with its connection request, and says so
+      expect($('toasts')!.textContent).toContain('then sends the connection request. Two days at most.');
+      expect($('toasts')!.textContent).not.toMatch(/comment/i);
       // Maya is not on LinkedIn here, so she is not saved for it
       expect(sourcing.addSourced).not.toHaveBeenCalled();
     });

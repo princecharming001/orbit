@@ -315,6 +315,7 @@ describe('a warm-up Orbit runs', () => {
       channel: 'linkedin',
       kind: 'outreach',
       bodyDraft: body,
+      generatedBy: 'template',
       status: 'draft',
       error: DRAFT_AFTER_ACCEPT,
       afterAccept: { hash: await afterAcceptHash(body), approvedAt: AT },
