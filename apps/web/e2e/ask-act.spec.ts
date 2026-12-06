@@ -45,8 +45,11 @@ test.describe('Ask before guessing, act in place', () => {
     const card = page.getByTestId('turn-assistant').last().getByTestId('result-company');
     await expect(card).toBeVisible();
     const turns = await page.getByTestId('turn-user').count();
-    await card.getByTestId('next-step').filter({ hasText: 'Add Juniper Health to targets' }).click();
-    await expect(card.locator('[data-testid="next-step"][data-state="done"]')).toHaveText('Added to targets');
+    // the card's steps are the suggestion pills under the answer
+    const turn = page.getByTestId('turn-assistant').last();
+    await expect(card.getByTestId('next-step')).toHaveCount(0);
+    await turn.getByTestId('next-step').filter({ hasText: 'Add Juniper Health to targets' }).click();
+    await expect(turn.locator('[data-testid="next-step"][data-state="done"]')).toHaveText('Added to targets');
     await expect(card).toContainText('Target');
     // nothing was said in the chat
     await page.waitForTimeout(500);
@@ -56,9 +59,9 @@ test.describe('Ask before guessing, act in place', () => {
     await page.goto('');
     await page.getByTestId('recent-item').first().click();
     const again = page.getByTestId('result-company').last();
-    await expect(again.locator('[data-testid="next-step"][data-state="done"]')).toHaveText(
-      'Added to targets',
-    );
+    await expect(
+      page.getByTestId('turn-assistant').last().locator('[data-testid="next-step"][data-state="done"]'),
+    ).toHaveText('Added to targets');
     await expect(again).toContainText('Target');
   });
 });
