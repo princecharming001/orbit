@@ -225,9 +225,10 @@ describe('a warm-up Orbit runs, on its card', () => {
     const kept = (await db.chats.get(chat.id))!.warmUp!.auto!;
     expect(q('warmup-follow-up-text', details)?.textContent).toBe(kept.followUp);
     expect(q('warmup-note', details)).not.toBeNull();
-    expect(all('warmup-actions', details)[0]?.textContent).toBe(
-      'Send request nowStopWrite insteadOpen profile',
-    );
+    // two buttons, nothing else; the note sits under the request and the follow-up under its step
+    expect(all('warmup-actions', details)[0]?.textContent).toBe('Send request nowStop warm-up');
+    expect(q('warmup-note', q('warmup-plan-step-connect', details)!)).not.toBeNull();
+    expect(q('warmup-follow-up', q('warmup-plan-step-follow_up', details)!)).not.toBeNull();
     // it opened in place: no dialog, and the board is still there
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(q('pipeline-board')).not.toBeNull();
@@ -304,7 +305,9 @@ describe('a warm-up Orbit runs, on its card', () => {
     const cards = (await db.suggestions.toArray()).filter((s) => s.status === 'pending');
     expect(cards.filter((s) => s.kind === 'new_outreach')).toHaveLength(0);
     await click(q('card-warmup-open', c));
-    expect(q('warmup-plan-when', q('warmup-plan-step-connect', c)!)?.textContent).toMatch(/sent \w{3} /);
+    expect(q('warmup-plan-when', q('warmup-plan-step-connect', c)!)?.textContent).toMatch(
+      /^(Today|Yesterday|\w{3}), \w{3} \d{1,2} · /,
+    );
     // the follow-up the server kept for after the accept is still on the timeline, with its words
     await until(() => !!q('warmup-plan-step-follow_up', c), 'the follow-up kept');
     expect(q('warmup-plan-step-follow_up', c)?.textContent).toContain('after Priya accepts');

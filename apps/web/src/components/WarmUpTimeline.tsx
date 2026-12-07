@@ -1,13 +1,13 @@
 /**
  * What is queued up for one person's warm-up, as a short vertical timeline: each step with where it stands and its
- * time ("Viewed profile · Mon 10:12 am", "Connection request · tomorrow about 10 am"), the words of the connection
- * note and of the follow-up in full, and a few quiet actions at the foot. The same timeline everywhere a warm-up is
+ * date and time ("Viewed profile / Today, Dec 7 · 9:45 am", "Connection request / Tomorrow, Dec 8 · 10 am"), the
+ * words of the connection note and of the follow-up in full under their steps, and two buttons at the foot. The same timeline everywhere a warm-up is
  * shown: opened in place on a pipeline card, on the person's page, and in the plan dialog.
  *
- * A warm-up Orbit runs needs nothing from the student. The note and the follow-up are theirs to change until the
- * request goes: click the words, type, and they save when the field is left (the save is the approval of the new
- * words). "Send request now" leaves the warm-up steps out, "Stop" ends the run, "Write instead" opens a message of
- * their own. A by-hand plan (the local copy, or LinkedIn not connected) lists the steps as the student's, with a link
+ * A warm-up Orbit runs needs nothing from the student. The note sits under the connection request and the follow-up
+ * under its step; both are the student's to change until the request goes: click the words, type, and they save when
+ * the field is left (the save is the approval of the new words). Two buttons: "Send request now" leaves the warm-up
+ * steps out, "Stop warm-up" ends the run. A by-hand plan (the local copy, or LinkedIn not connected) lists the steps as the student's, with a link
  * to do each on LinkedIn, and says how Orbit would run it.
  */
 import {
@@ -63,12 +63,6 @@ export function clockAbout(d: Date, tz?: string): string {
   return clockAt(q, tz).replace(':00', '');
 }
 
-/** When a step ran: "Mon 10:12 am". */
-export function ranWhen(iso: string, tz?: string): string {
-  const d = new Date(iso);
-  return `${fmt(d, { weekday: 'short' }, tz)} ${clockAt(d, tz)}`;
-}
-
 /** The day a step is planned for: "today", "tomorrow", "Tue". */
 function dayWord(iso: string, now: Date, tz?: string): string {
   const day = autoDayLabel(iso, now, tz);
@@ -76,9 +70,32 @@ function dayWord(iso: string, now: Date, tz?: string): string {
   return fmt(new Date(iso), { weekday: 'short' }, tz);
 }
 
-/** When Orbit plans a step: "today about 2:45 pm", "tomorrow about 10 am". */
-export function dueWhen(iso: string, now: Date, tz?: string): string {
-  return `${dayWord(iso, now, tz)} about ${clockAbout(new Date(iso), tz)}`;
+/**
+ * A step's date and time, always both: "Today, Dec 7 · 9:45 am", "Tomorrow, Dec 8 · 4:45 pm", "Thu, Dec 10 · 10 am".
+ * A step that ran says its minute; a planned one to the quarter hour, since Orbit picks the minute. `time: false`
+ * leaves the clock out (a step the student does by hand has a day, not an hour).
+ */
+export function stepWhen(
+  iso: string,
+  now: Date,
+  tz?: string,
+  o: { ran?: boolean; time?: boolean } = {},
+): string {
+  const d = new Date(iso);
+  const diff = Math.round(
+    (Date.parse(`${wallKey(d, tz)}T00:00:00Z`) - Date.parse(`${wallKey(now, tz)}T00:00:00Z`)) / 86_400_000,
+  );
+  const word =
+    diff === 0
+      ? 'Today'
+      : diff === 1
+        ? 'Tomorrow'
+        : diff === -1
+          ? 'Yesterday'
+          : fmt(d, { weekday: 'short' }, tz);
+  const date = `${word}, ${fmt(d, { month: 'short', day: 'numeric' }, tz)}`;
+  if (o.time === false) return date;
+  return `${date} · ${o.ran ? clockAt(d, tz) : clockAbout(d, tz)}`;
 }
 
 // ---- the rows -------------------------------------------------------------------------------------------------------
@@ -93,7 +110,7 @@ export interface PlanRow {
   status: PlanStatus;
   /** "Viewed profile", "Connection request" */
   text: string;
-  /** "Mon 10:12 am", "tomorrow about 10 am", "about 5 minutes after Bach accepts" */
+  /** "Today, Dec 7 · 9:45 am", "Tomorrow, Dec 8 · 10 am", "A few minutes after Bach accepts" */
   when?: string;
   /** a line under the step: why it was left out */
   note?: string;
@@ -121,7 +138,7 @@ const STEP_WORDS: Record<WarmUpAction['kind'], { done: string; orbit: string; yo
     you: 'Comment on a post, if one is worth it',
   },
   follow: { done: 'Followed them', orbit: 'Follow them', you: 'Follow them' },
-  connect: { done: 'Connection request', orbit: 'Connection request', you: 'Send the connection request' },
+  connect: { done: 'Request sent', orbit: 'Connection request', you: 'Send the connection request' },
   message: { done: 'Your message', orbit: 'Your message', you: 'Send your message' },
 };
 
@@ -147,7 +164,6 @@ export function warmUpPlanRows(o: {
   const rows: PlanRow[] = plan.actions.map((a) => {
     const closed = !!a.doneAt || !!a.skippedAt;
     const who: PlanRow['who'] = auto && (auto.status === 'running' || closed) ? 'orbit' : 'you';
-    const send = a.kind === 'connect' || a.kind === 'message';
     const due = wallKey(new Date(a.dueAt), o.tz) <= today;
     const status: PlanStatus = a.doneAt
       ? 'done'
@@ -165,13 +181,10 @@ export function warmUpPlanRows(o: {
       status,
       text: a.doneAt ? words.done : who === 'orbit' ? words.orbit : words.you,
     };
-    if (a.doneAt)
-      row.when = send && a.kind === 'connect' ? `sent ${ranWhen(a.doneAt, o.tz)}` : ranWhen(a.doneAt, o.tz);
+    if (a.doneAt) row.when = stepWhen(a.doneAt, o.now, o.tz, { ran: true });
     else if (a.skippedAt) row.note = a.autoNote ?? (auto ? 'Left out.' : 'You skipped this step.');
-    else if (who === 'orbit')
-      row.when =
-        a.kind === 'message' ? `ready ${dayWord(a.dueAt, o.now, o.tz)}` : dueWhen(a.dueAt, o.now, o.tz);
-    else row.when = dayWord(a.dueAt, o.now, o.tz);
+    else if (who === 'orbit') row.when = stepWhen(a.dueAt, o.now, o.tz);
+    else row.when = stepWhen(a.dueAt, o.now, o.tz, { time: false });
     if (a.kind === 'react_post' && !a.skippedAt) {
       if (auto?.postExcerpt || auto?.postUrl) row.post = { excerpt: auto.postExcerpt, url: auto.postUrl };
       else if (a.doneAt && a.note) row.post = { excerpt: a.note };
@@ -188,20 +201,20 @@ export function warmUpPlanRows(o: {
     const kept = o.followUp;
     const planned = auto?.status === 'running' ? auto.followUp : undefined;
     const accepted = !!o.person.linkedinConnectedOn;
-    if (kept || planned || (!auto && !send.doneAt))
+    if (kept || planned || auto?.status === 'running' || (!auto && !send.doneAt))
       rows.push({
         key: 'follow_up',
         kind: 'follow_up',
         who: 'orbit',
         status: kept?.sent ? 'done' : send.doneAt && accepted ? 'now' : 'later',
-        text: 'Follow-up',
+        text: kept?.sent ? 'Follow-up sent' : 'Follow-up',
         when: kept?.sent
           ? kept.sendAt
-            ? `sent ${ranWhen(kept.sendAt, o.tz)}`
-            : 'sent'
+            ? stepWhen(kept.sendAt, o.now, o.tz, { ran: true })
+            : undefined
           : kept?.sendAt && accepted
-            ? `goes about ${clockAt(new Date(kept.sendAt), o.tz)}`
-            : `about 5 minutes after ${first} accept${first === 'they' ? '' : 's'}`,
+            ? stepWhen(kept.sendAt, o.now, o.tz)
+            : `A few minutes after ${first} accept${first === 'they' ? '' : 's'}`,
       });
   }
   return rows;
@@ -331,8 +344,8 @@ function EditableWords({
   const over = !!max && text.trim().length > max;
   return (
     <div data-testid={testId}>
-      <div className="flex items-baseline justify-between gap-2 text-[11.5px] text-ink-3">
-        <span>{label}</span>
+      <div className="flex items-baseline justify-end gap-2 text-[11.5px] text-ink-3">
+        <span className="sr-only">{label}</span>
         {editing && max ? (
           <span className={cx('tabular', over && 'text-bad')} data-testid={`${testId}-count`}>
             {text.trim().length}/{max}
@@ -357,14 +370,14 @@ function EditableWords({
             e.currentTarget.blur();
           }}
           aria-label={label}
-          className="mt-1 block w-full resize-none rounded-md border border-line bg-canvas px-2 py-1.5 text-[12.5px] leading-snug text-ink focus:outline-none focus:ring-2 focus:ring-accent/40"
+          className="mt-0.5 block w-full resize-none rounded-md border border-line bg-canvas px-2 py-1.5 text-[12.5px] leading-snug text-ink focus:outline-none focus:ring-2 focus:ring-accent/40"
           data-testid={`${testId}-input`}
         />
       ) : onSave ? (
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="mt-1 block w-full min-h-9 max-sm:min-h-11 pointer-coarse:min-h-11 rounded-md border border-transparent bg-canvas-2 px-2 py-1.5 text-left text-[12.5px] leading-snug text-ink whitespace-pre-wrap break-words hover:border-line focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="mt-0.5 block w-full min-h-9 max-sm:min-h-11 pointer-coarse:min-h-11 rounded-md border border-transparent bg-canvas-2 px-2 py-1.5 text-left text-[12.5px] leading-snug text-ink whitespace-pre-wrap break-words hover:border-line focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           aria-label={`${label}. Edit`}
           title="Click to edit"
           data-testid={`${testId}-text`}
@@ -373,7 +386,7 @@ function EditableWords({
         </button>
       ) : (
         <p
-          className="mt-1 rounded-md bg-canvas-2 px-2 py-1.5 text-[12.5px] leading-snug text-ink-2 whitespace-pre-wrap break-words"
+          className="mt-0.5 rounded-md bg-canvas-2 px-2 py-1.5 text-[12.5px] leading-snug text-ink-2 whitespace-pre-wrap break-words"
           data-testid={`${testId}-text`}
         >
           {value.trim() ? value : <span className="text-ink-3">{empty}</span>}
@@ -389,7 +402,12 @@ function EditableWords({
 /** A quiet text action: underlined, a full touch target on a phone. `quietBare` sits inside a line of text. */
 const quietBare =
   'relative inline-flex h-8 items-center rounded-md text-[12.5px] text-ink-2 underline underline-offset-2 decoration-line hover:text-ink hover:decoration-ink-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 pointer-coarse:h-11 disabled:opacity-50';
-const quiet = `${quietBare} px-1.5`;
+const buttonBase =
+  'inline-flex h-9 items-center justify-center rounded-lg px-3.5 text-[13px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 pointer-coarse:h-11 disabled:opacity-50';
+/** the one thing the card is for: send the request now */
+const primaryButton = `${buttonBase} bg-accent text-[#fdfcfc] shadow-[var(--shadow-pill)] hover:bg-accent-2`;
+/** the other way out: end the warm-up */
+const secondaryButton = `${buttonBase} border border-line bg-canvas text-ink-2 hover:bg-canvas-2 hover:text-ink`;
 
 function Dot({ status }: { status: PlanStatus }) {
   return (
@@ -415,7 +433,6 @@ export function WarmUpTimeline({
   chat,
   now = new Date(),
   canAuto,
-  onProfile,
   onNavigate,
   className,
 }: {
@@ -425,8 +442,6 @@ export function WarmUpTimeline({
   now?: Date;
   /** Orbit can run warm-ups for this student (an Orbit account with their LinkedIn connected) */
   canAuto: boolean;
-  /** shown on the person's own page: no link back to it */
-  onProfile?: boolean;
   /** called when a link leaves for another page (the dialog closes itself) */
   onNavigate?: () => void;
   className?: string;
@@ -496,9 +511,8 @@ export function WarmUpTimeline({
                 {r.text}
               </span>
               {r.when && (
-                <span className="text-ink-3" data-testid="warmup-plan-when">
-                  {' '}
-                  · {r.when}
+                <span className="block text-[12px] text-ink-3" data-testid="warmup-plan-when">
+                  {r.when}
                 </span>
               )}
               {r.post &&
@@ -544,6 +558,52 @@ export function WarmUpTimeline({
                   )}
                 </span>
               )}
+              {/* the words belong to their step: the note to the request, the follow-up to the follow-up */}
+              {showWords && r.kind === 'connect' && (
+                <div className="mt-1.5" data-testid="warmup-words">
+                  <EditableWords
+                    label={requestOut ? 'Note sent with the request' : 'Note with the request'}
+                    value={auto?.note ?? ''}
+                    empty={canEdit ? 'Add a note (optional)' : 'No note'}
+                    max={LINKEDIN_NOTE_TARGET}
+                    onSave={canEdit ? (text) => setWarmUpWords(user, chat.id, { note: text }) : undefined}
+                    testId="warmup-note"
+                  />
+                </div>
+              )}
+              {showWords && r.kind === 'follow_up' && (
+                <div className="mt-1.5">
+                  {requestOut ? (
+                    kept && (
+                      <EditableWords
+                        label={kept.sent ? 'Follow-up sent' : `Follow-up after ${first} accepts`}
+                        value={kept.text}
+                        empty="No follow-up"
+                        hint={waiting ? 'To cancel it, delete it in Drafts.' : undefined}
+                        onSave={
+                          waiting
+                            ? async (text) => {
+                                const r = await approveAfterAccept(user, kept.id, text);
+                                return r.ok ? r : { ok: false as const, message: r.error };
+                              }
+                            : undefined
+                        }
+                        testId="warmup-follow-up"
+                      />
+                    )
+                  ) : (
+                    <EditableWords
+                      label={`Follow-up after ${first} accepts`}
+                      value={auto?.followUp ?? ''}
+                      empty={canEdit ? 'Add a follow-up' : 'No follow-up'}
+                      onSave={
+                        canEdit ? (text) => setWarmUpWords(user, chat.id, { followUp: text }) : undefined
+                      }
+                      testId="warmup-follow-up"
+                    />
+                  )}
+                </div>
+              )}
             </div>
           </li>
         ))}
@@ -553,46 +613,6 @@ export function WarmUpTimeline({
       {warmUpCommentState(plan).state === 'waiting' && (
         <div className="mt-3 rounded-lg bg-canvas-2 px-3 py-2" data-testid="warmup-plan-comment">
           <WarmUpCommentOk user={user} chat={chat} now={now} />
-        </div>
-      )}
-
-      {showWords && (
-        <div className="mt-3 space-y-2.5" data-testid="warmup-words">
-          <EditableWords
-            label={requestOut ? 'Note sent with the request' : 'Note with the request'}
-            value={auto?.note ?? ''}
-            empty={requestOut ? 'No note.' : 'No note. The request goes without one.'}
-            max={LINKEDIN_NOTE_TARGET}
-            onSave={canEdit ? (text) => setWarmUpWords(user, chat.id, { note: text }) : undefined}
-            testId="warmup-note"
-          />
-          {requestOut ? (
-            kept && (
-              <EditableWords
-                label={kept.sent ? 'Follow-up sent' : `Follow-up after ${first} accepts`}
-                value={kept.text}
-                empty="No follow-up."
-                hint={waiting ? 'To cancel it, delete it in Drafts.' : undefined}
-                onSave={
-                  waiting
-                    ? async (text) => {
-                        const r = await approveAfterAccept(user, kept.id, text);
-                        return r.ok ? r : { ok: false as const, message: r.error };
-                      }
-                    : undefined
-                }
-                testId="warmup-follow-up"
-              />
-            )
-          ) : (
-            <EditableWords
-              label={`Follow-up after ${first} accepts`}
-              value={auto?.followUp ?? ''}
-              empty="No follow-up. Click to add one."
-              onSave={canEdit ? (text) => setWarmUpWords(user, chat.id, { followUp: text }) : undefined}
-              testId="warmup-follow-up"
-            />
-          )}
         </div>
       )}
 
@@ -630,48 +650,28 @@ export function WarmUpTimeline({
           </p>
         ))}
 
-      <div className="mt-2 -ml-1.5 flex flex-wrap items-center gap-x-2" data-testid="warmup-actions">
+      <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="warmup-actions">
         {warming && !requestOut && send?.kind === 'connect' && (canEdit || byHand) && (
           <button
             type="button"
-            className={quiet}
+            className={primaryButton}
             disabled={sending}
             onClick={() => void sendNow()}
             data-testid="warmup-send-now"
           >
-            {running ? 'Send request now' : 'Send the request now'}
+            Send request now
           </button>
         )}
         {canStop && (
           <button
             type="button"
-            className={quiet}
+            className={secondaryButton}
             disabled={stopping === chat.id}
             onClick={() => stop(chat, first)}
             data-testid="warmup-plan-stop"
           >
-            Stop
+            Stop warm-up
           </button>
-        )}
-        {warming && !requestOut && (
-          <Link
-            to={`/people/${person.id}?tab=conversation&draft=outreach&channel=linkedin`}
-            onClick={onNavigate}
-            className={quiet}
-            data-testid="warmup-write-instead"
-          >
-            Write instead
-          </Link>
-        )}
-        {!onProfile && (
-          <Link
-            to={`/people/${person.id}`}
-            onClick={onNavigate}
-            className={quiet}
-            data-testid="warmup-plan-profile"
-          >
-            Open profile
-          </Link>
         )}
       </div>
     </div>

@@ -4,8 +4,7 @@ import {
   byHandLine,
   clockAbout,
   clockAt,
-  dueWhen,
-  ranWhen,
+  stepWhen,
   warmUpPlanRows,
   warmUpStatusLine,
 } from './WarmUpTimeline';
@@ -98,10 +97,13 @@ describe('times, in the student’s time zone', () => {
     expect(clockAt(new Date('2026-11-16T15:12:00Z'), TZ)).toBe('10:12 am');
     expect(clockAbout(new Date('2026-11-17T15:02:00Z'), TZ)).toBe('10 am');
     expect(clockAbout(new Date('2026-11-16T19:40:00Z'), TZ)).toBe('2:45 pm');
-    expect(ranWhen('2026-11-16T15:12:00Z', TZ)).toBe('Mon 10:12 am');
-    expect(dueWhen('2026-11-17T15:02:00Z', MON, TZ)).toBe('tomorrow about 10 am');
-    expect(dueWhen('2026-11-16T19:40:00Z', MON, TZ)).toBe('today about 2:45 pm');
-    expect(dueWhen('2026-11-18T15:00:00Z', MON, TZ)).toBe('Wed about 10 am');
+    // every step carries its date and its time
+    expect(stepWhen('2026-11-16T15:12:00Z', MON, TZ, { ran: true })).toBe('Today, Nov 16 · 10:12 am');
+    expect(stepWhen('2026-11-17T15:02:00Z', MON, TZ)).toBe('Tomorrow, Nov 17 · 10 am');
+    expect(stepWhen('2026-11-16T19:40:00Z', MON, TZ)).toBe('Today, Nov 16 · 2:45 pm');
+    expect(stepWhen('2026-11-18T15:00:00Z', MON, TZ)).toBe('Wed, Nov 18 · 10 am');
+    // a step the student does by hand has a day, not an hour
+    expect(stepWhen('2026-11-18T15:00:00Z', MON, TZ, { time: false })).toBe('Wed, Nov 18');
     // the same instant reads differently for a student in London
     expect(clockAt(new Date('2026-11-16T15:12:00Z'), 'Europe/London')).toBe('3:12 pm');
   });
@@ -256,10 +258,10 @@ describe('the timeline’s rows', () => {
   it('mid-run: what ran with its time, what is next, the request tomorrow, and the follow-up after the accept', () => {
     const rows = warmUpPlanRows({ chat: chatOf(planFromRun(run(), 'priya-rao')), person, now: MON, tz: TZ });
     expect(rows.map((r) => [r.kind, r.status, r.text, r.when])).toEqual([
-      ['view_profile', 'done', 'Viewed profile', 'Mon 10:12 am'],
-      ['react_post', 'now', 'Like a post', 'today about 2:45 pm'],
-      ['connect', 'later', 'Connection request', 'tomorrow about 10 am'],
-      ['follow_up', 'later', 'Follow-up', 'about 5 minutes after Priya accepts'],
+      ['view_profile', 'done', 'Viewed profile', 'Today, Nov 16 · 10:12 am'],
+      ['react_post', 'now', 'Like a post', 'Today, Nov 16 · 2:45 pm'],
+      ['connect', 'later', 'Connection request', 'Tomorrow, Nov 17 · 10 am'],
+      ['follow_up', 'later', 'Follow-up', 'A few minutes after Priya accepts'],
     ]);
     expect(rows.every((r) => r.who === 'orbit')).toBe(true);
     // the post the like goes on, as a link
@@ -278,10 +280,10 @@ describe('the timeline’s rows', () => {
     const kept = { id: 'o1', text: 'Thanks for connecting, Priya.' };
     const rows = warmUpPlanRows({ chat, person, now: TUE, tz: TZ, followUp: kept });
     expect(rows.map((r) => [r.kind, r.status, r.text, r.when])).toEqual([
-      ['view_profile', 'done', 'Viewed profile', 'Mon 10:12 am'],
-      ['react_post', 'done', 'Liked a post', 'Mon 2:41 pm'],
-      ['connect', 'done', 'Connection request', 'sent Tue 10:14 am'],
-      ['follow_up', 'later', 'Follow-up', 'about 5 minutes after Priya accepts'],
+      ['view_profile', 'done', 'Viewed profile', 'Yesterday, Nov 16 · 10:12 am'],
+      ['react_post', 'done', 'Liked a post', 'Yesterday, Nov 16 · 2:41 pm'],
+      ['connect', 'done', 'Request sent', 'Today, Nov 17 · 10:14 am'],
+      ['follow_up', 'later', 'Follow-up', 'A few minutes after Priya accepts'],
     ]);
     // accepted: the time it goes; sent: when it went
     const accepted = { ...person, linkedinConnectedOn: '2026-11-17' };
@@ -293,7 +295,7 @@ describe('the timeline’s rows', () => {
         tz: TZ,
         followUp: { ...kept, sendAt: '2026-11-17T20:45:00Z' },
       }).at(-1),
-    ).toMatchObject({ status: 'now', when: 'goes about 3:45 pm' });
+    ).toMatchObject({ status: 'now', when: 'Today, Nov 17 · 3:45 pm' });
     expect(
       warmUpPlanRows({
         chat,
@@ -302,7 +304,7 @@ describe('the timeline’s rows', () => {
         tz: TZ,
         followUp: { ...kept, sendAt: '2026-11-17T20:45:00Z', sent: true },
       }).at(-1),
-    ).toMatchObject({ status: 'done', when: 'sent Tue 3:45 pm' });
+    ).toMatchObject({ status: 'done', text: 'Follow-up sent', when: 'Today, Nov 17 · 3:45 pm' });
     // no follow-up kept: no row for one
     expect(warmUpPlanRows({ chat, person, now: TUE, tz: TZ }).map((r) => r.kind)).not.toContain('follow_up');
   });
@@ -335,11 +337,11 @@ describe('the timeline’s rows', () => {
     const plan = buildWarmUpPlan('priya-rao', new Date('2026-11-16T15:00:00Z'), TZ, { needsRequest: true });
     const rows = warmUpPlanRows({ chat: chatOf(plan), person, now: MON, tz: TZ });
     expect(rows.map((r) => [r.kind, r.status, r.text, r.when])).toEqual([
-      ['view_profile', 'now', 'Look at their profile', 'today'],
-      ['react_post', 'later', 'React to one recent post', 'today'],
-      ['comment_post', 'later', 'Comment on a post, if one is worth it', 'tomorrow'],
-      ['connect', 'later', 'Send the connection request', 'tomorrow'],
-      ['follow_up', 'later', 'Follow-up', 'about 5 minutes after Priya accepts'],
+      ['view_profile', 'now', 'Look at their profile', 'Today, Nov 16'],
+      ['react_post', 'later', 'React to one recent post', 'Today, Nov 16'],
+      ['comment_post', 'later', 'Comment on a post, if one is worth it', 'Tomorrow, Nov 17'],
+      ['connect', 'later', 'Send the connection request', 'Tomorrow, Nov 17'],
+      ['follow_up', 'later', 'Follow-up', 'A few minutes after Priya accepts'],
     ]);
     expect(rows.slice(0, 4).every((r) => r.who === 'you' && !!r.url && !!r.actionId)).toBe(true);
     expect(rows[0]!.url).toContain('linkedin.com/in/priya-rao');

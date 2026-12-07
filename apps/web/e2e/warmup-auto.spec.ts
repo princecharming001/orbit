@@ -152,7 +152,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     // nothing left for the student to start or do
     await expect(card.getByRole('button', { name: /^(start|do this step|done)/i })).toHaveCount(0);
     await expect(card.getByTestId('warmup-step-open')).toHaveCount(0);
-    await expect(card.getByTestId('warmup-actions')).toHaveText('Send request nowStopWrite instead');
+    await expect(card.getByTestId('warmup-actions')).toHaveText('Send request nowStop warm-up');
     await noShouting(page, 'warmup-card');
 
     // Settings: the switch that hands warm-ups to Orbit is there, and on
@@ -200,9 +200,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     ]);
     await expect(details.getByTestId('warmup-plan-when')).toHaveCount(4);
     await expect(details.getByTestId('warmup-follow-up-text')).toContainText('Priya');
-    await expect(details.getByTestId('warmup-actions')).toHaveText(
-      'Send request nowStopWrite insteadOpen profile',
-    );
+    await expect(details.getByTestId('warmup-actions')).toHaveText('Send request nowStop warm-up');
     await noShouting(page, 'card-warmup-details');
 
     // the note is changed in place and saves when the field is left: the edit is the new approval
@@ -293,7 +291,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     const details = card.getByTestId('card-warmup-details');
     await expect(details.getByTestId('warmup-plan-step-connect')).toHaveAttribute('data-status', 'done');
     await expect(details.getByTestId('warmup-plan-step-connect').getByTestId('warmup-plan-when')).toHaveText(
-      /sent \w{3} \d/,
+      /^(Today|Yesterday|\w{3}), \w{3} \d{1,2} · /,
     );
     // the follow-up waits for the accept, and can still be changed
     await expect(details.getByTestId('warmup-plan-step-follow_up')).toContainText('after Priya accepts');
@@ -357,7 +355,7 @@ test.describe('Where Orbit cannot run it, the steps are by hand, and by-hand pla
     await expect(card.getByTestId('warmup-plan-step-connect')).toHaveAttribute('data-who', 'you');
     await expect(card.getByTestId('warmup-step-open').first()).toBeVisible();
     await expect(card.getByTestId('warmup-connect-line')).toContainText(CONNECT_LINE);
-    await expect(card.getByTestId('warmup-send-now')).toHaveText('Send the request now');
+    await expect(card.getByTestId('warmup-send-now')).toHaveText('Send request now');
 
     // the pipeline card: whose turn it is, no Run all while LinkedIn is not connected
     await page.goto('people?view=board');

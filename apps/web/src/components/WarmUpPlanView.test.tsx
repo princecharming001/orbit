@@ -189,13 +189,14 @@ describe('a warm-up Orbit runs', () => {
     expect(stepTexts()).toEqual(['View profile', 'Like a post', 'Connection request', 'Follow-up']);
     for (const kind of ['view_profile', 'react_post', 'connect', 'follow_up'])
       expect(step(kind)?.dataset.who, kind).toBe('orbit');
-    // every step has its time; a planned one reads "about", since Orbit picks the minute
+    // every step has its date and its time, together
     const whens = [...document.body.querySelectorAll('[data-testid="warmup-plan-when"]')].map(
       (e) => e.textContent ?? '',
     );
     expect(whens).toHaveLength(4);
-    for (const w of whens.slice(0, 3)) expect(w).toMatch(/· \S+ about \d{1,2}(:\d{2})? (am|pm)$/);
-    expect(whens[3]).toContain('about 5 minutes after Priya accepts');
+    for (const w of whens.slice(0, 3))
+      expect(w).toMatch(/^(Today|Tomorrow|\w{3}), \w{3} \d{1,2} · \d{1,2}(:\d{2})? (am|pm)$/);
+    expect(whens[3]).toBe('A few minutes after Priya accepts');
     // the post the like goes on, by its first words, as a link
     const post = q('warmup-plan-post', step('react_post')!);
     expect(post?.getAttribute('href')).toBe(api.state.warmups.post?.url ?? null);
@@ -203,18 +204,25 @@ describe('a warm-up Orbit runs', () => {
     const run = api.state.warmups.runs[0]!;
     expect(run.followUp).toContain('Priya');
     expect(q('warmup-follow-up-text')?.textContent).toBe(run.followUp);
-    expect(q('warmup-note-text')?.textContent).toBe(run.note || 'No note. The request goes without one.');
+    expect(q('warmup-note-text')?.textContent).toBe(run.note || 'Add a note (optional)');
     expect((run.note ?? '').length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     // where it stands, in one line
     expect(q('warmup-plan-lead')?.textContent).toMatch(/request goes|Starts/);
-    // the quiet actions, and no Start or Do this step anywhere
+    // two buttons and nothing else: no Start or Do this step, no Write instead, no Open profile
     expect(q('warmup-send-now')?.textContent).toBe('Send request now');
-    expect(q('warmup-plan-stop')?.textContent).toBe('Stop');
-    expect(q('warmup-write-instead')?.getAttribute('href')).toBe(
-      `/people/${P}?tab=conversation&draft=outreach&channel=linkedin`,
-    );
-    expect(q('warmup-plan-profile')?.getAttribute('href')).toBe(`/people/${P}`);
-    for (const id of ['warmup-step-open', 'warmup-step-done', 'warmup-run-it', 'warmup-connect'])
+    expect(q('warmup-plan-stop')?.textContent).toBe('Stop warm-up');
+    expect(q('warmup-actions')?.querySelectorAll('button, a')).toHaveLength(2);
+    // the note sits under the request and the follow-up under its step
+    expect(q('warmup-note', step('connect')!)).not.toBeNull();
+    expect(q('warmup-follow-up', step('follow_up')!)).not.toBeNull();
+    for (const id of [
+      'warmup-write-instead',
+      'warmup-plan-profile',
+      'warmup-step-open',
+      'warmup-step-done',
+      'warmup-run-it',
+      'warmup-connect',
+    ])
       expect(q(id), id).toBeNull();
     const buttons = [...q('warmup-plan-view')!.querySelectorAll('button')].map((b) => b.textContent);
     expect(buttons.some((t) => /start|do this/i.test(t ?? ''))).toBe(false);
@@ -254,10 +262,7 @@ describe('a warm-up Orbit runs', () => {
     await retype('warmup-follow-up', '');
     await until(() => api.state.warmups.words.length === 2, 'the second save');
     expect(api.state.warmups.words[1]).toMatchObject({ followUp: null });
-    await until(
-      () => q('warmup-follow-up-text')?.textContent === 'No follow-up. Click to add one.',
-      'the empty follow-up',
-    );
+    await until(() => q('warmup-follow-up-text')?.textContent === 'Add a follow-up', 'the empty follow-up');
   });
 
   it('a note over the limit is not saved, and Escape keeps the old words', async () => {
@@ -325,8 +330,10 @@ describe('a warm-up Orbit runs', () => {
     await openPlan(chat.id);
     expect(q('warmup-plan-lead')?.textContent).toBe('Request sent · waiting for Priya to accept');
     await until(() => stepTexts().length === 4, 'the follow-up row');
-    expect(stepTexts()).toEqual(['Viewed profile', 'Liked a post', 'Connection request', 'Follow-up']);
-    expect(q('warmup-plan-when', step('connect')!)?.textContent).toMatch(/sent \w{3} \d{1,2}:\d{2} (am|pm)$/);
+    expect(stepTexts()).toEqual(['Viewed profile', 'Liked a post', 'Request sent', 'Follow-up']);
+    expect(q('warmup-plan-when', step('connect')!)?.textContent).toMatch(
+      /^(Today|Yesterday|\w{3}), \w{3} \d{1,2} · \d{1,2}:\d{2} (am|pm)$/,
+    );
     // the note has gone: it is shown, and is no longer a field
     expect(q('warmup-note')?.textContent).toContain('Note sent with the request');
     expect(q('warmup-note-text')?.tagName).toBe('P');
@@ -357,7 +364,7 @@ describe('a by-hand warm-up', () => {
     );
     // only the step that is next has its link and Done
     expect(document.body.querySelectorAll('[data-testid="warmup-step-open"]')).toHaveLength(1);
-    expect(q('warmup-send-now')?.textContent).toBe('Send the request now');
+    expect(q('warmup-send-now')?.textContent).toBe('Send request now');
     // no words to edit yet: the note is written when the request is opened
     expect(q('warmup-words')).toBeNull();
     // Orbit can run it: one line, one press, and the run starts on the same chat

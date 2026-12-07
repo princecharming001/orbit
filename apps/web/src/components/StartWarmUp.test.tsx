@@ -398,7 +398,8 @@ describe('the warm-up on the person’s page', () => {
     await act(async () => void (await pullNow(user.id)));
     await until(() => q('warmup-state')?.dataset.auto === 'done', 'the run done');
     expect(q('warmup-line')?.textContent).toBe('Request sent · waiting for Priya to accept');
-    expect(stepOf('connect')?.textContent).toContain('sent Tue 10:14 am');
+    expect(stepOf('connect')?.textContent).toContain('Request sent');
+    expect(stepOf('connect')?.textContent).toContain('Tue, Nov 17 · 10:14 am');
     expect(q('warmup-plan-stop')).toBeNull();
     expect(q('warmup-send-now')).toBeNull();
     const chat = (await db.chats.where('personId').equals(P).first())!;
@@ -421,7 +422,7 @@ describe('the warm-up on the person’s page', () => {
   it('Stop waits a few seconds with Undo, and Undo stops nothing (PP-15)', async () => {
     const run = await started();
     await click(q('warmup-plan-stop'));
-    expect(q('warmup-plan-stop')?.textContent).toBe('Stop');
+    expect(q('warmup-plan-stop')?.textContent).toBe('Stop warm-up');
     expect(toasts()).toContain('Stopping the warm-up for Priya.');
     // nothing has been stopped yet: the run is still going on the server and the card still shows it
     expect(api.state.warmups.stopped).toHaveLength(0);
