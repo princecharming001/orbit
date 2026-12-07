@@ -38,7 +38,6 @@ import {
   connectOrWriteFor,
   connectState,
   connectWords,
-  OUT_OF_NOTES_LINE,
   sendConnectRequest,
 } from '../engine/connectRequest';
 import { useSession } from '../state/session';
@@ -71,7 +70,7 @@ export function ConnectFields({
   onNote: (v: string) => void;
   followUp: string;
   onFollowUp: (v: string) => void;
-  /** the notes are used up: the note box is greyed and cannot be typed in, with one line under it */
+  /** the notes are used up: no note box shows, and the request goes without one */
   outOfNotes?: boolean;
   idBase: string;
   noteLabel?: string;
@@ -102,13 +101,7 @@ export function ConnectFields({
     <span
       className={cx(
         'tabular text-[12px]',
-        outOfNotes
-          ? 'text-ink-3'
-          : count > LINKEDIN_NOTE_MAX
-            ? 'text-bad'
-            : count > LINKEDIN_NOTE_TARGET
-              ? 'text-warn'
-              : 'text-ink-3',
+        count > LINKEDIN_NOTE_MAX ? 'text-bad' : count > LINKEDIN_NOTE_TARGET ? 'text-warn' : 'text-ink-3',
       )}
       title={
         count > LINKEDIN_NOTE_TARGET
@@ -122,34 +115,30 @@ export function ConnectFields({
   );
   return (
     <div className={cx(flat ? 'divide-y divide-line-2' : 'space-y-3')}>
-      <div className={flat ? 'py-3' : undefined}>
-        <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor={noteId} className={cx('text-[13px] font-medium', outOfNotes && 'text-ink-3')}>
-            {noteLabel}
-          </label>
-          {noteAside ?? (outOfNotes ? null : counter)}
+      {/* out of notes: no note box at all, the request goes without one and only the follow-up shows */}
+      {!outOfNotes && (
+        <div className={flat ? 'py-3' : undefined}>
+          <div className="flex items-baseline justify-between gap-2">
+            <label htmlFor={noteId} className="text-[13px] font-medium">
+              {noteLabel}
+            </label>
+            {noteAside ?? counter}
+          </div>
+          <Textarea
+            id={noteId}
+            value={note}
+            onChange={(e) => onNote(e.target.value)}
+            // a note is at most what a free account takes; the draft card shows the count and cuts it at a sentence
+            maxLength={flat ? undefined : LINKEDIN_NOTE_TARGET}
+            rows={flat ? 3 : 4}
+            autoFocus={autoFocusNote}
+            placeholder="No note"
+            className={box}
+            aria-label={noteAria ?? noteLabel}
+            data-testid={noteTestId}
+          />
         </div>
-        <Textarea
-          id={noteId}
-          value={note}
-          onChange={(e) => onNote(e.target.value)}
-          disabled={outOfNotes}
-          // a note is at most what a free account takes; the draft card shows the count and cuts it at a sentence
-          maxLength={flat ? undefined : LINKEDIN_NOTE_TARGET}
-          rows={flat ? 3 : 4}
-          autoFocus={autoFocusNote && !outOfNotes}
-          placeholder="No note"
-          className={cx(box, outOfNotes && '!bg-canvas-2 !text-ink-3 cursor-not-allowed select-none')}
-          aria-label={noteAria ?? noteLabel}
-          aria-describedby={outOfNotes ? `${idBase}-out` : undefined}
-          data-testid={noteTestId}
-        />
-        {outOfNotes && (
-          <p id={`${idBase}-out`} className="mt-1 text-[12px] text-ink-3" data-testid="connect-out-of-notes">
-            {OUT_OF_NOTES_LINE}
-          </p>
-        )}
-      </div>
+      )}
       <div className={flat ? 'py-3' : undefined}>
         <div className="flex items-baseline justify-between gap-2">
           <label htmlFor={followId} className="text-[13px] font-medium">
@@ -408,7 +397,6 @@ export function ConnectComposer({
         onFollowUp={edit(setFollowUp)}
         outOfNotes={state?.outOfNotes}
         idBase={idBase}
-        followAside={<span className="text-[12px] text-ink-3">Goes on its own</span>}
       />
       {line && (
         <p

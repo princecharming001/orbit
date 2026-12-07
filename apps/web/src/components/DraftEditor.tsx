@@ -3,7 +3,6 @@ import {
   afterAcceptApproved,
   afterAcceptEdited,
   afterAcceptState,
-  afterAcceptStepLine,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   fitConnectionNote,
@@ -2241,17 +2240,6 @@ function AfterAcceptSteps({
           <span className="text-[12px] text-ink-3" data-testid="draft-note-goes">
             {noteGoes(sendsNow)}
           </span>
-        }
-        followAside={<span className="text-[12px] text-ink-3">Follow up</span>}
-        followLine={
-          // nothing while Orbit is still finding out how the note goes, so the line never flips
-          sendsNow !== undefined && (
-            <p className="text-[12px] text-ink-3" data-testid="draft-follow-up-line">
-              {sendsNow
-                ? afterAcceptStepLine(first)
-                : `When ${first} accepts, Orbit drafts this for you. It goes on your tap.`}
-            </p>
-          )
         }
       />
     </div>

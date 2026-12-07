@@ -26,10 +26,12 @@ import {
   warmUpStopWords,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { approveAfterAccept } from '../engine/afterAccept';
 import { markWarmUpAction } from '../engine/brief';
+import { discardDraft, restoreDraft } from '../engine/drafts';
 import { CONNECT_LINE } from '../engine/warmupOneClick';
 import {
   followUpAfterRequest,
@@ -469,6 +471,14 @@ export function WarmUpTimeline({
   const showWords = send?.kind === 'connect' && (!!auto || requestOut) && !send.skippedAt;
   const waiting = requestOut && !person.linkedinConnectedOn && !kept?.sent;
   const canStop = running || byHand;
+  /** the kept follow-up is dropped (it is the student's own draft: the same as deleting it in Drafts), with Undo */
+  const cancelFollowUp = async (draftId: string) => {
+    if (!(await discardDraft(draftId))) return;
+    toast.push({
+      text: `Follow-up to ${first} cancelled.`,
+      action: { label: 'Undo', onClick: () => void restoreDraft(draftId) },
+    });
+  };
   const sendNow = async () => {
     setSending(true);
     try {
@@ -575,21 +585,33 @@ export function WarmUpTimeline({
                 <div className="mt-1.5">
                   {requestOut ? (
                     kept && (
-                      <EditableWords
-                        label={kept.sent ? 'Follow-up sent' : `Follow-up after ${first} accepts`}
-                        value={kept.text}
-                        empty="No follow-up"
-                        hint={waiting ? 'To cancel it, delete it in Drafts.' : undefined}
-                        onSave={
-                          waiting
-                            ? async (text) => {
-                                const r = await approveAfterAccept(user, kept.id, text);
-                                return r.ok ? r : { ok: false as const, message: r.error };
-                              }
-                            : undefined
-                        }
-                        testId="warmup-follow-up"
-                      />
+                      <>
+                        <EditableWords
+                          label={kept.sent ? 'Follow-up sent' : `Follow-up after ${first} accepts`}
+                          value={kept.text}
+                          empty="No follow-up"
+                          onSave={
+                            waiting
+                              ? async (text) => {
+                                  const r = await approveAfterAccept(user, kept.id, text);
+                                  return r.ok ? r : { ok: false as const, message: r.error };
+                                }
+                              : undefined
+                          }
+                          testId="warmup-follow-up"
+                        />
+                        {waiting && (
+                          <button
+                            type="button"
+                            onClick={() => void cancelFollowUp(kept.id)}
+                            className="mt-1 inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12.5px] text-ink-3 hover:bg-canvas-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 pointer-coarse:h-11"
+                            data-testid="warmup-follow-up-cancel"
+                          >
+                            <X size={13} aria-hidden />
+                            Cancel follow-up
+                          </button>
+                        )}
+                      </>
                     )
                   ) : (
                     <EditableWords

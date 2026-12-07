@@ -919,6 +919,8 @@ async function remove(db: Db, userId: string, spec: PushSpec, id: string) {
   return undefined;
 }
 
+const DISMISSED = new Set(['discarded', 'cancelled']);
+
 const DraftPatchS = z.object({
   status: z.enum(['approved', 'discarded', 'cancelled']).optional(),
   subject: z.string().max(200).nullable().optional(),
@@ -944,6 +946,8 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
   const hasSubject = 'subject' in row;
   if (!status && !hasSubject && body === undefined && !channel)
     throw new ChangeError('invalid', 'nothing to change');
+  // dismissing a draft: allowed from a draft and from one whose send failed, never from one on its way or sent
+  const dismissing = status === 'discarded' || status === 'cancelled';
   const [r] = await db.sql<{ row: Row }>`
     update orbit.drafts t set
       subject = case when ${hasSubject}::boolean then ${subject ?? null}::text else t.subject end,
@@ -951,12 +955,16 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       channel = coalesce(${channel ?? null}::text, t.channel),
       status = coalesce(${status ?? null}::text, t.status),
       cancel_reason = case when ${status ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
-     where t.id = ${id}::uuid and t.user_id = ${userId}::uuid and t.status = 'draft'
+     where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
+       and (t.status = 'draft' or (t.status = 'failed' and ${dismissing}::boolean))
     returning to_jsonb(t) as row`;
   if (!r) {
-    const [cur] = await db.sql<{ status: string }>`
-      select status from orbit.drafts where id = ${id}::uuid and user_id = ${userId}::uuid`;
+    const [cur] = await db.sql<{ status: string; row: Row }>`
+      select status, to_jsonb(t) as row from orbit.drafts t where id = ${id}::uuid and user_id = ${userId}::uuid`;
     if (!cur) throw new ChangeError('not_found', `drafts ${id} was not found`);
+    // dismissing a draft that is already dismissed is the same answer, not a conflict: nothing is left to save
+    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status))
+      return shape('drafts', cur.row);
     throw new ChangeError('conflict', `the draft is already ${cur.status}`);
   }
   const changed = ['status', 'subject', 'body', 'channel'].filter((k) => k in row);

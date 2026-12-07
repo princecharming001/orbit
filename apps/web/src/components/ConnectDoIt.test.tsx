@@ -14,7 +14,6 @@ import {
   linkedinActivityNow,
   sendConnectionRequestNow,
 } from '../engine/connectDoIt';
-import { OUT_OF_NOTES_LINE } from '../engine/connectRequest';
 import { composeDraft } from '../engine/drafts';
 import { useNextActions } from '../engine/nextActions';
 import { refreshSyncStatus } from '../engine/serverSync';
@@ -470,15 +469,14 @@ describe('the two boxes in the card', () => {
     expect(where.path).toBe('/inbox');
   });
 
-  it('out of LinkedIn notes: the note box is greyed with one clean line, and the request goes without a note', async () => {
+  it('out of LinkedIn notes: there is no note box, and the request goes without a note', async () => {
     await charlize({ strength: 0.6 });
     await rememberNoteLimit(user.id);
     await mount();
     await click(q('strip-do'));
     await until(() => !!q('connect-composer'), 'the two boxes');
-    expect((q('connect-note') as HTMLTextAreaElement).disabled).toBe(true);
-    expect(q('connect-out-of-notes')!.textContent).toBe(OUT_OF_NOTES_LINE);
-    expect(q('connect-out-of-notes')!.textContent).not.toMatch(BANNED);
+    expect(q('connect-note')).toBeNull();
+    expect(q('connect-out-of-notes')).toBeNull();
     expect(q('connect-note-count')).toBeNull();
     await click(q('connect-send'));
     await until(() => !!q('connect-sent'), 'the result');

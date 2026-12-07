@@ -8,7 +8,7 @@ import {
   warmUpProgress,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlarmClock, CalendarDays, PenLine, Send } from 'lucide-react';
+import { AlarmClock, CalendarDays, Check, ChevronDown, PenLine, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
@@ -227,6 +227,18 @@ export function InboxPage() {
     [userId],
   );
   const byId = new Map(people.map((p) => [p.id, p]));
+  // when each person last answered, for the Sent list's quiet "Replied" mark
+  const answers = useLiveQuery(async () => {
+    if (!userId) return new Map<string, string[]>();
+    const ids = [...new Set(outbound.filter((o) => o.status === 'sent').map((o) => o.personId))];
+    const rows = ids.length ? await db.messages.where('fromPersonId').anyOf(ids).toArray() : [];
+    const m = new Map<string, string[]>();
+    for (const r of rows) {
+      if (r.userId !== userId || r.direction !== 'inbound' || r.isAutomated || !r.fromPersonId) continue;
+      m.set(r.fromPersonId, [...(m.get(r.fromPersonId) ?? []), r.sentAt]);
+    }
+    return m;
+  }, [userId, outbound.length]);
   // A draft already opened in the mail app or LinkedIn is under "Opened, not marked sent", not under To send as well.
   const latest = newestCardsBrief(briefs ?? []);
   const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
@@ -619,6 +631,7 @@ export function InboxPage() {
                     o={o}
                     person={byId.get(o.personId)}
                     cardKind={o.suggestionId ? kindOfCard.get(o.suggestionId) : undefined}
+                    repliedAt={firstAnswerAfter(answers?.get(o.personId), o.sentAt)}
                   />
                 ))}
               </ul>
@@ -1046,18 +1059,31 @@ export function sentVia(o: Pick<OutboundMessage, 'channel'>): string {
 
 /**
  * One message the student sent, in Drafts' Sent list: who, what kind, when, and the words. Folded it reads as one or
- * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click on the row
- * or Show more opens the whole message as written, with its subject, and closes it again.
+ * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click anywhere on
+ * the row opens the whole message as written, with its subject, and closes it again. A quiet word beside the date says
+ * whether they have answered since.
  */
+/** The first time the person wrote after this message went, when they did. */
+export function firstAnswerAfter(
+  times: string[] | undefined,
+  sentAt: string | undefined,
+): string | undefined {
+  if (!times?.length || !sentAt) return undefined;
+  return times.filter((t) => t > sentAt).sort()[0];
+}
+
 export function SentRow({
   o,
   person: p,
   cardKind,
+  repliedAt,
 }: {
   o: OutboundMessage;
   person?: Person;
   /** the card this message was written for: the row says what the card said (Find a time, Confirm time) */
   cardKind?: Suggestion['kind'];
+  /** when they first answered after this went, if they did */
+  repliedAt?: string;
 }) {
   const [open, setOpen] = useState(false);
   const body = (o.bodyFinal ?? o.bodyDraft ?? '').trim();
@@ -1065,7 +1091,16 @@ export function SentRow({
   // longer than two lines would hold, or written in paragraphs: there is more to read
   const more = flat.length > 160 || /\n/.test(body) || !!o.subject;
   return (
-    <li className="flex items-start gap-3 p-3" data-testid="sent-row">
+    <li
+      className={cx('flex items-start gap-3 p-3', more && 'cursor-pointer hover:bg-canvas-2/50')}
+      data-testid="sent-row"
+      onClick={(e) => {
+        // the name is a link and text can be selected: neither opens or closes the row
+        if (!more || (e.target as HTMLElement).closest('a,button') || window.getSelection()?.toString())
+          return;
+        setOpen((v) => !v);
+      }}
+    >
       {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 text-[13.5px]">
@@ -1077,7 +1112,40 @@ export function SentRow({
           <span className="text-[12px] text-ink-3" data-testid="sent-via">
             {sentVia(o)}
           </span>
-          <span className="ml-auto text-[12px] text-ink-3">{relDate(o.sentAt)}</span>
+          <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-3">
+            <span
+              className={repliedAt ? 'inline-flex items-center gap-1 text-good' : 'text-ink-3/70'}
+              title={repliedAt ? `They answered ${relDate(repliedAt)}` : 'No answer yet'}
+              data-testid="sent-reply"
+            >
+              {repliedAt ? (
+                <>
+                  <Check size={12} aria-hidden />
+                  Replied
+                </>
+              ) : (
+                'No reply'
+              )}
+            </span>
+            <span aria-hidden>·</span>
+            <span>{relDate(o.sentAt)}</span>
+            {more && (
+              <button
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                aria-expanded={open}
+                aria-label={open ? 'Show less' : 'Show the whole message'}
+                className="-mr-1 inline-flex h-6 w-6 items-center justify-center rounded text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                data-testid="sent-toggle"
+              >
+                <ChevronDown
+                  size={14}
+                  aria-hidden
+                  className={cx('transition-transform', open && 'rotate-180')}
+                />
+              </button>
+            )}
+          </span>
         </div>
         {open ? (
           <div className="mt-1.5 text-[13px] text-ink-2" data-testid="sent-full">
@@ -1093,17 +1161,6 @@ export function SentRow({
           <p className="mt-1 line-clamp-2 text-[13px] text-ink-2" data-testid="sent-preview">
             {flat}
           </p>
-        )}
-        {more && (
-          <button
-            type="button"
-            onClick={() => setOpen((v) => !v)}
-            aria-expanded={open}
-            className="mt-1 rounded text-[12.5px] font-medium text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-            data-testid="sent-toggle"
-          >
-            {open ? 'Show less' : 'Show more'}
-          </button>
         )}
       </div>
     </li>

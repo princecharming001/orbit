@@ -257,12 +257,11 @@ test.describe('a free LinkedIn account out of notes', () => {
     // Drafts: the card that did not go
     await page.goto('inbox');
     const card = page.getByTestId('outbox-item').filter({ hasText: 'Jane Rhee' });
-    await expect(card.getByTestId('connect-out-of-notes')).toHaveText(
-      'You are out of connection notes on LinkedIn for now. This request goes without one.',
-      { timeout: 30_000 },
-    );
+    // no note box at all: only her words for when Jane accepts, and Send request
+    await expect(card.getByTestId('draft-request-without-note')).toBeVisible({ timeout: 30_000 });
+    await expect(card.getByTestId('connect-out-of-notes')).toHaveCount(0);
     await expect(card).not.toContainText('would not take this message');
-    await expect(card.getByTestId('draft-note')).toBeDisabled();
+    await expect(card.getByTestId('draft-note')).toHaveCount(0);
     // her words wait for when Jane accepts, and can still be changed
     await expect(card.getByTestId('draft-follow-up')).toHaveValue(NOTE);
     await expect(card.getByTestId('draft-follow-up')).toBeEnabled();

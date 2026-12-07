@@ -975,6 +975,37 @@ describe('/sync/push', () => {
     expect(del.results[0]!.error?.code).toBe('not_allowed');
   });
 
+  it('a draft whose send failed can be dismissed, and dismissing twice is not a conflict', async () => {
+    const { handler } = harness();
+    const { token, userId } = await signedIn();
+    const [p] = await t.db.sql<{ id: string }>`
+      insert into orbit.people (user_id, display_name, name_norm) values (${userId}::uuid, 'Jane', 'jane') returning id`;
+    const mk = async (status: string) => {
+      const [d] = await t.db.sql<{ id: string }>`
+        insert into orbit.drafts (user_id, person_id, channel, kind, body, status)
+        values (${userId}::uuid, ${p!.id}::uuid, 'linkedin', 'first_touch', 'Hi Jane', ${status}) returning id`;
+      return d!.id;
+    };
+    const failed = await mk('failed');
+    const one = await push(handler, token, [
+      { table: 'drafts', op: 'upsert', id: failed, row: { status: 'cancelled' } },
+    ]);
+    expect(one.results[0]!.ok).toBe(true);
+    expect(one.results[0]!.row).toMatchObject({ status: 'cancelled' });
+    // the same dismissal again, and a dismissal of one already discarded, change nothing and are not refused
+    const two = await push(handler, token, [
+      { table: 'drafts', op: 'upsert', id: failed, row: { status: 'cancelled' } },
+      { table: 'drafts', op: 'upsert', id: failed, row: { status: 'discarded' } },
+    ]);
+    expect(two.results.map((r) => r.ok)).toEqual([true, true]);
+    // a draft that is on its way or sent is still not the student's to dismiss
+    const sent = await mk('sent');
+    const late = await push(handler, token, [
+      { table: 'drafts', op: 'upsert', id: sent, row: { status: 'cancelled' } },
+    ]);
+    expect(late.results[0]!.error?.code).toBe('conflict');
+  });
+
   it('labels, notes and memories: hard deletes reach the next pull as deleted ids', async () => {
     const { handler } = harness();
     const { token, userId } = await signedIn();

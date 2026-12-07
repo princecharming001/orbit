@@ -49739,6 +49739,7 @@ async function remove(db2, userId, spec, id) {
   await audit4(db2, userId, "sync.delete", spec.table, id);
   return void 0;
 }
+var DISMISSED = /* @__PURE__ */ new Set(["discarded", "cancelled"]);
 var DraftPatchS = z11.object({
   status: z11.enum(["approved", "discarded", "cancelled"]).optional(),
   subject: z11.string().max(200).nullable().optional(),
@@ -49759,6 +49760,7 @@ async function pushDraft(db2, userId, id, row) {
   const hasSubject = "subject" in row;
   if (!status3 && !hasSubject && body3 === void 0 && !channel)
     throw new ChangeError("invalid", "nothing to change");
+  const dismissing = status3 === "discarded" || status3 === "cancelled";
   const [r] = await db2.sql`
     update orbit.drafts t set
       subject = case when ${hasSubject}::boolean then ${subject ?? null}::text else t.subject end,
@@ -49766,12 +49768,15 @@ async function pushDraft(db2, userId, id, row) {
       channel = coalesce(${channel ?? null}::text, t.channel),
       status = coalesce(${status3 ?? null}::text, t.status),
       cancel_reason = case when ${status3 ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
-     where t.id = ${id}::uuid and t.user_id = ${userId}::uuid and t.status = 'draft'
+     where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
+       and (t.status = 'draft' or (t.status = 'failed' and ${dismissing}::boolean))
     returning to_jsonb(t) as row`;
   if (!r) {
     const [cur] = await db2.sql`
-      select status from orbit.drafts where id = ${id}::uuid and user_id = ${userId}::uuid`;
+      select status, to_jsonb(t) as row from orbit.drafts t where id = ${id}::uuid and user_id = ${userId}::uuid`;
     if (!cur) throw new ChangeError("not_found", `drafts ${id} was not found`);
+    if (dismissing && body3 === void 0 && !hasSubject && !channel && DISMISSED.has(cur.status))
+      return shape("drafts", cur.row);
     throw new ChangeError("conflict", `the draft is already ${cur.status}`);
   }
   const changed = ["status", "subject", "body", "channel"].filter((k) => k in row);

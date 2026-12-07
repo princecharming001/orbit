@@ -65,14 +65,10 @@ export interface ConnectBlock {
 }
 
 export interface ConnectState {
-  /** LinkedIn refused a note for its monthly limit lately: the note box is greyed out and the request goes without */
+  /** LinkedIn refused a note for its monthly limit lately: no note box shows and the request goes without */
   outOfNotes: boolean;
   block?: ConnectBlock;
 }
-
-/** The one line under a greyed note box. */
-export const OUT_OF_NOTES_LINE =
-  'You are out of connection notes on LinkedIn for now. This request goes without one.';
 
 /**
  * What a person gets: Connect (a request), Write (they can be messaged), Requested (one is waiting), Accept (they

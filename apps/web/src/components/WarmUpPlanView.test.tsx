@@ -312,6 +312,8 @@ describe('a warm-up Orbit runs', () => {
     await pullNow(user.id);
     // the follow-up the server kept for after the accept
     const body = run.followUp ?? 'Thanks for connecting, Priya.';
+    // the one this test writes stands in for it: a second one would take over when the first is cancelled
+    await db.outbound.where('personId').equals(P).delete();
     await db.outbound.put({
       id: 'o-follow',
       userId: user.id,
@@ -344,6 +346,20 @@ describe('a warm-up Orbit runs', () => {
     for (const id of ['warmup-send-now', 'warmup-plan-stop', 'warmup-write-instead'])
       expect(q(id), id).toBeNull();
     expect(q('warmup-plan-view')?.textContent).not.toMatch(BANNED);
+    // a button, not a sentence, cancels it: it is dropped like a draft deleted in Drafts, with Undo
+    expect(q('warmup-plan-view')?.textContent).not.toContain('delete it in Drafts');
+    const cancel = q('warmup-follow-up-cancel');
+    expect(cancel?.textContent).toBe('Cancel follow-up');
+    await click(cancel);
+    await until(() => !q('warmup-follow-up-cancel'), 'the follow-up to go');
+    expect((await db.outbound.get('o-follow'))?.status).toBe('cancelled');
+    expect(q('warmup-plan-step-follow_up')).toBeNull();
+    const undo = [...document.querySelectorAll<HTMLElement>('[data-testid="toasts"] button')].find(
+      (b) => b.textContent === 'Undo',
+    );
+    await click(undo ?? null);
+    await until(() => !!q('warmup-follow-up-cancel'), 'the follow-up to come back');
+    expect((await db.outbound.get('o-follow'))?.status).toBe('draft');
   });
 });
 

@@ -229,6 +229,7 @@ export async function followUpAfterRequest(
     .filter(
       (o) =>
         o.channel === 'linkedin' &&
+        o.status !== 'cancelled' &&
         (o.error === DRAFT_AFTER_ACCEPT || o.error === DRAFT_ACCEPTED || !!o.afterAccept || !!o.acceptedAt),
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];

@@ -8,13 +8,7 @@ import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { followUpFor } from '../engine/afterAccept';
 import { noteLimitKnown, rememberNoteLimit } from '../engine/blankRequest';
-import {
-  connectOrWrite,
-  connectState,
-  connectWords,
-  OUT_OF_NOTES_LINE,
-  sendConnectRequest,
-} from '../engine/connectRequest';
+import { connectOrWrite, connectState, connectWords, sendConnectRequest } from '../engine/connectRequest';
 import { refreshSyncStatus } from '../engine/serverSync';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
@@ -290,7 +284,11 @@ async function mount(onSent: (r: unknown) => void = () => {}, onClose = () => {}
     ),
   );
   const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-  await until(() => !!(q('connect-note') as HTMLTextAreaElement | null)?.value, 'the note filled in');
+  // out of notes there is no note box: the follow-up filled in is what shows the words are ready
+  await until(
+    () => !!((q('connect-note') ?? q('connect-follow-up')) as HTMLTextAreaElement | null)?.value,
+    'the words filled in',
+  );
   await until(() => !(q('connect-send') as HTMLButtonElement).disabled, 'Send request on');
   return {
     q,
@@ -340,12 +338,13 @@ describe('the composer', () => {
     ui.unmount();
   });
 
-  it('out of notes: the note box is greyed with one line, the follow-up stays, and Send request goes bare', async () => {
+  it('out of notes: no note box at all, the follow-up stays, and Send request goes bare', async () => {
     await rememberNoteLimit(user.id);
     const sent: unknown[] = [];
     const ui = await mount((r) => sent.push(r));
-    await until(() => ui.note().disabled, 'the note greyed');
-    expect(ui.q('connect-out-of-notes')!.textContent).toBe(OUT_OF_NOTES_LINE);
+    await until(() => !!ui.q('connect-send') && !ui.q('connect-note'), 'the note box gone');
+    expect(ui.q('connect-out-of-notes')).toBeNull();
+    expect(ui.q('connect-note-count')).toBeNull();
     expect(ui.follow().disabled).toBe(false);
     await act(async () => ui.q('connect-send')!.click());
     await until(() => sent.length === 1, 'sent');

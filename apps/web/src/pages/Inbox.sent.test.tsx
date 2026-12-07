@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
-import { SentRow, sentVia } from './Inbox';
+import { firstAnswerAfter, SentRow, sentVia } from './Inbox';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -97,5 +97,49 @@ describe('the Sent list says which channel a message went by (PL-12)', () => {
     await draw({ ...sent, channel: 'linkedin' } as OutboundMessage);
     expect(document.body.querySelector('[data-testid="sent-via"]')!.textContent).toBe('on LinkedIn');
     expect(text()).not.toMatch(/[—–!]/);
+  });
+
+  it('a click anywhere on a long row opens the whole message, and the reply word follows the answer', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const long = {
+      ...sent,
+      bodyDraft: `Hi Hannah, ${'this is a longer note. '.repeat(10)}\n\nThanks, Anish`,
+    } as OutboundMessage;
+    const draw = (replied?: string) =>
+      act(async () =>
+        root!.render(
+          <MemoryRouter>
+            <SessionProvider>
+              <ToastProvider>
+                <ul>
+                  <SentRow o={long} person={person} repliedAt={replied} />
+                </ul>
+              </ToastProvider>
+            </SessionProvider>
+          </MemoryRouter>,
+        ),
+      );
+    const q = (id: string) => document.body.querySelector(`[data-testid="${id}"]`);
+    await draw();
+    expect(q('sent-reply')!.textContent).toBe('No reply');
+    expect(q('sent-full')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Show more/);
+    await act(async () => (q('sent-row') as HTMLElement).click());
+    expect(q('sent-full')).not.toBeNull();
+    await act(async () => (q('sent-row') as HTMLElement).click());
+    expect(q('sent-full')).toBeNull();
+    await draw('2026-10-07T09:00:00.000Z');
+    expect(q('sent-reply')!.textContent).toBe('Replied');
+    expect(text()).not.toMatch(/[—–!]/);
+  });
+
+  it('only an answer after the message counts as a reply', () => {
+    expect(firstAnswerAfter(undefined, sent.sentAt)).toBeUndefined();
+    expect(firstAnswerAfter(['2026-10-05T10:00:00.000Z'], sent.sentAt)).toBeUndefined();
+    expect(firstAnswerAfter(['2026-10-09T10:00:00.000Z', '2026-10-07T10:00:00.000Z'], sent.sentAt)).toBe(
+      '2026-10-07T10:00:00.000Z',
+    );
   });
 });

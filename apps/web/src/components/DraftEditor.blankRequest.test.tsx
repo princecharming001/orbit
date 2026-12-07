@@ -194,14 +194,11 @@ describe('a free LinkedIn account out of notes', () => {
     ui.unmount();
   });
 
-  it('notes known to be used up: the note box is greyed with one line, the follow-up stays, and Send request goes bare', async () => {
+  it('notes known to be used up: there is no note box, the follow-up stays, and Send request goes bare', async () => {
     await rememberNoteLimit(user.id);
     const ui = await mount();
-    const note = ui.q('draft-note') as HTMLTextAreaElement;
-    expect(note.disabled).toBe(true);
-    expect(ui.q('connect-out-of-notes')!.textContent).toBe(
-      'You are out of connection notes on LinkedIn for now. This request goes without one.',
-    );
+    expect(ui.q('draft-note')).toBeNull();
+    expect(ui.q('connect-out-of-notes')).toBeNull();
     expect((ui.q('draft-follow-up') as HTMLTextAreaElement).disabled).toBe(false);
     expect(ui.q('draft-request-line')).toBeNull();
     // one main button, no pasting of a note that cannot go
@@ -318,12 +315,9 @@ const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
  * about 5 minutes after Jane accepts (core linkedin/afterAccept.ts). Words changed since wait for a new press.
  */
 describe('the follow-up after the request', () => {
-  it('step 2 of the note card says it goes on its own about 5 minutes after Jane accepts', async () => {
+  it('step 2 of the note card keeps the follow-up, with no line explaining it', async () => {
     const ui = await mount(true);
-    expect(ui.q('draft-follow-up-line')!.textContent).toBe(
-      'Sends on its own about 5 minutes after Jane accepts. Edit or cancel any time.',
-    );
-    expect(ui.q('draft-follow-up-line')!.textContent).not.toMatch(/[—!]/);
+    expect(ui.q('draft-follow-up-line')).toBeNull();
     // the follow-up kept from the start greets Jane by name, never "them": the press approves these exact words
     await settle();
     const kept = (await db.kv.get(`afteraccept:${PERSON}`))?.value as { text: string } | undefined;
