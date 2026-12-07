@@ -13,6 +13,7 @@
  */
 import type { Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
@@ -263,7 +264,8 @@ function Pick({
   onPick: (on: boolean, shift: boolean) => void;
 }) {
   return (
-    <label className="flex h-[34px] shrink-0 cursor-pointer items-center justify-center pointer-coarse:-mx-[13px] pointer-coarse:-my-[5px] pointer-coarse:h-11 pointer-coarse:w-11">
+    // quiet until the row is hovered or focused, or while anything on the list is picked (a phone shows it always)
+    <label className="flex h-[34px] shrink-0 cursor-pointer items-center justify-center transition-opacity pointer-coarse:-mx-[13px] pointer-coarse:-my-[5px] pointer-coarse:h-11 pointer-coarse:w-11 pointer-coarse:opacity-100 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 group-data-[selecting]/list:opacity-100 has-[:checked]:opacity-100">
       <PickCircle
         checked={checked}
         mixed={mixed}
@@ -536,8 +538,12 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
 
   return (
     // a container: the rows fit themselves to the list's own width (a page, a chat card, a side panel)
-    <div className="@container" data-testid="company-people-list">
-      <div className="mb-1 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1">
+    <div
+      className="@container group/list"
+      data-testid="company-people-list"
+      data-selecting={pickedRows.length > 0 || undefined}
+    >
+      <div className="mb-2 flex min-h-8 flex-wrap items-start gap-x-3 gap-y-1">
         <Pick
           checked={allOn}
           mixed={pickedRows.length > 0 && !allOn}
@@ -548,13 +554,13 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
             anchor.current = undefined;
           }}
         />
-        <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <h3 className="text-[13.5px] font-medium whitespace-nowrap">People at {found.company}</h3>
-          <span className="text-[12.5px] text-ink-3" data-testid="company-people-why">
+        <div className="min-w-0 flex-1 basis-40">
+          <h3 className="text-[14px] font-medium leading-[20px]">People at {found.company}</h3>
+          <p className="text-[12.5px] leading-[18px] text-ink-3" data-testid="company-people-why">
             {weak
               ? 'No strong way in, so these are the best people to write to directly'
               : 'On LinkedIn, best fit for your goals first'}
-          </span>
+          </p>
         </div>
         <div className="ml-auto">
           <ActOnPicked count={pickedRows.length} menu={menu} testId="company-people-act" />
@@ -571,7 +577,7 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
           return (
             <li
               key={f.memberId}
-              className="py-2.5 flex flex-wrap items-center gap-x-3 gap-y-2"
+              className="group/row py-3 flex flex-wrap items-center gap-x-3 gap-y-2"
               data-testid="company-people-row"
               data-member-id={f.memberId}
               data-picked={on || undefined}
@@ -601,32 +607,51 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
                         {f.name}
                       </span>
                     )}
-                    {f.distance && DEGREE[f.distance] && (
-                      <span className="text-[12px] text-ink-3 tabular" data-testid="company-people-degree">
-                        {DEGREE[f.distance]}
-                      </span>
-                    )}
-                    {f.alum && (
-                      <span className="text-[12px] text-ink-2" data-testid="company-people-alum">
-                        Alum
-                      </span>
-                    )}
-                    {f.personId && (
-                      // already in Orbit: said quietly beside the name, and it opens their page. The row keeps its
-                      // button, so they can still be warmed up or written to from here
-                      <Link
-                        to={`/people/${f.personId}`}
-                        className="relative text-[12px] text-ink-2 underline decoration-[#cfcdc9] underline-offset-[3px] hover:decoration-ink pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5 pointer-coarse:after:content-['']"
-                        data-testid="company-people-open"
-                      >
-                        In People
-                      </Link>
-                    )}
                   </div>
                   {/* who they say they are: the whole headline, not only the role read from it */}
                   <div className="text-[12.5px] text-ink-3 truncate" data-testid="company-people-line">
                     {taglineOf({ headline: f.headline, title: f.title })}
                   </div>
+                  {/* one quiet line of facts about them, dotted: how close, alum, already in People */}
+                  {(f.distance && DEGREE[f.distance]) || f.alum || f.personId ? (
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12px] leading-[16px] text-ink-3">
+                      {[
+                        f.distance && DEGREE[f.distance] ? (
+                          <span key="d" className="tabular" data-testid="company-people-degree">
+                            {DEGREE[f.distance]}
+                          </span>
+                        ) : null,
+                        f.alum ? (
+                          <span key="a" className="text-ink-2" data-testid="company-people-alum">
+                            Alum
+                          </span>
+                        ) : null,
+                        f.personId ? (
+                          // already in Orbit: it opens their page. The row keeps its button, so they can still be
+                          // warmed up or written to from here
+                          <Link
+                            key="p"
+                            to={`/people/${f.personId}`}
+                            className="relative text-ink-2 underline decoration-[#cfcdc9] underline-offset-[3px] hover:decoration-ink pointer-coarse:after:absolute pointer-coarse:after:-inset-x-2 pointer-coarse:after:-inset-y-3.5 pointer-coarse:after:content-['']"
+                            data-testid="company-people-open"
+                          >
+                            In People
+                          </Link>
+                        ) : null,
+                      ]
+                        .filter(Boolean)
+                        .flatMap((el, n) =>
+                          n
+                            ? [
+                                <span key={`s${n}`} aria-hidden>
+                                  ·
+                                </span>,
+                                el,
+                              ]
+                            : [el],
+                        )}
+                    </div>
+                  ) : null}
                   {f.through && (
                     <div className="text-[12.5px] text-ink-2 mt-0.5" data-testid="company-people-through">
                       Through {viaFirst}
@@ -688,11 +713,12 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
       {found.people.length > SHOWN && !all && (
         <button
           type="button"
-          className="mt-1 text-[12.5px] text-ink-2 underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink pointer-coarse:min-h-11"
+          className="mt-1 inline-flex items-center gap-1 text-[12.5px] text-ink-2 hover:text-ink pointer-coarse:min-h-11"
           onClick={() => setAll(true)}
           data-testid="company-people-more"
         >
           Show all {found.people.length}
+          <ChevronDown size={13} className="text-ink-3" aria-hidden />
         </button>
       )}
       <DraftPanel id={draftId} onClose={() => setDraftId(undefined)} />
