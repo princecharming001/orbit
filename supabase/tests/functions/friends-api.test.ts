@@ -234,7 +234,7 @@ describe('friends over orbit-api', () => {
       t.db.sql`
         insert into orbit.integration_accounts (user_id, provider, external_account_id, status, sync_state)
         values (${ana.userId}::uuid, 'linkedin', 'li-ana', ${status}, ${{ linkedin: state }}::jsonb)
-        on conflict (user_id, provider) do update set status = excluded.status, sync_state = excluded.sync_state`;
+        on conflict (user_id, provider) where provider <> 'google' do update set status = excluded.status, sync_state = excluded.sync_state`;
     await linkedin({ stage: 'chats' });
     expect((await anaFor(maya.token)).network).toBe('syncing');
     await linkedin({ stage: 'chats' }, 'revoked');

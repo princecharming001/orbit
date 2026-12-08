@@ -60,12 +60,39 @@ type ContactRow = {
   notified_at: Date | string | null;
 };
 
+type AccountRow = {
+  provider: string;
+  status: string;
+  sync_state: Record<string, Record<string, unknown>> | null;
+};
+
+const PHASE_RANK: Record<string, number> = { recent: 0, deep: 1, complete: 2 };
+
+/**
+ * A student with several Google accounts is ready when every one is: the one in the worst state stands for them all (an
+ * account that needs signing in again first, then the one furthest from done). A revoked account counts for nothing,
+ * unless it is all there is.
+ */
+export function worstGoogle(rows: AccountRow[]): AccountRow | undefined {
+  const live = rows.filter((r) => r.status !== 'revoked');
+  const pool = live.length ? live : rows;
+  const broken = pool.find((r) => r.status === 'needs_reauth') ?? pool.find((r) => r.status === 'error');
+  if (broken) return broken;
+  const rank = (r: AccountRow) => {
+    const bf = r.sync_state?.gmail?.backfill as { phase?: unknown } | undefined;
+    const phase = typeof bf?.phase === 'string' ? bf.phase : r.status === 'active' ? 'recent' : null;
+    return PHASE_RANK[phase ?? 'recent'] ?? 0;
+  };
+  return pool.reduce<AccountRow | undefined>((w, r) => (!w || rank(r) < rank(w) ? r : w), undefined);
+}
+
 /** What readiness is worked out from, read from the same rows /sync/status reads. */
 export async function readinessInput(db: Db, userId: string): Promise<ReadinessInput> {
   const [accounts, counts, pending] = await Promise.all([
-    db.sql<{ provider: string; status: string; sync_state: Record<string, Record<string, unknown>> | null }>`
+    db.sql<AccountRow>`
       select provider, status, sync_state from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')`,
+       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
+       order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
     db.sql<{ people: number; messages: number; ties: number }>`
       select
@@ -86,7 +113,7 @@ export async function readinessInput(db: Db, userId: string): Promise<ReadinessI
       [userId],
     ),
   ]);
-  const g = accounts.find((a) => a.provider === 'google');
+  const g = worstGoogle(accounts.filter((a) => a.provider === 'google'));
   const li = accounts.find((a) => a.provider === 'linkedin');
   const bf = g?.sync_state?.gmail?.backfill as Record<string, unknown> | undefined;
   const ls = li?.sync_state?.linkedin as Record<string, unknown> | undefined;

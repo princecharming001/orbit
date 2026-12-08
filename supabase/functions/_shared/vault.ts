@@ -1,6 +1,7 @@
 /**
  * Secrets in Supabase Vault through orbit.vault_put/get/delete (security definer, service role only). Refresh
- * tokens are stored under `google_refresh:<user id>`; rows keep only the returned secret id.
+ * tokens are stored under `google_refresh:<user id>` (the sign-in account) or `google_refresh:<account id>:<user id>`
+ * (a Google account added later); rows keep only the returned secret id.
  */
 import type { Db } from './db.ts';
 
@@ -27,3 +28,6 @@ export function sqlVault(db: Db): Vault {
 }
 
 export const googleRefreshName = (userId: string) => `google_refresh:${userId}`;
+/** A Google account added after sign-in keeps its own secret; the name ends in the user id like the others (delete_user). */
+export const googleAccountRefreshName = (accountId: string, userId: string) =>
+  `google_refresh:${accountId}:${userId}`;

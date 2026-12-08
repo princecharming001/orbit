@@ -5,11 +5,14 @@
  */
 import type { OptionalSource } from '@orbit/core/sources';
 import type { Claude } from '../../_shared/claude.ts';
+import { isUuid } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import type { TokenSource } from '../../_shared/google.ts';
 import { type GoogleClient, googleClient, type QuotaPacer } from '../../_shared/googleApi.ts';
+import { type Account, loadAccount } from '../../_shared/ingest/util.ts';
 import type { TargetLimits } from '../../_shared/linkedinTargets.ts';
 import type { Embed } from '../../_shared/services.ts';
+import type { Job, JobContext } from '../worker.ts';
 import type { CostDigestDeps } from './cost.ts';
 import type { XWorkerDeps } from './x.ts';
 
@@ -54,7 +57,22 @@ export class JobSkipped extends Error {
   }
 }
 
-/** One Google client per handler set; pacers are kept per user across jobs. */
+/**
+ * The Google account a job is for: `payload.accountId`, or the student's primary when the job names none (a job queued
+ * before a student could have several accounts still runs). An id that is not one of the student's accounts is
+ * "not_connected", as a disconnected account's queued jobs are.
+ */
+export async function jobAccount(job: Job, ctx: JobContext): Promise<{ userId: string; acct: Account }> {
+  const userId = job.userId;
+  if (!userId) throw new JobSkipped('no_user');
+  const named = job.payload.accountId;
+  if (named !== undefined && !isUuid(named)) throw new JobSkipped('not_connected');
+  const acct = await loadAccount(ctx.db, userId, 'google', named as string | undefined);
+  if (!acct) throw new JobSkipped('not_connected');
+  return { userId, acct };
+}
+
+/** One Google client per handler set; pacers are kept per Google account across jobs. */
 export function googleFor(deps: HandlerDeps): (db: Db) => GoogleClient {
   const pacers = new Map<string, QuotaPacer>();
   return (db) => {

@@ -19,6 +19,8 @@ export interface EventIngestDeps {
   db: Db;
   queue: Queue;
   userId: string;
+  /** the Google account the events come from; new events are stamped with it (null: not known) */
+  accountId?: string;
   now: Date;
   jobKey: string;
 }
@@ -107,11 +109,11 @@ export async function ingestEvents(
     const [row] = await db.sql<{ id: string }>`
       insert into orbit.calendar_events (user_id, external_id, title, description, start_at, end_at, status,
                                          organizer_email, attendees, attendee_person_ids, attendee_count,
-                                         conference_url, is_one_on_one)
+                                         conference_url, is_one_on_one, account_id)
       values (${userId}::uuid, ${e.id}, ${e.summary ?? null}, ${e.description ?? null}, ${e.startAt}::timestamptz,
               ${e.endAt}::timestamptz, ${status}, ${e.organizer?.email ? normalizeEmail(e.organizer.email) : null},
               ${JSON.stringify(attendees)}::jsonb, ${pids}::uuid[], ${attendees.length}::int, ${conference(e)},
-              ${going.length === 2 && going.some((a) => a.self)})
+              ${going.length === 2 && going.some((a) => a.self)}, ${d.accountId ?? null}::uuid)
       on conflict (user_id, external_id) do update set
         title = excluded.title, description = excluded.description, start_at = excluded.start_at,
         end_at = excluded.end_at, status = excluded.status, organizer_email = excluded.organizer_email,

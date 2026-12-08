@@ -40,7 +40,7 @@ export type CalendarQuery =
   | { syncToken: string; pageToken?: string }
   | { timeMin: string; timeMax: string; pageToken?: string };
 
-export function calendarApi(client: GoogleClient, userId: string) {
+export function calendarApi(client: GoogleClient, userId: string, accountId?: string) {
   return {
     events(q: CalendarQuery): Promise<CalendarPage> {
       const params =
@@ -53,7 +53,11 @@ export function calendarApi(client: GoogleClient, userId: string) {
               maxResults: 2500,
               pageToken: q.pageToken,
             };
-      return client.request<CalendarPage>(userId, { url: `${CALENDAR_EVENTS_URL}${qs(params)}`, units: 1 });
+      return client.request<CalendarPage>(
+        userId,
+        { url: `${CALENDAR_EVENTS_URL}${qs(params)}`, units: 1 },
+        accountId,
+      );
     },
   };
 }

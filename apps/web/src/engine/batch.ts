@@ -307,7 +307,7 @@ async function serverWrites(user: Pick<User, 'id'>): Promise<boolean> {
   if (!isServerUser(user.id)) return false;
   const sync = await import('./serverSync');
   const status = sync.syncStatusNow() ?? (await sync.refreshSyncStatus().catch(() => undefined));
-  const g = sync.googleStatus(status);
+  const g = sync.primaryGoogleStatus(status);
   return !!g && g.status === 'active' && g.scopes.some((s) => s.includes('gmail.send'));
 }
 

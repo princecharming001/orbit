@@ -1,5 +1,6 @@
 import { Check } from 'lucide-react';
 import { useRef } from 'react';
+import { worstGoogle } from '../../integrations/orbitApi';
 import { useSyncStatus } from '../../state/account';
 import { Spinner } from '../../ui';
 
@@ -13,7 +14,7 @@ const fmt = (n: number | null | undefined) => (n ?? 0).toLocaleString('en-US');
  */
 export function ImportProgress({ firstName }: { firstName?: string }) {
   const status = useSyncStatus();
-  const google = status?.integrations.find((i) => i.provider === 'google');
+  const google = worstGoogle(status?.integrations);
   const bf = google?.backfill;
   const messages = status?.counts.messages;
   const people = status?.counts.people;

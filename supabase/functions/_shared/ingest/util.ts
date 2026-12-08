@@ -31,20 +31,36 @@ export interface Account {
   email: string | null;
   scopes: string[];
   externalAccountId: string | null;
+  /** a Google account: the one the student signed in with, and the only one Orbit sends from */
+  isPrimary: boolean;
   syncState: Record<string, Record<string, unknown>>;
 }
 
-export async function loadAccount(db: Db, userId: string, provider: Provider): Promise<Account | null> {
+/**
+ * The student's account at a provider. A student can connect several Google accounts: `accountId` names one (it must
+ * be theirs, else null), and without it the primary is returned. Every other provider has one row.
+ */
+export async function loadAccount(
+  db: Db,
+  userId: string,
+  provider: Provider,
+  accountId?: string,
+): Promise<Account | null> {
   const [a] = await db.sql<{
     id: string;
     status: string;
     email: string | null;
     scopes: string[];
     external_account_id: string | null;
+    is_primary: boolean;
     sync_state: Record<string, Record<string, unknown>> | null;
   }>`
-    select id, status, email, scopes, external_account_id, sync_state from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = ${provider}`;
+    select id, status, email, scopes, external_account_id, is_primary, sync_state
+      from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = ${provider}
+       and (${accountId ?? null}::uuid is null or id = ${accountId ?? null}::uuid)
+     order by is_primary desc, created_at, id
+     limit 1`;
   if (!a) return null;
   return {
     id: a.id,
@@ -52,13 +68,15 @@ export async function loadAccount(db: Db, userId: string, provider: Provider): P
     email: a.email,
     scopes: a.scopes ?? [],
     externalAccountId: a.external_account_id,
+    isPrimary: a.is_primary,
     syncState: a.sync_state ?? {},
   };
 }
 
 /**
  * Merges `patch` into one top-level section of sync_state (gmail, calendar, contacts, linkedin), in one statement.
- * Keys in `patch` replace the section's keys; a null value is stored as null.
+ * Keys in `patch` replace the section's keys; a null value is stored as null. Only one row is written: the account
+ * named by `extra.accountId` (a Google job always names the one it works for), else the provider's primary or only row.
  */
 export async function patchSyncState(
   db: Db,
@@ -66,7 +84,7 @@ export async function patchSyncState(
   provider: Provider,
   section: string,
   patch: Record<string, unknown>,
-  extra: { lastSyncedAt?: Date; lastError?: string | null } = {},
+  extra: { lastSyncedAt?: Date; lastError?: string | null; accountId?: string } = {},
 ): Promise<void> {
   await db.sql`
     update orbit.integration_accounts
@@ -76,7 +94,11 @@ export async function patchSyncState(
            last_synced_at = coalesce(${extra.lastSyncedAt ?? null}::timestamptz, last_synced_at),
            last_error = case when ${extra.lastError !== undefined}::boolean then ${extra.lastError ?? null}::text
                              else last_error end
-     where user_id = ${userId}::uuid and provider = ${provider}`;
+     where id = coalesce(${extra.accountId ?? null}::uuid,
+                         (select p.id from orbit.integration_accounts p
+                           where p.user_id = ${userId}::uuid and p.provider = ${provider}
+                           order by p.is_primary desc, p.created_at, p.id limit 1))
+       and user_id = ${userId}::uuid and provider = ${provider}`;
 }
 
 export interface SelfInfo {

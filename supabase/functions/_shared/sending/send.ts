@@ -88,6 +88,7 @@ import { askUserMarkers } from '../compose/prompts.ts';
 import { nextSendWindow } from '../compose/window.ts';
 import { base64url } from '../crypto.ts';
 import type { Db } from '../db.ts';
+import { ownEmails, primaryGoogleId } from '../googleAccounts.ts';
 import { HttpError } from '../http.ts';
 import { recordLinkedinSend } from '../ingest/linkedin.ts';
 import { loadSelf } from '../ingest/util.ts';
@@ -877,7 +878,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     { kind: d.kind as never, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
     {
       now,
-      userEmails: [u.email],
+      userEmails: [...new Set([u.email, ...(await ownEmails(db, userId))])],
       userName: u.full_name ?? u.first_name ?? '',
       recipient: {
         doNotContact: person.do_not_contact,
@@ -1032,7 +1033,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
           s,
           userId,
           base64url(new TextEncoder().encode(mime)),
-          d.thread_external_id,
+          await sendThreadId(db, userId, d.thread_external_id),
           files.length ? mime : undefined,
         );
   } else if (d.channel === ('instagram' as string)) {
@@ -1488,6 +1489,24 @@ async function pacedWait(
     }
   }
   return null;
+}
+
+/**
+ * The Gmail thread a reply goes into. Every message leaves from the primary Google account, and Gmail only knows a
+ * thread by the mailbox it is in: a thread another Google account brought in is not one of the primary's, so the
+ * reply is sent without it (the In-Reply-To and References headers still tie it to the conversation).
+ */
+export async function sendThreadId(
+  db: Db,
+  userId: string,
+  threadExternalId: string | null,
+): Promise<string | null> {
+  if (!threadExternalId) return null;
+  const [t] = await db.sql<{ account_id: string | null }>`
+    select account_id from orbit.threads
+     where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${threadExternalId} limit 1`;
+  if (!t?.account_id) return threadExternalId;
+  return t.account_id === (await primaryGoogleId(db, userId)) ? threadExternalId : null;
 }
 
 async function threadSubject(
