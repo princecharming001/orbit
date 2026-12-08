@@ -136,6 +136,7 @@ export function ReachSearch({
   autoFocus = true,
   adding,
   ask,
+  examples,
   className,
 }: {
   user: Pick<User, 'id'>;
@@ -161,6 +162,8 @@ export function ReachSearch({
   autoFocus?: boolean;
   /** what the words read as when they ask for people ("engineers at Stripe"): the first row, and Enter lists them */
   ask?: { reading: string };
+  /** under the empty box: searches to try; it is handed a way to put the caret in the box */
+  examples?: (focusBox: () => void) => ReactNode;
   /** how the box sits where it is shown: the side panel pins it to its top, a phone puts it above the map */
   className?: string;
 }) {
@@ -307,6 +310,7 @@ export function ReachSearch({
           to search everyone.
         </p>
       )}
+      {!q && !compact && examples?.(() => input.current?.focus())}
       {showList && (
         <div id="map-suggestions" role="listbox" aria-label="Results" data-testid="map-suggestions">
           {rows.map((r, i) => {
