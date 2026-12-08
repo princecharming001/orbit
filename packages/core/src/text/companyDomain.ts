@@ -1,4 +1,5 @@
 import { isPersonalEmailDomain } from '../entity/resolve';
+import { COMPANY_BANK } from './companyBank';
 import { normalizeCompany, stripDiacritics } from './normalize';
 import { SUB_SCHOOLS, UNIVERSITIES } from './universities';
 
@@ -600,6 +601,11 @@ function bare(host: string): string {
 
 /** The list keyed the way Orbit keys companies, so "McKinsey & Company" and "McKinsey" find the same entry. */
 const BY_NAME = new Map(Object.entries(KNOWN).map(([k, v]) => [normalizeCompany(k), v]));
+// the company bank's own addresses fill in what KNOWN does not say
+for (const c of COMPANY_BANK) {
+  const key = normalizeCompany(c.name);
+  if (c.domain && key && !BY_NAME.has(key)) BY_NAME.set(key, c.domain);
+}
 
 const DOMAIN = /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 

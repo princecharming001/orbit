@@ -12,7 +12,7 @@ import type { Organization, Person, User } from '@orbit/core';
 import { hasRealName, normalizeCompany } from '@orbit/core';
 import { lintSpec, type QuerySpec, runSpec, type TitleFamily } from '@orbit/core/search';
 import { compileSearch } from '../chat/agent/searchCompile';
-import { COMMON_COMPANIES } from '../data/companies';
+import { COMMON_COMPANIES, SENTENCE_COMPANIES } from '../data/companies';
 import { loadWorld } from './networkSearch/docs';
 import { FAMILY_LABELS } from './peopleSearch';
 
@@ -120,7 +120,7 @@ export function parseMapQuery(text: string, companies: readonly string[] = []): 
   // a company named without "at"
   const named = spec.positions?.some((p) => p.company?.names?.length || p.company?.yc)
     ? undefined
-    : companyNamedIn(t, [...companies, ...COMMON_COMPANIES]);
+    : companyNamedIn(t, [...companies, ...SENTENCE_COMPANIES]);
   if (named) {
     const [first, ...rest] = spec.positions ?? [];
     spec.positions = [{ ...first, company: { ...first?.company, names: [named] } }, ...rest];
