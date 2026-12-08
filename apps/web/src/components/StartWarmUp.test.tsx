@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { pullNow, refreshSyncStatus } from '../engine/serverSync';
@@ -108,6 +108,10 @@ async function mount() {
 }
 
 beforeEach(async () => {
+  // a warm-up's first step is due now only in the daytime in New York; pin a weekday noon so this test does not
+  // depend on the hour it is run (only the date is faked, timers stay real)
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-09T17:00:00Z'));
   GO_RETRY.ms = 0;
   await wipeDatabase();
   const signedIn = await signInToFakeApi();
@@ -139,6 +143,7 @@ beforeEach(async () => {
   } as Person);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   GO_RETRY.ms = 800;
   await act(async () => closeWarmUpPlan());
   unmount?.();

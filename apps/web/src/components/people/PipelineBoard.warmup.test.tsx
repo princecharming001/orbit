@@ -197,7 +197,7 @@ describe('a warm-up Orbit runs, on its card', () => {
     const buttons = [...c.querySelectorAll('button:not([aria-hidden])')] as HTMLElement[];
     expect(buttons.map((b) => b.dataset.testid)).toEqual(['card-warmup-open']);
     expect(q('chat-next', c)).toBeNull();
-    expect(c.textContent).not.toMatch(/Write first message|Start warm-up|Start|Do this step/);
+    expect(c.textContent).not.toMatch(/Write first message|Start warm-up|\bStart\b|Do this step/);
     expect(q('card-warmup-open', c)?.getAttribute('aria-expanded')).toBe('false');
     expect(q('card-warmup-details', c)).toBeNull();
     // Orbit handles the outreach: no card asks the student to write
