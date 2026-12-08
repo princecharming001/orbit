@@ -22,7 +22,8 @@ export interface TourStep {
   id: string;
   /** the page behind the card for this stop: the tour opens it so what is described is on screen */
   route?: string;
-  /** the `data-tour` value of the item to light up */
+  /** what to light up: the `data-tour` value of a sidebar item (or phone tab), or a CSS selector (starts with "[")
+   * for a part of the page itself, such as the Add a person button */
   anchor?: string;
   /** a card in the middle of the page, with the larger layout (the welcome and the last stop) */
   kind?: 'welcome' | 'process';
@@ -70,8 +71,17 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       anchor: 'new-chat',
       icon: 'chat',
       eyebrow: 'Orbit',
-      title: 'Ask for what you need',
-      body: 'Type it the way you would say it: "who do I know at Stripe" or "write to Priya". Orbit finds people, writes messages and sets things up.',
+      title: 'Your assistant',
+      body: 'Ask Orbit to find people, write messages and set things up. Everything it does shows up in the tabs below.',
+    },
+    {
+      id: 'chat-box',
+      route: '/',
+      anchor: '[data-testid="composer"]',
+      icon: 'chat',
+      eyebrow: 'Orbit',
+      title: 'Say it your way',
+      body: 'Type "who do I know at Stripe" or "write to Priya". No commands to learn.',
     },
     {
       id: 'search',
@@ -88,7 +98,25 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       icon: 'people',
       eyebrow: 'People',
       title: 'Everyone in one place',
-      body: 'A board of who you are talking to and how far along each conversation is. Add people from LinkedIn, a file, or one at a time.',
+      body: 'A board of who you are talking to and how far along each conversation is.',
+    },
+    {
+      id: 'people-add',
+      route: '/people',
+      anchor: '[data-testid="add-person"]',
+      icon: 'people',
+      eyebrow: 'People',
+      title: 'Add someone you met',
+      body: 'Type a name or paste a LinkedIn link. They land on the board at To contact.',
+    },
+    {
+      id: 'people-filters',
+      route: '/people',
+      anchor: '[data-testid="people-filters"]',
+      icon: 'people',
+      eyebrow: 'People',
+      title: 'Narrow the board',
+      body: 'Filter by who you want, spot who has gone quiet, and sort it your way.',
     },
     ...(account
       ? [
@@ -110,7 +138,16 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       icon: 'drafts',
       eyebrow: 'Drafts',
       title: 'Read it, then send it',
-      body: 'Messages Orbit writes wait here. Change any words you like. Sent shows who has answered.',
+      body: 'Messages Orbit writes wait here until you say go. Nothing is sent without you.',
+    },
+    {
+      id: 'drafts-card',
+      route: '/inbox',
+      anchor: '[data-testid="drafts-to-send"] > :first-child',
+      icon: 'drafts',
+      eyebrow: 'Drafts',
+      title: 'Review, edit, send',
+      body: 'Open a draft to change any words, then send it. Dismiss the ones you do not want. Sent shows who has answered.',
     },
     {
       id: 'conversations',
@@ -131,13 +168,31 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       body: 'Pick a company and see who you know there, or who can introduce you.',
     },
     {
+      id: 'map-stage',
+      route: '/map',
+      anchor: '[data-testid="orbit-stage"]',
+      icon: 'map',
+      eyebrow: 'Map',
+      title: 'Click anyone',
+      body: 'Click a person to see how you know them and the best way to reach them.',
+    },
+    {
       id: 'discover',
       route: '/discover',
       anchor: '/discover',
       icon: 'discover',
       eyebrow: 'Discover',
       title: 'Meet new people',
-      body: 'Search for people at the companies and in the roles you want, then add the ones worth writing to.',
+      body: 'Find people at the companies and in the roles you want.',
+    },
+    {
+      id: 'discover-search',
+      route: '/discover',
+      anchor: '[data-testid="discover-search"]',
+      icon: 'discover',
+      eyebrow: 'Discover',
+      title: 'Search anyone',
+      body: 'Type a name, a company or a role, then add the ones worth writing to.',
     },
     ...(roles
       ? [

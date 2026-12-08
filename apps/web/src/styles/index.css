@@ -635,9 +635,52 @@ button.underline:focus-visible {
 .stagger > *:nth-child(n + 7) {
   animation-delay: 240ms;
 }
+/* the guided tour: the words change in place, the lit item breathes, three dots go round the Orbit mark */
+@keyframes tour-swap {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.tour-swap {
+  animation: tour-swap 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes tour-halo {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.5);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 12px rgba(255, 255, 255, 0);
+  }
+}
+.tour-halo {
+  animation: tour-halo 2.2s ease-out infinite;
+}
+@keyframes tour-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.tour-orbit {
+  transform-origin: 100px 62px;
+  animation: tour-orbit 18s linear infinite;
+}
+.tour-orbit-slow {
+  transform-origin: 100px 62px;
+  animation: tour-orbit 30s linear infinite reverse;
+}
 @media (prefers-reduced-motion: reduce) {
   .pop-in,
-  .stagger > * {
+  .stagger > *,
+  .tour-swap,
+  .tour-halo,
+  .tour-orbit,
+  .tour-orbit-slow {
     animation: none;
   }
 }

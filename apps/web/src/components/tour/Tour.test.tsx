@@ -33,12 +33,18 @@ describe('the stops', () => {
     expect(steps.map((s) => s.id)).toEqual([
       'welcome',
       'chat',
+      'chat-box',
       'search',
       'people',
+      'people-add',
+      'people-filters',
       'drafts',
+      'drafts-card',
       'conversations',
       'map',
+      'map-stage',
       'discover',
+      'discover-search',
       'settings',
       'process',
     ]);
@@ -57,6 +63,8 @@ describe('the stops', () => {
       if (s.kind) continue;
       expect(s.anchor, s.id).toBeTruthy();
       if (s.anchor?.startsWith('/')) expect(s.route, s.id).toBe(s.anchor);
+      // a part of the page is named by a selector, and its page is opened for it
+      if (s.anchor?.startsWith('[')) expect(s.route, s.id).toBeTruthy();
     }
   });
 
@@ -190,17 +198,12 @@ describe('the tour in the app', () => {
       await click('[data-testid="tour-next"]');
       seen.push(stepId() ?? '');
     }
-    expect(seen).toEqual([
-      'chat',
-      'search',
-      'people',
-      'drafts',
-      'conversations',
-      'map',
-      'discover',
-      'settings',
-      'process',
-    ]);
+    // every stop after the welcome, in order
+    expect(seen).toEqual(
+      tourSteps(opts)
+        .map((x) => x.id)
+        .slice(1),
+    );
     await click('[data-testid="tour-next"]');
     expect($('[data-testid="tour-card"]')).toBeNull();
     const saved = await db.kv.get(`tour:${userId}`);
@@ -213,7 +216,7 @@ describe('the tour in the app', () => {
     await settle();
     await click('[data-testid="tour-start"]');
     await key('ArrowRight');
-    expect(stepId()).toBe('search');
+    expect(stepId()).toBe('chat-box');
     await click('[data-testid="tour-back"]');
     expect(stepId()).toBe('chat');
     await key('Escape');
