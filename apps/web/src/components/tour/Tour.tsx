@@ -385,24 +385,41 @@ export function TourHost({ shortcut }: { shortcut: string }) {
   );
 }
 
-/** Where you are, as a row of small bars: the ones behind you filled, the one you are on longer. */
-function Steps({ at, total }: { at: number; total: number }) {
+/** Where you are: a small ring that fills as you go, with a dot riding its edge like a planet, and the count beside it. */
+export function Steps({ at, total }: { at: number; total: number }) {
+  const R = 11;
+  const C = 2 * Math.PI * R;
+  const done = Math.min(1, (at + 1) / Math.max(total, 1));
   return (
-    <span className="flex min-w-0 max-w-[132px] flex-1 items-center gap-[3px]" data-testid="tour-count">
+    <span className="flex min-w-0 items-center gap-2.5" data-testid="tour-count">
       <span className="sr-only">
         {at + 1} of {total}
       </span>
-      {Array.from({ length: total }, (_, n) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed row of bars, never reordered
-          key={n}
-          aria-hidden
-          className={cx(
-            'h-[3px] rounded-full transition-[flex-grow,background-color] duration-300 motion-reduce:transition-none',
-            n === at ? 'flex-[3] bg-accent' : cx('flex-1', n < at ? 'bg-accent/45' : 'bg-line-2'),
-          )}
+      <svg viewBox="0 0 28 28" className="h-7 w-7 shrink-0" aria-hidden>
+        <title>Progress</title>
+        <circle cx="14" cy="14" r={R} fill="none" strokeWidth="2" className="stroke-line" />
+        <circle
+          cx="14"
+          cy="14"
+          r={R}
+          fill="none"
+          strokeWidth="2"
+          strokeLinecap="round"
+          className="stroke-accent transition-[stroke-dasharray] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+          strokeDasharray={`${C * done} ${C}`}
+          transform="rotate(-90 14 14)"
         />
-      ))}
+        <g
+          className="transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+          style={{ transform: `rotate(${done * 360}deg)`, transformOrigin: '14px 14px' }}
+        >
+          <circle cx="14" cy="3" r="3.2" className="fill-canvas" />
+          <circle cx="14" cy="3" r="2.2" className="fill-accent" />
+        </g>
+      </svg>
+      <span aria-hidden className="font-mono text-[11px] tabular-nums tracking-[0.04em] text-ink-3">
+        <span className="font-medium text-ink">{at + 1}</span> / {total}
+      </span>
     </span>
   );
 }

@@ -43,6 +43,7 @@ describe('the stops', () => {
       'conversations',
       'map',
       'map-stage',
+      'map-try',
       'discover',
       'discover-search',
       'settings',
