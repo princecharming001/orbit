@@ -1,3 +1,5 @@
+import { looksLikeSchool } from '../resume/schools';
+
 const HONORIFICS = new Set(['dr', 'mr', 'mrs', 'ms', 'mx', 'prof', 'professor', 'sir']);
 const CREDENTIALS = new Set([
   'phd',
@@ -616,6 +618,29 @@ function dropProgramSegments(s: string): string {
   }
 }
 
+/** What a headline says after a bar and a company never does: a degree, a student, a role. */
+const HEADLINE_SEGMENT =
+  /\b(?:mba|m\.?s\.?|m\.?eng|m\.?e\.?t|b\.?s\.?|b\.?a\.?|ph\.?d|candidate|student|alum(?:nus|ni|na)?|intern|engineer|manager|founder|investor|ex-[a-z]+)\b/i;
+
+/**
+ * People write their LinkedIn headline where the company goes: "Amazon | MBA Candidate At UC Berkeley Haas", "Amazon |
+ * Stanford MS MS&E | UC Berkeley M.E.T". When what follows the first bar is a school, a degree or a role, the company
+ * is what stands before it, so every one of them is Amazon. "Acme | Stripe" may be two companies and is left as
+ * written, and so is a name that starts with a bar.
+ */
+function cutAtBar(s: string): string {
+  const at = s.indexOf('|');
+  if (at <= 0) return s;
+  const first = s.slice(0, at).trim();
+  if (!first) return s;
+  const rest = s
+    .slice(at + 1)
+    .split('|')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return rest.some((seg) => looksLikeSchool(seg) || HEADLINE_SEGMENT.test(seg)) ? first : s;
+}
+
 /**
  * The name with what does not name the company taken away, case kept: brackets ("(YC F26)"), accelerator segments
  * after a bar or a dot ("Clean • YC F26"), a program and batch at the end ("Clean YC W24"), and a joiner those leave
@@ -623,11 +648,13 @@ function dropProgramSegments(s: string): string {
  */
 function companyCore(raw: string): string {
   let s = dropProgramSegments(
-    raw
-      .normalize('NFC')
-      .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
+    cutAtBar(
+      raw
+        .normalize('NFC')
+        .replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    ),
   );
   const lower = s.toLowerCase().replace(/[‘’]/g, "'");
   const tail = BARE_PROGRAM_TAIL.exec(lower);

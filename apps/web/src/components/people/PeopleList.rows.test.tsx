@@ -3,6 +3,7 @@
  * ellipsis after them, the whole text on hover, a dash for a title not read yet.
  */
 import type { Person } from '@orbit/core';
+import { companyDisplayName } from '@orbit/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -77,13 +78,17 @@ describe('a row is the same height whatever the name, company or title (PL-28, N
     const name = host.querySelector<HTMLElement>('[data-testid="people-table"] [data-testid="person-name"]')!;
     expect(name.className).toContain('line-clamp-2');
     expect(name.getAttribute('title')).toBe(long.displayName);
-    // the company and the title are cut the same way, whole on hover
-    const cell = host.querySelector<HTMLElement>(
+    // the title and the company each have a column, cut the same way, whole on hover
+    const title = host.querySelector<HTMLElement>(
       '[data-testid="people-table"] tbody tr td:nth-child(2) > span',
     )!;
-    expect(cell.getAttribute('title')).toContain(long.currentTitle!);
-    expect(cell.getAttribute('title')).toContain(long.currentOrganizationRaw!);
-    expect(cell.innerHTML).toContain('line-clamp-2');
+    expect(title.getAttribute('title')).toBe(long.currentTitle!);
+    expect(title.className).toContain('line-clamp-2');
+    const company = host.querySelector<HTMLElement>(
+      '[data-testid="people-table"] tbody tr td:nth-child(3) [data-testid="people-row-company"]',
+    )!;
+    expect(company.getAttribute('title')).toBe(companyDisplayName(long.currentOrganizationRaw!));
+    expect(company.className).toContain('line-clamp-2');
   });
 
   it('every row of the table has the one height', async () => {
