@@ -416,7 +416,7 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await expect(rows.getByTestId('friends-yours-row-line')).toHaveText([
       'Ready to search',
       'Still syncing',
-      'Not sharing their network',
+      'Not sharing with you yet',
       'Nothing to search yet',
       'Ready to search',
     ]);
