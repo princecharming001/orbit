@@ -1,5 +1,7 @@
 /**
- * Gmail jobs (§12.3):
+ * Gmail jobs (§12.3). A student can connect several Google accounts: every job here works for one, named by
+ * `payload.accountId` (the primary when a job names none), reads that account's mailbox, writes only its row and its
+ * threads, and carries the account id in its dedupe keys, so one account's job is never dropped as another's.
  *
  * sync.gmail.backfill {phase?, restart?}
  *   Chained jobs over messages.list: phase `recent` (newer_than:90d), then `deep` (after 2 years ago, before 90 days
@@ -42,7 +44,7 @@ import { ingestGmail } from '../../_shared/ingest/gmail.ts';
 import { type Account, loadAccount, loadSelf, patchSyncState } from '../../_shared/ingest/util.ts';
 import { supabaseEmbed } from '../../_shared/services.ts';
 import type { Job, JobContext, JobHandler } from '../worker.ts';
-import { googleFor, type HandlerDeps, JobSkipped, LONG_VT_SEC } from './deps.ts';
+import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
 export const PAGE_SIZE = 250;
 export const DEEP_CAP = 50_000;
@@ -87,10 +89,7 @@ export function bodyFillDue(state: BodyFillState | undefined, now: Date): boolea
 const GMAIL_SCOPE = /gmail\.readonly$/;
 
 async function account(job: Job, ctx: JobContext): Promise<{ userId: string; acct: Account }> {
-  const userId = job.userId;
-  if (!userId) throw new JobSkipped('no_user');
-  const acct = await loadAccount(ctx.db, userId, 'google');
-  if (!acct) throw new JobSkipped('not_connected');
+  const { userId, acct } = await jobAccount(job, ctx);
   if (acct.status !== 'active') throw new JobSkipped(acct.status);
   if (!acct.scopes.some((s) => GMAIL_SCOPE.test(s))) throw new JobSkipped('missing_scope');
   return { userId, acct };
@@ -118,7 +117,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
   // the student's sent mail is embedded as it arrives, for the drafts' exemplars (plan 29 §B2.4a)
   const embed = deps.embed ?? supabaseEmbed();
 
-  async function firstRun(api: GmailApi, userId: string, ctx: JobContext) {
+  async function firstRun(api: GmailApi, userId: string, accountId: string, ctx: JobContext) {
     const self = await loadSelf(ctx.db, userId);
     // send-as aliases are the user too (§1.3)
     const aliases = await api.sendAs().catch((e) => {
@@ -134,25 +133,26 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
                 'gmail_send_as')
         on conflict (user_id, kind, value_norm) do nothing`;
     }
-    await renewWatch(api, userId, ctx);
-    const scopes = (await loadAccount(ctx.db, userId, 'google'))?.scopes ?? [];
+    await renewWatch(api, userId, accountId, ctx);
+    const scopes = (await loadAccount(ctx.db, userId, 'google', accountId))?.scopes ?? [];
     if (scopes.some((s) => /calendar\.(readonly|events)$/.test(s)))
       await ctx.queue.enqueue({
         kind: 'sync.calendar',
         userId,
-        payload: { reason: 'connect' },
-        dedupeKey: `calendar-connect:${userId}`,
+        payload: { reason: 'connect', accountId },
+        dedupeKey: `calendar-connect:${userId}:${accountId}`,
       });
     if (scopes.some((s) => /contacts/.test(s)))
       await ctx.queue.enqueue({
         kind: 'sync.contacts',
         userId,
-        payload: { reason: 'connect' },
-        dedupeKey: `contacts-connect:${userId}`,
+        payload: { reason: 'connect', accountId },
+        dedupeKey: `contacts-connect:${userId}:${accountId}`,
       });
   }
 
-  async function renewWatch(api: GmailApi, userId: string, ctx: JobContext) {
+  /** Registers (or renews) the Gmail watch of one account and saves when it ends, on that account's row only. */
+  async function renewWatch(api: GmailApi, userId: string, accountId: string, ctx: JobContext) {
     if (!deps.gmailTopic) return;
     try {
       const w = await api.watch(deps.gmailTopic);
@@ -160,7 +160,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       await ctx.db.sql`
         update orbit.integration_accounts
            set watch_expires_at = ${Number.isFinite(exp) && exp > 0 ? new Date(exp) : null}::timestamptz
-         where user_id = ${userId}::uuid and provider = 'google'`;
+         where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
     } catch (e) {
       // a topic Google refuses (Pub/Sub not set up): the 10-minute poll still covers it (§12.7)
       if (e instanceof GoogleApiError && e.status < 500 && e.status !== 429) return;
@@ -170,7 +170,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
 
   async function backfill(job: Job, ctx: JobContext) {
     const { userId, acct } = await account(job, ctx);
-    const api = gmailApi(google(ctx.db), userId);
+    const api = gmailApi(google(ctx.db), userId, acct.id);
     await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
     const now = ctx.now();
     const gm = acct.syncState.gmail ?? {};
@@ -186,9 +186,16 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       };
     if (!gm.historyId) {
       const profile = await api.profile();
-      await patchSyncState(ctx.db, userId, 'google', 'gmail', { historyId: profile.historyId });
+      await patchSyncState(
+        ctx.db,
+        userId,
+        'google',
+        'gmail',
+        { historyId: profile.historyId },
+        { accountId: acct.id },
+      );
     }
-    if (first) await firstRun(api, userId, ctx);
+    if (first) await firstRun(api, userId, acct.id, ctx);
 
     const page = await api.list(phaseQuery(bf, now), {
       pageToken: bf.pageToken ?? undefined,
@@ -196,7 +203,17 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     });
     const refs = page.messages ?? [];
     await ingestGmail(
-      { db: ctx.db, queue: ctx.queue, api, userId, now, jobKey: `gmail:${job.msgId}`, history: true, embed },
+      {
+        db: ctx.db,
+        queue: ctx.queue,
+        api,
+        userId,
+        accountId: acct.id,
+        now,
+        jobKey: `gmail:${job.msgId}`,
+        history: true,
+        embed,
+      },
       refs,
     );
     const done = bf.done + refs.length;
@@ -223,15 +240,15 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       'google',
       'gmail',
       { backfill: next },
-      { lastSyncedAt: now, lastError: null },
+      { lastSyncedAt: now, lastError: null, accountId: acct.id },
     );
     if (next.phase !== 'complete')
       await ctx.queue.enqueue(
         {
           kind: 'sync.gmail.backfill',
           userId,
-          payload: { phase: next.phase },
-          dedupeKey: `gmail-backfill:${userId}:${next.phase}:${next.done}:${job.msgId}`,
+          payload: { phase: next.phase, accountId: acct.id },
+          dedupeKey: `gmail-backfill:${userId}:${acct.id}:${next.phase}:${next.done}:${job.msgId}`,
         },
         { delaySec: CHAIN_DELAY_SEC },
       );
@@ -248,49 +265,63 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     const profile = await api.profile();
     const prev = acct.syncState.gmail?.backfill as BackfillState | undefined;
     const then = prev && prev.phase !== 'complete' && !prev.recovery ? prev : undefined;
-    await patchSyncState(ctx.db, userId, 'google', 'gmail', {
-      historyId: profile.historyId,
-      backfill: {
-        phase: 'recent',
-        days: RECOVERY_DAYS,
-        recovery: true,
-        pageToken: null,
-        done: 0,
-        total: null,
-        ...(then ? { then } : {}),
-      } satisfies BackfillState,
-    });
+    await patchSyncState(
+      ctx.db,
+      userId,
+      'google',
+      'gmail',
+      {
+        historyId: profile.historyId,
+        backfill: {
+          phase: 'recent',
+          days: RECOVERY_DAYS,
+          recovery: true,
+          pageToken: null,
+          done: 0,
+          total: null,
+          ...(then ? { then } : {}),
+        } satisfies BackfillState,
+      },
+      { accountId: acct.id },
+    );
     await ctx.queue.enqueue({
       kind: 'sync.gmail.backfill',
       userId,
-      payload: { phase: 'recent', recovery: true },
-      dedupeKey: `gmail-recovery:${userId}:${profile.historyId}:${job.msgId}`,
+      payload: { phase: 'recent', recovery: true, accountId: acct.id },
+      dedupeKey: `gmail-recovery:${userId}:${acct.id}:${profile.historyId}:${job.msgId}`,
     });
   }
 
   async function incremental(job: Job, ctx: JobContext) {
     const { userId, acct } = await account(job, ctx);
-    const api = gmailApi(google(ctx.db), userId);
+    const api = gmailApi(google(ctx.db), userId, acct.id);
     await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
     const now = ctx.now();
-    if (job.payload.renewWatch) await renewWatch(api, userId, ctx);
+    if (job.payload.renewWatch) await renewWatch(api, userId, acct.id, ctx);
     const gm = acct.syncState.gmail ?? {};
     // the one-time pass that fills the text of networking mail stored without it, once the backfill is done
     const fill = gm.bodyFill as BodyFillState | undefined;
     if ((gm.backfill as BackfillState | undefined)?.phase === 'complete' && bodyFillDue(fill, now)) {
-      await patchSyncState(ctx.db, userId, 'google', 'gmail', {
-        bodyFill: {
-          ...fill,
-          phase: 'running',
-          filled: fill?.filled ?? 0,
-          at: now.toISOString(),
-        } satisfies BodyFillState,
-      });
+      await patchSyncState(
+        ctx.db,
+        userId,
+        'google',
+        'gmail',
+        {
+          bodyFill: {
+            ...fill,
+            phase: 'running',
+            filled: fill?.filled ?? 0,
+            at: now.toISOString(),
+          } satisfies BodyFillState,
+        },
+        { accountId: acct.id },
+      );
       await ctx.queue.enqueue({
         kind: FILL_JOB,
         userId,
-        payload: {},
-        dedupeKey: `gmail-fill:${userId}:start:${now.toISOString().slice(0, 13)}`,
+        payload: { accountId: acct.id },
+        dedupeKey: `gmail-fill:${userId}:${acct.id}:start:${now.toISOString().slice(0, 13)}`,
       });
     }
     const start = typeof gm.historyId === 'string' ? gm.historyId : undefined;
@@ -300,8 +331,8 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         await ctx.queue.enqueue({
           kind: 'sync.gmail.backfill',
           userId,
-          payload: { phase: 'recent' },
-          dedupeKey: `gmail-backfill:${userId}:recent`,
+          payload: { phase: 'recent', accountId: acct.id },
+          dedupeKey: `gmail-backfill:${userId}:${acct.id}:recent`,
         });
       return;
     }
@@ -340,7 +371,16 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     const fresh = ids.filter((id) => !stored.has(id));
     const batch = fresh.slice(0, PAGE_SIZE);
     await ingestGmail(
-      { db: ctx.db, queue: ctx.queue, api, userId, now, jobKey: `gmail:${job.msgId}`, embed },
+      {
+        db: ctx.db,
+        queue: ctx.queue,
+        api,
+        userId,
+        accountId: acct.id,
+        now,
+        jobKey: `gmail:${job.msgId}`,
+        embed,
+      },
       batch.map((id) => ({ id })),
     );
     // all new messages stored: move on to the newest history (or, past the page cap, to the last record read)
@@ -350,14 +390,15 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     await patchSyncState(ctx.db, userId, 'google', 'gmail', nextStart ? { historyId: nextStart } : {}, {
       lastSyncedAt: now,
       lastError: null,
+      accountId: acct.id,
     });
     if (!finished)
       await ctx.queue.enqueue(
         {
           kind: 'sync.gmail.incremental',
           userId,
-          payload: { reason: 'more' },
-          dedupeKey: `gmail-more:${userId}:${job.msgId}`,
+          payload: { reason: 'more', accountId: acct.id },
+          dedupeKey: `gmail-more:${userId}:${acct.id}:${job.msgId}`,
         },
         { delaySec: CHAIN_DELAY_SEC },
       );
@@ -365,19 +406,21 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
 
   async function fillBodies(job: Job, ctx: JobContext) {
     const { userId, acct } = await account(job, ctx);
-    const api = gmailApi(google(ctx.db), userId);
+    const api = gmailApi(google(ctx.db), userId, acct.id);
+    // only this account's threads: a thread is read from the mailbox it is in
+    const own = { id: acct.id, primary: acct.isPrimary };
     await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
     // the threads ingest could not read in full
     if (Array.isArray(job.payload.threadIds)) {
       const ids = job.payload.threadIds.filter(isUuid).slice(0, FILL_THREADS_MAX);
-      await fillThreadBodies(ctx.db, api, userId, await threadsToFill(ctx.db, userId, ids));
+      await fillThreadBodies(ctx.db, api, userId, await threadsToFill(ctx.db, userId, ids, own));
       return;
     }
     // one step of the one-time pass
     const now = ctx.now();
     const prev = acct.syncState.gmail?.bodyFill as BodyFillState | undefined;
     if (prev?.phase === 'complete') return;
-    const batch = await nextThreadsToFill(ctx.db, userId, now, prev?.cursor);
+    const batch = await nextThreadsToFill(ctx.db, userId, now, prev?.cursor, undefined, own);
     const r = batch.length ? await fillThreadBodies(ctx.db, api, userId, batch) : { filled: 0 };
     const filled = (prev?.filled ?? 0) + r.filled;
     const last = batch.at(-1);
@@ -386,10 +429,15 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       last && batch.length >= FILL_BATCH
         ? { phase: 'running', cursor: { at: last.at, id: last.id }, filled, at: now.toISOString() }
         : { phase: 'complete', filled, at: now.toISOString() };
-    await patchSyncState(ctx.db, userId, 'google', 'gmail', { bodyFill: next });
+    await patchSyncState(ctx.db, userId, 'google', 'gmail', { bodyFill: next }, { accountId: acct.id });
     if (next.phase === 'running')
       await ctx.queue.enqueue(
-        { kind: FILL_JOB, userId, payload: {}, dedupeKey: `gmail-fill:${userId}:${job.msgId}` },
+        {
+          kind: FILL_JOB,
+          userId,
+          payload: { accountId: acct.id },
+          dedupeKey: `gmail-fill:${userId}:${acct.id}:${job.msgId}`,
+        },
         { delaySec: CHAIN_DELAY_SEC },
       );
   }

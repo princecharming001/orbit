@@ -69,7 +69,7 @@ async function importAt(
     await t.db.sql`
       insert into orbit.integration_accounts (user_id, provider, status, external_account_id, sync_state)
       values (${userId}::uuid, 'linkedin', 'active', ${`li-${userId}`}, ${{ linkedin: state }}::jsonb)
-      on conflict (user_id, provider) do update set sync_state = excluded.sync_state, status = 'active'`;
+      on conflict (user_id, provider) where provider <> 'google' do update set sync_state = excluded.sync_state, status = 'active'`;
   }
   await t.db.sql`delete from pgmq.q_orbit_score where message->>'userId' = ${userId}`;
   for (let i = 0; i < (o.jobs ?? 0); i++)

@@ -93,6 +93,8 @@ describe('migration 20261025_orbit_hop_strength', () => {
                                                        'linkedin_connections_count', 'account_id')
          -- plan 43's social tables name platform accounts account_id too; they are not this migration's
          and table_name not like 'social%'
+         -- and the multi-Google migration's: which connected Google account brought a row in
+         and table_name not in ('threads', 'messages', 'calendar_events')
        order by 1, 2`;
     expect(cols.map((c) => `${c.table_name}.${c.column_name}`)).toEqual([
       'intro_requests.hop_features',

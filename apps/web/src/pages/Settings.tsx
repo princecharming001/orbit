@@ -43,6 +43,7 @@ import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/Comp
 import { CompanyLogo } from '../components/CompanyLogo';
 import { LinkedInLiveCard } from '../components/ConnectorCards';
 import { EmailTypoHint } from '../components/EmailTypoHint';
+import { GoogleAccounts, useGoogleReturn } from '../components/GoogleAccounts';
 import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow';
 import { openMorningBrief } from '../components/MorningBrief';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
@@ -139,7 +140,7 @@ import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
-import { isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
+import { googleRows, isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId, readPrefs, subscribePrefs, writePrefs } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
@@ -1143,13 +1144,20 @@ function OwnWordsSection({ goals }: { goals: UserGoals }) {
 function GoogleAccountRow() {
   const [status, setStatus] = useState(() => syncStatusNow());
   const panel = useConnectorPanel('google');
+  useGoogleReturn();
   useEffect(() => subscribeSyncStatus(setStatus), []);
   useEffect(() => {
     void refreshSyncStatus().catch(() => undefined);
   }, []);
   const g = googleStatus(status);
+  // a student may have added more Google accounts: the list shows each; the row's own word is the sign-in account's
+  const rows = googleRows(status?.integrations);
+  const several = rows.length > 1;
   // the same answer the reply line on People and Drafts gives (engine/checkReplies replySources)
   const signedOut = googleSignedOut(status);
+  // one of the added accounts needs signing in again: the row says so, though mail and replies go on from the main one
+  const attention =
+    !signedOut && rows.some((r) => !r.isPrimary && ['needs_reauth', 'error'].includes(r.status));
   useConnectorReport('google', {
     name: 'Google',
     connected: !signedOut,
@@ -1163,11 +1171,17 @@ function GoogleAccountRow() {
       line={GOOGLE_LINE}
       panel={panel}
       panelLine="Gmail and Google Calendar, connected when you signed in to Orbit."
-      state={signedOut ? { tone: 'warn', label: 'Signed out' } : { tone: 'good', label: 'Connected' }}
+      state={
+        signedOut
+          ? { tone: 'warn', label: 'Signed out' }
+          : attention
+            ? { tone: 'warn', label: 'Needs attention' }
+            : { tone: 'good', label: 'Connected' }
+      }
     >
       <PanelBody
         status={
-          signedOut ? (
+          several ? undefined : signedOut ? (
             <RowStatus tone="bad" testId="google-via-account-status">
               {g?.status === 'error' ? 'The last sync did not go through' : 'Signed out by Google'}
               {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
@@ -1181,7 +1195,7 @@ function GoogleAccountRow() {
           )
         }
         actions={
-          signedOut ? (
+          !several && signedOut ? (
             <Button
               size="sm"
               variant="primary"
@@ -1193,9 +1207,10 @@ function GoogleAccountRow() {
           ) : undefined
         }
       >
-        {signedOut && (
+        {!several && signedOut && (
           <p className="text-[12.5px] text-ink-3">Sign in again to keep mail and calendar syncing.</p>
         )}
+        <GoogleAccounts rows={rows} onSignInAgain={() => startGoogleSignIn()} />
         <ReplyToneRow />
       </PanelBody>
     </ConnectorRow>

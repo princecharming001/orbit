@@ -14,6 +14,7 @@ import type { Db } from '../db.ts';
 import type { GmailApi, GmailMessage } from '../gmail.ts';
 import { headerMap } from '../gmail.ts';
 import { NeedsReauth } from '../google.ts';
+import { ownEmails } from '../googleAccounts.ts';
 import { iso, num } from '../rows.ts';
 import { NO_SOURCES } from '../sources/states.ts';
 
@@ -137,7 +138,7 @@ async function readEmail(
   deps: InboxDeps,
   userId: string,
   o: ReturnType<typeof inboxOptions>,
-  self: { email: string | null },
+  self: { email: string | null; emails: Set<string> },
 ): Promise<{ items: InboxItem[]; status: InboxListResponse['email'] }> {
   if (!deps.gmail) return { items: [], status: 'not_connected' };
   let msgs: GmailMessage[];
@@ -167,7 +168,7 @@ async function readEmail(
         subject: h.subject ?? null,
         at: Number.isNaN(when.getTime()) ? deps.now : when,
         unread: labels.includes('UNREAD'),
-        sentByMe: labels.includes('SENT') || (!!own && from.email === own),
+        sentByMe: labels.includes('SENT') || (!!from.email && self.emails.has(from.email)),
         automated:
           !from.email || isAutomatedSender(from.email, h, labels, from.name) || isAtsSender(from.email),
       };
@@ -297,13 +298,15 @@ export async function listInbox(
   body: InboxListRequest,
 ): Promise<InboxListResponse> {
   const o = inboxOptions(body);
+  // every address of the student's own (the sign-in address and any Google account they added), not only users.email
   const [u] = await deps.db.sql<{
     email: string | null;
   }>`select email from orbit.users where id = ${userId}::uuid`;
+  const emails = new Set(await ownEmails(deps.db, userId));
   const [email, linkedin] = await Promise.all([
     o.channel === 'linkedin'
       ? Promise.resolve({ items: [], status: 'skipped' as const })
-      : readEmail(deps, userId, o, { email: u?.email ?? null }),
+      : readEmail(deps, userId, o, { email: u?.email ?? null, emails }),
     o.channel === 'email'
       ? Promise.resolve({ items: [], status: 'skipped' as const, syncedAt: null })
       : readLinkedIn(deps, userId, o),

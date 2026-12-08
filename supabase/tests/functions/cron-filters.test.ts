@@ -12,6 +12,8 @@ import { clearQueues, connectedUser } from '../helpers/ingest.ts';
 import { freshDb, makeUser, type TestDb } from '../helpers/pglite.ts';
 
 let t: TestDb;
+/** a Google account id in a dedupe key: the crons queue Google work per connected account */
+const ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 beforeAll(async () => {
   t = await freshDb();
 });
@@ -200,9 +202,9 @@ describe('orbit.enqueue_incremental_syncs (plan 35 B5)', () => {
     const key = (u: string) =>
       polls().then((q) => q.find((r) => r.kind === 'sync.calendar' && r.user_id === u)?.key);
     expect(await key(today)).toMatch(
-      new RegExp(`^calendar-poll:${today}:\\d{4}-\\d{2}-\\d{2}-\\d{2}-(00|30)$`),
+      new RegExp(`^calendar-poll:${today}:${ID}:\\d{4}-\\d{2}-\\d{2}-\\d{2}-(00|30)$`),
     );
-    expect(await key(week)).toMatch(new RegExp(`^calendar-poll:${week}:\\d{4}-\\d{2}-\\d{2}-\\d{2}$`));
+    expect(await key(week)).toMatch(new RegExp(`^calendar-poll:${week}:${ID}:\\d{4}-\\d{2}-\\d{2}-\\d{2}$`));
     // a slot that ran is not queued again inside it, however often the 10-minute cron fires
     const done = (await polls()).find((r) => r.kind === 'sync.calendar' && r.user_id === week)!.key;
     await clearQueues(t);
@@ -269,7 +271,10 @@ describe('orbit.enqueue_nightly', () => {
     await t.db.sql`select orbit.enqueue_nightly()`;
     const cal = await queued('orbit_sync', 'sync.calendar');
     expect(cal).toHaveLength(1);
-    expect(cal[0]!.payload).toEqual(sunday ? { resync: true } : {});
+    // the account id travels in the payload (several Google accounts: one job per account)
+    expect(cal[0]!.payload).toEqual(
+      sunday ? { resync: true, accountId: expect.any(String) } : { accountId: expect.any(String) },
+    );
     expect((await queued('orbit_score', 'score.user')).map((r) => r.user_id)).toEqual([u]);
   });
 

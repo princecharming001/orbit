@@ -15,6 +15,7 @@
 import type { MessagesFillRefusal, MessagesFillResponse } from '@orbit/core/server/api';
 import { gmailApi } from '../../_shared/gmail.ts';
 import { NeedsReauth } from '../../_shared/google.ts';
+import { googleAccounts, primaryGoogleId } from '../../_shared/googleAccounts.ts';
 import { GoogleApiError, googleClient } from '../../_shared/googleApi.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { FILL_THREADS_MAX, fillThreadBodies, threadsToFill } from '../../_shared/ingest/fillBodies.ts';
@@ -39,13 +40,16 @@ function threadIdsOf(b: Record<string, unknown>): string[] {
 async function fill(ctx: Ctx): Promise<Response> {
   const threadIds = threadIdsOf(await body(ctx));
   const userId = ctx.userId!;
-  const [g] = await ctx.db.sql<{ status: string; scopes: string[] | null }>`
-    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
-  if (!g || g.status === 'revoked' || !(g.scopes ?? []).some((s) => s.endsWith('gmail.readonly')))
-    throw refuse('not_connected', 'connect Google to read this email');
-  if (g.status === 'needs_reauth')
+  // a student may have several Google accounts: mail is readable while one of them can read it
+  const accounts = (await googleAccounts(ctx.db, userId)).filter((a) =>
+    a.scopes.some((s) => s.endsWith('gmail.readonly')),
+  );
+  const usable = accounts.filter((a) => a.status !== 'revoked');
+  if (!usable.length) throw refuse('not_connected', 'connect Google to read this email');
+  if (usable.every((a) => a.status === 'needs_reauth'))
     throw refuse('needs_reauth', 'sign in with Google again to read this email');
-  if (g.status !== 'active') throw refuse('not_connected', 'connect Google to read this email');
+  if (!usable.some((a) => a.status === 'active'))
+    throw refuse('not_connected', 'connect Google to read this email');
 
   const threads = await threadsToFill(ctx.db, userId, threadIds);
   if (!threads.length) return json(200, { filled: 0, messages: [] } satisfies MessagesFillResponse);
@@ -78,10 +82,22 @@ async function fill(ctx: Ctx): Promise<Response> {
     );
   }
 
-  const api = gmailApi(googleClient({ tokens: s.tokens, db: ctx.db, fetch: s.fetch }), userId);
-  let filled: Awaited<ReturnType<typeof fillThreadBodies>>;
+  // each thread is read from the mailbox that brought it in (no account: the primary's)
+  const primary = (await primaryGoogleId(ctx.db, userId)) ?? undefined;
+  const byAccount = new Map<string | undefined, typeof threads>();
+  for (const t of threads) {
+    const key = t.accountId ?? primary;
+    byAccount.set(key, [...(byAccount.get(key) ?? []), t]);
+  }
+  const client = googleClient({ tokens: s.tokens, db: ctx.db, fetch: s.fetch });
+  const filled: Awaited<ReturnType<typeof fillThreadBodies>> = { filled: 0, read: 0, messageIds: [] };
   try {
-    filled = await fillThreadBodies(ctx.db, api, userId, threads);
+    for (const [accountId, group] of byAccount) {
+      const one = await fillThreadBodies(ctx.db, gmailApi(client, userId, accountId), userId, group);
+      filled.filled += one.filled;
+      filled.read += one.read;
+      filled.messageIds.push(...one.messageIds);
+    }
   } catch (e) {
     if (e instanceof NeedsReauth)
       throw refuse('needs_reauth', 'sign in with Google again to read this email');

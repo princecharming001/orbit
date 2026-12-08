@@ -122,6 +122,8 @@ function saveSourced(
 }
 
 export const FAKE_API_BASE = 'https://orbit-api.test/functions/v1/orbit-api';
+/** The id of the signed-in student's own Google account in /sync/status (the primary one). */
+export const FAKE_GOOGLE_PRIMARY_ID = '11111111-1111-4111-8111-111111111111';
 /** The draft of Daniel's question that waits on the student: a uuid like every id the server mints, as the browser's rules expect. */
 export const DANIEL_QUESTION_DRAFT = '0d2a7c4e-5b1f-4a9e-8c3d-0a11e10c0a7e';
 
@@ -174,6 +176,17 @@ export interface FakeState {
       /** what /sync/status reports as granted; the send scope lets the server send the account's email */
       scopes?: string[];
     };
+    /**
+     * Google accounts the student added after signing in (the primary is `google`): each is a row in /sync/status with
+     * its own id, never primary. POST /google/accounts/disconnect removes one; the primary is refused with 409.
+     */
+    googleAccounts?: {
+      id: string;
+      email: string;
+      status: string;
+      lastSyncedAt?: string | null;
+      backfill?: { phase: string | null; done: number; total: number | null } | null;
+    }[];
     /** plan 35 B3: the marks /sync/status carries; left out, the fake answers like a server from before them */
     /** the server still sends an `autopilot` mark (a timestamp the database keeps); nothing reads it */
     marks?: { changed: string | null; linkedin: string | null; autopilot?: string | null };
@@ -1565,6 +1578,8 @@ export function createFakeOrbitApi(
           counts: state.status.counts,
           integrations: [
             {
+              id: FAKE_GOOGLE_PRIMARY_ID,
+              isPrimary: true,
               provider: 'google',
               status: state.status.google.status,
               email: state.user.email,
@@ -1575,6 +1590,19 @@ export function createFakeOrbitApi(
               watchExpiresAt: null,
               backfill: state.status.google.backfill,
             },
+            ...(state.status.googleAccounts ?? []).map((a) => ({
+              id: a.id,
+              isPrimary: false,
+              provider: 'google',
+              status: a.status,
+              email: a.email,
+              scopes: state.status.google.scopes ?? [],
+              linked: true,
+              lastSyncedAt: a.lastSyncedAt ?? null,
+              lastError: null,
+              watchExpiresAt: null,
+              backfill: a.backfill ?? { phase: 'complete', done: 0, total: null },
+            })),
             // a link that was never made has no row; a paused or signed-out one is listed with its status
             ...(state.linkedin.status !== 'not_connected'
               ? [
@@ -1706,6 +1734,22 @@ export function createFakeOrbitApi(
         return json(200, { deleted: true, cleanup: {} });
       case '/google/sync':
         return json(200, { queued: true });
+      // adding a Google account: the consent screen's address (the test reads what was asked in `calls`)
+      case '/google/accounts/add/start':
+        return json(200, { url: 'https://accounts.google.test/o/oauth2/v2/auth?prompt=select_account' });
+      case '/google/accounts/disconnect': {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (id === FAKE_GOOGLE_PRIMARY_ID)
+          return error(
+            409,
+            'primary_account',
+            'This is the account you signed in with, so it cannot be disconnected.',
+          );
+        const had = state.status.googleAccounts ?? [];
+        if (!had.some((a) => a.id === id)) return error(404, 'not_found', 'No such Google account');
+        state.status.googleAccounts = had.filter((a) => a.id !== id);
+        return json(200, { ok: true });
+      }
       case '/linkedin/connect/start':
         state.linkedin.status = 'active';
         state.linkedin.relations = 120;

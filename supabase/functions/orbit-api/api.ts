@@ -52,6 +52,7 @@ import { draftRoutes } from './routes/drafts.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
 import { goalRoutes } from './routes/goals.ts';
+import { GOOGLE_ACCOUNT_ROUTES } from './routes/googleAccounts.ts';
 import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { INTEGRATION_ROUTES } from './routes/integrations.ts';
@@ -201,6 +202,8 @@ const ROUTES: Record<string, Route> = {
   '/account/export': { method: 'POST', auth: true, run: accountExport },
   '/account/delete': { method: 'POST', auth: true, run: accountDelete },
   ...INTEGRATION_ROUTES,
+  // several Google accounts per student: add (consent screen) and disconnect
+  ...GOOGLE_ACCOUNT_ROUTES,
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,

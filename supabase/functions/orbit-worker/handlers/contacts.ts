@@ -10,9 +10,9 @@ import { type ContactPerson, type ContactsSource, contactsApi } from '../../_sha
 import type { Db } from '../../_shared/db.ts';
 import { NeedsReauth } from '../../_shared/google.ts';
 import { GoogleApiError } from '../../_shared/googleApi.ts';
-import { loadAccount, PERSON_COLUMNS, patchSyncState, toPerson } from '../../_shared/ingest/util.ts';
+import { PERSON_COLUMNS, patchSyncState, toPerson } from '../../_shared/ingest/util.ts';
 import type { JobHandler } from '../worker.ts';
-import { googleFor, type HandlerDeps, JobSkipped, LONG_VT_SEC } from './deps.ts';
+import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
 const PAGES_MAX = 50;
 const SOURCES: ContactsSource[] = ['otherContacts', 'connections'];
@@ -62,13 +62,10 @@ export function contactsHandlers(deps: HandlerDeps): Record<string, JobHandler> 
   const google = googleFor(deps);
   return {
     'sync.contacts': async (job, ctx) => {
-      const userId = job.userId;
-      if (!userId) throw new JobSkipped('no_user');
-      const acct = await loadAccount(ctx.db, userId, 'google');
-      if (!acct) throw new JobSkipped('not_connected');
+      const { userId, acct } = await jobAccount(job, ctx);
       if (acct.status !== 'active') throw new JobSkipped(acct.status);
       if (!acct.scopes.some((s) => /contacts/.test(s))) throw new JobSkipped('missing_scope');
-      const api = contactsApi(google(ctx.db), userId);
+      const api = contactsApi(google(ctx.db), userId, acct.id);
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
       const now = ctx.now();
       const state = acct.syncState.contacts ?? {};
@@ -105,11 +102,14 @@ export function contactsHandlers(deps: HandlerDeps): Record<string, JobHandler> 
         if (e instanceof NeedsReauth) throw new JobSkipped('needs_reauth');
         throw e;
       }
-      await patchSyncState(ctx.db, userId, 'google', 'contacts', {
-        ...patch,
-        renamed,
-        syncedAt: now.toISOString(),
-      });
+      await patchSyncState(
+        ctx.db,
+        userId,
+        'google',
+        'contacts',
+        { ...patch, renamed, syncedAt: now.toISOString() },
+        { accountId: acct.id },
+      );
     },
   };
 }
