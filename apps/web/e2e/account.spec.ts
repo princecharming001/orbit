@@ -132,10 +132,8 @@ test.describe('account mode (mocked orbit-api)', () => {
     await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
     expect(page.url()).not.toContain('code=');
     expect(api.routes()).toContain('/auth/session');
-    await expect(page.getByTestId('ob-import-progress')).toContainText(
-      "Hi Maya. I'm reading your last 90 days of email first.",
-    );
-    await expect(page.getByTestId('ob-import-count')).toHaveText('1,240 messages · 186 people so far');
+    // no import card over the steps: the import is shown once, on the last screen
+    await expect(page.getByTestId('ob-import-progress')).toHaveCount(0);
     await expect(page.getByTestId('ob-name')).toHaveValue('Maya Lin');
     await expect(page.getByTestId('ob-email')).toHaveValue('maya@cornell.edu');
     await page.getByTestId('ob-year').selectOption('2027');
@@ -143,7 +141,7 @@ test.describe('account mode (mocked orbit-api)', () => {
     // What you want: the goal is recruiting (the other goals are in Settings), and what Maya is going for goes to the
     // server in her own words
     await expect(page.getByTestId('ob-goal-recruiting')).toHaveCount(0);
-    await expect(page.getByTestId('ob-note')).toContainText('Settings, Goals');
+    await expect(page.getByTestId('ob-note')).toHaveCount(0);
     await page.getByTestId('ob-fn-pm').click();
     await page
       .getByTestId('ob-aim')
@@ -154,8 +152,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       .toEqual({
         aim: 'Product roles at climate startups, because I want my work to cut emissions.',
       });
-    // LinkedIn: the risk in one sentence before connecting live, and no export anywhere
-    await expect(page.getByTestId('ob-linkedin-risk')).toContainText("LinkedIn's terms");
+    // LinkedIn: what connecting does as three marks, and no export anywhere
+    await expect(page.getByTestId('ob-linkedin-flow')).toBeVisible();
     await expect(page.getByTestId('ob-linkedin-live')).toBeVisible();
     await expect(page.getByTestId('ob-linkedin-upload')).toHaveCount(0);
     await expect(page.locator('main')).not.toContainText(/export/i);
@@ -163,9 +161,10 @@ test.describe('account mode (mocked orbit-api)', () => {
     await page.getByTestId('ob-skip').click();
     await page.getByTestId('ob-phone-skip').click();
     // no Rate step in setup: it is asked in a popup a couple of days later, once Orbit has read enough email
-    await expect(page.getByTestId('ob-ready-gmail')).toContainText('Connected as maya@cornell.edu');
-    await expect(page.getByTestId('ob-ready-goals')).toContainText(/Product management/i);
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    // the import is still running, so the last screen is the holding screen: nothing to read, nothing to press
+    await expect(page.getByTestId('ob-ready')).toHaveAttribute('data-holding', 'true');
+    await expect(page.getByTestId('ob-ready-gmail')).toHaveCount(0);
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Maya/, { timeout: 30_000 });
     // the first brief is built in the browser from what the server sent, and Gmail counts as connected
     await expect

@@ -77,7 +77,16 @@ const fmtPhone = (e164: string) =>
     : e164;
 
 /** "We'll email you at a@b.com and text +1 415 555 0123 when it's done." */
-export function NotifyLine({ notify, readiness }: { notify?: NotifyStatus; readiness: Readiness }) {
+export function NotifyLine({
+  notify,
+  readiness,
+  addPhone = true,
+}: {
+  notify?: NotifyStatus;
+  readiness: Readiness;
+  /** offer "Get a text too" when no number is on file (off where leaving the page would break the flow) */
+  addPhone?: boolean;
+}) {
   if (!notify) return null;
   const { contact, notifiedAt, emailAvailable, smsAvailable } = notify;
   const email = contact.emailOn && emailAvailable && contact.email ? contact.email : undefined;
@@ -97,7 +106,7 @@ export function NotifyLine({ notify, readiness }: { notify?: NotifyStatus; readi
       {ways.length
         ? `We'll ${ways.join(' and ')} the moment it's done.`
         : "You'll see it here the moment it's done."}
-      {!contact.phone && smsAvailable && (
+      {addPhone && !contact.phone && smsAvailable && (
         <>
           {' '}
           <Link
