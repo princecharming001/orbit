@@ -246,7 +246,8 @@ export function compactLayout(
   const tight = width !== undefined && width < 380;
   const match = has.match ? (tight ? 58 : 68) : 0;
   const action = has.action ? (tight ? 98 : 112) : 0;
-  const checks = has.checks ? Math.min(has.checks, CHECKS_SHOWN + 1) * 28 + 20 : 0;
+  // never narrower than its own heading: one check is 48 px of icons, but "Checks" itself needs more
+  const checks = has.checks ? Math.max(68, Math.min(has.checks, CHECKS_SHOWN + 1) * 28 + 20) : 0;
   if (width === undefined)
     return { paths: 'column', checks: checks > 0, tight, widths: { paths: 190, match, checks, action } };
   for (const withChecks of checks ? [true, false] : [false]) {
@@ -397,7 +398,7 @@ export function ResultsTable({
                     : criteria.map((c) => c.text).join('. ')
                 }
                 data-testid="find-checks-head"
-                className={cell}
+                className={cx(cell, 'px-2')}
                 style={{ width: fit.widths.checks }}
               >
                 Checks
