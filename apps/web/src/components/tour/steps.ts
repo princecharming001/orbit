@@ -177,6 +177,15 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       body: 'Click a person to see how you know them and the best way to reach them.',
     },
     {
+      id: 'map-try',
+      route: '/map',
+      anchor: '[data-testid="reach-search"]',
+      icon: 'map',
+      eyebrow: 'Map',
+      title: 'Try it with someone you know',
+      body: 'Tap an example search, or type a name. Orbit shows the warmest way to reach them, through the people who know them.',
+    },
+    {
       id: 'discover',
       route: '/discover',
       anchor: '/discover',
