@@ -1109,41 +1109,6 @@ function AskedLine({ s }: { s: Suggestion }) {
   );
 }
 
-/**
- * Questions from people whose messages read as sales: never a row or a count, one collapsed line at the end. Opening
- * it names them, each a link to their page, in case one is a real person.
- */
-function SalesLine({ people }: { people: { personId: string; name: string }[] }) {
-  const [open, setOpen] = useState(false);
-  if (!people.length) return null;
-  return (
-    <div className="mt-1.5 text-[12.5px] text-ink-3" data-testid="brief-sales">
-      <button
-        type="button"
-        className="inline-flex items-center gap-0.5 hover:text-ink"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        data-testid="brief-sales-toggle"
-      >
-        {people.length === 1 ? '1 sales message' : `${people.length} sales messages`}
-        <ChevronDown size={13} className={open ? 'rotate-180' : ''} aria-hidden />
-      </button>
-      {open && (
-        <p className="mt-0.5" data-testid="brief-sales-list">
-          {people.map((p, i) => (
-            <span key={p.personId}>
-              {i > 0 && ', '}
-              <Link to={`/people/${p.personId}`} className="text-ink-2 hover:underline">
-                {p.name}
-              </Link>
-            </span>
-          ))}
-        </p>
-      )}
-    </div>
-  );
-}
-
 /** What a row opens to in place: the full card, or for a question someone asked, the answer box and the conversation. */
 function BriefBody({ s }: { s: Suggestion }) {
   if (s.kind === 'needs_you' && !s.payload.closed) return <NeedsYouCard s={s} compact bare />;
@@ -1213,12 +1178,6 @@ function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggl
   );
 }
 
-/** "6 of 4 first messages" read wrong: past the goal, the count and the goal are said apart. */
-export function weekLine(sent: number, target: number): string {
-  const msgs = `first message${sent === 1 ? '' : 's'} this week`;
-  return sent >= target ? `${sent} ${msgs}, goal of ${target} met` : `${sent} of ${target} ${msgs}`;
-}
-
 /** The title's count, kept to the rows the card still lists ("66 things for today" while the student works). */
 function briefTitle(summary: string, left: number): string {
   const head = firstSentence(summary).replace(/, most urgent first$/, '');
@@ -1252,7 +1211,7 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
     ...pending.filter((x) => x.kind !== 'needs_you' && !isMessageSuggestion(x.kind)),
   ];
   const messages = pending.filter((x) => isMessageSuggestion(x.kind));
-  const { nextUp, waiting, week, toSend, sales } = readBriefExtras(env.data);
+  const { nextUp, toSend } = readBriefExtras(env.data);
   // messages with no card here (one started, one opened, a batch) are in the title's count and in Drafts, not in rows
   const messageCount = messages.length + (toSend?.extra ?? 0);
   const shownMessages = messages.slice(0, Math.max(2, 3 - decisions.length));
@@ -1302,34 +1261,18 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
           />
         ))}
       </ul>
-      {(nextUp || waiting > 0 || week) && (
+      {nextUp && (
         <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="brief-extras">
-          {nextUp && (
-            <span data-testid="brief-coming-up">
-              Coming up: <span className="text-ink-2">{nextUp.person ?? nextUp.title ?? 'A chat'}</span>,{' '}
-              {new Date(nextUp.startAt).toLocaleString('en-US', {
-                weekday: 'short',
-                hour: 'numeric',
-                minute: '2-digit',
-              })}
-            </span>
-          )}
-          {waiting > 0 && (
-            <span data-testid="brief-waiting">
-              {nextUp && ' · '}
-              {waiting === 1 ? '1 chat' : `${waiting} chats`} waiting on a reply
-            </span>
-          )}
-          {week && (
-            <span data-testid="brief-week">
-              {(nextUp || waiting > 0) && ' · '}
-              {weekLine(week.sent, week.target)}
-              {week.replyRate !== undefined && `, ${week.replyRate}% replied`}
-            </span>
-          )}
+          <span data-testid="brief-coming-up">
+            Coming up: <span className="text-ink-2">{nextUp.person ?? nextUp.title ?? 'A chat'}</span>,{' '}
+            {new Date(nextUp.startAt).toLocaleString('en-US', {
+              weekday: 'short',
+              hour: 'numeric',
+              minute: '2-digit',
+            })}
+          </span>
         </p>
       )}
-      <SalesLine people={sales} />
     </GlassCard>
   );
 }

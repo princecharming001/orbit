@@ -5,7 +5,7 @@
  *
  * - a question from someone whose messages read as sales is never a row or a thing to decide: the brief, the header
  *   count, the morning deck and the shared waiting count all leave it out, and the card names them on one collapsed
- *   line at the end ("3 sales messages");
+ *   line at the end (since removed);
  * - real ones stay: a friend, a classmate, a student asking for a job;
  * - one row per person, with their newest question;
  * - an opened row says the question once, with the conversation on hover and no title tooltip.
@@ -268,7 +268,7 @@ describe('the brief card', () => {
     for (let i = 0; i < n; i++) await act(() => new Promise((r) => setTimeout(r, 4)));
   };
 
-  it('shows one row per real person, the question once, and the sales line collapsed', async () => {
+  it('shows one row per real person, the question once, and no sales line', async () => {
     const env = await execute('get_today_brief', {}, makeCtx(user, { now: NOW }));
     const m = await mount(env);
     const rows = [...m.host.querySelectorAll<HTMLElement>('[data-testid="suggestion-needs_you"]')];
@@ -289,18 +289,10 @@ describe('the brief card', () => {
     expect(sam.querySelector('[data-testid="needs-you-conversation"]')).toBeNull();
     expect((sam.textContent ?? '').split("how's it going?").length - 1).toBe(1);
 
-    // the sales line: one collapsed line, names linked to their pages only when opened
-    const toggle = m.host.querySelector<HTMLElement>('[data-testid="brief-sales-toggle"]')!;
-    expect(toggle.textContent).toBe('3 sales messages');
-    expect(m.host.querySelector('[data-testid="brief-sales-list"]')).toBeNull();
-    await act(async () => toggle.click());
-    const links = [...m.host.querySelectorAll<HTMLAnchorElement>('[data-testid="brief-sales-list"] a')];
-    expect(links.map((a) => a.textContent).sort()).toEqual(SALES);
-    expect(links.map((a) => a.getAttribute('href')).sort()).toEqual([
-      '/people/dana',
-      '/people/lee',
-      '/people/ostap',
-    ]);
+    // no sales line and no weekly count at the foot of the card
+    expect(m.host.querySelector('[data-testid="brief-sales"]')).toBeNull();
+    expect(m.host.querySelector('[data-testid="brief-waiting"]')).toBeNull();
+    expect(m.host.querySelector('[data-testid="brief-week"]')).toBeNull();
     m.unmount();
   }, 60_000);
 
