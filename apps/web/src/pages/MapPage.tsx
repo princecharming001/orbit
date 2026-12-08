@@ -1314,7 +1314,8 @@ export function MapPage() {
       linkedIn={!webMode}
       autoFocus={reachMode}
       examples={
-        webMode || !examplePicks.length
+        // on a phone the search sits above the map: examples there would push the map off the first screen
+        webMode || !examplePicks.length || wide === false
           ? undefined
           : (focusBox) => (
               <MapExamples

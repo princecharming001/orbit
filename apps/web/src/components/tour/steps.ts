@@ -183,7 +183,7 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       icon: 'map',
       eyebrow: 'Map',
       title: 'Try it with someone you know',
-      body: 'Tap an example search, or type a name. Orbit shows the warmest way to reach them, through the people who know them.',
+      body: 'Type the name of someone you know, or tap an example. Orbit shows the warmest way to reach them, through the people who know them.',
     },
     {
       id: 'discover',
