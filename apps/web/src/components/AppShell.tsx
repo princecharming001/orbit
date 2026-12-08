@@ -60,6 +60,8 @@ import { PrepHost } from './people/PrepHost';
 import { ReplyWatch } from './ReplyWatch';
 import { ReadinessChip, ReadinessWatch } from './sync/ReadinessChip';
 import { UnsavedNotice } from './sync/UnsavedNotice';
+import { GetStarted } from './tour/GetStarted';
+import { startTour, TourHost } from './tour/Tour';
 import { useLogOut } from './useLogOut';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WarmUpWatch } from './WarmUpWatch';
@@ -444,6 +446,7 @@ export function AppShell() {
       className={({ isActive }) => itemClass(isActive)}
       aria-label={label}
       data-tip={expanded ? undefined : label}
+      data-tour={to}
     >
       <Icon size={expanded ? 17 : 19} strokeWidth={1.75} aria-hidden className="shrink-0" />
       {expanded && <span className="truncate">{label}</span>}
@@ -458,6 +461,7 @@ export function AppShell() {
       aria-label={label}
       data-tip={expanded ? undefined : label}
       data-testid={testId}
+      data-tour={testId}
     >
       <Icon size={expanded ? 17 : 19} strokeWidth={1.75} aria-hidden className="shrink-0" />
       {expanded && <span className="truncate">{label}</span>}
@@ -494,6 +498,7 @@ export function AppShell() {
       <ReadinessWatch />
       <MorningBrief />
       <RatePrompt />
+      <TourHost shortcut={searchShortcut()} />
       <aside
         className={cx(
           'shrink-0 hidden md:flex flex-col h-full border-r border-line bg-canvas transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]',
@@ -562,6 +567,7 @@ export function AppShell() {
         <div className={cx('mt-auto pb-3 pt-2 flex flex-col gap-0.5', !expanded && 'items-center')}>
           {/* what Orbit is doing, in one quiet line above the account row (plan 23 §4.7) */}
           {/* plan 40: where the first import stands, and the checklist behind it */}
+          <GetStarted compact={!expanded} />
           <ReadinessChip compact={!expanded} className={expanded ? 'mb-0.5' : undefined} />
           <ActivityLine compact={!expanded} className={expanded ? 'mb-1' : undefined} />
           {railLink('/settings', 'Settings', Settings)}
@@ -737,6 +743,7 @@ export function AppShell() {
               key={to}
               to={to}
               end={to === '/'}
+              data-tour={to}
               className={({ isActive }) =>
                 cx(
                   'relative min-w-0 min-h-11 flex flex-col items-center justify-center gap-0.5 text-[10.5px]',
@@ -866,6 +873,18 @@ function AccountMenu({
           >
             <Settings size={15} aria-hidden /> Profile and settings
           </NavLink>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              startTour();
+            }}
+            className="w-full h-9 px-2.5 rounded-[8px] flex items-center gap-2 text-[13.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
+            data-testid="take-tour"
+          >
+            <Compass size={15} aria-hidden /> Take the tour
+          </button>
           <button
             type="button"
             role="menuitem"

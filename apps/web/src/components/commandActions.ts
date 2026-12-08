@@ -11,7 +11,7 @@ export interface PaletteAction {
   label: string;
   /** a page to go to, or `run` for something that opens in place */
   to?: string;
-  run?: 'morning' | 'add-person';
+  run?: 'morning' | 'add-person' | 'tour';
   /** other words that find it */
   words: string;
 }
@@ -51,6 +51,12 @@ export function paletteActions({
       label: "Open this morning's summary",
       run: 'morning',
       words: 'morning brief today deck',
+    },
+    {
+      id: 'tour',
+      label: 'Take the tour',
+      run: 'tour',
+      words: 'walkthrough guide help tutorial onboarding intro show me around how it works',
     },
     {
       id: 'add-person',

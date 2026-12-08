@@ -10,6 +10,7 @@ import { useSession } from '../state/session';
 import { Avatar, cx, Modal } from '../ui';
 import { matchActions, type PaletteAction, paletteActions } from './commandActions';
 import { openMorningBrief } from './MorningBrief';
+import { startTour } from './tour/Tour';
 
 /** In an empty box, the people nearest to you come after the pages, so the pages are never pushed out of sight. */
 const IDLE_PEOPLE = 3;
@@ -92,6 +93,7 @@ export function CommandPalette({
     onClose();
     if (r.action?.run === 'morning') openMorningBrief();
     else if (r.action?.run === 'add-person') onAddPerson?.();
+    else if (r.action?.run === 'tour') startTour();
     else if (r.action?.to) nav(r.action.to);
     else if (r.person) nav(`/people/${r.person.id}`);
   };
