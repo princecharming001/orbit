@@ -306,7 +306,8 @@ export async function bookSlot(
   if (had) return { eventId: had.external_id };
 
   const [acct] = await s.db.sql<{ scopes: string[]; status: string }>`
-    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
   if (!acct?.scopes.some((x) => x.endsWith('calendar.events')))
     return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
 

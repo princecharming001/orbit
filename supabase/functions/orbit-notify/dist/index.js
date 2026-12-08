@@ -1168,11 +1168,25 @@ var IMPORT_QUEUES = [
   "orbit_score",
   "orbit_enrich"
 ];
+var PHASE_RANK = { recent: 0, deep: 1, complete: 2 };
+function worstGoogle(rows) {
+  const live = rows.filter((r) => r.status !== "revoked");
+  const pool = live.length ? live : rows;
+  const broken = pool.find((r) => r.status === "needs_reauth") ?? pool.find((r) => r.status === "error");
+  if (broken) return broken;
+  const rank = (r) => {
+    const bf = r.sync_state?.gmail?.backfill;
+    const phase = typeof bf?.phase === "string" ? bf.phase : r.status === "active" ? "recent" : null;
+    return PHASE_RANK[phase ?? "recent"] ?? 0;
+  };
+  return pool.reduce((w, r) => !w || rank(r) < rank(w) ? r : w, void 0);
+}
 async function readinessInput(db2, userId) {
   const [accounts, counts, pending] = await Promise.all([
     db2.sql`
       select provider, status, sync_state from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')`,
+       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
+       order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
     db2.sql`
       select
@@ -1192,7 +1206,7 @@ async function readinessInput(db2, userId) {
       [userId]
     )
   ]);
-  const g = accounts.find((a) => a.provider === "google");
+  const g = worstGoogle(accounts.filter((a) => a.provider === "google"));
   const li = accounts.find((a) => a.provider === "linkedin");
   const bf = g?.sync_state?.gmail?.backfill;
   const ls = li?.sync_state?.linkedin;

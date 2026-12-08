@@ -115,7 +115,8 @@ export interface GoogleRequest {
 }
 
 export interface GoogleClient {
-  request<T>(userId: string, r: GoogleRequest): Promise<T>;
+  /** `accountId`: which of the user's Google accounts the call is for; the primary when none is named */
+  request<T>(userId: string, r: GoogleRequest, accountId?: string): Promise<T>;
 }
 
 export interface GoogleClientDeps {
@@ -126,7 +127,10 @@ export interface GoogleClientDeps {
   clock?: () => number;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
-  /** pacers per user, shared across the jobs of one worker instance */
+  /**
+   * pacers shared across the jobs of one worker instance, per Google account: Gmail's quota is per mailbox, so two
+   * accounts of one student do not wait on each other. The primary (no account named) is kept under the user's id.
+   */
   pacers?: Map<string, QuotaPacer>;
 }
 
@@ -150,22 +154,22 @@ export function googleClient(deps: GoogleClientDeps): GoogleClient {
   const sleep = deps.sleep ?? realSleep;
   const random = deps.random ?? Math.random;
   const pacers = deps.pacers ?? new Map<string, QuotaPacer>();
-  const pacer = (userId: string) => {
-    let p = pacers.get(userId);
+  const pacer = (key: string) => {
+    let p = pacers.get(key);
     if (!p) {
       p = new QuotaPacer({ clock, sleep });
-      pacers.set(userId, p);
+      pacers.set(key, p);
     }
     return p;
   };
 
   return {
-    async request<T>(userId: string, r: GoogleRequest): Promise<T> {
+    async request<T>(userId: string, r: GoogleRequest, accountId?: string): Promise<T> {
       let refreshed = false;
       let attempt = 0;
       for (;;) {
-        const token = await deps.tokens.accessToken(userId);
-        const res = await pacer(userId).run(r.units, () =>
+        const token = await deps.tokens.accessToken(userId, accountId);
+        const res = await pacer(accountId ?? userId).run(r.units, () =>
           doFetch(r.url, {
             method: r.method ?? (r.body === undefined ? 'GET' : 'POST'),
             headers: {
@@ -181,14 +185,19 @@ export function googleClient(deps: GoogleClientDeps): GoogleClient {
         if (res.status === 401) {
           await res.body?.cancel();
           if (!refreshed) {
-            deps.tokens.invalidate(userId);
+            deps.tokens.invalidate(userId, accountId);
             refreshed = true;
             continue;
           }
+          // the row of the account that was refused, not the student's other accounts
           if (deps.db)
             await deps.db.sql`
               update orbit.integration_accounts set status = 'needs_reauth', last_error = 'unauthorized'
-               where user_id = ${userId}::uuid and provider = 'google'`;
+               where user_id = ${userId}::uuid and provider = 'google'
+                 and id = coalesce(${accountId ?? null}::uuid,
+                                   (select p.id from orbit.integration_accounts p
+                                     where p.user_id = ${userId}::uuid and p.provider = 'google'
+                                     order by p.is_primary desc, p.created_at, p.id limit 1))`;
           throw new NeedsReauth();
         }
         if (res.ok) return (await res.json()) as T;

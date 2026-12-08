@@ -105,7 +105,7 @@ describe('/google/sync', () => {
       queued: true,
     });
     const jobs = (await queued(userId)).filter((j) => j.kind === 'sync.gmail.backfill');
-    expect(jobs.at(-1)!.payload).toEqual({ phase: 'recent', restart: true });
+    expect(jobs.at(-1)!.payload).toEqual({ phase: 'recent', restart: true, accountId: expect.any(String) });
     expect((await handler(post('/google/sync', token, { mode: 'everything' }))).status).toBe(400);
   });
 
@@ -379,7 +379,7 @@ describe('/sync/status', () => {
       await t.db.sql`
         insert into orbit.integration_accounts (user_id, provider, external_account_id, status, sync_state)
         values (${userId}::uuid, 'linkedin', 'acc-1', 'active', ${{ linkedin: state }}::jsonb)
-        on conflict (user_id, provider) do update set sync_state = excluded.sync_state`;
+        on conflict (user_id, provider) where provider <> 'google' do update set sync_state = excluded.sync_state`;
       const r = (await (await handler(post('/sync/status', token))).json()) as {
         integrations: { provider: string; importing?: boolean }[];
       };

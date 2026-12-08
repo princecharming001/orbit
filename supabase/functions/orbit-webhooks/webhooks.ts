@@ -171,23 +171,28 @@ export function decodePubSub(
   }
 }
 
-/** Gmail push → one incremental sync per user per historyId. Unknown or malformed pushes are acknowledged. */
+/**
+ * Gmail push → one incremental sync per matching Google account per historyId. An address can be connected by more
+ * than one student, and a student's several accounts each have their own history, so every matching row gets its own
+ * job (the account id is in the dedupe key: history ids of two mailboxes are unrelated). Unknown or malformed pushes
+ * are acknowledged. Returns the first matching student, or null when nobody matched.
+ */
 export async function gmailPush(db: Db, queue: Queue, body: Record<string, unknown>): Promise<string | null> {
   const n = decodePubSub(body);
   if (!n) return null;
-  const [acct] = await db.sql<{ user_id: string }>`
-    select a.user_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+  const accts = await db.sql<{ id: string; user_id: string }>`
+    select a.id, a.user_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
      where a.provider = 'google' and lower(a.email) = lower(${n.emailAddress}) and a.status = 'active'
        and u.deleted_at is null
-     limit 1`;
-  if (!acct) return null;
-  await queue.enqueue({
-    kind: 'sync.gmail.incremental',
-    userId: acct.user_id,
-    payload: { historyId: n.historyId, reason: 'push' },
-    dedupeKey: `gmail:${acct.user_id}:${n.historyId}`,
-  });
-  return acct.user_id;
+     order by a.created_at, a.id`;
+  for (const acct of accts)
+    await queue.enqueue({
+      kind: 'sync.gmail.incremental',
+      userId: acct.user_id,
+      payload: { historyId: n.historyId, reason: 'push', accountId: acct.id },
+      dedupeKey: `gmail:${acct.id}:${n.historyId}`,
+    });
+  return accts[0]?.user_id ?? null;
 }
 
 /** Unipile account status → Orbit's integration status. */
@@ -574,7 +579,7 @@ export async function unipileAccount(
   await db.sql`
     insert into orbit.integration_accounts (user_id, provider, external_account_id, status, last_error)
     values (${userId}::uuid, 'linkedin', ${accountId}, 'active', null)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       external_account_id = excluded.external_account_id, status = 'active', last_error = null`;
   const unparked = prior?.status === 'parked' ? unparkState(prior.linkedin ?? {}) : undefined;
   // any other link whose Unipile account id is not the one it had: the floor applies to it as well, not only to a
@@ -637,7 +642,7 @@ async function instagramAccount(
   await db.sql`
     insert into orbit.integration_accounts (user_id, provider, external_account_id, status, last_error)
     values (${userId}::uuid, 'instagram', ${accountId}, 'active', null)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       external_account_id = excluded.external_account_id, status = 'active', last_error = null`;
   await db.sql`
     update orbit.integration_accounts

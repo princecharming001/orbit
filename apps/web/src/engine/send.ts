@@ -695,7 +695,7 @@ export async function orbitSendsEmail(user: Pick<User, 'id'>): Promise<boolean> 
   if (!isServerUser(user.id)) return false;
   const sync = await import('./serverSync');
   // the status the app already has (it asks the server itself): this check never adds a call of its own
-  const g = sync.googleStatus(sync.syncStatusNow());
+  const g = sync.primaryGoogleStatus(sync.syncStatusNow());
   return !!g && g.status === 'active' && g.scopes.includes(GMAIL_SEND_SCOPE);
 }
 
@@ -712,7 +712,7 @@ export async function serverEmailId(
   const id = sync.serverIdOf(msg.id);
   if (!id) return undefined;
   // the status the app already has (it asks the server itself): this check never adds a call of its own
-  const g = sync.googleStatus(sync.syncStatusNow());
+  const g = sync.primaryGoogleStatus(sync.syncStatusNow());
   return g && g.status === 'active' && g.scopes.includes(GMAIL_SEND_SCOPE) ? id : undefined;
 }
 

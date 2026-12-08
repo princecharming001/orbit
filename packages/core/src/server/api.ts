@@ -22,6 +22,20 @@ export type ApiChannel = 'gmail' | 'linkedin';
 /** POST /google/sync */
 export interface GoogleSyncRequest {
   mode: 'backfill' | 'incremental';
+  /** one of the student's Google accounts; without it every connected account is synced */
+  accountId?: string;
+}
+/** POST /google/accounts/add/start: `loginHint` names the address to reconnect, so Google opens on it */
+export interface GoogleAddStartRequest {
+  loginHint?: string;
+}
+/** POST /google/accounts/add/start → open `url` (Google's consent screen); the callback returns to Settings */
+export interface GoogleAddStartResponse {
+  url: string;
+}
+/** POST /google/accounts/disconnect: any connected Google account except the one the student signed in with */
+export interface GoogleDisconnectRequest {
+  id: string;
 }
 /** POST /linkedin/connect/start → open `url` (Unipile hosted auth); the webhook finishes the connection */
 export interface LinkedinConnectStartResponse {

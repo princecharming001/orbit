@@ -7209,19 +7209,19 @@ function decodePubSub(body2) {
 async function gmailPush(db2, queue, body2) {
   const n = decodePubSub(body2);
   if (!n) return null;
-  const [acct] = await db2.sql`
-    select a.user_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+  const accts = await db2.sql`
+    select a.id, a.user_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
      where a.provider = 'google' and lower(a.email) = lower(${n.emailAddress}) and a.status = 'active'
        and u.deleted_at is null
-     limit 1`;
-  if (!acct) return null;
-  await queue.enqueue({
-    kind: "sync.gmail.incremental",
-    userId: acct.user_id,
-    payload: { historyId: n.historyId, reason: "push" },
-    dedupeKey: `gmail:${acct.user_id}:${n.historyId}`
-  });
-  return acct.user_id;
+     order by a.created_at, a.id`;
+  for (const acct of accts)
+    await queue.enqueue({
+      kind: "sync.gmail.incremental",
+      userId: acct.user_id,
+      payload: { historyId: n.historyId, reason: "push", accountId: acct.id },
+      dedupeKey: `gmail:${acct.id}:${n.historyId}`
+    });
+  return accts[0]?.user_id ?? null;
 }
 function accountStatus(message) {
   const m = message.toUpperCase();
@@ -7511,7 +7511,7 @@ async function unipileAccount(db2, queue, body2, provider = "linkedin", offered 
   await db2.sql`
     insert into orbit.integration_accounts (user_id, provider, external_account_id, status, last_error)
     values (${userId}::uuid, 'linkedin', ${accountId}, 'active', null)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       external_account_id = excluded.external_account_id, status = 'active', last_error = null`;
   const unparked = prior?.status === "parked" ? unparkState(prior.linkedin ?? {}) : void 0;
   const moved = !!prior && prior.external_account_id !== accountId;
@@ -7546,7 +7546,7 @@ async function instagramAccount(db2, queue, userId, accountId, status) {
   await db2.sql`
     insert into orbit.integration_accounts (user_id, provider, external_account_id, status, last_error)
     values (${userId}::uuid, 'instagram', ${accountId}, 'active', null)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       external_account_id = excluded.external_account_id, status = 'active', last_error = null`;
   await db2.sql`
     update orbit.integration_accounts

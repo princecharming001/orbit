@@ -12,7 +12,8 @@
  * Unipile confirms it is an Instagram account Orbit named for this student, as the student's own Disconnect does.
  */
 import type { Db, Row } from '../_shared/db.ts';
-import { type GoogleConfig, refreshAccessToken, revokeToken } from '../_shared/google.ts';
+import type { GoogleConfig } from '../_shared/google.ts';
+import { releaseGoogleToken, worstRelease } from '../_shared/googleAccounts.ts';
 import { badRequest, json, readJson } from '../_shared/http.ts';
 import { deleteUnipileAccount, getUnipileAccount } from '../_shared/providers/unipileAccounts.ts';
 import { xRevoke } from '../_shared/social/x/oauth.ts';
@@ -152,39 +153,18 @@ export async function providerCleanup(deps: CleanupDeps, userId: string): Promis
     select provider, token_secret_id, external_account_id,
            sync_state->provider->>'accessSecretId' as access_secret_id
       from orbit.integration_accounts where user_id = ${userId}::uuid`;
-  const google = accounts.find((a) => a.provider === 'google');
+  const googleRows = accounts.filter((a) => a.provider === 'google');
   const linkedin = accounts.find((a) => a.provider === 'linkedin');
   const instagram = accounts.find((a) => a.provider === 'instagram');
   const zoom = accounts.find((a) => a.provider === 'zoom');
   const x = accounts.find((a) => a.provider === 'x');
 
-  if (google?.token_secret_id) {
-    let refresh: string | null = null;
-    try {
-      refresh = await sqlVault(deps.db).get(google.token_secret_id);
-    } catch {
-      refresh = null;
-    }
-    if (refresh && deps.google) {
-      try {
-        const t = await refreshAccessToken(deps.google, refresh);
-        const r = await deps.fetch('https://gmail.googleapis.com/gmail/v1/users/me/stop', {
-          method: 'POST',
-          headers: { authorization: `Bearer ${t.access_token}` },
-        });
-        await r.body?.cancel();
-        out.gmailStop = r.ok ? 'done' : 'failed';
-      } catch {
-        out.gmailStop = 'failed';
-      }
-    }
-    if (refresh) {
-      try {
-        out.googleRevoke = (await revokeToken({ fetch: deps.fetch }, refresh)) ? 'done' : 'failed';
-      } catch {
-        out.googleRevoke = 'failed';
-      }
-    }
+  // every Google account the student connected, the primary and the ones added later
+  if (googleRows.length) {
+    const released = [];
+    for (const g of googleRows) released.push(await releaseGoogleToken(deps, g.token_secret_id));
+    out.gmailStop = worstRelease(released.map((r) => r.gmailStop));
+    out.googleRevoke = worstRelease(released.map((r) => r.googleRevoke));
   }
 
   if (linkedin?.external_account_id && deps.unipileKey && deps.unipileBase) {

@@ -19,6 +19,7 @@ import {
   type NotifyContactRequest,
   type NotifyStatus,
   type SyncStatus,
+  worstGoogle,
 } from '../integrations/orbitApi';
 
 export type { NotifyStatus };
@@ -36,7 +37,7 @@ export interface Contact {
 /** Readiness from a /sync/status answer: what the chip shows when orbit-notify has not answered. */
 export function readinessFromSync(s: SyncStatus | undefined): Readiness | undefined {
   if (!s) return undefined;
-  const g = s.integrations.find((i) => i.provider === 'google');
+  const g = worstGoogle(s.integrations);
   const li = s.integrations.find((i) => i.provider === 'linkedin');
   return readiness({
     google: g

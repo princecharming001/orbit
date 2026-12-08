@@ -24,7 +24,7 @@ export interface ContactsPage {
 
 export type ContactsSource = 'otherContacts' | 'connections';
 
-export function contactsApi(client: GoogleClient, userId: string) {
+export function contactsApi(client: GoogleClient, userId: string, accountId?: string) {
   return {
     async list(source: ContactsSource, o: { pageToken?: string; syncToken?: string }): Promise<ContactsPage> {
       const url =
@@ -48,7 +48,7 @@ export function contactsApi(client: GoogleClient, userId: string) {
         connections?: ContactPerson[];
         nextPageToken?: string;
         nextSyncToken?: string;
-      }>(userId, { url, units: 1 });
+      }>(userId, { url, units: 1 }, accountId);
       return {
         people: page.otherContacts ?? page.connections ?? [],
         nextPageToken: page.nextPageToken,

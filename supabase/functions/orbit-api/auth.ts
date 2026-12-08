@@ -40,6 +40,7 @@ import { actionOn, SIGNUPS_CLOSED_TEXT } from '../_shared/switches.ts';
 import { googleRefreshName, sqlVault } from '../_shared/vault.ts';
 import type { Ctx } from './api.ts';
 import { isOwner } from './routes/admin.ts';
+import { ADD_ACCOUNT_PURPOSE, addGoogleAccount } from './routes/googleAccounts.ts';
 
 const STATE_TTL_MS = 10 * 60_000;
 
@@ -87,10 +88,19 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
   const q = ctx.url.searchParams;
   const state = q.get('state');
   if (!state) return done(ctx.env.appUrl, { error: 'invalid_state' });
-  const [st] = await ctx.db.sql<{ code_verifier: string; redirect_to: string; expires_at: Date }>`
-    delete from orbit.oauth_states where state = ${state} returning code_verifier, redirect_to, expires_at`;
+  const [st] = await ctx.db.sql<{
+    code_verifier: string;
+    redirect_to: string;
+    expires_at: Date;
+    user_id: string | null;
+    purpose: string | null;
+  }>`
+    delete from orbit.oauth_states where state = ${state}
+    returning code_verifier, redirect_to, expires_at, user_id, purpose`;
   if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime())
     return done(ctx.env.appUrl, { error: 'invalid_state' });
+  // a signed-in student adding another Google account: no sign-in, no login code (routes/googleAccounts.ts)
+  if (st.purpose === ADD_ACCOUNT_PURPOSE) return addGoogleAccount(ctx, st);
   const back = st.redirect_to;
   const googleError = q.get('error');
   if (googleError)
@@ -193,11 +203,14 @@ export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string 
     on conflict (user_id, kind, value_norm) do nothing`;
 
   const secretId = g.refreshToken ? await sqlVault(db).put(googleRefreshName(userId), g.refreshToken) : null;
+  // the sign-in account is the primary one; a student may have added other Google accounts, which this never touches
   await db.sql`
-    insert into orbit.integration_accounts (user_id, provider, email, scopes, status, token_secret_id, last_error)
+    insert into orbit.integration_accounts (user_id, provider, email, scopes, status, token_secret_id, last_error,
+                                            external_account_id, is_primary)
     values (${userId}::uuid, 'google', ${g.email}, ${g.scopes}::text[],
-            ${secretId ? 'active' : 'needs_reauth'}, ${secretId}::uuid, null)
-    on conflict (user_id, provider) do update set
+            ${secretId ? 'active' : 'needs_reauth'}, ${secretId}::uuid, null, ${g.sub}, true)
+    on conflict (user_id, external_account_id) where provider = 'google' and external_account_id is not null
+    do update set
       email = excluded.email,
       scopes = excluded.scopes,
       token_secret_id = coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id),

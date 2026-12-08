@@ -1,4 +1,4 @@
-import type { SyncStatus } from '../integrations/orbitApi';
+import { googleRows, type SyncStatus } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 
 /** Below this many people still on their way, the map has caught up: a refresh in flight is not worth a banner. */
@@ -19,8 +19,9 @@ export function arriving(
   const total = status.counts.people;
   const gap = total === undefined ? 0 : total - have;
   const linkedin = status.integrations.some((i) => i.provider === 'linkedin' && i.importing);
-  const phase = status.integrations.find((i) => i.provider === 'google')?.backfill?.phase;
-  const email = phase === 'recent' || phase === 'deep';
+  const email = googleRows(status.integrations).some(
+    (i) => i.backfill?.phase === 'recent' || i.backfill?.phase === 'deep',
+  );
   if (!linkedin && !email && gap <= GAP_SHOWN) return undefined;
   const lead = linkedin
     ? 'Bringing in your LinkedIn connections'

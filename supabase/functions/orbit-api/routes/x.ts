@@ -91,7 +91,7 @@ export async function xConnectStart(ctx: Ctx): Promise<Response> {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status, sync_state)
     values (${userId}::uuid, 'x', 'connecting', ${{ x: { consent } }}::jsonb)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when orbit.integration_accounts.status = 'active' then 'active' else 'connecting' end,
       sync_state = jsonb_set(coalesce(orbit.integration_accounts.sync_state, '{}'::jsonb), '{x}',
                              coalesce(orbit.integration_accounts.sync_state->'x', '{}'::jsonb)
@@ -178,7 +178,7 @@ export async function xCallback(ctx: Ctx): Promise<Response> {
                                               sync_state, last_error)
       values (${userId}::uuid, 'x', 'active', ${scopes}::text[], ${me.id}, ${stored.refreshSecretId ?? null}::uuid,
               ${{ x }}::jsonb, null)
-      on conflict (user_id, provider) do update set
+      on conflict (user_id, provider) where provider <> 'google' do update set
         status = case when coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id) is null
                       then 'needs_reauth' else 'active' end,
         scopes = excluded.scopes,

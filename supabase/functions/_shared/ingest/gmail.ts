@@ -180,6 +180,8 @@ export interface GmailIngestDeps {
   queue: Queue;
   api: GmailApi;
   userId: string;
+  /** the Google account the mail comes from; its threads and messages are stamped with it (null: not known) */
+  accountId?: string;
   now: Date;
   /** makes the dedupe key of the score job this batch queues */
   jobKey: string;
@@ -376,12 +378,14 @@ export async function ingestGmail(
     if (intros.length) networking = true;
 
     const [thread] = await db.sql<{ id: string }>`
-      insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking)
-      values (${userId}::uuid, 'gmail', ${tid}, ${ms[0]?.subject ?? null}, ${category}, ${networking})
+      insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking, account_id)
+      values (${userId}::uuid, 'gmail', ${tid}, ${ms[0]?.subject ?? null}, ${category}, ${networking},
+              ${d.accountId ?? null}::uuid)
       on conflict (user_id, provider, external_id) do update set
         subject = coalesce(orbit.threads.subject, excluded.subject),
         category = coalesce(excluded.category, orbit.threads.category),
-        is_networking = orbit.threads.is_networking or excluded.is_networking
+        is_networking = orbit.threads.is_networking or excluded.is_networking,
+        account_id = coalesce(orbit.threads.account_id, excluded.account_id)
       returning id`;
     const threadId = thread!.id;
     stats.threads++;
@@ -395,14 +399,14 @@ export async function ingestGmail(
       const [row] = await db.sql<{ id: string }>`
         insert into orbit.messages (user_id, thread_id, provider, external_id, rfc_message_id, in_reply_to, direction,
                                     from_person_id, from_addr, to_addrs, cc_addrs, to_person_ids, cc_person_ids,
-                                    sent_at, subject, snippet, body_text, is_automated, list_unsubscribe)
+                                    sent_at, subject, snippet, body_text, is_automated, list_unsubscribe, account_id)
         values (${userId}::uuid, ${threadId}::uuid, 'gmail', ${m.id}, ${m.rfcMessageId ?? null},
                 ${m.inReplyTo ?? null}, ${m.outbound ? 'out' : 'in'},
                 ${m.outbound ? null : (personOf(m.from) ?? null)}::uuid, ${normalizeEmail(m.from.email) || null},
                 ${m.to.map((a) => normalizeEmail(a.email))}::text[], ${m.cc.map((a) => normalizeEmail(a.email))}::text[],
                 ${toIds}::uuid[], ${ccIds}::uuid[], ${m.sentAt}::timestamptz, ${m.subject ?? null},
                 ${networking ? (m.snippet ?? null) : null}, ${body}, ${m.automated},
-                ${!!m.headers['list-unsubscribe']})
+                ${!!m.headers['list-unsubscribe']}, ${d.accountId ?? null}::uuid)
         on conflict (user_id, provider, external_id) do nothing
         returning id`;
       if (row) {
@@ -463,7 +467,10 @@ export async function ingestGmail(
     await d.queue.enqueue({
       kind: FILL_JOB,
       userId,
-      payload: { threadIds: unread.slice(i, i + FILL_THREADS_MAX) },
+      payload: {
+        threadIds: unread.slice(i, i + FILL_THREADS_MAX),
+        ...(d.accountId ? { accountId: d.accountId } : {}),
+      },
       dedupeKey: `gmail-fill:${userId}:${d.jobKey}:${i}`,
     });
   if (touched.size)

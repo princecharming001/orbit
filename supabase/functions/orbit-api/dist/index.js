@@ -1037,7 +1037,8 @@ function authUrl(cfg, p2) {
     redirect_uri: cfg.redirectUri,
     response_type: "code",
     access_type: "offline",
-    prompt: "consent",
+    // adding another account must let the student pick which one, not reuse the one signed in to the browser
+    prompt: p2.selectAccount ? "consent select_account" : "consent",
     include_granted_scopes: "true",
     code_challenge_method: "S256",
     code_challenge: p2.challenge,
@@ -1119,30 +1120,42 @@ async function revokeToken(cfg, token2) {
 }
 function googleTokenSource(cfg, deps2) {
   const cache4 = /* @__PURE__ */ new Map();
+  const primaryOf = /* @__PURE__ */ new Map();
   const clock = () => (cfg.now ?? (() => /* @__PURE__ */ new Date()))().getTime();
+  const keyOf2 = (userId, accountId) => accountId ?? primaryOf.get(userId);
   return {
-    invalidate: (userId) => {
-      cache4.delete(userId);
+    invalidate: (userId, accountId) => {
+      const key2 = keyOf2(userId, accountId);
+      if (key2) cache4.delete(key2);
+      if (!accountId) primaryOf.delete(userId);
     },
-    async accessToken(userId) {
-      const hit = cache4.get(userId);
+    async accessToken(userId, accountId) {
+      const known = keyOf2(userId, accountId);
+      const hit = known ? cache4.get(known) : void 0;
       if (hit && hit.until > clock()) return hit.token;
-      const [acct] = await deps2.db.sql`
-        select token_secret_id, status from orbit.integration_accounts
-         where user_id = ${userId}::uuid and provider = 'google'`;
+      const [acct] = accountId ? await deps2.db.sql`
+            select id, token_secret_id, status from orbit.integration_accounts
+             where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'` : await deps2.db.sql`
+            select id, token_secret_id, status from orbit.integration_accounts
+             where user_id = ${userId}::uuid and provider = 'google'
+             order by is_primary desc, created_at, id limit 1`;
+      if (acct && !accountId) primaryOf.set(userId, acct.id);
       if (!acct?.token_secret_id || acct.status === "needs_reauth" || acct.status === "revoked")
         throw new NeedsReauth();
       const refresh3 = await deps2.vault.get(acct.token_secret_id);
       if (!refresh3) throw new NeedsReauth();
       try {
         const t = await refreshAccessToken(cfg, refresh3);
-        cache4.set(userId, { token: t.access_token, until: clock() + Math.max(0, t.expires_in - 300) * 1e3 });
+        cache4.set(acct.id, {
+          token: t.access_token,
+          until: clock() + Math.max(0, t.expires_in - 300) * 1e3
+        });
         return t.access_token;
       } catch (e) {
         if (e instanceof NeedsReauth)
           await deps2.db.sql`
             update orbit.integration_accounts set status = 'needs_reauth', last_error = 'invalid_grant'
-             where user_id = ${userId}::uuid and provider = 'google'`;
+             where id = ${acct.id}::uuid`;
         throw e;
       }
     }
@@ -2544,6 +2557,7 @@ function sqlVault(db2) {
   };
 }
 var googleRefreshName = (userId) => `google_refresh:${userId}`;
+var googleAccountRefreshName = (accountId, userId) => `google_refresh:${accountId}:${userId}`;
 
 // supabase/functions/_shared/services.ts
 var RESEND_URL = "https://api.resend.com/emails";
@@ -4303,6 +4317,79 @@ async function redeemLoginCode(db2, code, now = /* @__PURE__ */ new Date()) {
   return row?.user_id ?? null;
 }
 
+// supabase/functions/_shared/googleAccounts.ts
+async function primaryGoogleId(db2, userId) {
+  const [r] = await db2.sql`
+    select id from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
+  return r?.id;
+}
+async function googleAccounts(db2, userId) {
+  const rows = await db2.sql`
+    select id, email, status, scopes, is_primary, external_account_id, token_secret_id
+      from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id`;
+  return rows.map((r, i) => ({
+    id: r.id,
+    email: r.email,
+    status: r.status,
+    scopes: r.scopes ?? [],
+    isPrimary: r.is_primary || i === 0,
+    externalAccountId: r.external_account_id,
+    tokenSecretId: r.token_secret_id
+  }));
+}
+async function googleAccountById(db2, userId, accountId) {
+  return (await googleAccounts(db2, userId)).find((a) => a.id === accountId);
+}
+async function ownEmails(db2, userId) {
+  const rows = await db2.sql`
+    select lower(email) as e from orbit.users where id = ${userId}::uuid
+    union
+    select pi.value_norm as e from orbit.person_identities pi join orbit.people p on p.id = pi.person_id
+     where pi.user_id = ${userId}::uuid and pi.kind = 'email' and p.is_self`;
+  return rows.map((r) => r.e).filter(Boolean);
+}
+async function releaseGoogleToken(deps2, tokenSecretId) {
+  const out = {
+    gmailStop: "skipped",
+    googleRevoke: "skipped"
+  };
+  if (!tokenSecretId) return out;
+  let refresh3 = null;
+  try {
+    refresh3 = await sqlVault(deps2.db).get(tokenSecretId);
+  } catch {
+    refresh3 = null;
+  }
+  if (refresh3 && deps2.google) {
+    try {
+      const t = await refreshAccessToken(deps2.google, refresh3);
+      const r = await deps2.fetch("https://gmail.googleapis.com/gmail/v1/users/me/stop", {
+        method: "POST",
+        headers: { authorization: `Bearer ${t.access_token}` }
+      });
+      await r.body?.cancel();
+      out.gmailStop = r.ok ? "done" : "failed";
+    } catch {
+      out.gmailStop = "failed";
+    }
+  }
+  if (refresh3) {
+    try {
+      out.googleRevoke = await revokeToken({ fetch: deps2.fetch }, refresh3) ? "done" : "failed";
+    } catch {
+      out.googleRevoke = "failed";
+    }
+  }
+  return out;
+}
+function worstRelease(all) {
+  return all.includes("failed") ? "failed" : all.includes("done") ? "done" : "skipped";
+}
+
 // supabase/functions/_shared/providers/unipileAccounts.ts
 var unipileAccountSchema = z.looseObject({
   id: z.string(),
@@ -5059,38 +5146,16 @@ async function providerCleanup(deps2, userId) {
     select provider, token_secret_id, external_account_id,
            sync_state->provider->>'accessSecretId' as access_secret_id
       from orbit.integration_accounts where user_id = ${userId}::uuid`;
-  const google = accounts.find((a) => a.provider === "google");
+  const googleRows = accounts.filter((a) => a.provider === "google");
   const linkedin = accounts.find((a) => a.provider === "linkedin");
   const instagram = accounts.find((a) => a.provider === "instagram");
   const zoom = accounts.find((a) => a.provider === "zoom");
   const x = accounts.find((a) => a.provider === "x");
-  if (google?.token_secret_id) {
-    let refresh3 = null;
-    try {
-      refresh3 = await sqlVault(deps2.db).get(google.token_secret_id);
-    } catch {
-      refresh3 = null;
-    }
-    if (refresh3 && deps2.google) {
-      try {
-        const t = await refreshAccessToken(deps2.google, refresh3);
-        const r = await deps2.fetch("https://gmail.googleapis.com/gmail/v1/users/me/stop", {
-          method: "POST",
-          headers: { authorization: `Bearer ${t.access_token}` }
-        });
-        await r.body?.cancel();
-        out.gmailStop = r.ok ? "done" : "failed";
-      } catch {
-        out.gmailStop = "failed";
-      }
-    }
-    if (refresh3) {
-      try {
-        out.googleRevoke = await revokeToken({ fetch: deps2.fetch }, refresh3) ? "done" : "failed";
-      } catch {
-        out.googleRevoke = "failed";
-      }
-    }
+  if (googleRows.length) {
+    const released = [];
+    for (const g of googleRows) released.push(await releaseGoogleToken(deps2, g.token_secret_id));
+    out.gmailStop = worstRelease(released.map((r) => r.gmailStop));
+    out.googleRevoke = worstRelease(released.map((r) => r.googleRevoke));
   }
   if (linkedin?.external_account_id && deps2.unipileKey && deps2.unipileBase) {
     try {
@@ -11372,7 +11437,8 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
      limit 1`;
   if (had) return { eventId: had.external_id };
   const [acct] = await s.db.sql`
-    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
   if (!acct?.scopes.some((x) => x.endsWith("calendar.events")))
     return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
   const [p2] = await s.db.sql`
@@ -14188,21 +14254,21 @@ function googleClient(deps2) {
   const sleep = deps2.sleep ?? realSleep;
   const random = deps2.random ?? Math.random;
   const pacers = deps2.pacers ?? /* @__PURE__ */ new Map();
-  const pacer = (userId) => {
-    let p2 = pacers.get(userId);
+  const pacer = (key2) => {
+    let p2 = pacers.get(key2);
     if (!p2) {
       p2 = new QuotaPacer({ clock, sleep });
-      pacers.set(userId, p2);
+      pacers.set(key2, p2);
     }
     return p2;
   };
   return {
-    async request(userId, r) {
+    async request(userId, r, accountId) {
       let refreshed = false;
       let attempt = 0;
       for (; ; ) {
-        const token2 = await deps2.tokens.accessToken(userId);
-        const res = await pacer(userId).run(
+        const token2 = await deps2.tokens.accessToken(userId, accountId);
+        const res = await pacer(accountId ?? userId).run(
           r.units,
           () => doFetch(r.url, {
             method: r.method ?? (r.body === void 0 ? "GET" : "POST"),
@@ -14219,14 +14285,18 @@ function googleClient(deps2) {
         if (res.status === 401) {
           await res.body?.cancel();
           if (!refreshed) {
-            deps2.tokens.invalidate(userId);
+            deps2.tokens.invalidate(userId, accountId);
             refreshed = true;
             continue;
           }
           if (deps2.db)
             await deps2.db.sql`
               update orbit.integration_accounts set status = 'needs_reauth', last_error = 'unauthorized'
-               where user_id = ${userId}::uuid and provider = 'google'`;
+               where user_id = ${userId}::uuid and provider = 'google'
+                 and id = coalesce(${accountId ?? null}::uuid,
+                                   (select p.id from orbit.integration_accounts p
+                                     where p.user_id = ${userId}::uuid and p.provider = 'google'
+                                     order by p.is_primary desc, p.created_at, p.id limit 1))`;
           throw new NeedsReauth();
         }
         if (res.ok) return await res.json();
@@ -14280,8 +14350,8 @@ var METADATA_HEADERS = [
   "Auto-Submitted",
   "Precedence"
 ];
-function gmailApi(client, userId) {
-  const get2 = (path, units) => client.request(userId, { url: `${GMAIL_BASE}${path}`, units });
+function gmailApi(client, userId, accountId) {
+  const get2 = (path, units) => client.request(userId, { url: `${GMAIL_BASE}${path}`, units }, accountId);
   return {
     list: (q, o = {}) => get2(`/messages${qs({ q, maxResults: o.maxResults ?? 500, pageToken: o.pageToken })}`, GMAIL_UNITS.list),
     metadata: (id) => get2(
@@ -14294,12 +14364,16 @@ function gmailApi(client, userId) {
       GMAIL_UNITS.history
     ),
     profile: () => get2("/profile", GMAIL_UNITS.profile),
-    watch: (topicName) => client.request(userId, {
-      url: `${GMAIL_BASE}/watch`,
-      method: "POST",
-      body: { topicName, labelIds: ["INBOX", "SENT"], labelFilterBehavior: "include" },
-      units: GMAIL_UNITS.watch
-    }),
+    watch: (topicName) => client.request(
+      userId,
+      {
+        url: `${GMAIL_BASE}/watch`,
+        method: "POST",
+        body: { topicName, labelIds: ["INBOX", "SENT"], labelFilterBehavior: "include" },
+        units: GMAIL_UNITS.watch
+      },
+      accountId
+    ),
     sendAs: async () => (await get2("/settings/sendAs", GMAIL_UNITS.sendAs)).sendAs ?? []
   };
 }
@@ -14345,14 +14419,16 @@ function storedBody(m) {
   const body3 = mailText(m);
   return body3 !== void 0 ? stripQuotedReply(body3) : null;
 }
-async function threadsToFill(db2, userId, threadIds) {
+async function threadsToFill(db2, userId, threadIds, account) {
   if (!threadIds.length) return [];
   const rows = await db2.sql`
-    select t.id, t.external_id from orbit.threads t
+    select t.id, t.external_id, t.account_id from orbit.threads t
      where t.user_id = ${userId}::uuid and t.id = any(${threadIds}::uuid[]) and t.provider = 'gmail' and t.is_networking
+       and (${account?.id ?? null}::uuid is null or t.account_id = ${account?.id ?? null}::uuid
+            or (${account?.primary ?? false}::boolean and t.account_id is null))
        and exists (select 1 from orbit.messages m
                     where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
-  return rows.map((r) => ({ id: r.id, externalId: r.external_id }));
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id, accountId: r.account_id }));
 }
 async function fillThreadBodies(db2, api, userId, threads) {
   const out = { filled: 0, read: 0, messageIds: [] };
@@ -15166,10 +15242,14 @@ function textDayFromRow(r) {
 }
 
 // supabase/functions/_shared/ingest/util.ts
-async function loadAccount(db2, userId, provider) {
+async function loadAccount(db2, userId, provider, accountId) {
   const [a] = await db2.sql`
-    select id, status, email, scopes, external_account_id, sync_state from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = ${provider}`;
+    select id, status, email, scopes, external_account_id, is_primary, sync_state
+      from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = ${provider}
+       and (${accountId ?? null}::uuid is null or id = ${accountId ?? null}::uuid)
+     order by is_primary desc, created_at, id
+     limit 1`;
   if (!a) return null;
   return {
     id: a.id,
@@ -15177,6 +15257,7 @@ async function loadAccount(db2, userId, provider) {
     email: a.email,
     scopes: a.scopes ?? [],
     externalAccountId: a.external_account_id,
+    isPrimary: a.is_primary,
     syncState: a.sync_state ?? {}
   };
 }
@@ -19433,7 +19514,7 @@ ${d.body}`)) {
     { kind: d.kind, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
     {
       now,
-      userEmails: [u2.email],
+      userEmails: [.../* @__PURE__ */ new Set([u2.email, ...await ownEmails(db2, userId)])],
       userName: u2.full_name ?? u2.first_name ?? "",
       recipient: {
         doNotContact: person2.do_not_contact,
@@ -19561,7 +19642,7 @@ ${d.body}`)) {
       s,
       userId,
       base64url(new TextEncoder().encode(mime)),
-      d.thread_external_id,
+      await sendThreadId(db2, userId, d.thread_external_id),
       files.length ? mime : void 0
     );
   } else if (d.channel === "instagram") {
@@ -19846,6 +19927,14 @@ async function pacedWait(s, userId, d, person2, now, zone) {
     }
   }
   return null;
+}
+async function sendThreadId(db2, userId, threadExternalId) {
+  if (!threadExternalId) return null;
+  const [t] = await db2.sql`
+    select account_id from orbit.threads
+     where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${threadExternalId} limit 1`;
+  if (!t?.account_id) return threadExternalId;
+  return t.account_id === await primaryGoogleId(db2, userId) ? threadExternalId : null;
 }
 async function threadSubject(db2, userId, threadExternalId) {
   if (!threadExternalId) return null;
@@ -20203,8 +20292,214 @@ function adminPatternRoute(path) {
   return void 0;
 }
 
-// supabase/functions/orbit-api/auth.ts
+// supabase/functions/orbit-api/routes/googleAccounts.ts
+var ADD_ACCOUNT_PURPOSE = "add_account";
+var MAX_GOOGLE_ACCOUNTS = 5;
 var STATE_TTL_MS2 = 10 * 6e4;
+var GMAIL_SCOPE = /gmail\.readonly$/;
+var CALENDAR_SCOPE = /calendar\.(readonly|events)$/;
+var CONTACTS_SCOPE = /contacts/;
+var settingsBack = (appUrl) => `${appUrl}/settings/integrations`;
+var back = (base2, outcome) => redirect(`${base2}?${new URLSearchParams({ google: outcome })}`);
+async function googleAddStart(ctx) {
+  const body3 = await readJson(ctx.req, { optional: true });
+  const hint = typeof body3.loginHint === "string" ? body3.loginHint.trim() : "";
+  const loginHint = hint.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(hint) ? hint : void 0;
+  const userId = ctx.userId;
+  const accounts = await googleAccounts(ctx.db, userId);
+  const reconnecting = loginHint ? accounts.some((a) => a.email?.toLowerCase() === loginHint.toLowerCase()) : false;
+  if (!reconnecting && accounts.length >= MAX_GOOGLE_ACCOUNTS)
+    throw new HttpError(
+      409,
+      "too_many",
+      `You can connect up to ${MAX_GOOGLE_ACCOUNTS} Google accounts. Disconnect one to add another.`
+    );
+  const now = ctx.now();
+  const state = randomToken(32);
+  const { verifier, challenge } = await pkcePair();
+  await ctx.db.sql`
+    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, purpose, created_at, expires_at)
+    values (${state}, ${verifier}, ${settingsBack(ctx.env.appUrl)}, ${userId}::uuid, ${PHASE1_SCOPES}::text[],
+            ${ADD_ACCOUNT_PURPOSE}, ${now}::timestamptz, ${new Date(now.getTime() + STATE_TTL_MS2)}::timestamptz)`;
+  return json(200, {
+    url: authUrl(ctx.google, { state, challenge, scopes: PHASE1_SCOPES, loginHint, selectAccount: true })
+  });
+}
+async function heldElsewhere(db2, userId, sub, email2) {
+  const [u2] = await db2.sql`
+    select id from orbit.users
+     where id <> ${userId}::uuid and (google_sub = ${sub} or lower(email) = lower(${email2})) limit 1`;
+  if (u2) return true;
+  const [a] = await db2.sql`
+    select id from orbit.integration_accounts
+     where provider = 'google' and user_id <> ${userId}::uuid
+       and (external_account_id = ${sub} or lower(email) = lower(${email2})) limit 1`;
+  return !!a;
+}
+async function claimAddress(db2, userId, email2) {
+  const norm3 = normalizeEmail(email2);
+  const self = await loadSelf(db2, userId);
+  const [held2] = await db2.sql`
+    select pi.person_id, p.merged_into from orbit.person_identities pi
+      join orbit.people p on p.id = pi.person_id
+     where pi.user_id = ${userId}::uuid and pi.kind = 'email' and pi.value_norm = ${norm3}`;
+  if (!held2) {
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${self.selfId}::uuid, 'email', ${norm3}, ${email2}, 'google_account')
+      on conflict (user_id, kind, value_norm) do nothing`;
+    return;
+  }
+  if (held2.person_id === self.selfId) return;
+  let merged2 = false;
+  if (!held2.merged_into) {
+    try {
+      merged2 = await mergePeople(db2, userId, self.selfId, held2.person_id, { pickedByStudent: true });
+    } catch {
+      merged2 = false;
+    }
+  }
+  if (!merged2)
+    await db2.sql`
+      update orbit.person_identities set person_id = ${self.selfId}::uuid
+       where user_id = ${userId}::uuid and kind = 'email' and value_norm = ${norm3}`;
+}
+async function queueFirstSyncs(ctx, userId, acct, reconnect) {
+  const q = sqlQueue(ctx.db);
+  const accountId = acct.id;
+  const s = slot(ctx.now());
+  if (acct.scopes.some((x) => GMAIL_SCOPE.test(x)))
+    await q.enqueue(
+      reconnect ? {
+        kind: "sync.gmail.incremental",
+        userId,
+        payload: { reason: "reconnect", accountId },
+        dedupeKey: `gmail-reconnect:${userId}:${accountId}:${s}`
+      } : {
+        kind: "sync.gmail.backfill",
+        userId,
+        payload: { phase: "recent", accountId },
+        dedupeKey: `gmail-backfill:${userId}:${accountId}:recent`
+      }
+    );
+  const tail = reconnect ? s : "connect";
+  if (acct.scopes.some((x) => CALENDAR_SCOPE.test(x)))
+    await q.enqueue({
+      kind: "sync.calendar",
+      userId,
+      payload: { reason: reconnect ? "reconnect" : "connect", accountId },
+      dedupeKey: `calendar-${reconnect ? "reconnect" : "connect"}:${userId}:${accountId}${reconnect ? `:${tail}` : ""}`
+    });
+  if (acct.scopes.some((x) => CONTACTS_SCOPE.test(x)))
+    await q.enqueue({
+      kind: "sync.contacts",
+      userId,
+      payload: { accountId },
+      dedupeKey: `contacts-${reconnect ? "reconnect" : "connect"}:${userId}:${accountId}${reconnect ? `:${tail}` : ""}`
+    });
+}
+async function addGoogleAccount(ctx, st) {
+  const base2 = st.redirect_to;
+  const userId = st.user_id;
+  const q = ctx.url.searchParams;
+  if (!userId) return back(base2, "failed");
+  if (q.get("error")) return back(base2, "denied");
+  const code = q.get("code");
+  if (!code) return back(base2, "failed");
+  let granted;
+  try {
+    const tokens3 = await exchangeCode(ctx.google, code, st.code_verifier);
+    granted = tokens3.refresh_token ?? tokens3.access_token;
+    if (!tokens3.id_token || !tokens3.refresh_token) return await refuse(ctx, void 0, base2, "failed");
+    const claims = await verifyIdToken(ctx.google, tokens3.id_token);
+    if (!claims.emailVerified) return await refuse(ctx, void 0, base2, "unverified");
+    const scopes = (tokens3.scope ?? "").split(/\s+/).filter(Boolean);
+    const [me2] = await ctx.db.sql`
+      select google_sub, email, deleted_at from orbit.users where id = ${userId}::uuid`;
+    if (!me2 || me2.deleted_at) return await refuse(ctx, void 0, base2, "failed");
+    if (await heldElsewhere(ctx.db, userId, claims.sub, claims.email))
+      return await refuse(ctx, void 0, base2, "in_use");
+    const mine = await googleAccounts(ctx.db, userId);
+    const same = mine.find(
+      (a) => a.externalAccountId === claims.sub || (a.email ?? "").toLowerCase() === claims.email.toLowerCase()
+    );
+    const vault = sqlVault(ctx.db);
+    if (same) {
+      if (same.status === "active") return await refuse(ctx, void 0, base2, "already_connected");
+      const name = same.isPrimary ? googleRefreshName(userId) : googleAccountRefreshName(same.id, userId);
+      const secretId = await vault.put(name, tokens3.refresh_token);
+      await ctx.db.sql`
+        update orbit.integration_accounts
+           set token_secret_id = ${secretId}::uuid, scopes = ${scopes}::text[], status = 'active', last_error = null,
+               email = ${claims.email}, external_account_id = coalesce(external_account_id, ${claims.sub})
+         where id = ${same.id}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
+      await audit3(ctx.db, userId, "google.account_reconnected", same.id, scopes.length);
+      await queueFirstSyncs(ctx, userId, { id: same.id, scopes }, true);
+      return back(base2, "reconnected");
+    }
+    if (claims.sub === me2.google_sub || claims.email.toLowerCase() === me2.email.toLowerCase())
+      return await refuse(ctx, void 0, base2, "already_connected");
+    if (mine.length >= MAX_GOOGLE_ACCOUNTS) return await refuse(ctx, granted, base2, "too_many");
+    const id = await ctx.db.begin(async (tx) => {
+      const [row] = await tx.sql`
+        insert into orbit.integration_accounts (user_id, provider, email, scopes, status, external_account_id,
+                                                is_primary, last_error)
+        values (${userId}::uuid, 'google', ${claims.email}, ${scopes}::text[], 'active', ${claims.sub}, false, null)
+        returning id`;
+      const accountId = row.id;
+      const secretId = await sqlVault(tx).put(
+        googleAccountRefreshName(accountId, userId),
+        tokens3.refresh_token
+      );
+      await tx.sql`update orbit.integration_accounts set token_secret_id = ${secretId}::uuid where id = ${accountId}::uuid`;
+      return accountId;
+    });
+    await claimAddress(ctx.db, userId, claims.email);
+    await audit3(ctx.db, userId, "google.account_added", id, scopes.length);
+    await queueFirstSyncs(ctx, userId, { id, scopes }, false);
+    return back(base2, "added");
+  } catch {
+    return back(base2, "failed");
+  }
+}
+async function refuse(ctx, granted, base2, outcome) {
+  if (granted) await revokeToken({ fetch: ctx.fetch }, granted).catch(() => false);
+  return back(base2, outcome);
+}
+async function audit3(db2, userId, action, accountId, scopes) {
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'user', ${action}, 'integration_accounts', ${accountId}, ${{ scopes }}::jsonb)`;
+}
+async function googleDisconnect(ctx) {
+  const body3 = await readJson(ctx.req);
+  const id = body3.id;
+  if (!isUuid(id)) throw badRequest("id is required");
+  const userId = ctx.userId;
+  const acct = await googleAccountById(ctx.db, userId, id);
+  if (!acct) throw notFound("No such Google account");
+  if (acct.isPrimary)
+    throw new HttpError(
+      409,
+      "primary_account",
+      "This is the account you signed in with, so it cannot be disconnected. Delete your Orbit account to remove it."
+    );
+  await releaseGoogleToken({ db: ctx.db, google: ctx.google, fetch: ctx.fetch }, acct.tokenSecretId);
+  await ctx.db.sql`
+    delete from orbit.integration_accounts
+     where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google' and not is_primary`;
+  if (acct.tokenSecretId)
+    await sqlVault(ctx.db).delete(acct.tokenSecretId).catch(() => void 0);
+  await audit3(ctx.db, userId, "google.account_disconnected", acct.id, acct.scopes.length);
+  return json(200, { ok: true });
+}
+var GOOGLE_ACCOUNT_ROUTES = {
+  "/google/accounts/add/start": { method: "POST", auth: true, google: true, run: googleAddStart },
+  "/google/accounts/disconnect": { method: "POST", auth: true, run: googleDisconnect }
+};
+
+// supabase/functions/orbit-api/auth.ts
+var STATE_TTL_MS3 = 10 * 6e4;
 function safeRedirect(raw, appUrl) {
   if (!raw) return appUrl;
   let u2;
@@ -20231,7 +20526,7 @@ async function googleStart(ctx) {
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, created_at, expires_at)
     values (${state}, ${verifier}, ${target}, ${PHASE1_SCOPES}::text[], ${now}::timestamptz,
-            ${new Date(now.getTime() + STATE_TTL_MS2)}::timestamptz)`;
+            ${new Date(now.getTime() + STATE_TTL_MS3)}::timestamptz)`;
   return redirect(authUrl(ctx.google, { state, challenge, scopes: PHASE1_SCOPES }));
 }
 async function googleCallback(ctx) {
@@ -20239,27 +20534,29 @@ async function googleCallback(ctx) {
   const state = q.get("state");
   if (!state) return done(ctx.env.appUrl, { error: "invalid_state" });
   const [st] = await ctx.db.sql`
-    delete from orbit.oauth_states where state = ${state} returning code_verifier, redirect_to, expires_at`;
+    delete from orbit.oauth_states where state = ${state}
+    returning code_verifier, redirect_to, expires_at, user_id, purpose`;
   if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime())
     return done(ctx.env.appUrl, { error: "invalid_state" });
-  const back = st.redirect_to;
+  if (st.purpose === ADD_ACCOUNT_PURPOSE) return addGoogleAccount(ctx, st);
+  const back2 = st.redirect_to;
   const googleError = q.get("error");
   if (googleError)
-    return done(back, { error: /^[a-z_]{1,40}$/.test(googleError) ? googleError : "google_error" });
+    return done(back2, { error: /^[a-z_]{1,40}$/.test(googleError) ? googleError : "google_error" });
   const code = q.get("code");
-  if (!code) return done(back, { error: "no_code" });
+  if (!code) return done(back2, { error: "no_code" });
   let granted;
   try {
     const tokens3 = await exchangeCode(ctx.google, code, st.code_verifier);
     granted = tokens3.refresh_token ?? tokens3.access_token;
-    if (!tokens3.id_token) return done(back, { error: "no_id_token" });
+    if (!tokens3.id_token) return done(back2, { error: "no_id_token" });
     const claims = await verifyIdToken(ctx.google, tokens3.id_token);
-    if (!claims.emailVerified) return done(back, { error: "email_unverified" });
+    if (!claims.emailVerified) return done(back2, { error: "email_unverified" });
     const scopes = (tokens3.scope ?? "").split(/\s+/).filter(Boolean);
     const userId = await ctx.db.begin(
       (tx) => upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens3.refresh_token })
     );
-    if (!userId) return done(back, { error: "account_deleted" });
+    if (!userId) return done(back2, { error: "account_deleted" });
     if (scopes.some((s) => s.endsWith("gmail.readonly")))
       await sqlQueue(ctx.db).enqueue({
         kind: "sync.gmail.backfill",
@@ -20268,13 +20565,13 @@ async function googleCallback(ctx) {
         dedupeKey: `gmail-backfill:${userId}:recent`
       });
     const loginCode = await createLoginCode(ctx.db, userId, ctx.now());
-    return done(back, { code: loginCode });
+    return done(back2, { code: loginCode });
   } catch (e) {
     if (e instanceof SignupsClosed) {
       if (granted) await revokeToken({ fetch: ctx.fetch }, granted).catch(() => false);
-      return done(back, { error: "signups_closed", message: SIGNUPS_CLOSED_TEXT });
+      return done(back2, { error: "signups_closed", message: SIGNUPS_CLOSED_TEXT });
     }
-    return done(back, { error: "sign_in_failed" });
+    return done(back2, { error: "sign_in_failed" });
   }
 }
 var SignupsClosed = class extends Error {
@@ -20320,10 +20617,12 @@ async function upsertGoogleUser(db2, g) {
     on conflict (user_id, kind, value_norm) do nothing`;
   const secretId = g.refreshToken ? await sqlVault(db2).put(googleRefreshName(userId), g.refreshToken) : null;
   await db2.sql`
-    insert into orbit.integration_accounts (user_id, provider, email, scopes, status, token_secret_id, last_error)
+    insert into orbit.integration_accounts (user_id, provider, email, scopes, status, token_secret_id, last_error,
+                                            external_account_id, is_primary)
     values (${userId}::uuid, 'google', ${g.email}, ${g.scopes}::text[],
-            ${secretId ? "active" : "needs_reauth"}, ${secretId}::uuid, null)
-    on conflict (user_id, provider) do update set
+            ${secretId ? "active" : "needs_reauth"}, ${secretId}::uuid, null, ${g.sub}, true)
+    on conflict (user_id, external_account_id) where provider = 'google' and external_account_id is not null
+    do update set
       email = excluded.email,
       scopes = excluded.scopes,
       token_secret_id = coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id),
@@ -20669,7 +20968,7 @@ var calendarRoutes = {
 // supabase/functions/_shared/meet.ts
 var MEET_API = "https://meet.googleapis.com/v2";
 var MEET_SCOPE = "https://www.googleapis.com/auth/meetings.space.readonly";
-var STATE_TTL_MS3 = 10 * 6e4;
+var STATE_TTL_MS4 = 10 * 6e4;
 var MAX_ENTRY_PAGES = 10;
 var MeetNeedsConsent = class extends Error {
   constructor() {
@@ -20685,7 +20984,7 @@ async function meetConsentUrl(db2, google, userId, appUrl, now) {
   await db2.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, created_at, expires_at)
     values (${state}, ${verifier}, ${appUrl}, ${userId}::uuid, ${scopes}::text[], ${now}::timestamptz,
-            ${new Date(now.getTime() + STATE_TTL_MS3)}::timestamptz)`;
+            ${new Date(now.getTime() + STATE_TTL_MS4)}::timestamptz)`;
   return authUrl(google, { state, challenge, scopes, loginHint: u2?.email });
 }
 async function meetGet(tokens3, userId, url, f2) {
@@ -20814,48 +21113,57 @@ function accountTokenV2(accountId, signingKey) {
 
 // supabase/functions/orbit-api/routes/integrations.ts
 var queued = (q) => json(200, q);
-async function googleAccount(ctx) {
-  const [a] = await ctx.db.sql`
-    select status, scopes, sync_state from orbit.integration_accounts
-     where user_id = ${ctx.userId}::uuid and provider = 'google'`;
-  return a;
+async function googleMailAccounts(ctx) {
+  const rows = await ctx.db.sql`
+    select id, status, scopes, sync_state from orbit.integration_accounts
+     where user_id = ${ctx.userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id`;
+  return rows.filter((a) => a.scopes.some((s) => s.endsWith("gmail.readonly")));
 }
-async function googleSync(ctx) {
-  const body3 = await readJson(ctx.req, { optional: true });
-  const mode = body3.mode ?? "incremental";
-  if (mode !== "backfill" && mode !== "incremental") throw badRequest("mode must be backfill or incremental");
+async function syncOneGoogle(ctx, acct, mode) {
   const userId = ctx.userId;
-  const acct = await googleAccount(ctx);
-  if (!acct?.scopes.some((s) => s.endsWith("gmail.readonly")))
-    return queued({ queued: false, reason: "not_connected" });
-  if (acct.status !== "active") return queued({ queued: false, reason: acct.status });
+  const accountId = acct.id;
   const q = sqlQueue(ctx.db);
   if (mode === "backfill") {
     const phase = acct.sync_state?.gmail?.backfill;
-    if (phase?.phase && phase.phase !== "complete")
-      return queued({ queued: false, reason: "already_running" });
+    if (phase?.phase && phase.phase !== "complete") return false;
     const id2 = await q.enqueue({
       kind: "sync.gmail.backfill",
       userId,
-      payload: phase?.phase === "complete" ? { phase: "recent", restart: true } : { phase: "recent" },
-      dedupeKey: `gmail-backfill:${userId}:manual:${slot(ctx.now())}`
+      payload: phase?.phase === "complete" ? { phase: "recent", restart: true, accountId } : { phase: "recent", accountId },
+      dedupeKey: `gmail-backfill:${userId}:${accountId}:manual:${slot(ctx.now())}`
     });
-    return queued(id2 === null ? { queued: false, reason: "already_running" } : { queued: true });
+    return id2 !== null;
   }
   const id = await q.enqueue({
     kind: "sync.gmail.incremental",
     userId,
-    payload: { reason: "manual" },
-    dedupeKey: `gmail-manual:${userId}:${slot(ctx.now())}`
+    payload: { reason: "manual", accountId },
+    dedupeKey: `gmail-manual:${userId}:${accountId}:${slot(ctx.now())}`
   });
   if (acct.scopes.some((s) => /calendar\.(readonly|events)$/.test(s)))
     await q.enqueue({
       kind: "sync.calendar",
       userId,
-      payload: { reason: "manual" },
-      dedupeKey: `calendar-manual:${userId}:${slot(ctx.now())}`
+      payload: { reason: "manual", accountId },
+      dedupeKey: `calendar-manual:${userId}:${accountId}:${slot(ctx.now())}`
     });
-  return queued(id === null ? { queued: false, reason: "already_running" } : { queued: true });
+  return id !== null;
+}
+async function googleSync(ctx) {
+  const body3 = await readJson(ctx.req, { optional: true });
+  const mode = body3.mode ?? "incremental";
+  if (mode !== "backfill" && mode !== "incremental") throw badRequest("mode must be backfill or incremental");
+  if (body3.accountId !== void 0 && !isUuid(body3.accountId)) throw badRequest("accountId must be an id");
+  const accounts = (await googleMailAccounts(ctx)).filter(
+    (a) => body3.accountId === void 0 || a.id === body3.accountId
+  );
+  if (!accounts.length) return queued({ queued: false, reason: "not_connected" });
+  const active = accounts.filter((a) => a.status === "active");
+  if (!active.length) return queued({ queued: false, reason: accounts[0].status });
+  let any = false;
+  for (const acct of active) if (await syncOneGoogle(ctx, acct, mode)) any = true;
+  return queued(any ? { queued: true } : { queued: false, reason: "already_running" });
 }
 function unipileFor(ctx) {
   return createUnipileSync({ fetch: ctx.fetch, apiKey: ctx.env.unipileKey, baseUrl: ctx.env.unipileBase });
@@ -20895,7 +21203,7 @@ async function linkedinConnectStart(ctx) {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status)
     values (${userId}::uuid, 'linkedin', 'connecting')
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when orbit.integration_accounts.status in ('active', 'parked')
                     then orbit.integration_accounts.status else 'connecting' end`;
   await ctx.db.sql`
@@ -21003,7 +21311,7 @@ async function linkedinSearch(ctx) {
 }
 
 // supabase/functions/orbit-api/routes/calls.ts
-var STATE_TTL_MS4 = 10 * 6e4;
+var STATE_TTL_MS5 = 10 * 6e4;
 var MAX_CALL_EVENTS = 10;
 var zoomNotSetUp = () => json(
   503,
@@ -21059,7 +21367,7 @@ async function zoomConnectStart(ctx) {
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, created_at, expires_at)
     values (${state}, ${verifier}, ${`${ctx.env.appUrl}/settings`}, ${ctx.userId}::uuid, ${[...ZOOM_SCOPES]}::text[],
-            ${now}::timestamptz, ${new Date(now.getTime() + STATE_TTL_MS4)}::timestamptz)`;
+            ${now}::timestamptz, ${new Date(now.getTime() + STATE_TTL_MS5)}::timestamptz)`;
   return json(200, { url: zoomAuthUrl(cfg, { state, challenge }) });
 }
 var settings = (ctx, outcome) => redirect(`${ctx.env.appUrl}/settings?zoom=${outcome}`);
@@ -21106,7 +21414,7 @@ async function zoomCallback(ctx) {
                                             token_secret_id, sync_state, last_error)
     values (${userId}::uuid, 'zoom', 'active', ${me2.email ?? null}, ${scopes}::text[], ${me2.id},
             ${stored2.refreshSecretId ?? null}::uuid, ${{ zoom }}::jsonb, null)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id) is null
                     then 'needs_reauth' else 'active' end,
       email = excluded.email,
@@ -21222,7 +21530,8 @@ async function zoomMeetings(ctx) {
 async function googleRow(ctx) {
   const [g] = await ctx.db.sql`
     select scopes, status, email from orbit.integration_accounts
-     where user_id = ${ctx.userId}::uuid and provider = 'google'`;
+     where user_id = ${ctx.userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
   return g;
 }
 async function meetRow(ctx) {
@@ -21282,7 +21591,7 @@ async function meetConnectStart(ctx) {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status, scopes)
     values (${userId}::uuid, 'google_meet', 'active', ${[MEET_SCOPE]}::text[])
-    on conflict (user_id, provider) do update set status = 'active', last_error = null`;
+    on conflict (user_id, provider) where provider <> 'google' do update set status = 'active', last_error = null`;
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, details)
     values (${userId}::uuid, 'user', 'meet.on', 'integration_accounts', ${{}}::jsonb)`;
@@ -22892,19 +23201,19 @@ function shortestPath(g, source2, target, maxHops, removedEdges, removedNodes, t
   return reconstruct(search5, target);
 }
 function hopsToTarget(g, target, maxHops) {
-  const back = /* @__PURE__ */ new Map();
+  const back2 = /* @__PURE__ */ new Map();
   for (const [u2, nbrs] of g.adj)
     for (const v of nbrs.keys()) {
-      const list11 = back.get(v);
+      const list11 = back2.get(v);
       if (list11) list11.push(u2);
-      else back.set(v, [u2]);
+      else back2.set(v, [u2]);
     }
   const out = /* @__PURE__ */ new Map([[target, 0]]);
   let frontier = [target];
   for (let h = 1; h <= maxHops && frontier.length; h++) {
     const next = [];
     for (const v of frontier)
-      for (const u2 of back.get(v) ?? [])
+      for (const u2 of back2.get(v) ?? [])
         if (!out.has(u2)) {
           out.set(u2, h);
           next.push(u2);
@@ -27738,6 +28047,8 @@ var PULL_TABLES = [
     cursor: "updated_at",
     filter: "t.is_networking and coalesce(t.last_at, t.created_at) > now() - interval '180 days'",
     sources: "t.provider <> all($providers::text[])",
+    // which Google account brought the thread in is the server's (replies, per-account sync), not the browser's
+    omit: ["account_id"],
     // LinkedIn threads carry their channel, as the browser's own LinkedIn reader writes them
     map: (r) => ({
       ...r,
@@ -27753,7 +28064,7 @@ var PULL_TABLES = [
     cursor: "updated_at",
     filter: "t.sent_at > now() - interval '180 days' and exists (select 1 from orbit.threads th where th.id = t.thread_id and th.is_networking)",
     sources: "t.provider <> all($providers::text[])",
-    omit: ["embedding"],
+    omit: ["embedding", "account_id"],
     map: (r) => ({
       ...r,
       direction: r.direction === "out" ? "outbound" : "inbound",
@@ -27775,6 +28086,7 @@ var PULL_TABLES = [
     table: "calendar_events",
     key: "id",
     cursor: "updated_at",
+    omit: ["account_id"],
     map: (r) => ({ ...r, externalEventId: r.externalId })
   },
   {
@@ -28059,7 +28371,7 @@ async function readEmail(deps2, userId, o, self) {
       subject: h.subject ?? null,
       at: Number.isNaN(when2.getTime()) ? deps2.now : when2,
       unread: labels2.includes("UNREAD"),
-      sentByMe: labels2.includes("SENT") || !!own2 && from.email === own2,
+      sentByMe: labels2.includes("SENT") || !!from.email && self.emails.has(from.email),
       automated: !from.email || isAutomatedSender(from.email, h, labels2, from.name) || isAtsSender(from.email)
     };
   }).filter((x) => !x.sentByMe && (o.includeAutomated || !x.automated));
@@ -28155,8 +28467,9 @@ async function readLinkedIn(deps2, userId, o) {
 async function listInbox(deps2, userId, body3) {
   const o = inboxOptions(body3);
   const [u2] = await deps2.db.sql`select email from orbit.users where id = ${userId}::uuid`;
+  const emails = new Set(await ownEmails(deps2.db, userId));
   const [email2, linkedin] = await Promise.all([
-    o.channel === "linkedin" ? Promise.resolve({ items: [], status: "skipped" }) : readEmail(deps2, userId, o, { email: u2?.email ?? null }),
+    o.channel === "linkedin" ? Promise.resolve({ items: [], status: "skipped" }) : readEmail(deps2, userId, o, { email: u2?.email ?? null, emails }),
     o.channel === "email" ? Promise.resolve({ items: [], status: "skipped", syncedAt: null }) : readLinkedIn(deps2, userId, o)
   ]);
   const items = [...email2.items, ...linkedin.items].sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).slice(0, o.limit);
@@ -28168,7 +28481,8 @@ async function list4(ctx) {
   const b = await body(ctx, true);
   const userId = ctx.userId;
   const [g] = await ctx.db.sql`
-    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
   const canRead = g?.status === "active" && (g.scopes ?? []).some((s) => s.endsWith("gmail.readonly"));
   let gmail;
   if (canRead) {
@@ -28313,7 +28627,7 @@ var mergeRoutes = {
 // supabase/functions/orbit-api/routes/messages.ts
 var FILL_THREADS_PER_MINUTE = 30;
 var FILL_THREADS_PER_DAY = 600;
-var refuse = (code, message) => new HttpError(409, code, message);
+var refuse2 = (code, message) => new HttpError(409, code, message);
 function threadIdsOf(b) {
   const v = b.threadIds;
   if (!Array.isArray(v) || !v.length) throw badRequest("threadIds is required");
@@ -28324,13 +28638,15 @@ function threadIdsOf(b) {
 async function fill(ctx) {
   const threadIds = threadIdsOf(await body(ctx));
   const userId = ctx.userId;
-  const [g] = await ctx.db.sql`
-    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
-  if (!g || g.status === "revoked" || !(g.scopes ?? []).some((s2) => s2.endsWith("gmail.readonly")))
-    throw refuse("not_connected", "connect Google to read this email");
-  if (g.status === "needs_reauth")
-    throw refuse("needs_reauth", "sign in with Google again to read this email");
-  if (g.status !== "active") throw refuse("not_connected", "connect Google to read this email");
+  const accounts = (await googleAccounts(ctx.db, userId)).filter(
+    (a) => a.scopes.some((s2) => s2.endsWith("gmail.readonly"))
+  );
+  const usable2 = accounts.filter((a) => a.status !== "revoked");
+  if (!usable2.length) throw refuse2("not_connected", "connect Google to read this email");
+  if (usable2.every((a) => a.status === "needs_reauth"))
+    throw refuse2("needs_reauth", "sign in with Google again to read this email");
+  if (!usable2.some((a) => a.status === "active"))
+    throw refuse2("not_connected", "connect Google to read this email");
   const threads = await threadsToFill(ctx.db, userId, threadIds);
   if (!threads.length) return json(200, { filled: 0, messages: [] });
   const s = ctx.services();
@@ -28358,13 +28674,24 @@ async function fill(ctx) {
       { "x-orbit-limit": minute ? "minute" : "day", ...minute ? { "retry-after": "30" } : {} }
     );
   }
-  const api = gmailApi(googleClient({ tokens: s.tokens, db: ctx.db, fetch: s.fetch }), userId);
-  let filled;
+  const primary = await primaryGoogleId(ctx.db, userId) ?? void 0;
+  const byAccount = /* @__PURE__ */ new Map();
+  for (const t of threads) {
+    const key2 = t.accountId ?? primary;
+    byAccount.set(key2, [...byAccount.get(key2) ?? [], t]);
+  }
+  const client = googleClient({ tokens: s.tokens, db: ctx.db, fetch: s.fetch });
+  const filled = { filled: 0, read: 0, messageIds: [] };
   try {
-    filled = await fillThreadBodies(ctx.db, api, userId, threads);
+    for (const [accountId, group] of byAccount) {
+      const one = await fillThreadBodies(ctx.db, gmailApi(client, userId, accountId), userId, group);
+      filled.filled += one.filled;
+      filled.read += one.read;
+      filled.messageIds.push(...one.messageIds);
+    }
   } catch (e) {
     if (e instanceof NeedsReauth)
-      throw refuse("needs_reauth", "sign in with Google again to read this email");
+      throw refuse2("needs_reauth", "sign in with Google again to read this email");
     if (e instanceof GoogleApiError) throw new HttpError(502, "gmail_unavailable", "Gmail did not answer");
     throw e;
   }
@@ -45664,7 +45991,7 @@ async function connectStart(ctx) {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status)
     values (${userId}::uuid, 'instagram', 'connecting')
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when orbit.integration_accounts.status in ('active', 'parked', 'needs_reauth', 'error')
                     then orbit.integration_accounts.status else 'connecting' end`;
   await patchSocialState(ctx.db, userId, "instagram", { replace });
@@ -45716,12 +46043,12 @@ async function keepOld(ctx) {
       released = true;
     } else if (!one.value) released = true;
   }
-  const back = previous && row?.social_account_id;
+  const back2 = previous && row?.social_account_id;
   await ctx.db.sql`
     update orbit.integration_accounts
-       set external_account_id = ${back ? previous : null},
-           status = ${back ? "active" : "needs_reauth"},
-           last_error = ${back ? null : "sign_in"}
+       set external_account_id = ${back2 ? previous : null},
+           status = ${back2 ? "active" : "needs_reauth"},
+           last_error = ${back2 ? null : "sign_in"}
      where user_id = ${userId}::uuid and provider = 'instagram'`;
   await patchSocialState(ctx.db, userId, "instagram", {
     pending: null,
@@ -45732,8 +46059,8 @@ async function keepOld(ctx) {
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, details)
     values (${userId}::uuid, 'user', 'instagram.kept_old', 'integration_accounts',
-            ${{ released, releasedAccountId: fresh, back: !!back }}::jsonb)`;
-  if (back)
+            ${{ released, releasedAccountId: fresh, back: !!back2 }}::jsonb)`;
+  if (back2)
     await sqlQueue(ctx.db).enqueue({
       kind: "sync.instagram",
       userId,
@@ -48526,7 +48853,7 @@ async function connectSourced(s, userId, who) {
   if (!out.ok) {
     if (out.ambiguous) {
       await mark("unconfirmed");
-      await audit3(s, userId, "linkedin.invite_unconfirmed", p2.id, {
+      await audit4(s, userId, "linkedin.invite_unconfirmed", p2.id, {
         error: out.error,
         chatId: person2.chatId
       });
@@ -48535,7 +48862,7 @@ async function connectSourced(s, userId, who) {
     const code = codeOf(out.error);
     if (code === "already_requested") await mark("sent");
     else await release2();
-    await audit3(s, userId, "linkedin.invite_refused", p2.id, {
+    await audit4(s, userId, "linkedin.invite_refused", p2.id, {
       error: out.error,
       code,
       chatId: person2.chatId
@@ -48546,7 +48873,7 @@ async function connectSourced(s, userId, who) {
     );
   }
   await mark("sent", out.invitationId);
-  await audit3(s, userId, "linkedin.invite", p2.id, {
+  await audit4(s, userId, "linkedin.invite", p2.id, {
     at: iso(now),
     via: keepId ? "note.kept" : "source.connect",
     note: false,
@@ -48574,7 +48901,7 @@ async function keepNote(s, userId, askedFor, personId, keep2) {
     throw new HttpError(409, "draft_not_keepable", "That message cannot be kept for later.");
   return d.id;
 }
-async function audit3(s, userId, action, personId, details) {
+async function audit4(s, userId, action, personId, details) {
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'user', ${action}, 'people', ${personId}, ${details}::jsonb)`;
@@ -49128,9 +49455,10 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
            counts, (counts is not null and counts_at >= changed_at) as fresh
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db2.sql`
-    select provider, status, email, scopes, external_account_id is not null as linked, sync_state,
+    select id, is_primary, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
            last_synced_at, last_error, watch_expires_at
-      from orbit.integration_accounts where user_id = ${userId}::uuid order by provider`,
+      from orbit.integration_accounts where user_id = ${userId}::uuid
+     order by provider, is_primary desc, created_at, id`,
     db2.sql`
     select coalesce(onboarding->>'completed_at', '') <> '' as onboarded from orbit.users where id = ${userId}::uuid`
   ]);
@@ -49141,6 +49469,9 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
     return {
       // LinkedIn's first full pass is still bringing connections in (a later refresh walks known people again)
       ...a.provider === "linkedin" ? { importing: !!li && !li.syncedAt && typeof li.stage === "string" && li.stage !== "done" } : {},
+      // the account's own id (a student may have several Google accounts) and whether it is the one they signed in with
+      id: a.id,
+      isPrimary: a.is_primary,
       provider: a.provider,
       status: a.status,
       email: a.email,
@@ -49661,7 +49992,7 @@ var shape = (table, row) => {
   const t = PULL_BY_NAME.get(table);
   return row && t ? shapeRow(t, row) : row;
 };
-async function audit4(db2, userId, action, table, id, fields = []) {
+async function audit5(db2, userId, action, table, id, fields = []) {
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'user', ${action}, ${table}, ${id}, ${{ fields }}::jsonb)`;
@@ -49735,7 +50066,7 @@ async function write(db2, userId, spec, id, row, dropped = []) {
       [id, userId, ...params]
     );
     if (!r2) throw new ChangeError("not_found", `${spec.table} ${id} was not found`);
-    await audit4(
+    await audit5(
       db2,
       userId,
       "sync.update",
@@ -49754,7 +50085,7 @@ async function write(db2, userId, spec, id, row, dropped = []) {
     [id, userId, ...params]
   );
   await spec.afterInsert?.(db2, userId, id, values);
-  await audit4(
+  await audit5(
     db2,
     userId,
     "sync.insert",
@@ -49769,7 +50100,7 @@ async function remove(db2, userId, spec, id) {
   const sql = spec.del === "soft" ? `update orbit.${spec.table} set deleted_at = now() where ${spec.key} = $1::uuid and user_id = $2::uuid and deleted_at is null returning 1` : `delete from orbit.${spec.table} where ${spec.key} = $1::uuid and user_id = $2::uuid returning 1`;
   const rows = await db2.query(sql, [id, userId]);
   if (!rows.length) throw new ChangeError("not_found", `${spec.table} ${id} was not found`);
-  await audit4(db2, userId, "sync.delete", spec.table, id);
+  await audit5(db2, userId, "sync.delete", spec.table, id);
   return void 0;
 }
 var DISMISSED = /* @__PURE__ */ new Set(["discarded", "cancelled"]);
@@ -49813,7 +50144,7 @@ async function pushDraft(db2, userId, id, row) {
     throw new ChangeError("conflict", `the draft is already ${cur.status}`);
   }
   const changed = ["status", "subject", "body", "channel"].filter((k) => k in row);
-  await audit4(db2, userId, "sync.update", "drafts", id, changed);
+  await audit5(db2, userId, "sync.update", "drafts", id, changed);
   if (body3 !== void 0)
     await recordDraftEdit(db2, r.row);
   return shape("drafts", r.row);
@@ -49832,7 +50163,7 @@ async function pushEdit(db2, userId, id, row) {
   if (!p2.success) throw new ChangeError("invalid", p2.error.issues[0]?.message ?? "invalid edit");
   const r = await pushDraftEdit(db2, userId, id, p2.data);
   if (!r) throw new ChangeError("not_found", `draft_edits ${id} was not found`);
-  await audit4(db2, userId, "sync.insert", "draft_edits", id, ["before", "after"]);
+  await audit5(db2, userId, "sync.insert", "draft_edits", id, ["before", "after"]);
   return r;
 }
 
@@ -51108,7 +51439,7 @@ var warmupRoutes = {
 };
 
 // supabase/functions/orbit-api/routes/x.ts
-var STATE_TTL_MS5 = 10 * 6e4;
+var STATE_TTL_MS6 = 10 * 6e4;
 function notSetUp(missing) {
   return json(
     503,
@@ -51144,14 +51475,14 @@ async function xConnectStart(ctx) {
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, created_at, expires_at)
     values (${state}, ${verifier}, ${`${ctx.env.appUrl}/settings`}, ${userId}::uuid, ${X_SCOPES}::text[],
-            ${now}::timestamptz, ${new Date(now.getTime() + STATE_TTL_MS5)}::timestamptz)`;
+            ${now}::timestamptz, ${new Date(now.getTime() + STATE_TTL_MS6)}::timestamptz)`;
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, details)
     values (${userId}::uuid, 'user', 'x.consent', 'integration_accounts', ${consent}::jsonb)`;
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status, sync_state)
     values (${userId}::uuid, 'x', 'connecting', ${{ x: { consent } }}::jsonb)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when orbit.integration_accounts.status = 'active' then 'active' else 'connecting' end,
       sync_state = jsonb_set(coalesce(orbit.integration_accounts.sync_state, '{}'::jsonb), '{x}',
                              coalesce(orbit.integration_accounts.sync_state->'x', '{}'::jsonb)
@@ -51223,7 +51554,7 @@ async function xCallback(ctx) {
                                               sync_state, last_error)
       values (${userId}::uuid, 'x', 'active', ${scopes}::text[], ${me2.id}, ${stored2.refreshSecretId ?? null}::uuid,
               ${{ x }}::jsonb, null)
-      on conflict (user_id, provider) do update set
+      on conflict (user_id, provider) where provider <> 'google' do update set
         status = case when coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id) is null
                       then 'needs_reauth' else 'active' end,
         scopes = excluded.scopes,
@@ -51319,6 +51650,8 @@ var ROUTES = {
   "/account/export": { method: "POST", auth: true, run: accountExport },
   "/account/delete": { method: "POST", auth: true, run: accountDelete },
   ...INTEGRATION_ROUTES,
+  // several Google accounts per student: add (consent screen) and disconnect
+  ...GOOGLE_ACCOUNT_ROUTES,
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,

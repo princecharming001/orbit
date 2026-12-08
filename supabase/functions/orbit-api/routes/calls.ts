@@ -188,7 +188,7 @@ export async function zoomCallback(ctx: Ctx): Promise<Response> {
                                             token_secret_id, sync_state, last_error)
     values (${userId}::uuid, 'zoom', 'active', ${me.email ?? null}, ${scopes}::text[], ${me.id},
             ${stored.refreshSecretId ?? null}::uuid, ${{ zoom }}::jsonb, null)
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id) is null
                     then 'needs_reauth' else 'active' end,
       email = excluded.email,
@@ -319,7 +319,8 @@ export async function zoomMeetings(ctx: Ctx): Promise<Response> {
 async function googleRow(ctx: Ctx) {
   const [g] = await ctx.db.sql<{ scopes: string[]; status: string; email: string | null }>`
     select scopes, status, email from orbit.integration_accounts
-     where user_id = ${ctx.userId!}::uuid and provider = 'google'`;
+     where user_id = ${ctx.userId!}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
   return g;
 }
 
@@ -397,7 +398,7 @@ export async function meetConnectStart(ctx: Ctx): Promise<Response> {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status, scopes)
     values (${userId}::uuid, 'google_meet', 'active', ${[MEET_SCOPE]}::text[])
-    on conflict (user_id, provider) do update set status = 'active', last_error = null`;
+    on conflict (user_id, provider) where provider <> 'google' do update set status = 'active', last_error = null`;
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, details)
     values (${userId}::uuid, 'user', 'meet.on', 'integration_accounts', ${{}}::jsonb)`;

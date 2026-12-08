@@ -9,9 +9,9 @@ import { type CalendarPage, calendarApi } from '../../_shared/calendar.ts';
 import { NeedsReauth } from '../../_shared/google.ts';
 import { GoogleApiError } from '../../_shared/googleApi.ts';
 import { ingestEvents } from '../../_shared/ingest/calendar.ts';
-import { loadAccount, patchSyncState } from '../../_shared/ingest/util.ts';
+import { patchSyncState } from '../../_shared/ingest/util.ts';
 import type { JobHandler } from '../worker.ts';
-import { googleFor, type HandlerDeps, JobSkipped, LONG_VT_SEC } from './deps.ts';
+import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
 const DAY = 86_400_000;
 const PAGES_MAX = 20;
@@ -20,14 +20,12 @@ export function calendarHandlers(deps: HandlerDeps): Record<string, JobHandler> 
   const google = googleFor(deps);
   return {
     'sync.calendar': async (job, ctx) => {
-      const userId = job.userId;
-      if (!userId) throw new JobSkipped('no_user');
-      const acct = await loadAccount(ctx.db, userId, 'google');
-      if (!acct) throw new JobSkipped('not_connected');
+      // the Google account this job is for (payload.accountId; the primary when it names none)
+      const { userId, acct } = await jobAccount(job, ctx);
       if (acct.status !== 'active') throw new JobSkipped(acct.status);
       if (!acct.scopes.some((s) => /calendar\.(readonly|events)$/.test(s)))
         throw new JobSkipped('missing_scope');
-      const api = calendarApi(google(ctx.db), userId);
+      const api = calendarApi(google(ctx.db), userId, acct.id);
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
       const now = ctx.now();
       const saved = acct.syncState.calendar?.syncToken;
@@ -60,7 +58,14 @@ export function calendarHandlers(deps: HandlerDeps): Record<string, JobHandler> 
             throw e;
           }
           const r = await ingestEvents(
-            { db: ctx.db, queue: ctx.queue, userId, now, jobKey: `calendar:${job.msgId}:${i}` },
+            {
+              db: ctx.db,
+              queue: ctx.queue,
+              userId,
+              accountId: acct.id,
+              now,
+              jobKey: `calendar:${job.msgId}:${i}`,
+            },
             page.items ?? [],
           );
           events += r.stored + r.cancelled;
@@ -84,7 +89,7 @@ export function calendarHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           ...(full ? { fullSyncAt: now.toISOString() } : {}),
           lastEvents: events,
         },
-        { lastSyncedAt: now, lastError: null },
+        { lastSyncedAt: now, lastError: null, accountId: acct.id },
       );
       // past PAGES_MAX pages (50,000 events) the rest of the window is left unread and no sync token is saved,
       // so the next run reads the window again from the start

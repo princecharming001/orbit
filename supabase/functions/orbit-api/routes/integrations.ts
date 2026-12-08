@@ -20,6 +20,7 @@ import type {
   QueuedResponse,
 } from '@orbit/core/server/api';
 import { accountTokenV2 } from '../../_shared/accountToken.ts';
+import { isUuid } from '../../_shared/crypto.ts';
 import { badRequest, HttpError, json, readJson, unconfigured } from '../../_shared/http.ts';
 import { slot } from '../../_shared/ingest/util.ts';
 import { createUnipileSync } from '../../_shared/providers/unipileSync.ts';
@@ -29,53 +30,79 @@ import type { Ctx } from '../api.ts';
 
 const queued = (q: QueuedResponse) => json(200, q);
 
-async function googleAccount(ctx: Ctx) {
-  const [a] = await ctx.db.sql<{
-    status: string;
-    scopes: string[];
-    sync_state: Record<string, Record<string, unknown>>;
-  }>`
-    select status, scopes, sync_state from orbit.integration_accounts
-     where user_id = ${ctx.userId!}::uuid and provider = 'google'`;
-  return a;
+type GoogleSyncRow = {
+  id: string;
+  status: string;
+  scopes: string[];
+  sync_state: Record<string, Record<string, unknown>> | null;
+};
+
+/** The student's Google accounts with mail, the primary first. */
+async function googleMailAccounts(ctx: Ctx): Promise<GoogleSyncRow[]> {
+  const rows = await ctx.db.sql<GoogleSyncRow>`
+    select id, status, scopes, sync_state from orbit.integration_accounts
+     where user_id = ${ctx.userId!}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id`;
+  return rows.filter((a) => a.scopes.some((s) => s.endsWith('gmail.readonly')));
 }
 
-export async function googleSync(ctx: Ctx): Promise<Response> {
-  const body = (await readJson(ctx.req, { optional: true })) as Partial<GoogleSyncRequest>;
-  const mode = body.mode ?? 'incremental';
-  if (mode !== 'backfill' && mode !== 'incremental') throw badRequest('mode must be backfill or incremental');
+/** One account's sync: true when a job was queued (false: one is already running or queued). */
+async function syncOneGoogle(
+  ctx: Ctx,
+  acct: GoogleSyncRow,
+  mode: 'backfill' | 'incremental',
+): Promise<boolean> {
   const userId = ctx.userId!;
-  const acct = await googleAccount(ctx);
-  if (!acct?.scopes.some((s) => s.endsWith('gmail.readonly')))
-    return queued({ queued: false, reason: 'not_connected' });
-  if (acct.status !== 'active') return queued({ queued: false, reason: acct.status });
+  const accountId = acct.id;
   const q = sqlQueue(ctx.db);
   if (mode === 'backfill') {
     const phase = acct.sync_state?.gmail?.backfill as { phase?: string } | undefined;
-    if (phase?.phase && phase.phase !== 'complete')
-      return queued({ queued: false, reason: 'already_running' });
+    if (phase?.phase && phase.phase !== 'complete') return false;
     const id = await q.enqueue({
       kind: 'sync.gmail.backfill',
       userId,
-      payload: phase?.phase === 'complete' ? { phase: 'recent', restart: true } : { phase: 'recent' },
-      dedupeKey: `gmail-backfill:${userId}:manual:${slot(ctx.now())}`,
+      payload:
+        phase?.phase === 'complete'
+          ? { phase: 'recent', restart: true, accountId }
+          : { phase: 'recent', accountId },
+      dedupeKey: `gmail-backfill:${userId}:${accountId}:manual:${slot(ctx.now())}`,
     });
-    return queued(id === null ? { queued: false, reason: 'already_running' } : { queued: true });
+    return id !== null;
   }
   const id = await q.enqueue({
     kind: 'sync.gmail.incremental',
     userId,
-    payload: { reason: 'manual' },
-    dedupeKey: `gmail-manual:${userId}:${slot(ctx.now())}`,
+    payload: { reason: 'manual', accountId },
+    dedupeKey: `gmail-manual:${userId}:${accountId}:${slot(ctx.now())}`,
   });
   if (acct.scopes.some((s) => /calendar\.(readonly|events)$/.test(s)))
     await q.enqueue({
       kind: 'sync.calendar',
       userId,
-      payload: { reason: 'manual' },
-      dedupeKey: `calendar-manual:${userId}:${slot(ctx.now())}`,
+      payload: { reason: 'manual', accountId },
+      dedupeKey: `calendar-manual:${userId}:${accountId}:${slot(ctx.now())}`,
     });
-  return queued(id === null ? { queued: false, reason: 'already_running' } : { queued: true });
+  return id !== null;
+}
+
+/**
+ * POST /google/sync {mode, accountId?}: one job per Google account that is connected and working. Without `accountId`
+ * every account is synced; with it, only that one.
+ */
+export async function googleSync(ctx: Ctx): Promise<Response> {
+  const body = (await readJson(ctx.req, { optional: true })) as Partial<GoogleSyncRequest>;
+  const mode = body.mode ?? 'incremental';
+  if (mode !== 'backfill' && mode !== 'incremental') throw badRequest('mode must be backfill or incremental');
+  if (body.accountId !== undefined && !isUuid(body.accountId)) throw badRequest('accountId must be an id');
+  const accounts = (await googleMailAccounts(ctx)).filter(
+    (a) => body.accountId === undefined || a.id === body.accountId,
+  );
+  if (!accounts.length) return queued({ queued: false, reason: 'not_connected' });
+  const active = accounts.filter((a) => a.status === 'active');
+  if (!active.length) return queued({ queued: false, reason: accounts[0]!.status });
+  let any = false;
+  for (const acct of active) if (await syncOneGoogle(ctx, acct, mode)) any = true;
+  return queued(any ? { queued: true } : { queued: false, reason: 'already_running' });
 }
 
 function unipileFor(ctx: Ctx) {
@@ -120,7 +147,7 @@ export async function linkedinConnectStart(ctx: Ctx): Promise<Response> {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status)
     values (${userId}::uuid, 'linkedin', 'connecting')
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when orbit.integration_accounts.status in ('active', 'parked')
                     then orbit.integration_accounts.status else 'connecting' end`;
   await ctx.db.sql`

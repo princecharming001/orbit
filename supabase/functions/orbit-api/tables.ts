@@ -154,6 +154,8 @@ export const PULL_TABLES: PullTable[] = [
     cursor: 'updated_at',
     filter: "t.is_networking and coalesce(t.last_at, t.created_at) > now() - interval '180 days'",
     sources: 't.provider <> all($providers::text[])',
+    // which Google account brought the thread in is the server's (replies, per-account sync), not the browser's
+    omit: ['account_id'],
     // LinkedIn threads carry their channel, as the browser's own LinkedIn reader writes them
     map: (r) => ({
       ...r,
@@ -170,7 +172,7 @@ export const PULL_TABLES: PullTable[] = [
     filter:
       "t.sent_at > now() - interval '180 days' and exists (select 1 from orbit.threads th where th.id = t.thread_id and th.is_networking)",
     sources: 't.provider <> all($providers::text[])',
-    omit: ['embedding'],
+    omit: ['embedding', 'account_id'],
     map: (r) => ({
       ...r,
       direction: r.direction === 'out' ? 'outbound' : 'inbound',
@@ -192,6 +194,7 @@ export const PULL_TABLES: PullTable[] = [
     table: 'calendar_events',
     key: 'id',
     cursor: 'updated_at',
+    omit: ['account_id'],
     map: (r) => ({ ...r, externalEventId: r.externalId }),
   },
   {
