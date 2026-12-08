@@ -882,7 +882,10 @@ describe('what the rest of the server reads from the accounts', () => {
     const row = (status: string, phase?: string) => ({
       provider: 'google' as const,
       status,
-      sync_state: (phase ? { gmail: { backfill: { phase } } } : {}) as Record<string, Record<string, unknown>>,
+      sync_state: (phase ? { gmail: { backfill: { phase } } } : {}) as Record<
+        string,
+        Record<string, unknown>
+      >,
     });
     expect(worstGoogle([row('active', 'complete'), row('needs_reauth')])!.status).toBe('needs_reauth');
     expect(worstGoogle([row('active', 'complete'), row('error')])!.status).toBe('error');
