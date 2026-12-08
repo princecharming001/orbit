@@ -19,9 +19,7 @@ import {
   promiseText,
   relTime,
   STAGE_LABELS,
-  TIE_BAND_LABELS,
   TOUCHPOINT_LABELS,
-  tieBand,
   withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -742,12 +740,6 @@ export function PersonPage() {
               )}
               {/* plan 43 §3.4: their Instagram and X handles, for the sources in use */}
               <SocialHandles user={user} person={person} />
-              <span
-                className="inline-flex items-center gap-1.5 whitespace-nowrap"
-                title={`How well you know them, from how often and how recently you have emailed, met and written notes: ${Math.round(person.strength * 100)} of 100. It grows as you talk.`}
-              >
-                How close: {closenessWord(person.strength)}
-              </span>
               <span className="whitespace-nowrap">{lastTouchLabel(person, tps, chat)}</span>
             </div>
             {chat && (chat.stage === 'scheduled' || nextEvent) && (
@@ -1563,11 +1555,6 @@ function AddFact({ personId, userId }: { personId: string; userId: string }) {
       </Button>
     </div>
   );
-}
-
-/** Closeness in words: the same band the closeness card names (Faint, Light, Warm, Strong, Close). */
-export function closenessWord(v: number): string {
-  return TIE_BAND_LABELS[tieBand(Math.round(v * 100))];
 }
 
 /**
