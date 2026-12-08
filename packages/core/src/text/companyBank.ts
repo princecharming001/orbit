@@ -1311,7 +1311,7 @@ const SECTORS: [string, string[]][] = [
       'Shake Shack|shakeshack.com',
       'In-N-Out|in-n-out.com',
       'Panera|panerabread.com',
-      'Yum! Brands|yum.com',
+      'Yum Brands|yum.com',
       'Darden|darden.com',
       'HelloFresh|hellofresh.com',
       'Grubhub|grubhub.com',
