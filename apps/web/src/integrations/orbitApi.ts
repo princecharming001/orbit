@@ -59,6 +59,9 @@ import type {
   GoalsListResponse,
   GoalUpsertRequest,
   GoalUpsertResponse,
+  GoogleAddStartRequest,
+  GoogleAddStartResponse,
+  GoogleDisconnectRequest,
   GoogleSyncRequest,
   IdRequest,
   InboxListRequest,
@@ -193,6 +196,10 @@ export interface SessionResponse {
 
 /** One integration as /sync/status reports it. */
 export interface SyncIntegration {
+  /** the row's own id: a student may have several Google accounts (an older server does not send it) */
+  id?: string;
+  /** Google only: the account the student signed in with, the one Orbit sends from (an older server does not say) */
+  isPrimary?: boolean;
   provider: string;
   status: string;
   email: string | null;
@@ -204,6 +211,39 @@ export interface SyncIntegration {
   backfill: { phase: string | null; done: number; total: number | null } | null;
   /** LinkedIn only: its first full pass is still bringing connections in */
   importing?: boolean;
+}
+
+/** The Google rows of a /sync/status answer, the primary first. */
+export function googleRows(rows: readonly SyncIntegration[] | undefined): SyncIntegration[] {
+  const g = (rows ?? []).filter((i) => i.provider === 'google');
+  return [...g.filter((i) => i.isPrimary), ...g.filter((i) => !i.isPrimary)];
+}
+
+/** The account the student signed in with: the row marked primary, else the first (an older server marks none). */
+export function primaryGoogle(rows: readonly SyncIntegration[] | undefined): SyncIntegration | undefined {
+  return googleRows(rows)[0];
+}
+
+const GOOGLE_BROKEN = ['needs_reauth', 'error'];
+const PHASE_RANK: Record<string, number> = { recent: 0, deep: 1, complete: 2 };
+
+/**
+ * The Google row that stands for the whole connection: one that needs signing in again (or is in error) comes first,
+ * then the one furthest from done, else the primary. With one account it is that account.
+ */
+export function worstGoogle(rows: readonly SyncIntegration[] | undefined): SyncIntegration | undefined {
+  const g = googleRows(rows);
+  const live = g.filter((i) => i.status !== 'revoked');
+  const pool = live.length ? live : g;
+  const broken =
+    pool.find((i) => i.status === GOOGLE_BROKEN[0]) ?? pool.find((i) => i.status === GOOGLE_BROKEN[1]);
+  if (broken) return broken;
+  // an account with no mail permission has no mail to wait for
+  const rank = (i: SyncIntegration) =>
+    (i.scopes ?? []).some((x) => x.endsWith('gmail.readonly'))
+      ? (PHASE_RANK[i.backfill?.phase ?? 'recent'] ?? 0)
+      : 2;
+  return pool.reduce<SyncIntegration | undefined>((w, i) => (!w || rank(i) < rank(w) ? i : w), undefined);
 }
 
 /** POST /sync/status */
@@ -403,6 +443,9 @@ export interface ApiRoutes {
   '/account/export': [Record<string, never>, { exportedAt: string; format: string; data: unknown }];
   '/account/delete': [{ confirm: 'DELETE' }, { deleted: boolean }];
   '/google/sync': [GoogleSyncRequest, QueuedResponse];
+  // more Google accounts for one Orbit account: the consent screen's address, and letting one go (not the sign-in one)
+  '/google/accounts/add/start': [GoogleAddStartRequest, GoogleAddStartResponse];
+  '/google/accounts/disconnect': [GoogleDisconnectRequest, { ok: true }];
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
   '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
   '/linkedin/search': [

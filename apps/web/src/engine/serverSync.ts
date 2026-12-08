@@ -44,10 +44,13 @@ import { buildId, reportError } from '../errorReport';
 import {
   accountUser,
   callApi,
+  googleRows,
   isAccountMode,
   isSignedIn,
   type PushChange,
+  primaryGoogle,
   type SyncStatus,
+  worstGoogle,
 } from '../integrations/orbitApi';
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activity';
@@ -1608,9 +1611,17 @@ export async function refreshSyncStatus(): Promise<SyncStatus | undefined> {
   return r.value;
 }
 
-/** The Google integration as the server sees it. */
+/**
+ * The Google integration as the server sees it. A student may have connected several Google accounts: this is the one
+ * that stands for them (one that needs signing in again first, else the primary), and with one account it is that one.
+ */
 export function googleStatus(s: SyncStatus | undefined = lastStatus) {
-  return s?.integrations?.find((i) => i.provider === 'google');
+  return worstGoogle(s?.integrations);
+}
+
+/** The account the student signed in with, the only one Orbit sends from (what sending and replying ask about). */
+export function primaryGoogleStatus(s: SyncStatus | undefined = lastStatus) {
+  return primaryGoogle(s?.integrations);
 }
 
 /**
@@ -1619,7 +1630,8 @@ export function googleStatus(s: SyncStatus | undefined = lastStatus) {
  * server yet the account's Google counts as connected, as it was at sign-in.
  */
 export function googleSignedOut(s: SyncStatus | undefined = lastStatus): boolean {
-  const g = googleStatus(s);
+  // the account that sends and replies: another account of the student that needs signing in again is Settings' to say
+  const g = primaryGoogleStatus(s);
   return !!g && ['needs_reauth', 'revoked', 'error'].includes(g.status);
 }
 
@@ -1659,10 +1671,16 @@ export async function freshLinkedinStatus(
   return fresh ? { status: linkedinStatus(fresh)?.status, asked: true } : { status: kept, asked: false };
 }
 
-/** Google's import has finished (both the recent and the older email are in). */
+/** Google's import has finished (both the recent and the older email are in), for every account connected. */
 export function backfillDone(s: SyncStatus | undefined): boolean {
-  const phase = googleStatus(s)?.backfill?.phase;
-  return !!phase && phase !== 'recent' && phase !== 'deep';
+  const rows = googleRows(s?.integrations);
+  return (
+    rows.length > 0 &&
+    rows.every((i) => {
+      const phase = i.backfill?.phase;
+      return !!phase && phase !== 'recent' && phase !== 'deep';
+    })
+  );
 }
 
 // ---- the loop -------------------------------------------------------------------------------------------------------

@@ -132,7 +132,7 @@ async function connectStart(ctx: Ctx): Promise<Response> {
   await ctx.db.sql`
     insert into orbit.integration_accounts (user_id, provider, status)
     values (${userId}::uuid, 'instagram', 'connecting')
-    on conflict (user_id, provider) do update set
+    on conflict (user_id, provider) where provider <> 'google' do update set
       status = case when orbit.integration_accounts.status in ('active', 'parked', 'needs_reauth', 'error')
                     then orbit.integration_accounts.status else 'connecting' end`;
   await patchSocialState(ctx.db, userId, 'instagram', { replace });

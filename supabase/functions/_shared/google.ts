@@ -63,14 +63,15 @@ export async function pkcePair(): Promise<{ verifier: string; challenge: string 
 
 export function authUrl(
   cfg: Pick<GoogleConfig, 'clientId' | 'redirectUri'>,
-  p: { state: string; challenge: string; scopes: string[]; loginHint?: string },
+  p: { state: string; challenge: string; scopes: string[]; loginHint?: string; selectAccount?: boolean },
 ): string {
   const q = new URLSearchParams({
     client_id: cfg.clientId,
     redirect_uri: cfg.redirectUri,
     response_type: 'code',
     access_type: 'offline',
-    prompt: 'consent',
+    // adding another account must let the student pick which one, not reuse the one signed in to the browser
+    prompt: p.selectAccount ? 'consent select_account' : 'consent',
     include_granted_scopes: 'true',
     code_challenge_method: 'S256',
     code_challenge: p.challenge,
@@ -180,42 +181,67 @@ export async function revokeToken(cfg: Pick<GoogleConfig, 'fetch'>, token: strin
 }
 
 export interface TokenSource {
-  /** An access token for the user's Google account; throws NeedsReauth when it must be reconnected. */
-  accessToken(userId: string): Promise<string>;
+  /**
+   * An access token for one of the user's Google accounts (their primary when none is named); throws NeedsReauth when
+   * it must be reconnected.
+   */
+  accessToken(userId: string, accountId?: string): Promise<string>;
   /** Drops the cached token (after a 401 from Google). */
-  invalidate(userId: string): void;
+  invalidate(userId: string, accountId?: string): void;
 }
 
+type TokenRow = {
+  id: string;
+  token_secret_id: string | null;
+  status: string;
+};
+
 /**
- * Access tokens per user, minted from the refresh token in Vault and cached for their lifetime minus 5 minutes.
- * On `invalid_grant` the account is marked needs_reauth so the chat's Setup line asks to reconnect.
+ * Access tokens per Google account, minted from the refresh token in Vault and cached for their lifetime minus 5
+ * minutes. On `invalid_grant` that one account is marked needs_reauth so the chat's Setup line asks to reconnect;
+ * the student's other accounts go on working.
  */
 export function googleTokenSource(cfg: GoogleConfig, deps: { db: Db; vault: Vault }): TokenSource {
+  // keyed by account id; the account that is named by no id is the primary, found once per user and remembered
   const cache = new Map<string, { token: string; until: number }>();
+  const primaryOf = new Map<string, string>();
   const clock = () => (cfg.now ?? (() => new Date()))().getTime();
+  const keyOf = (userId: string, accountId?: string) => accountId ?? primaryOf.get(userId);
   return {
-    invalidate: (userId) => {
-      cache.delete(userId);
+    invalidate: (userId, accountId) => {
+      const key = keyOf(userId, accountId);
+      if (key) cache.delete(key);
+      if (!accountId) primaryOf.delete(userId);
     },
-    async accessToken(userId) {
-      const hit = cache.get(userId);
+    async accessToken(userId, accountId) {
+      const known = keyOf(userId, accountId);
+      const hit = known ? cache.get(known) : undefined;
       if (hit && hit.until > clock()) return hit.token;
-      const [acct] = await deps.db.sql<{ token_secret_id: string | null; status: string }>`
-        select token_secret_id, status from orbit.integration_accounts
-         where user_id = ${userId}::uuid and provider = 'google'`;
+      const [acct] = accountId
+        ? await deps.db.sql<TokenRow>`
+            select id, token_secret_id, status from orbit.integration_accounts
+             where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'`
+        : await deps.db.sql<TokenRow>`
+            select id, token_secret_id, status from orbit.integration_accounts
+             where user_id = ${userId}::uuid and provider = 'google'
+             order by is_primary desc, created_at, id limit 1`;
+      if (acct && !accountId) primaryOf.set(userId, acct.id);
       if (!acct?.token_secret_id || acct.status === 'needs_reauth' || acct.status === 'revoked')
         throw new NeedsReauth();
       const refresh = await deps.vault.get(acct.token_secret_id);
       if (!refresh) throw new NeedsReauth();
       try {
         const t = await refreshAccessToken(cfg, refresh);
-        cache.set(userId, { token: t.access_token, until: clock() + Math.max(0, t.expires_in - 300) * 1000 });
+        cache.set(acct.id, {
+          token: t.access_token,
+          until: clock() + Math.max(0, t.expires_in - 300) * 1000,
+        });
         return t.access_token;
       } catch (e) {
         if (e instanceof NeedsReauth)
           await deps.db.sql`
             update orbit.integration_accounts set status = 'needs_reauth', last_error = 'invalid_grant'
-             where user_id = ${userId}::uuid and provider = 'google'`;
+             where id = ${acct.id}::uuid`;
         throw e;
       }
     },

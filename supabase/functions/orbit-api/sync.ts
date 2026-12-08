@@ -73,6 +73,8 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
            counts, (counts is not null and counts_at >= changed_at) as fresh
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db.sql<{
+      id: string;
+      is_primary: boolean;
       provider: string;
       status: string;
       email: string | null;
@@ -83,9 +85,10 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       last_error: string | null;
       watch_expires_at: Date | null;
     }>`
-    select provider, status, email, scopes, external_account_id is not null as linked, sync_state,
+    select id, is_primary, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
            last_synced_at, last_error, watch_expires_at
-      from orbit.integration_accounts where user_id = ${userId}::uuid order by provider`,
+      from orbit.integration_accounts where user_id = ${userId}::uuid
+     order by provider, is_primary desc, created_at, id`,
     db.sql<{ onboarded: boolean }>`
     select coalesce(onboarding->>'completed_at', '') <> '' as onboarded from orbit.users where id = ${userId}::uuid`,
   ]);
@@ -98,6 +101,9 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       ...(a.provider === 'linkedin'
         ? { importing: !!li && !li.syncedAt && typeof li.stage === 'string' && li.stage !== 'done' }
         : {}),
+      // the account's own id (a student may have several Google accounts) and whether it is the one they signed in with
+      id: a.id,
+      isPrimary: a.is_primary,
       provider: a.provider,
       status: a.status,
       email: a.email,

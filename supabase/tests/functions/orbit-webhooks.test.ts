@@ -92,11 +92,14 @@ describe('Gmail push', () => {
     expect((await send()).status).toBe(204);
     const q = await jobs('orbit_sync');
     expect(q).toHaveLength(1);
+    // the job names the Google account it is for, and so does its key (history ids of two mailboxes are unrelated)
+    const [acct] = await t.db.sql<{ id: string }>`
+      select id from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'google'`;
     expect(q[0]!.message).toMatchObject({
       kind: 'sync.gmail.incremental',
       userId: u,
-      payload: { historyId: '777' },
-      dedupeKey: `gmail:${u}:777`,
+      payload: { historyId: '777', accountId: acct!.id },
+      dedupeKey: `gmail:${acct!.id}:777`,
     });
   });
 

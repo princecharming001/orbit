@@ -56,14 +56,26 @@ export async function threadsToFill(
   db: Db,
   userId: string,
   threadIds: string[],
-): Promise<{ id: string; externalId: string }[]> {
+  account?: FillAccount,
+): Promise<{ id: string; externalId: string; accountId: string | null }[]> {
   if (!threadIds.length) return [];
-  const rows = await db.sql<{ id: string; external_id: string }>`
-    select t.id, t.external_id from orbit.threads t
+  const rows = await db.sql<{ id: string; external_id: string; account_id: string | null }>`
+    select t.id, t.external_id, t.account_id from orbit.threads t
      where t.user_id = ${userId}::uuid and t.id = any(${threadIds}::uuid[]) and t.provider = 'gmail' and t.is_networking
+       and (${account?.id ?? null}::uuid is null or t.account_id = ${account?.id ?? null}::uuid
+            or (${account?.primary ?? false}::boolean and t.account_id is null))
        and exists (select 1 from orbit.messages m
                     where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
-  return rows.map((r) => ({ id: r.id, externalId: r.external_id }));
+  return rows.map((r) => ({ id: r.id, externalId: r.external_id, accountId: r.account_id }));
+}
+
+/**
+ * The Google account a fill works for: a thread belongs to the account that brought it in, and Gmail only knows a
+ * thread by the mailbox it is in. A thread with no account is the primary's.
+ */
+export interface FillAccount {
+  id: string;
+  primary: boolean;
 }
 
 /**
@@ -140,11 +152,14 @@ export async function nextThreadsToFill(
   now: Date,
   after: FillCursor | undefined,
   limit = FILL_BATCH,
+  account?: FillAccount,
 ): Promise<{ id: string; externalId: string; at: string }[]> {
   const since = new Date(now.getTime() - FILL_WINDOW_DAYS * 86_400_000).toISOString();
   const rows = await db.sql<{ id: string; external_id: string; at: string }>`
     select t.id, t.external_id, coalesce(t.last_at, t.created_at)::text as at from orbit.threads t
      where t.user_id = ${userId}::uuid and t.provider = 'gmail' and t.is_networking
+       and (${account?.id ?? null}::uuid is null or t.account_id = ${account?.id ?? null}::uuid
+            or (${account?.primary ?? false}::boolean and t.account_id is null))
        and coalesce(t.last_at, t.created_at) > ${since}::timestamptz
        and (${after?.at ?? null}::timestamptz is null
             or (coalesce(t.last_at, t.created_at), t.id) < (${after?.at ?? null}::timestamptz, ${after?.id ?? null}::uuid))

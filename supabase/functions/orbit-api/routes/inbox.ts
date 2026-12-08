@@ -16,7 +16,8 @@ async function list(ctx: Ctx): Promise<Response> {
   const b = (await body(ctx, true)) as InboxListRequest;
   const userId = ctx.userId!;
   const [g] = await ctx.db.sql<{ status: string; scopes: string[] | null }>`
-    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+    select status, scopes from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+     order by is_primary desc, created_at, id limit 1`;
   const canRead = g?.status === 'active' && (g.scopes ?? []).some((s) => s.endsWith('gmail.readonly'));
   let gmail: ReturnType<typeof gmailApi> | undefined;
   if (canRead) {

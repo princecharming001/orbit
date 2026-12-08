@@ -96,9 +96,9 @@ export interface GmailApi {
   sendAs(): Promise<GmailSendAs[]>;
 }
 
-export function gmailApi(client: GoogleClient, userId: string): GmailApi {
+export function gmailApi(client: GoogleClient, userId: string, accountId?: string): GmailApi {
   const get = <T>(path: string, units: number) =>
-    client.request<T>(userId, { url: `${GMAIL_BASE}${path}`, units });
+    client.request<T>(userId, { url: `${GMAIL_BASE}${path}`, units }, accountId);
   return {
     list: (q, o = {}) =>
       get(`/messages${qs({ q, maxResults: o.maxResults ?? 500, pageToken: o.pageToken })}`, GMAIL_UNITS.list),
@@ -115,12 +115,16 @@ export function gmailApi(client: GoogleClient, userId: string): GmailApi {
       ),
     profile: () => get('/profile', GMAIL_UNITS.profile),
     watch: (topicName) =>
-      client.request(userId, {
-        url: `${GMAIL_BASE}/watch`,
-        method: 'POST',
-        body: { topicName, labelIds: ['INBOX', 'SENT'], labelFilterBehavior: 'include' },
-        units: GMAIL_UNITS.watch,
-      }),
+      client.request(
+        userId,
+        {
+          url: `${GMAIL_BASE}/watch`,
+          method: 'POST',
+          body: { topicName, labelIds: ['INBOX', 'SENT'], labelFilterBehavior: 'include' },
+          units: GMAIL_UNITS.watch,
+        },
+        accountId,
+      ),
     sendAs: async () =>
       (await get<{ sendAs?: GmailSendAs[] }>('/settings/sendAs', GMAIL_UNITS.sendAs)).sendAs ?? [],
   };
