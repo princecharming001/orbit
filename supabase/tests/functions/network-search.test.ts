@@ -254,7 +254,9 @@ describe('census', () => {
       return undefined;
     });
     const deps = { fetch: net.fetch, apiKey: 'k', baseUrl: UNIPILE };
-    const r = await runFacetLookup(t.db, deps, userId, 'acc-9', 'company', 'Stripe', NOW);
+    // the route reads scans from the last 30 days by the database clock, so this scan is dated by the real one
+    const scanAt = new Date(Date.now() - 3_600_000);
+    const r = await runFacetLookup(t.db, deps, userId, 'acc-9', 'company', 'Stripe', scanAt);
     expect(r).toMatchObject({ ok: true, personIds: [ana], complete: true });
     const body = net.calls.find((c) => c.url.includes('/linkedin/search?'))!.body as Record<string, unknown>;
     expect(body).toMatchObject({ network_distance: [1], company: ['2135371'] });
@@ -267,7 +269,7 @@ describe('census', () => {
       'acc-9',
       'company',
       'Stripe',
-      new Date('2026-11-12T12:00:00Z'),
+      new Date(scanAt.getTime() + 4 * 86_400_000),
     );
     expect(again).toMatchObject({ ok: true, cached: true, personIds: [ana], complete: true });
     expect(net.calls.length).toBe(before);
