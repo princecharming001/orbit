@@ -12,6 +12,7 @@ import { useSession } from '../state/session';
 import { useToast } from '../ui';
 import { ConnectDoIt } from './ConnectDoIt';
 import { type StripItem, SuggestionStrip } from './SuggestionStrip';
+import { useCareerFeed } from './useCareerFeed';
 
 const ICON: Record<NextActionKind, typeof Mail> = {
   email: Mail,
@@ -61,6 +62,8 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
   const [busy, setBusy] = useState<string>();
   // a connection request done on its tile stays up a few seconds after the list drops it, to say what happened
   const [held, setHeld] = useState<Map<string, { action: NextAction; at: number }>>(new Map());
+  // after the exact actions, people worth meeting for the student's career, as far as the strip is scrolled
+  const career = useCareerFeed(user ?? undefined);
   if (!user) return null;
   const hold = (a: NextAction, at: number) => (on: boolean) =>
     setHeld((cur) => {
@@ -112,5 +115,12 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
       item.custom = <ConnectDoIt user={user} item={item} hold={hold(a, at)} />;
     return [item];
   });
-  return <SuggestionStrip label="Next steps" items={items} testId="drafts-to-write" />;
+  return (
+    <SuggestionStrip
+      label="Next steps"
+      items={[...items, ...career.items]}
+      more={career.more}
+      testId="drafts-to-write"
+    />
+  );
 }
