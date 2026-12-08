@@ -1,0 +1,148 @@
+import type { Person, User } from '@orbit/core';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { feedPool, reasonLine } from '../engine/careerFeed';
+import type { DiscoverCard } from '../engine/discoverFeed';
+import { ToastProvider } from '../ui';
+
+const h = vi.hoisted(() => ({
+  view: vi.fn(),
+  more: vi.fn(),
+  dismiss: vi.fn(async () => true),
+}));
+vi.mock('react-intersection-observer', () => ({
+  useInView: () => ({ ref: () => undefined, inView: true }),
+}));
+vi.mock('../engine/discoverFeed', () => ({
+  discoverView: h.view,
+  loadMoreDiscover: h.more,
+  actOnFound: vi.fn(),
+  dismissFound: vi.fn(async () => true),
+  restoreFound: vi.fn(async () => true),
+  undoFoundSave: vi.fn(),
+}));
+vi.mock('../engine/recommend', async (orig) => ({
+  ...(await orig<typeof import('../engine/recommend')>()),
+  dismissRecommendation: h.dismiss,
+  restoreRecommendation: vi.fn(async () => true),
+}));
+vi.mock('../engine/brief', () => ({ startWarmUpOrOutreach: vi.fn(async () => ({})) }));
+
+import { SuggestionStrip } from './SuggestionStrip';
+import { useCareerFeed } from './useCareerFeed';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const user = { id: 'u1' } as User;
+const NAMES = [
+  'Ada Lovelace',
+  'Grace Hopper',
+  'Alan Turing',
+  'Mary Jackson',
+  'Linus Torvalds',
+  'Margaret Hamilton',
+  'Dennis Ritchie',
+];
+const card = (i: number, over: Partial<DiscoverCard> = {}): DiscoverCard => {
+  const name = NAMES[i]!;
+  const [first] = name.split(' ');
+  return {
+    kind: 'network',
+    id: `p${i}`,
+    rec: { id: `r${i}`, status: 'new' },
+    person: {
+      id: `p${i}`,
+      displayName: name,
+      firstName: first,
+      currentTitle: 'Engineer',
+      currentOrganizationRaw: 'Stripe',
+    } as Person,
+    name,
+    why: [{ kind: 'goal', text: 'Works at Stripe, a company you want.', strength: 80, anchor: 'goal' }],
+    points: [],
+    metrics: { match: 0.5, reach: 0.5, odds: 0.5, score: 1 - i / 10 },
+    action: 'write',
+    ...over,
+  } as unknown as DiscoverCard;
+};
+
+function Harness() {
+  const career = useCareerFeed(user);
+  return <SuggestionStrip label="Next steps" items={career.items} more={career.more} testId="strip" />;
+}
+
+let unmount: (() => void) | undefined;
+const q = (id: string) => document.body.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const settle = async (n = 10) => {
+  for (let i = 0; i < n; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
+};
+async function mount() {
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  unmount = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <ToastProvider>
+          <Harness />
+        </ToastProvider>
+      </MemoryRouter>,
+    ),
+  );
+  await settle(30);
+}
+
+describe('the career feed after the next actions', () => {
+  beforeEach(() => {
+    h.view.mockReset();
+    h.more.mockReset();
+    h.dismiss.mockClear();
+  });
+  afterEach(() => unmount?.());
+
+  it('keeps the pool strongest first, each person once, with no half names and no save-only strangers', () => {
+    const dup = card(0, { id: 'p0' });
+    const partial = card(1, { name: 'Grace H.' });
+    const far = { ...card(2), kind: 'found', action: 'save' } as unknown as DiscoverCard;
+    const pool = feedPool(
+      { suggestions: [card(3)], feed: [card(0), dup, partial, far, card(4)] },
+      new Set(['p4']),
+    );
+    expect(pool.map((c) => c.id)).toEqual(['p0', 'p3']);
+    expect(reasonLine(pool[0]!)).toBe('Works at Stripe, a company you want.');
+  });
+
+  it('shows four at a time as the end comes into view, then asks for more, then says so plainly', async () => {
+    h.view.mockResolvedValue({ suggestions: [], feed: NAMES.map((_, i) => card(i)) });
+    h.more.mockResolvedValue({ status: 'budget' });
+    await mount();
+    expect(document.body.querySelectorAll('[data-testid="strip-card"]').length).toBe(7);
+    expect(h.more).toHaveBeenCalledTimes(1);
+    expect(q('strip-end')?.textContent).toBe('That is all for today. More people come in tomorrow.');
+    expect(document.body.textContent).not.toMatch(/[–—!]/);
+  });
+
+  it('puts a person away from their tile and teaches Orbit why', async () => {
+    h.view.mockResolvedValue({ suggestions: [], feed: NAMES.slice(0, 2).map((_, i) => card(i)) });
+    h.more.mockResolvedValue({ status: 'exhausted' });
+    await mount();
+    const dismiss = document.body.querySelector<HTMLElement>('[data-testid="strip-dismiss"]')!;
+    await act(async () => dismiss.click());
+    await settle(5);
+    expect(h.dismiss).toHaveBeenCalledWith('u1', 'r0', 'not_now');
+    expect(document.body.querySelectorAll('[data-testid="strip-card"]').length).toBe(1);
+  });
+
+  it('shows nothing at all when there is no one and nothing more to find', async () => {
+    h.view.mockResolvedValue({ suggestions: [], feed: [] });
+    h.more.mockResolvedValue({ status: 'not_connected' });
+    await mount();
+    expect(q('strip')).toBeNull();
+  });
+});
