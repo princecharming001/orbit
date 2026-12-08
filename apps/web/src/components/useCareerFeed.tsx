@@ -1,0 +1,215 @@
+/**
+ * The tiles that follow the exact next actions in the Next steps strip: people worth meeting for the student's career,
+ * from what Discover reads, a few at a time as the end of the strip comes into view (engine/careerFeed.ts). Each tile
+ * does what Discover's card does for that person, from the tile: write, warm up, ask for an intro. Nothing is sent
+ * from here. When the people in hand are all shown, more are looked for (within Discover's daily search budget), and
+ * when there are none the strip says so plainly.
+ */
+import type { User } from '@orbit/core';
+import { HeartHandshake, MessageSquare, Sparkles, Users } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { startWarmUpOrOutreach } from '../engine/brief';
+import { endNote, FEED_STEP, feedPool, reasonLine } from '../engine/careerFeed';
+import {
+  actOnFound,
+  type DiscoverCard,
+  type DiscoverView,
+  discoverView,
+  dismissFound,
+  type FoundCard,
+  loadMoreDiscover,
+  type NetworkCard,
+  restoreFound,
+  undoFoundSave,
+} from '../engine/discoverFeed';
+import {
+  dismissRecommendation,
+  outreachChannelFor,
+  type RecommendationDismissReason,
+  restoreRecommendation,
+} from '../engine/recommend';
+import { useToast } from '../ui';
+import type { StripItem, StripMore } from './SuggestionStrip';
+
+const NOT_NOW: RecommendationDismissReason = 'not_now';
+
+/** The words on a tile for what Discover would do with this person. */
+export function careerAction(c: DiscoverCard): string {
+  if (c.action === 'intro') {
+    const via = c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName;
+    return via ? `Ask ${via} for an intro` : 'Ask for an intro';
+  }
+  if (c.action === 'warm_up') return 'Warm up first';
+  return 'Write a first message';
+}
+
+const ICON = { intro: Users, warm_up: HeartHandshake, write: MessageSquare, save: Sparkles } as const;
+
+function lineOf(c: DiscoverCard): string | undefined {
+  if (c.kind === 'found')
+    return [c.role ?? c.entry.title, c.entry.company].filter(Boolean).join(' · ') || undefined;
+  return [c.person.currentTitle, c.person.currentOrganizationRaw].filter(Boolean).join(' · ') || undefined;
+}
+
+export function useCareerFeed(user: User | undefined): { items: StripItem[]; more?: StripMore } {
+  const nav = useNavigate();
+  const toast = useToast();
+  const [view, setView] = useState<DiscoverView>();
+  const [shown, setShown] = useState(0);
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const [loading, setLoading] = useState(false);
+  const [note, setNote] = useState<string>();
+  const [busy, setBusy] = useState<string>();
+  // what the async steps read after an await: the latest of each, never the render they began in
+  const now = useRef({ view, shown, gone, loading, note });
+  now.current = { view, shown, gone, loading, note };
+
+  const onMore = useCallback(async () => {
+    if (!user || now.current.loading || now.current.note) return;
+    setLoading(true);
+    try {
+      let v = now.current.view;
+      if (!v) {
+        v = await discoverView(user, new Date());
+        setView(v);
+      }
+      if (feedPool(v, now.current.gone).length > now.current.shown) {
+        setShown(now.current.shown + FEED_STEP);
+        return;
+      }
+      // everyone in hand is on the strip: ask for more people, once
+      const out = await loadMoreDiscover(user);
+      if (out.status === 'ok' && out.added > 0) {
+        v = await discoverView(user, new Date());
+        setView(v);
+        if (feedPool(v, now.current.gone).length > now.current.shown) {
+          setShown(now.current.shown + FEED_STEP);
+          return;
+        }
+      }
+      setNote(endNote(out.status === 'ok' ? { status: 'none' } : out));
+    } catch {
+      setNote(endNote({ status: 'error', message: '' }));
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
+
+  const items = useMemo<StripItem[]>(() => {
+    if (!user || !view) return [];
+    const leave = (id: string) => setGone((cur) => new Set(cur).add(id));
+    const back = (id: string) =>
+      setGone((cur) => {
+        const next = new Set(cur);
+        next.delete(id);
+        return next;
+      });
+    const doNetwork = async (c: NetworkCard) => {
+      const p = c.person;
+      if (c.action === 'intro') return nav(`/map?reach=${p.id}`);
+      if (c.action === 'write') return nav(`/people/${p.id}?draft=outreach&channel=${outreachChannelFor(p)}`);
+      const r = await startWarmUpOrOutreach(user, p.id, outreachChannelFor(p), 'recommendation', {});
+      leave(c.id);
+      if (r.draft) return nav(`/people/${p.id}`);
+      toast.push({
+        text: `Warm-up started for ${p.firstName}. The first step is in Drafts.`,
+        tone: 'good',
+        ttl: 8000,
+        action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${p.id}`) },
+      });
+    };
+    const doFound = async (c: FoundCard) => {
+      const first = c.entry.name.split(/\s+/)[0];
+      const r = await actOnFound(user, c.entry.memberId, c.action);
+      if (!r.ok) {
+        toast.push({ text: r.message, tone: 'bad', ttl: 6000 });
+        return;
+      }
+      leave(c.id);
+      if (c.action === 'intro') return nav(`/map?reach=${r.personId}`);
+      if (c.action === 'write') return nav(`/people/${r.personId}`);
+      if (c.action === 'warm_up')
+        toast.push({
+          text: `Warm-up started for ${first}. The first step is in Drafts.`,
+          tone: 'good',
+          ttl: 8000,
+          action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${r.personId}`) },
+        });
+      else
+        toast.push({
+          text: `Saved ${first} to People. Not added to your pipeline.`,
+          tone: 'good',
+          ttl: 8000,
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              back(c.id);
+              void undoFoundSave(user, c.entry.memberId, {
+                personId: r.personId,
+                created: r.created,
+                marked: r.marked,
+              });
+            },
+          },
+        });
+    };
+    return feedPool(view, gone)
+      .slice(0, shown)
+      .map((c): StripItem => {
+        const Icon = ICON[c.action];
+        const key = `disc:${c.id}`;
+        return {
+          key,
+          person:
+            c.kind === 'found'
+              ? {
+                  id: c.id,
+                  displayName: c.name,
+                  firstName: c.name.split(/\s+/)[0] ?? c.name,
+                  photoUrl: c.entry.pictureUrl,
+                }
+              : c.person,
+          href: c.kind === 'found' ? c.entry.profileUrl : undefined,
+          line: lineOf(c),
+          action: careerAction(c),
+          actionFull: `${careerAction(c)}: ${c.name}`,
+          icon: <Icon size={13} aria-hidden />,
+          note: reasonLine(c),
+          busy: busy === key,
+          onDo: async () => {
+            setBusy(key);
+            try {
+              await (c.kind === 'found' ? doFound(c) : doNetwork(c));
+            } finally {
+              setBusy(undefined);
+            }
+          },
+          dismissLabel: `Not now: ${careerAction(c)}, ${c.name}`,
+          onDismiss: async () => {
+            leave(c.id);
+            if (c.kind === 'found') await dismissFound(user.id, c.entry.memberId, NOT_NOW);
+            else await dismissRecommendation(user.id, c.rec.id, NOT_NOW);
+            toast.push({
+              text: `Put away for now. Orbit learns from this for the next people it finds.`,
+              ttl: 6000,
+              action: {
+                label: 'Undo',
+                onClick: () => {
+                  back(c.id);
+                  if (c.kind === 'found') void restoreFound(user.id, c.entry.memberId);
+                  else void restoreRecommendation(c.rec.id);
+                },
+              },
+            });
+          },
+        };
+      });
+  }, [user, view, gone, shown, busy, nav, toast]);
+
+  // one function for as long as the user is the same: the strip asks again only when something it shows changes
+  const more = useCallback(() => {
+    void onMore();
+  }, [onMore]);
+  return { items, more: user ? { onMore: more, busy: loading, note } : undefined };
+}

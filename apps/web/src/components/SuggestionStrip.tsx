@@ -12,13 +12,19 @@
 import type { Person } from '@orbit/core';
 import { Check, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useInView } from 'react-intersection-observer';
 import { Link } from 'react-router-dom';
-import { Avatar, cx } from '../ui';
+import { Avatar, cx, Spinner } from '../ui';
+
+/** Who a tile is about: someone in Orbit, or a new person from LinkedIn (then `href` is their profile). */
+export type StripPerson = Pick<Person, 'id' | 'displayName' | 'firstName' | 'photoUrl'>;
 
 export interface StripItem {
   /** one tile per key */
   key: string;
-  person: Person;
+  person: StripPerson;
+  /** where the name goes when it is not the person's page in Orbit (a new person's LinkedIn profile) */
+  href?: string;
   /** one short line under the name ("Product Manager · Stealth Startup") */
   line?: string;
   /** the action as the tile shows it, without the person (the name is above): "Connection request" */
@@ -44,14 +50,25 @@ export interface StripItem {
   onDismiss: () => void;
 }
 
+/** More people after the last tile: asked for when the end of the strip comes into view. */
+export interface StripMore {
+  /** the end of the strip is in view: show more, or find more (the owner ignores it while `busy`) */
+  onMore: () => void;
+  busy: boolean;
+  /** the plain line at the end once there is nothing more */
+  note?: string;
+}
+
 export function SuggestionStrip({
   label,
   items,
   testId,
+  more,
 }: {
   label: string;
   items: StripItem[];
   testId?: string;
+  more?: StripMore;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
@@ -71,7 +88,22 @@ export function SuggestionStrip({
     const el = track.current;
     if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' });
   };
-  if (!items.length) return null;
+  // the end of the strip comes into view, sideways on a wide screen and down the page on a phone; again after each
+  // step that did not move it out of view (a short strip fills up), never in a test (no observer there)
+  const { ref: endRef, inView: atEnd } = useInView({
+    rootMargin: '0px 240px 240px 0px',
+    fallbackInView: false,
+  });
+  const onMore = more?.onMore;
+  const moreBusy = more?.busy;
+  const moreNote = more?.note;
+  const count = items.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refires on each change of what is shown or loading
+  useEffect(() => {
+    if (atEnd && onMore && !moreBusy && !moreNote) onMore();
+  }, [atEnd, onMore, moreBusy, moreNote, count]);
+  // nothing to show: the end tile alone stands in while the first people are found, and goes if there are none
+  if (!items.length && (!more || more.note)) return null;
   const scrolls = !(edges.start && edges.end);
   return (
     <section className="mb-5" aria-label={label} data-testid={testId}>
@@ -102,6 +134,22 @@ export function SuggestionStrip({
             {it.custom ?? <TileBody it={it} />}
           </div>
         ))}
+        {more && (
+          <div
+            ref={endRef}
+            className="flex w-full shrink-0 items-center justify-center rounded-[12px] border border-dashed border-line p-3 text-center text-[12.5px] leading-snug text-ink-3 md:w-[200px] md:snap-start"
+            data-testid="strip-end"
+            aria-live="polite"
+          >
+            {more.note ? (
+              <span className="text-balance">{more.note}</span>
+            ) : (
+              <span className="inline-flex items-center gap-2">
+                <Spinner /> Finding more people
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
@@ -130,12 +178,23 @@ export function TileBody({
       <div className="flex items-center gap-2.5">
         <Avatar name={it.person.displayName} src={it.person.photoUrl} id={it.person.id} size={34} />
         <div className="min-w-0 flex-1">
-          <Link
-            to={`/people/${it.person.id}`}
-            className="block truncate text-[13.5px] font-medium hover:underline"
-          >
-            {it.person.displayName}
-          </Link>
+          {it.href ? (
+            <a
+              href={it.href}
+              target="_blank"
+              rel="noreferrer"
+              className="block truncate text-[13.5px] font-medium hover:underline"
+            >
+              {it.person.displayName}
+            </a>
+          ) : (
+            <Link
+              to={`/people/${it.person.id}`}
+              className="block truncate text-[13.5px] font-medium hover:underline"
+            >
+              {it.person.displayName}
+            </Link>
+          )}
           {it.line && <div className="truncate text-[12px] text-ink-3">{it.line}</div>}
         </div>
         {controls === undefined ? (
