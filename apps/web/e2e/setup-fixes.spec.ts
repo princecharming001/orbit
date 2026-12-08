@@ -123,8 +123,8 @@ test.describe('Setup', () => {
     await page.getByTestId('ob-fn-pm').click();
     await page.getByRole('button', { name: /^continue$/i }).click();
     await expect(page).toHaveURL(/\/onboarding\/3$/);
-    // Skip says what happens without the file
-    await expect(page.getByTestId('ob-note')).toContainText(/add people one at a time/i);
+    // Skip carries no note
+    await expect(page.getByTestId('ob-note')).toHaveCount(0);
 
     // five usable names, two that the People list hides (a handle with digits, a one-letter name)
     const rows = [

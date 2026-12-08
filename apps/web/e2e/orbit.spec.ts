@@ -869,9 +869,7 @@ test.describe('Manual onboarding', () => {
     await expect(
       page.getByRole('heading', { level: 1, name: 'Upload your LinkedIn connections file' }),
     ).toBeVisible();
-    await expect(page.getByTestId('ob-note')).toHaveText(
-      'Skip it and add people one at a time. You can add your connections any time in Settings, Integrations.',
-    );
+    await expect(page.getByTestId('ob-note')).toHaveCount(0);
     // live LinkedIn is not switched on in this build, so there is no button that could only fail
     await expect(page.getByTestId('ob-linkedin-live')).toHaveCount(0);
     const csv =
@@ -1471,9 +1469,9 @@ test.describe('Setup without Google', () => {
     await expect(page.getByTestId('ob-progress')).toHaveText(/step 3 of 3 · optional/i);
     await expect(page.getByTestId('ob-step-2')).toHaveAttribute('data-status', 'done');
     await expect(page.getByTestId('ob-step-3')).toHaveAttribute('data-status', 'current');
-    // the skip is a quiet link and says where to come back
+    // the skip is a quiet link, with no note beside it
     await expect(page.getByTestId('ob-skip')).toHaveText('Skip for now');
-    await expect(page.getByTestId('ob-note')).toContainText('Settings, Integrations');
+    await expect(page.getByTestId('ob-note')).toHaveCount(0);
     await page.getByTestId('ob-skip').click(); // linkedin
     // passed without doing it: skipped, not done
     await expect(page.getByTestId('ob-step-3')).toHaveAttribute('data-status', 'skipped');

@@ -241,10 +241,8 @@ describe('the LinkedIn step', () => {
     const steps = host.querySelector('ol.list-decimal')!;
     expect(steps.querySelectorAll('li').length).toBe(3);
     expect(steps.textContent).toMatch(/Settings, Data privacy, Get a copy of your data/);
-    // Skip says what happens without the file, and where it is found again
-    expect(q('ob-note')?.textContent).toBe(
-      'Skip it and add people one at a time. You can add your connections any time in Settings, Integrations.',
-    );
+    // Skip carries no note about where the connections are found again
+    expect(q('ob-note')).toBeNull();
     expect(host.textContent).not.toMatch(/[\u2014!]/);
     done();
   });
@@ -823,8 +821,7 @@ describe('what you want (the goal, the companies, the pace)', () => {
     const pace = q('ob-pace') as HTMLInputElement;
     expect(pace.min).toBe('0');
     expect(pace.max).toBe('19');
-    expect(host.textContent).toContain('New people you will write to each week.');
-    expect(host.textContent).toContain('Settings, Goals');
+    expect(host.textContent).not.toContain('Settings, Goals');
     expect(host.textContent).not.toMatch(/[—!]/);
     await act(async () => cont(host).click());
     await settle();
@@ -833,11 +830,9 @@ describe('what you want (the goal, the companies, the pace)', () => {
     done();
   });
 
-  it('says where the rest of the setup went, and offers no written questions', async () => {
+  it('offers no written questions and no note about where other goals went', async () => {
     const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
-    expect(q('ob-note')?.textContent).toBe(
-      'Other goals, like fundraising or hiring, are in Settings, Goals.',
-    );
+    expect(q('ob-note')).toBeNull();
     expect(host.querySelector('[data-testid="ob-q"]')).toBeNull();
     done();
   });
@@ -873,10 +868,10 @@ describe('About you: the name, the email and the resume', () => {
     done();
   });
 
-  it('does not ask for a resume, and says where it goes', async () => {
+  it('does not ask for a resume, and carries no note about where it goes', async () => {
     const { q, host, done } = await renderSetup('/onboarding/1', 2);
     expect(host.querySelector('input[type="file"]')).toBeNull();
-    expect(q('ob-note')?.textContent).toBe('Your resume and more about you go in Settings, Profile.');
+    expect(q('ob-note')).toBeNull();
     done();
   });
 });
