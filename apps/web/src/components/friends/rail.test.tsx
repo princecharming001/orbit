@@ -326,6 +326,22 @@ describe('Requests waiting on the student', () => {
   });
 });
 
+describe('Your friends: starting to share', () => {
+  it('a friend the student shares nothing with has a button that starts sharing; one they share with does not', async () => {
+    const onShare = vi.fn();
+    const none = friend(1, { name: 'Ana Okafor', myMode: 'none', network: 'not_sharing', shares: 0 });
+    const both = friend(2, { name: 'Ben Ito', myMode: 'all' });
+    await mount(
+      <FriendsListSection friends={[none, both]} loading={false} onOpen={() => {}} onShare={onShare} />,
+    );
+    const rows = all('friends-yours-row');
+    expect(q('friends-yours-share', rows[0]!)!.textContent).toBe('Share my network with Ana');
+    expect(q('friends-yours-share', rows[1]!)).toBeNull();
+    await tap(q('friends-yours-share', rows[0]!));
+    expect(onShare).toHaveBeenCalledWith(none);
+  });
+});
+
 describe('Your friends', () => {
   it('each row: a square photo, the name, and where their network stands', async () => {
     const onOpen = vi.fn();
@@ -349,7 +365,7 @@ describe('Your friends', () => {
     expect(rows.map((r) => q('friends-yours-row-line', r)!.textContent)).toEqual([
       'Ready to search',
       'Still syncing',
-      'Not sharing their network',
+      'Not sharing with you yet',
       'Nothing to search yet',
     ]);
     expect(section.textContent).not.toMatch(DASH_OR_BANG);
@@ -406,7 +422,7 @@ describe('Your friends', () => {
     expect(friendStatus(friend(1, { network: 'ready' }))).toBe('Ready to search');
     expect(friendStatus(friend(1, { network: 'syncing' }))).toBe('Still syncing');
     expect(friendStatus(friend(1, { network: 'empty' }))).toBe('Nothing to search yet');
-    expect(friendStatus(friend(1, { network: 'not_sharing' }))).toBe('Not sharing their network');
+    expect(friendStatus(friend(1, { network: 'not_sharing' }))).toBe('Not sharing with you yet');
     // a row kept from before the server said: what it shares, which it always knew
     expect(friendStatus(friend(1, { network: undefined, shares: 1 }))).toBe('shares 1 person');
     expect(friendStatus(friend(1, { network: undefined, shares: 120, atTargets: 6 }))).toBe(

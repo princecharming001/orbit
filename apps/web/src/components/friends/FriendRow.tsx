@@ -43,7 +43,7 @@ export function friendStatus(f: Friend): string {
     case 'empty':
       return 'Nothing to search yet';
     case 'not_sharing':
-      return 'Not sharing their network';
+      return 'Not sharing with you yet';
     default:
       return friendLine(f);
   }

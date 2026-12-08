@@ -491,15 +491,24 @@ export function RequestedSection({ pending }: { pending: FriendInvite[] }) {
   );
 }
 
+/** The line on the button that starts sharing with one friend: shown while the student shares nothing with them. */
+export const shareButtonLabel = (f: Friend) => `Share my network with ${f.name.split(' ')[0]}`;
+
 export function FriendsListSection({
   friends,
   loading,
   onOpen,
+  onShare,
+  sharing,
 }: {
   friends: Friend[];
   loading: boolean;
   /** show the friend's full row (ask for an intro, what you share, end), which their photo jumps to */
   onOpen: (f: Friend) => void;
+  /** start sharing the student's whole network with this friend (they can change it on the friend's row below) */
+  onShare?: (f: Friend) => void;
+  /** a share is being saved */
+  sharing?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const shown = open ? friends : friends.slice(0, RAIL_FOLDED);
@@ -544,7 +553,20 @@ export function FriendsListSection({
               testId="friends-yours-row"
               onPhoto={() => onOpen(f)}
               photoLabel={`Show ${f.name} in your friends below`}
-            />
+            >
+              {/* sharing starts off, so the way to turn it on is here, on the friend, not only further down the page */}
+              {onShare && f.myMode === 'none' && (
+                <button
+                  type="button"
+                  className="mt-1.5 text-[13px] font-medium text-ink-2 underline decoration-line underline-offset-4 hover:text-ink disabled:opacity-50 pointer-coarse:min-h-11"
+                  onClick={() => onShare(f)}
+                  disabled={sharing}
+                  data-testid="friends-yours-share"
+                >
+                  {shareButtonLabel(f)}
+                </button>
+              )}
+            </PersonRow>
           ))}
         </ul>
       ) : (

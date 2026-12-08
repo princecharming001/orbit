@@ -643,7 +643,13 @@ export function FriendsPage() {
             busy={!!working.busy}
           />
           <RequestedSection pending={pending} />
-          <FriendsListSection friends={friends} loading={!loaded} onOpen={openFriend} />
+          <FriendsListSection
+            friends={friends}
+            loading={!loaded}
+            onOpen={openFriend}
+            onShare={(f) => void share('all', [], f)}
+            sharing={!!working.busy}
+          />
         </aside>
       </div>
       {seeing && (
