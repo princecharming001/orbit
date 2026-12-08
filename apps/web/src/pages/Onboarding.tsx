@@ -6,7 +6,7 @@ import {
   ownWordsOf,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Linkedin, Minus, Plus, Upload, X } from 'lucide-react';
+import { Check, Linkedin, Minus, Plus, RefreshCw, Upload, Users, X } from 'lucide-react';
 import {
   type FormEvent,
   type InputHTMLAttributes,
@@ -18,7 +18,6 @@ import {
   useState,
 } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ImportProgress } from '../components/account/ImportProgress';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { EmailTypoHint } from '../components/EmailTypoHint';
@@ -37,7 +36,7 @@ import {
   OnboardingLayout,
 } from '../components/onboarding/OnboardingLayout';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
-import { ReadyChecklist } from '../components/sync/ReadyChecklist';
+import { NotifyLine } from '../components/sync/ReadyChecklist';
 import { WEEKLY_TARGET_DEFAULT, WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { clipWords } from '../data/clip';
 import { suggestCompanies } from '../data/companies';
@@ -54,7 +53,6 @@ import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
-import { LINKEDIN_RISK_SENTENCE } from '../engine/consent';
 import { DEMO_USER_ID } from '../engine/demo';
 import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
 import {
@@ -223,9 +221,6 @@ export function Onboarding() {
       // Goals saves what is on screen before it goes back, so it brings its own Back
       onBack={step === STEP.goals ? undefined : onBack}
     >
-      {signedIn && step !== STEP.welcome && step !== STEP.ready ? (
-        <ImportProgress firstName={user.firstName} />
-      ) : null}
       {body}
     </OnboardingLayout>
   );
@@ -267,12 +262,36 @@ function StepMark({ children }: { children: ReactNode }) {
 }
 
 /** One line of a "what this does" list: a check, then the words. */
-function CheckRow({ children }: { children: ReactNode }) {
+/**
+ * What connecting LinkedIn does, as three marks on one thread instead of a list: your people come in, they stay current,
+ * and nothing goes out until you say so.
+ */
+function LinkedInFlow() {
+  const marks = [
+    { icon: Users, label: 'Your connections come in' },
+    { icon: RefreshCw, label: 'New ones show up on their own' },
+    { icon: Check, label: 'You approve every message' },
+  ];
   return (
-    <li className="flex items-start gap-3 px-4 py-3 text-[14px] leading-[1.5] text-ink">
-      <Check size={16} className="mt-[3px] shrink-0 text-ink-3" aria-hidden />
-      <span>{children}</span>
-    </li>
+    <ol
+      className="relative mx-auto grid max-w-[420px] grid-cols-3 gap-2 pt-1"
+      data-testid="ob-linkedin-flow"
+      aria-label="What connecting does"
+    >
+      {/* the thread the marks sit on */}
+      <span
+        aria-hidden
+        className="absolute left-[16.7%] right-[16.7%] top-[22px] border-t border-dashed border-[#d4d2ce]"
+      />
+      {marks.map(({ icon: Icon, label }) => (
+        <li key={label} className="relative flex flex-col items-center gap-2.5 text-center">
+          <span className="grid h-10 w-10 place-items-center rounded-full border border-line bg-canvas text-ink shadow-[0_1px_2px_rgba(10,10,10,0.05)]">
+            <Icon size={17} strokeWidth={1.8} aria-hidden />
+          </span>
+          <span className="text-balance text-[13px] leading-[1.35] text-ink-2">{label}</span>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -637,7 +656,6 @@ function StepYou({ onNext }: { onNext: () => void }) {
       ) : terms.box && !terms.ok ? (
         <Missing>Tick the box to continue.</Missing>
       ) : null}
-      <Note>Your resume and more about you go in Settings, Profile.</Note>
     </form>
   );
 }
@@ -917,9 +935,6 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
         <div>
           <ObLabel>First messages a week</ObLabel>
           <WeeklyTargetSlider value={weekly} onChange={setWeekly} testId="ob-pace" />
-          <p className="mt-2 text-[12.5px] text-ink-3">
-            New people you will write to each week. You can change it in Settings, Goals.
-          </p>
         </div>
       </div>
       <ObPrimary
@@ -947,7 +962,6 @@ function StepGoals({ onNext, onBack }: { onNext: () => void; onBack: () => void 
           {goalError}
         </p>
       )}
-      <Note>Other goals, like fundraising or hiring, are in Settings, Goals.</Note>
     </div>
   );
 }
@@ -1034,21 +1048,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
           <span className="text-ink">{result || doneBefore}</span>
         </div>
       ) : live ? (
-        <>
-          <ObPanel>
-            <ul className="divide-y divide-[#eef0f3]">
-              <CheckRow>Brings in your connections with their companies and titles.</CheckRow>
-              <CheckRow>Keeps them up to date, so new connections show up on their own.</CheckRow>
-              <CheckRow>You approve every message before it goes anywhere.</CheckRow>
-            </ul>
-          </ObPanel>
-          <p
-            className="mt-3 text-[13px] leading-[1.5] text-ink-3 text-center text-balance"
-            data-testid="ob-linkedin-risk"
-          >
-            {LINKEDIN_RISK_SENTENCE}
-          </p>
-        </>
+        <LinkedInFlow />
       ) : null}
       {note && (
         <p
@@ -1122,13 +1122,6 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
           </ObQuiet>
         )}
       </div>
-      {/* a skip says where the step is found again */}
-      {!done && (
-        <Note>
-          Skip it and add people one at a time. You can add your connections any time in Settings,
-          Integrations.
-        </Note>
-      )}
     </div>
   );
 }
@@ -1200,8 +1193,7 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
         </p>
       )}
       <p className="mt-3 text-[12.5px] leading-[1.5] text-ink-3">
-        Only for telling you Orbit is ready. Use a mobile number: Orbit cannot text an extension. You can
-        remove it any time in Settings, Profile.
+        Only for telling you Orbit is ready. Use a mobile number: Orbit cannot text an extension.
       </p>
       <ObPrimary type="submit" className="mt-8" disabled={!phone?.valid || busy} data-testid="ob-phone-save">
         {busy ? (
@@ -1231,6 +1223,28 @@ function aimSnippet(aim: string | undefined): string | undefined {
   return `\u201c${clipWords(t, 64)}\u201d`;
 }
 
+/** Three rings and two dots going round: the wait, and a nod to the name. */
+function HoldingMark() {
+  return (
+    <svg viewBox="0 0 200 124" className="mx-auto h-[124px] w-[200px]" aria-hidden>
+      <title>Orbit</title>
+      <g fill="none" stroke="currentColor" className="text-accent" strokeWidth="0.8">
+        <circle cx="100" cy="62" r="26" opacity="0.4" />
+        <circle cx="100" cy="62" r="44" opacity="0.25" />
+        <circle cx="100" cy="62" r="62" opacity="0.14" />
+      </g>
+      <g className="tour-orbit text-accent" fill="currentColor">
+        <circle cx="100" cy="36" r="3.2" />
+        <circle cx="144" cy="62" r="2.2" opacity="0.6" />
+      </g>
+      <g className="tour-orbit-slow text-accent" fill="currentColor">
+        <circle cx="100" cy="124" r="2.6" opacity="0.5" />
+      </g>
+      <circle cx="100" cy="62" r="5" className="fill-accent" />
+    </svg>
+  );
+}
+
 function StepReady({
   account,
   onFinish,
@@ -1247,6 +1261,16 @@ function StepReady({
   useEffect(() => watchReadiness(), []);
   const live = useReadiness();
   const importing = !!live && live.readiness.state !== 'nothing' && live.readiness.state !== 'ready';
+  // the import has been seen running here: once it is done the app opens by itself, with everything in it
+  const sawImporting = useRef(false);
+  if (importing) sawImporting.current = true;
+  const finishedWhileHere = sawImporting.current && !importing && live?.readiness.state === 'ready';
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!finishedWhileHere || opened.current) return;
+    opened.current = true;
+    void onFinish();
+  }, [finishedWhileHere, onFinish]);
   const info = useLiveQuery(async () => {
     const [goals, companies, ints] = await Promise.all([
       db.goals.get(user.id),
@@ -1277,16 +1301,14 @@ function StepReady({
     {
       key: 'goals',
       title: 'What you want',
-      detail: goalDetail || 'Not set yet. You can set it in Settings, Goals.',
+      detail: goalDetail || 'Not set yet.',
       ok: !!goalDetail,
       step: STEP.goals,
     },
     {
       key: 'linkedin',
       title: 'People',
-      detail: info?.linkedin
-        ? linkedinLine(info.linkedin)
-        : 'Nobody yet. Add your LinkedIn connections in Settings, Integrations.',
+      detail: info?.linkedin ? linkedinLine(info.linkedin) : 'Nobody yet.',
       ok: !!info?.linkedin,
       step: STEP.linkedin,
     },
@@ -1299,6 +1321,39 @@ function StepReady({
       ok: true,
       step: STEP.welcome,
     });
+  // the first import is running: nothing to look at and nothing to press, only a calm screen until it is all in
+  if (importing && live)
+    return (
+      <div data-testid="ob-ready" data-holding="true" className="text-center">
+        <HoldingMark />
+        <h1 className="mt-2 text-[30px] font-normal leading-[1.1] tracking-[-0.025em] text-ink text-balance sm:text-[36px]">
+          Setting up your network
+        </h1>
+        <p className="mt-3 text-[15px] leading-[1.55] text-ink-3 text-balance">
+          Orbit is reading your email and LinkedIn. It takes a few minutes, and the next time you open it,
+          everything will be there.
+        </p>
+        <div className="mt-5 flex justify-center">
+          <NotifyLine notify={live.notify} readiness={live.readiness} addPhone={false} />
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await onFinish();
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="mt-10 text-[13px] text-ink-3 underline decoration-line underline-offset-2 hover:text-ink disabled:opacity-60"
+          data-testid="ob-ready-open"
+        >
+          Open Orbit now
+        </button>
+      </div>
+    );
   return (
     <div data-testid="ob-ready">
       <ObHeader
@@ -1352,11 +1407,6 @@ function StepReady({
           })}
         </ul>
       </ObPanel>
-      {importing && live && (
-        <section className="mt-8 border-t border-line pt-5" aria-label="Your network, coming in">
-          <ReadyChecklist readiness={live.readiness} notify={live.notify} />
-        </section>
-      )}
       <ObPrimary
         className="mt-8"
         disabled={busy}

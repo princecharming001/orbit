@@ -154,8 +154,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       .toEqual({
         aim: 'Product roles at climate startups, because I want my work to cut emissions.',
       });
-    // LinkedIn: the risk in one sentence before connecting live, and no export anywhere
-    await expect(page.getByTestId('ob-linkedin-risk')).toContainText("LinkedIn's terms");
+    // LinkedIn: what connecting does as three marks, and no export anywhere
+    await expect(page.getByTestId('ob-linkedin-flow')).toBeVisible();
     await expect(page.getByTestId('ob-linkedin-live')).toBeVisible();
     await expect(page.getByTestId('ob-linkedin-upload')).toHaveCount(0);
     await expect(page.locator('main')).not.toContainText(/export/i);
