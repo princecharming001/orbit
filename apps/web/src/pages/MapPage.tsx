@@ -48,6 +48,7 @@ import { LinkedInImportButton } from '../components/LinkedInImport';
 import { BestWaysIn } from '../components/map/BestWaysIn';
 import { PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
 import { LensList } from '../components/map/LensList';
+import { exampleQueries, MapExamples, topCompanies } from '../components/map/MapExamples';
 import { MapHelpButton, MapLegend, useMapLegend } from '../components/map/MapHelp';
 import { MapPersonCard } from '../components/map/MapPersonCard';
 import { type MissView, NoMatch } from '../components/map/NoMatch';
@@ -649,6 +650,11 @@ export function MapPage() {
     for (const p of visible) if (p.currentOrganizationRaw) names.add(p.currentOrganizationRaw);
     return [...names];
   }, [orgs, visible]);
+  // searches to tap under the empty box, from the student's own companies and school
+  const examplePicks = useMemo(
+    () => exampleQueries(topCompanies(visible), user?.school),
+    [visible, user?.school],
+  );
   // words that read as a search for people ("engineer at Stripe") get a row of their own above the names, unless a
   // name or a company starts with them
   const askRow = useMemo(() => {
@@ -1307,6 +1313,23 @@ export function MapPage() {
       hint={reachMode ? undefined : null}
       linkedIn={!webMode}
       autoFocus={reachMode}
+      examples={
+        // on a phone the search sits above the map: examples there would push the map off the first screen
+        webMode || !examplePicks.length || wide === false
+          ? undefined
+          : (focusBox) => (
+              <MapExamples
+                queries={examplePicks}
+                onTry={(q) => {
+                  setQuery(q);
+                  clearMiss();
+                  if (!reachMode) setParams({ reach: '1' });
+                  void runSearch(q);
+                }}
+                onName={focusBox}
+              />
+            )
+      }
     />
   );
   // on a narrow screen with something open, the map stays at the top while the routes scroll under it, with a way

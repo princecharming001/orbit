@@ -5,7 +5,7 @@ import {
   type User,
   WARMUP_REFUSAL_WORDS,
 } from '@orbit/core';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
@@ -79,6 +79,10 @@ describe('an Orbit account with LinkedIn connected', () => {
   const P = '7a1d2c3e-4b5f-4a6b-8c7d-9e0f1a2b3c4d';
 
   beforeEach(async () => {
+    // Pin the clock to a New York weekday morning before the fake server starts, since it copies
+    // Date.now(). Late in the New York day the request rolls to the next working day, so the
+    // same-day test failed whenever CI ran after about 4pm there.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-09T15:00:00Z') });
     await wipeDatabase();
     const signedIn = await signInToFakeApi();
     api = signedIn.api;
@@ -90,6 +94,7 @@ describe('an Orbit account with LinkedIn connected', () => {
     await db.people.put({ ...person(P), userId: user.id });
   });
   afterEach(async () => {
+    vi.useRealTimers();
     setConnectorsMockForTests(undefined);
     await leaveFakeApi();
   });
