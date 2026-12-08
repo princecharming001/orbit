@@ -1,5 +1,11 @@
 import type { ChatStage, CoffeeChat, Person, Suggestion } from '@orbit/core';
-import { ACTIVE_STAGES, CLOSED_STAGES, RELATIONSHIP_LABELS, STAGE_LABELS } from '@orbit/core';
+import {
+  ACTIVE_STAGES,
+  CLOSED_STAGES,
+  companyDisplayName,
+  RELATIONSHIP_LABELS,
+  STAGE_LABELS,
+} from '@orbit/core';
 import { Send } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -9,7 +15,7 @@ import { Avatar, Button, Chip, cx, LinkedInMark, PickCircle, relDate, Select } f
 import { Clip, Table, TableBox, Td, Th, Tr } from '../../ui/table';
 import { LogoText } from '../CompanyLogo';
 import { NextLink } from './PipelineBoard';
-import { NoTitle, StrengthDots, wentQuiet } from './shared';
+import { NoCompany, NoTitle, StrengthDots, wentQuiet } from './shared';
 
 /** The same answer the person page shows under "How you know them". */
 const role = (p: Person) =>
@@ -313,7 +319,8 @@ export function PeopleList({
                     Name
                   </span>
                 </Th>
-                <Th className="w-[26%]">Title · Company</Th>
+                <Th className="w-[16%]">Title</Th>
+                <Th className="w-[15%]">Company</Th>
                 {/* on a laptop the table keeps to the width it has: how you know them shows from a wide screen up */}
                 <Th wrap className="hidden @6xl:table-cell w-[12%]">
                   How you know them
@@ -411,33 +418,16 @@ export function PeopleList({
                       </span>
                     </Td>
                     <Td wrap className="py-1.5">
-                      {p.currentTitle || p.currentOrganizationRaw ? (
+                      {p.currentTitle ? (
                         <span
-                          className="flex min-w-0 items-start gap-1.5"
-                          title={[p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ')}
+                          className="line-clamp-2 text-ink-3 [overflow-wrap:anywhere]"
+                          title={p.currentTitle}
+                          data-testid="people-row-title"
                         >
-                          {/* no title yet is a dash, so the company never sits where the title belongs */}
-                          <span
-                            className="min-w-0 line-clamp-2 text-ink-3 [overflow-wrap:anywhere]"
-                            data-testid="people-row-title"
-                          >
-                            {p.currentTitle ?? <NoTitle />}
-                          </span>
-                          {p.currentOrganizationRaw && (
-                            <>
-                              <span className="text-ink-3" aria-hidden>
-                                ·
-                              </span>
-                              <LogoText person={p} size={14} wrap className="min-w-0 max-w-[55%] shrink-0">
-                                <span className="line-clamp-2 [overflow-wrap:anywhere]">
-                                  {p.currentOrganizationRaw}
-                                </span>
-                              </LogoText>
-                            </>
-                          )}
+                          {p.currentTitle}
                         </span>
-                      ) : p.headline ? (
-                        // no title read yet: their LinkedIn headline says what they do
+                      ) : !p.currentOrganizationRaw && p.headline ? (
+                        // no title and no company read yet: their LinkedIn headline says what they do
                         <Clip title={p.headline} max={9999} className="text-ink-3">
                           <span data-testid="people-row-headline">{p.headline}</span>
                         </Clip>
@@ -445,6 +435,22 @@ export function PeopleList({
                         <span className="text-ink-3" data-testid="people-row-title">
                           <NoTitle />
                         </span>
+                      )}
+                    </Td>
+                    <Td wrap className="py-1.5">
+                      {p.currentOrganizationRaw ? (
+                        // a LinkedIn headline written where the company goes reads as the company before its bar
+                        <LogoText person={p} size={14} wrap className="min-w-0">
+                          <span
+                            className="line-clamp-2 [overflow-wrap:anywhere]"
+                            title={companyDisplayName(p.currentOrganizationRaw)}
+                            data-testid="people-row-company"
+                          >
+                            {companyDisplayName(p.currentOrganizationRaw)}
+                          </span>
+                        </LogoText>
+                      ) : (
+                        <NoCompany />
                       )}
                     </Td>
                     <Td className="hidden @6xl:table-cell text-ink-2">

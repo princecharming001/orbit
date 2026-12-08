@@ -1,5 +1,11 @@
 import type { ChatStage, Person } from '@orbit/core';
-import { ACTIVE_STAGES, CLOSED_STAGES, normalizeCompany, STAGE_LABELS } from '@orbit/core';
+import {
+  ACTIVE_STAGES,
+  CLOSED_STAGES,
+  companyDisplayName,
+  normalizeCompany,
+  STAGE_LABELS,
+} from '@orbit/core';
 import { Building2, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -25,6 +31,16 @@ interface Group {
 export const companyCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 
 /** A number on the stage bar's legend, said as what it counts: "2 people", never a bare 2. */
+/**
+ * One company, one row: the company's name as every spelling of it reads ("Amazon | MBA Candidate At UC Berkeley" and
+ * "Amazon | UC Berkeley" are both Amazon), whatever organisation record each person happens to point at.
+ */
+export function companyGroupKey(person: Person): string {
+  const raw = person.currentOrganizationRaw;
+  if (raw) return normalizeCompany(raw) || raw;
+  return person.currentOrganizationId ?? NO_COMPANY;
+}
+
 export const stageCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
 
 /** Where a company's name goes: its page when Orbit knows the company, else the map's reach for it by name. */
@@ -35,8 +51,8 @@ export const companyPath = (g: { name: string; orgId?: string }) =>
 export function companiesSummary(rows: ChatRow[]): string {
   const keys = new Set<string>();
   for (const { person } of rows) {
-    const key = person.currentOrganizationId ?? person.currentOrganizationRaw;
-    if (key) keys.add(key);
+    const key = companyGroupKey(person);
+    if (key !== NO_COMPANY) keys.add(key);
   }
   const n = keys.size;
   return `${companyCount(rows.length)} at ${n} ${n === 1 ? 'company' : 'companies'}`;
@@ -60,10 +76,10 @@ export function CompaniesView({
   const groups = new Map<string, Group>();
   for (const row of rows) {
     const { chat, person } = row;
-    const key = person.currentOrganizationId ?? person.currentOrganizationRaw ?? NO_COMPANY;
+    const key = companyGroupKey(person);
     const g: Group = groups.get(key) ?? {
       key,
-      name: person.currentOrganizationRaw ?? NO_COMPANY,
+      name: person.currentOrganizationRaw ? companyDisplayName(person.currentOrganizationRaw) : NO_COMPANY,
       orgId: person.currentOrganizationId,
       rows: [],
       byStage: new Map(),

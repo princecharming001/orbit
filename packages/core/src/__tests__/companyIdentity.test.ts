@@ -146,6 +146,24 @@ describe('companyIdentity', () => {
   });
 });
 
+describe('a headline written where the company goes', () => {
+  it('reads as the company before the first bar', () => {
+    for (const raw of [
+      'Amazon | MBA Candidate At U.C. Berkeley Haas School of Business',
+      'Amazon | UC Berkeley',
+      'Amazon | Stanford MS MS&E | UC Berkeley M.E.T',
+      'Amazon',
+    ]) {
+      expect(companyDisplayName(raw)).toBe('Amazon');
+      expect(normalizeCompany(raw)).toBe(normalizeCompany('Amazon'));
+    }
+  });
+  it('leaves two companies and a leading bar as written', () => {
+    expect(companyDisplayName('Acme | Stripe')).toBe('Acme | Stripe');
+    expect(companyDisplayName('| UC Berkeley')).toBe('| UC Berkeley');
+  });
+});
+
 describe('companyDisplayName', () => {
   it('reads the name without brackets, programs and dangling joiners', () => {
     expect(companyDisplayName('Clean • YC F26')).toBe('Clean');

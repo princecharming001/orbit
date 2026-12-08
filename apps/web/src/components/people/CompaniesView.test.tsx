@@ -117,3 +117,20 @@ describe('a company in the Companies view is a link and its numbers say what the
     expect(text).not.toMatch(/[A-Za-z] \d/);
   });
 });
+
+describe('one company is one row, whatever the headline written after it', () => {
+  it('Amazon with a school or a degree after a bar is still Amazon', async () => {
+    const rows = [
+      row(1, 'Amazon | MBA Candidate At U.C. Berkeley Haas School of Business', 'identified'),
+      row(2, 'Amazon | UC Berkeley', 'identified'),
+      row(3, 'Amazon | Stanford MS MS&E | UC Berkeley M.E.T', 'replied'),
+      row(4, 'Amazon', 'identified'),
+    ];
+    expect(companiesSummary(rows)).toBe('4 people at 1 company');
+    await draw(rows);
+    const names = [...document.querySelectorAll('[data-testid="company-toggle"]')].map((b) =>
+      b.getAttribute('aria-label'),
+    );
+    expect(names).toEqual(['Show the people at Amazon']);
+  });
+});

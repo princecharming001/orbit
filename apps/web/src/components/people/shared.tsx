@@ -19,6 +19,18 @@ export function NoTitle({ className }: { className?: string }) {
   );
 }
 
+export function NoCompany({ className }: { className?: string }) {
+  return (
+    <span
+      role="img"
+      aria-label="No company yet"
+      title="No company yet"
+      className={cx('inline-block h-px w-3 bg-ink-3 align-middle', className)}
+      data-testid="no-company"
+    />
+  );
+}
+
 export function StrengthDots({
   v,
   label = 'How well you know them',

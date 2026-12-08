@@ -167,6 +167,96 @@ async function providerSecret(env2, db2, name) {
   }
 }
 
+// packages/core/src/resume/schools.ts
+var SCHOOL_WORDS = /\b(university|universit[àáä]t|universidad|université|college|institute|school|academy|polytechnic|conservatory|seminary)\b/i;
+var KNOWN_SCHOOLS = new Set(
+  [
+    "mit",
+    "caltech",
+    "cmu",
+    "carnegie mellon",
+    "nyu",
+    "ucla",
+    "usc",
+    "uc berkeley",
+    "berkeley",
+    "uc san diego",
+    "ucsd",
+    "uc davis",
+    "uc irvine",
+    "uci",
+    "ucsb",
+    "unc",
+    "unc chapel hill",
+    "umich",
+    "uiuc",
+    "ut austin",
+    "upenn",
+    "penn",
+    "wharton",
+    "harvard",
+    "yale",
+    "princeton",
+    "columbia",
+    "cornell",
+    "dartmouth",
+    "brown",
+    "stanford",
+    "duke",
+    "northwestern",
+    "georgetown",
+    "vanderbilt",
+    "rice",
+    "emory",
+    "tufts",
+    "notre dame",
+    "georgia tech",
+    "virginia tech",
+    "texas a&m",
+    "purdue",
+    "uva",
+    "umd",
+    "bu",
+    "bc",
+    "wellesley",
+    "barnard",
+    "williams",
+    "amherst",
+    "swarthmore",
+    "pomona",
+    "harvey mudd",
+    "oxford",
+    "cambridge",
+    "lse",
+    "eth zurich",
+    "insead",
+    "baruch",
+    "cuny",
+    "suny"
+  ].map((s) => s.toLowerCase())
+);
+var COMPANY_WORDS = /\b(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|technologies|technology|labs?|capital|partners|group|holdings|ventures|bank|health|healthcare|systems|solutions|consulting|studios?|media|software|analytics|therapeutics|pharmaceuticals|logistics|motors|energy|securities|advisors|associates|agency|foundation|fund|ai)\b\.?/i;
+var clean = (s) => s.replace(/[’‘]/g, "'").replace(/\s+/g, " ").replace(/^[\s,.;:–—-]+|[\s,.;:–—-]+$/g, "").trim();
+function looksLikeCompany(name) {
+  const n = clean(name ?? "");
+  if (!n) return false;
+  if (SCHOOL_WORDS.test(n)) return false;
+  return COMPANY_WORDS.test(n);
+}
+function looksLikeSchool(name) {
+  const n = clean(name ?? "");
+  if (!n || n.length > 120) return false;
+  if (SCHOOL_WORDS.test(n)) return true;
+  if (looksLikeCompany(n)) return false;
+  const l = n.toLowerCase();
+  if (KNOWN_SCHOOLS.has(l)) return true;
+  const head = l.split(",")[0].trim();
+  if (KNOWN_SCHOOLS.has(head)) return true;
+  if (/^[a-z .'-]+ state$/i.test(head) && head.split(" ").length <= 4) return true;
+  if (/^(uc|ut|suny|cuny|cal) [a-z ]+$/i.test(head) && head.split(" ").length <= 4) return true;
+  return false;
+}
+
 // packages/core/src/text/normalize.ts
 var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
 var CREDENTIALS = /* @__PURE__ */ new Set([
@@ -346,12 +436,12 @@ function nameFromParts(firstRaw, lastRaw) {
   const l = (lastRaw ?? "").trim();
   if (!l) return parseName(f);
   if (!f) return parseName(l);
-  const clean = (x) => {
+  const clean2 = (x) => {
     const parts = cleanRaw(x).split(",").map((p) => p.trim()).filter((p) => p && !isTagPart(p));
     return cleanTokens(parts[0] ?? "");
   };
-  const ft = clean(f);
-  const lt = clean(l);
+  const ft = clean2(f);
+  const lt = clean2(l);
   if (!lt.length) return partsFromTokens(ft);
   if (!ft.length) return partsFromTokens(lt);
   const fixedFirst = fixCase(ft);
@@ -620,9 +710,20 @@ function dropProgramSegments(s) {
     s = s.slice(0, last.index);
   }
 }
+var HEADLINE_SEGMENT = /\b(?:mba|m\.?s\.?|m\.?eng|m\.?e\.?t|b\.?s\.?|b\.?a\.?|ph\.?d|candidate|student|alum(?:nus|ni|na)?|intern|engineer|manager|founder|investor|ex-[a-z]+)\b/i;
+function cutAtBar(s) {
+  const at2 = s.indexOf("|");
+  if (at2 <= 0) return s;
+  const first = s.slice(0, at2).trim();
+  if (!first) return s;
+  const rest = s.slice(at2 + 1).split("|").map((x) => x.trim()).filter(Boolean);
+  return rest.some((seg) => looksLikeSchool(seg) || HEADLINE_SEGMENT.test(seg)) ? first : s;
+}
 function companyCore(raw) {
   let s = dropProgramSegments(
-    raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+    cutAtBar(
+      raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+    )
   );
   const lower = s.toLowerCase().replace(/[‘’]/g, "'");
   const tail = BARE_PROGRAM_TAIL.exec(lower);
