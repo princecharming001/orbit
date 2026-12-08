@@ -37,6 +37,7 @@ import { NeedWayToReach } from '../components/NeedWayToReach';
 import { ColdPitchLine } from '../components/people/ColdPitchLine';
 import { DetectedMark } from '../components/people/DetectedMark';
 import { DossierCard } from '../components/people/DossierCard';
+import { DraftWaitCard } from '../components/people/DraftWaitCard';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
 import { PersonIntros } from '../components/people/PersonIntros';
@@ -1043,47 +1044,18 @@ export function PersonPage() {
             {/* as on Drafts: one compact row, and a click anywhere on it opens the draft in the composer below
                 (its Close brings the row back, with what was typed); Discard is a quiet link on hover or focus */}
             {started.map((d) => (
-              <div
+              <DraftWaitCard
                 key={d.id}
-                className="group relative rounded-[var(--radius-card)] border border-line transition-colors hover:bg-canvas-2/60"
-                data-testid="person-started-draft"
-              >
-                <button
-                  type="button"
-                  className="absolute inset-0 w-full cursor-pointer rounded-[var(--radius-card)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
-                  aria-expanded={false}
-                  aria-label={`Open the ${MESSAGE_KIND_LABELS[d.kind].toLowerCase()} you started to ${person.firstName}`}
-                  onClick={() => {
-                    setDraftId(d.id);
-                    setComposing(d.kind);
-                  }}
-                  data-testid="person-continue-draft"
-                />
-                <div className="flex items-center gap-2 px-3 pt-2 text-[13px] text-ink-2">
-                  <span className="min-w-0 flex-1 truncate">
-                    {afterAcceptState(d, person) === 'waiting'
-                      ? afterAcceptWaitLine(person.firstName, afterAcceptApproved(d), afterAcceptEdited(d))
-                      : afterAcceptState(d, person) === 'accepted'
-                        ? `${acceptedLine(person.firstName)}. Your message is ready.`
-                        : `${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
-                  </span>
-                  <button
-                    type="button"
-                    className="relative shrink-0 rounded px-1 text-[12px] text-ink-3 underline-offset-2 opacity-0 transition-opacity hover:text-ink hover:underline focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 group-hover:opacity-100 pointer-coarse:opacity-100"
-                    onClick={() => discardDraft(d.id)}
-                    data-testid="person-discard-draft"
-                  >
-                    Discard draft
-                  </button>
-                  <ChevronDown size={15} aria-hidden className="shrink-0 text-ink-3" />
-                </div>
-                {/* the clamp sits on the text, not the padded line, so no half line shows under it */}
-                <p className="px-3 pb-2.5 mt-0.5 text-[13px] text-ink-3">
-                  <span className="line-clamp-2">
-                    {(d.bodyFinal ?? d.bodyDraft).replace(/\s+/g, ' ').trim()}
-                  </span>
-                </p>
-              </div>
+                draft={d}
+                person={person}
+                plainLine={`${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
+                openLabel={`Open the ${MESSAGE_KIND_LABELS[d.kind].toLowerCase()} you started to ${person.firstName}`}
+                onOpen={() => {
+                  setDraftId(d.id);
+                  setComposing(d.kind);
+                }}
+                onDiscard={() => discardDraft(d.id)}
+              />
             ))}
             {cards.map((w) => (
               <SuggestionCard key={w.id} s={w} compact onPersonPage />
