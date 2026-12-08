@@ -541,6 +541,7 @@ export function AppShell() {
               aria-label="Search"
               aria-keyshortcuts="Control+K Meta+K /"
               data-testid="search-button"
+              data-tour="search-button"
             >
               <Search size={16} strokeWidth={1.75} aria-hidden className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">Search</span>
