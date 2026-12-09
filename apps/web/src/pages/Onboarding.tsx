@@ -31,6 +31,7 @@ import {
   ObPanel,
   ObPrimary,
   ObQuiet,
+  ObSecondary,
   ObSelect,
   ObTextArea,
   OnboardingLayout,
@@ -62,6 +63,7 @@ import {
   isEmptyLinkedInImport,
 } from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
+import { membershipStatus, redeemMembershipCode } from '../engine/membership';
 import { saveContact } from '../engine/notify';
 import { saveOwnWords } from '../engine/ownWords';
 import { pullNow } from '../engine/serverSync';
@@ -199,6 +201,7 @@ export function Onboarding() {
   else if (step === STEP.you) body = <StepYou onNext={() => go(after(STEP.you))} />;
   else if (step === STEP.goals)
     body = <StepGoals onNext={() => go(after(STEP.goals))} onBack={() => back(before(STEP.goals))} />;
+  else if (step === STEP.pay) body = <StepPay onNext={() => go(after(STEP.pay))} />;
   else if (step === STEP.linkedin)
     body = <StepLinkedIn signedIn={signedIn} onNext={() => go(after(STEP.linkedin))} />;
   else if (step === STEP.phone)
@@ -1212,6 +1215,146 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
         Skip, just email me
       </ObQuiet>
     </form>
+  );
+}
+
+/**
+ * The membership: $30 once, paid on Stripe's page, or a code that waives it. A member (everyone who joined before
+ * this, the owner, someone who already paid) goes straight on. Back from Stripe the address carries `?paid=`, and the
+ * step waits a little for Stripe's word to reach the server.
+ */
+function StepPay({ onNext }: { onNext: () => void }) {
+  const location = useLocation();
+  const back = new URLSearchParams(location.search).has('paid');
+  const [state, setState] = useState<{ member: boolean; payUrl?: string; error?: string }>();
+  const [waiting, setWaiting] = useState(back);
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [codeError, setCodeError] = useState<string>();
+  const next = useRef(onNext);
+  next.current = onNext;
+  useEffect(() => {
+    let live = true;
+    let tries = 0;
+    const look = async () => {
+      const s = await membershipStatus();
+      if (!live) return;
+      if (s.member) {
+        next.current();
+        return;
+      }
+      setState(s);
+      // back from Stripe: the webhook takes a few seconds; ask again for about a minute
+      if (back && ++tries < 30) setTimeout(() => void look(), 2000);
+      else setWaiting(false);
+    };
+    void look();
+    return () => {
+      live = false;
+    };
+  }, [back]);
+  const redeem = async () => {
+    if (!code.trim() || busy) return;
+    setBusy(true);
+    setCodeError(undefined);
+    const r = await redeemMembershipCode(code);
+    setBusy(false);
+    if (r.ok) onNext();
+    else setCodeError(r.message);
+  };
+  if (!state || waiting)
+    return (
+      <div className="py-10 text-center text-[14px] text-ink-3" data-testid="ob-pay-checking">
+        <Spinner /> {waiting ? 'Confirming your payment…' : 'One moment…'}
+      </div>
+    );
+  return (
+    <div data-testid="ob-pay">
+      <ObHeader
+        title="Become a member"
+        subtitle="One payment, no subscription. Orbit does the busywork from here."
+      />
+      <div className="rounded-[16px] border border-line bg-canvas p-5 shadow-[var(--shadow-card)]">
+        <div className="flex items-baseline justify-between gap-3">
+          <div className="text-[15px] font-semibold text-ink">Orbit membership</div>
+          <div className="text-[22px] font-semibold tracking-tight text-ink">
+            $30<span className="ml-1 text-[13px] font-normal text-ink-3">once</span>
+          </div>
+        </div>
+        <ul className="mt-4 space-y-2 text-[13.5px] text-ink-2">
+          {[
+            'Drafts for every coffee chat ask',
+            'Warm intros through people you know',
+            'Follow-ups and thank-yous on time',
+          ].map((t) => (
+            <li key={t} className="flex items-center gap-2">
+              <Check size={14} className="shrink-0 text-good" aria-hidden />
+              {t}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {state.error && (
+        <p className="mt-3 text-[13px] text-bad" role="alert">
+          {state.error}
+        </p>
+      )}
+      {back && !state.member && (
+        <p className="mt-3 text-[13px] text-ink-3" data-testid="ob-pay-pending">
+          Stripe has not confirmed yet. If you paid, give it a minute and refresh.
+        </p>
+      )}
+      <ObPrimary
+        type="button"
+        className="mt-6"
+        disabled={!state.payUrl}
+        onClick={() => {
+          if (state.payUrl) window.location.assign(state.payUrl);
+        }}
+        data-testid="ob-pay-go"
+      >
+        Pay $30
+      </ObPrimary>
+      {codeOpen ? (
+        <form
+          className="mt-4 flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void redeem();
+          }}
+        >
+          <ObInput
+            aria-label="Code"
+            placeholder="Code"
+            autoFocus
+            autoCapitalize="characters"
+            autoComplete="off"
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            className="flex-1"
+            data-testid="ob-pay-code"
+          />
+          <ObSecondary type="submit" disabled={!code.trim() || busy} data-testid="ob-pay-redeem">
+            {busy ? <Spinner /> : 'Apply'}
+          </ObSecondary>
+        </form>
+      ) : (
+        <ObQuiet
+          className="mt-3"
+          type="button"
+          onClick={() => setCodeOpen(true)}
+          data-testid="ob-pay-have-code"
+        >
+          Have a code?
+        </ObQuiet>
+      )}
+      {codeError && (
+        <p className="mt-2 text-[13px] text-bad" role="alert" data-testid="ob-pay-code-error">
+          {codeError}
+        </p>
+      )}
+    </div>
   );
 }
 

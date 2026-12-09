@@ -21,6 +21,7 @@
  * to the LinkedIn chat writer, and only while the student has Instagram on; account status events update whichever
  * account they name.
  */
+
 import type { OptionalSource } from '@orbit/core/sources';
 import { isUuid, timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
@@ -45,6 +46,7 @@ import type { SocialMessage } from '../_shared/social/adapter.ts';
 import { afterInbound, storeSocialChat } from '../_shared/social/chats.ts';
 import { isOffered, sourceIsOn } from '../_shared/sources/states.ts';
 import { zoomWebhook } from '../_shared/zoom.ts';
+import { stripeEvent, stripeSigned } from './stripe.ts';
 
 export interface WebhookDeps {
   db: Db | undefined;
@@ -60,6 +62,8 @@ export interface WebhookDeps {
   offered?: OptionalSource[];
   /** ZOOM_WEBHOOK_SECRET_TOKEN, read when a Zoom webhook arrives (a function secret, else orbit_private.secrets) */
   zoomSecret?: () => Promise<string | undefined>;
+  /** the Stripe webhook endpoint's signing secret (ORBIT_STRIPE_WEBHOOK_SECRET, else the vault) */
+  stripeSecret?: () => Promise<string | undefined>;
   now?: () => Date;
 }
 
@@ -119,6 +123,23 @@ export function makeWebhookHandler(deps: WebhookDeps): (req: Request) => Promise
         if (out.status === 401) throw new HttpError(401, 'unauthorized', 'bad signature');
         userId = out.userId ?? null;
         res = json(out.status, out.body ?? {});
+      } else if (path === '/stripe') {
+        const secret = deps.db ? await deps.stripeSecret?.() : undefined;
+        if (!secret || !deps.db) return unconfigured();
+        const raw = await req.text();
+        if (raw.length > 500_000) throw new HttpError(413, 'too_large', 'body too large');
+        const now = (deps.now ?? (() => new Date()))();
+        if (!(await stripeSigned(raw, req.headers.get('stripe-signature'), secret, now)))
+          throw new HttpError(401, 'unauthorized', 'bad signature');
+        let event: Parameters<typeof stripeEvent>[1];
+        try {
+          event = JSON.parse(raw);
+        } catch {
+          throw new HttpError(400, 'bad_request', 'not JSON');
+        }
+        const out = await stripeEvent(deps.db, event);
+        userId = out.userId;
+        res = json(200, { ok: true, result: out.result });
       } else throw new HttpError(404, 'not_found', 'no such route');
     } catch (e) {
       // a provider retries on 5xx: worth it when the database hiccups, never for a bad secret or route

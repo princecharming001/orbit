@@ -443,6 +443,9 @@ export interface ApiRoutes {
   '/comments/act': [CommentsActRequest, CommentsActResponse];
   '/comments/settings': [CommentsSettingsRequest, CommentsSettingsResponse];
   '/comments/look': [Record<string, never>, CommentsLookResponse];
+  // membership: $30 once on Stripe's page, or a code (both post)
+  '/membership': [Record<string, never>, { member: boolean; payUrl: string }];
+  '/membership/code': [{ code: string }, { member: true }];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
   [route: `/admin/features/${string}`]: [{ offered: boolean }, { ok: true }];

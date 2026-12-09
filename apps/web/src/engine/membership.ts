@@ -1,0 +1,23 @@
+/**
+ * Membership: $30 once on Stripe's page, or a code. Only an Orbit account has one: the server knows who paid (Stripe's
+ * webhook) and checks codes, so nothing here can make someone a member on its own.
+ */
+import { callApi, isAccountMode, isSignedIn } from '../integrations/orbitApi';
+
+export type MembershipState = { member: boolean; payUrl?: string; error?: string };
+
+/** Whether the student is a member, and the Stripe page to pay on (their id rides along). */
+export async function membershipStatus(): Promise<MembershipState> {
+  if (!isAccountMode() || !isSignedIn()) return { member: true };
+  const r = await callApi('/membership', {});
+  return r.ok ? r.value : { member: false, error: r.message };
+}
+
+/** A code that waives the fee. The server says yes or no; a no is said plainly. */
+export async function redeemMembershipCode(
+  code: string,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const r = await callApi('/membership/code', { code: code.trim() });
+  if (r.ok) return { ok: true };
+  return { ok: false, message: r.status === 400 ? 'That code did not work.' : r.message };
+}

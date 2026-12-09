@@ -65,11 +65,14 @@ describe('setup steps', () => {
       STEP.welcome,
       STEP.you,
       STEP.goals,
+      STEP.pay,
       STEP.linkedin,
       STEP.phone,
       STEP.ready,
     ]);
-    expect(countedSteps(true)).toEqual([STEP.you, STEP.goals, STEP.linkedin, STEP.phone]);
+    expect(countedSteps(true)).toEqual([STEP.you, STEP.goals, STEP.pay, STEP.linkedin, STEP.phone]);
+    // the membership is an Orbit account's alone: the server knows who paid
+    expect(visibleSteps(false)).not.toContain(STEP.pay);
     // an address left on the Phone step moves on to the step after it
     expect(resolveStep(STEP.phone, false)).toBe(STEP.ready);
     expect(resolveStep(STEP.phone, true)).toBe(STEP.phone);
@@ -81,6 +84,8 @@ describe('setup steps', () => {
     expect(stepAddress(STEP.goals)).toBe('2');
     expect(stepAddress(STEP.linkedin)).toBe('3');
     expect(stepAddress(STEP.phone)).toBe('phone');
+    expect(stepAddress(STEP.pay)).toBe('pay');
+    expect(stepFromAddress('pay')).toBe(STEP.pay);
     expect(stepFromAddress('2')).toBe(STEP.goals);
     expect(stepFromAddress(undefined)).toBe(STEP.welcome);
     expect(stepFromAddress('nope')).toBeNaN();

@@ -57,6 +57,7 @@ import { GOOGLE_ACCOUNT_ROUTES } from './routes/googleAccounts.ts';
 import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { INTEGRATION_ROUTES } from './routes/integrations.ts';
+import { membershipRoutes } from './routes/membership.ts';
 import { memoryRoutes } from './routes/memory.ts';
 import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
@@ -239,6 +240,7 @@ const ROUTES: Record<string, Route> = {
   // plan 44: Roles for you, behind the owner's feature switch
   ...rolesRoutes,
   ...commentsRoutes,
+  ...membershipRoutes,
   ...warmupRoutes,
 };
 

@@ -1,5 +1,5 @@
 /**
- * orbit-webhooks entry: Gmail push (Pub/Sub), Unipile and Zoom webhooks. Bundled into dist/index.js by
+ * orbit-webhooks entry: Gmail push (Pub/Sub), Unipile, Zoom and Stripe webhooks. Bundled into dist/index.js by
  * scripts/build-functions.mjs. Deploy with verify_jwt off: each route checks its own shared secret.
  */
 import { connectDb } from '../_shared/db.ts';
@@ -25,6 +25,16 @@ const readZoomSecret = async () => {
     zoomSecret = { at: Date.now(), v: await providerSecret(env, db, 'ZOOM_WEBHOOK_SECRET_TOKEN') };
   return zoomSecret.v;
 };
+// the Stripe endpoint's signing secret: read when Stripe calls, again at most once a minute while it is missing
+let stripeSecret: { at: number; v?: string } | undefined;
+const readStripeSecret = async () => {
+  if (!stripeSecret || (!stripeSecret.v && Date.now() - stripeSecret.at > 60_000))
+    stripeSecret = {
+      at: Date.now(),
+      v: await resolveSecret(env, db, 'ORBIT_STRIPE_WEBHOOK_SECRET', 'orbit_stripe_webhook_secret'),
+    };
+  return stripeSecret.v;
+};
 const salt = env('ORBIT_LOG_SALT') ?? ((env('SUPABASE_SERVICE_ROLE_KEY') ?? '').slice(-16) || 'orbit');
 
 Deno.serve(
@@ -35,6 +45,7 @@ Deno.serve(
     // plan 43 §3.1: the optional sources the owner offers, read once; unset is none and nothing changes
     offered: offeredSources(env('ORBIT_EXTRA_SOURCES')),
     zoomSecret: readZoomSecret,
+    stripeSecret: readStripeSecret,
     log: makeLogger(salt),
   }),
 );

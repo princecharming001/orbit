@@ -16,6 +16,8 @@ export const STEP = {
   goals: 3,
   /** add people: the LinkedIn connections file (or the live connection, with an Orbit server) */
   linkedin: 4,
+  /** the $30 membership (or a code): only with an Orbit account, whose server knows who paid */
+  pay: 3.5,
   /** plan 40: a phone number for the "Orbit is ready" text; only with an Orbit account */
   phone: 4.5,
   ready: 6,
@@ -26,6 +28,7 @@ export const STEP_TITLES: Record<number, string> = {
   [STEP.welcome]: 'Welcome',
   [STEP.you]: 'About you',
   [STEP.goals]: 'What you want',
+  [STEP.pay]: 'Membership',
   [STEP.linkedin]: 'Add people',
   [STEP.phone]: 'Phone',
   [STEP.ready]: 'Ready',
@@ -55,7 +58,15 @@ const OLD_ADDRESS: Record<string, number> = {
  * a number it cannot use.
  */
 export function visibleSteps(account = false): number[] {
-  return [STEP.welcome, STEP.you, STEP.goals, STEP.linkedin, ...(account ? [STEP.phone] : []), STEP.ready];
+  return [
+    STEP.welcome,
+    STEP.you,
+    STEP.goals,
+    ...(account ? [STEP.pay] : []),
+    STEP.linkedin,
+    ...(account ? [STEP.phone] : []),
+    STEP.ready,
+  ];
 }
 
 /** The steps the progress counts: the framing screens (Welcome and Ready) are not steps of the setup. */
@@ -75,7 +86,7 @@ export function resolveStep(stored: number, account = false): number {
 
 /** The address part of a step: "0" for Welcome, "3" for adding people, "phone" for the Phone step. */
 export function stepAddress(step: number): string {
-  return step === STEP.phone ? 'phone' : String(step - 1);
+  return step === STEP.phone ? 'phone' : step === STEP.pay ? 'pay' : String(step - 1);
 }
 
 /** The step an address part opens ("2", "4.5", or an older step's word); NaN for anything else. */
@@ -83,6 +94,7 @@ export function stepFromAddress(part: string | undefined): number {
   if (part === undefined) return STEP.welcome;
   const word = part.toLowerCase();
   if (word === 'phone') return STEP.phone;
+  if (word === 'pay') return STEP.pay;
   const old = OLD_ADDRESS[word];
   if (old !== undefined) return old;
   return /^\d+(\.\d+)?$/.test(part) ? Number(part) + 1 : Number.NaN;
