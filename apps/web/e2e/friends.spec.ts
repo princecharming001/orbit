@@ -188,7 +188,9 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
 });
 
 test.describe('the first friend', () => {
-  test('a new friend sees your network by default, and nothing goes out until they accept', async ({ page }) => {
+  test('a new friend sees your network by default, and nothing goes out until they accept', async ({
+    page,
+  }) => {
     const api = await withFakeApi(page);
     api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
     await page.goto('');
