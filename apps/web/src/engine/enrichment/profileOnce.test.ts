@@ -54,6 +54,7 @@ describe('a LinkedIn history is saved once', () => {
       nameRaw: 'BMW Group',
       title: 'Intern',
       source: 'linkedin_profile' as const,
+      isCurrent: false,
     };
     expect(
       uniqueAffiliations([
