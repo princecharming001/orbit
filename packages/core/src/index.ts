@@ -1,3 +1,4 @@
+export * from './comments/index';
 export * from './compose/window';
 export * from './demo/seed';
 export * from './drafts/coach';

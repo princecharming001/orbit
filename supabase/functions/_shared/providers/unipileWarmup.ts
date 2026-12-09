@@ -105,6 +105,45 @@ export interface UnipileWarmup {
   comment(accountId: string, postId: string, text: string): Promise<WarmupResult<{ commentId?: string }>>;
   /** Whether a comment with exactly this text is already on the post. */
   hasComment(accountId: string, postId: string, text: string): Promise<WarmupResult<boolean>>;
+  /**
+   * Plan 46: public posts that match some words, newest first (LinkedIn's own post search, through the student's own
+   * account). One page; `cursor` asks for the next.
+   */
+  searchPosts(
+    accountId: string,
+    o: PostSearchOptions,
+  ): Promise<WarmupResult<{ posts: SearchedPost[]; cursor?: string }>>;
+}
+
+export interface PostSearchOptions {
+  keywords: string;
+  /** how far back (LinkedIn's Date posted filter) */
+  within?: 'day' | 'week' | 'month';
+  limit?: number;
+  cursor?: string;
+}
+
+/** A post found by a search, with the author as the search gives them. */
+export interface SearchedPost {
+  /** the `social_id` a comment is sent to */
+  id: string;
+  url?: string;
+  text: string;
+  /** ISO */
+  at?: string;
+  reactions?: number;
+  comments?: number;
+  isRepost: boolean;
+  author: {
+    /** LinkedIn's internal id ("ACo…") when the search says it */
+    id?: string;
+    name?: string;
+    slug?: string;
+    headline?: string;
+    url?: string;
+    /** a company page, not a person */
+    company?: boolean;
+  };
 }
 
 export interface UnipileWarmupOptions {
@@ -137,6 +176,48 @@ const postSchema = z.looseObject({
   repost_content: z.looseObject({ text: z.string().nullish() }).nullish(),
 });
 const postsSchema = z.looseObject({ items: z.array(postSchema).default([]) });
+
+const searchAuthorSchema = z.looseObject({
+  id: z.union([z.string(), z.number()]).nullish(),
+  public_identifier: z.string().nullish(),
+  name: z.string().nullish(),
+  display_name: z.string().nullish(),
+  first_name: z.string().nullish(),
+  last_name: z.string().nullish(),
+  headline: z.string().nullish(),
+  description: z.string().nullish(),
+  profile_url: z.string().nullish(),
+  is_company: z.boolean().nullish(),
+  type: z.string().nullish(),
+});
+const count = z.union([z.number(), z.string(), z.null()]).nullish();
+const searchedPostSchema = z.looseObject({
+  id: z.union([z.string(), z.number()]).nullish(),
+  social_id: z.string().nullish(),
+  share_url: z.string().nullish(),
+  text: z.string().nullish(),
+  date: z.string().nullish(),
+  parsed_datetime: z.string().nullish(),
+  created_at: z.string().nullish(),
+  is_repost: z.boolean().nullish(),
+  author: searchAuthorSchema.nullish(),
+  reaction_counter: count,
+  comment_counter: count,
+  comments_counter: count,
+  reactions_counter: z
+    .union([z.array(z.looseObject({ count: z.number().nullish() })), z.number(), z.null()])
+    .nullish(),
+});
+const searchPostsSchema = z.looseObject({
+  items: z.array(searchedPostSchema).optional(),
+  data: z.array(searchedPostSchema).optional(),
+  cursor: z.union([z.string(), z.null()]).nullish(),
+  next_cursor: z.union([z.string(), z.null()]).nullish(),
+});
+const num = (v: unknown): number | undefined => {
+  const n = typeof v === 'string' ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined;
+};
 
 const commentsSchema = z.looseObject({
   items: z.array(z.looseObject({ text: z.string().nullish() })).default([]),
@@ -333,6 +414,72 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
       if (!p.success) return fail('invalid', 'unexpected comments');
       const want = text.trim();
       return { ok: true, value: p.data.items.some((c) => (c.text ?? '').trim() === want) };
+    },
+    async searchPosts(accountId, o) {
+      const no = await blocked(accountId);
+      if (no) return no;
+      const r = await call(
+        `/api/v1/linkedin/search${query({ account_id: accountId, limit: Math.min(50, o.limit ?? 25), cursor: o.cursor })}`,
+        {
+          method: 'POST',
+          json: {
+            api: 'classic',
+            category: 'posts',
+            keywords: o.keywords,
+            sort_by: 'date',
+            ...(o.within
+              ? {
+                  date_posted:
+                    o.within === 'day' ? 'past_day' : o.within === 'week' ? 'past_week' : 'past_month',
+                }
+              : {}),
+          },
+        },
+      );
+      if (!r.ok) return r;
+      const p = searchPostsSchema.safeParse(r.body);
+      if (!p.success) return fail('invalid', 'unexpected post search');
+      const posts: SearchedPost[] = [];
+      for (const it of p.data.items ?? p.data.data ?? []) {
+        const pid = it.social_id ?? (it.id !== null && it.id !== undefined ? String(it.id) : '');
+        // only a post with an id can be commented on
+        if (!pid) continue;
+        const when = it.parsed_datetime ?? it.created_at ?? it.date;
+        const t = when ? Date.parse(when) : Number.NaN;
+        const a = it.author;
+        const name =
+          a?.name ?? a?.display_name ?? [a?.first_name, a?.last_name].filter(Boolean).join(' ') ?? undefined;
+        const reacted = Array.isArray(it.reactions_counter)
+          ? it.reactions_counter.reduce((n, x) => n + (num(x.count) ?? 0), 0)
+          : num(it.reactions_counter);
+        posts.push({
+          id: pid,
+          ...(it.share_url ? { url: it.share_url } : {}),
+          text: it.text ?? '',
+          ...(Number.isFinite(t) ? { at: new Date(t).toISOString() } : {}),
+          ...(reacted !== undefined
+            ? { reactions: reacted }
+            : num(it.reaction_counter) !== undefined
+              ? { reactions: num(it.reaction_counter)! }
+              : {}),
+          ...(num(it.comment_counter ?? it.comments_counter) !== undefined
+            ? { comments: num(it.comment_counter ?? it.comments_counter)! }
+            : {}),
+          isRepost: it.is_repost === true,
+          author: {
+            ...(a?.id !== null && a?.id !== undefined ? { id: String(a.id) } : {}),
+            ...(name ? { name } : {}),
+            ...(a?.public_identifier ? { slug: a.public_identifier } : {}),
+            ...(a?.headline || a?.description ? { headline: (a.headline ?? a.description)! } : {}),
+            ...(a?.profile_url ? { url: a.profile_url } : {}),
+            ...(a?.is_company === true || a?.type === 'company' || a?.type === 'organization'
+              ? { company: true }
+              : {}),
+          },
+        });
+      }
+      const next = p.data.cursor ?? p.data.next_cursor;
+      return { ok: true, value: { posts, ...(next ? { cursor: next } : {}) } };
     },
   };
 }

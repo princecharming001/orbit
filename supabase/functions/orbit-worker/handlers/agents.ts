@@ -3,6 +3,7 @@ import { pollClaudeBatches } from '../../_shared/batchJobs.ts';
 import { type AgentConfig, makeServices } from '../../_shared/services.ts';
 import type { JobHandler } from '../worker.ts';
 import { cadenceUser } from './cadence.ts';
+import { commentsHandlers } from './comments.ts';
 import { enrichDossier } from './enrich.ts';
 import { funnelReplyHandler, outcomesRollHandler } from './funnel.ts';
 import { hopEvidenceHandler } from './hops.ts';
@@ -22,6 +23,8 @@ export function agentHandlers(config: AgentConfig = { env: {} }): Record<string,
     hop_evidence: hopEvidenceHandler(config),
     // the automated LinkedIn warm-up: one step whose time has come
     'warmup.step': warmupStepHandler(config),
+    // plan 46: Comments (the tick, a look for one student, one auto post)
+    ...commentsHandlers(config),
     // plan 29 §B2.4: the student's voice
     ...voiceHandlers(config),
     // plan 35 C2: submits the queued Claude requests as one batch and carries on from the answers that came back

@@ -12,7 +12,16 @@
  * minute, with nothing rebuilt.
  */
 import type { OptionalSource } from '@orbit/core';
-import { Briefcase, Flame, Instagram, MessageCircle, Send, Twitter, UserPlus } from 'lucide-react';
+import {
+  Briefcase,
+  Flame,
+  Instagram,
+  MessageCircle,
+  MessageSquareText,
+  Send,
+  Twitter,
+  UserPlus,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppMark, IntegrationRow, RowGroup, RowStatus } from '../../components/IntegrationRow';
 import { SettingsHeader } from '../../components/settings/kit';
@@ -219,10 +228,16 @@ export function LaunchSection() {
 }
 
 /** Plan 44 §9.4: the features the owner can switch on for every student, beside the sources. */
-const FEATURE_NAMES: Record<string, { name: string; line: string }> = {
+const FEATURE_NAMES: Record<string, { name: string; line: string; icon?: 'comments' }> = {
   roles: {
     name: 'Roles tab',
     line: 'Roles that fit each student, with a score out of 10 and who they know there',
+  },
+  // plan 46: comments on hiring posts, written for the student and posted from their own LinkedIn
+  comments: {
+    name: 'Comments tab',
+    line: 'Hiring posts on LinkedIn with a comment written for each, posted from the student’s own account',
+    icon: 'comments',
   },
 };
 
@@ -280,7 +295,11 @@ function FeatureRows() {
             testId={`launch-feature-${f.feature}`}
             mark={
               <AppMark>
-                <Briefcase size={16} aria-hidden />
+                {FEATURE_NAMES[f.feature]?.icon === 'comments' ? (
+                  <MessageSquareText size={16} aria-hidden />
+                ) : (
+                  <Briefcase size={16} aria-hidden />
+                )}
               </AppMark>
             }
             name={FEATURE_NAMES[f.feature]!.name}

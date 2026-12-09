@@ -23,9 +23,12 @@ export interface PaletteAction {
  */
 export function paletteActions({
   roles,
+  comments = false,
   account = true,
 }: {
   roles: boolean;
+  /** plan 46: the Comments page is on for this student */
+  comments?: boolean;
   account?: boolean;
 }): PaletteAction[] {
   return [
@@ -93,6 +96,16 @@ export function paletteActions({
     { id: 'discover', label: 'Discover people to meet', to: '/discover', words: 'find recommend search' },
     ...(roles
       ? [{ id: 'roles', label: 'Roles that fit you', to: '/roles', words: 'jobs internships openings' }]
+      : []),
+    ...(comments
+      ? [
+          {
+            id: 'comments',
+            label: 'Comments on hiring posts',
+            to: '/comments',
+            words: 'linkedin posts internships hiring comment',
+          },
+        ]
       : []),
     { id: 'settings', label: 'Settings', to: '/settings', words: 'preferences options' },
     {

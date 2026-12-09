@@ -56,6 +56,8 @@ export type Task =
   | 'role_score'
   /** the automated warm-up: which recent post to engage with, and the one comment the student approves at Start */
   | 'warmup_comment'
+  /** plan 46: the one comment under a hiring post, read by the student before it is posted */
+  | 'comment_write'
   /** earlier names of reply_classify, memory_extract and goal_infer, kept for callers that still use them */
   | 'classify'
   | 'extract_memory'
@@ -95,6 +97,8 @@ export const TASKS: Record<Task, TaskSetting> = {
   role_score: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 8000 },
   // the light model: one short comment about one post, read by the student before anything is posted
   warmup_comment: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1500 },
+  // a comment under a stranger's hiring post is public under the student's name: the mid model writes it
+  comment_write: { model: 'claude-sonnet-5-5', maxTokens: 1500 },
   classify: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1000 },
   extract_memory: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1500 },
   extract_goal: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1500 },

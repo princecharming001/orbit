@@ -70,6 +70,10 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   // plan 44: the roles tick (boards, SimplifyJobs, discovery) every 10 minutes, and the nightly top-up per student
   'roles.tick': 'orbit_score',
   'roles.topup': 'orbit_score',
+  // plan 46: Comments, the tick every 15 minutes, a look for one student, and one auto post
+  'comments.tick': 'orbit_score',
+  'comments.look': 'orbit_score',
+  'comments.post': 'orbit_cadence',
   // the automated LinkedIn warm-up: one job per step whose time has come (orbit.enqueue_warmup_steps, every 5 min)
   'warmup.step': 'orbit_cadence',
   noop: 'orbit_enrich',

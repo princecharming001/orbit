@@ -46,6 +46,7 @@ import {
 } from '@orbit/core';
 import { createRolesSim, type RolesSim } from '../engine/rolesSim';
 import type { AccountUser, TextDaysRequest } from '../integrations/orbitApi';
+import { createFakeComments, type FakeComments, handleComments } from './fakeComments';
 
 /** /zoom/notes and /meet/notes: the notes kept for the events asked about, the rest none. */
 function callNotes(
@@ -370,6 +371,8 @@ export interface FakeState {
   roles: RolesSim;
   /** every /roles/* call, with its body, in order */
   roleCalls: { route: string; body: Record<string, unknown> }[];
+  /** plan 46: the Comments routes (the owner's alone until it is launched) */
+  comments: FakeComments;
   /** the owner's stop buttons (GET /admin/switches, PUT /admin/switches/:name): the ones turned off, and what waits */
   stops: { off: string[]; held: Record<string, number> };
   /** plan 43: the owner's Launch list (GET /admin/sources); `offered` follows `sources.offered` */
@@ -659,6 +662,7 @@ export function createFakeOrbitApi(
     features: [],
     roles: createRolesSim({ now: () => new Date(clock) }),
     roleCalls: [],
+    comments: createFakeComments(),
     stops: { off: [], held: {} },
     admin: [
       { source: 'instagram', env: false, missing: [], students: { on: 0, connected: 0 } },
@@ -817,7 +821,8 @@ export function createFakeOrbitApi(
       );
     // what this account is shown: what is offered to everyone, and for the owner every feature (the real
     // _shared/features.ts featuresShownTo)
-    const shownFeatures = () => (state.isOwner ? [...new Set([...state.features, 'roles'])] : state.features);
+    const shownFeatures = () =>
+      state.isOwner ? [...new Set([...state.features, 'roles', 'comments'])] : state.features;
     // sign-in and sessions
     if (route === '/auth/session') {
       if (body.code !== code)
@@ -949,10 +954,15 @@ export function createFakeOrbitApi(
     if (route === '/admin/features' || adminFeature) {
       if (!state.isOwner) return error(403, 'forbidden', 'Only the owner of this Orbit can do this.');
       if (route === '/admin/features')
-        return json(200, { features: [{ feature: 'roles', offered: state.features.includes('roles') }] });
+        return json(200, {
+          features: ['roles', 'comments'].map((feature) => ({
+            feature,
+            offered: state.features.includes(feature),
+          })),
+        });
       if (req.method !== 'PUT') return error(405, 'method_not_allowed', 'use PUT');
       const name = decodeURIComponent(adminFeature![1]!);
-      if (name !== 'roles') return error(404, 'not_found', 'no such feature');
+      if (name !== 'roles' && name !== 'comments') return error(404, 'not_found', 'no such feature');
       state.features = body.offered
         ? [...new Set([...state.features, name])]
         : state.features.filter((f) => f !== name);
@@ -988,6 +998,13 @@ export function createFakeOrbitApi(
       if (!shownFeatures().includes('roles')) return error(404, 'not_offered', 'Roles is not offered yet.');
       const r = await state.roles.handle(route, body);
       return r.ok ? json(200, r.value) : error(r.status, r.code, r.message);
+    }
+    // plan 46: Comments, only while it is offered (to the owner always)
+    if (route.startsWith('/comments/')) {
+      if (!shownFeatures().includes('comments'))
+        return error(404, 'not_offered', 'Comments is not offered yet.');
+      const r = handleComments(state.comments, route, body, new Date(clock));
+      return json(r.status, r.body);
     }
     // plan 43: the owner's Launch section; anyone else is refused
     const adminSource = route.match(/^\/admin\/sources\/([^/]+)$/);

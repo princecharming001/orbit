@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { allowedToday } from './caps';
+import { commentProblems, invented, tidyComment } from './checks';
+import {
+  activityIdOf,
+  askOf,
+  headlineCompany,
+  judgePost,
+  postedAtFromActivityId,
+  searchesFor,
+  spamKeys,
+  textKey,
+} from './rules';
+import type { CommentCandidate } from './types';
+
+const now = new Date('2026-12-09T15:00:00Z');
+const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+const post = (text: string, o: Partial<CommentCandidate> = {}): CommentCandidate => ({
+  postId: 'urn:li:activity:1',
+  text,
+  at: hoursAgo(6),
+  comments: 1,
+  reactions: 20,
+  isRepost: false,
+  author: { name: 'Sam Lee', headline: 'Engineering Manager at Netflix', ...(o.author ?? {}) },
+  ...o,
+});
+const judge = (c: CommentCandidate) => judgePost(c, { now });
+
+describe('what is kept', () => {
+  it('a manager hiring summer interns and asking for a DM', () => {
+    const v = judge(
+      post(
+        "We're hiring ML research interns for Summer 2027 on my team at Netflix. DM me with your resume and a few lines on your interests.",
+      ),
+    );
+    expect(v.keep).toBe(true);
+    expect(v.ask).toBe('dm');
+    expect(v.score).toBeGreaterThan(60);
+    expect(v.company).toBe('Netflix');
+    expect(v.role).toBe('Engineering Manager');
+    expect(v.summary).toBe('Hiring summer 2027 machine learning interns. Asks you to DM your resume.');
+  });
+  it('a referrer', () => {
+    const v = judge(
+      post(
+        'PayPal is hiring Summer 2027 Tech interns, and I can refer you! Comment or DM me with your resume.',
+      ),
+    );
+    expect(v.keep).toBe(true);
+    expect(v.ask).toBe('refer');
+  });
+  it('an apply-link post', () => {
+    const v = judge(
+      post(
+        'We are hiring summer interns for 2027! Apply at the link below and DM me. Hybrid in Chicago, my team is growing.',
+      ),
+    );
+    expect(v.keep).toBe(true);
+    expect(['dm', 'apply']).toContain(v.ask);
+  });
+  it('a founder', () => {
+    const v = judge(
+      post(
+        "We're hiring summer 2027 interns at Brickify. Looking for marketing majors who want to help grow a startup.",
+        {
+          author: { name: 'Pat', headline: 'Founder and CEO at Brickify' },
+        },
+      ),
+    );
+    expect(v.keep).toBe(true);
+    expect(v.company).toBe('Brickify');
+  });
+  it('fresh and quiet scores higher than older and busy', () => {
+    const text = "We're hiring software engineering interns for summer 2027. Join my team. DM me.";
+    const a = judge(post(text, { at: hoursAgo(3), comments: 0 }));
+    const b = judge(post(text, { at: hoursAgo(100), comments: 40 }));
+    expect(a.score).toBeGreaterThan(b.score);
+  });
+  it("the student's focus words add to the score", () => {
+    const c = post("We're hiring data science interns for summer 2027. Join my team. DM me.");
+    const plain = judgePost(c, { now });
+    const focused = judgePost(c, { now, focus: 'data science' });
+    expect(focused.score).toBeGreaterThan(plain.score);
+  });
+});
+
+describe('what is dropped', () => {
+  const cases: [string, string, Partial<CommentCandidate>?][] = [
+    [
+      'candidate',
+      "I'm looking for a Summer 2027 internship in software engineering. Open to work, any leads would help.",
+    ],
+    ['candidate', 'Calling on my network! Who is hiring interns for summer 2027? Please refer me.'],
+    ['bait', 'Hiring interns summer 2027! Comment "Topmate" and I will send you the link to apply.'],
+    ['bait', "We're hiring interns for 2027. Comment your email and I'll send you the link."],
+    ['bait', 'JP Morgan Started Hiring Yesterday | SDE 22 LPA | Even BCom can apply. Hiring interns now.'],
+    [
+      'advice',
+      'How to land a summer 2027 internship: five tips from a recruiter on resumes, networking and interviews.',
+    ],
+    ['stale', "We're hiring interns for fall 2026. DM me your resume. Join my team in Austin."],
+    [
+      'no_signal',
+      'Our team shipped a new feature this week and the interns presented their demos. So proud of everyone.',
+    ],
+    [
+      'not_early_career',
+      "We're hiring a senior staff engineer for my team at Netflix. DM me with your resume and details.",
+    ],
+    [
+      'company_page',
+      "We're hiring summer 2027 interns! Visit our careers site for the full list.",
+      { author: { name: 'Acme', company: true } },
+    ],
+    ['old', "We're hiring interns for summer 2027. DM me. My team is growing.", { at: hoursAgo(24 * 9) }],
+    ['crowded', "We're hiring interns for summer 2027. DM me. My team is growing.", { comments: 250 }],
+    ['repost', "We're hiring interns for summer 2027. DM me. My team is growing.", { isRepost: true }],
+    ['short', 'Hiring interns!'],
+  ];
+  for (const [why, text, o] of cases)
+    it(`${why}: ${text.slice(0, 48)}`, () => {
+      const v = judge(post(text, o));
+      expect(v.keep).toBe(false);
+      expect(v.drop).toBe(why);
+    });
+  it("the student's own post", () => {
+    const v = judgePost(
+      post("We're hiring interns for summer 2027. DM me. My team is growing.", {
+        author: { slug: 'me', name: 'Me' },
+      }),
+      {
+        now,
+        ownSlug: 'me',
+      },
+    );
+    expect(v.drop).toBe('own');
+  });
+});
+
+describe('ids and keys', () => {
+  it('reads the activity id from a URL or urn', () => {
+    expect(activityIdOf('https://www.linkedin.com/posts/x_foo-activity-7533711151373869056-0Zj8')).toBe(
+      '7533711151373869056',
+    );
+    expect(activityIdOf('urn:li:activity:7533711151373869056')).toBe('7533711151373869056');
+    expect(activityIdOf('https://www.linkedin.com/feed/update/urn:li:share:7536482365854900226/')).toBe(
+      '7536482365854900226',
+    );
+    expect(activityIdOf('https://www.linkedin.com/in/someone')).toBeUndefined();
+  });
+  it('reads when a post was made from its id', () => {
+    const d = postedAtFromActivityId('7533711151373869056')!;
+    expect(d.getUTCFullYear()).toBe(2026);
+  });
+  it('copied posts share a key and spam is found across authors', () => {
+    const a = textKey('JP Morgan Started Hiring Yesterday 22 LPA https://x.co/1');
+    const b = textKey('jp morgan started hiring yesterday - 22 LPA!! https://x.co/2');
+    expect(a).toBe(b);
+    const spam = spamKeys([
+      { text: 'JP Morgan hiring now 22 LPA', authorId: 'a' },
+      { text: 'JP Morgan hiring now 22 LPA', authorId: 'b' },
+      { text: 'We are hiring interns on my team', authorId: 'c' },
+    ]);
+    expect(spam.has(textKey('JP Morgan hiring now 22 LPA'))).toBe(true);
+    expect(spam.size).toBe(1);
+  });
+  it('reads a company from a headline', () => {
+    expect(headlineCompany('Recruiter @ AWS | Early careers')).toEqual({ role: 'Recruiter', company: 'AWS' });
+    expect(headlineCompany('Director of Design Engineering at Texas Instruments')).toEqual({
+      role: 'Director of Design Engineering',
+      company: 'Texas Instruments',
+    });
+    expect(headlineCompany('Student at Berkeley seeking internships')).toEqual({});
+  });
+  it('knows what a post asks', () => {
+    expect(askOf('DM me your CV')).toBe('dm');
+    expect(askOf('Link in comments')).toBe('apply');
+    expect(askOf('I can refer you')).toBe('refer');
+    expect(askOf('Comment below if interested')).toBe('comment');
+    expect(askOf('We are hiring')).toBe('none');
+  });
+  it('rotates the searches and puts the focus first', () => {
+    const a = searchesFor(0, undefined);
+    const b = searchesFor(1, undefined);
+    expect(a).toHaveLength(3);
+    expect(a).not.toEqual(b);
+    expect(searchesFor(0, 'robotics')[0]).toContain('robotics');
+  });
+});
+
+describe('the comment checks', () => {
+  const ok =
+    'The perception stack you describe is close to what I built for a lane detection project last spring. Which part of the stack would an intern own first?';
+  it('passes a specific comment', () => {
+    expect(commentProblems(ok, { ask: 'dm' })).toEqual([]);
+  });
+  it('finds each problem', () => {
+    expect(commentProblems('Interested')).toContain('too short to say anything specific');
+    expect(commentProblems(`${ok} Great post!`)).toEqual(
+      expect.arrayContaining(['has an exclamation mark', 'uses a stock phrase']),
+    );
+    expect(commentProblems(`${ok} See https://me.com`)).toContain('has a link');
+    expect(commentProblems(`${ok} #hiring`)).toContain('has a hashtag');
+    expect(commentProblems(`${ok} I already applied yesterday.`)).toContain(
+      'says the student did something they have not done',
+    );
+    expect(commentProblems(`${ok} I will send you a DM tonight.`, { ask: 'comment' })).toContain(
+      'promises a message the post did not ask for',
+    );
+    expect(commentProblems(`${ok} I will send you a DM tonight.`, { ask: 'dm' })).toEqual([]);
+    expect(commentProblems(`${ok} It is a dream company for me.`)).toContain('uses a stock phrase');
+  });
+  it('tidies dashes, exclamations and quotes', () => {
+    expect(tidyComment('"Nice work — I built a similar thing! Which part is first?"')).toBe(
+      'Nice work, I built a similar thing. Which part is first?',
+    );
+  });
+  it('finds numbers the writer made up', () => {
+    expect(
+      invented('I led a team of 12 and raised GPA 3.9 in 2024', 'Berkeley 2028. Built a lane detector.'),
+    ).toEqual(['GPA 3.9', '2024']);
+    expect(invented('I built it in 2024', 'Built in 2024')).toEqual([]);
+  });
+});
+
+describe('the daily allowance', () => {
+  it('is lower in the first two weeks and never above the student cap', () => {
+    expect(allowedToday({ settingsCap: 5, firstPostedAt: null, now })).toBe(3);
+    expect(allowedToday({ settingsCap: 2, firstPostedAt: null, now })).toBe(2);
+    expect(allowedToday({ settingsCap: 5, firstPostedAt: new Date('2026-11-01T00:00:00Z'), now })).toBe(5);
+    expect(allowedToday({ settingsCap: 5, firstPostedAt: new Date('2026-12-05T00:00:00Z'), now })).toBe(3);
+  });
+});

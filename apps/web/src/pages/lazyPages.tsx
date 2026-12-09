@@ -25,6 +25,7 @@ const load = {
   NotesNew: whenOnline(() => import('./NotesNew').then((m) => ({ default: m.NotesNew }))),
   SendManyPage: whenOnline(() => import('./SendMany').then((m) => ({ default: m.SendManyPage }))),
   RolesPage: whenOnline(() => import('./Roles').then((m) => ({ default: m.RolesPage }))),
+  CommentsPage: whenOnline(() => import('./Comments').then((m) => ({ default: m.CommentsPage }))),
   AuthApp: whenOnline(() => import('./AuthApp').then((m) => ({ default: m.AuthApp }))),
   AuthDone: whenOnline(() => import('./AuthDone').then((m) => ({ default: m.AuthDone }))),
 };
@@ -46,6 +47,7 @@ export const FriendsPage = lazy(load.FriendsPage);
 export const SendManyPage = lazy(load.SendManyPage);
 export const NotesNew = lazy(load.NotesNew);
 export const RolesPage = lazy(load.RolesPage);
+export const CommentsPage = lazy(load.CommentsPage);
 export const AuthApp = lazy(load.AuthApp);
 export const AuthDone = lazy(load.AuthDone);
 
@@ -81,6 +83,7 @@ export function preloadPages(busy: () => boolean = () => false): void {
       load.MapPage,
       load.NotesNew,
       load.RolesPage,
+      load.CommentsPage,
     ],
     busy,
   );

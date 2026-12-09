@@ -10,6 +10,7 @@ import {
   LogOut,
   Map as MapIcon,
   MessageSquare,
+  MessageSquareText,
   NotebookPen,
   PanelLeft,
   Pencil,
@@ -87,6 +88,8 @@ const NAV_MORE = [
 ];
 /** plan 44: Roles, after Discover, only while the owner's switch has it on for the student (engine/features) */
 const NAV_ROLES = { to: '/roles', label: 'Roles', icon: Briefcase };
+/** plan 46: Comments, after Roles, while its switch is on for the student (the owner alone until it is launched) */
+const NAV_COMMENTS = { to: '/comments', label: 'Comments', icon: MessageSquareText };
 // the first tab is the assistant: it is called Orbit, as everywhere else ("Chat" also meant a talk with a person)
 const PHONE_TABS = [
   { to: '/', label: 'Orbit', icon: MessageSquare },
@@ -99,6 +102,7 @@ const PHONE_MORE = [
   { to: '/friends', label: 'Friends', icon: UserPlus },
   { to: '/discover', label: 'Discover', icon: Compass },
   NAV_ROLES,
+  NAV_COMMENTS,
   { to: '/notes/new', label: 'Add note', icon: NotebookPen },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -153,12 +157,14 @@ export function AppShell() {
   const nav = useNavigate();
   const [palette, setPalette] = useState(false);
   const roles = useFeature('roles', userId);
-  const navMore = roles ? [...NAV_MORE, NAV_ROLES] : NAV_MORE;
+  const comments = useFeature('comments', userId);
+  const navMore = [...NAV_MORE, ...(roles ? [NAV_ROLES] : []), ...(comments ? [NAV_COMMENTS] : [])];
   // Friends needs an Orbit account: with none (everything kept in this browser) it is not in the nav at all
   const hasFriends = friendsAvailable(user ?? undefined);
   const navTop = hasFriends ? NAV_TOP : NAV_TOP.filter((n) => n.to !== '/friends');
   const phoneMore = PHONE_MORE.filter(
-    (n) => (roles || n !== NAV_ROLES) && (hasFriends || n.to !== '/friends'),
+    (n) =>
+      (roles || n !== NAV_ROLES) && (comments || n !== NAV_COMMENTS) && (hasFriends || n.to !== '/friends'),
   );
   const [adding, setAdding] = useState(false);
   const [more, setMore] = useState(false);

@@ -1,0 +1,71 @@
+/**
+ * Plan 46: what a drafted comment must be before the student is shown it or Orbit posts it. A comment under a hiring post
+ * is short, about that post, in plain words, and claims nothing the student did not say about themselves.
+ */
+import type { CommentAsk } from './types';
+
+export const COMMENT_MIN_WORDS = 8;
+export const COMMENT_MAX_WORDS = 70;
+/** what the writer is asked for; the student may write more up to the limit */
+export const COMMENT_TARGET_WORDS = 45;
+/** LinkedIn's limit for a comment */
+export const COMMENT_MAX_CHARS = 1250;
+
+const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
+const PRAISE =
+  /\b(great post|love this|inspiring|insightful|thanks for sharing|thank you for sharing|amazing opportunity|incredible opportunity|fantastic opportunity|exciting opportunity|dream (?:job|company|role)|passionate about|perfect fit|would love the opportunity|i(?:'|’)?d love the opportunity|excited to apply|very interested|highly interested|great initiative|congrats)\b/i;
+const FALSE_CLAIM =
+  /\b(i (?:have |already |just )?(?:applied|sent (?:you )?(?:my|a)|messaged|dm(?:'|’)?d|dmed|emailed|submitted|reached out)|i was referred|my application|i(?:'|’)?ve applied|i(?:'|’)?ve sent)\b/i;
+const PROMISE = /\b(i(?:'|’)?ll|i will|let me)\s+(?:send|dm|message|drop|share|email)\b/i;
+
+/** Tidy a draft: one paragraph, plain quotes and dashes, no exclamation marks. */
+export function tidyComment(text: string): string {
+  return text
+    .replace(/^["“”'`]+|["“”'`]+$/g, '')
+    .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/!+/g, '.')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export const commentWords = (s: string): number => s.split(/\s+/).filter(Boolean).length;
+
+/**
+ * What is wrong with a comment, in plain words, empty when it is fine. `ask` is what the post asks of a reader: a promise
+ * to send a DM is only allowed where the post asks for one.
+ */
+export function commentProblems(text: string, o: { ask?: CommentAsk; maxWords?: number } = {}): string[] {
+  const out: string[] = [];
+  const t = text.trim();
+  const words = commentWords(t);
+  if (words < COMMENT_MIN_WORDS) out.push('too short to say anything specific');
+  if (words > (o.maxWords ?? COMMENT_MAX_WORDS)) out.push('too long for a comment');
+  if (t.length > COMMENT_MAX_CHARS) out.push("over LinkedIn's length limit");
+  if (/[—–]/.test(t)) out.push('has a dash');
+  if (t.includes('!')) out.push('has an exclamation mark');
+  if (EMOJI.test(t)) out.push('has an emoji');
+  if (/#\w/.test(t)) out.push('has a hashtag');
+  if (/https?:\/\/|www\.|\b\w+\.(?:com|io|co|org|net|ai|edu)\b/i.test(t)) out.push('has a link');
+  if (/@\w/.test(t) || /\{\{\d+\}\}/.test(t)) out.push('has a mention');
+  if (PRAISE.test(t)) out.push('uses a stock phrase');
+  if (/^\s*(interested|i(?:'|’)?m interested|interested\.?)\s*[.!]?\s*$/i.test(t))
+    out.push('says nothing but interested');
+  if (FALSE_CLAIM.test(t)) out.push('says the student did something they have not done');
+  if (PROMISE.test(t) && o.ask !== 'dm' && o.ask !== 'refer')
+    out.push('promises a message the post did not ask for');
+  return out;
+}
+
+/**
+ * Years, percentages and GPAs in the comment that neither the post nor the student's own lines contain: a number the
+ * writer made up. Empty when every one is accounted for.
+ */
+export function invented(comment: string, known: string): string[] {
+  const k = known.toLowerCase();
+  const found =
+    comment.match(
+      /\b(?:19|20)\d{2}\b|\b\d+(?:\.\d+)?\s?%|\bgpa\s*(?:of\s*)?\d(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:k|m|years?|months?|projects?|interns?hips?|users|stars)\b/gi,
+    ) ?? [];
+  return found.filter((f) => !k.includes(f.toLowerCase()));
+}

@@ -24,6 +24,13 @@ import type {
   ChatFeedbackResponse,
   CloseToRequest,
   CloseToResponse,
+  CommentsActRequest,
+  CommentsActResponse,
+  CommentsListRequest,
+  CommentsListResponse,
+  CommentsLookResponse,
+  CommentsSettingsRequest,
+  CommentsSettingsResponse,
   CompanyFactsResponse,
   DraftApproveRequest,
   DraftComposeRequest,
@@ -431,6 +438,11 @@ export interface ApiRoutes {
   // plan 48: one company's open roles, by name, looked for on demand when Orbit has none (`fetching`: ask again)
   '/roles/company': [RolesCompanyRequest, RolesCompanyResponse];
   '/roles/act': [RolesActRequest, RolesActResponse];
+  // plan 46: Comments, the owner's alone until it is launched: every route posts
+  '/comments/list': [CommentsListRequest, CommentsListResponse];
+  '/comments/act': [CommentsActRequest, CommentsActResponse];
+  '/comments/settings': [CommentsSettingsRequest, CommentsSettingsResponse];
+  '/comments/look': [Record<string, never>, CommentsLookResponse];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
   [route: `/admin/features/${string}`]: [{ offered: boolean }, { ok: true }];

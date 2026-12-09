@@ -12,6 +12,7 @@ import {
   AuthDone,
   ChatsPage,
   ChatWithPanel,
+  CommentsPage,
   CompanyPage,
   Discover,
   FriendsPage,
@@ -166,6 +167,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                     <Route path="/discover" element={<Discover />} />
                     {/* plan 44: roles that fit, behind the owner's feature switch (the page says so when it is off) */}
                     <Route path="/roles" element={<RolesPage />} />
+                    {/* plan 46: comments on hiring posts, the owner's alone until it is launched */}
+                    <Route path="/comments" element={<CommentsPage />} />
                     {/* plan 29 Part A: friends pool their networks; a join link lands here with its code */}
                     <Route path="/friends" element={<FriendsPage />} />
                     <Route path="/friends/join/:code" element={<FriendsPage />} />

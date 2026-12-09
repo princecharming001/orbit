@@ -48,7 +48,14 @@ export function CommandPalette({
   const results = useMemo(() => {
     const s = q.trim().toLowerCase();
     // every page and settings section, found by the words a student would type (plan 44: Roles only while it is on)
-    const actions = matchActions(paletteActions({ roles: featureOn('roles', userId), account }), s);
+    const actions = matchActions(
+      paletteActions({
+        roles: featureOn('roles', userId),
+        comments: featureOn('comments', userId),
+        account,
+      }),
+      s,
+    );
     // a name that starts with what was typed ranks first ("Lena" finds Lena Novak before Elena Cohen), then a word
     // in the name that starts with it, then anything else that contains it (company, title); closer people first
     const ppl = rankPeople(people, s, s ? 8 : IDLE_PEOPLE);
