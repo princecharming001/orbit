@@ -261,7 +261,10 @@ describe('drafting against the demo data', () => {
     const send = warmUpSendStep(chat.warmUp!)!;
     for (const a of chat.warmUp!.actions.filter((x) => x.id !== send.id))
       await markWarmUpAction(user.id, chat.id, a.id, true, note);
-    await generateBrief(user, 'daily');
+    // the brief is read once the warm-up is ready: late in the day (UTC) the demo's ready time is tomorrow morning
+    const ready = (await db.chats.get(chat.id))!.warmUp!.readyAt;
+    const at = new Date(Math.max(Date.now(), ready ? new Date(ready).getTime() + 60_000 : 0));
+    await generateBrief(user, 'daily', at);
     const s = (await db.suggestions
       .where('userId')
       .equals(user.id)
