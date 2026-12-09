@@ -155,7 +155,10 @@ export function Conversation({ person }: { person: Person }) {
   const [body, setBody] = useState('');
   // the box grows with what is in it (a draft Orbit put there reads whole), with no scrolling inside it
   const inputId = useId();
-  useFitHeight(inputId, [body]);
+  // it fits again when the box itself appears (the messages load, or a way to send turns up after the draft is in), not
+  // only when the words change: a draft that arrived before the box did would otherwise sit cut off at three lines
+  const boxShown = !!items && canSend.length > 0 && !!channel;
+  useFitHeight(inputId, [body, boxShown]);
   // the student wrote here (typed, or sent what they typed): a draft that arrives after that is not put in the box,
   // where it would answer a message they already sent; Use it beside Orbit's draft puts it there
   const wroteOwn = useRef(false);

@@ -31,7 +31,6 @@ import { taglineOf } from '../engine/tagline';
 import { planForPosting } from '../engine/targetPlan';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { strongestWaysIn } from '../engine/waysIn';
-import { usePageName } from '../RouteTitle';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
 import {
@@ -85,7 +84,6 @@ export function CompanyPage() {
   // null means "looked it up and it is not there", undefined means "still loading".
   const org = useLiveQuery(async () => (id ? ((await db.organizations.get(id)) ?? null) : null), [id]);
   // the tab says the company ("Stripe, Orbit"), not "Company, Orbit"
-  usePageName(org?.name);
   // a target matches by its organization, or by name when it was added before it had one
   const tc = useLiveQuery(
     async () =>

@@ -91,7 +91,6 @@ import { conversationCounts, groupTimeline, type TimelineEntry, type TimelineRow
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { CONNECT_LINE } from '../engine/warmupOneClick';
 import { isServerUser } from '../integrations/orbitApi';
-import { usePageName } from '../RouteTitle';
 import { useSession } from '../state/session';
 import {
   Avatar,
@@ -271,7 +270,6 @@ export function PersonPage() {
   }, [found, id, user?.id, looked]);
   const person = found === null && looked !== id ? undefined : found;
   // the tab says who ("Hannah Brooks, Orbit"), not "Person, Orbit"
-  usePageName(person?.displayName);
   const chats = useLiveQuery(() => (id ? db.chats.where('personId').equals(id).toArray() : []), [id]) ?? [];
   const tpsQ = useLiveQuery(() => (id ? db.touchpoints.where('personId').equals(id).toArray() : []), [id]);
   // a source that is off is hidden from the page too, its touches kept (plan 43 §3.2)
