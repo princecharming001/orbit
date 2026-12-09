@@ -21705,9 +21705,10 @@ ${i.user.firstName}`;
       outAsk = { kind: "none", text: "" };
       const about = i.user.about ? ` is ${i.user.about}` : " would like to meet you";
       body2 = paragraphs(
-        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with ${target}.`,
+        `Hi ${target},`,
+        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with you.`,
         i.hook ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, "the")} and has a few clear questions.` : `${i.user.firstName} has a few clear questions and will keep the call short.`,
-        `If ${target} says yes, ${i.user.firstName} will send times that work.`
+        `If you are open to it, ${i.user.firstName} will send times that work. If now is not a good time, no worries at all.`
       );
       break;
     }
@@ -26360,7 +26361,7 @@ function composeSystem(p2) {
   if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
       "",
-      `Write a third-person blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}: who ${p2.userFirstName} is, the one reason they want to talk to ${p2.blurb.target}, and the small ask. No flattery. Facts only from the inputs.`
+      `Write a blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}. Open with "Hi ${p2.blurb.target}," and speak to them as "you" and "your", never about them in the third person. Write about ${p2.userFirstName} in the third person, by name: who ${p2.userFirstName} is, the one reason ${p2.userFirstName} wants to talk to you, and the small ask, with an easy way to say no. No flattery. Facts only from the inputs.`
     );
   if (p2.kind === "reply")
     lines.push(
@@ -30603,8 +30604,12 @@ async function upsertCurrentEmployment(db2, userId, personId, company, title, so
        and source = ${source}`;
   await db2.sql`
     insert into orbit.affiliations (user_id, person_id, org_id, org_raw, kind, title, is_current, source)
-    values (${userId}::uuid, ${personId}::uuid, ${orgId}::uuid, ${company.trim()}, 'employment', ${title ?? null},
-            true, ${source})`;
+    select ${userId}::uuid, ${personId}::uuid, ${orgId}::uuid, ${company.trim()}, 'employment', ${title ?? null},
+           true, ${source}
+     where not exists (
+       -- another import of this person may have just added the same job
+       select 1 from orbit.affiliations
+        where person_id = ${personId}::uuid and kind = 'employment' and is_current and org_id = ${orgId}::uuid)`;
   await db2.sql`
     update orbit.people set org_id = ${orgId}::uuid, org_raw = ${company.trim()}, title = coalesce(${title ?? null}, title)
      where id = ${personId}::uuid and user_id = ${userId}::uuid and not is_self`;

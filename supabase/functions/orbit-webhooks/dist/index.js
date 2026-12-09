@@ -6800,8 +6800,12 @@ async function upsertCurrentEmployment(db2, userId, personId, company, title, so
        and source = ${source}`;
   await db2.sql`
     insert into orbit.affiliations (user_id, person_id, org_id, org_raw, kind, title, is_current, source)
-    values (${userId}::uuid, ${personId}::uuid, ${orgId}::uuid, ${company.trim()}, 'employment', ${title ?? null},
-            true, ${source})`;
+    select ${userId}::uuid, ${personId}::uuid, ${orgId}::uuid, ${company.trim()}, 'employment', ${title ?? null},
+           true, ${source}
+     where not exists (
+       -- another import of this person may have just added the same job
+       select 1 from orbit.affiliations
+        where person_id = ${personId}::uuid and kind = 'employment' and is_current and org_id = ${orgId}::uuid)`;
   await db2.sql`
     update orbit.people set org_id = ${orgId}::uuid, org_raw = ${company.trim()}, title = coalesce(${title ?? null}, title)
      where id = ${personId}::uuid and user_id = ${userId}::uuid and not is_self`;
