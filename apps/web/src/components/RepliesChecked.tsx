@@ -191,15 +191,23 @@ export function RepliesChecked({
         </span>
       )}
       {checkNow && (
-        <LinePill
-          icon={RefreshCw}
-          spinning={checking}
+        // an icon alone: the label is for screen readers and the hover, so the line under the title stays quiet
+        <button
+          type="button"
+          aria-label="Check now"
+          title="Check now"
           disabled={checking}
           onClick={() => void check()}
+          className="-my-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-ink-3"
           data-testid="replies-check-now"
         >
-          Check now
-        </LinePill>
+          <RefreshCw
+            size={14}
+            strokeWidth={2}
+            aria-hidden
+            className={cx(checking && 'animate-spin motion-reduce:animate-none')}
+          />
+        </button>
       )}
       {more}
     </span>

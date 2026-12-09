@@ -90,7 +90,15 @@ describe('the line that says when Orbit last looked', () => {
       />,
     );
     const line = $('replies-checked')!;
-    expect(line.textContent).toMatch(/Check nowLast week's review$/);
+    expect(line.textContent).toMatch(/Last week's review$/);
+    // Check now is an icon with its name for screen readers, before the page's own button
+    const check = line.querySelector('[data-testid="replies-check-now"]')!;
+    expect(check.getAttribute('aria-label')).toBe('Check now');
+    expect(check.textContent).toBe('');
+    expect(
+      check.compareDocumentPosition(line.querySelector('[data-testid="drafts-last-review"]')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(line.querySelector('[data-testid="drafts-last-review"]')).not.toBeNull();
   });
 

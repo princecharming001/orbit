@@ -87,7 +87,7 @@ export interface AskPosting {
   team?: string;
 }
 
-/** The last line, written for this ask: why this person, and the 15 minutes. */
+/** The last line, written for this ask and said to the person it is forwarded to: why them, and the 15 minutes. */
 export function askLine(
   user: Pick<User, 'firstName' | 'fullName'>,
   t: AskTarget,
@@ -96,44 +96,28 @@ export function askLine(
   const first = user.firstName || user.fullName;
   const org = shortOrg(t.org);
   if (posting?.role)
-    return `${first} is applying for the ${posting.role} role${org ? ` at ${org}` : ''} and would love 15 minutes with ${t.firstName} to hear how ${posting.team ? `the ${posting.team} team` : 'the team'} works.`;
+    return `${first} is applying for the ${posting.role} role${org ? ` at ${org}` : ''} and would love 15 minutes to hear how ${posting.team ? `the ${posting.team} team` : 'your team'} works.`;
   const role = roleNoun(t.title);
   if (role)
-    return `${first} would love 15 minutes with ${t.firstName} to hear about ${t.firstName}'s path to ${role}${org ? ` at ${org}` : ''}.`;
-  return `${first} would love 15 minutes with ${t.firstName} to hear about ${t.firstName}'s work${org ? ` at ${org}` : ''}.`;
+    return `${first} would love 15 minutes to hear about your path to ${role}${org ? ` at ${org}` : ''}.`;
+  return `${first} would love 15 minutes to hear about your work${org ? ` at ${org}` : ''}.`;
 }
 
-/** The whole note for one ask: the student's lines, then the line for this ask. */
+/**
+ * The whole note for one ask: a greeting to the person it is forwarded to, the student's lines about themselves, then
+ * the line for this ask, said to that person ("Hi Sree, Anish is a junior at Berkeley ... would love 15 minutes to hear
+ * about your path to product at Rounds."). The introducer forwards it as it is, so it speaks to its reader.
+ */
 export function noteForAsk(
   base: string,
   user: Pick<User, 'firstName' | 'fullName'>,
   t: AskTarget,
   posting?: AskPosting,
 ) {
-  return `${base.trim()} ${askLine(user, t, posting)}`;
+  return `Hi ${t.firstName}, ${base.trim()} ${askLine(user, t, posting)}`;
 }
 
-/**
- * The note inside the ask itself, so the one message the student reads and edits is exactly what goes out (the owner
- * found a separate "note they can forward" unclear). The ask's pointer to a note "below" becomes the lead-in, with
- * the note quoted under it; an ask without that line gets the note as its own paragraph before the sign-off.
- */
-export function withNoteInline(body: string, note: string): string {
-  const quoted = `"${note.trim().replace(/^"|"$/g, '')}"`;
-  const pointer = /(t)here's a short note below (?:that )?you could forward\./i;
-  const m = body.match(pointer);
-  if (m) {
-    const lead =
-      m[1] === 't' ? "here's a short note you could forward:" : "Here's a short note you could forward:";
-    return body.replace(pointer, `${lead}\n\n${quoted}`);
-  }
-  const parts = body.trimEnd().split(/\n{2,}/);
-  if (parts.length >= 3) {
-    const sign = parts.pop()!;
-    return [...parts, `Here's a short note you could forward:\n\n${quoted}`, sign].join('\n\n');
-  }
-  return `${body.trimEnd()}\n\nHere's a short note you could forward:\n\n${quoted}`;
-}
+export { withNoteInline } from '@orbit/core';
 
 /**
  * The ask alone, with no pointer to a note: for a LinkedIn connection note, where 200 characters leave no room for one.

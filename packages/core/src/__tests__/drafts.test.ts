@@ -634,8 +634,8 @@ describe('other kinds', () => {
         connection: { kind: 'shared_employer', text: '', sharedOrg: 'Stripe' },
       }),
     );
-    expect(i.body).toMatch(/"Alex Rivera is a junior at Cornell studying computer science/);
-    expect(i.body).toMatch(/hear about Lucas's path to engineering manager at Ramp/);
+    expect(i.body).toMatch(/"Hi Lucas, Alex Rivera is a junior at Cornell studying computer science/);
+    expect(i.body).toMatch(/hear about your path to engineering manager at Ramp/);
     expect(i.body).toMatch(/built a campus marketplace used by 800 students/);
     expect(i.body).toMatch(/worked together at Stripe/);
     expect(i.subject).toBe('Small ask: intro to Lucas Fischer?');
@@ -1039,9 +1039,9 @@ describe('audit round 1 regressions', () => {
     expect(i.body).toMatch(
       /Would you be comfortable introducing me to Daniel Kim, an Engineering Manager at Stripe\?/,
     );
-    expect(i.body).toMatch(/hear about Daniel's work at Stripe\."/);
+    expect(i.body).toMatch(/hear about your work at Stripe\."/);
     expect(i.body).not.toMatch(/\btheir\b/);
-    expect(i.body.match(/Daniel's/g)).toHaveLength(1);
+    expect(i.body).not.toMatch(/Daniel's/);
     expect(i.body).not.toMatch(/thoughtful|will come prepared|They'd love/);
   });
 

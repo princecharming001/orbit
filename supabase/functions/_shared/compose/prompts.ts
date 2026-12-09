@@ -89,7 +89,7 @@ export function composeSystem(p: SystemParams): string {
   if (p.kind === 'forwardable_blurb' && p.blurb)
     lines.push(
       '',
-      `Write a third-person blurb of at most 90 words that ${p.blurb.intermediary} can forward unchanged to ${p.blurb.target}: who ${p.userFirstName} is, the one reason they want to talk to ${p.blurb.target}, and the small ask. No flattery. Facts only from the inputs.`,
+      `Write a blurb of at most 90 words that ${p.blurb.intermediary} can forward unchanged to ${p.blurb.target}. Open with "Hi ${p.blurb.target}," and speak to them as "you" and "your", never about them in the third person. Write about ${p.userFirstName} in the third person, by name: who ${p.userFirstName} is, the one reason ${p.userFirstName} wants to talk to you, and the small ask, with an easy way to say no. No flattery. Facts only from the inputs.`,
     );
   if (p.kind === 'reply')
     lines.push(

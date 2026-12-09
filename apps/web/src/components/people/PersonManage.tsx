@@ -28,6 +28,7 @@ import { Avatar, Button, cx, Input, Label, Modal, useToast } from '../../ui';
 import { Suggest } from '../../ui/Suggest';
 import { MergePair } from '../MergePair';
 import { ColdPitchAction } from './ColdPitchLine';
+import { MergedRow, useMerged } from './Duplicates';
 
 /** "Hidden" beside the name, with the way back right there. */
 export function HiddenMark({ person }: { person: Pick<Person, 'id' | 'firstName' | 'hiddenAt'> }) {
@@ -90,6 +91,10 @@ export function PersonManage({ person }: { person: Person }) {
   /** a record the edit found had the same address: Merge opens with it picked */
   const [mergeWith, setMergeWith] = useState<string>();
   const first = person.firstName;
+  // a merge of the last 30 days that kept this person can be taken back here (People no longer counts merges)
+  const { userId } = useSession();
+  const { merged, drop } = useMerged(userId);
+  const mine = merged.filter((m) => m.personId === person.id);
   return (
     <>
       <section data-testid="person-manage">
@@ -202,6 +207,13 @@ export function PersonManage({ person }: { person: Person }) {
             Remove
           </button>
         </div>
+        {mine.length > 0 && (
+          <ul className="mt-3 text-ink-3" data-testid="person-merged">
+            {mine.map((m) => (
+              <MergedRow key={m.key} m={m} mixed={false} onUndone={drop} onLeave={() => undefined} />
+            ))}
+          </ul>
+        )}
       </section>
       {dialog === 'edit' && (
         <EditDetails
@@ -542,7 +554,7 @@ function MergeDuplicates({
               >
                 <p className="text-[13px]">
                   Merge {other.displayName} into {person.displayName}? Their emails, notes and chats are
-                  combined under {person.displayName}. You can undo this on People for 30 days.
+                  combined under {person.displayName}. You can undo this on their page for 30 days.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button

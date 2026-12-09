@@ -1,6 +1,6 @@
 /**
- * The one quiet place for "are these the same person?": a single line on People ("2 merged for you · 1 possible
- * duplicate"). It opens the pairs Orbit could not decide itself (engine/people.ts `openDuplicateQuestions`) and, under
+ * The one quiet place for "are these the same person?": a single line on People ("1 possible duplicate", only when
+ * two records have the exact same first and last name). It opens the pairs Orbit could not decide itself (engine/people.ts `openDuplicateQuestions`) and, under
  * them, the merges of the last 30 days, each with Undo (engine/merged.ts). Never a card in Today, Drafts or the
  * morning brief, never a nudge. Pairs Orbit can decide (the only one by that name) are merged without asking, which
  * is why every merge can be taken back here.
@@ -89,22 +89,18 @@ export function DuplicatesLine() {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const n = questions.length;
-  const words = [
-    merged.length ? `${merged.length} ${mergedTitle(merged).toLowerCase()}` : '',
-    n ? `${n} possible duplicate${n > 1 ? 's' : ''}` : '',
-  ].filter(Boolean);
-  // nothing to answer and nothing merged lately: no line at all
-  if (!words.length && !open) return null;
+  // only a question to answer takes a line on People; what was merged lately waits inside it, never as a count of its own
+  if (!n && !open) return null;
   return (
     <>
-      {words.length > 0 && (
+      {n > 0 && (
         <button
           type="button"
           onClick={() => setOpen(true)}
           className="-mt-2 mb-4 text-[13px] text-ink-3 hover:text-ink underline-offset-2 hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 rounded"
           data-testid="people-duplicates"
         >
-          {words.join(' · ')}
+          {`${n} possible duplicate${n > 1 ? 's' : ''}`}
         </button>
       )}
       {open && <DuplicatesDialog questions={questions} merged={merged} onUndone={drop} onClose={close} />}
@@ -168,7 +164,7 @@ const TEXT_BUTTON =
 const QUIET = `${TEXT_BUTTON} text-ink-3 hover:text-ink`;
 
 /** One merge: the name (a link to the person kept), when it happened, and a quiet Undo that asks once. */
-function MergedRow({
+export function MergedRow({
   m,
   mixed,
   onUndone,
@@ -287,7 +283,7 @@ function DuplicatePair({ q, onLeave }: { q: DuplicateQuestion; onLeave: () => vo
         <div className="mt-2 rounded-lg border border-line p-3" role="alertdialog" aria-label="Confirm merge">
           <p className="text-[13px]">
             Merge {names.b} into {names.a}? Their emails, notes and chats are combined under {q.a.displayName}
-            . You can undo this on People for 30 days.
+            . You can undo this on their page for 30 days.
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <Button

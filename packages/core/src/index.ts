@@ -3,6 +3,7 @@ export * from './compose/window';
 export * from './demo/seed';
 export * from './drafts/coach';
 export * from './drafts/compose';
+export { noteToReader, withNoteInline } from './drafts/introNoteText';
 export * from './drafts/neverDo';
 export * from './drafts/niche';
 export { type FittedNote, fitConnectionNote, fitConnectionNoteParts } from './drafts/note';

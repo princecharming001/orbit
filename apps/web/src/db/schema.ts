@@ -38,7 +38,7 @@ import type {
   UserSettings,
   WarmUpRun,
 } from '@orbit/core';
-import { normalizeCompany } from '@orbit/core';
+import { normalizeCompany, noteToReader, withNoteInline } from '@orbit/core';
 import Dexie, { type EntityTable } from 'dexie';
 import type { ChatAction, ChatConversation, ChatMessage } from '../chat/types';
 import { noteChangedElsewhere, noteStorageError } from './storageHealth';
@@ -801,6 +801,27 @@ export class OrbitDB extends Dexie {
     this.version(23).stores({
       chatFeedback: 'id, userId, conversationId, updatedAt',
     });
+    // an intro ask once kept its note to forward as a second text under the ask. It lives inside the ask now, said to the
+    // person it is forwarded to, so one text is read and edited: an ask not yet sent takes its note in, once
+    this.version(24)
+      .stores({})
+      .upgrade((tx) =>
+        tx
+          .table('outbound')
+          .toCollection()
+          .modify((m: Record<string, unknown>) => {
+            const note = typeof m.forwardNote === 'string' ? m.forwardNote.trim() : '';
+            if (m.kind !== 'intro_request' || !note) return;
+            if (m.status !== 'draft' && m.status !== 'approved' && m.status !== 'queued') return;
+            const said = noteToReader(note);
+            for (const k of ['bodyDraft', 'bodyFinal'] as const) {
+              const body = m[k];
+              if (typeof body === 'string' && body.trim() && !body.includes(said))
+                m[k] = withNoteInline(body, said);
+            }
+            delete m.forwardNote;
+          }),
+      );
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field
     // that is there with a bad value is mended: a field the row simply does not have is left alone, so reading

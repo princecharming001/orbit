@@ -264,7 +264,8 @@ describe('compose v2 template fallbacks', () => {
   it('writes the forwardable blurb in the third person, under 90 words', () => {
     const m = composeFallback(input('forwardable_blurb', 'recruiting'));
     expect(m.body).not.toMatch(/\b(I|my|me)\b/);
-    expect(m.body).toMatch(/^Alex is a junior at Cornell/);
+    expect(m.body).toMatch(/^Hi Priya,\n\nAlex is a junior at Cornell/);
+    expect(m.body).toMatch(/15 minutes with you/);
     expect(validateComposed(m, ctxFor(input('forwardable_blurb', 'recruiting'))).words).toBeLessThanOrEqual(
       90,
     );

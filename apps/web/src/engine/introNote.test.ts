@@ -94,8 +94,8 @@ describe('the note', () => {
   it('changes only its last line between targets, and names the role when there is a posting', () => {
     const a = noteForAsk(base, user, { firstName: 'Priya', title: 'University Recruiter', org: 'Stripe' });
     const b = noteForAsk(base, user, { firstName: 'Marcus', title: 'Engineering Manager', org: 'Stripe' });
-    expect(a.startsWith(base)).toBe(true);
-    expect(b.startsWith(base)).toBe(true);
+    expect(a.startsWith(`Hi Priya, ${base}`)).toBe(true);
+    expect(b.startsWith(`Hi Marcus, ${base}`)).toBe(true);
     expect(a).not.toBe(b);
     expect(
       askLine(
@@ -104,7 +104,7 @@ describe('the note', () => {
         { role: 'Software Engineer Intern', team: 'Payments' },
       ),
     ).toBe(
-      'Ravi is applying for the Software Engineer Intern role at Stripe and would love 15 minutes with Priya to hear how the Payments team works.',
+      'Ravi is applying for the Software Engineer Intern role at Stripe and would love 15 minutes to hear how the Payments team works.',
     );
   });
 
@@ -144,9 +144,9 @@ describe('the ask and its note', () => {
     const r = (await requestIntro(user, KENJI.id, PRIYA.id, { path: { score: 0.5 }, now: NOW }))!;
     const ask = (await db.outbound.get(r.draft!.id))!;
     expect(ask.bodyDraft).toMatch(
-      /if you think Priya would be open to it, here's a short note you could forward:\n\n"Ravi Jain is /i,
+      /if you think Priya would be open to it, here's a short note you could forward:\n\n"Hi Priya, Ravi Jain is /i,
     );
-    expect(ask.bodyDraft).toMatch(/15 minutes with Priya[^"]*"\n\nNo worries at all if not\./);
+    expect(ask.bodyDraft).toMatch(/15 minutes to hear about your [^"]*"\n\nNo worries at all if not\./);
     expect(ask.bodyDraft).not.toMatch(/note below/i);
     // nothing on the side: the editor shows no second box
     expect(ask.forwardNote).toBeUndefined();

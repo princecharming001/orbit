@@ -761,7 +761,7 @@ describe('register and specificity', () => {
     );
     expect(d.body).not.toMatch(/\btheir\b/);
     expect(d.body.match(/move from coverage into the sponsors group/g)).toHaveLength(1);
-    expect(d.body).toMatch(/Lucas's move from coverage into the sponsors group/);
+    expect(d.body).toMatch(/"Hi Lucas, [^"]*your move from coverage into the sponsors group/);
   });
   it('the exemplars added from the panel rewrites hold no banned phrase or dash', () => {
     const added = (corpus as { body: string; subject?: string | null; source: string }[]).filter((e) =>

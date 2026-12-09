@@ -140,38 +140,38 @@ describe('merged for you on People', () => {
     }),
   ];
 
-  it('a merge Orbit made is listed with when it happened, and Undo asks once and splits them again', async () => {
+  it('a merge Orbit made takes no line on People: there is nothing to answer', async () => {
     await db.people.bulkPut(avni());
     await mergePeople(user.id, 'p_avni', 'p_avni2', { by: 'system', now: daysAgo(2) });
     expect(await db.people.get('p_avni2')).toBeUndefined();
     const unmount = await mount();
-    await until(() => !!q('people-duplicates'), 'the line');
-    expect(q('people-duplicates')!.textContent).toBe('1 merged for you');
-    await act(async () => q('people-duplicates')!.click());
-    await until(() => !!q('people-merged-row'), 'the merged list');
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Merged for you');
-    expect(q('people-merged-row')!.textContent).toBe('Avni Gupta · merged 2 days agoUndo');
-    // the name opens the person kept
-    expect(q('people-merged-row')!.querySelector('a')?.getAttribute('href')).toBe('/people/p_avni');
-    // nothing is undone on the first tap: it asks, in one line
-    await act(async () => q('people-merged-undo')!.click());
-    expect(q('people-merged-row')!.textContent).toBe('Make Avni Gupta two people again?Undo mergeCancel');
-    expect(await db.people.get('p_avni2')).toBeUndefined();
-    await act(async () => q('people-merged-confirm')!.click());
-    await until(
-      () => !q('people-duplicates') && !q('people-duplicates-dialog'),
-      'the line and the dialog to go',
-    );
-    expect((await db.people.get('p_avni2'))?.headline).toBe('Junior at Washington High');
-    expect((await db.merges.toArray()).map((m) => m.status)).toEqual(['rejected']);
-    await until(
-      () => !!document.body.textContent?.includes('Avni Gupta is two people again.'),
-      'the note that they are two people again',
-    );
+    await new Promise((r) => setTimeout(r, 300));
+    expect(q('people-duplicates')).toBeNull();
     unmount();
   });
 
-  it('one line for both, and a merge of her own is listed as hers', async () => {
+  it('names that only look alike are two people: no question unless first and last names match', async () => {
+    await db.people.bulkPut([
+      person('p_s1', 'Sree Nair', { primaryEmail: 'sree@rounds.co', emails: ['sree@rounds.co'] }),
+      person('p_s2', 'Sri Nair', { linkedinSlug: 'sri-nair-12' }),
+    ]);
+    await db.merges.put({
+      id: 'mrg_sn',
+      userId: user.id,
+      personAId: 'p_s1',
+      personBId: 'p_s2',
+      score: 0.9,
+      features: {},
+      status: 'pending',
+      createdAt: '2026-11-17T00:00:00.000Z',
+    });
+    const unmount = await mount();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(q('people-duplicates')).toBeNull();
+    unmount();
+  });
+
+  it('the line counts only the question; the merges wait inside it, and her own is listed as hers', async () => {
     await db.people.bulkPut([
       ...avni(),
       person('p_dan', 'Dan Lee', { primaryEmail: 'dan@northwind.com', emails: ['dan@northwind.com'] }),
@@ -195,7 +195,7 @@ describe('merged for you on People', () => {
     await mergePeople(user.id, 'p_avni', 'p_avni2', { by: 'system', now: daysAgo(8) });
     await mergePeople(user.id, 'p_dan', 'p_dan2', { now: daysAgo(1) });
     const unmount = await mount();
-    await until(() => q('people-duplicates')?.textContent === '2 merged · 1 possible duplicate', 'the line');
+    await until(() => q('people-duplicates')?.textContent === '1 possible duplicate', 'the line');
     await act(async () => q('people-duplicates')!.click());
     await until(() => qa('people-merged-row').length === 2, 'the merged list');
     expect(qa('people-duplicate')).toHaveLength(1);
@@ -217,16 +217,17 @@ describe('merged for you on People', () => {
     await until(() => qa('people-merged-row').length === 1, 'the row to go');
     expect(await db.people.get('p_dan2')).toBeDefined();
     expect(q('people-duplicates-dialog')).not.toBeNull();
-    expect(q('people-duplicates')!.textContent).toBe('1 merged for you · 1 possible duplicate');
+    expect(q('people-duplicates')!.textContent).toBe('1 possible duplicate');
     // the merge question says it can be taken back
     await act(async () => q('people-duplicate-merge')!.click());
     expect(document.querySelector('[aria-label="Confirm merge"]')?.textContent).toContain(
-      'You can undo this on People for 30 days.',
+      'You can undo this on their page for 30 days.',
     );
     // answering the last question closes it, and her own merge joins the list
     await act(async () => q('people-duplicate-confirm')!.click());
     await until(() => !q('people-duplicates-dialog'), 'the dialog to close');
-    await until(() => q('people-duplicates')?.textContent === '2 merged', 'the line to count her merge');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(q('people-duplicates')).toBeNull();
     unmount();
   });
 

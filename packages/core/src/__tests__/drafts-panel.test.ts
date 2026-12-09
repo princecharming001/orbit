@@ -508,8 +508,9 @@ describe('closing loops', () => {
         },
       }),
     );
-    expect(d.body.match(/Lucas's/g)).toHaveLength(1);
-    expect(d.body).toMatch(/hear about Lucas's path from banking into product\."/);
+    // the note speaks to Lucas, so it never names him in the third person
+    expect(d.body).not.toMatch(/Lucas's/);
+    expect(d.body).toMatch(/"Hi Lucas, [^"]*hear about your path from banking into product\."/);
   });
   it('thank-you turns their "our" into "your" and has no vague follow-up promise', () => {
     const d = generateDraft(

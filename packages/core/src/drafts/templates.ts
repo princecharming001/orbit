@@ -3263,17 +3263,20 @@ export function generateDraft(input: DraftContext): DraftOutput {
         ctx.connection?.kind === 'shared_employer' && ctx.connection.sharedOrg
           ? ` I noticed you two worked together at ${ctx.connection.sharedOrg}.`
           : '';
-      // the topic is said once, in the blurb, with the target's name ("Lucas's move from coverage into the sponsors
-      // group", "how Lucas chose the healthcare practice"); the note to the connector only asks
+      // the topic is said once, in the note, to the person it is forwarded to ("your move from coverage into the
+      // sponsors group", "how you chose the healthcare practice"); the message to the connector only asks
+      const toYou = (x: string) =>
+        x
+          .replace(/\btheir\b/g, 'your')
+          .replace(/\bthey\b/g, 'you')
+          .replace(/\bthem\b/g, 'you')
+          .replace(new RegExp(`\\b${tFirst.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'s\\b`, 'g'), 'your');
       const blurbTopic = t.why
-        ? strip(t.why)
-            .replace(/\btheir\b/, `${tFirst}'s`)
-            .replace(/\bthey\b/, tFirst)
-            .replace(/\bthem\b/, tFirst)
+        ? toYou(strip(t.why))
         : tRole
-          ? `${tFirst}'s path to ${tRole}${tOrg ? ` at ${tOrg}` : ''}`
-          : `${tFirst}'s work${tOrg ? ` at ${tOrg}` : ''}`;
-      const blurb = `"${ctx.user.fullName} is ${me}, ${pursuit(ctx, { late: true })}.${cred} would love 15 minutes to hear about ${blurbTopic}."`;
+          ? `your path to ${tRole}${tOrg ? ` at ${tOrg}` : ''}`
+          : `your work${tOrg ? ` at ${tOrg}` : ''}`;
+      const blurb = `"Hi ${tFirst}, ${ctx.user.fullName} is ${me}, ${pursuit(ctx, { late: true })}.${cred} would love 15 minutes to hear about ${blurbTopic}."`;
       // the conversation they had comes first; the ask follows it
       const since = meetingAt ? (sinceLabel(meetingAt, now, tz) ?? whenLabel(meetingAt, now, tz)) : undefined;
       const lead = meetingAt
@@ -3289,7 +3292,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
       subject = threaded ? undefined : `Small ask: intro to ${t.name}?`;
       if (t.offered) {
         // following up on an intro they offered: name the offer, make forwarding a two-second task
-        const offerBlurb = `"${ctx.user.fullName} is ${me}, ${pursuit(ctx, { late: true })}.${cred} would love 15 minutes to hear about ${t.why ? blurbTopic : `${tFirst}'s work${tOrg ? ` at ${tOrg}` : ''}`}."`;
+        const offerBlurb = `"Hi ${tFirst}, ${ctx.user.fullName} is ${me}, ${pursuit(ctx, { late: true })}.${cred} would love 15 minutes to hear about ${t.why ? blurbTopic : `your work${tOrg ? ` at ${tOrg}` : ''}`}."`;
         body = `${G}\n\nWhen we spoke, you kindly offered to introduce me to ${t.name}. If that's still easy, here's a short note you could forward so it takes no time:\n\n${offerBlurb}\n\nAnd if the timing isn't right anymore, no worries at all. Thanks again for offering.\n\n${S}`;
         subject = threaded || ctx.thread ? undefined : `Intro to ${t.name}`;
       }
@@ -4187,11 +4190,12 @@ export function composeFallback(i: ComposeTemplateInput): Omit<ComposedMessage, 
       outAsk = { kind: 'none', text: '' };
       const about = i.user.about ? ` is ${i.user.about}` : ' would like to meet you';
       body = paragraphs(
-        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? 'your work'} and would value 15 minutes with ${target}.`,
+        `Hi ${target},`,
+        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? 'your work'} and would value 15 minutes with you.`,
         i.hook
           ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, 'the')} and has a few clear questions.`
           : `${i.user.firstName} has a few clear questions and will keep the call short.`,
-        `If ${target} says yes, ${i.user.firstName} will send times that work.`,
+        `If you are open to it, ${i.user.firstName} will send times that work. If now is not a good time, no worries at all.`,
       );
       break;
     }

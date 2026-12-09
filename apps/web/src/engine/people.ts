@@ -1302,6 +1302,12 @@ export async function possibleDuplicatesOf(userId: string, personId: string): Pr
     .slice(0, 5);
 }
 
+/** "ana silva": the first and last name as written, lowercased, for telling two records of one name from two names. */
+function fullNameKey(p: Pick<Person, 'firstName' | 'lastName' | 'displayName'>): string {
+  const joined = p.firstName && p.lastName ? `${p.firstName} ${p.lastName}` : p.displayName;
+  return (joined ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 export interface DuplicateQuestion {
   mergeId: string;
   /** the record that stays when they are merged ("Same person" folds `b` into it, as `decideMerge` does) */
@@ -1311,7 +1317,8 @@ export interface DuplicateQuestion {
 
 /**
  * The "same person?" questions Orbit could not decide itself, for the one quiet line on People: never a card in Today,
- * Drafts or the morning brief. Left out: a pair with a side gone, hidden or not a person, two LinkedIn profiles, a
+ * Drafts or the morning brief. Only a pair with the exact same first and last name is asked about: names that merely
+ * look alike are two people. Left out: a pair with a side gone, hidden or not a person, two LinkedIn profiles, a
  * guess that argues against itself (different first names at different employers, no shared address), and a pair
  * Orbit decides without asking (core `assumeSamePair`; with an Orbit account the server merges it on its next pass).
  */
@@ -1342,6 +1349,8 @@ export async function openDuplicateQuestions(userId: string): Promise<DuplicateQ
     const orgX = lower(x.currentOrganizationRaw);
     const orgY = lower(y.currentOrganizationRaw);
     if (!sharedEmail && lower(x.firstName) !== lower(y.firstName) && orgX && orgY && orgX !== orgY) continue;
+    // names that only look alike are two people: a question is asked only when the first and last names are the same
+    if (fullNameKey(x) !== fullNameKey(y)) continue;
     if (assumeSamePair(x, y, { people, doNotMerge, orgDomains })) continue;
     out.push({ mergeId: m.id, a: x, b: y });
   }

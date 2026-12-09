@@ -10,7 +10,7 @@ import {
   STAGE_LABELS,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronDown, EyeOff, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
+import { Check, EyeOff, Info, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
@@ -406,16 +406,16 @@ export function People() {
             type="button"
             aria-expanded={stagesOpen}
             aria-controls="stage-legend"
+            aria-label="What these mean"
+            title="What these mean"
             onClick={() => setStagesOpen((v) => !v)}
-            className="text-[13px] cursor-pointer h-9 px-3 rounded-full inline-flex items-center gap-1 text-ink-2 hover:text-ink hover:bg-canvas-2 w-fit transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+            className={cx(
+              'cursor-pointer h-9 w-9 rounded-full inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+              stagesOpen ? 'bg-canvas-2 text-ink' : 'text-ink-3 hover:text-ink hover:bg-canvas-2',
+            )}
             data-testid="stage-legend-toggle"
           >
-            What these mean
-            <ChevronDown
-              size={14}
-              className={cx('transition-transform', stagesOpen && 'rotate-180')}
-              aria-hidden
-            />
+            <Info size={16} aria-hidden />
           </button>
         )}
         {/* views, then search and filters on the same line: one row of controls above the people */}
