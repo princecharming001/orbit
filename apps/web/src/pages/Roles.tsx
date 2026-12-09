@@ -14,6 +14,7 @@
  * the list; searching for the company, or opening that line, shows the rest. Saved, Applied and Companies are never
  * cut. When the filters leave few roles, more that pass them are asked for, so a place leaves a long list.
  */
+
 import {
   type DismissReason,
   type MatchStatus,
@@ -91,6 +92,7 @@ import { isJobLink } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { Button, cx, Drawer, EmptyState, PageHeader, SkeletonRows, Tabs, useToast, useWorking } from '../ui';
+import { IconButton } from '../ui/IconButton';
 
 type View = 'roles' | 'saved' | 'applied' | 'companies';
 
@@ -762,17 +764,15 @@ function RolesBody({ user }: { user: User }) {
               {profileShort(kept.profile)}
             </span>
           </button>
-          <button
-            type="button"
+          <IconButton
+            icon={RefreshCw}
+            label="Search again"
+            spinning={running}
             onClick={() => void runSearch(user, { fresh: true })}
             disabled={running || !online}
-            title="Search again"
-            aria-label="Search again"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-ink-2 hover:bg-canvas-2 hover:text-ink disabled:opacity-50"
+            className="h-9 w-9"
             data-testid="roles-search-again"
-          >
-            <RefreshCw size={14} className={running ? 'animate-spin' : undefined} aria-hidden />
-          </button>
+          />
         </div>
       </div>
       <Tabs<View>

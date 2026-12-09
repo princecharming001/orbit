@@ -72,6 +72,7 @@ import {
   useToast,
   useWorking,
 } from '../ui';
+import { IconButton } from '../ui/IconButton';
 
 /**
  * Discover: an endless feed of people worth a coffee chat. New people first (found on LinkedIn by searches built from
@@ -559,13 +560,14 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
       <PageHeader
         title="Discover"
         actions={
-          <Button
+          <IconButton
+            icon={RefreshCw}
+            label="Refresh"
+            spinning={refreshing.busy === 'refresh'}
+            disabled={refreshing.busy === 'refresh'}
             onClick={() => void refresh()}
-            loading={refreshing.busy === 'refresh'}
             data-testid="discover-refresh"
-          >
-            {refreshing.busy !== 'refresh' && <RefreshCw size={14} />} Refresh
-          </Button>
+          />
         }
       />
       {tabs}

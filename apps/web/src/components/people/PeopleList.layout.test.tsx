@@ -14,7 +14,7 @@ import { ToastProvider } from '../../ui';
 vi.mock('../CompanyLogo', () => ({ LogoText: ({ text }: { text?: string }) => <span>{text}</span> }));
 
 import { PeopleList } from './PeopleList';
-import { COLUMN_CARDS, moreLabel, needsLabel, PipelineBoard } from './PipelineBoard';
+import { COLUMN_CARDS, needsLabel, PipelineBoard } from './PipelineBoard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -166,8 +166,6 @@ describe('the notes above a board that scrolls sideways (PP-26, PL-26)', () => {
   it('say what they count in the fewest plain words, the arrow beside them says where', () => {
     expect(needsLabel(1)).toBe('1 needs you');
     expect(needsLabel(14)).toBe('14 need you');
-    expect(moreLabel(1)).toBe('1 more');
-    expect(moreLabel(4)).toBe('4 more');
   });
 });
 

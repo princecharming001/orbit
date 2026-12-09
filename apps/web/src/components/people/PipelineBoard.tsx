@@ -505,9 +505,8 @@ const BOARD_X = 'people:board:x';
  * cards to the right need you" and "4 more stages to the right" were jargon; the arrow beside each says where).
  */
 export const needsLabel = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
-export const moreLabel = (n: number) => `${n} more`;
 
-/** The board scrolls sideways; a fade and a "More stages" button say so while columns are still hidden. */
+/** The board scrolls sideways; a fade on the right says so while columns are still hidden. */
 /**
  * "Request sent, waiting": only while LinkedIn does not let the student write to them yet. Someone who wrote back
  * without accepting is not waited on (the one LinkedIn rule, core linkedin/reach.ts).
@@ -560,8 +559,8 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
   return (
     <div className="relative">
       {/* above the columns, never on top of a card; on a phone the stages stack, so there is nothing to scroll to */}
-      <div className="hidden @3xl:flex justify-end items-center gap-2 h-8 -mt-2 mb-1">
-        {needs.count > 0 && needs.first && (
+      {needs.count > 0 && needs.first && (
+        <div className="hidden @3xl:flex justify-end items-center gap-2 h-8 -mt-2 mb-1">
           <button
             onClick={() => {
               const el = ref.current;
@@ -574,18 +573,8 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
           >
             {needsLabel(needs.count)} <ChevronRight size={14} />
           </button>
-        )}
-        {more > 0 && (
-          <button
-            onClick={() => ref.current?.scrollBy({ left: 480, behavior: 'smooth' })}
-            className="h-8 px-2 rounded-md text-[12px] text-ink-3 inline-flex items-center gap-0.5 hover:text-ink hover:bg-canvas-2"
-            aria-label={`${more} more ${more === 1 ? 'column' : 'columns'} to the right`}
-            data-testid="board-more"
-          >
-            {moreLabel(more)} <ChevronRight size={14} />
-          </button>
-        )}
-      </div>
+        </div>
+      )}
       <div
         ref={ref}
         onScroll={(e) => {

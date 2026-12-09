@@ -20,6 +20,7 @@ import { type Claim, type DossierView, dossierView, getDossier, researchPerson }
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { Button, cx, relDate, Spinner, useToast } from '../../ui';
+import { IconButton } from '../../ui/IconButton';
 import { CompanyLogo } from '../CompanyLogo';
 import { DossierCard } from './DossierCard';
 
@@ -405,9 +406,14 @@ function Debrief({
           )}
         </div>
         {onRefresh && (
-          <Button size="sm" variant="ghost" onClick={onRefresh} disabled={busy} data-testid="debrief-refresh">
-            <RefreshCw size={13} className={busy ? 'animate-spin' : ''} /> Refresh
-          </Button>
+          <IconButton
+            icon={RefreshCw}
+            label="Refresh"
+            spinning={busy}
+            onClick={onRefresh}
+            disabled={busy}
+            data-testid="debrief-refresh"
+          />
         )}
       </div>
       {stale && (

@@ -109,7 +109,7 @@ describe('the line that says when Orbit last looked', () => {
       <RepliesChecked onChecked={rebuilt} more={<span data-testid="more">Last week's review</span>} />,
     );
     expect($('replies-checked')).toBeNull();
-    expect($('replies-check-now')!.textContent).toBe('Update');
+    expect($('replies-check-now')!.getAttribute('aria-label')).toBe('Update');
     await act(async () => $('replies-check-now')!.click());
     await settle();
     expect(rebuilt).toHaveBeenCalledTimes(1);
@@ -127,7 +127,8 @@ describe('the line that says when Orbit last looked', () => {
     await show(<RepliesChecked />);
     expect($('replies-result')!.textContent).toBe('· Nothing new');
     // the line still starts with the same words
-    expect($('replies-checked-at')!.textContent).toBe('Checked for replies just now');
+    expect($('replies-checked-at')!.textContent).toBe('Live');
+    expect($('replies-checked-at')!.getAttribute('title')).toBe('Checked for replies just now');
     await act(async () => void (await put(2, 'manual')));
     await settle();
     expect($('replies-result')!.textContent).toBe('· 2 chats moved');
@@ -159,7 +160,8 @@ describe('the line that says when Orbit last looked', () => {
       },
     });
     await show(<RepliesChecked checkNow={false} />);
-    expect($('replies-checked-at')!.textContent).toBe('Checked for replies just now');
+    expect($('replies-checked-at')!.textContent).toBe('Live');
+    expect($('replies-checked-at')!.getAttribute('title')).toBe('Checked for replies just now');
     expect($('replies-check-now')).toBeNull();
     await show(<RepliesChecked />);
     expect($('replies-check-now')).not.toBeNull();

@@ -13,7 +13,11 @@ test.describe('Automatic stages', () => {
     await loadDemo(page);
     await page.goto('people');
     const line = page.getByTestId('replies-checked');
-    await expect(line).toContainText(/Checked for replies (just now|\d+ min ago)/);
+    await expect(line).toContainText('Live');
+    await expect(page.getByTestId('replies-checked-at')).toHaveAttribute(
+      'title',
+      /Checked for replies (just now|\d+ min ago)/,
+    );
     // a chat the calendar booked for an hour and a half ago, written straight into the database as a sync would
     const name = await page.evaluate(async () => {
       const open = indexedDB.open('orbit');
@@ -94,16 +98,30 @@ test.describe('Automatic stages', () => {
 
     // Check now runs a check this second, and the line says so; the clock then counts the minutes
     await page.getByTestId('replies-check-now').click();
-    await expect(line).toContainText('Checked for replies just now');
+    await expect(page.getByTestId('replies-checked-at')).toHaveAttribute(
+      'title',
+      'Checked for replies just now',
+    );
     // (the words are refreshed every half minute)
     await page.clock.runFor(150_000);
-    await expect(line).toContainText('Checked for replies 2 min ago');
+    await expect(page.getByTestId('replies-checked-at')).toHaveAttribute(
+      'title',
+      'Checked for replies 2 min ago',
+    );
     // the timer checks again on its own within 7 to 13 minutes, and nothing moves twice
     for (let i = 0; i < 14; i++) {
       await page.clock.runFor(60_000);
-      if (/Checked for replies (just now|1 min ago)/.test((await line.textContent()) ?? '')) break;
+      if (
+        /Checked for replies (just now|1 min ago)/.test(
+          (await page.getByTestId('replies-checked-at').getAttribute('title')) ?? '',
+        )
+      )
+        break;
     }
-    await expect(line).toContainText(/Checked for replies (just now|1 min ago)/);
+    await expect(page.getByTestId('replies-checked-at')).toHaveAttribute(
+      'title',
+      /Checked for replies (just now|1 min ago)/,
+    );
     // Drafts shows the thank-you Check now made ready, and says nothing of checking for replies
     await openDrafts(page);
     await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: name }).first()).toBeVisible();

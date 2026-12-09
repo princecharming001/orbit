@@ -69,10 +69,7 @@ export function MapExamples({
     'group flex w-full items-center gap-3 border-t border-line py-2.5 text-left text-[14px] text-ink-2 transition-colors hover:text-ink pointer-coarse:min-h-11';
   return (
     <section className={cx('', className)} aria-label="Try the map" data-testid="map-examples">
-      <p className="text-[13px] text-ink-3">
-        Try a search, or name someone you know and see who can introduce you.
-      </p>
-      <div className="mt-2.5">
+      <div>
         {queries.map((q) => {
           const Icon = ICON[q.icon];
           return (

@@ -13,6 +13,7 @@ import {
   researchPerson,
 } from '../../engine/research';
 import { Button, Card, Spinner, StateCard } from '../../ui';
+import { IconButton } from '../../ui/IconButton';
 
 const POLL_MS = 5_000;
 const POLL_TRIES = 36;
@@ -125,16 +126,14 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
       <div className="flex items-center justify-between gap-2">
         <div className="font-medium">Research</div>
         {v && !pending && v.status !== 'needs_disambiguation' ? (
-          <Button
-            size="sm"
-            variant="ghost"
+          <IconButton
+            icon={RefreshCw}
+            label={`Look ${person.firstName || 'them'} up again`}
+            spinning={busy}
             onClick={() => research(true)}
             disabled={busy}
-            title={`Look ${person.firstName || 'them'} up again`}
             data-testid="dossier-refresh"
-          >
-            <RefreshCw size={13} className={busy ? 'animate-spin' : ''} /> Refresh
-          </Button>
+          />
         ) : null}
       </div>
       {pending ? (

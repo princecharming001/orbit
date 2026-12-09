@@ -15,6 +15,7 @@ import {
 import { subscribeSyncStatus, syncStatusNow } from '../engine/serverSync';
 import { useSession } from '../state/session';
 import { cx } from '../ui';
+import { IconButton } from '../ui/IconButton';
 
 /**
  * A small rounded button for the line under a page's title (Check now, Last week's review): an outline pill with an
@@ -65,7 +66,7 @@ export function checkResult(state?: Pick<ReplyCheckState, 'moved' | 'reason'>): 
 }
 
 /**
- * "Checked for replies 2 min ago · Check now": when Orbit last read Gmail, the calendar and LinkedIn for this
+ * "Live" and a refresh icon: Orbit keeps reading Gmail, the calendar and LinkedIn for this
  * student, and a way to read them again this second. Shown under the title of People and nowhere else with its
  * button (PL-36: one page says it, not two); a person's chat only says when. With nothing connected there is
  * nothing to check, and the line says so instead (`fallback`), or shows nothing.
@@ -113,7 +114,7 @@ export function RepliesChecked({
       setAfter(false);
     }
   };
-  // "2 min ago" keeps up with the clock
+  // the tooltip's "2 min ago" keeps up with the clock
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000);
@@ -127,10 +128,12 @@ export function RepliesChecked({
       <span className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-3', className)}>
         {fallback ? <span>{fallback}</span> : null}
         {onChecked ? (
-          <LinePill
+          <IconButton
             icon={RefreshCw}
+            label="Update"
             spinning={after}
             disabled={after}
+            className="-my-1 h-7 w-7"
             onClick={async () => {
               setAfter(true);
               try {
@@ -140,9 +143,7 @@ export function RepliesChecked({
               }
             }}
             data-testid="replies-check-now"
-          >
-            {after ? 'Updating' : 'Update'}
-          </LinePill>
+          />
         ) : null}
         {more}
       </span>
@@ -164,11 +165,15 @@ export function RepliesChecked({
           )}
         />
         {checking ? (
-          <span data-testid="replies-checking">Checking for replies…</span>
-        ) : state ? (
-          <span data-testid="replies-checked-at">Checked for replies {checkedAgo(state.checkedAt, now)}</span>
+          <span data-testid="replies-checking">Checking</span>
         ) : (
-          <span>Not checked for replies yet</span>
+          // one word: Orbit keeps reading replies on its own, so the exact minute is only in the tooltip
+          <span
+            data-testid="replies-checked-at"
+            title={state ? `Checked for replies ${checkedAgo(state.checkedAt, now)}` : 'Watching for replies'}
+          >
+            Live
+          </span>
         )}
         {result && (
           <span data-testid="replies-result">
@@ -191,23 +196,15 @@ export function RepliesChecked({
         </span>
       )}
       {checkNow && (
-        // an icon alone: the label is for screen readers and the hover, so the line under the title stays quiet
-        <button
-          type="button"
-          aria-label="Check now"
-          title="Check now"
+        <IconButton
+          icon={RefreshCw}
+          label="Check now"
+          spinning={checking}
           disabled={checking}
+          className="-my-1 h-7 w-7"
           onClick={() => void check()}
-          className="-my-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-ink-3"
           data-testid="replies-check-now"
-        >
-          <RefreshCw
-            size={14}
-            strokeWidth={2}
-            aria-hidden
-            className={cx(checking && 'animate-spin motion-reduce:animate-none')}
-          />
-        </button>
+        />
       )}
       {more}
     </span>

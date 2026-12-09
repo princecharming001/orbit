@@ -117,7 +117,7 @@ test.describe('Back returns to where you were', () => {
     await page.goto('people?view=board');
     const board = page.getByTestId('pipeline-board');
     await expect(board).toBeVisible();
-    await page.getByTestId('board-more').click();
+    await board.evaluate((b) => b.scrollBy({ left: 480 }));
     await expect.poll(() => board.evaluate((b) => b.scrollLeft)).toBeGreaterThan(100);
     // bring the card into view first (a click would scroll to it), then read where the board has come to rest
     const card = page.getByRole('link', { name: 'Lena Novak' }).first();
