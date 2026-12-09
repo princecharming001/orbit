@@ -7,6 +7,7 @@ import { type WhyPerson, whyCard } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
+import { displayTitle } from '../../engine/headlineParts';
 import {
   isColdRecommendation,
   outreachChannelFor,
@@ -161,7 +162,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             {/* an alum: their school's logo, named on hover */}
             {p.isAlumni && p.school && <CompanyLogo name={p.school} label={`${p.school} alum`} size={16} />}
           </div>
-          <RoleLine title={p.currentTitle} company={p.currentOrganizationRaw} person={p} />
+          <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
         </div>
         <button
           type="button"
@@ -302,7 +303,7 @@ export function SuggestionCard({
             <Link to={`/people/${p.id}`} className="font-medium text-[14px] truncate block hover:underline">
               {card.name}
             </Link>
-            <RoleLine title={p.currentTitle} company={p.currentOrganizationRaw} person={p} />
+            <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
           </div>
         </div>
         <PickLines line={line} way={way} people={summary ? summaryPeople : undefined} />

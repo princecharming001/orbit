@@ -39,6 +39,7 @@ import {
   withoutRetiredTies,
 } from '@orbit/core';
 import { db } from '../db/schema';
+import { displayTitle, headlineParts } from './headlineParts';
 import { dossierView } from './research';
 
 export type PointKind = 'common' | 'standout' | 'does' | 'timing';
@@ -572,18 +573,14 @@ export function personPoints(person: Person, rec: Recommendation, ctx: PointCont
     add('standout', `Works on ${listNames(view.topics.slice(0, 3).map((t) => t.toLowerCase()))}`);
 
   // ---- does ----
-  const title = (person.currentTitle ?? '').toLowerCase();
-  const org = (person.currentOrganizationRaw ?? '').toLowerCase();
-  if (
-    person.headline &&
-    !(
-      person.headline.toLowerCase().includes(title) &&
-      person.headline.toLowerCase().includes(org) &&
-      person.headline.length < title.length + org.length + 8
-    )
-  )
-    add('does', person.headline);
+  // the headline read apart, so each part is said once and only if the card does not already show it
+  const hp = headlineParts(person.headline, person.currentOrganizationRaw, displayTitle(person));
+  if (hp.role)
+    add('does', person.currentOrganizationRaw ? `${hp.role} at ${person.currentOrganizationRaw}` : hp.role);
+  else if (hp.plain) add('does', hp.plain);
   else if (view?.who) add('does', view.who.split(/(?<=\.)\s/)[0]);
+  // a degree and school that is theirs alone: the school the student shares is already a reason
+  if (hp.study && !person.isAlumni) add('standout', `Studied ${hp.study}`);
   const role = facts.find((f) => f.type === 'role_detail');
   if (role) add('does', role.text);
   const started = current?.startDate ? new Date(current.startDate) : undefined;
