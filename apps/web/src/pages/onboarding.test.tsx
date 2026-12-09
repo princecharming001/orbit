@@ -141,7 +141,9 @@ describe('setup steps', () => {
     expect(OPTIONAL_STEPS.has(STEP.linkedin)).toBe(true);
     expect(OPTIONAL_STEPS.has(STEP.phone)).toBe(true);
     expect(OPTIONAL_STEPS.has(STEP.you)).toBe(false);
+    // welcome, you, goals, membership (never skippable), linkedin, phone, ready
     expect(stepStatuses(steps, STEP.ready, { [STEP.linkedin]: false })).toEqual([
+      'done',
       'done',
       'done',
       'done',
@@ -150,6 +152,7 @@ describe('setup steps', () => {
       'current',
     ]);
     expect(stepStatuses(steps, STEP.ready, { [STEP.linkedin]: true, [STEP.phone]: true })).toEqual([
+      'done',
       'done',
       'done',
       'done',

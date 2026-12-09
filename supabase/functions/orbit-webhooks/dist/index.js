@@ -7119,6 +7119,57 @@ async function afterInbound(db2, queue, userId, platform, stored, now) {
   return out;
 }
 
+// supabase/functions/orbit-webhooks/stripe.ts
+var MEMBERSHIP_LINK = "plink_1UkuMkI5fNe0X1aoNm5dhu6P";
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var TOLERANCE_S = 300;
+async function hmacHex(secret, payload) {
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key2, new TextEncoder().encode(payload));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+async function stripeSigned(raw, header, secret, now) {
+  if (!header) return false;
+  const parts = header.split(",").map((p) => p.trim().split("="));
+  const t = parts.find(([k]) => k === "t")?.[1];
+  const sigs = parts.filter(([k]) => k === "v1").map(([, v]) => v ?? "");
+  if (!t || !/^\d+$/.test(t) || !sigs.length) return false;
+  if (Math.abs(now.getTime() / 1e3 - Number(t)) > TOLERANCE_S) return false;
+  const want = await hmacHex(secret, `${t}.${raw}`);
+  return sigs.some((s) => sameText(s, want));
+}
+async function stripeEvent(db2, event) {
+  if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded")
+    return { userId: null, result: "ignored" };
+  const s = event.data?.object ?? {};
+  if (s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: "not_orbit" };
+  const userId = s.client_reference_id && UUID.test(s.client_reference_id) ? s.client_reference_id : null;
+  if (!userId) return { userId: null, result: "no_user" };
+  if (s.payment_status !== "paid" && s.payment_status !== "no_payment_required")
+    return { userId, result: "unpaid" };
+  const known = await db2.sql`select id from orbit.users where id = ${userId}::uuid`;
+  if (!known.length) return { userId: null, result: "unknown_user" };
+  await db2.sql`
+    insert into orbit.memberships (user_id, status, stripe_session, amount_cents)
+    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.amount_total ?? null})
+    on conflict (user_id) do update
+      set status = 'paid', stripe_session = excluded.stripe_session, amount_cents = excluded.amount_cents
+      where orbit.memberships.status <> 'paid'`;
+  return { userId, result: "member" };
+}
+
 // supabase/functions/orbit-webhooks/webhooks.ts
 function makeWebhookHandler(deps) {
   const log = deps.log ?? silentLogger;
@@ -7176,6 +7227,23 @@ function makeWebhookHandler(deps) {
         if (out.status === 401) throw new HttpError(401, "unauthorized", "bad signature");
         userId = out.userId ?? null;
         res = json(out.status, out.body ?? {});
+      } else if (path === "/stripe") {
+        const secret = deps.db ? await deps.stripeSecret?.() : void 0;
+        if (!secret || !deps.db) return unconfigured();
+        const raw = await req.text();
+        if (raw.length > 5e5) throw new HttpError(413, "too_large", "body too large");
+        const now = (deps.now ?? (() => /* @__PURE__ */ new Date()))();
+        if (!await stripeSigned(raw, req.headers.get("stripe-signature"), secret, now))
+          throw new HttpError(401, "unauthorized", "bad signature");
+        let event;
+        try {
+          event = JSON.parse(raw);
+        } catch {
+          throw new HttpError(400, "bad_request", "not JSON");
+        }
+        const out = await stripeEvent(deps.db, event);
+        userId = out.userId;
+        res = json(200, { ok: true, result: out.result });
       } else throw new HttpError(404, "not_found", "no such route");
     } catch (e) {
       res = e instanceof HttpError ? json(e.status, { error: { code: e.code, message: e.message } }) : json(503, { error: { code: "unavailable", message: "try again" } });
@@ -7595,6 +7663,15 @@ var readZoomSecret = async () => {
     zoomSecret = { at: Date.now(), v: await providerSecret(env, db, "ZOOM_WEBHOOK_SECRET_TOKEN") };
   return zoomSecret.v;
 };
+var stripeSecret;
+var readStripeSecret = async () => {
+  if (!stripeSecret || !stripeSecret.v && Date.now() - stripeSecret.at > 6e4)
+    stripeSecret = {
+      at: Date.now(),
+      v: await resolveSecret(env, db, "ORBIT_STRIPE_WEBHOOK_SECRET", "orbit_stripe_webhook_secret")
+    };
+  return stripeSecret.v;
+};
 var salt = env("ORBIT_LOG_SALT") ?? ((env("SUPABASE_SERVICE_ROLE_KEY") ?? "").slice(-16) || "orbit");
 Deno.serve(
   makeWebhookHandler({
@@ -7604,6 +7681,7 @@ Deno.serve(
     // plan 43 §3.1: the optional sources the owner offers, read once; unset is none and nothing changes
     offered: offeredSources(env("ORBIT_EXTRA_SOURCES")),
     zoomSecret: readZoomSecret,
+    stripeSecret: readStripeSecret,
     log: makeLogger(salt)
   })
 );

@@ -1639,6 +1639,22 @@ export function createFakeOrbitApi(
           jobs: { pending: 0 },
           ...(state.status.marks ? { marks: state.status.marks } : {}),
         });
+      // membership: a test account is a member unless the test says otherwise (state.member = false)
+      case '/membership':
+        return json(200, {
+          member: (state as { member?: boolean }).member !== false,
+          payUrl: 'https://buy.stripe.com/test?client_reference_id=fake',
+        });
+      case '/membership/code': {
+        if (
+          String(body.code ?? '')
+            .trim()
+            .toUpperCase() !== 'TESTCODE'
+        )
+          return json(400, { error: { code: 'bad_code', message: 'That code did not work.' } });
+        (state as { member?: boolean }).member = true;
+        return json(200, { member: true });
+      }
       case '/notify/contact':
       case '/notify/status': {
         const n = state.notify;
