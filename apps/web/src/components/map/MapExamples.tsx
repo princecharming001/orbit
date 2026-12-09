@@ -1,5 +1,5 @@
 import type { Person } from '@orbit/core';
-import { Building2, GraduationCap, Sparkles, UserSearch, Users } from 'lucide-react';
+import { ArrowRight, Building2, GraduationCap, UserSearch, Users } from 'lucide-react';
 import { cx } from '../../ui';
 
 /** Places that name no company: nobody asks "who do I know at Independent". */
@@ -23,6 +23,12 @@ export function topCompanies(people: readonly Person[], limit = 3): string[] {
     .map((r) => r.label);
 }
 
+/** "University of California, Berkeley" is "Berkeley" in a search a person would type. */
+export function shortSchool(school: string): string {
+  const after = school.includes(',') ? school.split(',').at(-1)!.trim() : '';
+  return after.length >= 3 ? after : school.replace(/^the\s+/i, '').trim();
+}
+
 /** The searches offered, each said the way a person would type it, from the student's own companies and school. */
 export function exampleQueries(
   companies: readonly string[],
@@ -34,7 +40,10 @@ export function exampleQueries(
   if (b) out.push({ text: `Engineers at ${b}`, icon: 'role' });
   const last = c ?? b ?? a;
   if (last)
-    out.push({ text: school ? `${school} alumni at ${last}` : `Recruiters at ${last}`, icon: 'school' });
+    out.push({
+      text: school ? `${shortSchool(school)} alumni at ${last}` : `Recruiters at ${last}`,
+      icon: 'school',
+    });
   return out;
 }
 
@@ -56,19 +65,14 @@ export function MapExamples({
   onName: () => void;
   className?: string;
 }) {
+  const row =
+    'group flex w-full items-center gap-3 border-t border-line py-2.5 text-left text-[14px] text-ink-2 transition-colors hover:text-ink pointer-coarse:min-h-11';
   return (
-    <section
-      className={cx('rounded-[16px] border border-line bg-canvas-2/60 p-3.5', className)}
-      aria-label="Try the map"
-      data-testid="map-examples"
-    >
-      <p className="label-mono flex items-center gap-1.5">
-        <Sparkles size={12} aria-hidden /> Try it
+    <section className={cx('', className)} aria-label="Try the map" data-testid="map-examples">
+      <p className="text-[13px] text-ink-3">
+        Try a search, or name someone you know and see who can introduce you.
       </p>
-      <p className="mt-1.5 text-[13.5px] leading-[1.5] text-ink-2">
-        Tap a search to see it work, or type someone you know and Orbit shows who can introduce you.
-      </p>
-      <div className="mt-3 flex flex-wrap gap-1.5">
+      <div className="mt-2.5">
         {queries.map((q) => {
           const Icon = ICON[q.icon];
           return (
@@ -76,21 +80,28 @@ export function MapExamples({
               key={q.text}
               type="button"
               onClick={() => onTry(q.text)}
-              className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-line bg-canvas px-3 text-[12.5px] text-ink-2 transition-colors hover:border-[#bdbab5] hover:text-ink pointer-coarse:h-11 pointer-coarse:text-[13px]"
+              className={row}
               data-testid="map-example"
             >
-              <Icon size={13} className="shrink-0 text-ink-3" aria-hidden />
-              <span className="truncate">{q.text}</span>
+              <Icon size={15} className="shrink-0 text-ink-3 group-hover:text-ink-2" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{q.text}</span>
+              <ArrowRight
+                size={14}
+                className="shrink-0 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100"
+                aria-hidden
+              />
             </button>
           );
         })}
         <button
           type="button"
           onClick={onName}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-dashed border-[#bdbab5] px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-canvas pointer-coarse:h-11 pointer-coarse:text-[13px]"
+          className={cx(row, 'border-b font-medium text-ink')}
           data-testid="map-example-name"
         >
-          <UserSearch size={13} aria-hidden /> Someone you know
+          <UserSearch size={15} className="shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">Someone you know</span>
+          <ArrowRight size={14} className="shrink-0 text-ink-3" aria-hidden />
         </button>
       </div>
     </section>

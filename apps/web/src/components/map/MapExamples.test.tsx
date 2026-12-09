@@ -2,7 +2,7 @@ import type { Person } from '@orbit/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
-import { exampleQueries, MapExamples, topCompanies } from './MapExamples';
+import { exampleQueries, MapExamples, shortSchool, topCompanies } from './MapExamples';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +33,15 @@ describe('map examples', () => {
       'Recruiters at Stripe',
     ]);
     expect(exampleQueries([])).toEqual([]);
+  });
+
+  it('says a long school name the short way a person would type it', () => {
+    expect(shortSchool('University of California, Berkeley')).toBe('Berkeley');
+    expect(shortSchool('The University of Texas at Austin')).toBe('University of Texas at Austin');
+    expect(shortSchool('Cornell')).toBe('Cornell');
+    expect(exampleQueries(['Stripe', 'Google', 'UCLA'], 'University of California, Berkeley')[2]?.text).toBe(
+      'Berkeley alumni at UCLA',
+    );
   });
 
   it('runs a tapped search and hands the box to the student for a name', async () => {
