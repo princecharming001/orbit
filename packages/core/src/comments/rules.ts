@@ -313,14 +313,22 @@ export const COMMENT_SEARCHES = [
   `"now hiring" "early career" 2027`,
 ] as const;
 
-/** The searches for one look: the student's focus first, then the built-in ones from `start`, wrapping round. */
+/**
+ * The searches for one look: the student's focus first, then the built-in ones from `start`, wrapping round. A focus of
+ * several entries ("data science, New York, Stripe") gives one entry to each look in turn: LinkedIn reads every word of
+ * a search as required, so all of them at once would find almost nothing.
+ */
 export function searchesFor(
   look: number,
   focus: string | undefined,
   n: number = COMMENT_CAPS.searchesPerLook,
 ): string[] {
   const out: string[] = [];
-  const f = (focus ?? '').trim();
+  const entries = (focus ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const f = entries.length ? entries[Math.abs(look) % entries.length]! : '';
   if (f) out.push(`hiring intern 2027 ${f}`.slice(0, 120));
   for (let i = 0; out.length < n && i < COMMENT_SEARCHES.length; i++)
     out.push(COMMENT_SEARCHES[(look * n + i) % COMMENT_SEARCHES.length]!);

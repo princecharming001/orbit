@@ -6,7 +6,9 @@
  *   POST /gmail?token=ORBIT_PUBSUB_TOKEN                Pub/Sub push → sync.gmail.incremental (gmail:<user>:<historyId>)
  *   POST /unipile          x-orbit-webhook: secret      message_received → the message stored in its LinkedIn thread
  *                                                        + classify.message (the user's own: stored outbound only),
- *                                                        new_relation → the person and identities + score.person,
+ *                                                        new_relation → the person and identities + score.person;
+ *                                                        either from the author of a post the student commented on
+ *                                                        lately → that author's pipeline card (comments/dm.ts),
  *                                                        account status → the account row
  *   POST /unipile/account?token=ORBIT_UNIPILE_WEBHOOK_SECRET[&provider=instagram]
  *                                                        hosted-auth notify: CREATION_SUCCESS | RECONNECTED → the
@@ -22,6 +24,7 @@
  * account they name.
  */
 import type { OptionalSource } from '@orbit/core/sources';
+import { authorWrote } from '../_shared/comments/dm.ts';
 import { isUuid, timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import {
@@ -445,6 +448,17 @@ export async function unipileEvent(
       if (!(await firstSeen(tx, messageId))) return 'duplicate';
       return storeLinkedinMessage(tx, queueFor(tx), userId, body, chatId, messageId);
     });
+    // someone else wrote (stored and queued): when they are the author of a post the student commented on, they join
+    // the pipeline. After the message is kept, and never a reason for the webhook to fail
+    if (result === 'queued') {
+      const sender = (body.sender ?? {}) as Record<string, unknown>;
+      const at = Date.parse(str(body.timestamp) ?? '');
+      await afterComment(db, userId, {
+        providerIds: [str(sender.attendee_provider_id) ?? ''],
+        profileUrls: [str(sender.attendee_profile_url)],
+        at: Number.isFinite(at) ? new Date(at) : new Date(),
+      });
+    }
     return { result, userId };
   }
 
@@ -482,10 +496,29 @@ export async function unipileEvent(
         });
       return 'stored';
     });
+    if (result === 'stored')
+      await afterComment(db, userId, {
+        providerIds: [providerId],
+        profileUrls: [str(body.user_profile_url)],
+        at: new Date(),
+      });
     return { result, userId };
   }
 
   return { result: 'ignored', userId: null };
+}
+
+/** The author of a post the student commented on wrote or connected: their pipeline card. Never fails the caller. */
+async function afterComment(
+  db: Db,
+  userId: string,
+  o: { providerIds: string[]; profileUrls: (string | undefined)[]; at: Date },
+): Promise<void> {
+  try {
+    await authorWrote(db, userId, { ...o, now: new Date() });
+  } catch (e) {
+    console.warn('[orbit-webhooks] comments author', e instanceof Error ? e.message : e);
+  }
 }
 
 /**

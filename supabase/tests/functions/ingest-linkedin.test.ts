@@ -492,6 +492,65 @@ describe('sync.linkedin', () => {
       expect(a!.s.linkedin.stage).toBe('done');
     });
   });
+
+  describe('the author of a post the student commented on writes back (Comments)', () => {
+    const commented = async (u: string, authorId: string, postedDaysAgo: number) => {
+      await t.db.sql`
+        insert into orbit.comment_posts
+          (user_id, post_id, url, author_id, author_name, body, posted_at, score, signals, summary, status, final,
+           posted_at_ts)
+        values (${u}::uuid, ${`urn:li:activity:${Math.random()}`}, 'https://www.linkedin.com/posts/x', ${authorId},
+                'Jordan Ellis', 'We are hiring interns, DM me.', ${ago(postedDaysAgo + 1)}::timestamptz, 60,
+                '{}'::jsonb, 'Hiring interns', 'posted', 'Which team would the intern join?',
+                ${ago(postedDaysAgo)}::timestamptz)`;
+    };
+    const chatFrom = (id: string, from: string, daysAgo: number) => ({
+      id,
+      attendees: [
+        { id: 'att-me', provider_id: 'ACoMaya', name: 'Maya Chen', is_self: 1 },
+        { id: `att-${from}`, provider_id: from, name: 'Jordan Ellis' },
+      ],
+      messages: [
+        {
+          id: `${id}-1`,
+          sender_id: from,
+          text: 'Thanks for the comment, happy to chat.',
+          timestamp: ago(daysAgo),
+        },
+      ],
+    });
+    const pipeline = (u: string) =>
+      t.db.sql<{ data: { source: string; reason?: string } }>`
+        select c.data from orbit.chats c where c.user_id = ${u}::uuid`;
+
+    it('a message from them puts them in the pipeline', async () => {
+      const u = await connectedUser(t.db, { linkedinAccount: 'acc-commented' });
+      await commented(u, 'ACoAuthorWrote', 5);
+      const env = setup();
+      env.unipile.chats = [chatFrom('chat-author', 'ACoAuthorWrote', 2)];
+      await sync(u);
+      await drain(t, env.handlers, env.time.now);
+      const chats = await pipeline(u);
+      expect(chats).toHaveLength(1);
+      expect(chats[0]!.data.source).toBe('detected');
+      const [row] = await t.db.sql<{ author_reached_at: Date | null }>`
+        select author_reached_at from orbit.comment_posts where user_id = ${u}::uuid`;
+      expect(row!.author_reached_at).toBeTruthy();
+    });
+
+    it('someone the student never commented on, or a comment over 60 days old, changes nothing', async () => {
+      const u = await connectedUser(t.db, { linkedinAccount: 'acc-not-commented' });
+      await commented(u, 'ACoOldAuthor', 70);
+      const env = setup();
+      env.unipile.chats = [
+        chatFrom('chat-old', 'ACoOldAuthor', 1),
+        chatFrom('chat-stranger', 'ACoStranger', 1),
+      ];
+      await sync(u);
+      await drain(t, env.handlers, env.time.now);
+      expect(await pipeline(u)).toHaveLength(0);
+    });
+  });
 });
 
 describe('Unipile webhooks', () => {

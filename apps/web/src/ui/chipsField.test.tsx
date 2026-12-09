@@ -120,3 +120,31 @@ describe('ChipsField: one letter is not an entry', () => {
     expect(tooShortNote(['x', 'y'])).not.toMatch(/[—–!]/);
   });
 });
+
+describe('ChipsField: check and addOnBlur', () => {
+  it('turns an entry away with its own line, keeps it in the box, and adds on blur when asked', async () => {
+    act(() => root.unmount());
+    function Checked() {
+      const [v, setV] = useState<string[]>([]);
+      return (
+        <ChipsField
+          values={v}
+          onChange={setV}
+          check={(e) => (/^[a-z]+$/i.test(e) ? undefined : 'Only letters, please.')}
+          addOnBlur
+          testId="roles"
+        />
+      );
+    }
+    root = createRoot(host);
+    await act(async () => root.render(<Checked />));
+    await type('r2d2');
+    await press('Enter');
+    expect(chips()).toEqual([]);
+    expect(note()).toBe('Only letters, please.');
+    expect(input().value).toBe('r2d2');
+    await type('Robots');
+    await act(async () => input().blur());
+    expect(chips()).toEqual(['Robots']);
+  });
+});

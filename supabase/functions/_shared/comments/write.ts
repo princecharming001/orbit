@@ -1,21 +1,27 @@
 /**
- * Plan 46: the one comment under a hiring post. Written by the mid model from the post, the author and the student's own
+ * Plan 46: the one comment under a hiring post, and with it a short private message to the author (sent instead of the
+ * comment or after it, when the student chooses). Written by the mid model from the post, the author and the student's own
  * lines, in the student's voice. It may answer SKIP when nothing the student has said fits the post: a comment that
  * invents a fact is worse than none. Every draft is checked (core comments/checks.ts) and refused when it breaks a rule
  * or carries a number the post and the student's lines do not contain.
  */
 import {
+  COMMENT_DM_MAX_CHARS,
   COMMENT_MAX_WORDS,
   COMMENT_TARGET_WORDS,
   type CommentAsk,
   commentProblems,
+  dmProblems,
   invented,
   tidyComment,
+  tidyDm,
 } from '@orbit/core/comments/index';
 import { z } from 'zod/v4';
 import { type Claude, makeFence } from '../claude.ts';
 
-export const COMMENT_PROMPT_VERSION = 'comment-write-v1';
+export const COMMENT_PROMPT_VERSION = 'comment-write-v2';
+/** what the writer is asked for: under the hard limit, so a small edit still fits a connection note */
+const DM_TARGET_CHARS = 260;
 const POST_CHARS = 1800;
 const STUDENT_CHARS = 2200;
 /** how many of the student's last comments the writer sees, so openers do not repeat */
@@ -25,11 +31,15 @@ const schema = z.object({
   /** true when no line the student gave fits this post */
   skip: z.boolean(),
   comment: z.string(),
+  /** the private message to the author; an older answer without one still gives its comment */
+  dm: z.string().optional(),
 });
 
 export interface CommentWords {
   /** the usable comment, when there is one */
   comment?: string;
+  /** the usable private message to the author, when there is one (a comment can come without it) */
+  dm?: string;
   /** why not: no_writer, writer_failed, not_usable, no_fit */
   note?: 'no_writer' | 'writer_failed' | 'not_usable' | 'no_fit';
 }
@@ -55,6 +65,7 @@ export function commentSystem(first: string, ask: CommentAsk, rule: string): str
     '- matches <voice> for contractions and sentence length; the opener must differ from <recent>.',
     askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
     rule,
   ].join('\n');
 }
@@ -96,6 +107,17 @@ export async function writeComment(
   if (!comment) return { note: 'no_fit' };
   if (commentProblems(comment, { ask: o.ask }).length > 0) return { note: 'not_usable' };
   // a number or year the post and the student never gave is a made-up fact
-  if (invented(comment, `${o.postText}\n${o.student}`).length > 0) return { note: 'not_usable' };
-  return { comment };
+  const known = `${o.postText}\n${o.student}`;
+  if (invented(comment, known).length > 0) return { note: 'not_usable' };
+  const dm = usableDm(r.data.dm, known);
+  return { comment, ...(dm ? { dm } : {}) };
+}
+
+/** The drafted message to the author when it passes every check; nothing otherwise (the student can write one). */
+export function usableDm(raw: string | undefined, known: string): string | undefined {
+  const dm = tidyDm(raw ?? '');
+  if (!dm) return undefined;
+  if (dmProblems(dm).length > 0) return undefined;
+  if (invented(dm, known).length > 0) return undefined;
+  return dm;
 }

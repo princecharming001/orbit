@@ -4,6 +4,7 @@
  */
 import {
   allowedToday,
+  COMMENT_CAPS,
   type CommentCard,
   type CommentSettings,
   type CommentStatus,
@@ -45,6 +46,15 @@ export type PostRow = {
   due_at: Date | string | null;
   posted_at_ts: Date | string | null;
   created_at: Date | string;
+  author_photo: string | null;
+  dm_draft: string | null;
+  dm_text: string | null;
+  dm_status: 'sent' | 'queued' | 'failed' | null;
+  dm_error: string | null;
+  dm_draft_id: string | null;
+  dm_sent_at: Date | string | null;
+  person_id: string | null;
+  chat_id: string | null;
 };
 
 type SettingsRow = {
@@ -53,6 +63,7 @@ type SettingsRow = {
   paused: boolean;
   focus: string;
   last_sourced_at: Date | string | null;
+  focus_set_at: Date | string | null;
 };
 
 const settingsOf = (r: SettingsRow): CommentSettings => ({
@@ -60,6 +71,7 @@ const settingsOf = (r: SettingsRow): CommentSettings => ({
   dailyCap: r.daily_cap,
   paused: r.paused,
   focus: r.focus,
+  focusSet: !!r.focus_set_at,
 });
 
 /** The student's settings, made with the defaults the first time they are asked for. */
@@ -69,7 +81,8 @@ export async function loadSettings(
 ): Promise<CommentSettings & { lastSourcedAt?: string }> {
   await db.sql`insert into orbit.comment_settings (user_id) values (${userId}::uuid) on conflict do nothing`;
   const [r] = await db.sql<SettingsRow>`
-    select mode, daily_cap, paused, focus, last_sourced_at from orbit.comment_settings where user_id = ${userId}::uuid`;
+    select mode, daily_cap, paused, focus, last_sourced_at, focus_set_at
+      from orbit.comment_settings where user_id = ${userId}::uuid`;
   const s = settingsOf(r!);
   return { ...s, ...(r!.last_sourced_at ? { lastSourcedAt: iso(r!.last_sourced_at)! } : {}) };
 }
@@ -77,16 +90,21 @@ export async function loadSettings(
 export async function saveSettings(
   db: Db,
   userId: string,
-  patch: { mode?: 'review' | 'auto'; paused?: boolean; focus?: string },
+  patch: { mode?: 'review' | 'auto'; paused?: boolean; focus?: string; dailyCap?: number },
 ): Promise<CommentSettings> {
   await loadSettings(db, userId);
   if (patch.mode)
     await db.sql`update orbit.comment_settings set mode = ${patch.mode} where user_id = ${userId}::uuid`;
   if (patch.paused !== undefined)
     await db.sql`update orbit.comment_settings set paused = ${patch.paused} where user_id = ${userId}::uuid`;
+  if (patch.dailyCap !== undefined) {
+    const cap = Math.max(1, Math.min(COMMENT_CAPS.perDay, Math.round(patch.dailyCap)));
+    await db.sql`update orbit.comment_settings set daily_cap = ${cap} where user_id = ${userId}::uuid`;
+  }
   if (patch.focus !== undefined)
     await db.sql`
-      update orbit.comment_settings set focus = ${patch.focus.replace(/\s+/g, ' ').trim().slice(0, 200)}
+      update orbit.comment_settings set focus = ${patch.focus.replace(/\s+/g, ' ').trim().slice(0, 200)},
+             focus_set_at = now()
        where user_id = ${userId}::uuid`;
   return loadSettings(db, userId);
 }
@@ -131,6 +149,8 @@ export function cardOf(r: PostRow): CommentCard {
       ...(r.author_headline ? { role: roleOf(r) } : {}),
       ...(r.author_company ? { company: r.author_company } : {}),
       ...(r.author_url ? { url: r.author_url } : {}),
+      ...(r.author_headline ? { headline: r.author_headline } : {}),
+      ...(r.author_photo ? { photo: r.author_photo } : {}),
     },
     ask: ((r.signals as { ask?: string }).ask as CommentCard['ask']) ?? 'none',
     summary: r.summary ?? '',
@@ -146,6 +166,17 @@ export function cardOf(r: PostRow): CommentCard {
     ...(r.error ? { error: r.error } : {}),
     ...(r.due_at ? { dueAt: iso(r.due_at)! } : {}),
     ...(r.posted_at_ts ? { postedAtOrbit: iso(r.posted_at_ts)! } : {}),
+    ...(r.dm_draft ? { dmDraft: r.dm_draft } : {}),
+    ...(r.dm_status
+      ? {
+          dm: {
+            status: r.dm_status,
+            ...(r.dm_text ? { text: r.dm_text } : {}),
+            ...(r.dm_sent_at ? { at: iso(r.dm_sent_at)! } : {}),
+            ...(r.dm_error ? { problem: r.dm_error } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -157,30 +188,88 @@ const VIEW: Record<string, CommentStatus[]> = {
   skipped: ['skipped', 'expired'],
 };
 
+/** A page of the feed: 12 posts unless asked for fewer or more, never more than 30. */
+export const FEED_PAGE = 12;
+const FEED_PAGE_MAX = 30;
+
+/**
+ * Where a page of the feed ends: the last card's score, when it was found (to the microsecond, as Postgres keeps it, so
+ * two posts found in the same millisecond are still told apart) and its id.
+ */
+export function feedCursor(r: Pick<PostRow, 'score' | 'id'> & { created_key: string }): string {
+  return `${r.score}~${r.created_key}~${r.id}`;
+}
+export function parseFeedCursor(c: unknown): { score: number; createdAt: string; id: string } | undefined {
+  if (typeof c !== 'string' || c.length > 120) return undefined;
+  const [score, createdAt, id] = c.split('~');
+  if (!score || !createdAt || !id) return undefined;
+  const n = Number(score);
+  if (!Number.isInteger(n) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(createdAt))
+    return undefined;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return undefined;
+  return { score: n, createdAt, id };
+}
+
+/**
+ * The feed: posts still waiting with a drafted comment, best first (score, then newest found), one page after the
+ * cursor. Keyset paging, so a card posted or skipped meanwhile never shifts the next page.
+ */
+async function feedRows(
+  db: Db,
+  userId: string,
+  o: { cursor?: string; limit?: number },
+): Promise<{ rows: PostRow[]; next?: string }> {
+  const limit = Math.max(1, Math.min(FEED_PAGE_MAX, Math.floor(o.limit ?? FEED_PAGE)));
+  const at = parseFeedCursor(o.cursor);
+  type FeedRow = PostRow & { created_key: string };
+  const rows = at
+    ? await db.sql<FeedRow>`
+        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key
+          from orbit.comment_posts
+         where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null
+           and (score, created_at, id) < (${at.score}::smallint, ${at.createdAt}::timestamptz, ${at.id}::uuid)
+         order by score desc, created_at desc, id desc
+         limit ${limit + 1}`
+    : await db.sql<FeedRow>`
+        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key
+          from orbit.comment_posts
+         where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null
+         order by score desc, created_at desc, id desc
+         limit ${limit + 1}`;
+  const page = rows.slice(0, limit);
+  return { rows: page, ...(rows.length > limit ? { next: feedCursor(page[page.length - 1]!) } : {}) };
+}
+
 export async function listCards(
   db: Db,
   userId: string,
-  view: 'ready' | 'posted' | 'skipped',
+  view: 'feed' | 'ready' | 'posted' | 'skipped',
   now: Date,
+  page: { cursor?: string; limit?: number } = {},
 ): Promise<CommentsListResponse> {
-  const statuses = VIEW[view]!;
-  const rows = await db.sql<PostRow>`
-    select * from orbit.comment_posts
-     where user_id = ${userId}::uuid and status = any(${statuses}::text[])
-     order by case when status = 'posted' then posted_at_ts end desc nulls last,
-              case when status in ('ready','posting','failed') then score end desc nulls last,
-              created_at desc
-     limit 60`;
+  let rows: PostRow[];
+  let next: string | undefined;
+  if (view === 'feed') ({ rows, next } = await feedRows(db, userId, page));
+  else
+    rows = await db.sql<PostRow>`
+      select * from orbit.comment_posts
+       where user_id = ${userId}::uuid and status = any(${VIEW[view]!}::text[])
+       order by case when status = 'posted' then posted_at_ts end desc nulls last,
+                case when status in ('ready','posting','failed') then score end desc nulls last,
+                created_at desc
+       limit 60`;
   const settings = await loadSettings(db, userId);
   const tz = await userZone(db, userId);
   const [c] = await db.sql<{
     ready: number;
+    drafted: number;
     skipped: number;
     posted: number;
     today: number;
     first: Date | string | null;
   }>`
     select count(*) filter (where status in ('ready','posting','failed'))::int as ready,
+           count(*) filter (where status in ('ready','posting','failed') and draft is not null)::int as drafted,
            count(*) filter (where status in ('skipped','expired'))::int as skipped,
            count(*) filter (where status = 'posted')::int as posted,
            count(*) filter (where status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
@@ -207,9 +296,12 @@ export async function listCards(
       dailyCap: settings.dailyCap,
       paused: settings.paused,
       focus: settings.focus,
+      focusSet: !!settings.focusSet,
     },
+    ...(next ? { nextCursor: next } : {}),
     counts: {
       ready: c?.ready ?? 0,
+      drafted: c?.drafted ?? 0,
       postedToday: c?.today ?? 0,
       leftToday: Math.max(0, allowed - (c?.today ?? 0)),
       skipped: c?.skipped ?? 0,

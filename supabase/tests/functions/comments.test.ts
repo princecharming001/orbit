@@ -12,6 +12,7 @@ import { memoryTake } from '../../functions/_shared/ratelimit.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { forgetSwitches } from '../../functions/_shared/switches.ts';
 import { makeApiHandler } from '../../functions/orbit-api/api.ts';
+import { unipileEvent } from '../../functions/orbit-webhooks/webhooks.ts';
 import { defaultHandlers, runTick } from '../../functions/orbit-worker/worker.ts';
 import {
   ALL_KEYS,
@@ -89,7 +90,9 @@ const hiringPost = (over: Record<string, unknown> = {}) => {
 interface World {
   /** what the search returns, for every search of a look */
   found: Record<string, unknown>[];
-  on: Partial<Record<'search' | 'comment' | 'comments', (c: NetCall) => Response | undefined>>;
+  on: Partial<
+    Record<'search' | 'comment' | 'comments' | 'chats' | 'invite', (c: NetCall) => Response | undefined>
+  >;
   claude: (req: unknown) => unknown;
   comments: { text: string }[];
 }
@@ -107,6 +110,14 @@ function setup(over: { features?: string[]; env?: typeof ALL_KEYS } = {}) {
       return world.on.comment?.(c) ?? jsonRes(201, { object: 'CommentSent', comment_id: 'cmt-1' });
     if (c.method === 'GET' && /^\/api\/v1\/posts\/[^/]+\/comments$/.test(path))
       return world.on.comments?.(c) ?? jsonRes(200, { object: 'CommentList', items: world.comments });
+    // a private message to the author: a new chat (a connection), else a connection request with the note
+    if (c.method === 'POST' && path === '/api/v1/chats')
+      return (
+        world.on.chats?.(c) ??
+        jsonRes(201, { object: 'ChatStarted', chat_id: 'chat-dm-1', message_id: 'msg-dm-1' })
+      );
+    if (c.method === 'POST' && path === '/api/v1/users/invite')
+      return world.on.invite?.(c) ?? jsonRes(201, { object: 'UserInvitationSent', invitation_id: 'inv-1' });
     return undefined;
   });
   const env = over.env ?? ALL_KEYS;
@@ -143,8 +154,12 @@ function setup(over: { features?: string[]; env?: typeof ALL_KEYS } = {}) {
   const services = () => makeServices(config, { db: t.db, now });
   const unipile = () => net.calls.filter((c) => c.url.startsWith(UNIPILE));
   const sent = () => unipile().filter((c) => c.method === 'POST' && c.url.includes('/comments'));
+  const dms = () =>
+    unipile().filter(
+      (c) => c.method === 'POST' && (c.url.includes('/api/v1/chats') || c.url.includes('/invite')),
+    );
   const searches = () => unipile().filter((c) => c.url.includes('/linkedin/search'));
-  return { clock, world, net, ai, call, config, services, unipile, sent, searches, now };
+  return { clock, world, net, ai, call, config, services, unipile, sent, dms, searches, now };
 }
 type Kit = ReturnType<typeof setup>;
 
@@ -872,19 +887,59 @@ describe('the routes', () => {
   it('settings: mode, pause and a focus line, kept short, with bad values refused', async () => {
     const k = setup({ features: ['comments'] });
     const u = await student();
-    const s = await k.call<{ settings: { mode: string; paused: boolean; focus: string } }>(
+    const before = await k.call<{ settings: { focusSet: boolean } }>('/comments/list', u.token, {
+      view: 'feed',
+    });
+    expect(before.body.settings.focusSet).toBe(false);
+    const s = await k.call<{ settings: { mode: string; paused: boolean; focus: string; focusSet: boolean } }>(
       '/comments/settings',
       u.token,
       {
         paused: true,
-        focus: `  data   science ${'x'.repeat(300)}`,
+        focus: `  data   science , New York,DATA SCIENCE, ${Array.from({ length: 12 }, (_, i) => `robotics lab ${String.fromCharCode(97 + i)}`).join(', ')}`,
       },
     );
     expect(s.body.settings.paused).toBe(true);
     expect(s.body.settings.focus.length).toBeLessThanOrEqual(200);
-    expect(s.body.settings.focus.startsWith('data science')).toBe(true);
+    expect(s.body.settings.focus.startsWith('data science, New York, robotics lab a')).toBe(true);
+    expect(s.body.settings.focusSet).toBe(true);
     expect((await k.call('/comments/settings', u.token, { mode: 'robot' })).status).toBe(400);
     expect((await k.call('/comments/settings', u.token, { paused: 'yes' })).status).toBe(400);
+  });
+
+  it('settings: a focus entry that does not read like words is refused gently, and nothing is kept', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    await k.call('/comments/settings', u.token, { focus: 'fintech' });
+    for (const bad of ['fintech, asdfghjkl', 'zzzzzz', '12345', 'fintech, shit jobs', 'x'.repeat(80)]) {
+      const r = await k.call<{ error: { code: string; message: string } }>('/comments/settings', u.token, {
+        focus: bad,
+      });
+      expect(r.status, bad).toBe(400);
+      expect(r.body.error.code).toBe('bad_focus');
+      expect(r.body.error.message).not.toMatch(/!/);
+    }
+    const [row] = await t.db.sql<{ focus: string }>`
+      select focus from orbit.comment_settings where user_id = ${u.userId}::uuid`;
+    expect(row!.focus).toBe('fintech');
+    // a word outside any list, or spelled wrong, is fine
+    const ok = await k.call<{ settings: { focus: string } }>('/comments/settings', u.token, {
+      focus: 'machine lerning, Zürich, C++',
+    });
+    expect(ok.body.settings.focus).toBe('machine lerning, Zürich, C++');
+  });
+
+  it('settings: the daily cap is a whole number from 1 to 5', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const r = await k.call<{ settings: { dailyCap: number } }>('/comments/settings', u.token, {
+      dailyCap: 2,
+    });
+    expect(r.body.settings.dailyCap).toBe(2);
+    for (const bad of [0, 6, 2.5, '3', null])
+      expect((await k.call('/comments/settings', u.token, { dailyCap: bad })).status, String(bad)).toBe(400);
+    const l = await k.call<{ settings: { dailyCap: number } }>('/comments/list', u.token, { view: 'feed' });
+    expect(l.body.settings.dailyCap).toBe(2);
   });
 
   it('look now: queues one look, refuses a second right after, and says why for no LinkedIn or a pause', async () => {
@@ -904,5 +959,308 @@ describe('the routes', () => {
     await k.call('/comments/settings', none.token, { paused: true });
     const p = await k.call<{ problem?: string }>('/comments/look', u.token);
     expect(p.body).toBeTruthy();
+  });
+});
+
+describe('the feed', () => {
+  it('lists only the drafted posts still waiting, best first, a page at a time with a cursor', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push(await ready(u.userId, { score: 90 - i * 5 }));
+    // the same score found at the same moment still pages in order, none twice and none left out
+    const tieAt = new Date(MONDAY - 2 * HOUR);
+    const tieA = await ready(u.userId, { score: 50, createdAt: tieAt });
+    const tieB = await ready(u.userId, { score: 50, createdAt: tieAt });
+    await ready(u.userId, { draft: null });
+    await ready(u.userId, { status: 'posted' });
+    await ready(u.userId, { status: 'skipped' });
+    type Page = {
+      cards: { id: string; draft?: string }[];
+      nextCursor?: string;
+      counts: { drafted: number; ready: number };
+    };
+    const first = await k.call<Page>('/comments/list', u.token, { view: 'feed', limit: 3 });
+    expect(first.body.cards.map((c) => c.id)).toEqual(ids.slice(0, 3));
+    expect(first.body.counts).toMatchObject({ drafted: 7, ready: 8 });
+    expect(first.body.nextCursor).toBeTruthy();
+    // a card skipped meanwhile does not shift the next page
+    await t.db.sql`update orbit.comment_posts set status = 'skipped' where id = ${ids[0]!}::uuid`;
+    const second = await k.call<Page>('/comments/list', u.token, {
+      view: 'feed',
+      limit: 3,
+      cursor: first.body.nextCursor,
+    });
+    expect(second.body.cards.map((c) => c.id).slice(0, 2)).toEqual([ids[3], ids[4]]);
+    const third = await k.call<Page>('/comments/list', u.token, {
+      view: 'feed',
+      limit: 3,
+      cursor: second.body.nextCursor,
+    });
+    const seen = [...second.body.cards, ...third.body.cards].map((c) => c.id);
+    expect(seen).toContain(tieA);
+    expect(seen).toContain(tieB);
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen).toHaveLength(4);
+    expect(third.body.nextCursor).toBeUndefined();
+    for (const c of [...first.body.cards, ...second.body.cards, ...third.body.cards])
+      expect(c.draft).toBeTruthy();
+    // a cursor that is not one starts over rather than failing
+    const junk = await k.call<Page>('/comments/list', u.token, { view: 'feed', cursor: 'nope' });
+    expect(junk.status).toBe(200);
+    expect(junk.body.cards[0]!.id).toBe(ids[1]);
+    expect((await k.call('/comments/list', u.token, { view: 'feed', cursor: 42 })).status).toBe(400);
+  });
+
+  it('a look drafts a message to the author with the comment; one that breaks a rule is left out', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    k.world.claude = () => ({
+      skip: false,
+      comment: COMMENT,
+      dm: 'Hi Person, my site is www.example.com and the internship on your Netflix team is the work I want. Could we talk?',
+    });
+    await lookWith(k, u.userId, [hiringPost()]);
+    const [a] = await t.db.sql<{ dm_draft: string | null; draft: string | null }>`
+      select dm_draft, draft from orbit.comment_posts where user_id = ${u.userId}::uuid`;
+    // a link breaks a rule: the message is left out, the comment stays
+    expect(a!.draft).toBe(COMMENT);
+    expect(a!.dm_draft).toBeNull();
+    await t.db.sql`delete from orbit.comment_posts where user_id = ${u.userId}::uuid`;
+    await t.db.sql`delete from orbit.comment_runs where user_id = ${u.userId}::uuid`;
+    const ok =
+      'Hi Person, the machine learning internship on your Netflix team is the work I want to do. Could we talk about what interns build there?';
+    k.world.claude = () => ({ skip: false, comment: COMMENT, dm: ok.replace('do.', 'do!') });
+    await lookWith(k, u.userId, [hiringPost()]);
+    const [b] = await t.db.sql<{ dm_draft: string | null }>`
+      select dm_draft from orbit.comment_posts where user_id = ${u.userId}::uuid`;
+    // tidied: the exclamation mark is a full stop
+    expect(b!.dm_draft).toBe(ok);
+    const l = await k.call<{ cards: { dmDraft?: string }[] }>('/comments/list', u.token, { view: 'feed' });
+    expect(l.body.cards[0]!.dmDraft).toBe(ok);
+  });
+});
+
+describe('a message to the author', () => {
+  const DM =
+    'Hi Ready, I saw you are hiring interns for next summer. Could we talk for a few minutes about the team?';
+
+  it('goes from the student’s own LinkedIn, the author becomes a person and joins the pipeline, once', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const id = await ready(u.userId, { authorId: 'ACoAAAuthorOne', authorName: 'Jordan Ellis' });
+    const r = await k.call<{ card: { dm?: { status: string; text?: string } }; problem?: string }>(
+      '/comments/act',
+      u.token,
+      { id, act: 'dm', text: `  ${DM}  ` },
+    );
+    expect(r.body.problem).toBeUndefined();
+    expect(r.body.card.dm).toMatchObject({ status: 'sent', text: DM });
+    const sent = k.dms();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.url).toContain('/api/v1/chats');
+    const [p] = await t.db.sql<{
+      id: string;
+      display_name: string;
+      linkedin_member_id: string;
+      sources: string[];
+    }>`
+      select id, display_name, linkedin_member_id, sources from orbit.people
+       where user_id = ${u.userId}::uuid and linkedin_member_id = 'ACoAAAuthorOne'`;
+    expect(p).toMatchObject({ display_name: 'Jordan Ellis', sources: ['linkedin_search'] });
+    const chats = await t.db.sql<{
+      id: string;
+      stage: string;
+      data: { source: string; lastOutboundAt?: string };
+    }>`
+      select id, stage, data from orbit.chats where user_id = ${u.userId}::uuid and person_id = ${p!.id}::uuid`;
+    expect(chats).toHaveLength(1);
+    expect(chats[0]!.stage).toBe('outreach_sent');
+    expect(chats[0]!.data).toMatchObject({ source: 'manual' });
+    expect(chats[0]!.data.lastOutboundAt).toBeTruthy();
+    const [d] = await t.db.sql<{ status: string; chat_id: string; kind: string; channel: string }>`
+      select status, chat_id, kind, channel from orbit.drafts where user_id = ${u.userId}::uuid`;
+    expect(d).toMatchObject({
+      status: 'sent',
+      chat_id: chats[0]!.id,
+      kind: 'first_touch',
+      channel: 'linkedin',
+    });
+    const [row] = await t.db.sql<{ person_id: string; chat_id: string; dm_status: string }>`
+      select person_id, chat_id, dm_status from orbit.comment_posts where id = ${id}::uuid`;
+    expect(row).toMatchObject({ person_id: p!.id, chat_id: chats[0]!.id, dm_status: 'sent' });
+    // a second tap sends nothing more
+    await k.call('/comments/act', u.token, { id, act: 'dm', text: DM });
+    expect(k.dms()).toHaveLength(1);
+    // the comment can still be posted after the message
+    const posted = await k.call<{ card: { status: string } }>('/comments/act', u.token, {
+      id,
+      act: 'post',
+      text: COMMENT,
+    });
+    expect(posted.body.card.status).toBe('posted');
+  });
+
+  it('to someone not connected it goes as the note on a connection request', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    k.world.on.chats = () => jsonRes(422, { type: 'errors/no_connection_with_recipient' });
+    const id = await ready(u.userId, { authorId: 'ACoAAAuthorTwo' });
+    const r = await k.call<{ card: { dm?: { status: string } }; problem?: string }>(
+      '/comments/act',
+      u.token,
+      {
+        id,
+        act: 'dm',
+        text: DM,
+      },
+    );
+    expect(r.body.problem).toBeUndefined();
+    expect(r.body.card.dm?.status).toBe('sent');
+    const invite = k.dms().find((c) => c.url.includes('/invite'));
+    expect(invite?.body).toMatchObject({ provider_id: 'ACoAAAuthorTwo', message: DM });
+  });
+
+  it('refuses an empty or overlong message and a person it cannot find, and says why in plain words', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const id = await ready(u.userId);
+    const empty = await k.call<{ problem?: string }>('/comments/act', u.token, { id, act: 'dm', text: '  ' });
+    expect(empty.body.problem).toMatch(/Write a message/);
+    const long = await k.call<{ problem?: string }>('/comments/act', u.token, {
+      id,
+      act: 'dm',
+      text: 'word '.repeat(80),
+    });
+    expect(long.body.problem).toMatch(/300 characters/);
+    const nobody = await ready(u.userId, { authorId: 'not-a-member-id' });
+    await t.db.sql`update orbit.comment_posts set author_url = null where id = ${nobody}::uuid`;
+    const lost = await k.call<{ problem?: string }>('/comments/act', u.token, {
+      id: nobody,
+      act: 'dm',
+      text: DM,
+    });
+    expect(lost.body.problem).toMatch(/could not find them/);
+    expect(k.dms()).toHaveLength(0);
+    expect((await k.call('/comments/act', u.token, { id, act: 'dm' })).status).toBe(400);
+    expect(await t.db.sql`select 1 from orbit.chats where user_id = ${u.userId}::uuid`).toHaveLength(0);
+  });
+
+  it('a refusal by LinkedIn opens no pipeline card and is said in plain words', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    k.world.on.chats = () => jsonRes(403, { type: 'errors/account_restricted' });
+    k.world.on.invite = () => jsonRes(403, { type: 'errors/account_restricted' });
+    const id = await ready(u.userId, { authorId: 'ACoAAAuthorThree' });
+    const r = await k.call<{ card: { dm?: { status: string; problem?: string } }; problem?: string }>(
+      '/comments/act',
+      u.token,
+      { id, act: 'dm', text: DM },
+    );
+    expect(r.body.problem).toBeTruthy();
+    expect(r.body.problem).not.toMatch(/unipile|_/);
+    expect(r.body.card.dm?.status).toBe('failed');
+    expect(await t.db.sql`select 1 from orbit.chats where user_id = ${u.userId}::uuid`).toHaveLength(0);
+  });
+
+  it('an author the student already has keeps their person and their open card', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const [p] = await t.db.sql<{ id: string }>`
+      insert into orbit.people (user_id, display_name, name_norm, linkedin_member_id, sources)
+      values (${u.userId}::uuid, 'Jordan E.', 'jordan e', 'ACoAAKnown', '{linkedin_csv}') returning id`;
+    const [c] = await t.db.sql<{ id: string }>`
+      insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
+      values (${u.userId}::uuid, ${p!.id}::uuid, 'warming', now(),
+              '{"source":"manual","goalTags":[],"bumpCount":0,"priority":2}'::jsonb)
+      returning id`;
+    const id = await ready(u.userId, { authorId: 'ACoAAKnown', authorName: 'Jordan Ellis' });
+    await k.call('/comments/act', u.token, { id, act: 'dm', text: DM });
+    const people = await t.db
+      .sql`select 1 from orbit.people where user_id = ${u.userId}::uuid and not is_self`;
+    expect(people).toHaveLength(1);
+    const chats = await t.db.sql<{ id: string; stage: string }>`
+      select id, stage from orbit.chats where user_id = ${u.userId}::uuid`;
+    expect(chats).toEqual([{ id: c!.id, stage: 'outreach_sent' }]);
+  });
+});
+
+describe('the author writes back', () => {
+  // the webhook reads the real clock, so these times are the real clock's too
+  const NOW = Date.now();
+  const message = (account: string, from: string) => ({
+    event: 'message_received',
+    account_id: account,
+    account_type: 'LINKEDIN',
+    account_info: { type: 'LINKEDIN', user_id: 'me-provider-id' },
+    chat_id: `chat_${Math.random()}`,
+    message_id: `msg_${Math.random()}`,
+    message: 'Thanks for the comment, happy to chat',
+    timestamp: new Date(NOW).toISOString(),
+    sender: { attendee_id: 'att_1', attendee_name: 'Jordan Ellis', attendee_provider_id: from },
+  });
+  const queueFor = () => ({ enqueue: async () => 1 }) as never;
+
+  it('an author the student commented on lately joins the pipeline when they message, once', async () => {
+    const u = await student();
+    const id = await ready(u.userId, {
+      authorId: 'ACoAAWroteBack',
+      authorName: 'Jordan Ellis',
+      status: 'posted',
+    });
+    await t.db.sql`
+      update orbit.comment_posts set posted_at_ts = ${new Date(NOW - 3 * DAY)}::timestamptz where id = ${id}::uuid`;
+    const r = await unipileEvent(t.db, queueFor, message(u.account, 'ACoAAWroteBack'));
+    expect(r.result).toBe('queued');
+    const chats = await t.db.sql<{ person_id: string; data: { source: string } }>`
+      select person_id, data from orbit.chats where user_id = ${u.userId}::uuid`;
+    expect(chats).toHaveLength(1);
+    expect(chats[0]!.data.source).toBe('detected');
+    const [p] = await t.db.sql<{ linkedin_member_id: string }>`
+      select linkedin_member_id from orbit.people where id = ${chats[0]!.person_id}::uuid`;
+    expect(p!.linkedin_member_id).toBe('ACoAAWroteBack');
+    const [row] = await t.db.sql<{ author_reached_at: Date | null; chat_id: string | null }>`
+      select author_reached_at, chat_id from orbit.comment_posts where id = ${id}::uuid`;
+    expect(row!.author_reached_at).toBeTruthy();
+    expect(row!.chat_id).toBeTruthy();
+    // the next message does nothing more, even after the card was archived
+    await t.db.sql`update orbit.chats set archived_at = now() where user_id = ${u.userId}::uuid`;
+    await unipileEvent(t.db, queueFor, message(u.account, 'ACoAAWroteBack'));
+    expect(await t.db.sql`select 1 from orbit.chats where user_id = ${u.userId}::uuid`).toHaveLength(1);
+  });
+
+  it('a new connection from the author counts too, found by their profile address', async () => {
+    const u = await student();
+    const id = await ready(u.userId, { authorId: 'urn:li:member:991', status: 'posted' });
+    await t.db.sql`
+      update orbit.comment_posts set posted_at_ts = ${new Date(NOW - DAY)}::timestamptz,
+             author_url = 'https://www.linkedin.com/in/Jordan-Ellis-7/?trk=x'
+       where id = ${id}::uuid`;
+    const r = await unipileEvent(t.db, queueFor, {
+      event: 'new_relation',
+      account_id: u.account,
+      user_provider_id: 'ACoAANewRelation',
+      user_full_name: 'Jordan Ellis',
+      user_profile_url: 'https://www.linkedin.com/in/jordan-ellis-7',
+    });
+    expect(r.result).toBe('stored');
+    const chats = await t.db.sql<{ data: { source: string } }>`
+      select data from orbit.chats where user_id = ${u.userId}::uuid`;
+    expect(chats).toHaveLength(1);
+    expect(chats[0]!.data.source).toBe('detected');
+  });
+
+  it('nobody joins for a stranger, a comment over 60 days old, one made after the message, or one never posted', async () => {
+    const u = await student();
+    const old = await ready(u.userId, { authorId: 'ACoAAOld', status: 'posted' });
+    await t.db.sql`
+      update orbit.comment_posts set posted_at_ts = ${new Date(NOW - 61 * DAY)}::timestamptz where id = ${old}::uuid`;
+    const later = await ready(u.userId, { authorId: 'ACoAALater', status: 'posted' });
+    await t.db.sql`
+      update orbit.comment_posts set posted_at_ts = ${new Date(NOW + HOUR)}::timestamptz where id = ${later}::uuid`;
+    await ready(u.userId, { authorId: 'ACoAAOnlyDrafted' });
+    for (const from of ['ACoAAStranger', 'ACoAAOld', 'ACoAALater', 'ACoAAOnlyDrafted'])
+      await unipileEvent(t.db, queueFor, message(u.account, from));
+    expect(await t.db.sql`select 1 from orbit.chats where user_id = ${u.userId}::uuid`).toHaveLength(0);
   });
 });

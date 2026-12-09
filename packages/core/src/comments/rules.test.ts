@@ -187,6 +187,13 @@ describe('ids and keys', () => {
     expect(a).not.toEqual(b);
     expect(searchesFor(0, 'robotics')[0]).toContain('robotics');
   });
+  it('gives each look one entry of a focus with several, in turn', () => {
+    const focus = 'data science, New York, Stripe';
+    expect(searchesFor(0, focus)[0]).toBe('hiring intern 2027 data science');
+    expect(searchesFor(1, focus)[0]).toBe('hiring intern 2027 New York');
+    expect(searchesFor(2, focus)[0]).toBe('hiring intern 2027 Stripe');
+    expect(searchesFor(3, focus)[0]).toBe('hiring intern 2027 data science');
+  });
 });
 
 describe('the comment checks', () => {

@@ -1,24 +1,42 @@
 /**
  * Plan 46, Comments: what the tab asks the server and the plain words it shows. Every route is the signed-in student's
  * own; the feature is the owner's alone until it is launched (engine/features), so a student without it never gets here.
+ *
+ * The tab is one feed: posts with a comment already written, a page at a time (`commentsFeed`), each sent with one tap.
  */
 import {
+  COMMENT_DM_MAX_CHARS,
   COMMENT_MAX_CHARS,
   type CommentAsk,
   type CommentCard,
   type CommentsActRequest,
   commentProblems,
   commentWords,
+  type FocusProblem,
+  focusFromProfile,
+  focusProblem,
+  focusProblemWords,
+  type RecruitingGoals,
+  type TargetCompany,
+  type User,
 } from '@orbit/core';
 import { type ApiResult, callApi } from '../integrations/orbitApi';
+import type { Suggestion } from '../ui/Suggest';
 
-export type CommentView = 'ready' | 'posted' | 'skipped';
-
-export const commentsList = (view: CommentView) => callApi('/comments/list', { view });
+/** A page of the feed, after `cursor` (the last page's nextCursor) when there is one. */
+export const commentsFeed = (cursor?: string, limit = 10) =>
+  callApi('/comments/list', { view: 'feed', limit, ...(cursor ? { cursor } : {}) });
 export const commentsAct = (body: CommentsActRequest) => callApi('/comments/act', body);
-export const commentsSettings = (patch: { mode?: 'review' | 'auto'; paused?: boolean; focus?: string }) =>
-  callApi('/comments/settings', patch);
+export const commentsSettings = (patch: {
+  mode?: 'review' | 'auto';
+  paused?: boolean;
+  focus?: string;
+  dailyCap?: number;
+}) => callApi('/comments/settings', patch);
 export const commentsLook = () => callApi('/comments/look', {});
+
+/** The feed asks for a new look when fewer drafted posts than this are left to show. */
+export const FEED_LOW = 4;
 
 /** A failed call in the words the student reads. */
 export function failureWords(r: Extract<ApiResult<unknown>, { ok: false }>): string {
@@ -36,12 +54,6 @@ export const ASK_WORDS: Record<CommentAsk, string> = {
   none: '',
 };
 
-/** One line under the ask when a comment alone may not be enough. */
-export const ASK_NOTE: Partial<Record<CommentAsk, string>> = {
-  dm: 'They asked for a DM too. A comment alone may not be enough.',
-  refer: 'They offer referrals. A short message after the comment helps.',
-};
-
 /** "2h", "3d": how long ago, short enough for the corner of a card. */
 export function agoShort(iso: string | undefined, now = new Date()): string {
   const at = Date.parse(iso ?? '');
@@ -54,33 +66,31 @@ export function agoShort(iso: string | undefined, now = new Date()): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-/** "Product Manager at Stripe", "Recruiter", "Stripe", or nothing. */
+/** What LinkedIn shows under the name: their own headline, else "Product Manager at Stripe", "Recruiter", or nothing. */
 export function whoLine(a: CommentCard['author']): string {
+  if (a.headline) return a.headline;
   if (a.role && a.company) return `${a.role} at ${a.company}`;
   return a.role ?? a.company ?? '';
 }
 
-/** Why a post has no draft, as one line above the empty box. */
-export const NO_DRAFT_WORDS: Record<string, string> = {
-  not_usable: 'Orbit could not write a comment for this one that it trusts. Write your own.',
-  no_writer: 'The comment writer is off right now. Write your own.',
-  writer_failed: 'The comment writer did not answer. Write your own.',
-};
+/** The first word of a name, for "Message Maya". */
+export const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?? '';
 
-/** Why a card is in Skipped. */
-export function skipWords(c: CommentCard): string {
-  switch (c.skipReason) {
-    case 'by_student':
-      return 'You skipped this one.';
-    case 'no_fit':
-      return 'Nothing in your background fits this post, so Orbit left it out.';
-    case 'old':
-      return 'The post got too old to comment on.';
-    case 'post_gone':
-      return 'The post was taken down.';
-    default:
-      return 'Skipped.';
+/**
+ * The post's words as the card first shows them: whole when short, else cut at a word near `max` characters or after
+ * `lines` lines, whichever comes first, as LinkedIn does before "see more". `cut` says whether anything was left out.
+ */
+export function postPreview(body: string, max = 280, lines = 4): { text: string; cut: boolean } {
+  const t = body.trim();
+  const rows = t.split('\n');
+  let text = rows.length > lines ? rows.slice(0, lines).join('\n') : t;
+  if (text.length > max) {
+    const at = text.lastIndexOf(' ', max);
+    text = text.slice(0, at > max * 0.6 ? at : max);
   }
+  if (text === t) return { text: t, cut: false };
+  // the cut end loses a trailing comma or full stop, since "..." follows it
+  return { text: text.replace(/[\s,.;:]+$/, ''), cut: true };
 }
 
 /** What went wrong last time on a card, in plain words. */
@@ -88,10 +98,10 @@ export function errorWords(error: string | undefined): string {
   if (!error) return '';
   if (error === 'unsure')
     return 'LinkedIn did not answer last time. Orbit checks the post first, so nothing is posted twice.';
-  return 'LinkedIn would not take that comment. Edit it and try again, or copy it and post it yourself.';
+  return 'LinkedIn would not take that comment. Edit it and try again.';
 }
 
-/** What is wrong with the words the student typed, if anything stops a post. */
+/** What is wrong with the words the student typed, if anything stops a send. */
 export function blockingProblem(text: string): string | undefined {
   const t = text.trim();
   if (!t) return 'Write a comment first.';
@@ -100,29 +110,31 @@ export function blockingProblem(text: string): string | undefined {
   return undefined;
 }
 
-/** A quiet note under the box about what a reader would not like in a comment. Never stops a post. */
+/** What stops a message to the author, if anything. */
+export function dmBlockingProblem(text: string): string | undefined {
+  const t = text.trim();
+  if (!t) return 'Write a message first.';
+  if (t.length > COMMENT_DM_MAX_CHARS) return 'LinkedIn takes 300 characters with a connection request.';
+  if (t.includes('{{')) return 'Take the double braces out.';
+  return undefined;
+}
+
+/**
+ * A plain message when the writer gave none: who they are by first name and what the post is about, nothing made up.
+ * The student reads it before it goes, like every message.
+ */
+export function dmFallback(card: CommentCard): string {
+  const first = firstName(card.author.name);
+  const hi = first && first !== 'Someone' ? `Hi ${first}, ` : 'Hi, ';
+  return `${hi}I saw your post about the opening on your team. I would like to learn more about it. Would you be open to a short chat?`;
+}
+
+/** A quiet note under the box about what a reader would not like in a comment. Never stops a send. */
 export function softProblem(text: string, ask: CommentAsk): string | undefined {
   const t = text.trim();
   if (!t || commentWords(t) < 3) return undefined;
   const p = commentProblems(t, { ask }).filter((x) => x !== 'too short to say anything specific');
   return p[0] ? `This ${p[0]}.` : undefined;
-}
-
-/** The line under the title: what is waiting and what is left of today. */
-export function statusLine(c: {
-  ready: number;
-  postedToday: number;
-  leftToday: number;
-  lastLookAt?: string;
-  now?: Date;
-}): string {
-  const parts: string[] = [];
-  parts.push(c.ready === 1 ? '1 ready' : `${c.ready} ready`);
-  if (c.postedToday) parts.push(`${c.postedToday} posted today`);
-  parts.push(c.leftToday === 0 ? 'none left today' : `${c.leftToday} left today`);
-  const ago = c.lastLookAt ? agoShort(c.lastLookAt, c.now) : '';
-  if (ago) parts.push(ago === 'Just now' ? 'looked just now' : `looked ${ago} ago`);
-  return parts.join(', ');
 }
 
 /** The time a card is due in auto mode: "11:40 AM". */
@@ -152,4 +164,145 @@ export function stoppedWords(stopped: string | undefined): string {
     default:
       return '';
   }
+}
+
+// ---- the focus -------------------------------------------------------------------------------------------------
+
+/** A focus entry the student typed: the gentle line that turns it away, or undefined when it is fine. */
+export function focusCheck(entry: string, chosen: readonly string[]): string | undefined {
+  const p: FocusProblem | undefined = focusProblem(entry, chosen);
+  return p ? focusProblemWords(p) : undefined;
+}
+
+/** The focus Orbit starts a student on: what they told it in setup (core comments/focus.ts). */
+export function profileFocus(
+  user: Pick<User, 'school' | 'majors' | 'currentCity' | 'homeCity'> | undefined,
+  goals:
+    | Pick<RecruitingGoals, 'targetRoles' | 'targetFunctions' | 'targetIndustries' | 'targetLocations'>
+    | undefined,
+  companies: Pick<TargetCompany, 'nameRaw' | 'priority'>[],
+): string[] {
+  return focusFromProfile({
+    roles: goals?.targetRoles,
+    functions: goals?.targetFunctions,
+    industries: goals?.targetIndustries,
+    locations: goals?.targetLocations,
+    companies: [...companies].sort((a, b) => a.priority - b.priority).map((c) => c.nameRaw),
+    city: user?.currentCity ?? user?.homeCity,
+    school: user?.school,
+    majors: user?.majors,
+  });
+}
+
+/** Fields, roles, industries and cities students most often look for, offered as they type. */
+export const FOCUS_SUGGESTIONS: readonly string[] = [
+  // fields and roles
+  'Software engineering',
+  'Machine learning',
+  'Data science',
+  'Data analytics',
+  'Product management',
+  'Product design',
+  'UX research',
+  'Investment banking',
+  'Private equity',
+  'Venture capital',
+  'Consulting',
+  'Strategy',
+  'Marketing',
+  'Growth',
+  'Sales',
+  'Business development',
+  'Operations',
+  'Finance',
+  'Accounting',
+  'Quantitative trading',
+  'Quantitative research',
+  'Research',
+  'Policy',
+  'Law',
+  'Journalism',
+  'Communications',
+  'Recruiting',
+  'Hardware engineering',
+  'Electrical engineering',
+  'Mechanical engineering',
+  'Robotics',
+  'Cybersecurity',
+  'Cloud infrastructure',
+  'DevOps',
+  'Mobile development',
+  'Frontend engineering',
+  'Biotech research',
+  // industries
+  'Fintech',
+  'Healthcare',
+  'Climate tech',
+  'Energy',
+  'Edtech',
+  'Gaming',
+  'Media',
+  'Entertainment',
+  'Fashion',
+  'Consumer goods',
+  'Retail',
+  'E-commerce',
+  'Aerospace',
+  'Automotive',
+  'Real estate',
+  'Nonprofit',
+  'Government',
+  'Startups',
+  'AI startups',
+  'Big tech',
+  // cities
+  'New York',
+  'San Francisco',
+  'Bay Area',
+  'Seattle',
+  'Boston',
+  'Los Angeles',
+  'Chicago',
+  'Austin',
+  'Washington DC',
+  'Atlanta',
+  'Denver',
+  'Miami',
+  'Toronto',
+  'London',
+  'Remote',
+];
+
+/**
+ * Suggestions for what is typed: the student's own targets first (their companies, roles and places), then the list
+ * above; ones starting with the words typed before ones that only contain them. Nothing already chosen.
+ */
+export function focusSuggestions(q: string, own: readonly string[], chosen: readonly string[]): Suggestion[] {
+  const query = q.trim().toLowerCase();
+  const taken = new Set(chosen.map((c) => c.toLowerCase()));
+  const seen = new Set<string>();
+  const pool = [...own, ...FOCUS_SUGGESTIONS].filter((v) => {
+    const k = v.toLowerCase();
+    if (taken.has(k) || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  if (!query)
+    return own
+      .filter((v) => !taken.has(v.toLowerCase()))
+      .slice(0, 6)
+      .map((value) => ({ value }));
+  const starts = pool.filter((v) => v.toLowerCase().startsWith(query));
+  const words = pool.filter(
+    (v) =>
+      !starts.includes(v) &&
+      v
+        .toLowerCase()
+        .split(/\s+/)
+        .some((w) => w.startsWith(query)),
+  );
+  const has = pool.filter(
+    (v) => !starts.includes(v) && !words.includes(v) && v.toLowerCase().includes(query),
+  );
+  return [...starts, ...words, ...has].slice(0, 8).map((value) => ({ value }));
 }

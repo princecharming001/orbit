@@ -3,12 +3,15 @@
  * test decides what the next look finds. The rules the real server keeps (caps, gaps, one a week for an author) are the
  * server's own tests; here a post goes out unless `refuse` says why not.
  */
-import type {
-  CommentCard,
-  CommentSettings,
-  CommentStatus,
-  CommentsActRequest,
-  CommentsListResponse,
+import {
+  COMMENT_CAPS,
+  type CommentCard,
+  type CommentSettings,
+  type CommentStatus,
+  type CommentsActRequest,
+  type CommentsListResponse,
+  cleanFocus,
+  focusProblemWords,
 } from '@orbit/core';
 
 export interface FakeComments {
@@ -24,6 +27,8 @@ export interface FakeComments {
   calls: { route: string; body: Record<string, unknown> }[];
   /** the look answers "not now" with these words */
   lookProblem?: string;
+  /** a message to an author is refused with these words (nothing is sent) */
+  refuseDm?: string;
 }
 
 let seq = 0;
@@ -73,22 +78,36 @@ export function handleComments(
   const ok = (b: unknown) => ({ status: 200, body: b });
   const find = (id: unknown) => s.cards.find((c) => c.id === id);
   if (route === '/comments/list') {
-    const view = body.view === 'posted' || body.view === 'skipped' ? body.view : 'ready';
+    const view =
+      body.view === 'posted' || body.view === 'skipped' || body.view === 'feed' ? body.view : 'ready';
     const n = (g: keyof typeof GROUP) => s.cards.filter((c) => GROUP[g].includes(c.status)).length;
+    // the feed: waiting posts with a drafted comment, best first, a page at a time (the cursor is an offset here)
+    const feed = s.cards
+      .filter((c) => GROUP.ready.includes(c.status) && c.draft)
+      .sort((a, b) => b.score - a.score);
+    const from = typeof body.cursor === 'string' ? Number(body.cursor) || 0 : 0;
+    const limit = typeof body.limit === 'number' ? Math.min(30, Math.max(1, body.limit)) : 12;
+    const page =
+      view === 'feed'
+        ? feed.slice(from, from + limit)
+        : s.cards.filter((c) => GROUP[view].includes(c.status));
+    const nextCursor = view === 'feed' && from + limit < feed.length ? String(from + limit) : undefined;
     const today = s.cards.filter(
       (c) =>
         c.status === 'posted' && c.postedAtOrbit && now.getTime() - Date.parse(c.postedAtOrbit) < 86_400_000,
     ).length;
     return ok({
-      cards: s.cards.filter((c) => GROUP[view].includes(c.status)),
+      cards: page,
       settings: s.settings,
       counts: {
         ready: n('ready'),
+        drafted: feed.length,
         skipped: n('skipped'),
         posted: n('posted'),
         postedToday: today,
         leftToday: Math.max(0, Math.min(s.settings.dailyCap, 3) - today),
       },
+      ...(nextCursor ? { nextCursor } : {}),
       ...(s.lastLook ? { lastLook: s.lastLook } : {}),
       ...(s.account ? { account: s.account } : {}),
     } satisfies CommentsListResponse);
@@ -112,6 +131,12 @@ export function handleComments(
     } else if (b.act === 'restore') {
       c.status = 'ready';
       delete c.skipReason;
+    } else if (b.act === 'dm') {
+      if (s.refuseDm) {
+        c.dm = { status: 'failed', text: b.text, problem: s.refuseDm };
+        return ok({ card: c, problem: s.refuseDm });
+      }
+      c.dm = { status: 'sent', text: b.text.trim(), at: now.toISOString() };
     } else if (b.act === 'copied') {
       c.status = 'posted';
       c.final = b.text;
@@ -123,7 +148,21 @@ export function handleComments(
   if (route === '/comments/settings') {
     if (body.mode === 'review' || body.mode === 'auto') s.settings.mode = body.mode;
     if (typeof body.paused === 'boolean') s.settings.paused = body.paused;
-    if (typeof body.focus === 'string') s.settings.focus = body.focus.trim().slice(0, 200);
+    if (typeof body.focus === 'string') {
+      const f = cleanFocus(body.focus);
+      if (f.bad[0])
+        return {
+          status: 400,
+          body: { error: { code: 'bad_focus', message: focusProblemWords(f.bad[0].problem) } },
+        };
+      s.settings.focus = f.focus;
+      s.settings.focusSet = true;
+    }
+    if (typeof body.dailyCap === 'number') {
+      if (!Number.isInteger(body.dailyCap) || body.dailyCap < 1 || body.dailyCap > COMMENT_CAPS.perDay)
+        return { status: 400, body: { error: { code: 'bad_request', message: 'dailyCap is 1 to 5' } } };
+      s.settings.dailyCap = body.dailyCap;
+    }
     return ok({ settings: s.settings });
   }
   if (route === '/comments/look') {

@@ -21705,9 +21705,10 @@ ${i.user.firstName}`;
       outAsk = { kind: "none", text: "" };
       const about = i.user.about ? ` is ${i.user.about}` : " would like to meet you";
       body2 = paragraphs(
-        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with ${target}.`,
+        `Hi ${target},`,
+        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with you.`,
         i.hook ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, "the")} and has a few clear questions.` : `${i.user.firstName} has a few clear questions and will keep the call short.`,
-        `If ${target} says yes, ${i.user.firstName} will send times that work.`
+        `If you are open to it, ${i.user.firstName} will send times that work. If now is not a good time, no worries at all.`
       );
       break;
     }
@@ -26360,7 +26361,7 @@ function composeSystem(p2) {
   if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
       "",
-      `Write a third-person blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}: who ${p2.userFirstName} is, the one reason they want to talk to ${p2.blurb.target}, and the small ask. No flattery. Facts only from the inputs.`
+      `Write a blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}. Open with "Hi ${p2.blurb.target}," and speak to them as "you" and "your", never about them in the third person. Write about ${p2.userFirstName} in the third person, by name: who ${p2.userFirstName} is, the one reason ${p2.userFirstName} wants to talk to you, and the small ask, with an easy way to say no. No flattery. Facts only from the inputs.`
     );
   if (p2.kind === "reply")
     lines.push(
@@ -37380,6 +37381,7 @@ var COMMENT_MIN_WORDS = 8;
 var COMMENT_MAX_WORDS = 70;
 var COMMENT_TARGET_WORDS = 45;
 var COMMENT_MAX_CHARS = 1250;
+var COMMENT_DM_MAX_CHARS = 300;
 var EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
 var PRAISE = /\b(great post|love this|inspiring|insightful|thanks for sharing|thank you for sharing|amazing opportunity|incredible opportunity|fantastic opportunity|exciting opportunity|dream (?:job|company|role)|passionate about|perfect fit|would love the opportunity|i(?:'|’)?d love the opportunity|excited to apply|very interested|highly interested|great initiative|congrats)\b/i;
 var FALSE_CLAIM = /\b(i (?:have |already |just )?(?:applied|sent (?:you )?(?:my|a)|messaged|dm(?:'|’)?d|dmed|emailed|submitted|reached out)|i was referred|my application|i(?:'|’)?ve applied|i(?:'|’)?ve sent)\b/i;
@@ -37415,6 +37417,23 @@ function invented(comment, known) {
     /\b(?:19|20)\d{2}\b|\b\d+(?:\.\d+)?\s?%|\bgpa\s*(?:of\s*)?\d(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:k|m|years?|months?|projects?|interns?hips?|users|stars)\b/gi
   ) ?? [];
   return found.filter((f) => !k.includes(f.toLowerCase()));
+}
+function tidyDm(text5) {
+  return text5.replace(/^["“”'`]+|["“”'`]+$/g, "").replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\.{2,}/g, ".").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+}
+function dmProblems(text5) {
+  const out = [];
+  const t = text5.trim();
+  if (commentWords(t) < 6) out.push("too short to say anything");
+  if (t.length > COMMENT_DM_MAX_CHARS) out.push("over the 300 characters a connection note allows");
+  if (/[—–]/.test(t)) out.push("has a dash");
+  if (t.includes("!")) out.push("has an exclamation mark");
+  if (EMOJI.test(t)) out.push("has an emoji");
+  if (/https?:\/\/|www\./i.test(t)) out.push("has a link");
+  if (/\{\{|\[ASK USER/i.test(t)) out.push("has a blank to fill in");
+  if (PRAISE.test(t)) out.push("uses a stock phrase");
+  if (FALSE_CLAIM.test(t)) out.push("says the student did something they have not done");
+  return out;
 }
 
 // packages/core/src/comments/rules.ts
@@ -37647,7 +37666,8 @@ var COMMENT_SEARCHES = [
 ];
 function searchesFor(look, focus, n = COMMENT_CAPS.searchesPerLook) {
   const out = [];
-  const f = (focus ?? "").trim();
+  const entries = (focus ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const f = entries.length ? entries[Math.abs(look) % entries.length] : "";
   if (f) out.push(`hiring intern 2027 ${f}`.slice(0, 120));
   for (let i = 0; out.length < n && i < COMMENT_SEARCHES.length; i++)
     out.push(COMMENT_SEARCHES[(look * n + i) % COMMENT_SEARCHES.length]);
@@ -37683,7 +37703,9 @@ var searchAuthorSchema = z.looseObject({
   description: z.string().nullish(),
   profile_url: z.string().nullish(),
   is_company: z.boolean().nullish(),
-  type: z.string().nullish()
+  type: z.string().nullish(),
+  profile_picture_url: z.string().nullish(),
+  picture_url: z.string().nullish()
 });
 var count3 = z.union([z.number(), z.string(), z.null()]).nullish();
 var searchedPostSchema = z.looseObject({
@@ -37711,6 +37733,7 @@ var num5 = (v) => {
   const n = typeof v === "string" ? Number(v) : v;
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.round(n) : void 0;
 };
+var photoOf = (u2) => u2 && /^https:\/\//.test(u2) && u2.length <= 1e3 ? u2 : void 0;
 var commentsSchema = z.looseObject({
   items: z.array(z.looseObject({ text: z.string().nullish() })).default([])
 });
@@ -37926,6 +37949,7 @@ function createUnipileWarmup(opts) {
             ...a?.public_identifier ? { slug: a.public_identifier } : {},
             ...a?.headline || a?.description ? { headline: a.headline ?? a.description } : {},
             ...a?.profile_url ? { url: a.profile_url } : {},
+            ...photoOf(a?.profile_picture_url ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.picture_url) } : {},
             ...a?.is_company === true || a?.type === "company" || a?.type === "organization" ? { company: true } : {}
           }
         });
@@ -37942,12 +37966,14 @@ var settingsOf = (r) => ({
   mode: r.mode,
   dailyCap: r.daily_cap,
   paused: r.paused,
-  focus: r.focus
+  focus: r.focus,
+  focusSet: !!r.focus_set_at
 });
 async function loadSettings(db2, userId) {
   await db2.sql`insert into orbit.comment_settings (user_id) values (${userId}::uuid) on conflict do nothing`;
   const [r] = await db2.sql`
-    select mode, daily_cap, paused, focus, last_sourced_at from orbit.comment_settings where user_id = ${userId}::uuid`;
+    select mode, daily_cap, paused, focus, last_sourced_at, focus_set_at
+      from orbit.comment_settings where user_id = ${userId}::uuid`;
   const s = settingsOf(r);
   return { ...s, ...r.last_sourced_at ? { lastSourcedAt: iso3(r.last_sourced_at) } : {} };
 }
@@ -38158,13 +38184,16 @@ function nextAutoSlot(now, lastAt, random) {
 
 // supabase/functions/_shared/comments/write.ts
 import { z as z7 } from "npm:zod@3.25.76/v4";
+var DM_TARGET_CHARS = 260;
 var POST_CHARS = 1800;
 var STUDENT_CHARS = 2200;
 var RECENT_SEEN = 8;
 var schema = z7.object({
   /** true when no line the student gave fits this post */
   skip: z7.boolean(),
-  comment: z7.string()
+  comment: z7.string(),
+  /** the private message to the author; an older answer without one still gives its comment */
+  dm: z7.string().optional()
 });
 function commentSystem(first, ask, rule) {
   const askLine = {
@@ -38187,6 +38216,7 @@ function commentSystem(first, ask, rule) {
     "- matches <voice> for contractions and sentence length; the opener must differ from <recent>.",
     askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
     rule
   ].join("\n");
 }
@@ -38217,9 +38247,18 @@ ${o.recent.slice(0, RECENT_SEEN).join("\n") || "(none yet)"}
   const comment = tidyComment(r.data.comment);
   if (!comment) return { note: "no_fit" };
   if (commentProblems(comment, { ask: o.ask }).length > 0) return { note: "not_usable" };
-  if (invented(comment, `${o.postText}
-${o.student}`).length > 0) return { note: "not_usable" };
-  return { comment };
+  const known = `${o.postText}
+${o.student}`;
+  if (invented(comment, known).length > 0) return { note: "not_usable" };
+  const dm2 = usableDm(r.data.dm, known);
+  return { comment, ...dm2 ? { dm: dm2 } : {} };
+}
+function usableDm(raw, known) {
+  const dm2 = tidyDm(raw ?? "");
+  if (!dm2) return void 0;
+  if (dmProblems(dm2).length > 0) return void 0;
+  if (invented(dm2, known).length > 0) return void 0;
+  return dm2;
 }
 
 // supabase/functions/_shared/comments/run.ts
@@ -38227,6 +38266,7 @@ var DAY14 = 864e5;
 var toCandidate = (p2, query2) => {
   const activityId = activityIdOf(p2.url) ?? activityIdOf(p2.id);
   return {
+    ...p2.author.photo ? { photo: p2.author.photo } : {},
     postId: p2.id,
     ...activityId ? { activityId } : {},
     ...p2.url ? { url: p2.url } : {},
@@ -38336,9 +38376,10 @@ async function runLook(s, userId, o = {}) {
     const rows = await db2.sql`
       insert into orbit.comment_posts
         (user_id, post_id, activity_id, url, author_id, author_name, author_headline, author_company, author_url,
-         body, posted_at, reactions, comment_count, query, score, signals, summary, status)
+         author_photo, body, posted_at, reactions, comment_count, query, score, signals, summary, status)
       values (${userId}::uuid, ${c.postId}, ${c.activityId ?? null}, ${c.url ?? null}, ${c.author.id ?? null},
               ${c.author.name ?? ""}, ${c.author.headline ?? null}, ${company ?? null}, ${c.author.url ?? null},
+              ${c.photo ?? null},
               ${c.text}, ${c.at ?? null}::timestamptz, ${c.reactions ?? null}, ${c.comments ?? null}, ${c.query ?? null},
               ${v.score}, ${{ ...v.signals, ask: v.ask, ...v.role ? { role: v.role } : {} }}::jsonb, ${v.summary}, 'new')
       on conflict do nothing
@@ -38388,7 +38429,8 @@ async function draftSome(s, userId, user, auto) {
         lastAt = due;
       }
       await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz
+        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
+               dm_draft = ${w.dm ?? null}
          where id = ${p2.id}::uuid and status = 'new'`;
       recent.unshift(w.comment);
       drafted++;
@@ -43558,6 +43600,40 @@ async function resolvePersonRef(db2, userId, p2) {
      limit 2`;
   return byName.length === 1 ? byName[0].id : null;
 }
+async function createPerson2(db2, userId, p2, source) {
+  const url = cleanLinkedInUrl(p2.linkedinUrl);
+  const slug = linkedInSlugOf(url);
+  const name = p2.name.trim() || slug || "Unknown";
+  const parsed2 = parseName(name);
+  const [first, ...rest] = name.split(/\s+/);
+  const [row] = await db2.sql`
+    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, title, org_raw, headline,
+                              location, linkedin_url, linkedin_slug, linkedin_member_id, primary_email, sources,
+                              first_seen_at)
+    values (${userId}::uuid, ${name}, ${parsed2.first || first || null}, ${parsed2.last || rest.join(" ") || null},
+            ${parsed2.normalized || name.toLowerCase()},
+            ${p2.title ?? null}, ${p2.org ?? null}, ${p2.headline ?? null}, ${p2.location ?? null}, ${url ?? null},
+            ${slug ?? null}, ${p2.memberId ?? null}, ${p2.email ? normalizeEmail(p2.email) : null}, ${[source]}::text[],
+            now())
+    returning id`;
+  const id = row.id;
+  if (p2.memberId)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'linkedin_member', ${p2.memberId}, ${p2.memberId}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  if (slug)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'linkedin_slug', ${slug}, ${url ?? slug}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  if (p2.email)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'email', ${normalizeEmail(p2.email)}, ${p2.email}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  return id;
+}
 function bestReach(g, personId, goal, now) {
   const p2 = g.people.get(personId);
   if (!p2) return null;
@@ -45779,6 +45855,24 @@ function limitsOf(errors) {
   if (errors.some((e) => /^unipile: daily search cap reached/.test(e))) out.push("linkedin");
   return out;
 }
+async function ensureChat(db2, userId, personId, goalId, now, o = {}) {
+  const [c] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
+       and goal_id is not distinct from ${goalId}::uuid
+     order by created_at limit 1`;
+  if (c) return c.id;
+  const [row] = await db2.sql`
+    insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
+    values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
+            ${{ source: o.source ?? "recommendation", goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+    returning id`;
+  await db2.sql`
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    values (${userId}::uuid, ${row.id}::uuid, null, 'identified', 'applied', 'user', ${o.reason ?? "added from sourcing"},
+            ${now}::timestamptz)`;
+  return row.id;
+}
 function webSourcesFor(s) {
   if (s.web) return s.web;
   const cache4 = sqlSharedCache(s.db, () => s.now().getTime());
@@ -47730,6 +47824,86 @@ function gmailHandlers(deps) {
   };
 }
 
+// supabase/functions/_shared/comments/dm.ts
+var AUTHOR_WROTE_DAYS = 60;
+var DAY21 = 864e5;
+var MEMBER_ID = /^A[CD]o[A-Za-z0-9_-]{6,}$/;
+async function authorPerson(db2, userId, row) {
+  if (row.person_id) {
+    const [p2] = await db2.sql`
+      select coalesce(merged_into, id) as id from orbit.people
+       where id = ${row.person_id}::uuid and user_id = ${userId}::uuid and deleted_at is null`;
+    if (p2) return p2.id;
+  }
+  const memberId = row.author_id && MEMBER_ID.test(row.author_id) ? row.author_id : void 0;
+  const linkedinUrl = row.author_url ?? void 0;
+  if (!memberId && !linkedinUrl) return null;
+  const found = await resolvePersonRef(db2, userId, {
+    name: "",
+    ...memberId ? { memberId } : {},
+    ...linkedinUrl ? { linkedinUrl } : {}
+  });
+  const id = found ?? await createPerson2(
+    db2,
+    userId,
+    {
+      name: row.author_name,
+      ...memberId ? { memberId } : {},
+      ...linkedinUrl ? { linkedinUrl } : {},
+      ...row.author_headline ? { headline: row.author_headline } : {},
+      ...row.author_company ? { org: row.author_company } : {}
+    },
+    "linkedin_search"
+  );
+  await db2.sql`update orbit.comment_posts set person_id = ${id}::uuid where id = ${row.id}::uuid`;
+  return id;
+}
+async function pipelineChat(db2, userId, personId, now, o) {
+  const [open] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null and stage <> 'archived'
+     order by updated_at desc limit 1`;
+  return open?.id ?? ensureChat(db2, userId, personId, null, now, o);
+}
+function profileSlug(url) {
+  const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? "");
+  return m ? decodeURIComponent(m[1]).toLowerCase() : void 0;
+}
+async function authorWrote(db2, userId, o) {
+  const ids = [...new Set(o.providerIds.filter(Boolean))];
+  const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x) => !!x))];
+  if (!ids.length && !slugs.length) return [];
+  const since = new Date(o.now.getTime() - AUTHOR_WROTE_DAYS * DAY21);
+  const hits2 = await db2.sql`
+    select * from orbit.comment_posts
+     where user_id = ${userId}::uuid and status = 'posted' and author_reached_at is null
+       and posted_at_ts > ${since}::timestamptz and posted_at_ts <= ${o.at}::timestamptz
+       and ((author_id is not null and author_id = any(${ids}::text[]))
+         or (author_url is not null
+             and lower(substring(author_url from 'linkedin\\.com/in/([^/?#]+)')) = any(${slugs}::text[])))
+     order by posted_at_ts desc`;
+  const out = [];
+  const done2 = /* @__PURE__ */ new Set();
+  for (const row of hits2) {
+    const key2 = row.author_id ?? profileSlug(row.author_url) ?? row.id;
+    if (done2.has(key2)) continue;
+    done2.add(key2);
+    const personId = await authorPerson(db2, userId, row);
+    if (!personId) continue;
+    const chatId = await pipelineChat(db2, userId, personId, o.now, {
+      source: "detected",
+      reason: "wrote after your comment"
+    });
+    await db2.sql`
+      update orbit.comment_posts set author_reached_at = ${o.now}::timestamptz, person_id = ${personId}::uuid,
+             chat_id = coalesce(chat_id, ${chatId}::uuid)
+       where user_id = ${userId}::uuid and status = 'posted' and author_reached_at is null
+         and (id = ${row.id}::uuid or (${row.author_id}::text is not null and author_id = ${row.author_id}::text))`;
+    out.push(chatId);
+  }
+  return out;
+}
+
 // supabase/functions/orbit-worker/handlers/linkedin.ts
 var REQUESTS_PER_JOB = 60;
 var JOB_BUDGET_MS = 6e4;
@@ -47737,7 +47911,7 @@ var RELATION_PAGES_PER_JOB = 2;
 var CHATS_PER_JOB = 4;
 var FRESH_FOR_MS = 7 * 864e5;
 var CHATS_OVERLAP_MS = 30 * 6e4;
-var DAY21 = 864e5;
+var DAY22 = 864e5;
 function chatsWatermark(state) {
   const since = state.chatsSince ?? [state.syncedAt, state.recentAt].filter((d) => !!d).sort().at(-1);
   return new Date(Date.parse(since) - CHATS_OVERLAP_MS).toISOString();
@@ -47892,7 +48066,7 @@ function linkedinHandlers(deps) {
           });
           continue;
         }
-        const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY21).toISOString();
+        const after = state.short && state.chatsAfter ? state.chatsAfter : new Date(now.getTime() - 730 * DAY22).toISOString();
         if (!state.chatsFrom) {
           state = { ...state, chatsFrom: now.toISOString() };
           await save2({ chatsFrom: state.chatsFrom });
@@ -47965,8 +48139,17 @@ function linkedinHandlers(deps) {
             ownIds
           );
           if (stored.inserted) for (const p2 of stored.personIds) touched.add(p2);
+          if (stored.inbound.length)
+            await authorWrote(ctx.db, userId, {
+              providerIds: attendees.filter((a) => !a.isSelf).map((a) => a.providerId ?? ""),
+              profileUrls: attendees.filter((a) => !a.isSelf).map((a) => a.profileUrl),
+              at: new Date(Math.max(...stored.inbound.map((m) => Date.parse(m.sentAt) || 0))),
+              now
+            }).catch(
+              (e) => console.warn("[orbit sync.linkedin] comments author", e instanceof Error ? e.message : e)
+            );
           for (const m of stored.inbound)
-            if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY21)
+            if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY22)
               await ctx.queue.enqueue({
                 kind: "classify.message",
                 userId,
@@ -48049,9 +48232,9 @@ async function scorePeople2(ctx, userId, personIds, key2) {
 }
 
 // supabase/functions/_shared/roles/discover.ts
-var DAY22 = 864e5;
-var LOOKUP_RECHECK_MS = 30 * DAY22;
-var LOOKUP_FAILED_RECHECK_MS = 3 * DAY22;
+var DAY23 = 864e5;
+var LOOKUP_RECHECK_MS = 30 * DAY23;
+var LOOKUP_FAILED_RECHECK_MS = 3 * DAY23;
 var DISCOVERY_PER_DAY = 500;
 var PAGES_PER_COMPANY = 4;
 var PAGE_MAX_BYTES = 15e5;
@@ -50537,13 +50720,13 @@ async function linkedinSearch(net, access, q) {
 var roleSources = { keep, text: text3, linkedinSearch, readUrl };
 
 // supabase/functions/_shared/roles/tick.ts
-var DAY23 = 864e5;
+var DAY24 = 864e5;
 var TICK_MS = 4e4;
 var TICK_MAX_BYTES = BOARD_BYTES_PER_TICK;
-var LIST_UNSEEN_MS = 3 * DAY23;
-var CLOSED_KEEP_MS = 60 * DAY23;
+var LIST_UNSEEN_MS = 3 * DAY24;
+var CLOSED_KEEP_MS = 60 * DAY24;
 var TOPUP_HOUR = 6;
-var TOPUP_ACTIVE_MS = 14 * DAY23;
+var TOPUP_ACTIVE_MS = 14 * DAY24;
 var SIMPLIFY_PART = 500;
 var SIMPLIFY_PER_TICK = 2e3;
 var TEXTS_PER_TICK = 15;
@@ -53997,7 +54180,7 @@ async function removeSocialRows(db2, userId, platform, o = {}) {
 // supabase/functions/_shared/social/firstDays.ts
 var SYNC_CALLS_PER_RUN = 3;
 var FIRST_CHATS = 60;
-var DAY24 = 864e5;
+var DAY25 = 864e5;
 async function patchSocialState(db2, userId, platform, patch) {
   await db2.sql`
     update orbit.integration_accounts
@@ -54124,7 +54307,7 @@ async function runSocialSync(db2, queue, adapters, userId, o) {
         await offerFollowBacks(db2, queue, userId, platform, me);
       }
       await listAfterExchange(db2, userId);
-      if (adapters.targets && (!state.targetsAt || o.now.getTime() - Date.parse(state.targetsAt) >= DAY24)) {
+      if (adapters.targets && (!state.targetsAt || o.now.getTime() - Date.parse(state.targetsAt) >= DAY25)) {
         await save2({ targetsAt: o.now.toISOString() });
         await matchTargets(db2, adapters.targets, userId, { now: o.now });
       }

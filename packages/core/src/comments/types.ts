@@ -85,9 +85,24 @@ export interface CommentVerdict {
 
 export interface CommentSettings {
   mode: 'review' | 'auto';
+  /** at most this many comments a day in auto mode (1 to COMMENT_CAPS.perDay; the safe allowance still holds) */
   dailyCap: number;
   paused: boolean;
+  /** the entries joined with ", " (focus.ts), '' when none */
   focus: string;
+  /** the student has set their focus themselves at least once, so Orbit never fills it in for them again */
+  focusSet?: boolean;
+}
+
+/** The private message to a post's author, when the student sent one or tried to. */
+export interface CommentDm {
+  /** sent: it went; queued: LinkedIn was busy and Orbit sends it shortly; failed: it did not go */
+  status: 'sent' | 'queued' | 'failed';
+  text?: string;
+  /** ISO, when it went */
+  at?: string;
+  /** a failure in plain words */
+  problem?: string;
 }
 
 /** One post as the tab shows it. */
@@ -95,7 +110,16 @@ export interface CommentCard {
   id: string;
   status: CommentStatus;
   url?: string;
-  author: { name: string; role?: string; company?: string; url?: string };
+  author: {
+    name: string;
+    role?: string;
+    company?: string;
+    url?: string;
+    /** their LinkedIn headline as written, what LinkedIn shows under the name */
+    headline?: string;
+    /** their photo, when the search gave one */
+    photo?: string;
+  };
   ask: CommentAsk;
   summary: string;
   /** the post's own words, shown behind "Read the post" */
@@ -116,16 +140,37 @@ export interface CommentCard {
   /** auto mode: when it is due */
   dueAt?: string;
   postedAtOrbit?: string;
+  /** a private message to the author, drafted with the comment (at most COMMENT_DM_MAX_CHARS) */
+  dmDraft?: string;
+  /** the message to the author, once the student sent it */
+  dm?: CommentDm;
 }
 
+/**
+ * `feed` (the tab): every post with a drafted comment that is still waiting, best first, a page at a time; pass the
+ * last answer's `nextCursor` for the next page. The other views are the older tabs, kept for older clients.
+ */
 export interface CommentsListRequest {
-  view?: 'ready' | 'posted' | 'skipped';
+  view?: 'feed' | 'ready' | 'posted' | 'skipped';
+  cursor?: string;
+  /** a page of the feed, 1 to 30 (12 when left out) */
+  limit?: number;
 }
 export interface CommentsListResponse {
   cards: CommentCard[];
   settings: CommentSettings;
   /** how many are ready, how many went out today, and what is left of today's allowance */
-  counts: { ready: number; postedToday: number; leftToday: number; skipped: number; posted: number };
+  counts: {
+    ready: number;
+    /** waiting with a drafted comment: what the feed can still show */
+    drafted: number;
+    postedToday: number;
+    leftToday: number;
+    skipped: number;
+    posted: number;
+  };
+  /** the feed: there is more after this page */
+  nextCursor?: string;
   /** the last look: when, and what stopped it, if anything */
   lastLook?: { at: string; found: number; kept: number; stopped?: string };
   /** LinkedIn is not connected, or needs a new sign-in */
@@ -137,7 +182,9 @@ export type CommentsActRequest =
   | { id: string; act: 'skip' }
   | { id: string; act: 'restore' }
   /** the student pasted it into LinkedIn themselves */
-  | { id: string; act: 'copied'; text: string };
+  | { id: string; act: 'copied'; text: string }
+  /** a private message to the post's author, from the student's own LinkedIn; on success they join the pipeline */
+  | { id: string; act: 'dm'; text: string };
 export interface CommentsActResponse {
   card: CommentCard;
   /** a refusal in plain words: nothing was posted */
@@ -148,6 +195,7 @@ export interface CommentsSettingsRequest {
   mode?: 'review' | 'auto';
   paused?: boolean;
   focus?: string;
+  dailyCap?: number;
 }
 export interface CommentsSettingsResponse {
   settings: CommentSettings;

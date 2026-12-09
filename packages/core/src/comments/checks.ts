@@ -10,6 +10,11 @@ export const COMMENT_MAX_WORDS = 70;
 export const COMMENT_TARGET_WORDS = 45;
 /** LinkedIn's limit for a comment */
 export const COMMENT_MAX_CHARS = 1250;
+/**
+ * A private message to the post's author. To someone the student is not connected with it goes as the note on a
+ * connection request, which LinkedIn caps at 300 characters, so every one is kept within that.
+ */
+export const COMMENT_DM_MAX_CHARS = 300;
 
 const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
 const PRAISE =
@@ -68,4 +73,32 @@ export function invented(comment: string, known: string): string[] {
       /\b(?:19|20)\d{2}\b|\b\d+(?:\.\d+)?\s?%|\bgpa\s*(?:of\s*)?\d(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:k|m|years?|months?|projects?|interns?hips?|users|stars)\b/gi,
     ) ?? [];
   return found.filter((f) => !k.includes(f.toLowerCase()));
+}
+
+/** Tidy a drafted message: plain quotes and dashes, no exclamation marks, line breaks kept as single ones. */
+export function tidyDm(text: string): string {
+  return text
+    .replace(/^["“”'`]+|["“”'`]+$/g, '')
+    .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/!+/g, '.')
+    .replace(/\.{2,}/g, '.')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .trim();
+}
+
+/** What is wrong with a message to the author, in plain words, empty when it is fine. */
+export function dmProblems(text: string): string[] {
+  const out: string[] = [];
+  const t = text.trim();
+  if (commentWords(t) < 6) out.push('too short to say anything');
+  if (t.length > COMMENT_DM_MAX_CHARS) out.push('over the 300 characters a connection note allows');
+  if (/[—–]/.test(t)) out.push('has a dash');
+  if (t.includes('!')) out.push('has an exclamation mark');
+  if (EMOJI.test(t)) out.push('has an emoji');
+  if (/https?:\/\/|www\./i.test(t)) out.push('has a link');
+  if (/\{\{|\[ASK USER/i.test(t)) out.push('has a blank to fill in');
+  if (PRAISE.test(t)) out.push('uses a stock phrase');
+  if (FALSE_CLAIM.test(t)) out.push('says the student did something they have not done');
+  return out;
 }
