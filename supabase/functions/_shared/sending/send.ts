@@ -1195,8 +1195,11 @@ async function chatForSent(db: Db, userId: string, d: DraftRow): Promise<string 
   return c?.id ?? null;
 }
 
-/** The chat after a send: last outbound, first outreach, bump count, and outreach_sent for a first message. */
-async function afterSend(db: Db, userId: string, d: DraftRow, now: Date) {
+/**
+ * The chat after a send: last outbound, first outreach, bump count, and outreach_sent for a first message. Exported for
+ * Comments, which opens the author's chat only once a message to them went (comments/dm.ts).
+ */
+export async function afterSend(db: Db, userId: string, d: DraftRow, now: Date) {
   const [c] = await db.sql<{ stage: string; data: Partial<CoffeeChat> }>`
     select stage, data from orbit.chats where id = ${d.chat_id}::uuid`;
   if (!c) return;

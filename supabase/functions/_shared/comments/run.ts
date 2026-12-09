@@ -33,9 +33,10 @@ export interface LookSummary {
 
 const DAY = 86_400_000;
 
-const toCandidate = (p: SearchedPost, query: string): CommentCandidate => {
+const toCandidate = (p: SearchedPost, query: string): CommentCandidate & { photo?: string } => {
   const activityId = activityIdOf(p.url) ?? activityIdOf(p.id);
   return {
+    ...(p.author.photo ? { photo: p.author.photo } : {}),
     postId: p.id,
     ...(activityId ? { activityId } : {}),
     ...(p.url ? { url: p.url } : {}),
@@ -93,7 +94,7 @@ export async function runLook(
 
   const user = await loadUserRow(db, userId);
   const searches = searchesFor(today?.week ?? 0, settings.focus);
-  const found: CommentCandidate[] = [];
+  const found: (CommentCandidate & { photo?: string })[] = [];
   let answered = false;
   for (const q of searches) {
     const r = await engage.searchPosts(accountId, { keywords: q, within: 'week', limit: 25 });
@@ -167,9 +168,10 @@ export async function runLook(
     const rows = await db.sql<{ id: string }>`
       insert into orbit.comment_posts
         (user_id, post_id, activity_id, url, author_id, author_name, author_headline, author_company, author_url,
-         body, posted_at, reactions, comment_count, query, score, signals, summary, status)
+         author_photo, body, posted_at, reactions, comment_count, query, score, signals, summary, status)
       values (${userId}::uuid, ${c.postId}, ${c.activityId ?? null}, ${c.url ?? null}, ${c.author.id ?? null},
               ${c.author.name ?? ''}, ${c.author.headline ?? null}, ${company ?? null}, ${c.author.url ?? null},
+              ${c.photo ?? null},
               ${c.text}, ${c.at ?? null}::timestamptz, ${c.reactions ?? null}, ${c.comments ?? null}, ${c.query ?? null},
               ${v.score}, ${{ ...v.signals, ask: v.ask, ...(v.role ? { role: v.role } : {}) }}::jsonb, ${v.summary}, 'new')
       on conflict do nothing
@@ -232,7 +234,8 @@ export async function draftSome(s: Services, userId: string, user: UserRowT, aut
         lastAt = due;
       }
       await db.sql`
-        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz
+        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
+               dm_draft = ${w.dm ?? null}
          where id = ${p.id}::uuid and status = 'new'`;
       recent.unshift(w.comment);
       drafted++;

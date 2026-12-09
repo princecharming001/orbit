@@ -3,6 +3,9 @@
  * Enter or a comma adds what is typed exactly as typed, a suggestion adds itself only when the student picks it (a
  * click, or an arrow key and then Enter), × or Backspace (in an empty box) takes one away. The suggestions leave out
  * what is already chosen. An entry of one letter is not added. Used for target roles, industries and locations.
+ *
+ * `check` turns an entry away with a line of its own (Comments' focus refuses keyboard mash), and `addOnBlur` keeps
+ * what was typed when the student leaves the box, so nothing needs a Save button.
  */
 import { X } from 'lucide-react';
 import { type InputHTMLAttributes, useState } from 'react';
@@ -27,6 +30,9 @@ export function ChipsField({
   suggest,
   placeholder,
   testId,
+  check,
+  addOnBlur,
+  label,
 }: {
   id?: string;
   values: string[];
@@ -36,6 +42,12 @@ export function ChipsField({
   suggest?: (q: string) => Suggestion[];
   placeholder?: string;
   testId?: string;
+  /** why an entry is not added (shown under the box), or undefined to add it; `chosen` is what is kept so far */
+  check?: (entry: string, chosen: string[]) => string | undefined;
+  /** what is typed is added when the box loses focus too */
+  addOnBlur?: boolean;
+  /** the box's name for screen readers, when no label points at it */
+  label?: string;
 }) {
   const [draft, setDraft] = useState('');
   // a word on what was left out, until the next keystroke
@@ -47,12 +59,20 @@ export function ChipsField({
     // one letter is a slip of the finger, not an entry (counted in characters, so an emoji is not two)
     const short = parts.filter((p) => [...p].length < CHIP_MIN_LENGTH);
     const next = [...values];
-    for (const p of parts)
-      if ([...p].length >= CHIP_MIN_LENGTH && !next.some((x) => x.toLowerCase() === p.toLowerCase()))
-        next.push(p);
+    let refused: string | undefined;
+    let kept = '';
+    for (const p of parts) {
+      if ([...p].length < CHIP_MIN_LENGTH || next.some((x) => x.toLowerCase() === p.toLowerCase())) continue;
+      const why = check?.(p, next);
+      if (why) {
+        refused ??= why;
+        kept = kept ? `${kept}, ${p}` : p;
+      } else next.push(p);
+    }
     if (next.length !== values.length) onChange(next);
-    setNote(tooShortNote(short));
-    setDraft('');
+    setNote(refused ?? tooShortNote(short));
+    // an entry turned away stays in the box, so the student can fix it instead of typing it again
+    setDraft(kept);
   };
   const remove = (v: string) => onChange(values.filter((x) => x !== v));
   const find = (q: string): Suggestion[] => {
@@ -115,6 +135,10 @@ export function ChipsField({
               remove(values[values.length - 1]!);
             }
           }}
+          onBlur={() => {
+            if (addOnBlur && draft.trim()) add(draft);
+          }}
+          aria-label={label}
           input={ChipInput}
           data-testid={testId ? `${testId}-input` : undefined}
         />

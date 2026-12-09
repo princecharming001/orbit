@@ -1,10 +1,14 @@
 /**
  * Plan 46, Comments. All POST, the shapes in packages/core/src/comments/types.ts.
  *
- *   /comments/list      {view?: 'ready' | 'posted' | 'skipped'} → CommentsListResponse (cards, settings, counts, last look)
+ *   /comments/list      {view?: 'feed' | 'ready' | 'posted' | 'skipped', cursor?, limit?} → CommentsListResponse (cards,
+ *                       settings, counts, last look; the feed a page at a time with nextCursor)
  *   /comments/act       {id, act: 'post', text} → posts the comment from the student's LinkedIn, under every cap
+ *                       {id, act: 'dm', text} → a private message to the post's author (comments/dm.ts); once it went,
+ *                       the author has a pipeline card
  *                       {id, act: 'skip'} | {id, act: 'restore'} | {id, act: 'copied', text} → {card, problem?}
- *   /comments/settings  {mode?, paused?, focus?} → {settings}; turning Auto on gives the ready drafts their times
+ *   /comments/settings  {mode?, paused?, focus?, dailyCap?} → {settings}; turning Auto on gives the ready drafts their
+ *                       times. A focus entry that does not read like words is refused (400 bad_focus) in plain words
  *   /comments/look      {} → {started, problem?}: a look now, a few a day
  *
  * Every route answers 404 `not_offered` while the feature is not offered (the owner's Launch switch or ORBIT_FEATURES)
@@ -15,7 +19,10 @@ import {
   COMMENT_MAX_CHARS,
   type CommentsActResponse,
   type CommentsSettingsResponse,
+  cleanFocus,
+  focusProblemWords,
 } from '@orbit/core/comments/index';
+import { sendDm, settleQueuedDms } from '../../_shared/comments/dm.ts';
 import { postComment } from '../../_shared/comments/post.ts';
 import { scheduleReady } from '../../_shared/comments/run.ts';
 import {
@@ -46,10 +53,24 @@ const gated =
     return run(ctx);
   };
 
+const VIEWS = ['feed', 'ready', 'posted', 'skipped'] as const;
+
 async function list(ctx: Ctx): Promise<Response> {
   const b = await body(ctx, true);
-  const view = b.view === 'posted' || b.view === 'skipped' ? b.view : 'ready';
-  return json(200, await listCards(ctx.db, ctx.userId!, view, ctx.now()));
+  const view = VIEWS.find((v) => v === b.view) ?? 'ready';
+  if (b.cursor !== undefined && typeof b.cursor !== 'string') throw badRequest('cursor is text');
+  if (b.limit !== undefined && (typeof b.limit !== 'number' || !Number.isFinite(b.limit)))
+    throw badRequest('limit is a number');
+  const now = ctx.now();
+  // a message that waited for LinkedIn is finished first, so the feed shows how it ended
+  if (view === 'feed' && !b.cursor) await settleQueuedDms(ctx.db, ctx.userId!, now);
+  return json(
+    200,
+    await listCards(ctx.db, ctx.userId!, view, now, {
+      ...(typeof b.cursor === 'string' ? { cursor: b.cursor } : {}),
+      ...(typeof b.limit === 'number' ? { limit: b.limit } : {}),
+    }),
+  );
 }
 
 async function act(ctx: Ctx): Promise<Response> {
@@ -69,6 +90,11 @@ async function act(ctx: Ctx): Promise<Response> {
   if (b.act === 'post') {
     if (typeof b.text !== 'string') throw badRequest('text is the comment to post');
     const r = await postComment(ctx.services(), userId, id, { by: 'user', text: b.text });
+    return r.ok ? answer() : answer(r.problem);
+  }
+  if (b.act === 'dm') {
+    if (typeof b.text !== 'string') throw badRequest('text is the message to send');
+    const r = await sendDm(ctx.services(), userId, id, b.text);
     return r.ok ? answer() : answer(r.problem);
   }
   if (b.act === 'skip') {
@@ -100,12 +126,12 @@ async function act(ctx: Ctx): Promise<Response> {
       values (${userId}::uuid, 'user', 'comments.copied', 'comment_posts', ${id}, ${{ chars: b.text.trim().length }}::jsonb)`;
     return answer();
   }
-  throw badRequest('act is post, skip, restore or copied');
+  throw badRequest('act is post, dm, skip, restore or copied');
 }
 
 async function settings(ctx: Ctx): Promise<Response> {
   const b = await body(ctx, true);
-  const patch: { mode?: 'review' | 'auto'; paused?: boolean; focus?: string } = {};
+  const patch: { mode?: 'review' | 'auto'; paused?: boolean; focus?: string; dailyCap?: number } = {};
   if (b.mode !== undefined) {
     if (b.mode !== 'review' && b.mode !== 'auto') throw badRequest('mode is review or auto');
     patch.mode = b.mode;
@@ -115,8 +141,20 @@ async function settings(ctx: Ctx): Promise<Response> {
     patch.paused = b.paused;
   }
   if (b.focus !== undefined) {
-    if (typeof b.focus !== 'string') throw badRequest('focus is text');
-    patch.focus = b.focus;
+    if (typeof b.focus !== 'string' || b.focus.length > 2000) throw badRequest('focus is text');
+    const c = cleanFocus(b.focus);
+    if (c.bad[0]) throw new HttpError(400, 'bad_focus', focusProblemWords(c.bad[0].problem));
+    patch.focus = c.focus;
+  }
+  if (b.dailyCap !== undefined) {
+    if (
+      typeof b.dailyCap !== 'number' ||
+      !Number.isInteger(b.dailyCap) ||
+      b.dailyCap < 1 ||
+      b.dailyCap > COMMENT_CAPS.perDay
+    )
+      throw badRequest(`dailyCap is a whole number from 1 to ${COMMENT_CAPS.perDay}`);
+    patch.dailyCap = b.dailyCap;
   }
   const s = await saveSettings(ctx.db, ctx.userId!, patch);
   if (patch.mode)

@@ -143,6 +143,8 @@ export interface SearchedPost {
     url?: string;
     /** a company page, not a person */
     company?: boolean;
+    /** their profile photo, when the search gives one */
+    photo?: string;
   };
 }
 
@@ -189,6 +191,8 @@ const searchAuthorSchema = z.looseObject({
   profile_url: z.string().nullish(),
   is_company: z.boolean().nullish(),
   type: z.string().nullish(),
+  profile_picture_url: z.string().nullish(),
+  picture_url: z.string().nullish(),
 });
 const count = z.union([z.number(), z.string(), z.null()]).nullish();
 const searchedPostSchema = z.looseObject({
@@ -218,6 +222,10 @@ const num = (v: unknown): number | undefined => {
   const n = typeof v === 'string' ? Number(v) : v;
   return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? Math.round(n) : undefined;
 };
+
+/** A photo address worth keeping: https only, and not a page-long string. */
+const photoOf = (u: string | null | undefined): string | undefined =>
+  u && /^https:\/\//.test(u) && u.length <= 1000 ? u : undefined;
 
 const commentsSchema = z.looseObject({
   items: z.array(z.looseObject({ text: z.string().nullish() })).default([]),
@@ -472,6 +480,9 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
             ...(a?.public_identifier ? { slug: a.public_identifier } : {}),
             ...(a?.headline || a?.description ? { headline: (a.headline ?? a.description)! } : {}),
             ...(a?.profile_url ? { url: a.profile_url } : {}),
+            ...(photoOf(a?.profile_picture_url ?? a?.picture_url)
+              ? { photo: photoOf(a?.profile_picture_url ?? a?.picture_url)! }
+              : {}),
             ...(a?.is_company === true || a?.type === 'company' || a?.type === 'organization'
               ? { company: true }
               : {}),

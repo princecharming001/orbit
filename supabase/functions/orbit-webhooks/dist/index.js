@@ -961,6 +961,27 @@ var ENGAGEMENT = /* @__PURE__ */ new Set([
 var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
 
 // packages/core/src/graph/ties.ts
+var TIE_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee",
+  "introduced_by",
+  "linkedin_mutual",
+  "village_path",
+  "co_tenure",
+  "same_school_cohort",
+  "same_current_company",
+  "linkedin_recommendation",
+  "linkedin_engagement",
+  "linkedin_mention",
+  "common_contacts",
+  "student_says_close",
+  "instagram_mutual",
+  "instagram_follow",
+  "x_mutual",
+  "x_follow"
+];
 var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
 var DAY = 864e5;
 var YEAR = 365.25 * DAY;
@@ -1079,245 +1100,60 @@ async function sourceIsOn(db2, userId, source, envList = []) {
   return r?.state === "on";
 }
 
-// apps/web/src/zod.ts
+// packages/core/src/comments/caps.ts
+var COMMENT_CAPS = {
+  /** comments posted from a student's account in one of their days */
+  perDay: 5,
+  /** ... in the first two weeks after the first one */
+  perDayFirstTwoWeeks: 3,
+  firstWeeksDays: 14,
+  /** any two comments of one student are at least this far apart, and up to `jitterSeconds` more at random */
+  minGapSeconds: 8 * 60,
+  jitterSeconds: 12 * 60,
+  /** daytime hours in the student's time zone */
+  workStartHour: 9,
+  workEndHour: 17,
+  /** one comment on one author's posts in this many days */
+  perAuthorDays: 7,
+  /** only posts at most this old, with fewer than this many comments, are offered or posted */
+  maxPostAgeDays: 5,
+  maxPostComments: 100,
+  /** the shortest post text that can be judged */
+  minPostChars: 40,
+  /** searches in one look, looks in a day, and how many posts a look drafts */
+  searchesPerLook: 3,
+  looksPerDay: 3,
+  draftsPerLook: 6,
+  /** a ready post nobody acted on goes stale after this many days */
+  readyDays: 6,
+  /** a failed post is tried once more */
+  maxAttempts: 2
+};
+
+// supabase/functions/_shared/rows.ts
+function iso(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// supabase/functions/_shared/compose/prompts.ts
 import { z } from "npm:zod@3.25.76/v4";
-z.config({ jitless: true });
+var composeSchema = z.object({
+  subject: z.string().nullable(),
+  body: z.string(),
+  ask: z.object({
+    kind: z.enum(["call", "question", "interest", "intro", "none"]),
+    text: z.string()
+  }),
+  hooks: z.array(z.object({ text: z.string(), sourceId: z.string() }))
+});
 
-// supabase/functions/_shared/providers/unipileSync.ts
-var when = z.union([z.string(), z.number()]).nullish();
-var unipileMeSchema = z.looseObject({
-  provider_id: z.string().nullish(),
-  public_identifier: z.string().nullish(),
-  first_name: z.string().nullish(),
-  last_name: z.string().nullish()
-});
-var unipileRelationSchema = z.looseObject({
-  member_id: z.string().nullish(),
-  member_urn: z.string().nullish(),
-  public_identifier: z.string().nullish(),
-  public_profile_url: z.string().nullish(),
-  first_name: z.string().nullish(),
-  last_name: z.string().nullish(),
-  headline: z.string().nullish(),
-  profile_picture_url: z.string().nullish(),
-  created_at: when
-});
-var unipileChatSchema = z.looseObject({
-  id: z.string(),
-  type: z.union([z.number(), z.string()]).nullish(),
-  name: z.string().nullish(),
-  attendee_provider_id: z.string().nullish(),
-  timestamp: when,
-  content_type: z.string().nullish()
-});
-var unipileAttendeeSchema = z.looseObject({
-  id: z.string().nullish(),
-  provider_id: z.string().nullish(),
-  name: z.string().nullish(),
-  is_self: z.union([z.number(), z.boolean()]).nullish(),
-  profile_url: z.string().nullish(),
-  picture_url: z.string().nullish(),
-  specifics: z.looseObject({ occupation: z.string().nullish(), location: z.string().nullish() }).nullish()
-});
-var unipileMessageSchema = z.looseObject({
-  id: z.string(),
-  chat_id: z.string().nullish(),
-  sender_id: z.string().nullish(),
-  sender_attendee_id: z.string().nullish(),
-  text: z.string().nullish(),
-  timestamp: when,
-  is_sender: z.union([z.number(), z.boolean()]).nullish(),
-  is_event: z.union([z.number(), z.boolean()]).nullish(),
-  hidden: z.union([z.number(), z.boolean()]).nullish(),
-  deleted: z.union([z.number(), z.boolean()]).nullish()
-});
-var unipileSearchItemSchema = z.looseObject({
-  id: z.string().nullish(),
-  name: z.string().nullish(),
-  headline: z.string().nullish(),
-  location: z.string().nullish(),
-  public_profile_url: z.string().nullish(),
-  profile_url: z.string().nullish(),
-  profile_picture_url: z.string().nullish(),
-  network_distance: z.union([z.string(), z.number()]).nullish(),
-  shared_connections_count: z.number().nullish()
-});
-function unipileTime(v) {
-  if (v === null || v === void 0 || v === "") return void 0;
-  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(v) ? new Date(Number(v)) : new Date(v);
-  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
-}
-function parseHeadline(headline) {
-  const r = roleFromHeadline(headline ?? void 0);
-  return { title: r.title, company: r.org };
-}
-
-// packages/core/src/drafts/phrasing.ts
-var SCHOOL_SHORT = {
-  "massachusetts institute of technology": "MIT",
-  "california institute of technology": "Caltech",
-  "georgia institute of technology": "Georgia Tech",
-  "university of pennsylvania": "Penn",
-  "new york university": "NYU",
-  "university of california, berkeley": "Berkeley",
-  "university of california berkeley": "Berkeley",
-  "uc berkeley": "Berkeley",
-  "university of california, los angeles": "UCLA",
-  "university of southern california": "USC",
-  "the ohio state university": "Ohio State",
-  "university of texas at austin": "UT Austin",
-  "the university of texas at austin": "UT Austin",
-  "university of north carolina at chapel hill": "UNC",
-  "university of illinois urbana-champaign": "UIUC",
-  "university of illinois at urbana-champaign": "UIUC",
-  "washington university in st. louis": "WashU",
-  "boston university": "BU",
-  "boston college": "BC",
-  "london school of economics": "LSE",
-  "carnegie mellon university": "Carnegie Mellon",
-  "universidad de los andes": "Los Andes",
-  "london school of economics and political science": "LSE"
-};
-var FUNCTION_LABEL = {
-  swe: "software engineering",
-  pm: "product management",
-  ib: "investment banking",
-  consulting: "consulting",
-  data: "data science",
-  design: "product design",
-  finance: "finance",
-  marketing: "marketing",
-  research: "research",
-  vc: "venture capital",
-  ops: "operations",
-  quant: "quant"
-};
-var IRREGULAR = {
-  is: "are",
-  was: "were",
-  has: "have",
-  does: "do",
-  "isn't": "aren't",
-  "wasn't": "weren't",
-  "hasn't": "haven't",
-  "doesn't": "don't"
-};
-for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/email/when.ts
-var ZONE_ABBR = {
-  ET: "America/New_York",
-  EST: "America/New_York",
-  EDT: "America/New_York",
-  CT: "America/Chicago",
-  CST: "America/Chicago",
-  CDT: "America/Chicago",
-  MT: "America/Denver",
-  MST: "America/Denver",
-  MDT: "America/Denver",
-  PT: "America/Los_Angeles",
-  PST: "America/Los_Angeles",
-  PDT: "America/Los_Angeles",
-  AKST: "America/Anchorage",
-  AKDT: "America/Anchorage",
-  HST: "Pacific/Honolulu",
-  GMT: "UTC",
-  UTC: "UTC",
-  BST: "Europe/London",
-  CET: "Europe/Paris",
-  CEST: "Europe/Paris",
-  IST: "Asia/Kolkata",
-  SGT: "Asia/Singapore",
-  JST: "Asia/Tokyo"
-};
-var ZONE_NAME = {
-  eastern: "America/New_York",
-  central: "America/Chicago",
-  mountain: "America/Denver",
-  pacific: "America/Los_Angeles"
-};
-var CITY_ZONE = {
-  "new york": "America/New_York",
-  nyc: "America/New_York",
-  boston: "America/New_York",
-  "washington dc": "America/New_York",
-  dc: "America/New_York",
-  philadelphia: "America/New_York",
-  atlanta: "America/New_York",
-  miami: "America/New_York",
-  toronto: "America/Toronto",
-  chicago: "America/Chicago",
-  austin: "America/Chicago",
-  dallas: "America/Chicago",
-  houston: "America/Chicago",
-  denver: "America/Denver",
-  phoenix: "America/Phoenix",
-  "los angeles": "America/Los_Angeles",
-  la: "America/Los_Angeles",
-  "san francisco": "America/Los_Angeles",
-  sf: "America/Los_Angeles",
-  "bay area": "America/Los_Angeles",
-  seattle: "America/Los_Angeles",
-  london: "Europe/London",
-  dublin: "Europe/Dublin",
-  paris: "Europe/Paris",
-  berlin: "Europe/Berlin",
-  amsterdam: "Europe/Amsterdam",
-  zurich: "Europe/Zurich",
-  singapore: "Asia/Singapore",
-  "hong kong": "Asia/Hong_Kong",
-  tokyo: "Asia/Tokyo",
-  sydney: "Australia/Sydney",
-  bangalore: "Asia/Kolkata",
-  bengaluru: "Asia/Kolkata",
-  mumbai: "Asia/Kolkata"
-};
-var CITY_ALT = Object.keys(CITY_ZONE).sort((a, b) => b.length - a.length).map((c) => c.replace(/ /g, "\\s+")).join("|");
-var CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, "i");
-var ZONE_ALT = `\\(?\\b(?:ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|AKST|AKDT|HST|GMT|UTC|BST|CET|CEST|IST|SGT|JST)\\)?(?![A-Za-z])|\\b(?:eastern|central|mountain|pacific)(?:\\s+(?:standard|daylight))?(?:\\s+time)?(?![a-z])|[A-Z][a-z]+\\/[A-Z][A-Za-z_]+(?:\\/[A-Z][A-Za-z_]+)?|\\b(?:${CITY_ALT})\\s+time\\b`;
-var TOKEN_RE = new RegExp(
-  [
-    // 1 m/d(/y)
-    "(?<mdy>(?<![\\d/.])(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?(?![\\d/]))",
-    // month name + day
-    "(?<mon>\\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?(?![\\d:a-z]))",
-    // day + month name
-    "(?<dmon>(?<![\\d/.:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?)",
-    // the 8th
-    "(?<ord>\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b)",
-    // the day named last: "later that day", "that afternoon", "the same day"
-    "(?<same>\\b(?:(?:later|earlier)\\s+(?:on\\s+|in\\s+)?)?(?:that|the\\s+same)\\s+(day|morning|afternoon|evening|night)\\b)",
-    // weekday
-    "(?<day>\\b(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\\b\\.?)",
-    // relative day
-    "(?<rel>\\b(today|tonight|tomorrow|tmrw|tmr|this\\s+(?:morning|afternoon|evening))\\b)",
-    // week scope: "next week", "the week after", "week after next"
-    "(?<week>\\b(?:(?:this\\s+coming|this|next|the\\s+following|following|the\\s+coming|coming)\\s+week|(?:the\\s+)?week\\s+after(?:\\s+(?:next|that))?)\\b)",
-    "(?<named>\\b(noon|midday|midnight)\\b)",
-    // clock time
-    "(?<time>(?<![\\d/:.$£€#])(\\d{1,2})(?::([0-5]\\d))?(?:\\s?(a\\.m\\.?|p\\.m\\.?|am|pm)(?![a-z])|([ap])(?![a-z]))?(-?ish|\\s?o'?clock)?(?![\\d/:%a-z]))",
-    `(?<zone>${ZONE_ALT})`,
-    "(?<part>\\b(?:in\\s+the\\s+)?(morning|afternoon|evening|night)\\b)",
-    "(?<mod>(?:\\b(?:any\\s?time\\s+|sometime\\s+)?(at|around|about|after|before|by|from|between|approx(?:imately)?)\\b)|@|~)",
-    "(?<range>\\s-\\s|-|\\b(?:to|through|thru|until|till|til|and)\\b)",
-    "(?<or>\\bor\\b|\\/)",
-    "(?<next>\\b(?:next|this(?:\\s+coming)?|coming)\\b)",
-    "(?<past>\\b(?:last|past|yesterday|ago|earlier|previous)\\b)",
-    "(?<conn>\\b(?:on|the|either|works?|my\\s+time|your\\s+time)\\b)"
-  ].join("|"),
-  "gi"
-);
-var NOT_TIME_AFTER = /^\s*(min(ute)?s?|hours?|hrs?|people|years?|yrs?|days?|weeks?|months?|percent|k\b|x\b|times\b|of\b|interns?|students?|questions?|projects?|teams?|slides?)/i;
-var COUNT_RANGE_AFTER = new RegExp(
-  `^\\s*(?:-|to|through|and|or)\\s*\\d{1,4}(?:\\.\\d+)?\\+?\\s*${NOT_TIME_AFTER.source.replace(/^\^\\s\*/, "")}`,
-  "i"
-);
-var CLAUSE_BREAK = /[.!?;\n,]|\b(?:but|however|though|although|instead|otherwise|whereas|while|so|how about|what about)\b/gi;
-var NEGATION_LEAD = "^\\s*(?:(?:so|well|honestly|actually|hey|hmm|and|or|ok|okay)[\\s,]+)*(?:why\\s+)?(?:can['’]?t|cannot|couldn['’]?t|wouldn['’]?t|won['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|aren['’]?t|wasn['’]?t)";
-var NEGATIVE_QUESTION = new RegExp(`${NEGATION_LEAD}\\s+(?:we|you|i|it|that|this|there|they)\\b`, "i");
-var NEGATIVE_QUESTION_BARE = new RegExp(`${NEGATION_LEAD}\\s*$`, "i");
-var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
-for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
+// packages/core/src/graph/connectors.ts
+var ADJACENT_MONTHS = 6;
+var DAY2 = 864e5;
+var YEAR2 = 365.25 * DAY2;
+var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY2;
 
 // packages/core/src/text/personName.ts
 import { getDomain, getDomainWithoutSuffix } from "npm:tldts@7.4.18";
@@ -3355,23 +3191,115 @@ var MARKS = {
 };
 for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/style/card.ts
-var PLAIN = new Set(
-  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
-);
-var FILLER = new Set(
-  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
-    "|"
-  )
-);
+// packages/core/src/scoring/rapport.ts
+var RAPPORT_CUES = [
+  "asks_about_you",
+  "offers_help",
+  "personal_news",
+  "plans_together",
+  "congratulates",
+  "glad_to_hear",
+  "casual",
+  "uses_your_name",
+  "thoughtful",
+  "formal",
+  "distant",
+  "asked_to_stop",
+  "hostile"
+];
+var FUNCTION_CLASSES = {
+  personal: new Set(
+    "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his she her hers they them their theirs".split(
+      " "
+    )
+  ),
+  impersonal: new Set(
+    "it its itself this that these those something anything everything nothing someone anyone".split(" ")
+  ),
+  articles: new Set("a an the".split(" ")),
+  prepositions: new Set(
+    "about above across after against along among around at before behind below beside between by during for from in inside into near of off on onto out over through to toward under until up upon with within without".split(
+      " "
+    )
+  ),
+  auxiliary: new Set(
+    "am is are was were be been being have has had do does did will would shall should can could may might must i'm you're we're they're it's i've you've we've i'd you'd i'll you'll we'll".split(
+      " "
+    )
+  ),
+  adverbs: new Set(
+    "very really just so too also then now here there even only quite rather almost always never often".split(
+      " "
+    )
+  ),
+  conjunctions: new Set(
+    "and but or so because if although though while whereas unless since nor yet".split(" ")
+  ),
+  negations: new Set(
+    "no not never none nobody nothing neither nor don't can't won't isn't aren't wasn't didn't doesn't".split(
+      " "
+    )
+  ),
+  quantifiers: new Set("all some many much more most few several any each every both lot lots".split(" "))
+};
+var RAPPORT_LLM_GUIDE = `rapport: how the sender feels about the student, separate from their answer to the request.
+- warmth −2..2: 2 = clearly warm and personal (asks about the student, offers help or intros, shares their own news, suggests meeting up); 0 = neutral or businesslike, including short replies such as "ok" or "sounds good"; −2 = distant, annoyed, or asks not to be contacted. A polite decline that wishes the student well is warm, not cold.
+- familiarity: stranger, professional, friendly, or friend, from how they write to the student.
+- effort 0..2: 0 a one-liner, 1 a normal reply, 2 a long, thoughtful reply.
+- cues: any of ${RAPPORT_CUES.join(", ")} that apply.`;
+for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/suggestions/calendar.ts
-var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
-var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
-var MONTH_EDGE = new RegExp(
-  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
-);
+// packages/core/src/drafts/phrasing.ts
+var SCHOOL_SHORT = {
+  "massachusetts institute of technology": "MIT",
+  "california institute of technology": "Caltech",
+  "georgia institute of technology": "Georgia Tech",
+  "university of pennsylvania": "Penn",
+  "new york university": "NYU",
+  "university of california, berkeley": "Berkeley",
+  "university of california berkeley": "Berkeley",
+  "uc berkeley": "Berkeley",
+  "university of california, los angeles": "UCLA",
+  "university of southern california": "USC",
+  "the ohio state university": "Ohio State",
+  "university of texas at austin": "UT Austin",
+  "the university of texas at austin": "UT Austin",
+  "university of north carolina at chapel hill": "UNC",
+  "university of illinois urbana-champaign": "UIUC",
+  "university of illinois at urbana-champaign": "UIUC",
+  "washington university in st. louis": "WashU",
+  "boston university": "BU",
+  "boston college": "BC",
+  "london school of economics": "LSE",
+  "carnegie mellon university": "Carnegie Mellon",
+  "universidad de los andes": "Los Andes",
+  "london school of economics and political science": "LSE"
+};
+var FUNCTION_LABEL = {
+  swe: "software engineering",
+  pm: "product management",
+  ib: "investment banking",
+  consulting: "consulting",
+  data: "data science",
+  design: "product design",
+  finance: "finance",
+  marketing: "marketing",
+  research: "research",
+  vc: "venture capital",
+  ops: "operations",
+  quant: "quant"
+};
+var IRREGULAR = {
+  is: "are",
+  was: "were",
+  has: "have",
+  does: "do",
+  "isn't": "aren't",
+  "wasn't": "weren't",
+  "hasn't": "haven't",
+  "doesn't": "don't"
+};
+for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/drafts/sector.ts
 var RECRUITER_TITLE = new RegExp(
@@ -3388,6 +3316,334 @@ var RECRUITER_TITLE = new RegExp(
     "^(?:hr|human resources)$"
   ].join("|"),
   "i"
+);
+
+// packages/core/src/text/jaro.ts
+function jaroWinkler(a, b) {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  const matchDistance = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
+  const aMatches = new Array(a.length).fill(false);
+  const bMatches = new Array(b.length).fill(false);
+  let matches = 0;
+  for (let i = 0; i < a.length; i++) {
+    const start = Math.max(0, i - matchDistance);
+    const end = Math.min(i + matchDistance + 1, b.length);
+    for (let j = start; j < end; j++) {
+      if (bMatches[j] || a[i] !== b[j]) continue;
+      aMatches[i] = true;
+      bMatches[j] = true;
+      matches++;
+      break;
+    }
+  }
+  if (!matches) return 0;
+  let t = 0;
+  let k = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (!aMatches[i]) continue;
+    while (!bMatches[k]) k++;
+    if (a[i] !== b[k]) t++;
+    k++;
+  }
+  const m = matches;
+  const jaro = (m / a.length + m / b.length + (m - t / 2) / m) / 3;
+  let prefix = 0;
+  for (let i = 0; i < Math.min(4, a.length, b.length); i++) {
+    if (a[i] === b[i]) prefix++;
+    else break;
+  }
+  return jaro + prefix * 0.1 * (1 - jaro);
+}
+function tokenJaccard(a, b) {
+  const A = new Set(a.toLowerCase().split(/\W+/).filter(Boolean));
+  const B = new Set(b.toLowerCase().split(/\W+/).filter(Boolean));
+  if (!A.size || !B.size) return 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+// packages/core/src/recommend/title.ts
+var FUNCTION_TITLE = {
+  swe: /\b(software|engineer|developer|swe|sde|backend|frontend|full[- ]?stack|ml engineer|infrastructure|platform)\b/i,
+  pm: /\b(product manager|product lead|\bpm\b|head of product|product owner|associate product)\b/i,
+  ib: /\b(investment bank(ing|er)?|m&a|mergers|capital markets|leveraged finance|ecm|dcm|restructuring)\b/i,
+  consulting: /\b(consult(ant|ing)?|strategy|bain|mckinsey|bcg|boston consulting|deloitte|accenture|oliver wyman|kearney|engagement manager)\b/i,
+  data: /\b(data (scientist|analyst|engineer)|analytics|machine learning|ml|ai research|quant)\b/i,
+  design: /\b(designer|design lead|ux|product design|ui)\b/i,
+  finance: /\b(finance|fp&a|treasury|controller|accounting|private equity|hedge fund|asset management|wealth|credit|lending|underwriting)\b/i,
+  marketing: /\b(marketing|growth|brand|content|communications|demand gen)\b/i,
+  research: /\b(research|scientist|lab|phd|postdoc)\b/i,
+  vc: /\b(venture|vc|investor|principal|partner)\b/i,
+  ops: /\b(operations|ops|chief of staff|bizops|strategy & operations)\b/i
+};
+var FUNCTION_SEARCH_TITLE = {
+  swe: "Software Engineer",
+  pm: "Product Manager",
+  ib: "Investment Banking Analyst",
+  consulting: "Consultant",
+  data: "Data Scientist",
+  design: "Product Designer",
+  finance: "Financial Analyst",
+  marketing: "Marketing Manager",
+  research: "Research Scientist",
+  vc: "Venture Capital Investor",
+  ops: "Operations Associate"
+};
+var WORD_FORM = {
+  engineering: "engineer",
+  engineers: "engineer",
+  consulting: "consultant",
+  consultants: "consultant",
+  banking: "banker",
+  bank: "banker",
+  bankers: "banker",
+  management: "manager",
+  managers: "manager",
+  managing: "managing",
+  science: "scientist",
+  sciences: "scientist",
+  analytics: "analyst",
+  analysis: "analyst",
+  analysts: "analyst",
+  designer: "design",
+  designers: "design",
+  designing: "design",
+  marketer: "marketing",
+  researcher: "research",
+  researchers: "research",
+  strategist: "strategy",
+  strategic: "strategy",
+  financial: "finance",
+  trader: "trading",
+  traders: "trading",
+  products: "product",
+  developers: "developer",
+  development: "development",
+  investments: "investment",
+  investing: "investment",
+  operation: "operations",
+  internship: "intern",
+  interns: "intern",
+  programs: "program",
+  programme: "program",
+  technologies: "technology",
+  technical: "technology",
+  sales: "sales"
+};
+var NEAR = {
+  ml: ["ai", "data"],
+  ai: ["ml"],
+  ux: ["design", "ui"],
+  ui: ["design", "ux"],
+  design: ["ux", "ui"],
+  developer: ["engineer"],
+  engineer: ["developer"],
+  frontend: ["fullstack"],
+  backend: ["fullstack", "infrastructure", "platform"],
+  fullstack: ["frontend", "backend"],
+  investment: ["banker", "investor"],
+  investor: ["investment", "venture"],
+  venture: ["investor"],
+  strategy: ["consultant", "operations"],
+  operations: ["strategy"]
+};
+for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
+  Object.setPrototypeOf(table, null);
+
+// packages/core/src/recommend/wantToMeet.ts
+var ROLES = [
+  [/\b(co-?)?founders?\b/, "Founder"],
+  [/\brecruit(er|ers|ing)\b|\btalent (team|acquisition)\b/, "Recruiter"],
+  [/\b(pms|pm|apms?|product managers?|product people|product folks)\b/, "Product Manager"],
+  [/\b(software )?engineers?\b|\bswes?\b|\bdevelopers?\b/, "Software Engineer"],
+  [/\bdesigners?\b/, "Product Designer"],
+  [/\bdata scientists?\b/, "Data Scientist"],
+  [/\b(investment )?bankers?\b|\bib analysts?\b/, "Investment Banking Analyst"],
+  [/\bconsultants?\b/, "Consultant"],
+  [/\b(vcs?|venture capitalists?|investors?)\b/, "Investor"],
+  [/\btraders?\b/, "Trader"],
+  [/\bresearchers?\b|\bresearch scientists?\b/, "Research Scientist"],
+  [/\bmarketers?\b|\bmarketing (people|folks|managers?)\b/, "Marketing Manager"],
+  [/\banalysts?\b/, "Analyst"],
+  [/\bassociates?\b/, "Associate"],
+  [/\bpartners?\b/, "Partner"]
+];
+var ROLE_RE = new Map(ROLES.map(([re, title]) => [title, re]));
+var STOP = new Set(
+  `about above after again alumni also anyone anything area areas around because been being best better between both
+  career careers company companies could currently doing each early especially even ever every everyone field fields
+  folks from have help hope into just know learn like love maybe meet meeting more most much people person really
+  role roles same school some someone something space than that their them then there these they thing things this
+  those through want wants were what when where which while who whom with work working works would year years your
+  ahead team teams there here other others well folks firm firms industry industries kind kinds type types start
+  started starting someday likely talk talking chat chats coffee least ideally anybody`.split(/\s+/).filter(Boolean)
+);
+
+// packages/core/src/recommend/why.ts
+var CODE = {
+  referred: { kind: "warm_path", strength: 92, anchor: "tie" },
+  path: { kind: "warm_path", strength: 60 },
+  colleague: { kind: "colleague", strength: 86, anchor: "tie" },
+  alumni_target: { kind: "goal", strength: 95, anchor: "goal" },
+  alumni_field: { kind: "goal", strength: 92, anchor: "goal" },
+  target_company: { kind: "goal", strength: 85, anchor: "goal" },
+  role_industry: { kind: "goal", strength: 84, anchor: "goal" },
+  function_match: { kind: "goal", strength: 62 },
+  want_to_meet: { kind: "goal", strength: 80, anchor: "goal" },
+  shared_org_now: { kind: "past_employer", strength: 82, anchor: "goal" },
+  shared_org: { kind: "past_employer", strength: 75, anchor: "goal" },
+  mutuals: { kind: "mutuals", strength: 35 },
+  like_replied: { kind: "like", strength: 66 },
+  alumni: { kind: "school", strength: 58 },
+  warm: { kind: "history", strength: 45, anchor: "tie" },
+  like_reached: { kind: "like", strength: 50 },
+  resume_overlap: { kind: "like", strength: 40 },
+  location: { kind: "city", strength: 45 },
+  industry: { kind: "industry", strength: 40 },
+  second_degree: { kind: "mutuals", strength: 30 },
+  search: { kind: "search", strength: 20 }
+};
+for (const table of [CODE]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/recommend/score.ts
+var FUNCTION_HINT = {
+  ib: /\b(analyst|associate|banker)\b/i
+};
+for (const table of [FUNCTION_HINT]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/email/when.ts
+var ZONE_ABBR = {
+  ET: "America/New_York",
+  EST: "America/New_York",
+  EDT: "America/New_York",
+  CT: "America/Chicago",
+  CST: "America/Chicago",
+  CDT: "America/Chicago",
+  MT: "America/Denver",
+  MST: "America/Denver",
+  MDT: "America/Denver",
+  PT: "America/Los_Angeles",
+  PST: "America/Los_Angeles",
+  PDT: "America/Los_Angeles",
+  AKST: "America/Anchorage",
+  AKDT: "America/Anchorage",
+  HST: "Pacific/Honolulu",
+  GMT: "UTC",
+  UTC: "UTC",
+  BST: "Europe/London",
+  CET: "Europe/Paris",
+  CEST: "Europe/Paris",
+  IST: "Asia/Kolkata",
+  SGT: "Asia/Singapore",
+  JST: "Asia/Tokyo"
+};
+var ZONE_NAME = {
+  eastern: "America/New_York",
+  central: "America/Chicago",
+  mountain: "America/Denver",
+  pacific: "America/Los_Angeles"
+};
+var CITY_ZONE = {
+  "new york": "America/New_York",
+  nyc: "America/New_York",
+  boston: "America/New_York",
+  "washington dc": "America/New_York",
+  dc: "America/New_York",
+  philadelphia: "America/New_York",
+  atlanta: "America/New_York",
+  miami: "America/New_York",
+  toronto: "America/Toronto",
+  chicago: "America/Chicago",
+  austin: "America/Chicago",
+  dallas: "America/Chicago",
+  houston: "America/Chicago",
+  denver: "America/Denver",
+  phoenix: "America/Phoenix",
+  "los angeles": "America/Los_Angeles",
+  la: "America/Los_Angeles",
+  "san francisco": "America/Los_Angeles",
+  sf: "America/Los_Angeles",
+  "bay area": "America/Los_Angeles",
+  seattle: "America/Los_Angeles",
+  london: "Europe/London",
+  dublin: "Europe/Dublin",
+  paris: "Europe/Paris",
+  berlin: "Europe/Berlin",
+  amsterdam: "Europe/Amsterdam",
+  zurich: "Europe/Zurich",
+  singapore: "Asia/Singapore",
+  "hong kong": "Asia/Hong_Kong",
+  tokyo: "Asia/Tokyo",
+  sydney: "Australia/Sydney",
+  bangalore: "Asia/Kolkata",
+  bengaluru: "Asia/Kolkata",
+  mumbai: "Asia/Kolkata"
+};
+var CITY_ALT = Object.keys(CITY_ZONE).sort((a, b) => b.length - a.length).map((c) => c.replace(/ /g, "\\s+")).join("|");
+var CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, "i");
+var ZONE_ALT = `\\(?\\b(?:ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|AKST|AKDT|HST|GMT|UTC|BST|CET|CEST|IST|SGT|JST)\\)?(?![A-Za-z])|\\b(?:eastern|central|mountain|pacific)(?:\\s+(?:standard|daylight))?(?:\\s+time)?(?![a-z])|[A-Z][a-z]+\\/[A-Z][A-Za-z_]+(?:\\/[A-Z][A-Za-z_]+)?|\\b(?:${CITY_ALT})\\s+time\\b`;
+var TOKEN_RE = new RegExp(
+  [
+    // 1 m/d(/y)
+    "(?<mdy>(?<![\\d/.])(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?(?![\\d/]))",
+    // month name + day
+    "(?<mon>\\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?(?![\\d:a-z]))",
+    // day + month name
+    "(?<dmon>(?<![\\d/.:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?)",
+    // the 8th
+    "(?<ord>\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b)",
+    // the day named last: "later that day", "that afternoon", "the same day"
+    "(?<same>\\b(?:(?:later|earlier)\\s+(?:on\\s+|in\\s+)?)?(?:that|the\\s+same)\\s+(day|morning|afternoon|evening|night)\\b)",
+    // weekday
+    "(?<day>\\b(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\\b\\.?)",
+    // relative day
+    "(?<rel>\\b(today|tonight|tomorrow|tmrw|tmr|this\\s+(?:morning|afternoon|evening))\\b)",
+    // week scope: "next week", "the week after", "week after next"
+    "(?<week>\\b(?:(?:this\\s+coming|this|next|the\\s+following|following|the\\s+coming|coming)\\s+week|(?:the\\s+)?week\\s+after(?:\\s+(?:next|that))?)\\b)",
+    "(?<named>\\b(noon|midday|midnight)\\b)",
+    // clock time
+    "(?<time>(?<![\\d/:.$£€#])(\\d{1,2})(?::([0-5]\\d))?(?:\\s?(a\\.m\\.?|p\\.m\\.?|am|pm)(?![a-z])|([ap])(?![a-z]))?(-?ish|\\s?o'?clock)?(?![\\d/:%a-z]))",
+    `(?<zone>${ZONE_ALT})`,
+    "(?<part>\\b(?:in\\s+the\\s+)?(morning|afternoon|evening|night)\\b)",
+    "(?<mod>(?:\\b(?:any\\s?time\\s+|sometime\\s+)?(at|around|about|after|before|by|from|between|approx(?:imately)?)\\b)|@|~)",
+    "(?<range>\\s-\\s|-|\\b(?:to|through|thru|until|till|til|and)\\b)",
+    "(?<or>\\bor\\b|\\/)",
+    "(?<next>\\b(?:next|this(?:\\s+coming)?|coming)\\b)",
+    "(?<past>\\b(?:last|past|yesterday|ago|earlier|previous)\\b)",
+    "(?<conn>\\b(?:on|the|either|works?|my\\s+time|your\\s+time)\\b)"
+  ].join("|"),
+  "gi"
+);
+var NOT_TIME_AFTER = /^\s*(min(ute)?s?|hours?|hrs?|people|years?|yrs?|days?|weeks?|months?|percent|k\b|x\b|times\b|of\b|interns?|students?|questions?|projects?|teams?|slides?)/i;
+var COUNT_RANGE_AFTER = new RegExp(
+  `^\\s*(?:-|to|through|and|or)\\s*\\d{1,4}(?:\\.\\d+)?\\+?\\s*${NOT_TIME_AFTER.source.replace(/^\^\\s\*/, "")}`,
+  "i"
+);
+var CLAUSE_BREAK = /[.!?;\n,]|\b(?:but|however|though|although|instead|otherwise|whereas|while|so|how about|what about)\b/gi;
+var NEGATION_LEAD = "^\\s*(?:(?:so|well|honestly|actually|hey|hmm|and|or|ok|okay)[\\s,]+)*(?:why\\s+)?(?:can['’]?t|cannot|couldn['’]?t|wouldn['’]?t|won['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|aren['’]?t|wasn['’]?t)";
+var NEGATIVE_QUESTION = new RegExp(`${NEGATION_LEAD}\\s+(?:we|you|i|it|that|this|there|they)\\b`, "i");
+var NEGATIVE_QUESTION_BARE = new RegExp(`${NEGATION_LEAD}\\s*$`, "i");
+var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
+for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/style/card.ts
+var PLAIN = new Set(
+  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
+);
+var FILLER = new Set(
+  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
+    "|"
+  )
+);
+
+// packages/core/src/suggestions/calendar.ts
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
 );
 
 // packages/core/src/drafts/zone.ts
@@ -3444,8 +3700,8 @@ var STATES = [
   ["AK", "alaska", "America/Anchorage"],
   ["HI", "hawaii", "Pacific/Honolulu"]
 ];
-var BY_ABBR = new Map(STATES.map(([a, , z4]) => [a, z4]));
-var BY_NAME = new Map(STATES.map(([, n, z4]) => [n, z4]));
+var BY_ABBR = new Map(STATES.map(([a, , z7]) => [a, z7]));
+var BY_NAME = new Map(STATES.map(([, n, z7]) => [n, z7]));
 
 // packages/core/src/drafts/templates.ts
 var ROLE_VERBS = {
@@ -3573,6 +3829,874 @@ function messageHash(m) {
   return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
+// apps/web/src/zod.ts
+import { z as z2 } from "npm:zod@3.25.76/v4";
+z2.config({ jitless: true });
+
+// supabase/functions/_shared/providers/unipileResearch.ts
+var dateish = z2.union([z2.string(), z2.number(), z2.looseObject({})]).nullish();
+var unipileProfileSchema = z2.looseObject({
+  provider_id: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  summary: z2.string().nullish(),
+  location: z2.string().nullish(),
+  network_distance: z2.string().nullish(),
+  shared_connections_count: z2.number().nullish(),
+  websites: z2.array(z2.string()).nullish(),
+  /** a 1st-degree connection's contact details, as they chose to show them */
+  contact_info: z2.looseObject({ emails: z2.array(z2.string()).nullish(), phones: z2.array(z2.string()).nullish() }).nullish(),
+  work_experience: z2.array(
+    z2.looseObject({
+      position: z2.string().nullish(),
+      company: z2.string().nullish(),
+      location: z2.string().nullish(),
+      description: z2.string().nullish(),
+      current: z2.boolean().nullish(),
+      start: dateish,
+      end: dateish
+    })
+  ).nullish(),
+  education: z2.array(
+    z2.looseObject({
+      school: z2.string().nullish(),
+      degree: z2.string().nullish(),
+      field_of_study: z2.string().nullish(),
+      start: dateish,
+      end: dateish
+    })
+  ).nullish(),
+  throttled_sections: z2.array(z2.string()).nullish(),
+  follower_count: z2.number().nullish(),
+  connections_count: z2.number().nullish(),
+  // plan 21: who recommended whom (`linkedin_sections` recommendations_received / recommendations_given); the body of a
+  // recommendation is never kept, only the actor, a short caption and its year
+  recommendations: z2.looseObject({
+    received: z2.array(z2.looseObject({})).nullish(),
+    given: z2.array(z2.looseObject({})).nullish()
+  }).nullish()
+});
+var unipilePostSchema = z2.looseObject({
+  id: z2.string().nullish(),
+  social_id: z2.string().nullish(),
+  share_url: z2.string().nullish(),
+  text: z2.string().nullish(),
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish(),
+  is_repost: z2.boolean().nullish()
+});
+var unipilePostsSchema = z2.looseObject({
+  items: z2.array(unipilePostSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var idish = z2.union([z2.string(), z2.number()]).nullish();
+var actorish = z2.looseObject({ id: idish, provider_id: idish, member_id: idish }).nullish();
+var unipileActivityPostSchema = z2.looseObject({
+  id: idish,
+  social_id: idish,
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish(),
+  reaction_counter: z2.number().nullish(),
+  comment_counter: z2.number().nullish(),
+  is_repost: z2.boolean().nullish(),
+  repost_content: z2.looseObject({ author: actorish }).nullish(),
+  mentions: z2.array(z2.union([z2.string(), z2.looseObject({})])).nullish()
+});
+var unipileActivityPostsSchema = z2.looseObject({
+  items: z2.array(unipileActivityPostSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipileReactionSchema = z2.looseObject({
+  value: z2.string().nullish(),
+  post_id: idish,
+  post_urn: idish,
+  comment_id: idish,
+  author: z2.looseObject({ id: idish, provider_id: idish, type: z2.string().nullish() }).nullish()
+});
+var unipileReactionsSchema = z2.looseObject({
+  items: z2.array(unipileReactionSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipileUserCommentSchema = z2.looseObject({
+  id: idish,
+  post_id: idish,
+  post_urn: idish,
+  thread_id: idish,
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish()
+});
+var unipileUserCommentsSchema = z2.looseObject({
+  items: z2.array(unipileUserCommentSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipilePostCommentSchema = z2.looseObject({
+  id: idish,
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish(),
+  author_details: actorish
+});
+var unipilePostCommentsSchema = z2.looseObject({
+  items: z2.array(unipilePostCommentSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipileSearchItemSchema = z2.looseObject({
+  type: z2.string().nullish(),
+  id: z2.string().nullish(),
+  name: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  member_urn: z2.string().nullish(),
+  member_id: z2.string().nullish(),
+  provider_id: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  profile_url: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  network_distance: z2.string().nullish(),
+  location: z2.string().nullish(),
+  headline: z2.string().nullish()
+});
+var unipileSearchSchema = z2.looseObject({
+  items: z2.array(unipileSearchItemSchema).default([]),
+  cursor: z2.string().nullish(),
+  paging: z2.looseObject({ total_count: z2.number().nullish() }).nullish(),
+  config: z2.looseObject({ params: z2.record(z2.string(), z2.unknown()).nullish() }).nullish()
+});
+var unipileSearchParamsSchema = z2.looseObject({
+  items: z2.array(z2.looseObject({ id: z2.union([z2.string(), z2.number()]), title: z2.string().nullish() })).default([])
+});
+function cleanLinkedInUrl(url) {
+  if (!url) return void 0;
+  const m = url.match(/linkedin\.com\/(in|pub)\/([^/?#]+)/i);
+  if (!m) return void 0;
+  return `https://www.linkedin.com/in/${decodeURIComponent(m[2]).toLowerCase()}`;
+}
+function linkedInSlugOf(url) {
+  const clean2 = cleanLinkedInUrl(url);
+  return clean2 ? clean2.slice(clean2.lastIndexOf("/") + 1) : void 0;
+}
+
+// supabase/functions/_shared/providers/village.ts
+var VILLAGE_TOKEN_TTL_MS = 50 * 6e4;
+var scoreMetaSchema = z2.looseObject({ title: z2.string().nullish(), description: z2.string().nullish() });
+var profileSchema = z2.looseObject({
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  full_name: z2.string().nullish(),
+  linkedin_url: z2.string().nullish(),
+  headline: z2.string().nullish()
+});
+var summarySchema = z2.looseObject({
+  score: z2.number().nullish(),
+  score_label: z2.string().nullish(),
+  description: z2.string().nullish()
+}).nullish();
+var villagePathSchema = z2.looseObject({
+  degree: z2.number().nullish(),
+  summary: summarySchema,
+  starters: z2.array(
+    z2.looseObject({
+      profile: profileSchema.nullish(),
+      score: z2.number().nullish(),
+      is_current_user: z2.boolean().nullish()
+    })
+  ).nullish(),
+  introducer: z2.looseObject({
+    profile: profileSchema.nullish(),
+    score: z2.number().nullish(),
+    score_label: z2.string().nullish(),
+    score_meta: z2.array(scoreMetaSchema).nullish()
+  }).nullish(),
+  score_meta: z2.array(scoreMetaSchema).nullish()
+});
+var targetSchema = z2.looseObject({
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  full_name: z2.string().nullish(),
+  linkedin_url: z2.string().nullish(),
+  title: z2.string().nullish(),
+  id: z2.string().nullish()
+});
+function envelope(inner) {
+  return z2.union([z2.looseObject({ data: inner }).transform((x) => x.data), inner]);
+}
+var villagePersonPathsSchema = envelope(
+  z2.looseObject({
+    person: targetSchema.nullish(),
+    summary: summarySchema,
+    paths: z2.array(villagePathSchema).default([]),
+    count: z2.number().nullish()
+  })
+);
+var villageCompanyPathsSchema = envelope(
+  z2.looseObject({
+    company: z2.looseObject({
+      name: z2.string().nullish(),
+      domain: z2.string().nullish(),
+      linkedin_url: z2.string().nullish()
+    }).nullish(),
+    summary: summarySchema,
+    target_people: z2.array(
+      z2.looseObject({
+        target: targetSchema.nullish(),
+        paths: z2.array(villagePathSchema).default([]),
+        degree: z2.number().nullish()
+      })
+    ).default([])
+  })
+);
+var villageTokenSchema = envelope(
+  z2.looseObject({
+    token: z2.string(),
+    expires_in: z2.number().nullish(),
+    expires_at: z2.number().nullish()
+  })
+);
+
+// packages/core/src/search/companies.ts
+var MORE_SUFFIXES = /* @__PURE__ */ new Set([
+  "pvt",
+  "private",
+  "pty",
+  "bv",
+  "nv",
+  "oy",
+  "ab",
+  "srl",
+  "sas",
+  "spa",
+  "kk",
+  "kg",
+  "sarl",
+  "sro",
+  "ug",
+  "pte",
+  "sdn",
+  "bhd",
+  "tbk",
+  "ooo",
+  "zao",
+  "llc",
+  "inc",
+  "ltda",
+  "sa de cv",
+  "technologies",
+  "technology",
+  "labs",
+  "hq",
+  "ai",
+  "io",
+  "com"
+]);
+var NO_COMPANY = new Set(
+  "inc llc ltd ai labs stealth stealth startup stealth mode self self employed selfemployed freelance freelancer independent confidential various n a na none tbd startup company corp my own business own business".split(
+    " "
+  )
+);
+function orgKey(raw) {
+  let k = normalizeCompany(raw);
+  if (!k || NO_COMPANY.has(k) || /\bstealth\b/.test(k)) return "";
+  k = k.replace(/\.(com|ai|io|co|app|dev|xyz|so|gg|org|net)$/, "");
+  const parts = k.split(" ");
+  while (parts.length > 1 && MORE_SUFFIXES.has(parts[parts.length - 1])) parts.pop();
+  const key2 = parts.join(" ");
+  return NO_COMPANY.has(key2) ? "" : key2;
+}
+var PARENTS = {
+  instagram: "meta",
+  whatsapp: "meta",
+  oculus: "meta",
+  "reality labs": "meta",
+  youtube: "google",
+  deepmind: "google",
+  "google deepmind": "google",
+  waymo: "google",
+  verily: "google",
+  fitbit: "google",
+  alphabet: "google",
+  slack: "salesforce",
+  tableau: "salesforce",
+  mulesoft: "salesforce",
+  linkedin: "microsoft",
+  github: "microsoft",
+  "microsoft research": "microsoft",
+  "cash app": "block",
+  square: "block",
+  tidal: "block",
+  "amazon web services": "amazon",
+  twitch: "amazon",
+  "whole foods market": "amazon",
+  zappos: "amazon",
+  ring: "amazon",
+  "beats by dre": "apple",
+  tiktok: "bytedance",
+  "merrill lynch": "bank of america",
+  merrill: "bank of america",
+  "bofa securities": "bank of america",
+  "citadel securities": "citadel",
+  "nvidia research": "nvidia",
+  "ibm research": "ibm",
+  "red hat": "ibm",
+  aws: "amazon",
+  gs: "goldman sachs",
+  "marcus by goldman sachs": "goldman sachs",
+  "mckinsey digital": "mckinsey",
+  quantumblack: "mckinsey",
+  "deloitte consulting": "deloitte",
+  "deloitte digital": "deloitte",
+  "pwc strategy&": "pwc",
+  "strategy&": "pwc",
+  "ey parthenon": "ey",
+  kearney: "kearney",
+  "a16z crypto": "andreessen horowitz",
+  a16z: "andreessen horowitz"
+};
+var KIND_OF = {};
+var KIND_LISTS = [
+  [
+    "big_tech",
+    "google meta apple amazon microsoft netflix nvidia salesforce oracle ibm intel adobe uber airbnb linkedin bytedance tiktok tesla spacex palantir snap pinterest spotify shopify stripe openai anthropic databricks doordash instacart lyft dropbox atlassian coinbase robinhood twitter x cisco qualcomm amd samsung sony tencent alibaba baidu block paypal intuit workday servicenow snowflake".split(
+      " "
+    )
+  ],
+  [
+    "bank",
+    "jpmorgan chase|goldman sachs|morgan stanley|bank of america|citi|wells fargo|barclays|deutsche bank|ubs|credit suisse|hsbc|bnp paribas|rbc|rbc capital markets|td|td securities|bmo|jefferies|evercore|lazard|centerview|moelis|pjt partners|perella weinberg|guggenheim|houlihan lokey|william blair|piper sandler|raymond james|nomura|mizuho|mufg|santander|capital one|us bank|pnc|truist|state street|bny mellon|charles schwab|fidelity|vanguard|blackrock".split(
+      "|"
+    )
+  ],
+  [
+    "consulting",
+    "mckinsey|boston consulting group|bain|deloitte|pwc|ey|kpmg|accenture|oliver wyman|kearney|lek|l e k|roland berger|alixpartners|alvarez & marsal|booz allen hamilton|capgemini|zs|zs associates|huron|guidehouse|fti|cornerstone research|analysis group|charles river associates".split(
+      "|"
+    )
+  ],
+  [
+    "vc_firm",
+    "andreessen horowitz|sequoia capital|sequoia|accel|benchmark|greylock|kleiner perkins|lightspeed|index ventures|general catalyst|founders fund|khosla ventures|nea|bessemer venture|insight partners|tiger global|coatue|thrive capital|first round|first round capital|lux capital|8vc|felicis|redpoint|initialized|y combinator|techstars|500 global|sv angel|gv|google ventures|cowboy ventures|floodgate|pear vc|pear|kleiner|ivp|battery ventures|spark capital|union square ventures|craft ventures|neo|south park commons|contrary|dorm room fund|rough draft ventures|a16z".split(
+      "|"
+    )
+  ],
+  [
+    "pe",
+    "blackstone|kkr|apollo|carlyle|tpg|bain capital|warburg pincus|vista equity|thoma bravo|silver lake|advent international|hellman & friedman|general atlantic|cvc|eqt|permira|leonard green|clayton dubilier & rice|ares".split(
+      "|"
+    )
+  ],
+  [
+    "hedge_fund",
+    "citadel|jane street|two sigma|d e shaw|de shaw|bridgewater|millennium|point72|renaissance technologies|aqr|man group|elliott|tower research|hudson river trading|jump trading|optiver|imc|susquehanna|sig|drw|five rings|virtu|akuna|old mission|radix|xtx|squarepoint|balyasny|schonfeld".split(
+      "|"
+    )
+  ],
+  [
+    "government",
+    "nasa|nih|nsf|cdc|fbi|cia|nsa|darpa|department of defense|us army|us navy|us air force|white house|state department|federal reserve|sec|ftc|fda".split(
+      "|"
+    )
+  ],
+  [
+    "nonprofit",
+    "teach for america|peace corps|red cross|unicef|world bank|imf|gates foundation|wikimedia|mozilla|khan academy".split(
+      "|"
+    )
+  ]
+];
+for (const [kind, names] of KIND_LISTS) for (const n of names) KIND_OF[orgKey(n)] ??= kind;
+var INDUSTRY_WORDS = {
+  fintech: [
+    "fintech",
+    "payments",
+    "banking",
+    "lending",
+    "insurance",
+    "insurtech",
+    "neobank",
+    "credit",
+    "finance"
+  ],
+  ai: [
+    "ai",
+    "artificial intelligence",
+    "machine learning",
+    "ml",
+    "llm",
+    "generative ai",
+    "agents",
+    "ai agents",
+    "nlp",
+    "computer vision"
+  ],
+  climate: [
+    "climate",
+    "climate tech",
+    "clean energy",
+    "renewable",
+    "solar",
+    "carbon",
+    "energy",
+    "sustainability",
+    "battery",
+    "ev"
+  ],
+  health: [
+    "health",
+    "healthcare",
+    "health tech",
+    "digital health",
+    "medical",
+    "medtech",
+    "telehealth",
+    "clinic"
+  ],
+  bio: ["biotech", "bio", "biology", "drug discovery", "therapeutics", "genomics", "life sciences"],
+  crypto: ["crypto", "web3", "blockchain", "defi", "ethereum", "bitcoin", "solana"],
+  devtools: [
+    "developer tools",
+    "devtools",
+    "infrastructure",
+    "api",
+    "open source",
+    "devops",
+    "observability"
+  ],
+  edtech: ["edtech", "education", "learning", "tutoring"],
+  consumer: ["consumer", "social", "marketplace", "e commerce", "ecommerce", "retail", "d2c"],
+  enterprise: ["b2b", "saas", "enterprise", "productivity", "sales", "hr tech", "legal tech"],
+  hardware: [
+    "hardware",
+    "robotics",
+    "hard tech",
+    "manufacturing",
+    "semiconductors",
+    "drones",
+    "aerospace",
+    "space"
+  ],
+  security: ["security", "cybersecurity", "infosec", "identity", "fraud"],
+  defense: ["defense", "defence", "national security", "govtech", "dual use"],
+  gaming: ["gaming", "games", "esports"],
+  realestate: ["real estate", "proptech", "construction"],
+  media: ["media", "creator economy", "content", "entertainment", "music"]
+};
+for (const table of [PARENTS, KIND_OF, INDUSTRY_WORDS]) Object.setPrototypeOf(table, null);
+
+// supabase/functions/_shared/search/reading.ts
+import { z as z3 } from "npm:zod@3.25.76/v4";
+var personSchema = z3.object({
+  people: z3.array(
+    z3.object({
+      person: z3.string(),
+      facts: z3.array(
+        z3.object({
+          kind: z3.enum(["stage", "team_size", "focus", "signal"]),
+          value: z3.string(),
+          company: z3.string(),
+          quote: z3.string()
+        })
+      )
+    })
+  )
+});
+var companySchema = z3.object({
+  companies: z3.array(
+    z3.object({
+      company: z3.string(),
+      stage: z3.string(),
+      quote: z3.string(),
+      kind: z3.string(),
+      what: z3.string()
+    })
+  )
+});
+
+// packages/core/src/server/mappers.ts
+var u = (v) => v === null ? void 0 : v;
+function compact(o) {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) if (v !== void 0) out[k] = v;
+  return out;
+}
+function tieScoreFromRow(r) {
+  return {
+    score: r.score,
+    band: r.band,
+    explanation: r.explanation,
+    contributions: r.contributions,
+    features: r.features,
+    modelVersion: r.model_version
+  };
+}
+function storedPoolEntry(r) {
+  if (!r.connector_reason) return {};
+  return {
+    connectorReason: r.connector_reason,
+    connectorStrength: Number(r.connector_strength ?? 0),
+    ...r.connector_at ? { connectorAt: r.connector_at } : {}
+  };
+}
+function personFromRow(r, extra = {}) {
+  const emails = [
+    ...new Set(
+      [
+        r.primary_email,
+        ...(extra.identities ?? []).filter((i) => i.kind === "email").map((i) => i.value_norm)
+      ].filter((e) => !!e)
+    )
+  ];
+  const tie = extra.tieScore ? tieScoreFromRow(extra.tieScore) : void 0;
+  return compact({
+    id: r.id,
+    userId: r.user_id,
+    displayName: r.display_name,
+    firstName: r.first_name ?? "",
+    lastName: r.last_name ?? "",
+    nameNormalized: r.name_norm,
+    primaryEmail: u(r.primary_email),
+    emails,
+    linkedinUrl: u(r.linkedin_url),
+    linkedinSlug: u(r.linkedin_slug),
+    linkedinMemberId: u(r.linkedin_member_id),
+    headline: u(r.headline),
+    currentTitle: u(r.title),
+    currentOrganizationId: u(r.org_id),
+    currentOrganizationRaw: u(r.org_raw),
+    location: u(r.location),
+    photoUrl: u(r.photo_url),
+    school: u(r.school),
+    isAlumni: r.is_alumni,
+    relationshipType: r.relationship_type ?? "unknown",
+    strength: tie ? tie.score / 100 : r.strength,
+    strengthBreakdown: tie ? { raw: 0, recency: 0, counts: {}, tieScore: tie } : void 0,
+    tieScore: tie?.score,
+    tieBand: tie?.band,
+    tieExplanation: tie?.explanation,
+    firstSeenAt: u(r.first_seen_at),
+    lastInteractionAt: u(r.last_interaction_at),
+    interactionCount: extra.interactionCount ?? 0,
+    sources: r.sources,
+    isHuman: true,
+    hiddenAt: u(r.hidden_at),
+    doNotContact: r.do_not_contact || void 0,
+    private: r.private || void 0,
+    ...storedPoolEntry(r),
+    summary: u(r.summary),
+    tags: r.tags,
+    notes: u(r.notes),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  });
+}
+
+// supabase/functions/_shared/ingest/util.ts
+function iso2(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+async function loadSelf(db2, userId) {
+  const [u2] = await db2.sql`
+    select email, full_name, first_name, last_name, school, current_city, timezone, settings
+      from orbit.users where id = ${userId}::uuid`;
+  if (!u2) throw new Error("user not found");
+  let [self] = await db2.sql`
+    select id from orbit.people where user_id = ${userId}::uuid and is_self`;
+  if (!self) {
+    const name = u2.full_name ?? u2.email;
+    await db2.sql`
+      insert into orbit.people (user_id, is_self, display_name, first_name, last_name, name_norm, primary_email,
+                                sources, first_seen_at)
+      values (${userId}::uuid, true, ${name}, ${u2.first_name}, ${u2.last_name}, ${name.toLowerCase()},
+              ${u2.email}, ${["google"]}::text[], now())
+      on conflict (user_id) where is_self do nothing`;
+    [self] = await db2.sql`
+      select id from orbit.people where user_id = ${userId}::uuid and is_self`;
+  }
+  const ids = await db2.sql`
+    select kind, value_norm from orbit.person_identities
+     where user_id = ${userId}::uuid and person_id = ${self.id}::uuid`;
+  const emails = /* @__PURE__ */ new Set([normalizeEmail(u2.email)]);
+  const memberIds = /* @__PURE__ */ new Set();
+  for (const i of ids) {
+    if (i.kind === "email") emails.add(i.value_norm);
+    if (i.kind === "linkedin_member") memberIds.add(i.value_norm);
+  }
+  return {
+    userId,
+    selfId: self.id,
+    emails,
+    memberIds,
+    fullName: u2.full_name ?? "",
+    firstName: u2.first_name ?? (u2.full_name ?? "").split(" ")[0] ?? "",
+    school: u2.school,
+    currentCity: u2.current_city,
+    timezone: u2.timezone,
+    settings: u2.settings ?? {}
+  };
+}
+var PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
+  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.timezone, p.school, p.is_alumni,
+  p.photo_url, p.linkedin_url, p.linkedin_slug, p.linkedin_member_id, p.relationship_type, p.sources,
+  p.first_seen_at, p.last_interaction_at, p.strength, p.summary, p.tags, p.notes, p.do_not_contact, p.hidden_at,
+  p.merged_into, p.created_at, p.updated_at, p.deleted_at`;
+function toPerson(row, identities = []) {
+  const r = {
+    ...row,
+    first_seen_at: iso2(row.first_seen_at),
+    last_interaction_at: iso2(row.last_interaction_at),
+    hidden_at: iso2(row.hidden_at),
+    created_at: iso2(row.created_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
+    updated_at: iso2(row.updated_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
+    deleted_at: iso2(row.deleted_at),
+    strength: Number(row.strength ?? 0),
+    sources: row.sources ?? [],
+    tags: row.tags ?? []
+  };
+  return personFromRow(r, {
+    identities: identities.map((i) => ({ kind: i.kind, value_norm: i.value_norm }))
+  });
+}
+
+// supabase/functions/_shared/paths/externalCandidates.ts
+var EXTERNAL_CACHE_MS = 30 * 864e5;
+
+// supabase/functions/_shared/ingest/ties.ts
+var INTERACTION_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee"
+];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
+var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
+
+// supabase/functions/_shared/paths/hopEvidence.ts
+var HOP_CACHE_MS = 30 * 864e5;
+
+// supabase/functions/_shared/paths/find.ts
+var TIE_KIND_SET = new Set(TIE_KINDS);
+var RANKING_EVIDENCE_KEYS = [
+  "reciprocal",
+  "wBy",
+  "threads",
+  "events",
+  "messages",
+  "items",
+  "firstAt",
+  "lastAt",
+  "ongoing",
+  "current",
+  "toYear"
+];
+var slimKey = (k) => k === "current" ? `'current', case when jsonb_typeof(t.evidence->'current') = 'array'
+         then (select coalesce(jsonb_agg(0), '[]'::jsonb) from jsonb_array_elements(t.evidence->'current')) end` : `'${k}', t.evidence->'${k}'`;
+var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEYS.map(slimKey).join(", ")}))`;
+async function resolvePersonRef(db2, userId, p) {
+  const url = cleanLinkedInUrl(p.linkedinUrl);
+  const slug = linkedInSlugOf(url);
+  const [hit] = await db2.sql`
+    select p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
+       and ((${p.memberId ?? null}::text is not null and p.linkedin_member_id = ${p.memberId ?? null})
+         or (${slug ?? null}::text is not null and lower(p.linkedin_slug) = ${slug ?? null})
+         or (${url ?? null}::text is not null and lower(rtrim(p.linkedin_url, '/')) = ${url ?? null})
+         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
+                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p.memberId ?? ""})
+                       or (i.kind = 'linkedin_slug' and i.value_norm = ${slug ?? ""}))))
+     order by p.merged_into is null desc limit 1`;
+  if (hit) return hit.id;
+  const name = p.name.trim().toLowerCase();
+  if (!name) return null;
+  const byName = await db2.sql`
+    select id from orbit.people
+     where user_id = ${userId}::uuid and deleted_at is null and not is_self and lower(display_name) = ${name}
+     limit 2`;
+  return byName.length === 1 ? byName[0].id : null;
+}
+async function createPerson(db2, userId, p, source) {
+  const url = cleanLinkedInUrl(p.linkedinUrl);
+  const slug = linkedInSlugOf(url);
+  const name = p.name.trim() || slug || "Unknown";
+  const parsed2 = parseName(name);
+  const [first, ...rest] = name.split(/\s+/);
+  const [row] = await db2.sql`
+    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, title, org_raw, headline,
+                              location, linkedin_url, linkedin_slug, linkedin_member_id, primary_email, sources,
+                              first_seen_at)
+    values (${userId}::uuid, ${name}, ${parsed2.first || first || null}, ${parsed2.last || rest.join(" ") || null},
+            ${parsed2.normalized || name.toLowerCase()},
+            ${p.title ?? null}, ${p.org ?? null}, ${p.headline ?? null}, ${p.location ?? null}, ${url ?? null},
+            ${slug ?? null}, ${p.memberId ?? null}, ${p.email ? normalizeEmail(p.email) : null}, ${[source]}::text[],
+            now())
+    returning id`;
+  const id = row.id;
+  if (p.memberId)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'linkedin_member', ${p.memberId}, ${p.memberId}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  if (slug)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'linkedin_slug', ${slug}, ${url ?? slug}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  if (p.email)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'email', ${normalizeEmail(p.email)}, ${p.email}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  return id;
+}
+
+// packages/core/src/drafts/niche.ts
+var COMMON_FOLLOW_UP = 'Open by pointing back to the first note in a few words ("Following up on my note from last week about ..."), then who the student is and the real link in one clause written for someone who may not remember the first note ("I am a junior at UT studying finance"), never as if they should. Add one new, true line of context, stated and never asked: something of the student’s from the inputs the first note did not use (a role, a project, a result), or a fact about them from the facts. The only question in the message is the same ask, in one line. Plain words, short sentences. Never "just bumping this", "circling back", "bringing this to the top of your inbox" or "in case it got buried", and no guilt.';
+var NICHE_PLAYBOOKS = {
+  ib_coffee_chat: {
+    label: "an investment banking coffee chat",
+    first: 'Four to six short sentences. Open with the real link (same school or club, a referral, a shared employer) or one specific thing about their group. One line on who the student is, only the most relevant fact. Ask for 15 to 20 minutes by phone or Zoom to hear how they chose their group and what their first year has been like. Never a job, an interview, a referral, "openings" or a resume in a first message. Sign off with the full name.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
+    reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
+    thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.wallstreetoasis.com/forum/investment-banking/what-kind-of-networking-cold-emails-do-you-respond-to",
+      "https://banking-at-michigan.squarespace.com/s/Email-Guide-for-IB-Recruitment-2.pdf"
+    ]
+  },
+  consulting_coffee_chat: {
+    label: "a consulting coffee chat",
+    first: 'Four to six short sentences. Open with the real link (school, club, office city) or one specific thing about their practice or office. One line on who the student is. Ask for 15 to 20 minutes to hear how they chose the firm and their office or practice, and what their first year of staffing was like. Never a referral, an interview or "openings" in a first message.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
+    thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.preplounge.com/en/blog/finance/investment-banking/interview/cold-email-ib"
+    ]
+  },
+  finance_coffee_chat: {
+    label: "a coffee chat in private equity, venture or trading",
+    first: "Four to six short sentences. The real link or one specific thing about their firm or a deal or post of theirs. One line on who the student is. Ask for 15 to 20 minutes on how they made the move into their seat and what the work is really like. Never a job or a referral in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [60, 120],
+    sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
+  },
+  tech_recruiting: {
+    label: "a recruiting chat with an engineer, PM or designer",
+    first: "Three to five sentences. The real link or one specific thing about their team or product. One line of proof about the student (something they built, with a result, or a link) rather than adjectives. Ask for 15 minutes on what the team owns and how they got there. Never a referral to a stranger in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [50, 110],
+    sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
+  },
+  startup_job: {
+    label: "a note to a startup about a role it is hiring for now",
+    first: `Direct and concrete, 60 to 130 words. Name the role (from the topic or facts) and one specific thing about the product or a recent post or launch, with the student's own short reaction to it (what it made them think, never a summary). Proof of work is the heart of it: the student's strongest project or job from the inputs, by name, with what it did and its number or result and the tools used, in one or two plain sentences, and its link when the inputs give one (a GitHub or portfolio link goes in as it is). Never "I can share what I have built": show it. One line on why this company now, tied to the student. The ask: a short call about the role, or the best way to be considered. Subject names the role and the proof in a few words ("Backend intern: Go retry queue, 80% fewer failures"). Interest in the open role is welcome here; never "any openings?", never a referral ask to a stranger, never "passionate about startups".`,
+    followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
+    reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
+    thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
+    firstWords: [60, 130],
+    sources: [
+      "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
+      "https://nextplayso.substack.com/p/extremely-practical-advice-for-getting",
+      "https://www.colinkeeley.com/blog/cold-email-your-way-into-an-internshipjob-at-any-startup"
+    ]
+  },
+  research_position: {
+    label: "an undergraduate asking about a place in a lab",
+    first: 'Formal and warm: "Dear Professor X" (a PhD student or postdoc by first name). 80 to 180 words in two or three short paragraphs. Name one specific paper or project of theirs from the facts and one honest sentence on what drew the student to it, never a copied summary. Their year and major, the relevant coursework or skills, any lab or project experience, or plainly that they are new and eager to learn. Their availability (hours a week, which terms) when the inputs give it. One ask, a single question: whether there might be a place for an undergraduate in the lab (to a PhD student or postdoc: whether they would have 15 minutes to talk about getting started). Never two questions joined by "or". Offer to send a CV and transcript; never say they are attached. Never flattery, never asking about pay first. Subject names the research area and that they are an undergraduate.',
+    followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
+    reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
+    thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
+    firstWords: [80, 180],
+    sources: [
+      "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
+      "https://exl.cns.utexas.edu/do-research/find-research-lab/how-reach-out-professors",
+      "https://our.unc.edu/find/emails-to-faculty/",
+      "https://pcur.princeton.edu/2025/04/21/cracking-cold-emails-reaching-out-to-professors-in-a-way-that-works/"
+    ]
+  },
+  research_collaboration: {
+    label: "a researcher proposing a collaboration",
+    first: 'Precise and collegial, 50 to 150 words. One specific question about their paper and the overlap with the student’s own work, named concretely. The ask: a 20 minute call to compare notes, or whether they would be open to it. Never flattery, never a vague "let’s collaborate".',
+    followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
+    thankYou: "After the call: the one idea agreed on and the next step with its owner.",
+    firstWords: [50, 150],
+    sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
+  },
+  fundraising: {
+    label: "a founder writing to an investor",
+    first: 'Crisp, numbers first: two lines on what the company does and why now, one line of traction only if the inputs give one, then "would you be open to a look?" Never a valuation, a fake deadline or the whole pitch.',
+    followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
+    thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/fundraising.md"]
+  },
+  sales: {
+    label: "a first sales note",
+    first: 'Short and concrete: the trigger or a specific observation about them, what the product does for people like them in plain words with one result if the inputs give one, then "worth a quick look?" with an out.',
+    followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots. No feature list.",
+    thankYou: "After the call: the one problem they named and the next step.",
+    firstWords: [40, 90],
+    sources: ["packages/core/src/knowledge/sales.md"]
+  },
+  hiring: {
+    label: "a founder recruiting someone",
+    first: 'Direct and respectful of their current job: why them (something they built or did), the company and stage and the one thing that makes the role interesting, then "open to hearing about it?"',
+    followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked and offer times from the free slots.",
+    thankYou: "After the call: thank them and the next step.",
+    firstWords: [50, 110],
+    sources: ["packages/core/src/knowledge/hiring.md"]
+  },
+  advice: {
+    label: "asking someone for advice",
+    first: 'Warm and humble: the real link, the one question only this person can answer, and 15 to 20 minutes with an easy out. Never "any advice you have", never "be my mentor".',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
+    thankYou: "Within a day: what they said and what the student will do with it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/advice.md"]
+  },
+  cofounder: {
+    label: "looking for a co-founder",
+    first: "Peer to peer: what the student is building and why, why this person (what they built or spent years inside), and 20 minutes to compare notes on the problem. Never equity or titles.",
+    followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots.",
+    thankYou: "After the call: the one thing to try next and who does it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/cofounder.md"]
+  },
+  community: {
+    label: "an invitation to an event or group",
+    first: "Friendly and concrete: the named event or group with the date and place, who else is coming if the inputs say so, why this person would add something, and a plain invitation.",
+    followUp: "Closer to the date, one line with the details and the invitation again.",
+    reply: "Confirm the details they asked about.",
+    thankYou: "After the event: thank them for coming and one thing from it.",
+    firstWords: [40, 100],
+    sources: ["packages/core/src/knowledge/community.md"]
+  },
+  general: {
+    label: "a networking message",
+    first: "The real link or one specific thing about them, one line on who the student is, and one small, clear ask with an easy out.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/etiquette.md"]
+  }
+};
+
 // packages/core/src/linkedin/afterAccept.ts
 var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
 var DRAFT_ACCEPTED = "linkedin_accepted";
@@ -3600,12 +4724,89 @@ function clockWords(at2, timeZone) {
   return at2.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
 }
 
-// supabase/functions/_shared/rows.ts
-function iso(v) {
-  if (v === null || v === void 0 || v === "") return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
+// packages/core/src/labels.ts
+var FUNCTION_LABELS = {
+  swe: "Software engineering",
+  pm: "Product management",
+  ib: "Investment banking",
+  consulting: "Consulting",
+  data: "Data science and ML",
+  design: "Product design",
+  finance: "Finance",
+  marketing: "Marketing",
+  research: "Research",
+  vc: "Venture capital",
+  ops: "Operations"
+};
+var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
+for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/pipeline/transitions.ts
+var ACTIVE_STAGES = [
+  "identified",
+  "warming",
+  "outreach_sent",
+  "replied",
+  "scheduling",
+  "scheduled",
+  "completed",
+  "followed_up",
+  "nurturing"
+];
+var CLOSED_STAGES = ["declined", "no_response", "archived"];
+var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
+
+// packages/core/src/suggestions/rules.ts
+var TOUCH_WORDS = {
+  meeting: "met",
+  note: "met",
+  email_in: "emailed",
+  email_out: "emailed",
+  linkedin_in: "messaged on LinkedIn",
+  linkedin_out: "messaged on LinkedIn",
+  text_in: "texted",
+  text_out: "texted",
+  linkedin_connected: "connected on LinkedIn",
+  linkedin_engaged: "engaged on LinkedIn",
+  linkedin_comment_in: "were in touch on LinkedIn",
+  linkedin_comment_out: "commented on their LinkedIn posts",
+  linkedin_reaction_in: "engaged on LinkedIn",
+  manual_log: "were in touch",
+  email_cc: "were on the same email thread",
+  intro_observed: "were in touch"
+};
+var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
+var QUIET_DAY_KINDS = [
+  ...HARD_URGENT,
+  "schedule_propose",
+  "action_item_reminder",
+  "warm_up_engage"
+];
+for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/safety/linkedinPace.ts
+var LINKEDIN_PACE = {
+  /** seconds between two messages: a random point in this range */
+  gapSec: { min: 45, max: 120 },
+  /** after this many messages in a row, a longer pause */
+  run: 10,
+  /** the longer pause, in seconds */
+  breakSec: { min: 5 * 60, max: 10 * 60 },
+  /** the student's daytime, in their own time zone */
+  day: { start: { hour: 9, minute: 0 }, end: { hour: 20, minute: 0 } },
+  /** jitter on the morning's first send, in seconds, so a day never starts on the minute */
+  morningJitterSec: 12 * 60,
+  /** connection requests with a note a day, paced: their own day, lower than the messages' */
+  invitesPerDay: 5,
+  /** how long the student's one click approves the messages it listed */
+  approvalDays: 14
+};
+
+// packages/core/src/safety/pacing.ts
+var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
+
+// supabase/functions/_shared/compose/compose.ts
+import { z as z6 } from "npm:zod@3.25.76/v4";
 
 // supabase/functions/_shared/zones.ts
 function validZone(tz) {
@@ -3814,148 +5015,46 @@ async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") 
     values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
 }
 
-// supabase/functions/_shared/ingest/chatTimes.ts
-var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
-var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
-var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
-var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
-var timesSql = (messages, chatsWhere) => `
-  with m as (${messages}),
-  x as (
-    select c.id, c.stage,
-           ${at("lastInboundAt")} as had_in,
-           ${at("lastOutboundAt")} as had_out,
-           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
-           greatest(
-             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
-             (select max(d.sent_at) from orbit.drafts d
-               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
-           least(
-             ${at("firstOutreachAt")},
-             ${at("introducedAt")},
-             ${at("lastOutboundAt")},
-             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
-                 and m.sent_at >= c.created_at - interval '14 days'),
-             (select min(d.sent_at) from orbit.drafts d
-               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
-                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
-             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
-      from orbit.chats c
-     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
-  ),
-  y as (
-    select x.id,
-           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
-                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
-           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
-      from x
-  )
-  update orbit.chats c set data = c.data
-         || case when y.new_in is null then '{}'::jsonb
-                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
-         || case when y.new_out is null then '{}'::jsonb
-                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
-    from y
-   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
-  returning c.id`;
-var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
-var BY_THREADS = timesSql(
-  `select ${COLUMNS} from orbit.messages m
-    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
-  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
-                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
-);
-var BY_CHATS = timesSql(
-  `select ${COLUMNS} from orbit.messages m
-    where m.user_id = $1::uuid and not m.is_automated
-      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
-        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
-  "c.id = any($5::uuid[])"
-);
-var LINK_THREADS = `
-  update orbit.threads t set chat_id = l.chat_id
-    from (select distinct on (t2.id) t2.id, d.chat_id
-            from orbit.threads t2
-            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
-                               and d.channel = t2.provider
-           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
-             and d.status = 'sent' and d.chat_id is not null
-           order by t2.id, d.sent_at desc) l
-   where t.id = l.id and t.chat_id is null`;
-async function keepChatTimes(db2, userId, scope) {
-  const byThreads = "threadIds" in scope;
-  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
-  if (!ids.length) return [];
-  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
-  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
-    userId,
-    ISO_LIKE,
-    [...AWAITING_FIRST_REPLY],
-    ISO_FORMAT,
-    ids
-  ]);
-  return rows.map((r) => r.id);
-}
-async function keepChatTimesQuietly(db2, userId, scope) {
-  try {
-    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
-  } catch (e) {
-    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
-    return [];
-  }
-}
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
 
-// packages/core/src/entity/notPerson.ts
-import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
+// packages/core/src/style/voice.ts
+var VOICE_NOTES_MAX = 8;
+var GLUE = new Set(
+  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
+    " "
+  )
+);
+var VOICE_DISTILL_SYSTEM = [
+  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
+  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
+  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
+  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
+  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
+].join("\n");
+var VOICE_JUDGE_SYSTEM = [
+  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
+  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
+  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
+].join("\n");
+
+// supabase/functions/_shared/voice/voice.ts
+import { z as z5 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/memory/memory.ts
+import { z as z4 } from "npm:zod@3.25.76/v4";
 
 // packages/core/src/entity/resolve.ts
 import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
-
-// packages/core/src/text/jaro.ts
-function jaroWinkler(a, b) {
-  if (a === b) return 1;
-  if (!a.length || !b.length) return 0;
-  const matchDistance = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
-  const aMatches = new Array(a.length).fill(false);
-  const bMatches = new Array(b.length).fill(false);
-  let matches = 0;
-  for (let i = 0; i < a.length; i++) {
-    const start = Math.max(0, i - matchDistance);
-    const end = Math.min(i + matchDistance + 1, b.length);
-    for (let j = start; j < end; j++) {
-      if (bMatches[j] || a[i] !== b[j]) continue;
-      aMatches[i] = true;
-      bMatches[j] = true;
-      matches++;
-      break;
-    }
-  }
-  if (!matches) return 0;
-  let t = 0;
-  let k = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (!aMatches[i]) continue;
-    while (!bMatches[k]) k++;
-    if (a[i] !== b[k]) t++;
-    k++;
-  }
-  const m = matches;
-  const jaro = (m / a.length + m / b.length + (m - t / 2) / m) / 3;
-  let prefix = 0;
-  for (let i = 0; i < Math.min(4, a.length, b.length); i++) {
-    if (a[i] === b[i]) prefix++;
-    else break;
-  }
-  return jaro + prefix * 0.1 * (1 - jaro);
-}
-function tokenJaccard(a, b) {
-  const A = new Set(a.toLowerCase().split(/\W+/).filter(Boolean));
-  const B = new Set(b.toLowerCase().split(/\W+/).filter(Boolean));
-  if (!A.size || !B.size) return 0;
-  let inter = 0;
-  for (const x of A) if (B.has(x)) inter++;
-  return inter / (A.size + B.size - inter);
-}
 
 // packages/core/src/entity/doubleMetaphone.ts
 var vowels = /[AEIOUY]/;
@@ -5161,8 +6260,8 @@ function computeFeatures(inc, cand, ctx) {
   };
 }
 function scoreFeatures(f, w = RESOLVE_WEIGHTS) {
-  const z4 = w.bias + w.name_sim * f.name_sim + w.last_sim * f.last_sim + w.org_match * f.org_match + w.title_sim * f.title_sim + w.email_name_sim * f.email_name_sim + w.domain_org_match * f.domain_org_match + w.school_match * f.school_match + w.firstNameVariant * f.firstNameVariant;
-  return sigmoid(z4);
+  const z7 = w.bias + w.name_sim * f.name_sim + w.last_sim * f.last_sim + w.org_match * f.org_match + w.title_sim * f.title_sim + w.email_name_sim * f.email_name_sim + w.domain_org_match * f.domain_org_match + w.school_match * f.school_match + w.firstNameVariant * f.firstNameVariant;
+  return sigmoid(z7);
 }
 function addressOnlyScore(f) {
   if (f.email_name_sim >= 1 && f.domain_org_match >= 0.8) return 0.93;
@@ -5420,7 +6519,219 @@ function sameMailboxOtherName(owner, incName, people, ctx) {
   return out;
 }
 
+// supabase/functions/_shared/memory/memory.ts
+var MEMORY_SYSTEM = [
+  'Extract durable facts worth remembering for future conversations: preferences, constraints, details of goals, outcomes, and facts about specific people. Skip small talk and anything already in <known>. Each memory ≤ 200 characters, in third person about the user ("Prefers morning calls").',
+  `Return {"memories": [{kind, text, person_name|null, importance: 0..1, quote}]}; quote must be the user's own words.`
+].join("\n");
+var memorySchema = z4.object({
+  memories: z4.array(
+    z4.object({
+      kind: z4.enum(["preference", "constraint", "goal_detail", "outcome", "person_fact", "note"]),
+      text: z4.string(),
+      person_name: z4.string().nullable(),
+      importance: z4.number(),
+      quote: z4.string()
+    })
+  )
+});
+
+// supabase/functions/_shared/voice/voice.ts
+var text = (max) => z5.string().max(max);
+var list = (n, max) => z5.array(text(max)).max(n);
+var StyleCardS = z5.object({
+  greetingPatterns: list(6, 80),
+  signoffs: list(6, 160),
+  formality: z5.number().min(0).max(1),
+  avgSentenceWords: z5.number().min(0).max(200),
+  avgMessageWords: z5.number().min(0).max(2e3),
+  contractions: z5.boolean(),
+  exclamationsPerMessage: z5.number().min(0).max(50),
+  emoji: z5.boolean(),
+  characteristicPhrases: list(12, 120),
+  avoid: list(50, 120),
+  notes: text(4e3),
+  builtFromCount: z5.number().int().min(0).max(1e6),
+  version: z5.number().int().min(0).max(1e3),
+  sources: z5.partialRecord(z5.enum(["email", "linkedin", "orbit", "pasted"]), z5.number().int().min(0)).optional(),
+  custom: z5.boolean().optional()
+});
+var DistillS = z5.object({
+  notes: z5.array(
+    z5.object({
+      text: z5.string().max(400),
+      // "" when the note is not about one phrase
+      avoid: z5.string().max(200),
+      evidence: z5.array(z5.string().max(80)).max(40)
+    })
+  ).max(VOICE_NOTES_MAX * 2)
+});
+
+// supabase/functions/_shared/compose/compose.ts
+var introPairSchema = z6.object({ request: composeSchema, blurb: composeSchema });
+
+// supabase/functions/_shared/providers/unipileSync.ts
+var when = z2.union([z2.string(), z2.number()]).nullish();
+var unipileMeSchema = z2.looseObject({
+  provider_id: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish()
+});
+var unipileRelationSchema = z2.looseObject({
+  member_id: z2.string().nullish(),
+  member_urn: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  profile_picture_url: z2.string().nullish(),
+  created_at: when
+});
+var unipileChatSchema = z2.looseObject({
+  id: z2.string(),
+  type: z2.union([z2.number(), z2.string()]).nullish(),
+  name: z2.string().nullish(),
+  attendee_provider_id: z2.string().nullish(),
+  timestamp: when,
+  content_type: z2.string().nullish()
+});
+var unipileAttendeeSchema = z2.looseObject({
+  id: z2.string().nullish(),
+  provider_id: z2.string().nullish(),
+  name: z2.string().nullish(),
+  is_self: z2.union([z2.number(), z2.boolean()]).nullish(),
+  profile_url: z2.string().nullish(),
+  picture_url: z2.string().nullish(),
+  specifics: z2.looseObject({ occupation: z2.string().nullish(), location: z2.string().nullish() }).nullish()
+});
+var unipileMessageSchema = z2.looseObject({
+  id: z2.string(),
+  chat_id: z2.string().nullish(),
+  sender_id: z2.string().nullish(),
+  sender_attendee_id: z2.string().nullish(),
+  text: z2.string().nullish(),
+  timestamp: when,
+  is_sender: z2.union([z2.number(), z2.boolean()]).nullish(),
+  is_event: z2.union([z2.number(), z2.boolean()]).nullish(),
+  hidden: z2.union([z2.number(), z2.boolean()]).nullish(),
+  deleted: z2.union([z2.number(), z2.boolean()]).nullish()
+});
+var unipileSearchItemSchema2 = z2.looseObject({
+  id: z2.string().nullish(),
+  name: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  location: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  profile_url: z2.string().nullish(),
+  profile_picture_url: z2.string().nullish(),
+  network_distance: z2.union([z2.string(), z2.number()]).nullish(),
+  shared_connections_count: z2.number().nullish()
+});
+function unipileTime(v) {
+  if (v === null || v === void 0 || v === "") return void 0;
+  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(v) ? new Date(Number(v)) : new Date(v);
+  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
+}
+function parseHeadline(headline) {
+  const r = roleFromHeadline(headline ?? void 0);
+  return { title: r.title, company: r.org };
+}
+
+// supabase/functions/_shared/ingest/chatTimes.ts
+var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
+var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
+var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
+var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
+var timesSql = (messages, chatsWhere) => `
+  with m as (${messages}),
+  x as (
+    select c.id, c.stage,
+           ${at("lastInboundAt")} as had_in,
+           ${at("lastOutboundAt")} as had_out,
+           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
+           greatest(
+             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
+             (select max(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
+           least(
+             ${at("firstOutreachAt")},
+             ${at("introducedAt")},
+             ${at("lastOutboundAt")},
+             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
+                 and m.sent_at >= c.created_at - interval '14 days'),
+             (select min(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
+                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
+             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
+      from orbit.chats c
+     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
+  ),
+  y as (
+    select x.id,
+           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
+                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
+           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
+      from x
+  )
+  update orbit.chats c set data = c.data
+         || case when y.new_in is null then '{}'::jsonb
+                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
+         || case when y.new_out is null then '{}'::jsonb
+                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
+    from y
+   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
+  returning c.id`;
+var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
+var BY_THREADS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
+  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
+                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
+);
+var BY_CHATS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and not m.is_automated
+      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
+        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
+  "c.id = any($5::uuid[])"
+);
+var LINK_THREADS = `
+  update orbit.threads t set chat_id = l.chat_id
+    from (select distinct on (t2.id) t2.id, d.chat_id
+            from orbit.threads t2
+            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
+                               and d.channel = t2.provider
+           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
+             and d.status = 'sent' and d.chat_id is not null
+           order by t2.id, d.sent_at desc) l
+   where t.id = l.id and t.chat_id is null`;
+async function keepChatTimes(db2, userId, scope) {
+  const byThreads = "threadIds" in scope;
+  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
+  if (!ids.length) return [];
+  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
+  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
+    userId,
+    ISO_LIKE,
+    [...AWAITING_FIRST_REPLY],
+    ISO_FORMAT,
+    ids
+  ]);
+  return rows.map((r) => r.id);
+}
+async function keepChatTimesQuietly(db2, userId, scope) {
+  try {
+    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
+  } catch (e) {
+    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
 // packages/core/src/entity/notPerson.ts
+import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
 var STRONG_SIGNALS = /* @__PURE__ */ new Set([
   "bulk_address",
   "role_address",
@@ -5687,78 +6998,6 @@ var ADMIN_PURPOSE = new RegExp(
   "u"
 );
 
-// packages/core/src/style/voice.ts
-var VOICE_NOTES_MAX = 8;
-var GLUE = new Set(
-  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
-    " "
-  )
-);
-var VOICE_DISTILL_SYSTEM = [
-  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
-  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
-  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
-  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
-  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
-].join("\n");
-var VOICE_JUDGE_SYSTEM = [
-  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
-  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
-  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
-].join("\n");
-
-// supabase/functions/_shared/voice/voice.ts
-import { z as z3 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/memory/memory.ts
-import { z as z2 } from "npm:zod@3.25.76/v4";
-var MEMORY_SYSTEM = [
-  'Extract durable facts worth remembering for future conversations: preferences, constraints, details of goals, outcomes, and facts about specific people. Skip small talk and anything already in <known>. Each memory ≤ 200 characters, in third person about the user ("Prefers morning calls").',
-  `Return {"memories": [{kind, text, person_name|null, importance: 0..1, quote}]}; quote must be the user's own words.`
-].join("\n");
-var memorySchema = z2.object({
-  memories: z2.array(
-    z2.object({
-      kind: z2.enum(["preference", "constraint", "goal_detail", "outcome", "person_fact", "note"]),
-      text: z2.string(),
-      person_name: z2.string().nullable(),
-      importance: z2.number(),
-      quote: z2.string()
-    })
-  )
-});
-
-// supabase/functions/_shared/voice/voice.ts
-var text = (max) => z3.string().max(max);
-var list = (n, max) => z3.array(text(max)).max(n);
-var StyleCardS = z3.object({
-  greetingPatterns: list(6, 80),
-  signoffs: list(6, 160),
-  formality: z3.number().min(0).max(1),
-  avgSentenceWords: z3.number().min(0).max(200),
-  avgMessageWords: z3.number().min(0).max(2e3),
-  contractions: z3.boolean(),
-  exclamationsPerMessage: z3.number().min(0).max(50),
-  emoji: z3.boolean(),
-  characteristicPhrases: list(12, 120),
-  avoid: list(50, 120),
-  notes: text(4e3),
-  builtFromCount: z3.number().int().min(0).max(1e6),
-  version: z3.number().int().min(0).max(1e3),
-  sources: z3.partialRecord(z3.enum(["email", "linkedin", "orbit", "pasted"]), z3.number().int().min(0)).optional(),
-  custom: z3.boolean().optional()
-});
-var DistillS = z3.object({
-  notes: z3.array(
-    z3.object({
-      text: z3.string().max(400),
-      // "" when the note is not about one phrase
-      avoid: z3.string().max(200),
-      evidence: z3.array(z3.string().max(80)).max(40)
-    })
-  ).max(VOICE_NOTES_MAX * 2)
-});
-
 // supabase/functions/_shared/queue.ts
 var KIND_QUEUE = {
   "send.draft": "orbit_send",
@@ -5863,9 +7102,9 @@ var identityKind = (p) => `${p}_id`;
 var sourceAccount = (p, id) => `${p}:${id}`;
 
 // supabase/functions/_shared/social/graph.ts
-var DAY2 = 864e5;
-var GRAPH_KEEP_MS = 30 * DAY2;
-var LIST_FRESH_MS = 7 * DAY2;
+var DAY3 = 864e5;
+var GRAPH_KEEP_MS = 30 * DAY3;
+var LIST_FRESH_MS = 7 * DAY3;
 async function loadAccounts(db2, platform, ids) {
   if (!ids.length) return /* @__PURE__ */ new Map();
   const rows = await db2.sql`
@@ -5920,153 +7159,6 @@ var TAKEN_FIELDS = [
 var KEPT_FIELDS = [...TAKEN_FIELDS, "sources", "first_seen_at", "last_interaction_at"];
 var pick = (row, keys) => Object.fromEntries(keys.map((k) => [k, row[k] ?? null]));
 
-// packages/core/src/server/mappers.ts
-var u = (v) => v === null ? void 0 : v;
-function compact(o) {
-  const out = {};
-  for (const [k, v] of Object.entries(o)) if (v !== void 0) out[k] = v;
-  return out;
-}
-function tieScoreFromRow(r) {
-  return {
-    score: r.score,
-    band: r.band,
-    explanation: r.explanation,
-    contributions: r.contributions,
-    features: r.features,
-    modelVersion: r.model_version
-  };
-}
-function storedPoolEntry(r) {
-  if (!r.connector_reason) return {};
-  return {
-    connectorReason: r.connector_reason,
-    connectorStrength: Number(r.connector_strength ?? 0),
-    ...r.connector_at ? { connectorAt: r.connector_at } : {}
-  };
-}
-function personFromRow(r, extra = {}) {
-  const emails = [
-    ...new Set(
-      [
-        r.primary_email,
-        ...(extra.identities ?? []).filter((i) => i.kind === "email").map((i) => i.value_norm)
-      ].filter((e) => !!e)
-    )
-  ];
-  const tie = extra.tieScore ? tieScoreFromRow(extra.tieScore) : void 0;
-  return compact({
-    id: r.id,
-    userId: r.user_id,
-    displayName: r.display_name,
-    firstName: r.first_name ?? "",
-    lastName: r.last_name ?? "",
-    nameNormalized: r.name_norm,
-    primaryEmail: u(r.primary_email),
-    emails,
-    linkedinUrl: u(r.linkedin_url),
-    linkedinSlug: u(r.linkedin_slug),
-    linkedinMemberId: u(r.linkedin_member_id),
-    headline: u(r.headline),
-    currentTitle: u(r.title),
-    currentOrganizationId: u(r.org_id),
-    currentOrganizationRaw: u(r.org_raw),
-    location: u(r.location),
-    photoUrl: u(r.photo_url),
-    school: u(r.school),
-    isAlumni: r.is_alumni,
-    relationshipType: r.relationship_type ?? "unknown",
-    strength: tie ? tie.score / 100 : r.strength,
-    strengthBreakdown: tie ? { raw: 0, recency: 0, counts: {}, tieScore: tie } : void 0,
-    tieScore: tie?.score,
-    tieBand: tie?.band,
-    tieExplanation: tie?.explanation,
-    firstSeenAt: u(r.first_seen_at),
-    lastInteractionAt: u(r.last_interaction_at),
-    interactionCount: extra.interactionCount ?? 0,
-    sources: r.sources,
-    isHuman: true,
-    hiddenAt: u(r.hidden_at),
-    doNotContact: r.do_not_contact || void 0,
-    private: r.private || void 0,
-    ...storedPoolEntry(r),
-    summary: u(r.summary),
-    tags: r.tags,
-    notes: u(r.notes),
-    createdAt: r.created_at,
-    updatedAt: r.updated_at
-  });
-}
-
-// supabase/functions/_shared/ingest/util.ts
-function iso2(v) {
-  if (v === null || v === void 0 || v === "") return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-async function loadSelf(db2, userId) {
-  const [u2] = await db2.sql`
-    select email, full_name, first_name, last_name, school, current_city, timezone, settings
-      from orbit.users where id = ${userId}::uuid`;
-  if (!u2) throw new Error("user not found");
-  let [self] = await db2.sql`
-    select id from orbit.people where user_id = ${userId}::uuid and is_self`;
-  if (!self) {
-    const name = u2.full_name ?? u2.email;
-    await db2.sql`
-      insert into orbit.people (user_id, is_self, display_name, first_name, last_name, name_norm, primary_email,
-                                sources, first_seen_at)
-      values (${userId}::uuid, true, ${name}, ${u2.first_name}, ${u2.last_name}, ${name.toLowerCase()},
-              ${u2.email}, ${["google"]}::text[], now())
-      on conflict (user_id) where is_self do nothing`;
-    [self] = await db2.sql`
-      select id from orbit.people where user_id = ${userId}::uuid and is_self`;
-  }
-  const ids = await db2.sql`
-    select kind, value_norm from orbit.person_identities
-     where user_id = ${userId}::uuid and person_id = ${self.id}::uuid`;
-  const emails = /* @__PURE__ */ new Set([normalizeEmail(u2.email)]);
-  const memberIds = /* @__PURE__ */ new Set();
-  for (const i of ids) {
-    if (i.kind === "email") emails.add(i.value_norm);
-    if (i.kind === "linkedin_member") memberIds.add(i.value_norm);
-  }
-  return {
-    userId,
-    selfId: self.id,
-    emails,
-    memberIds,
-    fullName: u2.full_name ?? "",
-    firstName: u2.first_name ?? (u2.full_name ?? "").split(" ")[0] ?? "",
-    school: u2.school,
-    currentCity: u2.current_city,
-    timezone: u2.timezone,
-    settings: u2.settings ?? {}
-  };
-}
-var PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.timezone, p.school, p.is_alumni,
-  p.photo_url, p.linkedin_url, p.linkedin_slug, p.linkedin_member_id, p.relationship_type, p.sources,
-  p.first_seen_at, p.last_interaction_at, p.strength, p.summary, p.tags, p.notes, p.do_not_contact, p.hidden_at,
-  p.merged_into, p.created_at, p.updated_at, p.deleted_at`;
-function toPerson(row, identities = []) {
-  const r = {
-    ...row,
-    first_seen_at: iso2(row.first_seen_at),
-    last_interaction_at: iso2(row.last_interaction_at),
-    hidden_at: iso2(row.hidden_at),
-    created_at: iso2(row.created_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
-    updated_at: iso2(row.updated_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
-    deleted_at: iso2(row.deleted_at),
-    strength: Number(row.strength ?? 0),
-    sources: row.sources ?? [],
-    tags: row.tags ?? []
-  };
-  return personFromRow(r, {
-    identities: identities.map((i) => ({ kind: i.kind, value_norm: i.value_norm }))
-  });
-}
-
 // supabase/functions/_shared/ingest/people.ts
 var CORE_SOURCE = {
   gmail: "gmail",
@@ -6105,22 +7197,22 @@ function nameOf(i) {
 }
 async function upsertOrganization(db2, userId, name, known) {
   const id = companyIdentity(name);
-  const norm = id.key;
-  if (!name || !norm) return null;
-  const cached = known?.get(norm);
+  const norm2 = id.key;
+  if (!name || !norm2) return null;
+  const cached = known?.get(norm2);
   if (cached) return cached;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
   const rows = await db2.sql`
     select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
+     where user_id = ${userId}::uuid and (name_norm = any(${[norm2, ...alts]}::text[]) or ${site}::text = any(domains))
      order by created_at, id`;
-  const have = rows.find((r) => r.name_norm === norm) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
+  const have = rows.find((r) => r.name_norm === norm2) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db2.sql`
-        insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm})
+        insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm2})
         on conflict (user_id, name_norm) do update set name = orbit.organizations.name
         returning id`;
-  if (row?.id) known?.set(norm, row.id);
+  if (row?.id) known?.set(norm2, row.id);
   return row?.id ?? null;
 }
 var peopleLockKey = (userId) => `orbit.people:${userId}`;
@@ -6268,7 +7360,7 @@ async function resolveLocked(db2, userId, items, opts, result) {
       continue;
     }
     if (!create) continue;
-    const pid = await createPerson(ctx, i);
+    const pid = await createPerson2(ctx, i);
     result.byKey.set(i.key, pid);
     if (d.kind === "suggest") await suggestMerge(db2, userId, d.personId, pid, d.score, d.features);
   }
@@ -6301,13 +7393,13 @@ async function insertIdentities(ctx, personId, i) {
   const slug = slugOf(i);
   if (slug) rows.push(["linkedin_slug", slug, urlOf(i) ?? slug]);
   if (i.unipileAttendeeId) rows.push(["unipile_attendee", i.unipileAttendeeId, i.unipileAttendeeId]);
-  for (const [kind, norm, raw] of rows) {
-    if (ctx.identities.has(`${kind}:${norm}`)) continue;
+  for (const [kind, norm2, raw] of rows) {
+    if (ctx.identities.has(`${kind}:${norm2}`)) continue;
     await ctx.db.sql`
       insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, created_at)
-      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm}, ${raw}, ${src}, ${at2}::timestamptz)
+      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm2}, ${raw}, ${src}, ${at2}::timestamptz)
       on conflict (user_id, kind, value_norm) do nothing`;
-    ctx.identities.add(`${kind}:${norm}`);
+    ctx.identities.add(`${kind}:${norm2}`);
   }
 }
 var REPLACEABLE_PHOTO = "^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/";
@@ -6377,7 +7469,7 @@ async function attach(ctx, personId, i) {
     p.linkedinSlug ??= slug ?? void 0;
   }
 }
-async function createPerson(ctx, i) {
+async function createPerson2(ctx, i) {
   const n = nameOf(i);
   const email = i.email ? normalizeEmail(i.email) : void 0;
   const handle = i.email ? emailLocalPart(i.email.trim().toLowerCase().replace(/^.*</, "").replace(/>.*$/, "")).replace(
@@ -6697,16 +7789,6 @@ async function moveSocialRows(tx, p) {
     p.slice(0, 2)
   );
 }
-
-// supabase/functions/_shared/ingest/ties.ts
-var INTERACTION_KINDS = [
-  "email_exchange",
-  "email_cc",
-  "email_cothread",
-  "meeting_coattendee"
-];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
-var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
 
 // supabase/functions/_shared/ingest/gmail.ts
 async function recountThread(db2, threadId, self) {
@@ -7119,6 +8201,394 @@ async function afterInbound(db2, queue, userId, platform, stored, now) {
   return out;
 }
 
+// supabase/functions/_shared/social/x/adapter.ts
+var X_USER_FIELDS = [
+  "username",
+  "name",
+  "description",
+  "entities",
+  "location",
+  "verified",
+  "protected",
+  "public_metrics",
+  "profile_image_url",
+  "url",
+  "connection_status",
+  "receives_your_dm"
+].join(",");
+
+// supabase/functions/_shared/providers/exa.ts
+var costSchema = z2.looseObject({ total: z2.number().nullish() }).nullish();
+var exaResultSchema = z2.looseObject({
+  id: z2.string().nullish(),
+  url: z2.string(),
+  title: z2.string().nullish(),
+  publishedDate: z2.string().nullish(),
+  author: z2.string().nullish(),
+  text: z2.string().nullish(),
+  highlights: z2.array(z2.string()).nullish(),
+  highlightScores: z2.array(z2.number()).nullish()
+});
+var exaSearchResponseSchema = z2.looseObject({
+  requestId: z2.string().nullish(),
+  results: z2.array(exaResultSchema).default([]),
+  costDollars: costSchema
+});
+var exaContentsResponseSchema = z2.looseObject({
+  requestId: z2.string().nullish(),
+  results: z2.array(exaResultSchema).default([]),
+  statuses: z2.array(z2.looseObject({ id: z2.string().nullish(), status: z2.string().nullish() })).nullish(),
+  costDollars: costSchema
+});
+
+// supabase/functions/_shared/research/web.ts
+var WEB_CACHE_MS = 7 * 864e5;
+
+// supabase/functions/_shared/sourcing/email.ts
+var PATTERNS = {
+  "first.last": (f, l) => `${f}.${l}`,
+  first: (f) => f,
+  flast: (f, l) => `${f[0]}${l}`,
+  firstlast: (f, l) => `${f}${l}`,
+  first_last: (f, l) => `${f}_${l}`,
+  "f.last": (f, l) => `${f[0]}.${l}`,
+  firstl: (f, l) => `${f}${l[0]}`,
+  last: (_f, l) => l,
+  "last.first": (f, l) => `${l}.${f}`
+};
+for (const table of [PATTERNS]) Object.setPrototypeOf(table, null);
+
+// supabase/functions/_shared/providers/hunter.ts
+var sourceSchema = z2.looseObject({
+  domain: z2.string().nullish(),
+  uri: z2.string().nullish(),
+  still_on_page: z2.boolean().nullish()
+});
+var hunterFinderSchema = z2.looseObject({
+  data: z2.looseObject({
+    email: z2.string().nullish(),
+    score: z2.number().nullish(),
+    accept_all: z2.boolean().nullish(),
+    position: z2.string().nullish(),
+    linkedin_url: z2.string().nullish(),
+    sources: z2.array(sourceSchema).nullish(),
+    verification: z2.looseObject({ status: z2.string().nullish() }).nullish()
+  }).nullish()
+});
+var hunterDomainSchema = z2.looseObject({
+  data: z2.looseObject({ pattern: z2.string().nullish(), accept_all: z2.boolean().nullish() }).nullish()
+});
+var hunterVerifierSchema = z2.looseObject({
+  data: z2.looseObject({ status: z2.string().nullish(), score: z2.number().nullish() }).nullish()
+});
+
+// supabase/functions/_shared/providers/reoon.ts
+var reoonSchema = z2.looseObject({
+  email: z2.string().nullish(),
+  status: z2.string().nullish(),
+  is_safe_to_send: z2.boolean().nullish(),
+  is_deliverable: z2.boolean().nullish(),
+  is_catch_all: z2.boolean().nullish(),
+  overall_score: z2.number().nullish()
+});
+
+// supabase/functions/_shared/sourcing/lookup.ts
+var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
+
+// supabase/functions/_shared/switches.ts
+var SWITCH_TTL_MS = 5 * 6e4;
+var SWITCH_RECHECK_SEC = 5 * 60;
+
+// supabase/functions/_shared/sending/files.ts
+var MAX_FILE_BYTES = 4 * 1024 * 1024;
+var MAX_DRAFT_FILE_BYTES = 5 * 1024 * 1024;
+
+// supabase/functions/_shared/sending/send.ts
+var LINKEDIN_CONFIRM_MS = 15 * 6e4;
+var PACED_CLICK_SKEW_MS = 10 * 6e4;
+var STUCK_SENDING_MS = 10 * 6e4;
+var UNCONFIRMED_WAIT_MS = 2 * 60 * 6e4;
+
+// supabase/functions/_shared/sourcing/run.ts
+import Anthropic from "npm:@anthropic-ai/sdk@0.133.0";
+
+// supabase/functions/_shared/providers/webSearch.ts
+var parallelResponse = z2.looseObject({
+  results: z2.array(
+    z2.looseObject({
+      url: z2.string(),
+      title: z2.string().nullish(),
+      publish_date: z2.string().nullish(),
+      excerpts: z2.array(z2.string()).nullish()
+    })
+  ).default([])
+});
+var serperResponse = z2.looseObject({
+  organic: z2.array(
+    z2.looseObject({
+      link: z2.string(),
+      title: z2.string().nullish(),
+      snippet: z2.string().nullish(),
+      date: z2.string().nullish()
+    })
+  ).default([])
+});
+
+// supabase/functions/_shared/safeFetch.ts
+var LOOKUP_TIMEOUT_MS = 1500;
+var LOOKUP_GIVE_UP_AFTER = 3;
+var LOOKUP_KEEP_MS = 5 * 6e4;
+var LOOKUP_KEEP_MAX = 500;
+function guardedResolver(lookup, clock = Date.now) {
+  const kept = /* @__PURE__ */ new Map();
+  let failures = 0;
+  return async (hostname) => {
+    if (failures >= LOOKUP_GIVE_UP_AFTER) return [];
+    const hit = kept.get(hostname);
+    if (hit && clock() - hit.at < LOOKUP_KEEP_MS) return hit.answers;
+    let timer;
+    try {
+      const answers = await Promise.race([
+        lookup(hostname),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("lookup timed out")), LOOKUP_TIMEOUT_MS);
+        })
+      ]);
+      failures = 0;
+      if (kept.size >= LOOKUP_KEEP_MAX) kept.clear();
+      kept.set(hostname, { at: clock(), answers });
+      return answers;
+    } catch {
+      failures++;
+      return [];
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  };
+}
+var runtimeResolver = (() => {
+  const deno = globalThis.Deno;
+  const resolve = deno?.resolveDns;
+  if (typeof resolve !== "function") return void 0;
+  return guardedResolver(async (hostname) => {
+    const [a, aaaa] = await Promise.allSettled([
+      resolve.call(deno, hostname, "A"),
+      resolve.call(deno, hostname, "AAAA")
+    ]);
+    if (a.status === "rejected" && aaaa.status === "rejected") throw new Error("no answer");
+    return [...a.status === "fulfilled" ? a.value : [], ...aaaa.status === "fulfilled" ? aaaa.value : []];
+  });
+})();
+
+// supabase/functions/_shared/research/pageText.ts
+var ENTITIES2 = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  mdash: "—",
+  ndash: "–",
+  hellip: "…"
+};
+for (const table of [ENTITIES2]) Object.setPrototypeOf(table, null);
+
+// supabase/functions/_shared/sourcing/people.ts
+var SENIORITY_WORDS = {
+  intern: "intern",
+  entry: "junior",
+  senior: "senior",
+  manager: "manager",
+  director: "director",
+  vp: "vice president",
+  c_suite: "executive",
+  owner: "owner",
+  founder: "founder",
+  partner: "partner"
+};
+Object.setPrototypeOf(SENIORITY_WORDS, null);
+var QUERY_STOP = new Set(
+  "the and for with who that are from into any has have based people working worked studied find looking".split(
+    " "
+  )
+);
+var NAME_FILLER = new Set(
+  "university college school institute business company capital partners ventures group area city greater region state united states kingdom san new los north south east west".split(
+    " "
+  )
+);
+
+// supabase/functions/_shared/providers/apollo.ts
+var apolloPersonSchema = z2.looseObject({
+  id: z2.string(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  last_name_obfuscated: z2.string().nullish(),
+  name: z2.string().nullish(),
+  title: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  linkedin_url: z2.string().nullish(),
+  city: z2.string().nullish(),
+  state: z2.string().nullish(),
+  country: z2.string().nullish(),
+  has_email: z2.boolean().nullish(),
+  seniority: z2.string().nullish(),
+  organization: z2.looseObject({
+    name: z2.string().nullish(),
+    primary_domain: z2.string().nullish(),
+    website_url: z2.string().nullish()
+  }).nullish()
+});
+var apolloSearchResponseSchema = z2.looseObject({
+  total_entries: z2.number().nullish(),
+  people: z2.array(apolloPersonSchema).default([])
+});
+var apolloMatchResponseSchema = z2.looseObject({
+  person: apolloPersonSchema.extend({ email: z2.string().nullish(), email_status: z2.string().nullish() }).nullish()
+});
+
+// supabase/functions/_shared/sourcing/prompts.ts
+var fitSchema = z2.object({
+  scores: z2.array(
+    z2.object({
+      id: z2.string(),
+      fit: z2.number(),
+      reasons: z2.array(z2.string()),
+      /** one answer per numbered check, in order; absent when the search asked none */
+      checks: z2.array(z2.enum(["yes", "no", "unknown"])).optional()
+    })
+  )
+});
+
+// supabase/functions/_shared/sourcing/web.ts
+var webPeopleSchema = z2.object({
+  people: z2.array(
+    z2.object({
+      name: z2.string(),
+      title: z2.string().nullable(),
+      department: z2.string().nullable(),
+      email: z2.string().nullable(),
+      works_on: z2.array(z2.string()),
+      lab_url: z2.string().nullable(),
+      note: z2.string().nullable()
+    })
+  )
+});
+
+// supabase/functions/_shared/sourcing/search.ts
+var DAY_MS = 864e5;
+var SOURCING_CACHE_TTL = {
+  exa: 7 * DAY_MS,
+  apollo: 7 * DAY_MS,
+  scholar: 30 * DAY_MS,
+  searchParameters: 30 * DAY_MS
+};
+
+// supabase/functions/_shared/sourcing/run.ts
+async function ensureChat(db2, userId, personId, goalId, now, o = {}) {
+  const [c] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
+       and goal_id is not distinct from ${goalId}::uuid
+     order by created_at limit 1`;
+  if (c) return c.id;
+  const [row] = await db2.sql`
+    insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
+    values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
+            ${{ source: o.source ?? "recommendation", goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+    returning id`;
+  await db2.sql`
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    values (${userId}::uuid, ${row.id}::uuid, null, 'identified', 'applied', 'user', ${o.reason ?? "added from sourcing"},
+            ${now}::timestamptz)`;
+  return row.id;
+}
+
+// supabase/functions/_shared/comments/dm.ts
+var AUTHOR_WROTE_DAYS = 60;
+var DAY4 = 864e5;
+var MEMBER_ID = /^A[CD]o[A-Za-z0-9_-]{6,}$/;
+async function authorPerson(db2, userId, row) {
+  if (row.person_id) {
+    const [p] = await db2.sql`
+      select coalesce(merged_into, id) as id from orbit.people
+       where id = ${row.person_id}::uuid and user_id = ${userId}::uuid and deleted_at is null`;
+    if (p) return p.id;
+  }
+  const memberId = row.author_id && MEMBER_ID.test(row.author_id) ? row.author_id : void 0;
+  const linkedinUrl = row.author_url ?? void 0;
+  if (!memberId && !linkedinUrl) return null;
+  const found = await resolvePersonRef(db2, userId, {
+    name: "",
+    ...memberId ? { memberId } : {},
+    ...linkedinUrl ? { linkedinUrl } : {}
+  });
+  const id = found ?? await createPerson(
+    db2,
+    userId,
+    {
+      name: row.author_name,
+      ...memberId ? { memberId } : {},
+      ...linkedinUrl ? { linkedinUrl } : {},
+      ...row.author_headline ? { headline: row.author_headline } : {},
+      ...row.author_company ? { org: row.author_company } : {}
+    },
+    "linkedin_search"
+  );
+  await db2.sql`update orbit.comment_posts set person_id = ${id}::uuid where id = ${row.id}::uuid`;
+  return id;
+}
+async function pipelineChat(db2, userId, personId, now, o) {
+  const [open] = await db2.sql`
+    select id from orbit.chats
+     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null and stage <> 'archived'
+     order by updated_at desc limit 1`;
+  return open?.id ?? ensureChat(db2, userId, personId, null, now, o);
+}
+function profileSlug(url) {
+  const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? "");
+  return m ? decodeURIComponent(m[1]).toLowerCase() : void 0;
+}
+async function authorWrote(db2, userId, o) {
+  const ids = [...new Set(o.providerIds.filter(Boolean))];
+  const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x) => !!x))];
+  if (!ids.length && !slugs.length) return [];
+  const since = new Date(o.now.getTime() - AUTHOR_WROTE_DAYS * DAY4);
+  const hits = await db2.sql`
+    select * from orbit.comment_posts
+     where user_id = ${userId}::uuid and status = 'posted' and author_reached_at is null
+       and posted_at_ts > ${since}::timestamptz and posted_at_ts <= ${o.at}::timestamptz
+       and ((author_id is not null and author_id = any(${ids}::text[]))
+         or (author_url is not null
+             and lower(substring(author_url from 'linkedin\\.com/in/([^/?#]+)')) = any(${slugs}::text[])))
+     order by posted_at_ts desc`;
+  const out = [];
+  const done = /* @__PURE__ */ new Set();
+  for (const row of hits) {
+    const key2 = row.author_id ?? profileSlug(row.author_url) ?? row.id;
+    if (done.has(key2)) continue;
+    done.add(key2);
+    const personId = await authorPerson(db2, userId, row);
+    if (!personId) continue;
+    const chatId = await pipelineChat(db2, userId, personId, o.now, {
+      source: "detected",
+      reason: "wrote after your comment"
+    });
+    await db2.sql`
+      update orbit.comment_posts set author_reached_at = ${o.now}::timestamptz, person_id = ${personId}::uuid,
+             chat_id = coalesce(chat_id, ${chatId}::uuid)
+       where user_id = ${userId}::uuid and status = 'posted' and author_reached_at is null
+         and (id = ${row.id}::uuid or (${row.author_id}::text is not null and author_id = ${row.author_id}::text))`;
+    out.push(chatId);
+  }
+  return out;
+}
+
 // supabase/functions/orbit-webhooks/stripe.ts
 var MEMBERSHIP_LINK = "plink_1UkuMkI5fNe0X1aoNm5dhu6P";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -7490,6 +8960,15 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
       if (!await firstSeen(tx, messageId)) return "duplicate";
       return storeLinkedinMessage(tx, queueFor2(tx), userId, body2, chatId, messageId);
     });
+    if (result === "queued") {
+      const sender = body2.sender ?? {};
+      const at2 = Date.parse(str(body2.timestamp) ?? "");
+      await afterComment(db2, userId, {
+        providerIds: [str(sender.attendee_provider_id) ?? ""],
+        profileUrls: [str(sender.attendee_profile_url)],
+        at: Number.isFinite(at2) ? new Date(at2) : /* @__PURE__ */ new Date()
+      });
+    }
     return { result, userId };
   }
   if (event === "new_relation") {
@@ -7526,9 +9005,22 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
         });
       return "stored";
     });
+    if (result === "stored")
+      await afterComment(db2, userId, {
+        providerIds: [providerId],
+        profileUrls: [str(body2.user_profile_url)],
+        at: /* @__PURE__ */ new Date()
+      });
     return { result, userId };
   }
   return { result: "ignored", userId: null };
+}
+async function afterComment(db2, userId, o) {
+  try {
+    await authorWrote(db2, userId, { ...o, now: /* @__PURE__ */ new Date() });
+  } catch (e) {
+    console.warn("[orbit-webhooks] comments author", e instanceof Error ? e.message : e);
+  }
 }
 function unparkState(li) {
   const parked = li.parked;

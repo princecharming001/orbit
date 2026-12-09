@@ -23,6 +23,7 @@
  * draft); the people touched are re-scored, and score.user runs when a full pass ends.
  */
 
+import { authorWrote } from '../../_shared/comments/dm.ts';
 import { markColdPitches } from '../../_shared/ingest/coldPitch.ts';
 import { CLASSIFY_WINDOW_DAYS } from '../../_shared/ingest/gmail.ts';
 import {
@@ -362,6 +363,16 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
             ownIds,
           );
           if (stored.inserted) for (const p of stored.personIds) touched.add(p);
+          // a reply from the author of a post the student commented on lately: they join the pipeline (comments/dm.ts)
+          if (stored.inbound.length)
+            await authorWrote(ctx.db, userId, {
+              providerIds: attendees.filter((a) => !a.isSelf).map((a) => a.providerId ?? ''),
+              profileUrls: attendees.filter((a) => !a.isSelf).map((a) => a.profileUrl),
+              at: new Date(Math.max(...stored.inbound.map((m) => Date.parse(m.sentAt) || 0))),
+              now,
+            }).catch((e) =>
+              console.warn('[orbit sync.linkedin] comments author', e instanceof Error ? e.message : e),
+            );
           for (const m of stored.inbound)
             if (now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY)
               await ctx.queue.enqueue({

@@ -695,13 +695,17 @@ export async function knownPersonFor(db: Db, userId: string, c: Candidate): Prom
   return hit?.id ?? null;
 }
 
-/** The open chat for a person and goal, or a new one at `identified`. */
+/**
+ * The open chat for a person and goal, or a new one at `identified`. `o`: where a new one came from and why, for a
+ * caller other than sourcing (Comments adds the author of a post the student wrote to or heard from).
+ */
 export async function ensureChat(
   db: Db,
   userId: string,
   personId: string,
   goalId: string | null,
   now: Date,
+  o: { source?: 'recommendation' | 'manual' | 'detected'; reason?: string } = {},
 ): Promise<string> {
   const [c] = await db.sql<{ id: string }>`
     select id from orbit.chats
@@ -712,11 +716,12 @@ export async function ensureChat(
   const [row] = await db.sql<{ id: string }>`
     insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
     values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
-            ${{ source: 'recommendation', goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+            ${{ source: o.source ?? 'recommendation', goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
     returning id`;
   await db.sql`
     insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${row!.id}::uuid, null, 'identified', 'applied', 'user', 'added from sourcing', ${now}::timestamptz)`;
+    values (${userId}::uuid, ${row!.id}::uuid, null, 'identified', 'applied', 'user', ${o.reason ?? 'added from sourcing'},
+            ${now}::timestamptz)`;
   return row!.id;
 }
 

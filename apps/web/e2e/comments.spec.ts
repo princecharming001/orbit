@@ -5,8 +5,8 @@ import { withFakeApi } from './fakeApi';
 
 /**
  * Plan 46, Comments, end to end against the fake orbit-api: the owner has the tab (before it is launched) and a normal
- * account has neither the tab nor the page; a card shows the whole comment, Post sends the edited words and the card
- * moves to Posted; the tab title stays "Orbit". With SHOTS=<folder> the page is photographed at each step for review.
+ * account has neither the tab nor the page; the feed shows only posts with a comment written, a comment is edited in
+ * place and sent, Skip hides a post and Undo brings it back; the tab title stays "Orbit". With SHOTS=<folder> the page is photographed at each step for review.
  */
 
 async function signedIn(page: Page, o: { owner?: boolean; cards?: boolean } = {}): Promise<FakeOrbitApi> {
@@ -55,7 +55,7 @@ const shot = async (page: Page, name: string, full = true) => {
   if (dir) await page.screenshot({ path: `${dir}/${name}.png`, fullPage: full });
 };
 
-test('the owner has the tab; a card is read whole, edited and posted; the title stays Orbit', async ({
+test('the owner has the tab; the feed shows drafted posts, a comment is edited in place and sent; the title stays Orbit', async ({
   page,
 }) => {
   const api = await signedIn(page);
@@ -63,33 +63,35 @@ test('the owner has the tab; a card is read whole, edited and posted; the title 
   await expect(page).toHaveURL(/\/comments$/);
   await expect(page.getByTestId('comments-page')).toBeVisible();
   await expect(page).toHaveTitle('Orbit');
-  await expect(page.getByTestId('comment-card')).toHaveCount(3);
-  // the whole comment is on the card with no scrolling box
+  // the post with no comment written is not in the feed
+  await expect(page.getByTestId('comment-card')).toHaveCount(2);
+  await expect(page.getByText('Priya Natarajan')).toHaveCount(0);
+  // the feed is one narrow column, never the whole page
+  const width = await page.getByTestId('comments-page').evaluate((el) => el.getBoundingClientRect().width);
+  expect(width).toBeLessThanOrEqual(600);
+  await shot(page, 'feed-desktop');
+
+  await page.getByTestId('comment-draft').first().click();
   const box = page.getByTestId('comment-text').first();
+  // the whole comment is in the box with no scrolling
   const fits = await box.evaluate((el) => el.scrollHeight <= el.clientHeight + 2);
   expect(fits).toBe(true);
-  await shot(page, 'ready-desktop');
-
-  await page.getByTestId('comment-read').first().click();
-  await expect(page.getByTestId('comment-post-body')).toContainText('DM me with your resume');
-  await shot(page, 'ready-read-post');
-
   await box.fill(
     'Does an intern on personalization start on the pipeline or on ranking, and who do they pair with first?',
   );
+  await shot(page, 'feed-editing');
   await page.getByTestId('comment-post').first().click();
-  await expect(page.getByTestId('comment-card')).toHaveCount(2);
+  await expect(page.getByTestId('comment-posted')).toBeVisible();
   expect(api.state.comments.cards.find((c) => c.status === 'posted')?.final).toMatch(
     /^Does an intern on personalization/,
   );
-  await page.getByRole('tab', { name: /Posted/ }).click();
   await expect(page.getByTestId('comment-final')).toContainText('Does an intern on personalization');
-  await shot(page, 'posted');
-  await page.getByRole('tab', { name: /Ready/ }).click();
+  await shot(page, 'feed-sent');
+
   await page.getByTestId('comment-skip').first().click();
-  await page.getByRole('tab', { name: /Skipped/ }).click();
-  await expect(page.getByTestId('comment-restore')).toBeVisible();
-  await shot(page, 'skipped');
+  await expect(page.getByTestId('comment-card')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByTestId('comment-card')).toHaveCount(2);
 });
 
 test('a normal account has no Comments tab, and its address says so in one line', async ({ page }) => {
@@ -109,7 +111,7 @@ test('first visit and the empty page read well', async ({ page }) => {
   await shot(page, 'first-look');
 });
 
-test('on a phone the card is one column with full width buttons', async ({ page }) => {
+test('on a phone the feed fits the screen with no sideways scroll', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signedIn(page);
   await page.goto('comments');
