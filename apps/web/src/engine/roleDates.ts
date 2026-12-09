@@ -54,3 +54,25 @@ export function roleSpan(
 /** Current roles first, then by when they started, newest first. */
 export const byRecency = (x: Affiliation, y: Affiliation) =>
   Number(y.isCurrent) - Number(x.isCurrent) || (y.startDate ?? '').localeCompare(x.startDate ?? '');
+
+/**
+ * What makes two rows the same role or school: kind, place, title (or degree), and dates, ignoring case and spacing.
+ * Two reads of one profile once saved its history twice; the pages show each role once.
+ */
+export function affiliationKey(
+  a: Pick<Affiliation, 'kind' | 'nameRaw' | 'title' | 'degree' | 'startDate' | 'endDate'>,
+): string {
+  const norm = (s: string | undefined) => (s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return [a.kind, norm(a.nameRaw), norm(a.title ?? a.degree), a.startDate ?? '', a.endDate ?? ''].join('|');
+}
+
+/** Each role and school once, the first row of a repeat kept. */
+export function uniqueAffiliations<T extends Affiliation>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((a) => {
+    const k = affiliationKey(a);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}

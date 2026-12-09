@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { enrichOnView, type RunResult } from '../../engine/enrichment';
 import { readRecord } from '../../engine/enrichment/store';
-import { byRecency, roleSpan } from '../../engine/roleDates';
+import { byRecency, roleSpan, uniqueAffiliations } from '../../engine/roleDates';
 import { useSession } from '../../state/session';
 import { relDate, StateCard, type StateTone } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
@@ -75,7 +75,7 @@ export function LinkedInHistory({ person }: { person: Person }) {
     useLiveQuery(() => db.affiliations.where('personId').equals(person.id).toArray(), [person.id]) ?? [];
   // LinkedIn's own history when Orbit has read it; what other sources said otherwise
   const linkedin = affs.filter((a) => a.source === 'linkedin_profile');
-  const shown = linkedin.length ? linkedin : affs;
+  const shown = uniqueAffiliations(linkedin.length ? linkedin : affs);
   const work = shown.filter((a) => a.kind === 'employment').sort(byRecency);
   const schools = shown.filter((a) => a.kind === 'education').sort(byRecency);
   const onLinkedIn = !!(person.linkedinMemberId || person.linkedinSlug || person.linkedinUrl);

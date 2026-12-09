@@ -21,6 +21,7 @@ import {
 import { sameTitleKey } from '../linkedin';
 import { mayOverwrite, mergePeople, upsertOrganization } from '../people';
 import { freshPhoto } from '../photos';
+import { uniqueAffiliations } from '../roleDates';
 import type { SchoolAlias } from './education';
 import { adoptCompany } from './logos';
 import { phoneKey } from './match';
@@ -366,42 +367,47 @@ async function replaceEmployment(
   now: Date,
   headline?: string,
 ): Promise<void> {
-  const existing = await db.affiliations.where('personId').equals(personId).toArray();
-  const work = existing.filter((a) => a.kind === 'employment');
-  await db.affiliations.bulkDelete(work.filter((a) => a.source === 'linkedin_profile').map((a) => a.id));
-  const cur = currentPosition(experience, headline);
-  const curStart = linkedInDate(cur?.start);
-  for (const a of work.filter((x) => x.source !== 'linkedin_profile')) {
-    const same = experience.find(
-      (x) =>
-        !!x.company &&
-        normalizeCompany(x.company) === normalizeCompany(a.nameRaw) &&
-        (!a.title || !x.title || titleKey(a.title) === titleKey(x.title) || (a.isCurrent && x.current)),
-    );
-    if (same) await db.affiliations.delete(a.id);
-    else if (a.isCurrent && cur)
-      await db.affiliations.update(a.id, {
-        isCurrent: false,
-        endDate: a.endDate ?? curStart ?? now.toISOString().slice(0, 10),
-      });
-  }
-  const rows: Affiliation[] = experience
-    .filter((x) => x.company)
-    .map((x) => ({
-      id: newId('aff'),
-      userId,
-      personId,
-      kind: 'employment',
-      organizationId: x === cur ? currentOrgId : undefined,
-      nameRaw: x.company!,
-      title: x.title,
-      startDate: linkedInDate(x.start),
-      endDate: x.current ? undefined : linkedInDate(x.end),
-      isCurrent:
-        x === cur || (x.current && !!cur && normalizeCompany(x.company) === normalizeCompany(cur.company)),
-      source: 'linkedin_profile',
-    }));
-  await db.affiliations.bulkAdd(rows);
+  // one write at a time: two reads of the same profile (the page and its About tab) each deleted the old rows and
+  // added theirs, so the history was saved twice
+  await db.transaction('rw', db.affiliations, async () => {
+    const existing = await db.affiliations.where('personId').equals(personId).toArray();
+    const work = existing.filter((a) => a.kind === 'employment');
+    await db.affiliations.bulkDelete(work.filter((a) => a.source === 'linkedin_profile').map((a) => a.id));
+    const cur = currentPosition(experience, headline);
+    const curStart = linkedInDate(cur?.start);
+    for (const a of work.filter((x) => x.source !== 'linkedin_profile')) {
+      const same = experience.find(
+        (x) =>
+          !!x.company &&
+          normalizeCompany(x.company) === normalizeCompany(a.nameRaw) &&
+          (!a.title || !x.title || titleKey(a.title) === titleKey(x.title) || (a.isCurrent && x.current)),
+      );
+      if (same) await db.affiliations.delete(a.id);
+      else if (a.isCurrent && cur)
+        await db.affiliations.update(a.id, {
+          isCurrent: false,
+          endDate: a.endDate ?? curStart ?? now.toISOString().slice(0, 10),
+        });
+    }
+    const rows: Affiliation[] = experience
+      .filter((x) => x.company)
+      .map((x) => ({
+        id: newId('aff'),
+        userId,
+        personId,
+        kind: 'employment',
+        organizationId: x === cur ? currentOrgId : undefined,
+        nameRaw: x.company!,
+        title: x.title,
+        startDate: linkedInDate(x.start),
+        endDate: x.current ? undefined : linkedInDate(x.end),
+        isCurrent:
+          x === cur || (x.current && !!cur && normalizeCompany(x.company) === normalizeCompany(cur.company)),
+        source: 'linkedin_profile',
+      }));
+    // LinkedIn can list one position twice (a grouped company): keep it once
+    await db.affiliations.bulkAdd(uniqueAffiliations(rows));
+  });
 }
 
 /** Their schools from LinkedIn replace the ones read from it before, and any other record of the same school. */
@@ -412,31 +418,35 @@ async function replaceEducation(
   now: Date,
   alias?: SchoolAlias,
 ): Promise<void> {
-  const existing = await db.affiliations.where('personId').equals(personId).toArray();
-  const schools = existing.filter((a) => a.kind === 'education');
-  const drop = schools.filter(
-    (a) =>
-      a.source === 'linkedin_profile' ||
-      profile.education.some((e) => sameSchool(e.school, a.nameRaw, alias)),
-  );
-  await db.affiliations.bulkDelete(drop.map((a) => a.id));
-  const today = now.toISOString().slice(0, 10);
-  await db.affiliations.bulkAdd(
-    profile.education.map((e) => {
-      const end = linkedInDate(e.end);
-      return {
-        id: newId('aff'),
-        userId,
-        personId,
-        kind: 'education' as const,
-        nameRaw: e.school,
-        degree: e.degree,
-        field: e.field,
-        startDate: linkedInDate(e.start),
-        endDate: end,
-        isCurrent: !!end && end > today,
-        source: 'linkedin_profile' as const,
-      };
-    }),
-  );
+  await db.transaction('rw', db.affiliations, async () => {
+    const existing = await db.affiliations.where('personId').equals(personId).toArray();
+    const schools = existing.filter((a) => a.kind === 'education');
+    const drop = schools.filter(
+      (a) =>
+        a.source === 'linkedin_profile' ||
+        profile.education.some((e) => sameSchool(e.school, a.nameRaw, alias)),
+    );
+    await db.affiliations.bulkDelete(drop.map((a) => a.id));
+    const today = now.toISOString().slice(0, 10);
+    await db.affiliations.bulkAdd(
+      uniqueAffiliations(
+        profile.education.map((e) => {
+          const end = linkedInDate(e.end);
+          return {
+            id: newId('aff'),
+            userId,
+            personId,
+            kind: 'education' as const,
+            nameRaw: e.school,
+            degree: e.degree,
+            field: e.field,
+            startDate: linkedInDate(e.start),
+            endDate: end,
+            isCurrent: !!end && end > today,
+            source: 'linkedin_profile' as const,
+          };
+        }),
+      ),
+    );
+  });
 }

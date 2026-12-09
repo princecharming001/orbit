@@ -41,6 +41,7 @@ import type {
 import { normalizeCompany, noteToReader, withNoteInline } from '@orbit/core';
 import Dexie, { type EntityTable } from 'dexie';
 import type { ChatAction, ChatConversation, ChatMessage } from '../chat/types';
+import { affiliationKey } from '../engine/roleDates';
 import { noteChangedElsewhere, noteStorageError } from './storageHealth';
 
 export interface IntegrationAccount {
@@ -822,6 +823,20 @@ export class OrbitDB extends Dexie {
             delete m.forwardNote;
           }),
       );
+    // two reads of one LinkedIn profile once saved its history twice: each role and school is kept once
+    this.version(25)
+      .stores({})
+      .upgrade(async (tx) => {
+        const rows = (await tx.table('affiliations').toArray()) as Affiliation[];
+        const seen = new Set<string>();
+        const drop: string[] = [];
+        for (const a of rows) {
+          const k = `${a.personId}|${a.source}|${affiliationKey(a)}`;
+          if (seen.has(k)) drop.push(a.id);
+          else seen.add(k);
+        }
+        if (drop.length) await tx.table('affiliations').bulkDelete(drop);
+      });
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field
     // that is there with a bad value is mended: a field the row simply does not have is left alone, so reading

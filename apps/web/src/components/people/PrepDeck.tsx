@@ -25,6 +25,7 @@ import { moveChatGuarded } from '../../engine/pipeline';
 import { buildPrep } from '../../engine/prep';
 import { buildPrepDeck, type PrepCard, type PrepCardKind, type PrepLine } from '../../engine/prepDeck';
 import { dossierView } from '../../engine/research';
+import { uniqueAffiliations } from '../../engine/roleDates';
 import { useSession } from '../../state/session';
 import { Avatar, Button, cx, useToast, useWorking } from '../../ui';
 import { DeckLayer, DeckProgress, useDeckFocus, useDeckKeys, useDeckSwipe } from '../../ui/Deck';
@@ -156,7 +157,7 @@ export function PrepDeck({
       now: new Date(),
       event,
       chat,
-      affiliations: linkedin.length ? linkedin : affs,
+      affiliations: uniqueAffiliations(linkedin.length ? linkedin : affs),
       brief: dossier ? dossierView(dossier) : undefined,
       posts: engagement?.posts,
       jobChange: rec?.jobChange,
