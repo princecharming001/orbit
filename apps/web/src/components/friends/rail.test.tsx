@@ -326,22 +326,6 @@ describe('Requests waiting on the student', () => {
   });
 });
 
-describe('Your friends: starting to share', () => {
-  it('a friend the student shares nothing with has a button that starts sharing; one they share with does not', async () => {
-    const onShare = vi.fn();
-    const none = friend(1, { name: 'Ana Okafor', myMode: 'none', network: 'not_sharing', shares: 0 });
-    const both = friend(2, { name: 'Ben Ito', myMode: 'all' });
-    await mount(
-      <FriendsListSection friends={[none, both]} loading={false} onOpen={() => {}} onShare={onShare} />,
-    );
-    const rows = all('friends-yours-row');
-    expect(q('friends-yours-share', rows[0]!)!.textContent).toBe('Share my network with Ana');
-    expect(q('friends-yours-share', rows[1]!)).toBeNull();
-    await tap(q('friends-yours-share', rows[0]!));
-    expect(onShare).toHaveBeenCalledWith(none);
-  });
-});
-
 describe('Your friends', () => {
   it('each row: a square photo, the name, and where their network stands', async () => {
     const onOpen = vi.fn();

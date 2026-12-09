@@ -9,7 +9,6 @@ import {
   acceptFriend,
   askFriendForIntro,
   endFriendship,
-  ensureSafeShareDefault,
   FRIENDS_EMPTY,
   FRIENDS_NEEDS_ACCOUNT,
   friendRouteOf,
@@ -511,42 +510,7 @@ describe('what a first friend sees', () => {
     await leaveFakeApi();
   });
 
-  it('is no one until the student chooses, saved before the first request goes out', async () => {
-    expect(api.state.friends).toHaveLength(0);
-    expect(api.state.friendShareMode).toBe('all');
-    const saved = await ensureSafeShareDefault(user);
-    expect(saved?.mode).toBe('none');
-    expect(api.state.friendShareMode).toBe('none');
-    expect((await db.settings.get(user.id))?.friendShareMode).toBe('none');
-    // said once: asking again changes nothing and calls nothing more
-    expect(await ensureSafeShareDefault(user)).toBeUndefined();
-    // and a request sent now is sent under that choice
-    const pv = await previewShares(user, undefined, { limit: 0 });
-    expect(pv.ok && pv.value.mode).toBe('none');
-  });
-
-  it('leaves a choice the student made alone, even "everyone"', async () => {
-    await db.settings.update(user.id, { friendShareMode: 'all' });
-    expect(await ensureSafeShareDefault(user)).toBeUndefined();
-    expect(api.state.friendShareMode).toBe('all');
-  });
-
-  it('leaves a choice made on another device alone', async () => {
-    api.state.friendShareMode = 'companies';
-    api.state.friendCompanyDomains = ['stripe.com'];
-    expect(await ensureSafeShareDefault(user)).toBeUndefined();
-    expect(api.state.friendShareMode).toBe('companies');
-    expect(api.state.friendCompanyDomains).toEqual(['stripe.com']);
-  });
-
-  it('leaves a student who already has a friend alone: that friend has its own setting', async () => {
-    withFriend(api, { id: user.id, firstName: 'Maya' }, []);
-    expect(await ensureSafeShareDefault(user)).toBeUndefined();
-    expect(api.state.friendShareMode).toBe('all');
-    expect(api.state.friends[0]?.myMode).toBe('all');
-  });
-
-  it('accepting without a choice shares no one', async () => {
+  it('accepting shares the whole network by default', async () => {
     api.state.friendInvites.push({
       id: 'inv_noah',
       direction: 'in',
@@ -556,6 +520,6 @@ describe('what a first friend sees', () => {
       createdAt: '2026-10-05T12:00:00.000Z',
     });
     const acc = await acceptFriend(user, { friendshipId: 'inv_noah' });
-    expect(acc.ok && acc.value.myMode).toBe('none');
+    expect(acc.ok && acc.value.myMode).toBe('all');
   });
 });

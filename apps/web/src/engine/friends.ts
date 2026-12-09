@@ -111,7 +111,6 @@ export const NO_FRIEND_RECHECK_MS = 10 * 60_000;
 /** Test hook. */
 export function resetFriendRoutesForTests(): void {
   noSharingFriendUntil = 0;
-  shareDefaultSettled.clear();
 }
 
 /** The friends and what is pending either way, from the server; the list the tab reads is kept here too. */
@@ -189,11 +188,11 @@ export async function inviteLink(
   return { ok: true, value: r.value };
 }
 
-/** Accept a request or an invite code, sharing back in `mode` (no one unless the student chose otherwise). */
+/** Accept a request or an invite code, sharing back in `mode` (the whole network, as for every new friend). */
 export async function acceptFriend(
   user: Pick<User, 'id'>,
   by: { code?: string; friendshipId?: string },
-  mode: FriendShareMode = 'none',
+  mode: FriendShareMode = 'all',
   companyDomains: string[] = [],
 ): Promise<FriendsResult<Friend>> {
   if (!friendsAvailable(user)) return needsAccount();
@@ -270,43 +269,6 @@ export async function setShareMode(
       .catch(() => 0);
   }
   return { ok: true as const, value: r.value };
-}
-
-/** Students whose first-friend default is already settled in this tab, so the check is not asked twice. */
-const shareDefaultSettled = new Set<string>();
-
-/**
- * What a first friend sees when the student has not chosen: no one. Everyone is one tap on the friend's row, but
- * nobody's people cross before the student means it. The server starts a new friendship at "everyone" until a mode
- * is saved, so the choice is saved here, before the first request, invite or accept. It only runs before the first
- * friend and only while the student has made no choice (a saved choice, even "everyone", is left alone), and it
- * never guesses: if the server cannot be read, nothing changes. Returns the settings it saved, if it saved any.
- */
-export async function ensureSafeShareDefault(
-  user: Pick<User, 'id'>,
-  known?: { friends: number; serverMode: FriendShareMode },
-) {
-  if (!friendsAvailable(user) || shareDefaultSettled.has(user.id)) return undefined;
-  const chosen = (await db.settings.get(user.id).catch(() => undefined))?.friendShareMode;
-  if (chosen !== undefined) {
-    shareDefaultSettled.add(user.id);
-    return undefined;
-  }
-  let seen = known;
-  if (!seen) {
-    const [l, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
-    if (!l.ok || !p.ok) return undefined;
-    seen = { friends: l.value.friends.length, serverMode: p.value.mode };
-  }
-  shareDefaultSettled.add(user.id);
-  // a friend already (their row has its own mode), or a choice made on another device: both stand
-  if (seen.friends > 0 || seen.serverMode !== 'all') return undefined;
-  const r = await setShareMode(user, 'none');
-  if (!r.ok) {
-    shareDefaultSettled.delete(user.id);
-    return undefined;
-  }
-  return r.value;
 }
 
 /**

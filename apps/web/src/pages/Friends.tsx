@@ -45,7 +45,6 @@ import {
   askFriendForIntro,
   declineFriend,
   endFriendship,
-  ensureSafeShareDefault,
   FRIENDS_EMPTY,
   friendsAvailable,
   inviteFriend,
@@ -186,8 +185,8 @@ export function FriendsPage() {
   const [link, setLink] = useState<string>();
   const searchSeq = useRef(0);
   const tile = (id: string, state: TileState) => setTiles((t) => ({ ...t, [id]: state }));
-  // what a new friend sees: what the student chose, and no one until they have
-  const mode: FriendShareMode = preview?.mode ?? settings?.friendShareMode ?? 'none';
+  // what a new friend sees: what the student chose, and the whole network until they have
+  const mode: FriendShareMode = preview?.mode ?? settings?.friendShareMode ?? 'all';
   const domains = preview?.domains ?? settings?.friendShareDomains ?? [];
 
   const refresh = async () => {
@@ -195,13 +194,7 @@ export function FriendsPage() {
     const [f, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
     if (f.ok) setPending(f.value.pending);
     else if (f.reason !== 'network') toast.push({ text: f.message, tone: 'bad' });
-    // before the first friend and before any choice, a new friend sees no one
-    const safe =
-      f.ok && p.ok
-        ? await ensureSafeShareDefault(user, { friends: f.value.friends.length, serverMode: p.value.mode })
-        : undefined;
-    if (safe) setPreview({ mode: safe.mode, domains: safe.companyDomains, total: safe.shares });
-    else if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
+    if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
     await listAsks(user);
     setLoaded(true);
   };
@@ -250,7 +243,6 @@ export function FriendsPage() {
   if (!available) return <NeedsAccount />;
 
   const invite = async (email?: string) => {
-    await ensureSafeShareDefault(user);
     const r = await inviteFriend(user, email);
     if (!r.ok) {
       toast.push({ text: r.message, tone: 'bad' });
@@ -270,7 +262,6 @@ export function FriendsPage() {
   };
   const add = async (s: FriendSuggestion) => {
     tile(s.userId, 'busy');
-    await ensureSafeShareDefault(user);
     const r = await requestFriend(user, s.userId);
     if (!r.ok) {
       tile(s.userId, 'none');
@@ -301,7 +292,6 @@ export function FriendsPage() {
   };
   const invitePeople = async (s: InviteSuggestion) => {
     tile(s.personId, 'busy');
-    await ensureSafeShareDefault(user);
     const r = await invitePerson(user, s.personId);
     if (!r.ok) {
       tile(s.personId, 'none');
@@ -643,13 +633,7 @@ export function FriendsPage() {
             busy={!!working.busy}
           />
           <RequestedSection pending={pending} />
-          <FriendsListSection
-            friends={friends}
-            loading={!loaded}
-            onOpen={openFriend}
-            onShare={(f) => void share('all', [], f)}
-            sharing={!!working.busy}
-          />
+          <FriendsListSection friends={friends} loading={!loaded} onOpen={openFriend} />
         </aside>
       </div>
       {seeing && (
