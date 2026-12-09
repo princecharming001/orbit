@@ -188,7 +188,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
 });
 
 test.describe('the first friend', () => {
-  test('the page says what a friend sees before the first Add, and Add shares no one', async ({ page }) => {
+  test('a new friend sees your network by default, and nothing goes out until they accept', async ({ page }) => {
     const api = await withFakeApi(page);
     api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
     await page.goto('');
@@ -199,12 +199,12 @@ test.describe('the first friend', () => {
     // no paragraph above the search (the owner asked for it to go)
     await expect(page.getByTestId('friends-explain')).toHaveCount(0);
     await expect(page.getByTestId('friends-on-orbit').getByTestId('friend-suggestion').first()).toBeVisible();
-    // the safe choice is saved before anything goes out, and never "everyone"
-    await expect.poll(() => api.state.friendShareMode).toBe('none');
+    // sharing is the default: no setup step, nothing to choose first
+    expect(api.state.friendShareMode).toBe('all');
     await page.getByTestId('friend-suggestion-add').first().click();
     await expect(page.getByTestId('toasts')).toContainText('Nothing is shared until they accept.');
     expect(api.state.friendFinder.requests).toHaveLength(1);
-    expect(api.state.friendShareMode).toBe('none');
+    expect(api.state.friendShareMode).toBe('all');
     for (const text of await page.getByTestId('toasts').allInnerTexts()) expect(text).not.toMatch(/pool/i);
   });
 });
