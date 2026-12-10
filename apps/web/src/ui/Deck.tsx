@@ -34,6 +34,8 @@ export function useDeckKeys(
     const onKey = (e: KeyboardEvent) => {
       const node = ref.current;
       if (!node || e.defaultPrevented) return;
+      // a popover the deck opened (Schedule send) is drawn at the top of the page: its keys are its own
+      if ((document.activeElement as HTMLElement | null)?.closest?.('[data-floating-layer]')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onEscape();
