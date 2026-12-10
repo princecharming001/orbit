@@ -1846,7 +1846,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   }
 
   // the people picked on a card: "Add to People and find warm routes to each of: Dana Lee [rec li:1], Kai Ito"
-  // (saving puts nobody on the pipeline; "add to my pipeline: Dana Lee [rec li:1]" asks for the card too)
+  // ("add to my pipeline: Dana Lee [rec li:1]" is the same add: People and the pipeline are one, at To contact)
   {
     const toPipeline = /^add (?:them |these |those )?to (?:my |the )?pipeline\b/i.test(text);
     const m = (toPipeline ? text.replace(/to (?:my |the )?pipeline\b/i, 'to people') : text).match(
@@ -1866,7 +1866,6 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
           {
             recommendationIds: recs,
             ...(then ? { next: then } : {}),
-            ...(toPipeline ? { pipeline: true } : {}),
           },
           undefined,
           'add people from a search',

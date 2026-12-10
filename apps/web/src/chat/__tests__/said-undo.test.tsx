@@ -205,8 +205,8 @@ describe('one plain sentence for what a write did (CH-20)', () => {
       { name: 'Priya Shah', title: 'Analyst', company: 'Evercore', email: 'priya@evercore.com' },
       makeCtx(user, { confirmation: asked.confirmationId, toolUseId: nextToolUseId() }),
     );
-    expect(readSaid(done.data)).toBe('Added Priya Shah, Analyst at Evercore, to your People.');
-    expect(done.summary).toMatch(/^Added Priya Shah, Analyst at Evercore, to your People\./);
+    expect(readSaid(done.data)).toBe('Added Priya Shah, Analyst at Evercore, to To contact.');
+    expect(done.summary).toMatch(/^Added Priya Shah, Analyst at Evercore, to To contact\./);
   });
 
   it('"mark Omar as a mentor" answers "Marked Omar as a mentor." and "Alum" reads "an alum"', async () => {

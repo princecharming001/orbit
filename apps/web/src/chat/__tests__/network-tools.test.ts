@@ -164,7 +164,7 @@ describe('local mode', () => {
         makeCtx(user, { caller: 'llm', toolUseId: nextToolUseId() }),
       );
       expect(asked.kind).toBe('needs_confirmation');
-      expect(asked.summary).toMatch(/^Save .+ to your People\. Nothing happens until you approve it\.$/);
+      expect(asked.summary).toMatch(/^Add .+ to To contact\. Nothing happens until you approve it\.$/);
       expect((await db.people.toArray()).filter((p) => p.id !== 'p_priya')).toHaveLength(0);
       expect(await db.chats.count()).toBe(0);
       // the student presses Approve
@@ -173,39 +173,30 @@ describe('local mode', () => {
         { recommendationIds: [results[0]!.recommendationId] },
         makeCtx(user, { caller: 'ui', confirmation: asked.confirmationId, toolUseId: nextToolUseId() }),
       );
-      expect(added.summary).toMatch(/^Saved .+ to People, ready to write to on LinkedIn/);
+      expect(added.summary).toMatch(/^Added .+ to To contact, ready to write to on LinkedIn/);
+      expect(added.summary).not.toMatch(/Saved .* to People|Not added/);
       const person = (await db.people.toArray()).find((p) => p.id !== 'p_priya')!;
       expect(person.linkedinMemberId).toMatch(/^demo-search-/);
-      // saved is only saved: they are in People, and nothing went on the pipeline
-      expect(added.summary).not.toMatch(/pipeline/);
-      expect(await db.chats.count()).toBe(0);
+      // saved is added: they are in People with exactly one card, at To contact
+      const chats = await db.chats.toArray();
+      expect(chats).toHaveLength(1);
+      expect(chats[0]).toMatchObject({
+        stage: 'identified',
+        outreachChannel: 'linkedin',
+        personId: person.id,
+      });
       // someone saved from a search is the student's own add, so People lists them, but not someone they know
       expect(person.sources).toEqual(['linkedin_search', 'manual']);
       expect(isKnownContact(person, { hasChat: false })).toBe(true);
       expect(hasHistoryWith(person)).toBe(false);
-      // asked for the pipeline in the student's own words: the Approve card says so before it happens, and only
-      // then is there a card at To contact
-      const toPipeline = { recommendationIds: [results[4]!.recommendationId], pipeline: true };
-      const askedCard = await execute(
+      // "add them to my pipeline" is the same add: the same card, never a second
+      const again = await execute(
         'add_sourced',
-        toPipeline,
-        makeCtx(user, { caller: 'llm', toolUseId: nextToolUseId() }),
+        { recommendationIds: [results[0]!.recommendationId], pipeline: true },
+        makeCtx(user, { caller: 'router', toolUseId: nextToolUseId() }),
       );
-      expect(askedCard.kind).toBe('needs_confirmation');
-      expect(askedCard.summary).toMatch(
-        /^Save .+ to your People and add to your pipeline \(To contact\)\. Nothing happens until you approve it\.$/,
-      );
-      expect(await db.chats.count()).toBe(0);
-      const carded = await execute(
-        'add_sourced',
-        toPipeline,
-        makeCtx(user, { caller: 'ui', confirmation: askedCard.confirmationId, toolUseId: nextToolUseId() }),
-      );
-      expect(carded.summary).toMatch(/^Saved .+ to People and added them to your pipeline, under To contact/);
-      const chats = await db.chats.toArray();
-      expect(chats).toHaveLength(1);
-      expect(chats[0]).toMatchObject({ stage: 'identified', outreachChannel: 'linkedin' });
-      expect(chats[0]!.personId).not.toBe(person.id);
+      expect(again.summary).toMatch(/^Added .+ to To contact/);
+      expect(await db.chats.count()).toBe(1);
       // two more picked on the card, with the routes to each in the same turn: one card, both named as added
       const more = results.slice(1, 3).map((r) => r.recommendationId);
       // pressing Add and find routes on the card is the student's own words: it runs at once
@@ -215,7 +206,7 @@ describe('local mode', () => {
         makeCtx(user, { caller: 'router', toolUseId: nextToolUseId() }),
       );
       expect(routed.kind).toBe('routes_many');
-      expect(routed.summary).toMatch(/^Saved .* to People\. Routes to 2 people\./);
+      expect(routed.summary).toMatch(/^Added .* to To contact\. Routes to 2 people\./);
       const many = (routed.data as { ui: { people: { target: { id: string } }[] } }).ui.people;
       expect(many).toHaveLength(2);
       const picked = await execute(
@@ -230,9 +221,11 @@ describe('local mode', () => {
         { recommendationIds: [results[3]!.recommendationId], next: 'drafts' },
         makeCtx(user, { caller: 'router', toolUseId: nextToolUseId() }),
       );
-      expect(drafted.summary).toMatch(/^Saved .* to People\./);
-      // routes and drafts are not the pipeline either: still the one card the student asked for
-      expect(await db.chats.count()).toBe(1);
+      expect(drafted.summary).toMatch(/^Added .* to To contact\./);
+      // one card each for the four added, and the draft is on its person's card, not a second one
+      const cards = await db.chats.toArray();
+      expect(cards).toHaveLength(4);
+      expect(new Set(cards.map((c) => c.personId)).size).toBe(4);
     } finally {
       setConnectorsMockForTests(undefined);
     }
@@ -423,7 +416,7 @@ describe('account mode, against a fake orbit-api', () => {
     // the model never adds on its own: the Approve card names Maya, and nothing joins People until it is pressed
     const asked = await execute('add_sourced', { recommendationIds: ['rec_a'] }, { ...ctx(), caller: 'llm' });
     expect(asked.kind).toBe('needs_confirmation');
-    expect(asked.summary).toMatch(/^Save Maya Chen, Partner at Seed Fund to your People\./);
+    expect(asked.summary).toMatch(/^Add Maya Chen, Partner at Seed Fund to To contact\./);
     expect((await db.people.toArray()).some((p) => p.displayName === 'Maya Chen')).toBe(false);
     const added = await execute(
       'add_sourced',
@@ -431,34 +424,26 @@ describe('account mode, against a fake orbit-api', () => {
       { ...ctx(), caller: 'router' },
     );
     expect(added.summary).toMatch(
-      /^Saved Maya Chen to People\. Nothing was sent to them\. Deep research starts only when you press it/,
+      /^Added Maya Chen to To contact\. Nothing was sent to them\. Deep research starts only when you press it/,
     );
     expect(added.summary).not.toMatch(/has started/);
     expect((await db.people.toArray()).some((p) => p.displayName === 'Maya Chen')).toBe(true);
-    // the server was asked to save only, and no pipeline card came down
-    expect(api.calls.find((c) => c.route === '/source/add')!.body).toEqual({
-      recommendationIds: ['rec_a'],
-      pipeline: false,
-    });
-    expect(await db.chats.count()).toBe(0);
-    // "add Maya to my pipeline": the card says so, and the same person gets her card at To contact
+    // the server is asked for a save, which always carries its card: no pipeline flag goes with it
+    expect(api.calls.find((c) => c.route === '/source/add')!.body).toEqual({ recommendationIds: ['rec_a'] });
+    expect((await db.chats.toArray()).map((c) => c.stage)).toEqual(['identified']);
+    // "add Maya to my pipeline" is the same add: the card reads the same, and Maya keeps her one card
     const asksCard = await execute(
       'add_sourced',
       { recommendationIds: ['rec_a'], pipeline: true },
       { ...ctx(), caller: 'llm' },
     );
-    expect(asksCard.summary).toMatch(
-      /^Save Maya Chen, Partner at Seed Fund to your People and add to your pipeline \(To contact\)\./,
-    );
-    expect(await db.chats.count()).toBe(0);
+    expect(asksCard.summary).toMatch(/^Add Maya Chen, Partner at Seed Fund to To contact\./);
     const carded = await execute(
       'add_sourced',
       { recommendationIds: ['rec_a'], pipeline: true },
       { ...ctx(), caller: 'router' },
     );
-    expect(carded.summary).toMatch(
-      /^Saved Maya Chen to People and added them to your pipeline, under To contact\./,
-    );
+    expect(carded.summary).toMatch(/^Added Maya Chen to To contact\./);
     expect((await db.chats.toArray()).map((c) => c.stage)).toEqual(['identified']);
   });
 
