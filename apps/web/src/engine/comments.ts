@@ -9,6 +9,7 @@ import {
   COMMENT_MAX_CHARS,
   type CommentAsk,
   type CommentCard,
+  type CommentStatus,
   type CommentsActRequest,
   commentProblems,
   commentWords,
@@ -34,6 +35,14 @@ export const commentsSettings = (patch: {
   dailyCap?: number;
 }) => callApi('/comments/settings', patch);
 export const commentsLook = () => callApi('/comments/look', {});
+/** The end of the feed: the next few posts drafted now, or a look started (`looking`) when none are left. */
+export const commentsMore = () => callApi('/comments/more', {});
+
+/**
+ * Sent, as the student sees it. A comment waiting a few seconds to go out (`queued`) reads exactly like one that went:
+ * the same words, the same look, counted the same.
+ */
+export const isSent = (status: CommentStatus) => status === 'posted' || status === 'queued';
 
 /** The feed asks for a new look when fewer drafted posts than this are left to show. */
 export const FEED_LOW = 4;
@@ -96,6 +105,8 @@ export function postPreview(body: string, max = 280, lines = 4): { text: string;
 /** What went wrong last time on a card, in plain words. */
 export function errorWords(error: string | undefined): string {
   if (!error) return '';
+  // a sent comment the server held back before it went: its reason, already in plain words
+  if (error.startsWith('held:')) return error.slice('held:'.length).trim() || 'Orbit held this comment back.';
   if (error === 'unsure')
     return 'LinkedIn did not answer last time. Orbit checks the post first, so nothing is posted twice.';
   return 'LinkedIn would not take that comment. Edit it and try again.';

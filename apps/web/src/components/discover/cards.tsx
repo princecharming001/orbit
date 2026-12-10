@@ -14,6 +14,7 @@ import {
   type RecommendationDismissReason,
 } from '../../engine/recommend';
 import { Avatar, Button, buttonLook, cx, Working } from '../../ui';
+import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
@@ -49,7 +50,6 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
   const busy = !!h.busy;
   const loading = (a: FoundAction) => h.busy === actionKey(card.id, a);
   const headId = `found-${e.memberId}`;
-  const profile = e.profileUrl ? { href: e.profileUrl, target: '_blank', rel: 'noreferrer' } : undefined;
   return (
     <article className={cx(cardShell, 'border-line')} data-testid="found-card" aria-labelledby={headId}>
       <div className="flex items-start gap-3">
@@ -58,14 +58,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
-            <a
-              {...profile}
-              id={headId}
-              className="font-medium hover:underline truncate"
-              title={e.profileUrl ? `Open ${first}'s LinkedIn profile` : undefined}
-            >
-              {card.name}
-            </a>
+            <LinkedInName url={e.profileUrl} name={card.name} id={headId} className="font-medium truncate" />
             <DegreeBadge distance={e.distance} />
             {e.schoolEvidence && card.scored.parts.school > 0 && (
               <span className="sr-only">Went to your school</span>

@@ -28,6 +28,7 @@ import { type CompanyPeople, useCompanyPeople } from '../state/companyPeople';
 import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
 import { Avatar, Button, ButtonLink, cx, PickCircle, SkeletonRows, useToast, useWorking } from '../ui';
+import { LinkedInName } from '../ui/LinkedInName';
 import { useAskIntro } from './askIntro';
 import { DraftPanel } from './DraftDrawer';
 import { useStartWarmUp } from './StartWarmUp';
@@ -592,21 +593,12 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
                 <Avatar name={f.name} src={f.pictureUrl} id={f.personId} size={34} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    {f.profileUrl ? (
-                      <a
-                        href={f.profileUrl}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="font-medium text-[14px] hover:underline truncate"
-                        data-testid="company-people-name"
-                      >
-                        {f.name}
-                      </a>
-                    ) : (
-                      <span className="font-medium text-[14px] truncate" data-testid="company-people-name">
-                        {f.name}
-                      </span>
-                    )}
+                    <LinkedInName
+                      url={f.profileUrl}
+                      name={f.name}
+                      className="font-medium text-[14px] truncate"
+                      testId="company-people-name"
+                    />
                   </div>
                   {/* who they say they are: the whole headline, not only the role read from it */}
                   <div className="text-[12.5px] text-ink-3 truncate" data-testid="company-people-line">

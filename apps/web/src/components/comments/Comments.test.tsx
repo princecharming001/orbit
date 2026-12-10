@@ -120,13 +120,117 @@ describe('a post in the feed', () => {
     expect(card.textContent).toMatch(/3h ago/);
     expect(text('comment-ask')).toBe('Wants a DM');
     expect(text('comment-post-body')).toMatch(/We're hiring machine learning interns/);
-    expect(text('comment-draft')).toMatch(/Which part of the recommendation pipeline/);
+    expect((q('comment-text') as HTMLTextAreaElement).value).toMatch(
+      /Which part of the recommendation pipeline/,
+    );
     // one action stands out: Send
     expect(text('comment-post')).toBe('Send');
+    // the comment is the field itself: no instruction text, and no photo of the student beside it
+    expect(card.textContent).not.toMatch(/Tap to edit/);
+    expect(q('comment-draft')!.querySelector('img, span.rounded-full')).toBeNull();
+    // the name is the link to their LinkedIn, with LinkedIn's small logo after it, and no separate line for it
+    const name = q('comment-author') as HTMLAnchorElement;
+    expect(name.tagName).toBe('A');
+    expect(name.href).toBe('https://www.linkedin.com/in/maya');
+    expect(name.target).toBe('_blank');
+    expect(name.rel).toBe('noopener noreferrer');
+    expect(name.textContent).toBe('Maya Chen');
+    expect(q('linkedin-logo', name)).toBeTruthy();
+    expect(card.textContent).not.toMatch(/Open on LinkedIn/);
+    expect(q('comment-open')).toBeNull();
+    // the time opens the post
+    const time = q('comment-time') as HTMLAnchorElement;
+    expect(time.textContent).toBe('3h ago');
+    expect(time.href).toBe(api.state.comments.cards[0]!.url);
     // no tabs, no status line, no Pause
     expect(document.querySelector('[role="tab"]')).toBeNull();
     expect(q('comments-status')).toBeNull();
     expect(button('Pause')).toBeUndefined();
+  });
+
+  it('shows the author’s photo, and their initials when there is none or it fails to load', async () => {
+    api.state.comments.cards = [
+      commentCard({ author: { name: 'Maya Chen', photo: 'https://media.licdn.com/dms/image/maya.jpg' } }),
+      commentCard({ author: { name: 'Sam Ortiz' } }),
+      ...several(2),
+    ];
+    await mount();
+    const [withPhoto, without] = all('comment-card');
+    const img = withPhoto!.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('https://media.licdn.com/dms/image/maya.jpg');
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(without!.querySelector('img')).toBeNull();
+    expect(without!.textContent).toMatch(/SO/);
+    // a photo link that expired: the initials show instead
+    await act(async () => img.dispatchEvent(new Event('error')));
+    await act(async () => withPhoto!.querySelector('img')?.dispatchEvent(new Event('error')));
+    await settle();
+    expect(withPhoto!.querySelector('img')).toBeNull();
+    expect(withPhoto!.textContent).toMatch(/MC/);
+  });
+
+  it('with no LinkedIn link the name is plain text, with no logo', async () => {
+    api.state.comments.cards = [commentCard({ author: { name: 'Maya Chen' } }), ...several(3)];
+    await mount();
+    const name = q('comment-author')!;
+    expect(name.tagName).toBe('SPAN');
+    expect(q('linkedin-logo', name)).toBeNull();
+  });
+
+  it('shows the post’s pictures under its words: one at full width, more in a grid', async () => {
+    api.state.comments.cards = [
+      commentCard({
+        score: 99,
+        media: [{ type: 'image', url: 'https://media.licdn.com/a.jpg', width: 1200, height: 800 }],
+      }),
+      commentCard({
+        score: 98,
+        media: [
+          { type: 'image', url: 'https://media.licdn.com/b1.jpg' },
+          { type: 'image', url: 'https://media.licdn.com/b2.jpg' },
+          { type: 'image', url: 'http://insecure.example/b3.jpg' },
+          { type: 'video', url: 'https://media.licdn.com/b4-cover.jpg' },
+        ],
+      }),
+      ...several(2),
+    ];
+    await mount();
+    const [one, grid] = all('comment-card');
+    const single = q('comment-media', one!)!;
+    expect(single.dataset.count).toBe('1');
+    const img = single.querySelector('img')!;
+    expect(img.getAttribute('src')).toBe('https://media.licdn.com/a.jpg');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(single.firstElementChild!.className).toMatch(/max-h-\[420px\]/);
+    // the pictures come after the words
+    expect(
+      q('comment-post-body', one!)!.compareDocumentPosition(single) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const many = q('comment-media', grid!)!;
+    // only https pictures: three of the four
+    expect(many.dataset.count).toBe('3');
+    expect(many.className).toMatch(/grid-cols-2/);
+    expect(many.querySelectorAll('img')).toHaveLength(3);
+    // a video shows its cover with a play badge and opens the post on LinkedIn
+    const video = q('comment-media-video', grid!) as HTMLAnchorElement;
+    expect(video.tagName).toBe('A');
+    expect(video.href).toBe(api.state.comments.cards[1]!.url);
+    expect(video.target).toBe('_blank');
+    expect(video.getAttribute('aria-label')).toBe('Play the video on LinkedIn');
+    expect(video.querySelector('svg')).toBeTruthy();
+    // a picture that fails to load goes, and the grid closes up
+    await act(async () => many.querySelector('img')!.dispatchEvent(new Event('error')));
+    await settle();
+    expect(q('comment-media', grid!)!.dataset.count).toBe('2');
+  });
+
+  it('a post with no pictures has no picture area', async () => {
+    api.state.comments.cards = several();
+    await mount();
+    expect(q('comment-media')).toBeNull();
   });
 
   it('falls back to "role at company" when there is no headline', async () => {
@@ -159,19 +263,38 @@ describe('a post in the feed', () => {
     api.state.comments.cards = several();
     await mount();
     const first = api.state.comments.cards[0]!;
-    await click(q('comment-post', q('comment-card')!));
-    expect(calls('/comments/act')).toEqual([{ id: first.id, act: 'post', text: first.draft }]);
+    const card = q('comment-card')!;
+    // it reads as sent the moment Send is pressed, before the server has answered
+    await act(async () => q('comment-post', card)!.click());
     expect(text('comment-posted')).toMatch(/Commented on LinkedIn/);
+    expect(q('comment-post', card)).toBeNull();
+    await settle(20);
+    expect(calls('/comments/act')).toEqual([{ id: first.id, act: 'post', text: first.draft }]);
+    // the server queued it (it goes a few seconds later): to the student it is sent, the same words and look
+    expect(first.status).toBe('queued');
+    expect(text('comment-posted')).toMatch(/Commented on LinkedIn/);
+    expect(card.dataset.status).toBe('posted');
     expect(text('comment-final')).toMatch(/Which part of the recommendation pipeline/);
+    expect(q('comment-skip', card)).toBeNull();
   });
 
-  it('a tap on the comment opens it to edit in place, and Send takes the edit', async () => {
+  it('a held back comment says why in plain words', async () => {
+    api.state.comments.cards = [
+      commentCard({ status: 'failed', error: 'held:You already commented on this person this week.' }),
+      ...several(3),
+    ];
+    await mount();
+    expect(all('comment-card')[0]!.textContent).toMatch(/You already commented on this person this week/);
+  });
+
+  it('the comment is the field itself: a click into it edits it, and Send takes the edit', async () => {
     api.state.comments.cards = several();
     await mount();
     const card = q('comment-card')!;
-    expect(q('comment-text', card)).toBeNull();
-    await click(q('comment-draft', card));
     const box = q('comment-text', card) as HTMLTextAreaElement;
+    expect(box.tagName).toBe('TEXTAREA');
+    expect(q('comment-draft', card)!.className).toMatch(/cursor-text/);
+    expect(document.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Your comment');
     expect(box.value).toMatch(/^Which part of the recommendation pipeline/);
     await type(box, 'The data side or the serving side, which one does the intern own first on your team?');
     await click(q('comment-post', card));
@@ -305,7 +428,90 @@ describe('the feed', () => {
     await click(q('comments-more'));
     expect(all('comment-card')).toHaveLength(14);
     expect(calls('/comments/list')[1]).toEqual({ view: 'feed', limit: 10, cursor: '10' });
+    // no page after this one: the end of the feed now asks for more posts instead
+    expect(calls('/comments/more')).toEqual([]);
+    expect(q('comments-more')).toBeTruthy();
+  });
+
+  it('at the very end, more posts are drafted and added at the end, with no repeats', async () => {
+    api.state.comments.cards = several(4);
+    const extra = [
+      commentCard({ author: { name: 'Lena Park' } }),
+      commentCard({ author: { name: 'Ravi Shah' } }),
+    ];
+    // one the student already sees comes back too: it is not shown twice
+    api.state.comments.more = [{ ...api.state.comments.cards[0]! }, ...extra];
+    await mount();
+    await click(q('comments-more'));
+    expect(calls('/comments/more')).toEqual([{}]);
+    expect(all('comment-card')).toHaveLength(6);
+    expect(all('comment-card')[4]!.textContent).toMatch(/Lena Park/);
+    expect(all('comment-card')[5]!.textContent).toMatch(/Ravi Shah/);
+    // the end stays: it can ask again
+    expect(q('comments-more')).toBeTruthy();
+  });
+
+  it('the end of the feed asks by itself as it comes into view, one at a time', async () => {
+    const watchers: ((e: { isIntersecting: boolean }[]) => void)[] = [];
+    class FakeObserver {
+      constructor(cb: (e: { isIntersecting: boolean }[]) => void) {
+        watchers.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
+    try {
+      api.state.comments.cards = several(4);
+      api.state.comments.more = [commentCard({ author: { name: 'Lena Park' } })];
+      await mount();
+      expect(calls('/comments/more')).toEqual([]);
+      await act(async () => watchers.at(-1)!([{ isIntersecting: true }]));
+      await settle(20);
+      // it found one and asked again while the end was still in view; the second answer was empty, so it rests
+      expect(calls('/comments/more')).toHaveLength(2);
+      expect(all('comment-card')).toHaveLength(5);
+      expect(all('comment-card')[4]!.textContent).toMatch(/Lena Park/);
+      // scrolled away and straight back: too soon after an empty answer, nothing is asked
+      await act(async () => watchers.at(-1)!([{ isIntersecting: false }]));
+      await act(async () => watchers.at(-1)!([{ isIntersecting: true }]));
+      await settle(10);
+      expect(calls('/comments/more')).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('when a look started for more, says so quietly and reads the feed again until new posts arrive', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      api.state.comments.cards = several(4);
+      api.state.comments.moreLooking = true;
+      await mount();
+      await click(q('comments-more'));
+      expect(text('comments-looking-more')).toBe('Finding more posts…');
+      const lists = calls('/comments/list').length;
+      // the look found one: the next read of the feed adds it at the end, and the quiet line goes
+      api.state.comments.cards.push(commentCard({ author: { name: 'Lena Park' }, score: 10 }));
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      await settle(20);
+      expect(calls('/comments/list')).toHaveLength(lists + 1);
+      expect(calls('/comments/list').at(-1)).toEqual({ view: 'feed', limit: 10 });
+      expect(all('comment-card').at(-1)!.textContent).toMatch(/Lena Park/);
+      expect(q('comments-looking-more')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an older server with no way to ask for more: the feed simply ends', async () => {
+    api.state.comments.cards = several(4);
+    api.state.comments.moreMissing = true;
+    await mount();
+    await click(q('comments-more'));
+    expect(calls('/comments/more')).toHaveLength(1);
     expect(q('comments-more')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/did not work|could not/i);
   });
 
   it('shows only posts with a comment written', async () => {
@@ -326,7 +532,7 @@ describe('the feed', () => {
     expect(calls('/comments/look')).toHaveLength(1);
     // the posts already there stay in view while it looks
     expect(all('comment-card')).toHaveLength(2);
-    expect(text('comments-looking-more')).toMatch(/Looking for more posts/);
+    expect(text('comments-looking-more')).toMatch(/Finding more posts/);
   });
 
   it('with plenty left, no look runs', async () => {

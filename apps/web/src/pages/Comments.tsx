@@ -3,6 +3,8 @@
  * internships and early jobs, and writes one comment for each good post in the student's voice. The tab is one feed
  * of those posts, a page at a time as the student scrolls, each with its comment already written: Send is one tap, a
  * tap on the comment edits it, and the X in the corner skips the post. When few are left, Orbit quietly looks again.
+ * At the very end of the feed Orbit asks for more (/comments/more): the next few posts drafted now, or, when none are
+ * left, a look starts and the feed is read again now and then until new posts arrive. A Send reads as sent at once.
  *
  * Above the feed: what Orbit looks for (the focus, filled from setup until the student changes it) and "Post for me",
  * which says what it risks before it turns on and then asks how many a day. The tab is the owner's alone until it is
@@ -24,19 +26,21 @@ import {
   commentsAct,
   commentsFeed,
   commentsLook,
+  commentsMore,
   commentsSettings,
   FEED_LOW,
   failureWords,
   firstName,
   focusCheck,
   focusSuggestions,
+  isSent,
   profileFocus,
   stoppedWords,
 } from '../engine/comments';
 import { useFeature } from '../engine/features';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { Button, ButtonLink, EmptyState, PageHeader, Switch, useToast } from '../ui';
+import { Button, ButtonLink, EmptyState, PageHeader, Switch, useToast, Working } from '../ui';
 import { ChipsField } from '../ui/ChipsField';
 import { IconButton } from '../ui/IconButton';
 
@@ -45,6 +49,11 @@ const POLL_MS = 8000;
 const POLL_TIMES = 12;
 /** A page of the feed. */
 const PAGE = 10;
+/** After /comments/more found nothing, it is not asked again for this long. */
+const MORE_REST_MS = 8000;
+/** While a look /comments/more started is running, the feed is read again this often, for at most this long. */
+const FIND_POLL_MS = 20_000;
+const FIND_FOR_MS = 180_000;
 
 export function CommentsPage() {
   const { userId } = useSession();
@@ -73,7 +82,7 @@ export function CommentsPage() {
 }
 
 type Meta = Omit<CommentsListResponse, 'cards' | 'nextCursor'>;
-type Busy = { id: string; what: 'send' | 'skip' | 'dm' };
+type Busy = { id: string; what: 'skip' | 'dm' };
 
 /** Cards in order with no repeats: a page that overlaps the last one adds only what is new. */
 const merge = (have: CommentCard[], more: CommentCard[]) => {
@@ -91,9 +100,19 @@ function CommentsBody({ userId }: { userId: string }) {
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState<Busy>();
   const [looking, setLooking] = useState(false);
+  // the end of the feed: /comments/more is running; a look it started is being waited on; the server has no such route
+  const [asking, setAsking] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const [moreGone, setMoreGone] = useState(false);
   const alive = useRef(true);
   const quietLooked = useRef(false);
   const poll = useRef<{ left: number; since?: string; timer?: ReturnType<typeof setTimeout> }>({ left: 0 });
+  // one /comments/more at a time, and none for a short while after one that found nothing
+  const ask = useRef({ inFlight: false, restUntil: 0 });
+  const find = useRef<{ until: number; timer?: ReturnType<typeof setTimeout> }>({ until: 0 });
+  const sending = useRef(new Set<string>());
+  const shown = useRef(cards);
+  shown.current = cards;
   const now = new Date();
   const me: Me = { name: user?.fullName ?? '', photo: user?.avatarUrl };
 
@@ -130,8 +149,56 @@ function CommentsBody({ userId }: { userId: string }) {
     return () => {
       alive.current = false;
       clearTimeout(poll.current.timer);
+      clearTimeout(find.current.timer);
     };
   }, [load]);
+
+  /**
+   * /comments/more started a look: the feed is read again every 20 seconds, for up to 3 minutes, and what is new goes
+   * at the end. It stops once new posts arrived; the end of the feed then asks for more again by itself.
+   */
+  const startFinding = useCallback(() => {
+    clearTimeout(find.current.timer);
+    find.current = { until: Date.now() + FIND_FOR_MS };
+    setFinding(true);
+    const step = async () => {
+      if (!alive.current) return;
+      const before = new Set(shown.current.map((c) => c.id));
+      const d = await load(true);
+      if (!alive.current) return;
+      const arrived = !!d?.cards.some((c) => !before.has(c.id));
+      if (arrived || Date.now() + FIND_POLL_MS > find.current.until) {
+        // nothing came: the end of the feed waits for the student to scroll before it asks again
+        if (!arrived) ask.current.restUntil = Date.now() + MORE_REST_MS;
+        setFinding(false);
+        return;
+      }
+      find.current.timer = setTimeout(step, FIND_POLL_MS);
+    };
+    find.current.timer = setTimeout(step, FIND_POLL_MS);
+  }, [load]);
+
+  /** The end of the feed with no page after it: the next few posts drafted now, or a look started. */
+  const askMore = useCallback(async () => {
+    const a = ask.current;
+    if (a.inFlight || moreGone || Date.now() < a.restUntil) return;
+    a.inFlight = true;
+    setAsking(true);
+    const r = await commentsMore();
+    a.inFlight = false;
+    if (!alive.current) return;
+    setAsking(false);
+    if (!r.ok) {
+      // an older server has no such route: the feed simply ends there
+      if (r.status === 404) setMoreGone(true);
+      else a.restUntil = Date.now() + MORE_REST_MS;
+      return;
+    }
+    const fresh = r.value.cards.filter((c) => !shown.current.some((s) => s.id === c.id));
+    if (fresh.length) return void setCards((have) => merge(have, fresh));
+    a.restUntil = Date.now() + MORE_REST_MS;
+    if (r.value.looking) startFinding();
+  }, [moreGone, startFinding]);
 
   /** After a look starts, the feed is read again every few seconds until the look has finished. */
   const watch = useCallback(
@@ -179,7 +246,7 @@ function CommentsBody({ userId }: { userId: string }) {
   );
 
   // few posts left to send and nothing more to page through: look again, quietly, once a visit
-  const waiting = cards.filter((c) => c.status !== 'posted').length;
+  const waiting = cards.filter((c) => !isSent(c.status)).length;
   useEffect(() => {
     if (!meta || quietLooked.current || looking || cursor) return;
     if (meta.account || meta.settings.paused) return;
@@ -205,14 +272,32 @@ function CommentsBody({ userId }: { userId: string }) {
     }
   };
 
-  const send = (card: CommentCard, text: string) =>
-    run({ id: card.id, what: 'send' }, async () => {
+  /**
+   * Send reads as sent the moment it is pressed. The server answers with the card queued (it goes out a few seconds
+   * later) or posted; a refusal puts the card back as it was, with the student's words, and says why in plain words.
+   */
+  const send = async (card: CommentCard, text: string) => {
+    if (sending.current.has(card.id)) return;
+    sending.current.add(card.id);
+    replace({ ...card, status: 'queued', final: text });
+    try {
       const r = await commentsAct({ id: card.id, act: 'post', text });
-      if (!r.ok) return void toast.push({ text: failureWords(r), tone: 'bad' });
-      replace(r.value.card);
-      if (r.value.problem) toast.push({ text: r.value.problem, tone: 'bad' });
-      else toast.push({ text: 'Commented on LinkedIn.' });
-    });
+      if (!alive.current) return;
+      if (!r.ok) {
+        replace(card);
+        return void toast.push({ text: failureWords(r), tone: 'bad' });
+      }
+      const back = r.value.card;
+      if (r.value.problem) {
+        replace(isSent(back.status) ? card : back);
+        return void toast.push({ text: r.value.problem, tone: 'bad' });
+      }
+      // still on its way out is sent too, as far as the student can tell
+      replace(back.status === 'posting' ? { ...back, status: 'queued' } : back);
+    } finally {
+      sending.current.delete(card.id);
+    }
+  };
 
   const restore = async (card: CommentCard, at: number) => {
     const r = await commentsAct({ id: card.id, act: 'restore' });
@@ -342,11 +427,21 @@ function CommentsBody({ userId }: { userId: string }) {
           )}
 
           {cursor ? (
-            <More loading={more} onMore={() => void loadMore()} />
-          ) : cards.length > 0 && looking ? (
-            <p className="py-6 text-center text-[13px] text-ink-3" data-testid="comments-looking-more">
-              Looking for more posts.
-            </p>
+            <More busy={more} loading={more} onMore={() => void loadMore()} />
+          ) : cards.length > 0 ? (
+            <>
+              {(looking || finding) && (
+                <p
+                  className="flex items-center justify-center gap-2 py-6 text-[13px] text-ink-3"
+                  data-testid="comments-looking-more"
+                >
+                  <Working /> Finding more posts…
+                </p>
+              )}
+              {!moreGone && (
+                <More busy={asking || finding || looking} loading={asking} onMore={() => void askMore()} />
+              )}
+            </>
           ) : null}
         </>
       )}
@@ -363,21 +458,33 @@ function Column({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The end of the loaded feed: the next page loads as it comes into view, or by a tap where that is not possible. */
-function More({ loading, onMore }: { loading: boolean; onMore: () => void }) {
+/**
+ * The end of the loaded feed: more loads as it comes into view, or by a tap where that is not possible. While it stays
+ * in view it asks again each time what was running (`busy`) finishes, so a short answer is followed by the next one;
+ * the caller decides when asking again is too soon.
+ */
+function More({ busy, loading, onMore }: { busy: boolean; loading: boolean; onMore: () => void }) {
   const end = useRef<HTMLDivElement>(null);
   const canWatch = typeof IntersectionObserver !== 'undefined';
+  const [seen, setSeen] = useState(false);
   const latest = useRef(onMore);
   latest.current = onMore;
   useEffect(() => {
     const el = end.current;
     if (!el || !canWatch) return;
-    const io = new IntersectionObserver((seen) => seen.some((e) => e.isIntersecting) && latest.current(), {
-      rootMargin: '600px 0px',
-    });
+    const io = new IntersectionObserver(
+      (entries) => {
+        const last = entries[entries.length - 1];
+        if (last) setSeen(last.isIntersecting);
+      },
+      { rootMargin: '600px 0px' },
+    );
     io.observe(el);
     return () => io.disconnect();
   }, [canWatch]);
+  useEffect(() => {
+    if (seen && !busy) latest.current();
+  }, [seen, busy]);
   return (
     <div ref={end} className="flex justify-center py-6">
       {canWatch ? (

@@ -276,6 +276,8 @@ describe('the people Orbit found at a company', () => {
     const name = rows[0]!.querySelector('[data-testid="company-people-name"]') as HTMLAnchorElement;
     expect(name.href).toBe('https://www.linkedin.com/in/lena-park');
     expect(name.target).toBe('_blank');
+    // LinkedIn's small logo sits right after the name, inside the same link
+    expect(name.querySelector('[data-testid="linkedin-logo"]')).toBeTruthy();
     expect(rows[0]!.textContent).toContain('Software Engineer');
     expect(rows[0]!.querySelector('[data-testid="company-people-degree"]')?.textContent).toBe('2nd');
     expect(rows[0]!.querySelector('[data-testid="company-people-alum"]')?.textContent).toBe('Alum');

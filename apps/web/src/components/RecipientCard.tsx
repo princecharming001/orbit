@@ -6,6 +6,7 @@ import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar, cx } from '../ui';
+import { LinkedInName } from '../ui/LinkedInName';
 
 export function RecipientCard({
   name,
@@ -88,8 +89,15 @@ export function RecipientCard({
           <span className="flex items-center gap-3">
             <Avatar name={name} src={photo} id={personId} size={40} />
             <span className="min-w-0">
-              <span className="block break-words font-medium text-ink" data-testid="recipient-name">
-                {name}
+              {/* someone not in Orbit yet: the name opens their LinkedIn, with its small logo, not a separate button */}
+              <span className="block">
+                <LinkedInName
+                  url={!personId ? linkedinUrl : undefined}
+                  name={name}
+                  wrap
+                  className="break-words font-medium text-ink"
+                  testId="recipient-name"
+                />
               </span>
               {email ? (
                 <span className="block break-all text-ink-3" data-testid="recipient-email">
@@ -101,38 +109,30 @@ export function RecipientCard({
               {note && <span className="mt-0.5 block text-[12px] text-ink-3">{note}</span>}
             </span>
           </span>
-          <span className="flex items-center gap-2 border-t border-line-2 pt-3">
-            {email && (
-              <button
-                type="button"
-                onClick={copy}
-                className="inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-ink-2 hover:bg-canvas-2"
-                data-testid="recipient-copy"
-              >
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? 'Copied' : 'Copy email'}
-              </button>
-            )}
-            {personId && (
-              <Link
-                to={`/people/${personId}`}
-                className="inline-flex items-center rounded-[6px] px-2 py-1 text-ink-2 hover:bg-canvas-2"
-                data-testid="recipient-profile"
-              >
-                Open profile
-              </Link>
-            )}
-            {!personId && linkedinUrl && (
-              <a
-                href={linkedinUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center rounded-[6px] px-2 py-1 text-ink-2 hover:bg-canvas-2"
-              >
-                LinkedIn profile
-              </a>
-            )}
-          </span>
+          {(email || personId) && (
+            <span className="flex items-center gap-2 border-t border-line-2 pt-3">
+              {email && (
+                <button
+                  type="button"
+                  onClick={copy}
+                  className="inline-flex items-center gap-1.5 rounded-[6px] px-2 py-1 text-ink-2 hover:bg-canvas-2"
+                  data-testid="recipient-copy"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? 'Copied' : 'Copy email'}
+                </button>
+              )}
+              {personId && (
+                <Link
+                  to={`/people/${personId}`}
+                  className="inline-flex items-center rounded-[6px] px-2 py-1 text-ink-2 hover:bg-canvas-2"
+                  data-testid="recipient-profile"
+                >
+                  Open profile
+                </Link>
+              )}
+            </span>
+          )}
         </span>
       )}
     </span>

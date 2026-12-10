@@ -63,6 +63,7 @@ import {
 import { removeTargetCompany } from '../../engine/settings';
 import { useLinkedInFile } from '../../state/linkedinFile';
 import { Avatar, Button, cx, Skeleton, useToast } from '../../ui';
+import { LinkedInName } from '../../ui/LinkedInName';
 import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { MessagePane } from '../DraftMessage';
@@ -885,15 +886,7 @@ function WayRow({
     }
   };
   const name = href ? (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-      className="font-medium hover:underline"
-      data-testid="role-find-profile"
-    >
-      {p.name}
-    </a>
+    <LinkedInName url={href} name={p.name} className="align-top font-medium" testId="role-find-profile" />
   ) : linked ? (
     <Link to={`/people/${p.id}`} className="font-medium hover:underline" data-testid="role-person-link">
       {p.name}

@@ -29,6 +29,7 @@ import type {
   CommentsListRequest,
   CommentsListResponse,
   CommentsLookResponse,
+  CommentsMoreResponse,
   CommentsSettingsRequest,
   CommentsSettingsResponse,
   CompanyFactsResponse,
@@ -386,6 +387,8 @@ export interface ApiRoutes {
   '/comments/act': [CommentsActRequest, CommentsActResponse];
   '/comments/settings': [CommentsSettingsRequest, CommentsSettingsResponse];
   '/comments/look': [Record<string, never>, CommentsLookResponse];
+  // the feed reached its end: the next few posts drafted now, or a look started when none are left
+  '/comments/more': [Record<string, never>, CommentsMoreResponse];
   // membership: $30 once on Stripe's page, or a code (both post)
   '/membership': [Record<string, never>, { member: boolean; payUrl: string }];
   '/membership/code': [{ code: string }, { member: true }];
