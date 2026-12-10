@@ -101,7 +101,7 @@ test.describe('Chat widgets', () => {
     await home(page);
     await ask(page, 'setup claude');
     const widget = page.getByTestId('setup-claude_key');
-    await expect(widget).toContainText('Without a key');
+    await expect(widget).toContainText('Add your own AI key');
     const input = widget.getByTestId('claude-key-input');
     await expect(input).toHaveAttribute('type', 'password');
     await expect(widget.getByTestId('claude-key-save')).toBeDisabled();
