@@ -91,7 +91,7 @@ export function whoTraits(criteria: readonly string[]): string {
  */
 export function unreadWhoLine(criteria: readonly string[]): string {
   const who = whoTraits(criteria);
-  return `I can't tell who is ${who} from a name without the AI, and it is off right now. So nothing below was checked for that: it is everyone who fits the rest of your ask.`;
+  return `I can't tell who is ${who} from names right now, so this is everyone who fits the rest of your ask.`;
 }
 
 const NETWORK =

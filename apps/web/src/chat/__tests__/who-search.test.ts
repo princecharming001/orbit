@@ -297,12 +297,12 @@ describe('search_network over names, end to end', () => {
     expect(r).toMatchObject({ kind: 'tool', tool: 'search_network_spec' });
     // the first words say that who someone is was not checked, before any list
     expect((r as { lead?: string }).lead).toBe(
-      "I can't tell who is South Asian and female from a name without the AI, and it is off right now. So nothing below was checked for that: it is everyone who fits the rest of your ask.",
+      "I can't tell who is South Asian and female from names right now, so this is everyone who fits the rest of your ask.",
     );
     const input = (r as { input: Record<string, unknown> }).input;
     const env = await execute('search_network_spec', input, makeCtx(user, { caller: 'router' }));
     expect(env.kind).toBe('people_table');
-    expect(env.summary).toMatch(/^Nothing was checked for who they are \(South Asian and female\)/);
+    expect(env.summary).toMatch(/^Telling who is South Asian and female from names/);
     expect(env.summary).toMatch(/needs the AI, which is off right now\./);
     expect(env.summary).not.toMatch(/unsupported|can't|cannot|won't/i);
     // nobody was asked to read a name
@@ -344,7 +344,7 @@ describe('search_network over names, end to end', () => {
     );
     expect(env.kind).toBe('text');
     expect(env.summary).toBe(
-      "I can't tell who is Indian and female from a name without the AI, and it is off right now. Name a company, a school or a place and I will list the people you know there.",
+      "I can't tell who is Indian and female from names right now. Name a company, school or place and I'll list who you know there.",
     );
     expect(llm.judge).not.toHaveBeenCalled();
   }, 60_000);

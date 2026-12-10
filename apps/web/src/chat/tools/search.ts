@@ -529,7 +529,7 @@ function summaryOf(d: TableData): string {
   const s = [countsLine(d), d.applied].filter(Boolean).join(' ');
   // the search ran without a reader (the no-key router), so what it was to read was left out: said first, never refused
   return d.skipped?.length
-    ? `Nothing was checked for who they are (${whoTraits(d.skipped)}): reading that from a name needs the AI, which is off right now. ${s} This lists everyone who fits the rest.`
+    ? `Telling who is ${whoTraits(d.skipped)} from names needs the AI, which is off right now. This is everyone who fits the rest. ${s}`
     : s;
 }
 
@@ -548,7 +548,7 @@ function countsLine(d: TableData): string {
   // who could not be checked stays out of the answer when someone matched: the student asked who fits
   if (!sure && !likely && d.unknownBy[0])
     s += `. ${d.unknownBy[0].label} is not on file for most of your network`;
-  if (d.relaxed) s += `. Loosened: ${d.relaxed}`;
+  if (d.relaxed) s += `. Widened to ${d.relaxed}`;
   return `${s}.`;
 }
 
@@ -562,11 +562,12 @@ export function forModel(d: TableData) {
     setId: d.setId,
     // who could not be checked is only for explaining an empty answer
     counts: found ? { strong: d.counts.strong, likely: d.counts.likely } : d.counts,
-    replyStyle: d.nameRead
-      ? `${NAME_READ_STYLE}${found ? '' : NAME_READ_NONE} Reply line: "${d.nameRead}"`
-      : found
-        ? MATCH_STYLE
-        : NO_MATCH_STYLE,
+    replyStyle:
+      (d.nameRead
+        ? `${NAME_READ_STYLE}${found ? '' : NAME_READ_NONE} Reply line: "${d.nameRead}"`
+        : found
+          ? MATCH_STYLE
+          : NO_MATCH_STYLE) + PLAIN_STYLE,
     notes: d.notes,
     relaxed: d.relaxed,
     unsupported: d.unsupported,
@@ -620,6 +621,13 @@ const clipLine = (s: string | undefined) => {
  */
 const MATCH_STYLE =
   "The card already lists everyone, each with their headline. Answer in one or two short sentences: how many match, then name the two or three the student is closest to or talked with most recently, each with what their headline says they do (else their role and company). Never repeat for each person what every match shares (the school, company, place or trait the student asked for), and never read out a row's evidence. Write names exactly as given. Do not mention people who could not be checked.";
+
+/**
+ * Every search answer, whatever it found: what was found in plain words, never how. The counts and flags below
+ * (stillToCheck, notOnFile, relaxed, noAiCheck, notCheckedForWho) are for choosing what to say, never to read out.
+ */
+const PLAIN_STYLE =
+  ' Talk like a friend, not a report: never give a count of people checked or not checked, never say checked, unchecked, loosened, filter, criteria, on file or how many rows the card shows. Something you could not tell is one short plain clause at most ("I can\'t tell where people grew up"). If the search was widened, say so in a few words only when it changes who is listed. Nothing matched: two short sentences, under 35 words.';
 
 /** How to word an answer about who someone is, read from names: the reply line, and nothing around it. */
 const NAME_READ_STYLE =
@@ -922,7 +930,7 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
         'text',
         {},
         {},
-        `I can't tell who is ${whoTraits(wanted)} from a name without the AI, and it is off right now. Name a company, a school or a place and I will list the people you know there.`,
+        `I can't tell who is ${whoTraits(wanted)} from names right now. Name a company, school or place and I'll list who you know there.`,
       );
     return err(out.message);
   }

@@ -52,8 +52,10 @@ import { makeWrap, untrustedRule } from '../../integrations/anthropic';
  * channel the student names is the channel of every draft, and a search never gains a filter they did not state
  * (their own school least of all).
  * Version 36: the assistant has no name of its own. The app is Orbit; asked who it is, it says it is Orbit's helper.
+ * Version 38: replies say what was found, never how: no counts of who was checked, no search words (loosened, filter,
+ * criteria, on file), and an answer where nothing matched stays under 35 words.
  */
-export const STABLE_SYSTEM_VERSION = 37;
+export const STABLE_SYSTEM_VERSION = 38;
 
 /** Who the assistant is, without the line about tools (the fast path has none). */
 const ROLE_PERSONA =
@@ -173,6 +175,7 @@ const INSTRUCTIONS_RULE =
 const LENGTH_RULES = [
   'Length:',
   '- Keep replies short: 2 to 3 sentences and under 60 words by default; the cards and side panels carry the detail. When several rules each want a clause, the 60 words win: keep the answer and the one most useful extra.',
+  '- Say what you found, never how: no counts of who was checked, no words like checked, loosened, filter or criteria. What you cannot tell is one plain clause, then the next step. Nothing matched: under 35 words.',
   '- How a process works: at most four sentences, and a casual one-line question gets two or three short sentences, under sixty words, however much the playbook says. What Orbit is or where their data goes: four short sentences at most. What you can do: one or two sentences and the single next step.',
   '- Friends or sharing: two or three plain sentences under 45 words, no bold, list, colon or semicolon, caps and timings only when asked (local mode Friends: two sentences under 40 words, by name).',
   '- After looking many things up, the few best fits (three to five), one line each on why, never every match.',
