@@ -1037,7 +1037,9 @@ export const sendDraft = defineTool({
           ? `Sending to ${person.firstName} in 10 seconds through Gmail. Say undo to stop it; after that it is sent.`
           : fresh.status === 'approved'
             ? `Scheduled for ${fmtWhen(fresh.sendAt, ctx) ?? 'later'}. Say stop and Orbit holds it.`
-            : fresh.status === 'sent'
+            : // 'sending': the page's Send answers at once while LinkedIn's call finishes behind (a refusal is
+              // told in a toast of its own)
+              fresh.status === 'sent' || fresh.status === 'sending'
               ? `Sent to ${person.firstName}.`
               : fresh.status === 'handed_off'
                 ? fresh.handoffVia === 'copy'

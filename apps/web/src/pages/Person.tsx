@@ -789,19 +789,19 @@ export function PersonPage() {
                       calendarInvitesAvailable(user) && (
                         <Button
                           size="sm"
-                          disabled={inviting}
                           onClick={async () => {
+                            if (inviting) return;
                             setInviting(true);
+                            // said at once; Google's answer comes behind, and only a refusal or a note about the
+                            // call link needs a second line
+                            toast.push({
+                              text: `On your calendar, and Google is sending ${person.firstName} the invite.`,
+                              tone: 'good',
+                            });
                             try {
                               const r = await sendCalendarInvite(user, chat);
-                              toast.push(
-                                r.ok
-                                  ? {
-                                      text: `On your calendar, and Google sent ${person.firstName} the invite.${r.linkNote ? ` ${r.linkNote}` : ''}`,
-                                      tone: 'good',
-                                    }
-                                  : { text: r.message, tone: 'bad', ttl: 9000 },
-                              );
+                              if (!r.ok) toast.push({ text: r.message, tone: 'bad', ttl: 9000 });
+                              else if (r.linkNote) toast.push({ text: r.linkNote, ttl: 9000 });
                             } finally {
                               setInviting(false);
                             }
@@ -809,7 +809,7 @@ export function PersonPage() {
                           title={`Add it to your Google Calendar and email ${person.firstName} the invite, with your call link`}
                           data-testid="person-send-invite"
                         >
-                          {inviting ? 'Sending…' : 'Send invite'}
+                          Send invite
                         </Button>
                       )
                     )}

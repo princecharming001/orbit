@@ -374,17 +374,26 @@ export function FriendsPage() {
       if (!f) setPreview((p) => (p ? { ...p, mode: m, domains: d, total: r.value.shares } : p));
       await refresh();
     });
+  // the ask reads as sent the moment it is pressed; the call goes on behind, and a refusal is told when it comes
   const sendAsk = async (friend: Friend, target: FriendShare, note: string) => {
-    const r = await askFriendForIntro(user, friend.userId, target.personId, note);
-    if (!r.ok) {
-      toast.push({ text: r.message, tone: 'bad' });
-      return false;
-    }
+    const f = friend.name.split(' ')[0];
+    const t = target.displayName.split(' ')[0];
     toast.push({
-      text: `Asked ${friend.name.split(' ')[0]} to introduce you to ${target.displayName.split(' ')[0]}. It waits on them; nothing was sent to ${target.displayName.split(' ')[0]}.`,
+      text: `Asked ${f} to introduce you to ${t}. It waits on them; nothing was sent to ${t}.`,
       tone: 'good',
       ttl: 7000,
     });
+    void askFriendForIntro(user, friend.userId, target.personId, note)
+      .catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : 'Try again.' }))
+      .then((r) => {
+        if (!r.ok)
+          toast.push({
+            text: `Your ask to ${f} did not go. ${r.message}`,
+            tone: 'bad',
+            ttl: 12_000,
+            sticky: true,
+          });
+      });
     return true;
   };
   const respond = async (askRow: { id: string }, action: 'forward' | 'decline') => {

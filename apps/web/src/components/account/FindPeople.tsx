@@ -317,8 +317,8 @@ export function FindPeople({
       };
     });
   const connected = (row: ResultRow, r: Extract<ConnectResult, { ok: true }>) => {
+    // the composer already said it went, the moment Send request was pressed
     savedRow(row, r.personId, r.requested);
-    toast.push({ text: r.text, tone: 'good', ttl: 8000 });
   };
 
   /** A press of the button on a row: one at a time per row, however fast the clicks come. */

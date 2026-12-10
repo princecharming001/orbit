@@ -23,6 +23,8 @@ import {
   prepareConnectionRequest,
   sendPreparedRequest,
 } from '../engine/connectDoIt';
+import { sentWords } from '../engine/connectRequest';
+import { lateNotice } from '../engine/lateNotice';
 import { undoQueued } from '../engine/send';
 import { cx } from '../ui';
 import { ConnectComposer } from './ConnectComposer';
@@ -38,7 +40,8 @@ type Phase =
   | { kind: 'ask'; starting?: boolean }
   | { kind: 'composing'; request: PreparedRequest }
   | { kind: 'sending'; undoId?: string }
-  | { kind: 'sent'; text: string }
+  /** `confirmed`: LinkedIn's answer is in (the line shows the moment Send request is pressed) */
+  | { kind: 'sent'; text: string; confirmed?: boolean }
   | { kind: 'warming' }
   | { kind: 'refused'; text: string; fix?: ConnectFix };
 
@@ -116,29 +119,39 @@ export function ConnectDoIt({
     timer.current = setTimeout(() => hold(false), ms);
   };
 
-  /** the words are written and shown: Send request sends them as they stand (`blank`: with no note) */
+  /**
+   * The words are written and shown: Send request sends them as they stand (`blank`: with no note). It reads as sent
+   * at once; the request itself goes behind (LinkedIn can take several seconds). A refusal that comes back while the
+   * tile is still here takes the sent line's place; after the tile has gone, a toast says it.
+   */
   const sendWritten = async (request: PreparedRequest, note: string, followUp: string, blank = false) => {
     written.current = { request, note, followUp };
-    show({ kind: 'sending' });
+    show({ kind: 'sent', text: sentWords(request.first, !!followUp.trim(), blank || request.noteLimit) });
+    leaveSoon();
     const r = await sendPreparedRequest(
       user,
       person.id,
       { ...request, note, followUp },
       { blank, onQueued: (undoId) => show({ kind: 'sending', undoId }) },
     ).catch(() => undefined);
-    if (!r) {
-      show({ kind: 'refused', text: 'Orbit could not send this just now. Try again in a moment.' });
-      busy.current = false;
+    busy.current = false;
+    if (r?.kind === 'sent') {
+      // the real answer: its own words (a local send that waited out its undo window shows the line now)
+      show({ kind: 'sent', text: r.text, confirmed: true });
       return;
     }
-    if (r.kind === 'sent') {
-      show({ kind: 'sent', text: r.text });
-      leaveSoon();
-    } else if (r.kind === 'undone') {
+    if (r?.kind === 'undone') {
+      clearTimeout(timer.current);
       show({ kind: 'rest' });
       hold(false);
-    } else show({ kind: 'refused', text: r.text, fix: r.fix });
-    busy.current = false;
+      return;
+    }
+    const text = r ? r.text : 'Orbit could not send this just now. Try again in a moment.';
+    if (alive.current) {
+      clearTimeout(timer.current);
+      hold(true);
+      show({ kind: 'refused', text, fix: r?.fix });
+    } else lateNotice({ text: `The request to ${request.first} did not go. ${text}`, tone: 'bad' });
   };
 
   /** write the request and show it in the card (or say plainly why it cannot go) */
@@ -294,7 +307,11 @@ export function ConnectDoIt({
       );
     case 'sent':
       return body(
-        <div className="flex items-end justify-between gap-3" data-testid="connect-sent">
+        <div
+          className="flex items-end justify-between gap-3"
+          data-testid="connect-sent"
+          data-confirmed={phase.confirmed ? 'true' : undefined}
+        >
           <p className={line} role="status">
             {phase.text}
           </p>

@@ -32,7 +32,7 @@ import {
 } from '../engine/afterAccept';
 import { forgetNoteLimit, noteLimitKnown, sendRequestWithoutNote } from '../engine/blankRequest';
 import { regenerateDraft } from '../engine/brief';
-import { requestWithoutNoteFrom } from '../engine/connectRequest';
+import { requestWithoutNoteFrom, sentWords } from '../engine/connectRequest';
 import { researchOpeners } from '../engine/deepResearch';
 import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts';
 import { saysAttached } from '../engine/files';
@@ -529,30 +529,42 @@ export function DraftEditor({
   const noteGreyed = offerBlank && !savesForLater;
   const blankLabel = savesForLater ? `Save for when ${first} accepts` : 'Send request';
   /** No note, the follow-up kept: the notes are used up, or LinkedIn just refused this one (`fellBack`). */
-  const sendFollowUpOnly = async (fellBack = false) => {
+  const sendFollowUpOnly = async (fellBack = false, quiet = false) => {
     if (!user) return;
     const follow = await followUpFor(draft.personId).catch(() => undefined);
     const text = follow && follow.noteDraftId === draft.id ? follow.text : '';
     const r = await requestWithoutNoteFrom(user, draft.id, text, { fellBack });
-    if (!r.ok) return setError(r.error);
+    if (!r.ok) {
+      if (quiet)
+        toast.push({ text: `The request to ${first} did not go. ${r.error}`, tone: 'bad', ttl: 12_000 });
+      return setError(r.error);
+    }
     setError(undefined);
     const kept = await db.outbound.get(draft.id);
     if (kept?.bodyFinal) setBody(withoutNote(kept.bodyFinal, kept.forwardNote));
-    toast.push({ text: r.text, tone: 'good', ttl: 8000 });
+    if (!quiet) toast.push({ text: r.text, tone: 'good', ttl: 8000 });
   };
   const sendBlank = async () => {
-    if (!user) return;
+    if (!user || requesting) return;
     setError(undefined);
     setRequesting(true);
+    // a request reads as sent the moment it is pressed; the call to LinkedIn goes on behind, and a refusal shows on
+    // the card when it comes back (keeping a message for after they accept is quick and says its own line)
+    const quick = !savesForLater;
+    if (quick) toast.push({ text: sentWords(first, true, noteGreyed), tone: 'good', ttl: 8000 });
     try {
-      if (noteGreyed) return await sendFollowUpOnly();
+      if (noteGreyed) return await sendFollowUpOnly(false, quick);
       const r = await sendRequestWithoutNote(user, draft.id, body);
-      if (!r.ok) return setError(r.error);
+      if (!r.ok) {
+        if (quick)
+          toast.push({ text: `The request to ${first} did not go. ${r.error}`, tone: 'bad', ttl: 12_000 });
+        return setError(r.error);
+      }
       // the words kept (the follow-up for after they accept joins the note): the box shows them, so the save as it
       // is typed does not put the note alone back
       const kept = await db.outbound.get(draft.id);
       if (kept?.bodyFinal) setBody(withoutNote(kept.bodyFinal, kept.forwardNote));
-      toast.push({ text: r.text, tone: 'good', ttl: 8000 });
+      if (!quick) toast.push({ text: r.text, tone: 'good', ttl: 8000 });
     } finally {
       setRequesting(false);
     }
@@ -886,7 +898,7 @@ export function DraftEditor({
         onClick={() => void sendBlank()}
         data-testid="draft-request-without-note"
       >
-        {requesting ? 'Sending…' : blankLabel}
+        {blankLabel}
       </Button>
     ) : fixIsMain ? (
       <ButtonLink variant="primary" size="sm" to={linkedInFix.to} data-testid="draft-linkedin-fix">

@@ -38,7 +38,7 @@ import {
   connectOrWriteFor,
   connectState,
   connectWords,
-  sendConnectRequest,
+  sendConnectRequestSoon,
 } from '../engine/connectRequest';
 import { useSession } from '../state/session';
 import { Button, ButtonLink, cx, Textarea, useDialog, useToast } from '../ui';
@@ -237,16 +237,12 @@ export function ConnectComposer({
   const phone = usePhone();
   const sheet = phone;
   const floating = !inline || sheet;
-  // a search row becomes someone in People on the first press; a second press is for that person
-  const [target, setTarget] = useState<ConnectWho>(who);
   const [note, setNote] = useState(prepared?.words.note ?? '');
   const [followUp, setFollowUp] = useState(prepared?.words.followUp ?? '');
   const [filled, setFilled] = useState(!!prepared);
   const [state, setState] = useState<ConnectState | undefined>(
     prepared ? { outOfNotes: prepared.outOfNotes } : undefined,
   );
-  const [error, setError] = useState<string>();
-  const [sending, setSending] = useState(false);
   // two fast presses land before the button is drawn as busy: the second one sends nothing
   const pressed = useRef(false);
   const typed = useRef(false);
@@ -288,32 +284,34 @@ export function ConnectComposer({
     set(v);
   };
 
-  const send = async () => {
+  const toast = useToast();
+  // Send request feels instant: the composer closes and says it went at once, while the request itself goes behind
+  // (LinkedIn can take several seconds). A refusal that comes back later is told in a toast of its own.
+  const send = () => {
     if (prepared) return prepared.onSend({ note: state?.outOfNotes ? '' : note, followUp });
     if (!user || pressed.current) return;
     pressed.current = true;
-    setSending(true);
-    setError(undefined);
-    try {
-      const r = await sendConnectRequest(user as User, target, { note, followUp });
-      if (r.personId && 'recommendationId' in target) {
-        setTarget({ personId: r.personId });
-        onSaved?.(r.personId);
-      }
-      if (!r.ok) return setError(r.error);
-      onSent?.(r);
-      onClose();
-    } catch (e) {
-      const m = e instanceof Error ? e.message : '';
-      setError(m && m.length < 160 ? m : 'That did not work. Try again.');
-    } finally {
-      pressed.current = false;
-      setSending(false);
-    }
+    const to = who;
+    const shown = sendConnectRequestSoon(
+      user as User,
+      to,
+      { note, followUp },
+      { first, outOfNotes: !!state?.outOfNotes },
+      (r) => {
+        if (r.personId && 'recommendationId' in to) onSaved?.(r.personId);
+        if (!r.ok) {
+          toast.push({ text: `The request to ${first} did not go. ${r.error}`, tone: 'bad', ttl: 12000 });
+          return;
+        }
+        onSent?.(r);
+      },
+    );
+    if (shown) toast.push({ text: shown.text, tone: 'good', ttl: 8000 });
+    onClose();
   };
 
   const block = state?.block;
-  const line = error ?? block?.text;
+  const line = block?.text;
   const panelRef = useDialog(floating, onClose);
   const inlineRef = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState<CSSProperties>();
@@ -334,11 +332,11 @@ export function ConnectComposer({
     const down = (e: MouseEvent) => {
       const t = e.target as Node;
       if (panelRef.current?.contains(t) || anchor?.contains(t)) return;
-      if (!typed.current && !sending) onClose();
+      if (!typed.current) onClose();
     };
     document.addEventListener('mousedown', down);
     return () => document.removeEventListener('mousedown', down);
-  }, [floating, sheet, anchor, sending, onClose]);
+  }, [floating, sheet, anchor, onClose]);
 
   const onKey = (e: KeyboardEvent) => {
     // inline, Escape is the composer's own (a floating one is closed by the dialog's keys)
@@ -364,7 +362,7 @@ export function ConnectComposer({
       size="sm"
       className="max-sm:h-11 max-sm:w-full"
       onClick={() => void send()}
-      loading={sending || !!prepared?.busy}
+      loading={!!prepared?.busy}
       // the tile's flow sends a note with every request it can (a bare one goes when the notes are used up)
       disabled={!filled || !!block || !state || (!!prepared && !state.outOfNotes && !note.trim())}
       data-testid="connect-send"
@@ -399,11 +397,7 @@ export function ConnectComposer({
         idBase={idBase}
       />
       {line && (
-        <p
-          className={cx('mt-2 text-[12.5px]', error ? 'text-bad' : 'text-ink-2')}
-          role={error ? 'alert' : undefined}
-          data-testid="connect-line"
-        >
+        <p className="mt-2 text-[12.5px] text-ink-2" data-testid="connect-line">
           {line}
         </p>
       )}
@@ -446,7 +440,7 @@ export function ConnectComposer({
           aria-label="Close"
           tabIndex={-1}
           className="absolute inset-0 bg-ink/20"
-          onClick={() => !sending && onClose()}
+          onClick={() => onClose()}
         />
         <div
           ref={panelRef}
@@ -526,10 +520,8 @@ export function ConnectButton({
           anchor={ref.current}
           inline={inline}
           onClose={() => setOpen(false)}
-          onSent={(r) => {
-            toast.push({ text: r.text, tone: 'good', ttl: 8000 });
-            onSent?.(r);
-          }}
+          // the composer says it went the moment Send request is pressed; this hears the real end of it
+          onSent={(r) => onSent?.(r)}
         />
       )}
     </>

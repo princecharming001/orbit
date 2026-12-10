@@ -920,13 +920,14 @@ describe('Find people: adding and emails', () => {
     await setBox($('connect-note'), '');
     await setBox($('connect-follow-up'), '');
     const send = $('connect-send')!;
-    // both presses land before the screen has drawn the button as busy
+    // both presses land before the screen has redrawn: the first closes the composer and says it went at once
     await act(async () => {
       send.click();
       send.click();
     });
     expect(sourcing.connectSourced).toHaveBeenCalledTimes(1);
-    expect(($('connect-send') as HTMLButtonElement).disabled).toBe(true);
+    expect($('connect-composer')).toBeNull();
+    expect($('toasts')!.textContent).toContain('Request sent to Maya.');
     await act(async () => finish(sentTo('new1', 'Maya Chen')));
     await until(() => $('find-open')?.textContent === 'Request sent, open', 'the row');
     expect(sourcing.connectSourced).toHaveBeenCalledTimes(1);
@@ -937,7 +938,7 @@ describe('Find people: adding and emails', () => {
     ['profile_not_found', 'LinkedIn could not find their profile. Saved to People instead.'],
     ['linkedin_not_active', 'LinkedIn is paused because you were away. Saved to People instead.'],
   ])(
-    'LinkedIn refuses (%s): the composer says why in its own words and the row falls back to saved',
+    'LinkedIn refuses (%s): a toast says why in its own words and the row falls back to saved',
     async (code, reason) => {
       sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
       sourcing.connectSourced.mockResolvedValue({
@@ -951,9 +952,12 @@ describe('Find people: adding and emails', () => {
       await searchFor([li(fresh, 'maya-chen')]);
       await openComposer();
       await sendBare();
-      // said at once, exactly as the server said it, in the composer's one line
-      expect($('connect-line')!.textContent).toBe(reason);
+      // the composer closed at once; the refusal comes behind, exactly as the server said it
+      expect($('connect-composer')).toBeNull();
+      await until(() => !!$('toasts')?.textContent?.includes(reason), 'the refusal');
+      expect($('toasts')!.textContent).toContain(`The request to Maya did not go. ${reason}`);
       const row = $$('find-result')[0]!;
+      await until(() => $('find-open', row)?.textContent === 'Saved, open', 'the row saved');
       // saved, never shown as a request that went
       expect($('find-open', row)!.textContent).toBe('Saved, open');
       expect($('find-open', row)!.getAttribute('data-state')).toBe('saved');
@@ -977,11 +981,11 @@ describe('Find people: adding and emails', () => {
     await searchFor([li(fresh, 'maya-chen')]);
     await openComposer();
     await sendBare();
-    expect($('find-open')!.textContent).toBe('Request sent, open');
-    expect($('toasts')!.textContent).toContain('Your request to Maya is still waiting.');
+    await until(() => $('find-open')?.textContent === 'Request sent, open', 'the row');
+    expect($('toasts')!.textContent).toContain('Request sent to Maya.');
   });
 
-  it('Connect that could not reach Orbit says why and keeps the composer open, for one more try', async () => {
+  it('Connect that could not reach Orbit says why, and the row keeps its Connect for one more try', async () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     sourcing.connectSourced.mockResolvedValue({
       ok: false,
@@ -990,8 +994,10 @@ describe('Find people: adding and emails', () => {
     await searchFor([li(fresh, 'maya-chen')]);
     await openComposer();
     await sendBare();
-    expect($('connect-line')!.textContent).toBe('Orbit could not be reached. Try again.');
-    expect(($('connect-send') as HTMLButtonElement).disabled).toBe(false);
+    await until(
+      () => !!$('toasts')?.textContent?.includes('Orbit could not be reached. Try again.'),
+      'the reason',
+    );
     expect($('find-add')!.textContent!.trim()).toBe('Connect');
     expect($('find-open')).toBeNull();
   });

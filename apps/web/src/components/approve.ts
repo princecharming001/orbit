@@ -135,7 +135,16 @@ export async function runApproval(
     draft.channel === 'linkedin'
       ? copyText(draft.kind === 'intro_request' ? withNote(body, draft.forwardNote) : body)
       : Promise.resolve(false);
-  const r = await approveAndSend(user, draft.id, body, subject, new Date(), via ? { via } : {});
+  // the page's Send answers at once: an account's LinkedIn message reads as sent the moment it is pressed, and the
+  // call to LinkedIn goes on behind (a refusal is told later in a toast of its own)
+  const r = await approveAndSend(
+    user,
+    draft.id,
+    body,
+    subject,
+    new Date(),
+    via ? { via } : { background: true },
+  );
   const copied = await copying;
   if (!r.ok) {
     // plan 38 §D (pacing, PACING_ENABLED in core): a limit that only means "not today" or "not yet" offers the next

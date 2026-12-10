@@ -270,7 +270,7 @@ describe('Do it on a connection request', () => {
     await mount();
     await click(q('strip-do'));
     await sendFromBoxes();
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(q('connect-ask')).toBeNull();
     expect(noteApprovals()).toHaveLength(1);
     expect(approvals().some((c) => c.body.afterAccept === true)).toBe(true);
@@ -281,7 +281,7 @@ describe('Do it on a connection request', () => {
     await mount();
     await click(q('strip-do'));
     await sendFromBoxes();
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(q('connect-ask')).toBeNull();
   });
 
@@ -291,7 +291,7 @@ describe('Do it on a connection request', () => {
     await mount();
     await click(q('strip-do'));
     await sendFromBoxes();
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(q('connect-ask')).toBeNull();
   });
 
@@ -302,7 +302,7 @@ describe('Do it on a connection request', () => {
     await until(() => !!q('connect-ask'), 'the question');
     await click(q('connect-send-now'));
     await sendFromBoxes();
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     // one request, carrying the tap and a note within the free-account length
     expect(noteApprovals()).toHaveLength(1);
     const note = noteApprovals()[0]!.body;
@@ -349,7 +349,7 @@ describe('Do it on a connection request', () => {
       send.click();
       send.click();
     });
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     await settle();
     expect(noteApprovals()).toHaveLength(1);
     expect([...api.state.drafts.values()].filter((d) => d.status === 'sent')).toHaveLength(1);
@@ -429,7 +429,7 @@ describe('the two boxes in the card', () => {
     const written = (q('connect-note') as HTMLTextAreaElement).value;
     expect(approvals()).toHaveLength(0);
     await click(q('connect-send'));
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(noteApprovals()[0]!.body.body).toBe(written);
   });
 
@@ -447,7 +447,7 @@ describe('the two boxes in the card', () => {
         'Thank you for accepting, Charlize. Do you have a quarter hour next week?',
       );
     });
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(noteApprovals()[0]!.body.body).toBe(
       'Hi Charlize, I follow your payments work at Stripe. Could we talk for a few minutes?',
     );
@@ -479,7 +479,7 @@ describe('the two boxes in the card', () => {
     expect(q('connect-out-of-notes')).toBeNull();
     expect(q('connect-note-count')).toBeNull();
     await click(q('connect-send'));
-    await until(() => !!q('connect-sent'), 'the result');
+    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(noteApprovals()).toHaveLength(0);
     expect(api.calls.some((c) => c.route === '/source/connect')).toBe(true);
     expect(where.path).toBe('/inbox');
