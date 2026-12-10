@@ -551,7 +551,7 @@ export function DraftEditor({
     // a request reads as sent the moment it is pressed; the call to LinkedIn goes on behind, and a refusal shows on
     // the card when it comes back (keeping a message for after they accept is quick and says its own line)
     const quick = !savesForLater;
-    if (quick) toast.push({ text: sentWords(first, true, noteGreyed), tone: 'good', ttl: 8000 });
+    if (quick) toast.push({ text: sentWords(first, true, false), tone: 'good', ttl: 8000 });
     try {
       if (noteGreyed) return await sendFollowUpOnly(false, quick);
       const r = await sendRequestWithoutNote(user, draft.id, body);

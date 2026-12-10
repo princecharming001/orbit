@@ -277,8 +277,11 @@ test.describe('a free LinkedIn account out of notes', () => {
       timeout: 20_000,
     });
     // one request, with the note kept for after: no message, no second request, no LinkedIn tab
+    // the toast shows on the press; the request itself finishes behind it
+    await expect
+      .poll(() => api.calls.filter((c) => c.route === '/source/connect').length, { timeout: 20_000 })
+      .toBe(1);
     const connects = api.calls.filter((c) => c.route === '/source/connect');
-    expect(connects).toHaveLength(1);
     expect(connects[0]!.body).toMatchObject({ personId: JANE, keep: { body: NOTE } });
     expect(api.state.linkedin.connects).toEqual([JANE]);
     expect(await opens(page)).toEqual([]);
