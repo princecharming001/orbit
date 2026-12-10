@@ -372,6 +372,9 @@ describe('what real searches taught', () => {
 
   it('drops a post with no author name, and one not in English', () => {
     expect(j({ ...by('PM at Stripe', ''), viaTarget: 'Stripe' }).drop).toBe('no_author');
+    const list =
+      "We're hiring interns for summer 2027: Figma, Coinbase, Stripe and Databricks are still hiring. DM me for the list.";
+    expect(j(post(list, { author: { name: '' } })).drop).toBe('no_author');
     const fr =
       "Ce programme m'a énormément apporté. Cela fait déjà quatre ans que je fais partie du programme, quatre années d'apprentissage et de rencontres.";
     expect(j(by('PM at Stripe', 'Alex Kim', fr)).drop).toBe('not_english');

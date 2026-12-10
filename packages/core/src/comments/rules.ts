@@ -514,6 +514,8 @@ const INSIDER_OK: readonly CommentDrop[] = [
  * company); a post that is not that but comes from someone at a target company is judged as an insider's post.
  */
 export function judgePost(c: CommentCandidate, o: JudgeOptions): CommentVerdict {
+  // a post with no name on it is a group or a job list: nobody to get known by
+  if (!c.author.name?.trim()) return drop('no_author', askOf(c.text), {});
   const target = targetOf(c, o.targets);
   const h = judgeHiring(c, o);
   if (h.keep) {

@@ -37955,6 +37955,7 @@ var INSIDER_OK = [
   "company_page"
 ];
 function judgePost(c, o) {
+  if (!c.author.name?.trim()) return drop2("no_author", askOf(c.text), {});
   const target = targetOf(c, o.targets);
   const h = judgeHiring(c, o);
   if (h.keep) {
