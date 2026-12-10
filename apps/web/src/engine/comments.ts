@@ -80,9 +80,9 @@ export type FeedKind = (typeof FEED_KINDS)[number]['key'];
 
 /** How recent a post must be to show. */
 export const FEED_TIMES = [
-  { key: 'any', label: 'Any time', hours: 0 },
-  { key: 'day', label: 'Past 24 hours', hours: 24 },
-  { key: 'days3', label: 'Past 3 days', hours: 72 },
+  { key: 'any', label: 'Any time', short: 'Any time', hours: 0 },
+  { key: 'day', label: 'Past 24 hours', short: '24 hours', hours: 24 },
+  { key: 'days3', label: 'Past 3 days', short: '3 days', hours: 72 },
 ] as const;
 export type FeedTime = (typeof FEED_TIMES)[number]['key'];
 
