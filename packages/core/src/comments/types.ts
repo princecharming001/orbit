@@ -12,6 +12,8 @@ export type CommentAsk = (typeof COMMENT_ASKS)[number];
 export const COMMENT_STATUSES = [
   'new',
   'ready',
+  /** the student pressed Send: shown as sent, posted a few seconds later behind the scenes (spaced 13 to 17 s) */
+  'queued',
   'posting',
   'posted',
   'skipped',
@@ -120,6 +122,10 @@ export interface CommentCard {
     /** their photo, when the search gave one */
     photo?: string;
   };
+  /** the post's own pictures and video covers, in order (at most COMMENT_MEDIA_MAX) */
+  media?: CommentMedia[];
+  /** what kind of post it is: someone hiring, or someone at a company the student wants, talking about their work */
+  kind?: 'hiring' | 'insider';
   ask: CommentAsk;
   summary: string;
   /** the post's own words, shown behind "Read the post" */
@@ -146,6 +152,16 @@ export interface CommentCard {
   dm?: CommentDm;
 }
 
+/** A picture on a post, or the cover of its video. */
+export interface CommentMedia {
+  type: 'image' | 'video';
+  /** https only */
+  url: string;
+  width?: number;
+  height?: number;
+}
+export const COMMENT_MEDIA_MAX = 4;
+
 /**
  * `feed` (the tab): every post with a drafted comment that is still waiting, best first, a page at a time; pass the
  * last answer's `nextCursor` for the next page. The other views are the older tabs, kept for older clients.
@@ -171,6 +187,8 @@ export interface CommentsListResponse {
   };
   /** the feed: there is more after this page */
   nextCursor?: string;
+  /** the feed ran out of drafted posts: the next ones are being written (or a look started), ask again shortly */
+  refilling?: boolean;
   /** the last look: when, and what stopped it, if anything */
   lastLook?: { at: string; found: number; kept: number; stopped?: string };
   /** LinkedIn is not connected, or needs a new sign-in */
@@ -199,6 +217,14 @@ export interface CommentsSettingsRequest {
 }
 export interface CommentsSettingsResponse {
   settings: CommentSettings;
+}
+
+/** `/comments/more`: the feed reached its end. Drafts the next few posts found, or starts a look when none are left. */
+export interface CommentsMoreResponse {
+  /** posts drafted just now, ready to add to the end of the feed */
+  cards: CommentCard[];
+  /** a look started for new posts (nothing was left to draft) */
+  looking: boolean;
 }
 
 export interface CommentsLookResponse {
