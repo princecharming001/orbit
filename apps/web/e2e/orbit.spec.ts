@@ -1274,7 +1274,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(names).toHaveCount(2);
     for (const n of await names.all()) expect(await n.getAttribute('href')).toMatch(/\/people\//);
     await merge.getByTestId('people-duplicate-merge').click();
-    await expect(merge.getByRole('alertdialog')).toContainText(/undo this on People for 30 days/i);
+    await expect(merge.getByRole('alertdialog')).toContainText(/undo this on their page for 30 days/i);
     await merge.getByRole('button', { name: /^cancel$/i }).click();
     await expect(merge.getByTestId('people-duplicate-confirm')).toHaveCount(0);
     await openDrafts(page);
@@ -3373,7 +3373,7 @@ test.describe('Morning brief', () => {
     // merging asks first, and says it can be taken back; the safe answer is the main button
     await expect(pair.getByTestId('people-duplicate-keep')).toHaveText('Different people');
     await pair.getByTestId('people-duplicate-merge').click();
-    await expect(pair.getByRole('alertdialog')).toContainText(/undo this on People for 30 days/i);
+    await expect(pair.getByRole('alertdialog')).toContainText(/undo this on their page for 30 days/i);
     await pair.getByRole('button', { name: /^cancel$/i }).click();
     // opening the second record shows their page
     await names.nth(1).click();
