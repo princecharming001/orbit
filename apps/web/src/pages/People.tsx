@@ -23,7 +23,7 @@ import { BoardSkeleton, type ChatRow, PipelineBoard } from '../components/people
 import { QUIET_DAYS, STAGE_COLOR, useNarrow, wentQuiet } from '../components/people/shared';
 import { useChatMove } from '../components/people/useChatMove';
 import { type PeopleFilter, type PeopleView, peopleFilterOf, peopleViewOf } from '../components/people/view';
-import { RepliesChecked } from '../components/RepliesChecked';
+import { CheckNowButton, RepliesChecked } from '../components/RepliesChecked';
 import { loadSchoolIndex } from '../data/schoolMatch';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
@@ -38,7 +38,6 @@ import {
   ButtonLink,
   cx,
   EmptyState,
-  Input,
   PageHeader,
   Select,
   Skeleton,
@@ -340,6 +339,7 @@ export function People() {
       // when Orbit looked, and Check now, are here and nowhere else (PL-36); Check now also builds today's cards
       // again from the latest email, calendar and notes, which Drafts shows
       <RepliesChecked
+        checkNow={false}
         onChecked={rebuildToday}
         fallback="Orbit cannot see your inbox: move a card when someone replies."
       />
@@ -371,6 +371,8 @@ export function People() {
                   {selecting ? 'Done' : 'Select'}
                 </Button>
               )}
+              {/* reads Gmail, the calendar and LinkedIn again, then builds today's cards again (Drafts shows them) */}
+              <CheckNowButton onChecked={rebuildToday} />
               <AddPersonButton />
             </>
           )
@@ -420,23 +422,13 @@ export function People() {
         )}
         {/* views, then search and filters on the same line: one row of controls above the people */}
         <div className="flex flex-wrap items-center gap-2 @[56rem]:ml-auto" data-testid="people-filters">
-          <div className="relative w-full @[40rem]:w-60">
-            <Search
-              size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3 pointer-events-none"
-              aria-hidden
-            />
-            <Input
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setLimit(PAGE);
-              }}
-              placeholder="Search name, company, title"
-              aria-label="Search people"
-              className="w-full h-9 pl-9 rounded-full"
-            />
-          </div>
+          <SearchToggle
+            value={q}
+            onChange={(v) => {
+              setQ(v);
+              setLimit(PAGE);
+            }}
+          />
           <Select
             className="h-9 rounded-full"
             value={filter}
@@ -704,6 +696,69 @@ export function People() {
       {dialogs}
       {/* a next step's pill (on a board card or a list row) opens here, over the page, not in Drafts */}
       <StepDrawers />
+    </div>
+  );
+}
+
+/**
+ * Search as one round button that opens into the field when pressed: the width eases out, the field fades in and takes
+ * focus. It closes again when it loses focus with nothing typed, or on Escape (which also clears it); with a search
+ * typed it stays open.
+ */
+function SearchToggle({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [open, setOpen] = useState(!!value);
+  const field = useRef<HTMLInputElement>(null);
+  const shown = open || !!value;
+  return (
+    <div
+      className={cx(
+        'relative h-9 shrink-0 overflow-hidden rounded-full border border-line bg-canvas shadow-[var(--shadow-pill)] transition-[width,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-within:ring-2 focus-within:ring-ink/10 motion-reduce:transition-none',
+        shown ? 'w-full @[40rem]:w-60' : 'w-9 hover:bg-canvas-2',
+      )}
+      data-open={shown ? 'true' : 'false'}
+      data-testid="people-search"
+    >
+      <button
+        type="button"
+        aria-label="Search people"
+        aria-expanded={shown}
+        tabIndex={shown ? -1 : 0}
+        onClick={() => {
+          setOpen(true);
+          requestAnimationFrame(() => field.current?.focus());
+        }}
+        className={cx(
+          'absolute inset-y-0 left-0 inline-flex w-[34px] items-center justify-center text-ink-3 focus-visible:outline-none',
+          shown ? 'pointer-events-none' : 'hover:text-ink',
+        )}
+        data-testid="people-search-open"
+      >
+        <Search size={15} aria-hidden />
+      </button>
+      <input
+        ref={field}
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => {
+          if (!value) setOpen(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.stopPropagation();
+          onChange('');
+          setOpen(false);
+          field.current?.blur();
+        }}
+        tabIndex={shown ? 0 : -1}
+        placeholder="Search name, company, title"
+        aria-label="Search people"
+        className={cx(
+          'h-full w-full min-w-0 bg-transparent pl-[34px] pr-3 text-[13.5px] text-ink placeholder:text-ink-3 outline-none transition-opacity duration-200 [&::-webkit-search-cancel-button]:appearance-none',
+          shown ? 'opacity-100 delay-75' : 'pointer-events-none opacity-0',
+        )}
+      />
     </div>
   );
 }

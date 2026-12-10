@@ -65,29 +65,8 @@ export function checkResult(state?: Pick<ReplyCheckState, 'moved' | 'reason'>): 
   return n > 0 ? `${n} chat${n === 1 ? '' : 's'} moved` : 'Nothing new';
 }
 
-/**
- * "Live" and a refresh icon: Orbit keeps reading Gmail, the calendar and LinkedIn for this
- * student, and a way to read them again this second. Shown under the title of People and nowhere else with its
- * button (PL-36: one page says it, not two); a person's chat only says when. With nothing connected there is
- * nothing to check, and the line says so instead (`fallback`), or shows nothing.
- *
- * `onChecked` runs after a check the student asked for (People builds today's cards again from what was just read,
- * so Drafts needs no Refresh button). `more` is a quiet link or two at the end of the same line.
- */
-export function RepliesChecked({
-  fallback,
-  className,
-  onChecked,
-  more,
-  checkNow = true,
-}: {
-  fallback?: string;
-  className?: string;
-  onChecked?: () => Promise<void> | void;
-  more?: ReactNode;
-  /** the Check now button; one page has it (People, which also rebuilds today's cards), the others only say when it last looked */
-  checkNow?: boolean;
-}) {
+/** What Live and Check now share: the sources Orbit reads, whether a check runs, and a check the student asks for. */
+function useReplyCheck(onChecked?: () => Promise<void> | void) {
   const { user, userId } = useSession();
   // an Orbit account's Google is what the server says, as on Settings' Google row: asked again when it changes
   const [status, setStatus] = useState(() => syncStatusNow());
@@ -120,28 +99,77 @@ export function RepliesChecked({
     const t = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(t);
   }, []);
+  const update = async () => {
+    setAfter(true);
+    try {
+      await onChecked?.();
+    } finally {
+      setAfter(false);
+    }
+  };
+  return { user, sources, state, checking, after, check, update, now };
+}
+
+/**
+ * Check now on its own, for a page's header beside its main button (People puts it next to Add a person): reads Gmail,
+ * the calendar and LinkedIn again this second, then runs `onChecked`. With nothing connected it only runs `onChecked`.
+ */
+export function CheckNowButton({ onChecked }: { onChecked?: () => Promise<void> | void }) {
+  const { user, sources, checking, after, check, update } = useReplyCheck(onChecked);
+  if (!user || !sources) return null;
+  const none = !sources.gmail && !sources.linkedin && !sources.demo;
+  if (none && !onChecked) return null;
+  return (
+    <IconButton
+      icon={RefreshCw}
+      label={none ? 'Update' : 'Check now'}
+      spinning={none ? after : checking}
+      disabled={none ? after : checking}
+      className="h-9 w-9"
+      onClick={() => void (none ? update() : check())}
+      data-testid="replies-check-now"
+    />
+  );
+}
+
+/**
+ * "Live" and a refresh icon: Orbit keeps reading Gmail, the calendar and LinkedIn for this
+ * student, and a way to read them again this second. Shown under the title of People (its Check now sits beside Add a person, CheckNowButton); a person's chat only says when. With nothing connected there is
+ * nothing to check, and the line says so instead (`fallback`), or shows nothing.
+ *
+ * `onChecked` runs after a check the student asked for (People builds today's cards again from what was just read,
+ * so Drafts needs no Refresh button). `more` is a quiet link or two at the end of the same line.
+ */
+export function RepliesChecked({
+  fallback,
+  className,
+  onChecked,
+  more,
+  checkNow = true,
+}: {
+  fallback?: string;
+  className?: string;
+  onChecked?: () => Promise<void> | void;
+  more?: ReactNode;
+  /** the Check now button; one page has it (People, which also rebuilds today's cards), the others only say when it last looked */
+  checkNow?: boolean;
+}) {
+  const { user, sources, state, checking, after, check, update, now } = useReplyCheck(onChecked);
   if (!user || !sources) return null;
   if (!sources.gmail && !sources.linkedin && !sources.demo) {
     // nothing to check for replies; the page can still rebuild itself, and its link stays
-    if (!fallback && !onChecked && !more) return null;
+    if (!fallback && !(onChecked && checkNow) && !more) return null;
     return (
       <span className={cx('inline-flex flex-wrap items-center gap-x-2 gap-y-3', className)}>
         {fallback ? <span>{fallback}</span> : null}
-        {onChecked ? (
+        {onChecked && checkNow ? (
           <IconButton
             icon={RefreshCw}
             label="Update"
             spinning={after}
             disabled={after}
             className="-my-1 h-7 w-7"
-            onClick={async () => {
-              setAfter(true);
-              try {
-                await onChecked();
-              } finally {
-                setAfter(false);
-              }
-            }}
+            onClick={() => void update()}
             data-testid="replies-check-now"
           />
         ) : null}
