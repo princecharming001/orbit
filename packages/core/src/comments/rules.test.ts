@@ -256,6 +256,9 @@ describe('someone at a company the student wants', () => {
     expect(targetOf(at('Product Manager at Stripe'), targets)).toBe('Stripe');
     expect(targetOf(at('Research Engineer @ Google DeepMind'), targets)).toBe('Google DeepMind');
     expect(targetOf(at('Founder at Stripes Coffee'), targets)).toBeUndefined();
+    expect(targetOf(at('Designer at Triumph Motorcycles'), ['Triumph'])).toBeUndefined();
+    expect(targetOf(at('Engineer at Triumph Labs'), ['Triumph'])).toBe('Triumph');
+    expect(targetOf(at('GTM @Stripe | Ex-Deel'), targets)).toBe('Stripe');
     expect(targetOf(at('Engineer at Acme', { viaTarget: 'Stripe' }), targets)).toBe('Stripe');
     expect(targetOf(at('Product Manager at Stripe'), undefined)).toBeUndefined();
   });

@@ -37806,16 +37806,27 @@ function judgeHiring(c, o) {
   };
 }
 var companyKey2 = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(inc|llc|ltd|corp|corporation|co|company|the|group|plc|gmbh)\b/g, " ").replace(/\s+/g, " ").trim();
+var SUFFIX_WORD = /^(inc|llc|ltd|corp|co|company|labs?|technologies|technology|tech|ai|hq|group|io|app|global)$/;
+function sameCompany(a, b) {
+  const x = companyKey2(a);
+  const y = companyKey2(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short2, long] = x.length < y.length ? [x, y] : [y, x];
+  return long.startsWith(`${short2} `) && long.slice(short2.length + 1).split(" ").every((w) => SUFFIX_WORD.test(w));
+}
 function targetOf(c, targets) {
   if (c.viaTarget) return c.viaTarget;
   if (!targets?.length || !c.author.headline) return void 0;
   const head = ` ${companyKey2(c.author.headline)} `;
   const named = headlineCompany(c.author.headline).company;
-  const namedKey = named ? companyKey2(named) : "";
   for (const t of targets) {
     const k = companyKey2(t);
     if (k.length < 3) continue;
-    if (namedKey && (namedKey === k || namedKey.startsWith(`${k} `))) return t;
+    if (named) {
+      if (sameCompany(named, t)) return t;
+      continue;
+    }
     if (head.includes(` ${k} `)) return t;
   }
   return void 0;
@@ -37915,13 +37926,15 @@ function looksEnglish(text5) {
 function worksAt(headline, target) {
   if (!headline?.trim()) return "unsure";
   const k = companyKey2(target);
-  if (` ${companyKey2(headline)} `.includes(` ${k} `)) return "there";
+  const named = headlineCompany(headline).company;
+  if (named) {
+    if (sameCompany(named, target)) return "there";
+  } else if (` ${companyKey2(headline)} `.includes(` ${k} `)) return "there";
   if (/\b(student|undergrad|graduate of|aspiring|seeking|looking for|open to work|intern(?:ship)? at)\b/i.test(
     headline
   ))
     return "elsewhere";
-  const named = headlineCompany(headline).company;
-  if (named && companyKey2(named) && !companyKey2(named).startsWith(k)) return "elsewhere";
+  if (named && !` ${companyKey2(headline)} `.includes(` ${k} `)) return "elsewhere";
   return "unsure";
 }
 var FAR_ROLES = /\b(account executive|sales|business development|bdr|sdr|partner(?:ships)?|alliances|channel|copywriter|warehouse|associate|customer success|account manager|marketing)\b/i;

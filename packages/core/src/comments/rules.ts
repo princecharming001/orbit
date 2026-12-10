@@ -300,6 +300,25 @@ const companyKey = (s: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const SUFFIX_WORD =
+  /^(inc|llc|ltd|corp|co|company|labs?|technologies|technology|tech|ai|hq|group|io|app|global)$/;
+
+/** The same company: equal names, or one plus words like Inc or Labs ("Stripe Inc"), never "Triumph Motorcycles". */
+export function sameCompany(a: string, b: string): boolean {
+  const x = companyKey(a);
+  const y = companyKey(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  return (
+    long.startsWith(`${short} `) &&
+    long
+      .slice(short.length + 1)
+      .split(' ')
+      .every((w) => SUFFIX_WORD.test(w))
+  );
+}
+
 /**
  * Which of the student's target companies a post's author works at: the one the search filtered on, else the first
  * target their headline names ("PM at Stripe", "Recruiter @ Google DeepMind"). A target of two letters never matches.
@@ -309,11 +328,13 @@ export function targetOf(c: CommentCandidate, targets: readonly string[] | undef
   if (!targets?.length || !c.author.headline) return undefined;
   const head = ` ${companyKey(c.author.headline)} `;
   const named = headlineCompany(c.author.headline).company;
-  const namedKey = named ? companyKey(named) : '';
   for (const t of targets) {
     const k = companyKey(t);
     if (k.length < 3) continue;
-    if (namedKey && (namedKey === k || namedKey.startsWith(`${k} `))) return t;
+    if (named) {
+      if (sameCompany(named, t)) return t;
+      continue;
+    }
     if (head.includes(` ${k} `)) return t;
   }
   return undefined;
@@ -448,15 +469,17 @@ export function looksEnglish(text: string): boolean {
 export function worksAt(headline: string | undefined, target: string): 'there' | 'elsewhere' | 'unsure' {
   if (!headline?.trim()) return 'unsure';
   const k = companyKey(target);
-  if (` ${companyKey(headline)} `.includes(` ${k} `)) return 'there';
+  const named = headlineCompany(headline).company;
+  if (named) {
+    if (sameCompany(named, target)) return 'there';
+  } else if (` ${companyKey(headline)} `.includes(` ${k} `)) return 'there';
   if (
     /\b(student|undergrad|graduate of|aspiring|seeking|looking for|open to work|intern(?:ship)? at)\b/i.test(
       headline,
     )
   )
     return 'elsewhere';
-  const named = headlineCompany(headline).company;
-  if (named && companyKey(named) && !companyKey(named).startsWith(k)) return 'elsewhere';
+  if (named && !` ${companyKey(headline)} `.includes(` ${k} `)) return 'elsewhere';
   return 'unsure';
 }
 
