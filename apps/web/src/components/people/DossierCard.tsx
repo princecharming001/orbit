@@ -1,6 +1,6 @@
 import type { Dossier, Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, RefreshCw, Sparkles, Telescope } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -12,7 +12,7 @@ import {
   type ResearchResult,
   researchPerson,
 } from '../../engine/research';
-import { Button, Card, Spinner, StateCard } from '../../ui';
+import { Button, Card, StateCard, Working } from '../../ui';
 import { IconButton } from '../../ui/IconButton';
 
 const POLL_MS = 5_000;
@@ -60,7 +60,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /**
  * The research card on the person page (plan 16 §5.3), account mode only: who they are, what they do now, recent
  * items, what you have in common, your history, three openers and anything to be careful about, every web claim with
- * its numbered source. "Research" asks the server for it; a name shared by two people asks which one.
+ * its numbered source. "Run deep research" asks the server for it; a name shared by two people asks which one.
  */
 export function DossierCard({ person, userId }: { person: Person; userId: string }) {
   const stored = useLiveQuery(
@@ -121,11 +121,65 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
   const d: Dossier | null | undefined = stored;
   const v = d ? dossierView(d) : undefined;
   const pending = waiting || v?.status === 'pending';
+  // nothing read yet, or being read: the skill itself, on a card of its own (a night sky, quiet), one line and one button
+  if (!v || pending)
+    return (
+      <div className="cosmic-card rounded-[var(--radius-card)] p-4" data-card="" data-testid="dossier-card">
+        <div className="flex items-center gap-2.5">
+          <span
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/10 text-[#d9d3ff] ring-1 ring-inset ring-white/15"
+            aria-hidden
+          >
+            <Telescope size={15} strokeWidth={1.75} />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[14px] font-medium tracking-[0.005em] text-white">Deep research</div>
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-white/50">
+              About a minute
+            </div>
+          </div>
+        </div>
+        {pending ? (
+          <p
+            className="mt-3 flex items-center gap-2 text-[13px] leading-relaxed text-white/80"
+            role="status"
+            data-testid="dossier-pending"
+          >
+            <Working className="text-[#c9c1ff]" /> Reading up on {person.firstName || 'them'} now.
+          </p>
+        ) : (
+          <>
+            <p className="mt-3 text-[13px] leading-relaxed text-white/75">
+              Reads their LinkedIn, posts and news, and writes you a brief.
+            </p>
+            <button
+              type="button"
+              className="mt-3.5 inline-flex h-9 w-full items-center justify-center gap-2 rounded-full bg-white px-4 text-[13px] font-medium text-[#191a36] shadow-[0_1px_2px_rgba(0,0,0,0.25),0_0_0_1px_rgba(255,255,255,0.4)] transition-[background-color,transform] duration-150 hover:bg-[#efedff] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#191a36] disabled:cursor-progress disabled:opacity-70 sm:w-auto"
+              onClick={() => research(false)}
+              disabled={busy}
+              title={`Their work, posts and what to bring up with ${person.firstName || 'them'}`}
+              data-testid="dossier-research"
+            >
+              {busy ? <Working /> : <Sparkles size={14} strokeWidth={2} aria-hidden />}
+              Run deep research
+            </button>
+          </>
+        )}
+        {error ? (
+          <p className="mt-2 text-[12.5px] text-[#ffb4ab]" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    );
   return (
     <Card data-testid="dossier-card">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-medium">Research</div>
-        {v && !pending && v.status !== 'needs_disambiguation' ? (
+        <div className="flex items-center gap-1.5 font-medium">
+          <Telescope size={14} strokeWidth={1.75} className="text-ink-3" aria-hidden />
+          Deep research
+        </div>
+        {v.status !== 'needs_disambiguation' ? (
           <IconButton
             icon={RefreshCw}
             label={`Look ${person.firstName || 'them'} up again`}
@@ -136,29 +190,7 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
           />
         ) : null}
       </div>
-      {pending ? (
-        <p
-          className="mt-2 flex items-center gap-2 text-[13px] text-ink-3"
-          role="status"
-          data-testid="dossier-pending"
-        >
-          <Spinner /> Researching {person.firstName || 'them'}. This takes about a minute.
-        </p>
-      ) : !v ? (
-        <div className="mt-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="shrink-0"
-            onClick={() => research(false)}
-            disabled={busy}
-            title="Their work, posts and what to bring up."
-            data-testid="dossier-research"
-          >
-            {busy ? <Spinner /> : null} Research
-          </Button>
-        </div>
-      ) : v.status === 'needs_disambiguation' ? (
+      {v.status === 'needs_disambiguation' ? (
         <div className="mt-2" data-testid="dossier-choices">
           <p className="text-[13px] text-ink-2">
             More than one person matches {person.displayName}. Which one is yours?

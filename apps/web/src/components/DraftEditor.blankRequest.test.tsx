@@ -47,7 +47,7 @@ const until = async (fn: () => boolean, what: string) => {
 };
 
 /** As Drafts' Not sent tab holds it: "Try again" on a failed send, the draft read live. */
-function Harness({ id, compact }: { id: string; compact?: boolean }) {
+function Harness({ id, compact, card }: { id: string; compact?: boolean; card?: boolean }) {
   const { user: me } = useSession();
   const toast = useToast();
   const draft = useLiveQuery(() => db.outbound.get(id), [id]);
@@ -56,6 +56,9 @@ function Harness({ id, compact }: { id: string; compact?: boolean }) {
     <DraftEditor
       draft={draft}
       compact={compact}
+      thread={card}
+      card={card ? {} : undefined}
+      onCancel={card ? () => undefined : undefined}
       approveLabel={draft.status === 'failed' ? 'Try again' : undefined}
       onApprove={(body, subject) => runApproval(me, draft, body, subject, toast, 'Jane')}
     />
@@ -63,7 +66,7 @@ function Harness({ id, compact }: { id: string; compact?: boolean }) {
 }
 
 /** `compact`: as the chat's LinkedIn card holds it, with the note and the follow-up as two steps */
-async function mount(compact = false) {
+async function mount(compact = false, card = false) {
   await setCurrentUserId(user.id);
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -73,7 +76,7 @@ async function mount(compact = false) {
       <MemoryRouter initialEntries={['/inbox']}>
         <SessionProvider>
           <ToastProvider>
-            <Harness id={draftId} compact={compact} />
+            <Harness id={draftId} compact={compact} card={card} />
           </ToastProvider>
         </SessionProvider>
       </MemoryRouter>,
@@ -377,6 +380,47 @@ describe('the follow-up after the request', () => {
       'approved again',
     );
     expect((await db.outbound.get(draftId))?.afterAccept?.hash).toBe(afterAcceptHash(edited));
+    ui.unmount();
+  });
+});
+
+describe('the person page card', () => {
+  it('words changed while it waits: one choice, On its own or I send it, and On its own approves the new words', async () => {
+    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'warming' });
+    api.state.linkedin.connects = [PERSON];
+    const ui = await mount(false, true);
+    // the head says who and how, with the close mark; no To line in the message, no Close under it
+    expect(ui.q('draft-head')!.contains(ui.q('draft-to'))).toBe(true);
+    expect(ui.q('draft-head')!.contains(ui.q('draft-cancel'))).toBe(true);
+    expect(ui.q('draft-cancel')!.getAttribute('aria-label')).toBe('Close');
+    expect(ui.q('draft-sheet')!.contains(ui.q('draft-to'))).toBe(false);
+    await click(ui.button(/^Save for when Jane accepts$/));
+    await until(
+      () => /This sends on its own/.test(ui.text()) || !!ui.q('draft-after-accept-reapprove'),
+      'waiting',
+    );
+    const box = ui.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    const edited = `${NOTE} Thanks.`;
+    await typeInto(box, edited);
+    await until(
+      () => ui.q('draft-after-accept-tap')?.getAttribute('aria-pressed') === 'true',
+      'the choice, waiting for a tap',
+    );
+    // a choice, not a sentence
+    expect(ui.text()).not.toMatch(/waits for your tap|Send it on its own/);
+    expect(ui.q('draft-after-accept-reapprove')!.getAttribute('aria-pressed')).toBe('false');
+    await click(ui.q('draft-after-accept-reapprove'));
+    await until(() => approvals().some((c) => c.body.afterAccept === true), 'the new approval');
+    expect(approvals().find((c) => c.body.afterAccept === true)!.body).toMatchObject({
+      body: edited,
+      afterAccept: true,
+    });
+    await until(
+      () => ui.q('draft-after-accept-reapprove')?.getAttribute('aria-pressed') === 'true',
+      'approved again',
+    );
+    // approved: the other side is off until the words change again
+    expect((ui.q('draft-after-accept-tap') as HTMLButtonElement).disabled).toBe(true);
     ui.unmount();
   });
 });

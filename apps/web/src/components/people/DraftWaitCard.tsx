@@ -46,7 +46,7 @@ export function keptSteps(
     caption: approved
       ? `Goes on its own about 5 minutes after ${first} accepts.`
       : edited
-        ? `You changed this, so it waits for your tap once ${first} accepts.`
+        ? `Edited, so you send it once ${first} accepts.`
         : `Waits until ${first} accepts.`,
     tone: approved ? 'calm' : 'tap',
   };
