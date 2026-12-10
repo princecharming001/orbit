@@ -37820,8 +37820,8 @@ function targetOf(c, targets) {
   }
   return void 0;
 }
-var OPEN_TO_WORK = /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking) (?:for )?(?:a |an |my )?(?:new )?(?:role|job|position|opportunit|internship)|\bcalling on my network\b|\bplease (?:refer|help me)|\bmy (?:last|final) day\b|\blaid off\b)/i;
-var SHIPPED = /\b(launch(?:ed|ing)?|shipp?(?:ed|ing)|releas(?:ed|ing)|introduc(?:ed|ing)|announc(?:ed|ing)|built|building|open[- ]sourc(?:ed|ing)|rolled out|went live|now available|beta)\b/i;
+var OPEN_TO_WORK = /(#?open ?to ?work|\blooking (?:for|to connect with people (?:in|who)) [^.]{0,40}internships?\b|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking) (?:for )?(?:a |an |my )?(?:new )?(?:role|job|position|opportunit|internship)|\bcalling on my network\b|\bplease (?:refer|help me)|\bmy (?:last|final) day\b|\blaid off\b)/i;
+var SHIPPED = /\b((?:we|i|our team|my team|team) (?:just |finally |recently )?(?:launched|shipped|released|built|rolled out|open[- ]sourced)|just (?:launched|shipped|released)|(?:is|are) now (?:live|available)|went live|introducing|excited to (?:launch|announce|introduce)|we(?:'|’)re launching)\b/i;
 var EVENTISH = /\b(event|conference|summit|talk|panel|keynote|webinar|meetup|hackathon|workshop|demo day|offsite)\b/i;
 var NEW_ROLE = /\b(joined|joining|new role|new position|started (?:a |my )?(?:new )?(?:role|position|job)|first (?:day|week|month) at|promoted)\b/i;
 var LESSONS = /\b(learned|learnings|lessons?|reflect(?:ing|ion)?|looking back|takeaways?|(?:one|two|three|\d+) years? (?:at|on|in))\b/i;
@@ -37835,12 +37835,22 @@ function judgeInsider(c, o, target) {
   const ask = askOf(text5);
   const signals = { target };
   if (c.author.company) return drop2("company_page", ask, signals);
+  if (!c.author.name?.trim()) return drop2("no_author", ask, signals);
+  if (!looksEnglish(text5)) return drop2("not_english", ask, signals);
+  const there = worksAt(c.author.headline, target);
+  if (there === "elsewhere") return drop2("not_there", ask, signals);
   if (text5.length < COMMENT_CAPS.minInsiderChars) return drop2("short", ask, signals);
   if (OPEN_TO_WORK.test(text5)) return drop2("candidate", ask, signals);
   if (BAIT.test(text5)) return drop2("bait", ask, signals);
   const at2 = c.at ? new Date(c.at) : postedAtFromActivityId(c.activityId) ?? void 0;
   const ageDays = at2 ? (o.now.getTime() - at2.getTime()) / DAY13 : void 0;
   let score = 34 + 14;
+  if (there === "unsure") score -= 8;
+  const fit = roleFit(c.author.headline, o.roles);
+  if (fit === "same") {
+    score += 8;
+    signals.roleFit = true;
+  } else if (fit === "far") score -= 8;
   if (SHIPPED.test(text5)) {
     score += 6;
     signals.shipped = true;
@@ -37891,6 +37901,38 @@ function judgeInsider(c, o, target) {
     signals
   };
 }
+function looksEnglish(text5) {
+  const words9 = text5.toLowerCase().match(/[a-z\u00c0-\u024f']+/g) ?? [];
+  if (words9.length < 8) return true;
+  const common = new Set(
+    "the a an and or to of in on for with is are was were it this that we i my our you your at as be have has from by about".split(
+      " "
+    )
+  );
+  const hits2 = words9.filter((w) => common.has(w)).length;
+  return hits2 / words9.length >= 0.12;
+}
+function worksAt(headline, target) {
+  if (!headline?.trim()) return "unsure";
+  const k = companyKey2(target);
+  if (` ${companyKey2(headline)} `.includes(` ${k} `)) return "there";
+  if (/\b(student|undergrad|graduate of|aspiring|seeking|looking for|open to work|intern(?:ship)? at)\b/i.test(
+    headline
+  ))
+    return "elsewhere";
+  const named = headlineCompany(headline).company;
+  if (named && companyKey2(named) && !companyKey2(named).startsWith(k)) return "elsewhere";
+  return "unsure";
+}
+var FAR_ROLES = /\b(account executive|sales|business development|bdr|sdr|partner(?:ships)?|alliances|channel|copywriter|warehouse|associate|customer success|account manager|marketing)\b/i;
+function roleFit(headline, roles) {
+  if (!headline) return "other";
+  const want = roleWord(roles ?? []);
+  const theirs = roleWord([headline]);
+  if (want && theirs === want) return "same";
+  if (FAR_ROLES.test(headline) && !(want && FAR_ROLES.test(want))) return "far";
+  return "other";
+}
 var INSIDER_OK = [
   "no_signal",
   "not_early_career",
@@ -37913,6 +37955,14 @@ function judgePost(c, o) {
   }
   if (target && h.drop && INSIDER_OK.includes(h.drop)) return judgeInsider(c, o, target);
   return h;
+}
+function cleanPostText(text5) {
+  const t = text5.trim();
+  const head = t.slice(0, 24);
+  if (head.length < 24) return t;
+  const at2 = t.indexOf(head, 24);
+  if (at2 > 0 && t.slice(at2).startsWith(t.slice(0, Math.min(at2, 200)))) return t.slice(at2);
+  return t;
 }
 function spamKeys(posts) {
   const by = /* @__PURE__ */ new Map();
@@ -38681,7 +38731,7 @@ var toCandidate = (p2, q) => {
     postId: p2.id,
     ...activityId ? { activityId } : {},
     ...p2.url ? { url: p2.url } : {},
-    text: p2.text,
+    text: cleanPostText(p2.text),
     ...p2.at ? { at: p2.at } : {},
     ...p2.reactions !== void 0 ? { reactions: p2.reactions } : {},
     ...p2.comments !== void 0 ? { comments: p2.comments } : {},
@@ -38783,7 +38833,13 @@ async function runLook(s, userId, o = {}) {
   const ownName = (user.full_name ?? "").trim();
   const kept = fresh.filter((c) => !spam.has(textKey(c.text))).map((c) => ({
     c,
-    v: judgePost(c, { now, ownName, focus: settings.focus, targets: goal.organizations })
+    v: judgePost(c, {
+      now,
+      ownName,
+      focus: settings.focus,
+      targets: goal.organizations,
+      roles: [...goal.roles, ...settings.focus.split(",")]
+    })
   })).filter((x) => x.v.keep).sort((a, b) => b.v.score - a.v.score);
   const weekAuthors = await db2.sql`
     select author_id, author_name from orbit.comment_posts

@@ -9,6 +9,7 @@ import {
   type CommentCandidate,
   type CommentMedia,
   type CommentSearch,
+  cleanPostText,
   headlineCompany,
   judgePost,
   planSearches,
@@ -47,7 +48,7 @@ const toCandidate = (p: SearchedPost, q: CommentSearch): Found => {
     postId: p.id,
     ...(activityId ? { activityId } : {}),
     ...(p.url ? { url: p.url } : {}),
-    text: p.text,
+    text: cleanPostText(p.text),
     ...(p.at ? { at: p.at } : {}),
     ...(p.reactions !== undefined ? { reactions: p.reactions } : {}),
     ...(p.comments !== undefined ? { comments: p.comments } : {}),
@@ -166,7 +167,13 @@ export async function runLook(
     .filter((c) => !spam.has(textKey(c.text)))
     .map((c) => ({
       c,
-      v: judgePost(c, { now, ownName, focus: settings.focus, targets: goal.organizations }),
+      v: judgePost(c, {
+        now,
+        ownName,
+        focus: settings.focus,
+        targets: goal.organizations,
+        roles: [...goal.roles, ...settings.focus.split(',')],
+      }),
     }))
     .filter((x) => x.v.keep)
     .sort((a, b) => b.v.score - a.v.score);
