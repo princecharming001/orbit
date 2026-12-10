@@ -144,19 +144,19 @@ describe('Save', () => {
     expect(await requestsWaiting([r.people[0]!.id])).toEqual(new Set());
   });
 
-  it('saved to People only: the person is there and nothing is on the pipeline', async () => {
+  it('a save is one card at To contact: saving again keeps the same person and the same card, never a second', async () => {
     await linkedin('active');
-    const r = await addSourced(user, ['rec_maya'], { pipeline: false });
+    const r = await addSourced(user, ['rec_maya']);
     if (!r.ok) throw new Error('expected a saved person');
     expect(connects()).toHaveLength(0);
-    expect(r.people[0]!.chatId).toBeUndefined();
     expect((await db.people.get(r.people[0]!.id))?.displayName).toBeTruthy();
-    expect(await db.chats.where('personId').equals(r.people[0]!.id).count()).toBe(0);
-    // adding them to the pipeline later is a second, separate step that opens the card then
+    const cards = await db.chats.where('personId').equals(r.people[0]!.id).toArray();
+    expect(cards.map((c) => c.stage)).toEqual(['identified']);
     const again = await addSourced(user, ['rec_maya']);
     if (!again.ok) throw new Error('expected the same person');
     expect(again.people[0]!.id).toBe(r.people[0]!.id);
-    expect((await db.chats.get(again.people[0]!.chatId!))?.stage).toBe('identified');
+    expect(again.people[0]!.chatId).toBe(cards[0]!.id);
+    expect(await db.chats.where('personId').equals(r.people[0]!.id).count()).toBe(1);
   });
 });
 

@@ -1322,6 +1322,13 @@ describe('email introductions and suggested names (EG-08)', () => {
     expect(rec?.reasons[0]?.text).toBe('Suggested by Sofia');
     const { findReferrerFor } = await import('./brief');
     expect((await findReferrerFor(user.id, priya!))?.id).toBe(sofia.id);
+    // saved means on the pipeline: one card at To contact, with Sofia as the one who pointed the student there
+    const cards = await db.chats.where('personId').equals(priya!.id).toArray();
+    expect(cards.map((c) => [c.stage, c.referrerPersonId])).toEqual([['identified', sofia.id]]);
+    // named again: the same person, and still the one card
+    const [again] = await addSuggestedContacts(user.id, sofia.id, 'Priya Shah at Stripe', now);
+    expect(again?.id).toBe(priya!.id);
+    expect(await db.chats.where('personId').equals(priya!.id).count()).toBe(1);
   }, 60_000);
 
   it('prep-tab names keep companies whole, never invent people, and report what they could not read (L12)', async () => {

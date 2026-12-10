@@ -236,23 +236,31 @@ describe('people at a company with no warm path', { timeout: 60_000 }, () => {
     expect(kept.map((p) => p.memberId)).toEqual(['a']);
   });
 
-  it('looking adds nobody; Save adds to People without a pipeline card; a start adds the chat', async () => {
+  it('looking adds nobody; a save adds to People with one card at To contact, and a second save adds no second', async () => {
     const before = await db.people.count();
     const r = await findCompanyPeople(user, 'Bask Health', { now: NOW });
     if (r.status !== 'found') throw new Error(r.status);
     expect(await db.people.count()).toBe(before);
     expect(await db.chats.count()).toBe(0);
     const [first, second] = await companyFindsView(user, r.record);
-    const saved = await addCompanyFind(user, first!, { pipeline: false, now: NOW });
-    expect(saved.ok).toBe(true);
+    const saved = await addCompanyFind(user, first!, { now: NOW });
+    if (!saved.ok) throw new Error('expected a save');
     expect(await db.people.count()).toBe(before + 1);
-    expect(await db.chats.count()).toBe(0);
+    const cards = await db.chats.where('personId').equals(saved.personId).toArray();
+    expect(cards.map((c) => c.stage)).toEqual(['identified']);
+    expect(saved.chatId).toBe(cards[0]!.id);
+    // the student's own add: People lists them
+    expect((await db.people.get(saved.personId))?.sources).toContain('manual');
     // the list now shows them as in People
     const view = await companyFindsView(user, r.record);
-    expect(view.find((p) => p.memberId === first!.memberId)?.personId).toBe(saved.ok ? saved.personId : '');
-    const started = await addCompanyFind(user, second!, { pipeline: true, now: NOW });
+    expect(view.find((p) => p.memberId === first!.memberId)?.personId).toBe(saved.personId);
+    // saved again from a list that has not caught up: the same person, the same card
+    const again = await addCompanyFind(user, { ...first!, personId: undefined }, { now: NOW });
+    expect(again.ok && again.personId).toBe(saved.personId);
+    expect(await db.chats.where('personId').equals(saved.personId).count()).toBe(1);
+    const started = await addCompanyFind(user, second!, { now: NOW });
     expect(started.ok && started.chatId).toBeTruthy();
-    expect(await db.chats.count()).toBe(1);
+    expect(await db.chats.count()).toBe(2);
   });
 
   it('a shared connection LinkedIn names shows as the way in, matched to the person in Orbit', async () => {

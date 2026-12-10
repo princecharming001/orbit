@@ -16,6 +16,7 @@ import { db } from '../db/schema';
 import { evaluateImmediateSuggestions, upsertSuggestions } from './brief';
 import { detectionBlocked } from './notNetworking';
 import { upsertPerson } from './people';
+import { addToPipeline } from './pipelineAdd';
 import { readSuggestedNames, type SuggestedName } from './suggested-names';
 
 const ENDED: CoffeeChat['stage'][] = ['declined', 'no_response', 'archived'];
@@ -493,9 +494,10 @@ export async function addSuggestedContacts(
 }
 
 /**
- * People the person suggested the student talk to. Each becomes a person (matched by name when already known) with
- * a saved recommendation "Suggested by {first}" and a connection fact the outreach draft opens with; the chat that
- * follows records the suggester as referrer, so the report-back closes the loop.
+ * People the person suggested the student talk to. Each becomes a person (matched by name when already known) in
+ * People with a card at To contact (saving someone is putting them on the pipeline), a saved recommendation
+ * "Suggested by {first}" and a connection fact the outreach draft opens with; the card records the suggester as
+ * referrer, so the report-back closes the loop. Someone with an open card keeps it where it is.
  */
 export async function saveSuggestedContacts(
   userId: string,
@@ -563,6 +565,9 @@ export async function saveSuggestedContacts(
         batchDate: now.toISOString(),
       });
     }
+    const card = await addToPipeline({ id: userId }, person.id, { reason: 'suggested_by', now });
+    if (card?.added)
+      await db.chats.update(card.chat.id, { referrerPersonId: from.id, referrerName: from.firstName });
     out.push(person);
   }
   return out;
