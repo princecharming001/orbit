@@ -5,7 +5,8 @@
  * name and company filled in.
  *
  * "Send all" sends every message listed now, on that one press, one after the other through the same approval as a
- * single send ("Sending 3 of 10" while it goes). Nothing is scheduled, paced or spread over days: Orbit sends only when
+ * single send; the page says they went the moment it is pressed, and the sends finish behind (one refused comes back
+ * as a draft with its reason). Nothing is scheduled, paced or spread over days: Orbit sends only when
  * the student presses Send. A press that would go over Gmail's or LinkedIn's daily limit asks once, sends what fits
  * and says how many stay drafts. People Orbit cannot reach are one quiet line at the top.
  *
@@ -138,7 +139,7 @@ const clockWords = (d: Date): string =>
     .replace(/\s?AM$/, ' am')
     .replace(/\s?PM$/, ' pm');
 
-/** What the Send on one row is doing: going now, or why it did not go. */
+/** What the Send on one row is doing: going now (the row already says Sent), or why it did not go. */
 interface OneState {
   state: 'sending' | 'failed';
   error?: string;
@@ -165,8 +166,6 @@ function SendManyNow() {
   const [canSend, setCanSend] = useState<boolean>();
   const [editing, setEditing] = useState<string>();
   const [sending, setSending] = useState(false);
-  // "Sending 3 of 10" while the press goes
-  const [progress, setProgress] = useState<{ n: number; total: number }>();
   // Discard was pressed: a big batch takes a moment, so the button says so and cannot be pressed twice (V-12)
   const [discarding, setDiscarding] = useState(false);
   // what the press did: each message sent, or kept as a draft with the reason
@@ -382,18 +381,37 @@ function SendManyNow() {
     });
   };
 
+  /** What a send that answered at once says later when it did not go: "Your message to Ada did not go. <why>" */
+  const wentWrong = (failed: Extract<Outcome, { ok: false }>[]) => {
+    if (!failed.length) return;
+    const first = rows?.find((r) => r.draftId === failed[0]!.draftId)?.person.firstName ?? 'them';
+    toast.push({
+      text:
+        failed.length === 1
+          ? `Your message to ${first} did not go. ${failed[0]!.error}`
+          : `${failed.length} messages did not go. They stay drafts, each with the reason.`,
+      tone: 'bad',
+      ttl: 12_000,
+      sticky: true,
+    });
+  };
+
   /**
    * The press: the reply settings kept with the batch, then every message that fits today sent now, one after the
-   * other. What does not fit stays a draft in the batch. Only the people not sent yet are in it.
+   * other. What does not fit stays a draft in the batch. Only the people not sent yet are in it. The page answers at
+   * once: the end page says they went the moment it is pressed, while the sends go one after another behind (LinkedIn
+   * and Gmail can take seconds each). One that is refused comes back on the end page as a draft with its reason, and
+   * in a toast (which is there on whatever page the student has moved to).
    */
   const go = async () => {
-    if (!batch) return;
+    if (!batch || sending) return;
     setSending(true);
     setEditing(undefined);
+    let take: OutboundMessage[];
     try {
       const fresh = await batchRoom(user.id);
       setRoom(fresh);
-      const take = [...goEmails.slice(0, fresh.gmail), ...goLinkedIn.slice(0, fresh.linkedin)];
+      take = [...goEmails.slice(0, fresh.gmail), ...goLinkedIn.slice(0, fresh.linkedin)];
       const order = new Map(goable.map((d, i) => [d.id, i]));
       take.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
       const left = goable.filter((d) => !take.includes(d));
@@ -404,13 +422,6 @@ function SendManyNow() {
         : batch.name;
       await db.batches.update(batch.id, { name, ...(mode === 'own' ? { template } : {}) });
       setBatch({ ...batch, name });
-      const out = await inLine(async () => {
-        await joinFunnel(
-          batch,
-          take.map((d) => d.personId),
-        );
-        return sendBatchNow(user, batch.id, take, (i, total) => setProgress({ n: i, total }));
-      });
       // what did not fit today: kept as drafts, said on the end screen
       const kept: Outcome[] = left.map((d) => ({
         draftId: d.id,
@@ -419,16 +430,36 @@ function SendManyNow() {
         channel: d.channel,
         overLimit: true,
       }));
-      const all = [...out, ...kept];
+      const going: Outcome[] = take.map((d) => ({ draftId: d.id, ok: true, channel: d.channel }));
       // what went on a row's own Send stays counted: the end screen says all of them
-      setOutcomes((before) => [...(before?.filter((o) => o.ok) ?? []), ...all]);
+      setOutcomes((before) => [...(before?.filter((o) => o.ok) ?? []), ...going, ...kept]);
       setDone(true);
-      const sent = all.filter((o) => o.ok).length;
-      if (sent) toast.push({ text: `Sent ${sent}.`, tone: 'good' });
+      if (take.length) toast.push({ text: `Sent ${take.length}.`, tone: 'good' });
     } finally {
       setSending(false);
-      setProgress(undefined);
     }
+    if (!take.length) return;
+    const b = batch;
+    const out = await inLine(async () => {
+      await joinFunnel(
+        b,
+        take.map((d) => d.personId),
+      );
+      return sendBatchNow(user, b.id, take);
+    }).catch((): Outcome[] =>
+      take.map((d) => ({
+        draftId: d.id,
+        ok: false,
+        error: 'Orbit could not send this one. Try again.',
+        channel: d.channel,
+      })),
+    );
+    const failed = out.filter((o): o is Extract<Outcome, { ok: false }> => !o.ok);
+    if (!failed.length) return;
+    const why = new Map(failed.map((o) => [o.draftId, o]));
+    // the end page, when it is still open, shows them as drafts with the reason
+    setOutcomes((before) => (before ?? []).map((o) => why.get(o.draftId) ?? o));
+    wentWrong(failed);
   };
 
   /** Why this message must not go now, in the words the page uses for people it leaves out; undefined when it may. */
@@ -455,8 +486,13 @@ function SendManyNow() {
   const sendOne = async (r: Row) => {
     const id = r.draftId;
     if (!id || !batch || one[id]?.state === 'sending') return;
+    // the row says Sent at once; the send goes behind, and a refusal takes the row's place (and a toast says it, so it
+    // is heard on whatever page the student has moved to)
     setOne((m) => ({ ...m, [id]: { state: 'sending' } }));
-    const failed = (error: string) => setOne((m) => ({ ...m, [id]: { state: 'failed', error } }));
+    const failed = (error: string) => {
+      setOne((m) => ({ ...m, [id]: { state: 'failed', error } }));
+      wentWrong([{ draftId: id, ok: false, error, channel: r.channel }]);
+    };
     try {
       const out = await inLine(async (): Promise<Outcome> => {
         const d = await db.outbound.get(id);
@@ -585,11 +621,7 @@ function SendManyNow() {
   const started = !!outcomes;
   // while the messages are still being written the button already carries the number it is for, so it never counts up
   const shown = stillWriting ? unsentRows.length : total;
-  const label = progress
-    ? `Sending ${progress.n} of ${progress.total}`
-    : shown <= 1
-      ? 'Send'
-      : `Send all ${shown}`;
+  const label = shown <= 1 ? 'Send' : `Send all ${shown}`;
   // one quiet line under the button, only when today's limits hold some back
   const limitWords = limitLine(goEmails.length - fitEmails.length, goLinkedIn.length - fitLinkedIn.length);
   const count = rows ? ready.length : undefined;
@@ -722,7 +754,7 @@ function SendManyNow() {
                   // why Send is not there yet: the same words the press uses
                   blocked={
                     sending
-                      ? 'Sending all now'
+                      ? 'One moment'
                       : (r.channel === 'gmail' || (r.draftId && byId.get(r.draftId)?.channel === 'gmail')) &&
                           canSend === false
                         ? 'The email waits until Gmail can send for you.'
@@ -1101,12 +1133,14 @@ function MessageRow({
                 {went}
               </span>
             ) : sending ? (
+              // pressed: it reads as sent at once, while the send itself finishes behind
               <span
-                className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-3"
+                className="inline-flex items-center gap-1 text-[12.5px] text-ink-3"
                 role="status"
                 data-testid="send-many-row-sending"
               >
-                <Working /> Sending...
+                <Check size={13} aria-hidden />
+                {asNote ? 'Request sent' : 'Sent'}
               </span>
             ) : (
               <>
