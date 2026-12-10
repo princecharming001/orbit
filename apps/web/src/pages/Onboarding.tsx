@@ -1335,9 +1335,12 @@ function StepPay({ onNext }: { onNext: () => void }) {
             className="flex-1"
             data-testid="ob-pay-code"
           />
-          <ObSecondary type="submit" disabled={!code.trim() || busy} data-testid="ob-pay-redeem">
-            {busy ? <Spinner /> : 'Apply'}
-          </ObSecondary>
+          {/* ObSecondary is full width; a fixed box keeps the code field the wide one */}
+          <div className="w-28 shrink-0">
+            <ObSecondary type="submit" disabled={!code.trim() || busy} data-testid="ob-pay-redeem">
+              {busy ? <Spinner /> : 'Apply'}
+            </ObSecondary>
+          </div>
         </form>
       ) : (
         <ObQuiet
