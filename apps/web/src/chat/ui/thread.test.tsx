@@ -96,7 +96,10 @@ describe('the chat thread', () => {
     await mount();
     expect($('[data-testid="greeting"]')?.textContent).toMatch(/Hey Alex/);
     expect($$('[data-testid^="chip-"]')).toHaveLength(4);
-    expect($('[data-testid="router-note"]')?.textContent).toMatch(/no Claude key/);
+    const note = $('[data-testid="router-note"]');
+    expect(note?.textContent).toMatch(/no AI key/);
+    expect(note?.querySelector('a')?.textContent).toBe('AI settings');
+    expect(note?.querySelector('a')?.getAttribute('href')).toBe('/settings/ai');
     expect($('[data-testid="composer-mode"]')?.textContent).toMatch(/AI off/);
   });
 
@@ -439,8 +442,8 @@ describe('the chat thread', () => {
   it('shows each error kind with its own words and keeps the thread', async () => {
     await mount();
     for (const [ask, kind, words] of [
-      ['fail no key', 'no_key', /Claude key/],
-      ['fail cap', 'cap', /budget/],
+      ['fail no key', 'no_key', /AI key/],
+      ['fail cap', 'cap', /resting for today/],
       ['fail refusal', 'refusal', /declined/],
       ['fail network', 'network', /reach Claude/],
       ['fail other', 'other', /went wrong/],
@@ -453,6 +456,23 @@ describe('the chat thread', () => {
       expect(last.textContent, ask).toMatch(words);
     }
     expect($$('[data-testid="turn-user"]')).toHaveLength(5);
+  });
+
+  it('the AI limit card is short: its own heading, one line, and one way to AI settings', async () => {
+    await mount();
+    await act(() => threadActions(engine).send('fail cap'));
+    await settle();
+    const card = $('[data-testid="turn-error"][data-kind="cap"]')!;
+    const text = card.textContent ?? '';
+    expect(text).toMatch(/Orbit's AI is resting for today/);
+    expect(text).toMatch(/It's back tomorrow\. Add your own key to keep going now\./);
+    // said once, with nothing about commands or sending limits
+    expect(text.match(/resting for today/g)).toHaveLength(1);
+    expect(text).not.toMatch(/fixed set of commands|limits|—|!/);
+    const links = card.querySelectorAll('a');
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe('/settings/ai');
+    expect(links[0]!.textContent).toBe('AI settings');
   });
 
   it('never shows a web search: no query, no source links, only the answer', async () => {

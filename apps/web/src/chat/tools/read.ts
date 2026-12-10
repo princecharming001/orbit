@@ -113,7 +113,14 @@ import { villageAvailable, villageOffered, type WarmIntro, warmIntrosFor } from 
 import { hasLlm, MODEL } from '../../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
-import { dailyLlmCaps, keyRejected, llmFeatures, readPrefs, todaysLlmUsage } from '../../integrations/prefs';
+import {
+  dailyLlmCaps,
+  hasSavedKey,
+  keyRejected,
+  llmFeatures,
+  readPrefs,
+  todaysLlmUsage,
+} from '../../integrations/prefs';
 import { sharedClaudeAvailable } from '../../integrations/shared-claude';
 import { stepAddress } from '../../pages/onboardingSteps';
 import { z } from '../../zod';
@@ -2414,7 +2421,7 @@ export const getSettings = defineTool({
             }
           : undefined,
         claude: {
-          keySaved: !!prefs.anthropicApiKey,
+          keySaved: hasSavedKey(prefs),
           sharedAccess: sharedClaudeAvailable(),
           model: MODEL,
           features: llmFeatures(prefs),
@@ -2482,7 +2489,7 @@ export const getUsage = defineTool({
       : view.keySaved
         ? `Today: ${view.today.requests} of ${view.caps.requestsPerDay} requests and ${view.today.tokens.toLocaleString('en-US')} of ${view.caps.tokensPerDay.toLocaleString('en-US')} tokens.`
         : 'No Claude key is saved. Orbit writes every draft on its own.';
-    return ok('settings', view, view, summary, '/settings/integrations');
+    return ok('settings', view, view, summary, '/settings/ai');
   },
   toModel,
 });

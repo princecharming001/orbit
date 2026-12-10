@@ -10,7 +10,14 @@ import { connectAndSyncGoogle } from '../../engine/integrations';
 import { setLlmClientFactoryForTests } from '../../integrations/anthropic';
 import { setConnectorModeForTests } from '../../integrations/connectorOutcome';
 import { setConnectorsMockForTests } from '../../integrations/connectorsMock';
-import { clearPrefs, flushPrefs, keyFingerprint, readPrefs, writePrefs } from '../../integrations/prefs';
+import {
+  clearPrefs,
+  flushPrefs,
+  keyFingerprint,
+  readPrefs,
+  savedAiKey,
+  writePrefs,
+} from '../../integrations/prefs';
 import { setSharedClaudeUrlForTests } from '../../integrations/shared-claude';
 import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
@@ -315,8 +322,9 @@ describe('setup: Claude key', () => {
     setLlmClientFactoryForTests(() => ({ messages: { create } }) as never);
     await showWidget('claude');
     const card = $('[data-testid="setup-claude_key"]')!;
-    expect(card.textContent).toMatch(/Without a key/);
-    expect(card.textContent).toMatch(/Claude chat and write your drafts/);
+    expect(card.textContent).toMatch(/Add your own AI key/);
+    expect(card.textContent).toMatch(/Anthropic, OpenAI or Google so the AI can chat and write your drafts/);
+    expect(card.querySelector('[data-testid="claude-key-more"]')?.getAttribute('href')).toBe('/settings/ai');
     const input = $('[data-testid="claude-key-input"]') as HTMLInputElement;
     expect(input.type).toBe('password');
     const save = $('[data-testid="claude-key-save"]') as HTMLButtonElement;
@@ -328,7 +336,7 @@ describe('setup: Claude key', () => {
     await settle(20);
     expect(create).toHaveBeenCalledTimes(1);
     await flushPrefs();
-    expect(readPrefs().anthropicApiKey).toBe(KEY);
+    expect(savedAiKey(readPrefs())).toEqual({ provider: 'anthropic', key: KEY });
     expect($('[data-testid="claude-key-result"]')?.textContent).toMatch(/Saved, and it works/);
     // nothing on the page holds the key: not the field, not the text, not an attribute
     expect(($('[data-testid="claude-key-input"]') as HTMLInputElement).value).toBe('');
@@ -341,13 +349,13 @@ describe('setup: Claude key', () => {
     expect(JSON.stringify(engine.calls)).not.toContain(KEY);
   });
 
-  it('where Orbit has shared Claude access, says it has a daily limit that a key lifts', async () => {
+  it('where Orbit includes AI, says it has a daily limit that a key from any provider lifts', async () => {
     setSharedClaudeUrlForTests('https://claude.example.test');
     try {
       await showWidget('claude');
       const text = $('[data-testid="setup-claude_key"]')!.textContent!;
-      expect(text).toMatch(/shared Claude access, which has a daily limit/);
-      expect(text).toMatch(/lifts the limit and lets Claude write your drafts/);
+      expect(text).toMatch(/Orbit includes AI up to a daily limit/);
+      expect(text).toMatch(/A key from Anthropic, OpenAI or Google lifts it/);
     } finally {
       setSharedClaudeUrlForTests(undefined);
     }
@@ -374,7 +382,7 @@ describe('setup: Claude key', () => {
     );
     expect($('[data-testid="claude-key-result"]')?.textContent).not.toMatch(/Saved/);
     await flushPrefs();
-    expect(readPrefs().anthropicApiKey).toBeUndefined();
+    expect(savedAiKey(readPrefs())).toBeUndefined();
     expect(host.innerHTML).not.toContain(KEY);
   });
 
@@ -386,7 +394,7 @@ describe('setup: Claude key', () => {
     await settle(2);
     await act(async () => ($('[data-testid="claude-key-save"]') as HTMLButtonElement).click());
     await settle(10);
-    expect($('[data-testid="claude-key-result"]')?.textContent).toMatch(/does not look like a Claude key/);
+    expect($('[data-testid="claude-key-result"]')?.textContent).toMatch(/does not look like an API key/);
     expect(create).not.toHaveBeenCalled();
     await flushPrefs();
     expect(readPrefs().anthropicApiKey).toBeUndefined();
@@ -396,10 +404,10 @@ describe('setup: Claude key', () => {
     writePrefs({ anthropicApiKey: KEY, rejectedKey: keyFingerprint(KEY) });
     await showWidget('claude');
     expect($('[data-testid="claude-key-turned-down"]')?.textContent).toMatch(
-      /did not accept the key saved here/,
+      /key saved here was not accepted/,
     );
     expect($('[data-testid="claude-key-saved"]')).toBeNull();
-    expect($('[data-testid="setup-claude_key"]')?.textContent).toMatch(/Fix your Claude key/);
+    expect($('[data-testid="setup-claude_key"]')?.textContent).toMatch(/Fix your AI key/);
     expect(host.innerHTML).not.toContain(KEY);
     await act(async () => ($('[data-testid="claude-key-remove"]') as HTMLButtonElement).click());
     await settle(10);

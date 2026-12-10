@@ -80,6 +80,42 @@ export function pauseEndsOn(until: string): string {
   return new Date(until).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 
+/** What the student has used of Orbit's included AI, as its server counts it (dollars of AI at Anthropic's prices). */
+export interface SharedUsage {
+  day: { spentUsd: number; capUsd: number; resetsAt: string };
+  /** only for a signed-in student with a monthly allowance */
+  month: { spentUsd: number; capUsd: number; resetsAt: string } | null;
+}
+
+/**
+ * Today's and this month's use of Orbit's included AI, from its server (GET .../usage). Undefined when there is no
+ * included AI in this copy or the server cannot say (an older server without the route, offline).
+ */
+export async function fetchSharedUsage(
+  token: string | undefined,
+  signal?: AbortSignal,
+): Promise<SharedUsage | undefined> {
+  const base = sharedClaudeUrl();
+  if (!base) return undefined;
+  try {
+    const r = await fetch(`${base}/usage`, {
+      headers: { 'x-orbit-client': sharedClientId(), ...(token ? { 'x-orbit-session': token } : {}) },
+      ...(signal ? { signal } : {}),
+    });
+    if (!r.ok) return undefined;
+    const j = (await r.json()) as Partial<SharedUsage>;
+    const ok = (v: unknown): v is SharedUsage['day'] =>
+      !!v &&
+      typeof (v as SharedUsage['day']).spentUsd === 'number' &&
+      typeof (v as SharedUsage['day']).capUsd === 'number' &&
+      (v as SharedUsage['day']).capUsd > 0;
+    if (!ok(j.day)) return undefined;
+    return { day: j.day, month: ok(j.month) ? j.month : null };
+  } catch {
+    return undefined;
+  }
+}
+
 const CLIENT_KEY = 'orbit.sharedClient';
 
 /**

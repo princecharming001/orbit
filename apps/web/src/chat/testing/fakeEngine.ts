@@ -64,7 +64,7 @@ export interface FakeChatEngine extends ChatEngine {
 }
 
 export const FAKE_MODE_NOTE =
-  'Orbit is answering from templates because no Claude key is set. Add one in Settings to let it draft and answer freely.';
+  'Orbit is answering from templates because no AI key is set. Add one in AI settings to let it draft and answer freely.';
 
 export const CHIPS: ChipSpec[] = [
   {
@@ -281,8 +281,7 @@ export function createFakeChatEngine(opts: { mode?: 'llm' | 'router'; delay?: nu
     all: () => [...conversations.values()],
     release: () => releaseHeld?.(),
     mode: () => mode,
-    modeNote: () =>
-      mode === 'router' ? { text: FAKE_MODE_NOTE, href: '/settings/integrations' } : undefined,
+    modeNote: () => (mode === 'router' ? { text: FAKE_MODE_NOTE, href: '/settings/ai' } : undefined),
     async startConversation({ temporary: temp }) {
       log('startConversation', { temporary: temp });
       const c: ChatConversation = {
@@ -910,8 +909,8 @@ const slow: Script = async function* (ctx) {
 
 function failing(kind: 'no_key' | 'cap' | 'refusal' | 'network' | 'other'): Script {
   const message = {
-    no_key: 'This needs a Claude key. Add one in Settings under Integrations.',
-    cap: 'You have used today’s Claude budget. It resets at midnight.',
+    no_key: 'This needs an AI key. Add one in AI settings.',
+    cap: "Orbit's AI is resting for today. It's back tomorrow. Add your own key to keep going now.",
     refusal: 'Claude declined to answer that one.',
     network: 'Orbit could not reach Claude. Check your connection and try again.',
     other: 'Something went wrong on Orbit’s side.',

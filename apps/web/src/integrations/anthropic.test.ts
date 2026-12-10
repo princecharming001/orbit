@@ -383,7 +383,7 @@ describe('daily budget and failures', () => {
     await expect(p).rejects.toBeInstanceOf(LlmError);
     await expect(p).rejects.toMatchObject({ reason: 'auth' });
     expect(readPrefs().lastLlmError?.reason).toBe('auth');
-    expect(await testApiKey()).toEqual({ ok: false, error: 'Anthropic rejected this key.' });
+    expect(await testApiKey()).toEqual({ ok: false, reason: 'auth', error: 'Anthropic rejected this key.' });
   });
 
   it('classifies email on the light model', async () => {

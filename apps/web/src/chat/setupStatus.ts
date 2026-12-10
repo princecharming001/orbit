@@ -10,7 +10,7 @@ import { googleStatus } from '../engine/serverSync';
 import { villageAvailable } from '../engine/warmIntros';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
 import { accountUser, isServerUser } from '../integrations/orbitApi';
-import { envGoogleClientId, keyRejected, readPrefs } from '../integrations/prefs';
+import { envGoogleClientId, hasSavedKey, keyRejected, readPrefs } from '../integrations/prefs';
 import { sharedClaudeUrl } from '../integrations/shared-claude';
 import type { SetupWhat } from './types';
 
@@ -156,7 +156,7 @@ export async function readSetupStatus(userId: string, what: SetupWhat): Promise<
     case 'claude_key':
       return {
         what,
-        keySaved: !!readPrefs().anthropicApiKey,
+        keySaved: hasSavedKey(readPrefs()),
         keyRejected: keyRejected(readPrefs()),
         sharedAccess: !!sharedClaudeUrl(),
       };

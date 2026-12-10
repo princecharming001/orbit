@@ -17,7 +17,8 @@ import { connectLinkedInLive, LIVE_SOON, syncLinkedInLive } from '../../../engin
 import { saveResume } from '../../../engine/resume';
 import { looksLikeKey, saveAndTestKey } from '../../../integrations/anthropic';
 import { googleClientId } from '../../../integrations/google';
-import { subscribePrefs, writePrefs } from '../../../integrations/prefs';
+import { NO_KEY, subscribePrefs, writePrefs } from '../../../integrations/prefs';
+import { guessProvider, PROVIDERS } from '../../../integrations/providers';
 import { useSession } from '../../../state/session';
 import { Button, cx, Input, relDate, Spinner } from '../../../ui';
 import {
@@ -594,7 +595,7 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
     if (!looksLikeKey(value)) {
       setResult({
         ok: false,
-        text: 'That does not look like a Claude key. It starts with sk-ant- and has no spaces. Nothing was saved.',
+        text: 'That does not look like an API key. Keys start with sk- or AIza and have no spaces. Nothing was saved.',
       });
       return;
     }
@@ -603,18 +604,19 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
     setBusy(true);
     setResult(undefined);
     try {
+      const maker = PROVIDERS[guessProvider(value) ?? 'anthropic'].maker;
       const r = await saveAndTestKey(value);
       setResult(
         r.ok
-          ? { ok: true, text: 'Saved, and it works. Claude can now chat and write your drafts.' }
+          ? { ok: true, text: 'Saved, and it works. The AI can now chat and write your drafts.' }
           : r.rejected
             ? {
                 ok: false,
-                text: `Anthropic did not accept that key, so it was not saved.${saved ? ' The key you had before is still there.' : ''}`,
+                text: `${maker} did not accept that key, so it was not saved.${saved ? ' The key you had before is still there.' : ''}`,
               }
             : {
                 ok: false,
-                text: `Saved, but Orbit could not test it: ${r.error ?? 'Anthropic did not answer.'} Try again in a minute.`,
+                text: `Saved, but Orbit could not test it: ${r.error ?? `${maker} did not answer.`} Try again in a minute.`,
               },
       );
     } catch (e) {
@@ -624,21 +626,23 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
     }
   };
   const remove = () => {
-    writePrefs({ anthropicApiKey: undefined, rejectedKey: undefined });
+    writePrefs(NO_KEY);
     setResult({ ok: true, text: 'Key removed.' });
   };
   return (
-    <Shell what="claude_key" title={turnedDown ? 'Fix your Claude key' : 'Add your Claude key'}>
+    <Shell what="claude_key" title={turnedDown ? 'Fix your AI key' : 'Add your own AI key'}>
       <p className="text-[13.5px] text-ink-2">
         {status?.sharedAccess
-          ? 'Without a key, Orbit uses its shared Claude access, which has a daily limit. Your own key lifts the limit and lets Claude write your drafts too. Anthropic bills your account for what Claude does.'
-          : 'Without a key, Orbit answers from built-in commands and writes drafts on its own. Your own key lets Claude chat and write your drafts. Anthropic bills your account for what Claude does.'}{' '}
-        The key stays in this browser.
+          ? 'Orbit includes AI up to a daily limit. A key from Anthropic, OpenAI or Google lifts it, and your provider bills you for what you use.'
+          : 'Add a key from Anthropic, OpenAI or Google so the AI can chat and write your drafts. Your provider bills you for what you use.'}{' '}
+        The key stays in this browser.{' '}
+        <Link to="/settings/ai" className={linkClass} data-testid="claude-key-more">
+          More options
+        </Link>
       </p>
       {turnedDown && !result && (
         <Problem testId="claude-key-turned-down">
-          Anthropic did not accept the key saved here, so Orbit is not using it. Paste a new one, or remove
-          it.
+          The key saved here was not accepted, so Orbit is not using it. Paste a new one, or remove it.
         </Problem>
       )}
       {saved && !turnedDown && !result && (
@@ -652,7 +656,7 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
         }}
       >
         <label htmlFor={fieldId} className="sr-only">
-          Anthropic API key
+          Your API key
         </label>
         <Input
           id={fieldId}
@@ -661,7 +665,7 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
           spellCheck={false}
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          placeholder="sk-ant-…"
+          placeholder="sk-… or AIza…"
           className="flex-1 min-w-[200px]"
           data-testid="claude-key-input"
         />

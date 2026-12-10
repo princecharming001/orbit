@@ -108,7 +108,7 @@ export function routeWriting(
     return viaTool(
       'open_page',
       { page: 'settings', setting: 'claude' },
-      'The AI turns on in Settings, under Integrations. Add your key there.',
+      'The AI turns on in Settings, AI. Add your key there.',
       'open the AI setting',
     );
 

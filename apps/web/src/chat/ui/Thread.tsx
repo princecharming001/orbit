@@ -954,15 +954,16 @@ const ERROR_COPY: Record<
   }
 > = {
   no_key: {
-    title: 'This needs a Claude key.',
+    title: 'This needs an AI key.',
     tone: 'locked',
     icon: KeyRound,
-    link: { to: '/settings/integrations', label: 'Add one in Settings' },
+    link: { to: '/settings/ai', label: 'AI settings' },
   },
+  // the heading is the first sentence of the message (it says whose limit and when it comes back); this is the fallback
   cap: {
-    title: 'Today’s Claude budget is used up.',
+    title: 'Orbit’s AI is resting for today.',
     tone: 'limit',
-    link: { to: '/settings/limits', label: 'See your limits' },
+    link: { to: '/settings/ai', label: 'AI settings' },
   },
   refusal: { title: 'Claude declined this one.', tone: 'empty', icon: MessageCircleOff },
   network: { title: 'Orbit could not reach Claude.', tone: 'offline', retry: true },
@@ -1021,6 +1022,21 @@ function ErrorLine({
       </div>
     );
   const c = ERROR_COPY[kind];
+  // a limit says its own heading ("Orbit's AI is resting for today") and one line under it: the message is the two
+  if (kind === 'cap') {
+    const [head, ...tail] = message.trim().match(/[^.?]+[.?]*\s*/g) ?? [];
+    return (
+      <div className={box} data-testid="turn-error" data-kind={kind}>
+        <StateCard
+          tone={c.tone}
+          size="inline"
+          title={(head ?? c.title).trim().replace(/\.$/, '')}
+          body={tail.join('').trim() || undefined}
+          action={c.link ? { label: c.link.label, to: c.link.to, testId: 'turn-error-link' } : undefined}
+        />
+      </div>
+    );
+  }
   const title = c.title.replace(/\.$/, '');
   // the line under the title never says the title again, or what the button beside it already says
   const said = [title, c.link?.label].filter((t): t is string => !!t).map((t) => t.toLowerCase());
