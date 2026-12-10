@@ -1,7 +1,8 @@
 /**
  * Add a person, search first: an email or a LinkedIn link typed in the box leads somewhere (audit PP-11). The address
  * offers "Add priya@evercore.com" and opens the form with it filled in; a pasted link is kept in the LinkedIn field;
- * someone already on the pipeline shows "Open" and opens their page instead of being added again.
+ * someone already on the pipeline shows "Open" and opens their page instead of being added again. Every other row
+ * reads "Add": a pick puts the person in People with one card at To contact.
  */
 import 'fake-indexeddb/auto';
 import { type CoffeeChat, newId, type Person, type User } from '@orbit/core';
@@ -12,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { createLocalUser } from '../engine/account';
+import { rememberFound } from '../engine/linkedinSearch';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
 import { AddPersonDialog, handSeed, typedEmail } from './AddPerson';
@@ -229,7 +231,7 @@ describe('Add a person: an email or a link typed in the box (PP-11)', () => {
     const labelOf = (name: string) =>
       rows.find((r) => r.textContent?.includes(name))!.lastElementChild!.textContent;
     await until(() => labelOf('Daniel Okafor') === 'Open', 'the Open label');
-    expect(labelOf('Daniel Wu')).toBe('Add to pipeline');
+    expect(labelOf('Daniel Wu')).toBe('Add');
     await act(async () =>
       (rows.find((r) => r.textContent?.includes('Daniel Okafor')) as HTMLElement).click(),
     );
@@ -237,5 +239,47 @@ describe('Add a person: an email or a link typed in the box (PP-11)', () => {
     expect(closed).toBe(1);
     expect(toastText()).not.toContain('already on your pipeline');
     expect(await db.chats.where('personId').equals('p1').count()).toBe(1);
+  });
+
+  it('someone in People with no card yet: Add gives them one at To contact, said so, and Undo takes only the card', async () => {
+    await db.people.add(person('p2', 'Daniel Wu'));
+    await openDialog();
+    await type(q('add-person-search')!, 'daniel');
+    await until(() => !!q('add-person-mine'), 'the row');
+    await act(async () => q('add-person-mine')!.click());
+    await until(() => toastText().includes('Added Daniel Wu to To contact.'), 'the toast');
+    const cards = await db.chats.where('personId').equals('p2').toArray();
+    expect(cards.map((c) => c.stage)).toEqual(['identified']);
+    const undo = [...q('toasts')!.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Undo')!;
+    await act(async () => undo.click());
+    await until(async () => (await db.chats.where('personId').equals('p2').count()) === 0, 'the card to go');
+    expect(await db.people.get('p2')).toBeTruthy();
+  });
+
+  it('someone picked from LinkedIn joins People with exactly one card at To contact; Undo takes both away', async () => {
+    const f = {
+      memberId: 'ACoMelanie',
+      name: 'Melanie Ortiz',
+      headline: 'Analyst at Evercore',
+      profileUrl: 'https://www.linkedin.com/in/melanie-ortiz',
+      distance: 2,
+    };
+    const id = rememberFound(f);
+    lookups.people.mockResolvedValue({ ok: true, people: [{ ...f, id }] });
+    await openDialog();
+    await type(q('add-person-search')!, 'melanie ortiz');
+    await until(() => !!q('add-person-found'), 'the LinkedIn row');
+    expect(q('add-person-found')!.lastElementChild!.textContent).toBe('Add');
+    await act(async () => q('add-person-found')!.click());
+    await until(() => toastText().includes('Added Melanie Ortiz to To contact.'), 'the toast');
+    expect(toastText()).not.toMatch(/Not added|People only/);
+    const melanie = (await db.people.toArray()).find((p) => p.displayName === 'Melanie Ortiz')!;
+    expect(melanie.sources).toContain('manual');
+    const cards = await db.chats.where('personId').equals(melanie.id).toArray();
+    expect(cards.map((c) => c.stage)).toEqual(['identified']);
+    const undo = [...q('toasts')!.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Undo')!;
+    await act(async () => undo.click());
+    await until(async () => !(await db.people.get(melanie.id)), 'Melanie to be taken out');
+    expect(await db.chats.count()).toBe(0);
   });
 });

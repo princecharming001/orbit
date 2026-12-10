@@ -1,6 +1,6 @@
 /**
- * Add a person, typed in by hand: going on the pipeline is a choice the form names. "Add to pipeline" opens a card at
- * To contact, "Save to People only" opens none, and either one can be taken back from its toast.
+ * Add a person, typed in by hand: adding someone is one thing. They are in People with a card at To contact, the
+ * form has one button for it ("Add"), the toast says "Added {name} to To contact", and Undo takes back both.
  */
 import 'fake-indexeddb/auto';
 import type { User } from '@orbit/core';
@@ -84,26 +84,26 @@ afterEach(() => {
 });
 
 describe('Add a person by hand', () => {
-  it('names both choices on its buttons: Add to pipeline, and Save to People only', async () => {
+  it('has one button, Add: no choice between People and the pipeline, and no copy that splits them', async () => {
     await open();
     const labels = [...q('add-person-form')!.querySelectorAll('form button')].map((b) =>
       b.textContent?.trim(),
     );
-    expect(labels).toEqual(['Cancel', 'Save to People only', 'Add to pipeline']);
-    expect(q('add-person-form')!.textContent).not.toMatch(/[—–!]/);
+    expect(labels).toEqual(['Cancel', 'Add']);
+    expect(q('add-person-save-only')).toBeNull();
+    expect(q('add-person-form')!.textContent).not.toMatch(/[—–!]|People only|Not added/);
   });
 
-  it('Add to pipeline opens a card at To contact and says so; Undo takes the card and the person out again', async () => {
+  it('Add puts them in People with one card at To contact and says so; Undo takes the card and the person out', async () => {
     await open();
     await fill('Priya Shah', 'priya@evercore.com');
     await act(async () => q('add-person-save')!.click());
-    await until(
-      () => toastText().includes('Added Priya Shah to your pipeline, under To contact.'),
-      'the toast',
-    );
+    await until(() => toastText().includes('Added Priya Shah to To contact.'), 'the toast');
+    expect(toastText()).not.toMatch(/Not added|People only|Saved .* to People/);
     const person = (await db.people.where('userId').equals(user.id).toArray()).find(
       (p) => p.displayName === 'Priya Shah',
     )!;
+    expect(person.primaryEmail).toBe('priya@evercore.com');
     const chats = await db.chats.where('personId').equals(person.id).toArray();
     expect(chats.map((c) => c.stage)).toEqual(['identified']);
     await act(async () => toastButton('Undo')!.click());
@@ -112,32 +112,17 @@ describe('Add a person by hand', () => {
     expect(await db.stageEvents.where('chatId').equals(chats[0]!.id).count()).toBe(0);
   });
 
-  it('Save to People only keeps them in People with no pipeline card, and Undo takes them out again', async () => {
-    await open();
-    await fill('Leo Grant', 'leo@lazard.com');
-    await act(async () => q('add-person-save-only')!.click());
-    await until(
-      () => toastText().includes('Saved Leo Grant to People. Not added to your pipeline.'),
-      'the toast',
-    );
-    const person = (await db.people.where('userId').equals(user.id).toArray()).find(
-      (p) => p.displayName === 'Leo Grant',
-    )!;
-    expect(person.primaryEmail).toBe('leo@lazard.com');
-    expect(await db.chats.count()).toBe(0);
-    await act(async () => toastButton('Undo')!.click());
-    await until(async () => !(await db.people.get(person.id)), 'the person to be taken out');
-  });
-
   it('someone already in Orbit is never removed by Undo: only the card this add opened goes', async () => {
+    // in People from an import, with no card yet
     await open();
     await fill('Dana Lee', 'dana@stripe.com');
-    await act(async () => q('add-person-save-only')!.click());
-    await until(() => toastText().includes('Saved Dana Lee to People.'), 'the first toast');
+    await act(async () => q('add-person-save')!.click());
+    await until(() => toastText().includes('Added Dana Lee to To contact.'), 'the first toast');
     const person = (await db.people.toArray()).find((p) => p.displayName === 'Dana Lee')!;
+    await db.chats.where('personId').equals(person.id).delete();
     act(() => root?.unmount());
     host?.remove();
-    // the same person again, this time on the pipeline
+    // the same person again: a card at To contact, and Undo takes only the card
     await open();
     await fill('Dana Lee', 'dana@stripe.com');
     await act(async () => q('add-person-save')!.click());
@@ -152,22 +137,41 @@ describe('Add a person by hand', () => {
     expect((await db.people.get(person.id))!.hiddenAt).toBeUndefined();
   });
 
-  it("in a note's picker the form only adds the person: one button, no pipeline card", async () => {
+  it('someone with a card further along keeps it: no second card, nothing moves, and the toast says so', async () => {
+    await open();
+    await fill('Mia Park', 'mia@ramp.com');
+    await act(async () => q('add-person-save')!.click());
+    await until(() => toastText().includes('Added Mia Park to To contact.'), 'the first toast');
+    const person = (await db.people.toArray()).find((p) => p.displayName === 'Mia Park')!;
+    const [card] = await db.chats.where('personId').equals(person.id).toArray();
+    await db.chats.update(card!.id, { stage: 'outreach_sent' });
+    act(() => root?.unmount());
+    host?.remove();
+    await open();
+    await fill('Mia Park', 'mia@ramp.com');
+    await act(async () => q('add-person-save')!.click());
+    await until(() => toastText().includes('Mia Park is already in People.'), 'the second toast');
+    const cards = await db.chats.where('personId').equals(person.id).toArray();
+    expect(cards.map((c) => [c.id, c.stage])).toEqual([[card!.id, 'outreach_sent']]);
+  });
+
+  it("in a note's picker the same one button adds someone new to People at To contact, and picks them", async () => {
     await open({ onAdded: (id) => added.push(id) });
     expect(q('add-person-save-only')).toBeNull();
-    expect(q('add-person-save')!.textContent?.trim()).toBe('Add person');
+    expect(q('add-person-save')!.textContent?.trim()).toBe('Add');
     await fill('Noah Kim', 'noah@ramp.com');
     await act(async () => q('add-person-save')!.click());
     await until(() => added.length === 1, 'the pick');
-    expect(await db.chats.count()).toBe(0);
+    await until(async () => (await db.chats.count()) === 1, 'the card');
+    const chats = await db.chats.toArray();
+    expect(chats.map((c) => [c.personId, c.stage])).toEqual([[added[0], 'identified']]);
   });
 });
 
 describe('the by-hand form checks the link and the name (PL-22, NU-27)', () => {
   const saveOn = () => !(q('add-person-save') as HTMLButtonElement).disabled;
-  const saveOnlyOn = () => !(q('add-person-save-only') as HTMLButtonElement).disabled;
 
-  it('a LinkedIn link that is a bare word says so beside the field and holds both Save buttons', async () => {
+  it('a LinkedIn link that is a bare word says so beside the field and holds the Add button', async () => {
     await open();
     await type(q('add-person-name')!, 'Priya Shah');
     await type(q('add-person-linkedin')!, 'hello');
@@ -177,7 +181,6 @@ describe('the by-hand form checks the link and the name (PL-22, NU-27)', () => {
     );
     expect(q('add-person-linkedin')!.getAttribute('aria-invalid')).toBe('true');
     expect(saveOn()).toBe(false);
-    expect(saveOnlyOn()).toBe(false);
   });
 
   it('another site, or a script address, is not a LinkedIn link either', async () => {
