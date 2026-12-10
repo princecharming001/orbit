@@ -12,7 +12,7 @@
  */
 
 import type { SourceStateView, SourcesResponse } from '@orbit/core/server/api';
-import { OPTIONAL_SOURCES, type OptionalSource } from '@orbit/core/sources';
+import { KNOWN_SOURCES, type OptionalSource } from '@orbit/core/sources';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
 import { iso } from '../../_shared/rows.ts';
@@ -46,7 +46,7 @@ const STATES: readonly SwitchState[] = ['on', 'off', 'removed'];
 async function put(ctx: Ctx, raw: string): Promise<Response> {
   const source = raw.toLowerCase() as OptionalSource;
   if (
-    !(OPTIONAL_SOURCES as readonly string[]).includes(source) ||
+    !(KNOWN_SOURCES as readonly string[]).includes(source) ||
     !(await isOffered(ctx.db, source, ctx.offered))
   )
     throw new HttpError(404, 'not_found', 'no such source');

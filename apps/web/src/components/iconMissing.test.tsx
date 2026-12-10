@@ -15,7 +15,7 @@ async function visit() {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => root.render(<AppMark logo="instagram.com">IG</AppMark>));
+  await act(async () => root.render(<AppMark logo="granola.ai">GR</AppMark>));
   return {
     host,
     leave: () => {
@@ -31,19 +31,19 @@ describe('an app mark whose icon the service does not have', () => {
   it('asks once, shows the initials, and asks again only after the week is over', async () => {
     const first = await visit();
     const img = first.host.querySelector('img');
-    expect(img?.getAttribute('src')).toBe('https://icons.duckduckgo.com/ip3/instagram.com.ico');
+    expect(img?.getAttribute('src')).toBe('https://icons.duckduckgo.com/ip3/granola.ai.ico');
     // the service answers 404
     await act(async () => {
       img!.dispatchEvent(new Event('error'));
     });
     expect(first.host.querySelector('img')).toBeNull();
-    expect(first.host.textContent).toBe('IG');
+    expect(first.host.textContent).toBe('GR');
     first.leave();
 
     // the page is opened again: no request for the same icon
     const second = await visit();
     expect(second.host.querySelector('img')).toBeNull();
-    expect(second.host.textContent).toBe('IG');
+    expect(second.host.textContent).toBe('GR');
     second.leave();
 
     // a week and a day later the icon is looked for again

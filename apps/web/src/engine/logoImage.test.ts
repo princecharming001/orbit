@@ -91,13 +91,13 @@ describe('an icon the icon service has none of (SH-07)', () => {
 
   it('is not asked for again for a week, and is asked again after that', () => {
     const t0 = Date.now();
-    expect(iconKnownMissing('instagram.com')).toBe(false);
-    noteIconMissing('instagram.com');
-    expect(iconKnownMissing('instagram.com')).toBe(true);
+    expect(iconKnownMissing('granola.ai')).toBe(false);
+    noteIconMissing('granola.ai');
+    expect(iconKnownMissing('granola.ai')).toBe(true);
     // the same site however it was written
-    expect(iconKnownMissing('Instagram.com')).toBe(true);
-    expect(iconKnownMissing('instagram.com', t0 + 6 * DAY)).toBe(true);
-    expect(iconKnownMissing('instagram.com', t0 + 8 * DAY)).toBe(false);
+    expect(iconKnownMissing('Granola.ai')).toBe(true);
+    expect(iconKnownMissing('granola.ai', t0 + 6 * DAY)).toBe(true);
+    expect(iconKnownMissing('granola.ai', t0 + 8 * DAY)).toBe(false);
     // one site's answer is not another's
     expect(iconKnownMissing('x.com')).toBe(false);
   });

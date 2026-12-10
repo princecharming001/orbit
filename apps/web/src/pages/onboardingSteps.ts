@@ -2,8 +2,8 @@
  * The setup steps, by the number stored in `user.onboardingStep`. Setup is three steps (about you, what you want, add
  * people) between a welcome and a last screen. The numbers were chosen over the older, longer setups, so a student part
  * way through one of them lands on the step that comes next for them: 2 was About you, 3 Goals, 3.2 to 3.9 the written
- * questions (now part of Goals and of Settings), 4 LinkedIn (once Resume), 4.2 to 4.4 texts, Instagram and X (now in
- * Settings), 5 Gmail (also Settings), and 6 Ready. A stored number whose step is gone moves forward to the first step
+ * questions (now part of Goals and of Settings), 4 LinkedIn (once Resume), 4.2 to 4.4 three optional sources Orbit no
+ * longer offers, 5 Gmail (also Settings), and 6 Ready. A stored number whose step is gone moves forward to the first step
  * still shown, never back.
  *
  * The address of a step is its number minus one (Welcome is /onboarding/0, LinkedIn /onboarding/3), except Phone

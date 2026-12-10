@@ -18,7 +18,7 @@ const warm: RapportReading = { score: 1, confidence: 1, cues: [], by: 'llm', v: 
 const a4 = () => ANCHORS.find((a) => a.id === 'A4')!.history(NOW);
 
 /** The same weekly two-way conversation, written on `channel` instead of in mail, with no meetings. */
-const weekly = (channel: 'email' | 'linkedin' | 'text' | 'instagram' | 'x'): TieHistory => ({
+const weekly = (channel: 'email' | 'linkedin'): TieHistory => ({
   ...a4(),
   meetings: [],
   messages: a4().messages.map((m) => ({ ...m, channel })),
@@ -32,9 +32,6 @@ describe('shareScore (plan 29 §A2.2): what a friend may see of a tie', () => {
         ...a4().messages,
         msg(NOW, 3, 'out', 'li', { channel: 'linkedin' }),
         msg(NOW, 2, 'in', 'li', { channel: 'linkedin' }),
-        msg(NOW, 2, 'in', 'txt', { channel: 'text' }),
-        msg(NOW, 2, 'in', 'ig', { channel: 'instagram', words: false }),
-        msg(NOW, 2, 'in', 'x', { channel: 'x' }),
       ],
       intros: 2,
       introRole: 'they_introduced_you',
@@ -48,7 +45,6 @@ describe('shareScore (plan 29 §A2.2): what a friend may see of a tie', () => {
         { at: at(NOW, 2), channel: 'email', reading: warm },
         { at: at(NOW, 2), channel: 'linkedin', reading: warm },
       ],
-      follows: { instagram: true, x: true },
     };
     const kept = shareHistory(full);
     expect(kept.messages.map((m) => m.channel)).toEqual(['linkedin', 'linkedin']);
@@ -58,7 +54,6 @@ describe('shareScore (plan 29 §A2.2): what a friend may see of a tie', () => {
     expect(kept.mutualScores).toEqual([]);
     expect(kept.mutualNames).toBeUndefined();
     expect(kept.rapport).toBeUndefined();
-    expect(kept.follows).toBeUndefined();
     // what stays is LinkedIn's and the student's own
     expect(kept.linkedinConnected).toBe(true);
     expect(kept.connectedAt).toBe(full.connectedAt);
@@ -95,24 +90,6 @@ describe('shareScore (plan 29 §A2.2): what a friend may see of a tie', () => {
     const connected = empty({ linkedinConnected: true, connectedAt: at(NOW, 400) });
     expect(shareCloseness(shareScore(connected, NOW))).toBe(1);
     expect(s).toBeGreaterThan(shareScore(connected, NOW) + 40);
-  });
-
-  it('texts, Instagram and X never count, as words, as reactions or as following each other', () => {
-    const base = shareScore(empty({ linkedinConnected: true, connectedAt: at(NOW, 400) }), NOW);
-    for (const channel of ['text', 'instagram', 'x'] as const) {
-      const h = { ...weekly(channel), linkedinConnected: true, connectedAt: at(NOW, 400) };
-      expect(shareScore(h, NOW), channel).toBe(base);
-      // a day of reactions only is light engagement in the student's own score, and nothing here
-      const light = { ...h, messages: h.messages.map((m) => ({ ...m, words: false })) };
-      expect(shareScore(light, NOW), `${channel} reactions`).toBe(base);
-    }
-    const follows = empty({
-      linkedinConnected: true,
-      connectedAt: at(NOW, 400),
-      follows: { instagram: true, x: true },
-    });
-    expect(shareScore(follows, NOW)).toBe(base);
-    expect(scoreTie(follows, NOW).score).toBeGreaterThan(base);
   });
 
   it('LinkedIn messages nobody answered are capped, as in the student’s own score', () => {

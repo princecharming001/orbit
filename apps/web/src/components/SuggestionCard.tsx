@@ -37,7 +37,6 @@ import { WhyThem } from './discover/parts';
 import { MergePair } from './MergePair';
 import { useOpenPrep } from './people/PrepHost';
 import { BookCallCard, ClosedCard } from './ReplyAsks';
-import { SocialAskCard } from './SocialPeople';
 import { useStartWarmUp } from './StartWarmUp';
 import { useAutoWarmUp } from './WarmUpCard';
 
@@ -71,12 +70,6 @@ export function SuggestionCard({
   highlight?: boolean;
 }) {
   const { user, settings } = useSession();
-  // plan 43 §3.4: the "same person" question a card asks
-  const socialAskId = s.kind === 'confirm_social_match' ? (s.payload.askId as string | undefined) : undefined;
-  const socialAsk = useLiveQuery(
-    async () => (socialAskId ? db.socialAsks.get(socialAskId) : undefined),
-    [socialAskId],
-  );
   const nav = useNavigate();
   const openPrep = useOpenPrep();
   const toast = useToast();
@@ -400,9 +393,7 @@ export function SuggestionCard({
   if (s.kind === 'book_call') return <BookCallCard s={s} />;
   // what the card offers, in one row: the kind's own actions, then Dismiss as quiet text beside them (never a row of
   // its own); a card that asks a question (did the stage change, the same person, an introduction) has no Dismiss
-  const canDismiss =
-    !['confirm_stage', 'confirm_merge', 'confirm_intro', 'confirm_social_match'].includes(s.kind) &&
-    !inFlight;
+  const canDismiss = !['confirm_stage', 'confirm_merge', 'confirm_intro'].includes(s.kind) && !inFlight;
   const dismissControls = canDismiss ? (
     <button
       type="button"
@@ -771,17 +762,6 @@ export function SuggestionCard({
         quote('reply-quote', `${first} ${wroteWhen(evidence)}:`, evidence.text, 3)}
       {s.kind === 'confirm_merge' && person && other && (
         <MergeChoice a={person} b={other} asking={mergeAsk} onAsk={setMergeAsk} onDecide={confirmMerge} />
-      )}
-      {s.kind === 'confirm_social_match' && user && socialAsk?.status === 'open' && (
-        <div className="mt-2">
-          <SocialAskCard
-            user={user}
-            ask={socialAsk}
-            bare
-            hideQuestion
-            onAnswered={() => void db.suggestions.update(s.id, { status: 'done' })}
-          />
-        </div>
       )}
       {s.kind === 'confirm_intro' &&
         evidence &&

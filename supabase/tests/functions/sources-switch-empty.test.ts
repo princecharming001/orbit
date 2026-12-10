@@ -17,6 +17,8 @@
  *
  * Refreshed again for the draft's system prompt and nothing else: compose-v3.1 adds the student voice, the
  * specificity rule, the robotic phrases to avoid and the shape of each kind (docs/research/linkedin-messages.md).
+ * Then for two feature keys: closeness reads LinkedIn and email only, so the instagram_follow and x_follow
+ * features (0 for every person here) are gone from each score's features.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

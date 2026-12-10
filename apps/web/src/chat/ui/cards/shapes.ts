@@ -341,9 +341,7 @@ export interface RouteView {
     fading?: boolean;
   }[];
   text: string[];
-  /** plan 43 §3.7: the platforms a hop rests on (Instagram, X), named on the row */
-  platforms: ('instagram' | 'x')[];
-  /** the route rests on a follow and nothing else: a weaker route */
+  /** the route rests on a LinkedIn mutual and nothing else: a weaker route */
   weak?: boolean;
   /** a direct route to someone the student knows only slightly */
   cold?: boolean;
@@ -352,16 +350,6 @@ export interface RouteView {
 /** How well the two people on a hop know each other, as the routes say it. */
 const HOP_BANDS = ['close', 'know', 'connected', 'unclear'] as const;
 
-/** Which platform a hop rests on, from its kind or, for older answers, its words. */
-function hopPlatform(h: Record<string, unknown>): 'instagram' | 'x' | undefined {
-  const kind = str(h.kind) ?? '';
-  if (kind.startsWith('instagram_')) return 'instagram';
-  if (kind === 'x_mutual' || kind === 'x_follow') return 'x';
-  const how = str(h.how) ?? str(h.text) ?? '';
-  if (/\bon Instagram\b/.test(how)) return 'instagram';
-  if (/\bon X\b/.test(how)) return 'x';
-  return undefined;
-}
 export interface WarmIntro {
   introducer: string;
   headline?: string;
@@ -460,7 +448,6 @@ export function readRoutes(d: unknown): {
         names: views.map((h) => h.name),
         hops: views,
         text: hops.map((h) => str(h.how) ?? str(h.text)).filter(present),
-        platforms: [...new Set(hops.map(hopPlatform).filter(present))],
         ...(r.weak === true ? { weak: true } : {}),
         ...(r.cold === true ? { cold: true } : {}),
       };

@@ -933,7 +933,7 @@ export async function mergePeople(
 }
 
 /** What the student did themselves with a person: wrote to them, met them, logged something. */
-const OWN_TOUCHES = new Set(['email_out', 'linkedin_out', 'text_out', 'meeting', 'manual_log']);
+const OWN_TOUCHES = new Set(['email_out', 'linkedin_out', 'meeting', 'manual_log']);
 
 /** The people (by id) the student acted on: wrote to, met, put on their pipeline or took a note about. */
 export async function peopleActedOn(userId: string): Promise<Set<string>> {

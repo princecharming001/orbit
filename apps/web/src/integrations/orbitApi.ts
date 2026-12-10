@@ -341,32 +341,6 @@ export interface SourcesResponse {
   >;
 }
 
-/**
- * One day of texts with one person for POST /texts/days (plan 43 §6, decision 1): how many each way, the smallest
- * chat that day (the student included) and whether anything was written. Never the words. `personId` is the
- * server's id when the person exists there; `ref` names a text-only friend in `people` (or a person this browser
- * made, by its local id).
- */
-export interface TextDayUpload {
-  personId?: string;
-  ref?: string;
-  day: string;
-  in: number;
-  out: number;
-  group: number;
-  words: boolean;
-}
-/** A text-only friend the server does not know yet: their name and numbers, which become phone identities there. */
-export interface TextPersonUpload {
-  ref: string;
-  name: string;
-  phones: string[];
-}
-export interface TextDaysRequest {
-  days: TextDayUpload[];
-  people: TextPersonUpload[];
-}
-
 /** A merge Orbit made on its own on the server that can still be undone (POST /people/merged). */
 export interface ServerMerged {
   id: string;
@@ -380,23 +354,8 @@ export interface ServerMerged {
 
 /** Every route the client calls: [request body, response body]. */
 export interface ApiRoutes {
-  // plan 43: optional sources (GET, and PUT per source) and the texts a signed-in student's browser sends up
+  // plan 43: optional sources. Orbit offers none; GET /sources is read so a stored row is still left out
   '/sources': [Record<string, never>, SourcesResponse];
-  '/sources/instagram': [
-    { state: SourceState; shareFollows?: boolean },
-    { source: OptionalSource; state: SourceState },
-  ];
-  '/sources/x': [{ state: SourceState }, { source: OptionalSource; state: SourceState }];
-  '/sources/imessage': [{ state: SourceState }, { source: OptionalSource; state: SourceState }];
-  // plan 43: Instagram (Unipile) and X, the accounts under people, the match questions and the lookups
-  '/instagram/connect/start': [{ replace?: boolean }, { url?: string; replaced?: boolean }];
-  /** keep the old account when a different one signed in (plan 43 §3.1) */
-  '/instagram/connect/keep': [Record<string, never>, { ok: true }];
-  '/instagram/status': [Record<string, never>, InstagramStatusResponse];
-  '/instagram/disconnect': [Record<string, never>, { ok: boolean }];
-  '/x/connect/start': [{ consent: true }, { url: string }];
-  '/x/status': [Record<string, never>, XStatusResponse];
-  '/x/disconnect': [Record<string, never>, { ok: boolean }];
   // Zoom and Google Meet: notes from the call itself, and Zoom meetings for the calls Orbit books
   '/zoom/connect/start': [Record<string, never>, ZoomConnectStartResponse];
   '/zoom/status': [Record<string, never>, ZoomStatusResponse];
@@ -407,22 +366,6 @@ export interface ApiRoutes {
   '/meet/status': [Record<string, never>, MeetStatusResponse];
   '/meet/disconnect': [Record<string, never>, { ok: boolean }];
   '/meet/notes': [CallNotesRequest, CallNotesResponse];
-  '/social/links': [{ platform: 'instagram' | 'x'; accountId: string; personId: string }, { linkId: string }];
-  '/social/asks': [Record<string, never>, { asks: SocialAskResponse[] }];
-  '/social/lookups': [
-    { platform: 'instagram' | 'x'; personId: string; confirm?: boolean; quoteUsd?: number },
-    SocialLookupStartResponse,
-  ];
-  // the owner's Launch section (plan 43, the owner's switch at run time); anyone else gets 404
-  '/admin/sources': [Record<string, never>, AdminSourcesResponse];
-  [route: `/admin/sources/${string}`]: [{ offered: boolean }, { ok: true }];
-  [route: `/social/links/${string}`]: [Record<string, never>, { ok: boolean; accountPersonId?: string }];
-  [route: `/social/asks/${string}`]: [{ answer: 'yes' | 'no' }, { status: 'yes' | 'no' }];
-  [route: `/social/lookups/${string}`]: [
-    Record<string, never>,
-    { status: SocialLookupStatus; result: SocialLookupResult | null },
-  ];
-  '/texts/days': [TextDaysRequest, { written: number; people?: Record<string, string> }];
   // the merges Orbit made on its own on the server (the last 30 days, at most 20), and taking one back
   '/people/merged': [Record<string, never>, { merged: ServerMerged[] }];
   '/people/unmerge': [{ mergeId: string }, { undone: true; personId: string; restoredId: string }];
@@ -621,78 +564,6 @@ export interface ApiRoutes {
 }
 export type ClientRoute = keyof ApiRoutes;
 
-// ---- plan 43: Instagram, X and the social accounts layer ------------------------------------------------------------
-
-export type SocialStep = 'done' | 'reading' | 'waiting';
-
-/** GET /instagram/status */
-export interface InstagramStatusResponse {
-  status:
-    | 'not_connected'
-    | 'connecting'
-    | 'active'
-    | 'needs_reauth'
-    | 'parked'
-    | 'different_account'
-    | 'error';
-  username?: string;
-  steps: { profile: SocialStep; chats: SocialStep; following: SocialStep; followers: SocialStep };
-}
-
-/** GET /x/status */
-export interface XStatusResponse {
-  status: 'not_connected' | 'connecting' | 'active' | 'needs_reauth' | 'error';
-  username?: string;
-  spentThisMonthUsd: number;
-  limitUsd: number;
-  orbitLimitReached: boolean;
-}
-
-/** One open "is this the same person" question (GET /social/asks). */
-export interface SocialAskResponse {
-  id: string;
-  platform: 'instagram' | 'x';
-  accountId: string;
-  username: string | null;
-  name: string | null;
-  personId: string;
-  personName: string;
-  score: number;
-  signals: Record<string, unknown>;
-}
-
-/** What a finished lookup found (GET /social/lookups/:id `result`). */
-export interface SocialLookupResult {
-  bridges: { personId: string; accountId: string; name: string }[];
-  oneWay: { personId: string; accountId: string; followerId: string }[];
-  partial: boolean;
-  reason?: 'private' | 'none' | 'no_circle' | 'source_off' | 'sign_in' | 'suppressed';
-}
-
-export type SocialLookupStatus = 'queued' | 'running' | 'waiting' | 'done' | 'failed';
-
-/**
- * POST /social/lookups: the lookup started (or the one already running), or for X without `confirm` the price first:
- * how many people it reads, from which list, and what it would cost.
- */
-export type SocialLookupStartResponse =
-  | { lookupId: string; status: SocialLookupStatus; quoteUsd?: number }
-  | { status: 'quote'; quoteUsd: number; list: string; size: number; reason?: string };
-
-/** GET /admin/sources: each optional source, whether students are offered it, whether it is ready to be. */
-export interface AdminSourcesResponse {
-  sources: {
-    source: OptionalSource;
-    offered: boolean;
-    /** the server's own list (ORBIT_EXTRA_SOURCES) offers it: on, and not switched off from the app */
-    env: boolean;
-    ready: boolean;
-    /** what is missing before it can be offered, in plain words */
-    missing: string[];
-    students: { on: number; connected: number };
-  }[];
-}
-
 /** GET /admin/features (plan 44 §9.4): each feature the owner can switch on for every student. */
 export interface AdminFeaturesResponse {
   features: { feature: string; offered: boolean }[];
@@ -799,32 +670,20 @@ const doFetch: typeof fetch = (input, init) => (fetchImpl ?? globalThis.fetch)(i
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
 /**
- * Most routes are POSTs. Plan 43's are REST: reading the sources, a status, the asks, a lookup and the owner's list
- * are GETs, setting a source (the student's or the owner's) a PUT, and "Not their account" a DELETE.
+ * Most routes are POSTs. Reading the sources, a status and the owner's lists are GETs, and the owner's switches are
+ * PUTs.
  */
 export function methodOf(route: string): HttpMethod {
   if (
     route === '/auth/me' ||
     route === '/sources' ||
-    route === '/instagram/status' ||
-    route === '/x/status' ||
     route === '/zoom/status' ||
     route === '/meet/status' ||
-    route === '/social/asks' ||
-    route === '/admin/sources' ||
     route === '/admin/features' ||
-    route === '/admin/switches' ||
-    /^\/social\/lookups\/[^/]+$/.test(route)
+    route === '/admin/switches'
   )
     return 'GET';
-  if (
-    route.startsWith('/sources/') ||
-    route.startsWith('/admin/sources/') ||
-    route.startsWith('/admin/features/') ||
-    route.startsWith('/admin/switches/')
-  )
-    return 'PUT';
-  if (/^\/social\/links\/[^/]+$/.test(route)) return 'DELETE';
+  if (route.startsWith('/admin/features/') || route.startsWith('/admin/switches/')) return 'PUT';
   return 'POST';
 }
 

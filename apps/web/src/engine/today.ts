@@ -16,14 +16,15 @@ const DAY = 86_400_000;
 
 /**
  * The kinds of card autopilot raised (an offer to send a kind on its own, the breaker, tomorrow's batch, the plan's
- * ask to a friend). Autopilot is gone: none is raised any more, one an older build stored is never shown, and the
- * daily upkeep puts the ones still open away.
+ * ask to a friend), plus the old question about a social account. None is raised any more, one an older build stored
+ * is never shown, and the daily upkeep puts the ones still open away.
  */
 export const RETIRED_CARD_KINDS: ReadonlySet<Suggestion['kind']> = new Set<Suggestion['kind']>([
   'trust_offer',
   'breaker',
   'batch_ready',
   'friend_ask_ready',
+  'confirm_social_match',
 ]);
 
 /** Put away the retired cards still open in this browser. */
@@ -64,7 +65,7 @@ export const SUGGESTION_KIND_LABELS: Record<
   breaker: { label: 'Card', tone: 'neutral' },
   batch_ready: { label: 'Card', tone: 'neutral' },
   friend_ask_ready: { label: 'Card', tone: 'neutral' },
-  confirm_social_match: { label: 'Same person?', tone: 'neutral' },
+  confirm_social_match: { label: 'Card', tone: 'neutral' },
   book_call: { label: 'Picked a time', tone: 'accent' },
 };
 

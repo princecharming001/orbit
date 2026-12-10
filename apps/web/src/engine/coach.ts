@@ -39,7 +39,7 @@ const ANSWERED: ReadonlySet<ChatStage> = new Set([
   'nurturing',
   'declined',
 ]);
-const INBOUND_TOUCH = new Set(['email_in', 'linkedin_in', 'text_in', 'meeting']);
+const INBOUND_TOUCH = new Set(['email_in', 'linkedin_in', 'meeting']);
 
 /** The student, as the sample message sees them. */
 export function coachSampleUser(

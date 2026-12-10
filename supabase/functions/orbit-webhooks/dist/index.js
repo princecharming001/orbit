@@ -976,18 +976,16 @@ var TIE_KINDS = [
   "linkedin_engagement",
   "linkedin_mention",
   "common_contacts",
-  "student_says_close",
-  "instagram_mutual",
-  "instagram_follow",
-  "x_mutual",
-  "x_follow"
+  "student_says_close"
 ];
-var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var SOCIAL_TIE_KINDS = ["instagram_mutual", "instagram_follow", "x_mutual", "x_follow"];
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city", ...SOCIAL_TIE_KINDS]);
 var DAY = 864e5;
 var YEAR = 365.25 * DAY;
 
 // packages/core/src/sources.ts
-var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
+var KNOWN_SOURCES = ["instagram", "x", "imessage"];
+var OPTIONAL_SOURCES = [];
 var SOURCES = {
   instagram: {
     id: "instagram",
@@ -1085,7 +1083,7 @@ async function offeredNow(db2, envList = [], clock) {
 async function isOffered(db2, source, envList = []) {
   return (await offeredNow(db2, envList)).includes(source);
 }
-var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+var hiddenOf = (inUse) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
 var NO_SOURCES = {
   offered: [],
   states: {},
@@ -4764,8 +4762,6 @@ var TOUCH_WORDS = {
   email_out: "emailed",
   linkedin_in: "messaged on LinkedIn",
   linkedin_out: "messaged on LinkedIn",
-  text_in: "texted",
-  text_out: "texted",
   linkedin_connected: "connected on LinkedIn",
   linkedin_engaged: "engaged on LinkedIn",
   linkedin_comment_in: "were in touch on LinkedIn",

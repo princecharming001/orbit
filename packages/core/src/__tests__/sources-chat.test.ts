@@ -1,21 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { hopEvidence, type RoutePerson, rankWarmPaths, type WarmPathInput } from '../graph/route';
-import { combineTies, isRoutable, pKnowDirected, socialFollowWeight, type Tie } from '../graph/ties';
 import {
-  chatDays,
-  chatGroupWeight,
-  computeTieFeatures,
-  localDay,
-  scoreTie,
-  type TieHistory,
-  type TieMessage,
-  tieStrength,
-} from '../scoring/tieScore';
+  combineTies,
+  isRetiredTieKind,
+  MUTUAL_TIE_KINDS,
+  ROUTABLE_TIE_KINDS,
+  SOCIAL_TIE_KINDS,
+  SUPPORT_ONLY_TIE_KINDS,
+  TIE_KINDS,
+  type Tie,
+} from '../graph/ties';
+import { TOUCHPOINT_WEIGHTS } from '../scoring/strength';
+import { TIE_FEATURES, tieStrength } from '../scoring/tieScore';
 import {
   excludedBy,
+  KNOWN_SOURCES,
   keepProvider,
   keepTie,
   keepTouch,
+  OPTIONAL_SOURCES,
   parseExtraSources,
   sourceOfIdentity,
   sourceOfProvider,
@@ -25,56 +28,31 @@ import {
 } from '../sources';
 import type { Person, Touchpoint } from '../types';
 
+/**
+ * Orbit reads LinkedIn, Gmail and Google Calendar only. Instagram, X and texts (plan 43) are not offered, and rows an
+ * earlier build may have stored from them never count toward closeness or paths.
+ */
+
 const NOW = new Date('2026-11-12T12:00:00Z');
 const daysAgo = (d: number, h = 12) =>
   new Date(NOW.getTime() - d * 86_400_000 + (h - 12) * 3_600_000).toISOString();
 
-const history = (messages: TieMessage[], extra: Partial<TieHistory> = {}): TieHistory => ({
-  name: 'Maya',
-  messages,
-  meetings: [],
-  intros: 0,
-  shared: { sameSchool: false, overlappingEmployer: false, sameCity: false },
-  linkedinConnected: false,
-  noteWarmth: [],
-  mutualScores: [],
-  ...extra,
-});
-
-const msg = (
-  at: string,
-  direction: 'in' | 'out',
-  channel: TieMessage['channel'],
-  extra: Partial<TieMessage> = {},
-): TieMessage => ({
-  at,
-  direction,
-  channel,
-  threadId: `${channel}:1`,
-  threadParticipants: 2,
-  automated: false,
-  ...extra,
-});
-
-describe('optional sources (plan 43 §3.1)', () => {
-  it("reads the owner's list, ignoring unknown names, and accepts 'texts' for iMessage", () => {
+describe('no optional source is offered', () => {
+  it('offers nothing, whatever the owner lists', () => {
+    expect(OPTIONAL_SOURCES).toEqual([]);
     expect(parseExtraSources(undefined)).toEqual([]);
     expect(parseExtraSources('')).toEqual([]);
-    expect(parseExtraSources('instagram, texts,bogus,instagram')).toEqual(['instagram', 'imessage']);
-    expect(parseExtraSources('X IMESSAGE')).toEqual(['x', 'imessage']);
+    expect(parseExtraSources('instagram, texts,bogus,instagram')).toEqual([]);
+    expect(parseExtraSources('X IMESSAGE')).toEqual([]);
   });
 
-  it('counts a source only when the owner offers it and the student has it on', () => {
-    expect([...sourcesInUse(['instagram', 'x'], { instagram: 'on', x: 'off', imessage: 'on' })]).toEqual([
-      'instagram',
-    ]);
+  it('counts a source only when it is offered and on, so nothing counts with nothing offered', () => {
+    expect(sourcesInUse(OPTIONAL_SOURCES, { instagram: 'on', x: 'on', imessage: 'on' }).size).toBe(0);
     expect(sourcesInUse([], { instagram: 'on' }).size).toBe(0);
-    expect(sourcesInUse(['instagram'], undefined).size).toBe(0);
-    for (const state of ['not_connected', 'off', 'removed'] as const)
-      expect(sourcesInUse(['instagram'], { instagram: state }).size).toBe(0);
   });
 
-  it('maps every row kind to its source, and leaves the always-on kinds alone', () => {
+  it('still recognises rows an earlier build stored, so they are left out', () => {
+    expect(KNOWN_SOURCES).toEqual(['instagram', 'x', 'imessage']);
     expect(sourceOfTouch('instagram_in')).toBe('instagram');
     expect(sourceOfTouch('x_out')).toBe('x');
     expect(sourceOfTouch('text_in')).toBe('imessage');
@@ -87,167 +65,85 @@ describe('optional sources (plan 43 §3.1)', () => {
     expect(sourceOfIdentity('email')).toBeUndefined();
   });
 
-  it('keeps always-on rows whatever is in use, and an optional source only while in use', () => {
-    const none = new Set<never>();
+  it('keeps email, calendar and LinkedIn rows, and drops every Instagram, X and texts row', () => {
+    const none = sourcesInUse(OPTIONAL_SOURCES, {});
     expect(keepTouch('email_in', none)).toBe(true);
-    expect(keepTouch('text_in', none)).toBe(false);
-    expect(keepTouch('text_in', new Set(['imessage'] as const))).toBe(true);
-    expect(keepTie('x_mutual', new Set(['instagram'] as const))).toBe(false);
+    expect(keepTouch('meeting', none)).toBe(true);
+    expect(keepTouch('linkedin_in', none)).toBe(true);
+    for (const k of ['text_in', 'text_out', 'instagram_in', 'instagram_out', 'x_in', 'x_out'] as const)
+      expect(keepTouch(k, none), k).toBe(false);
+    expect(keepTie('x_mutual', none)).toBe(false);
     expect(keepTie('student_says_close', none)).toBe(true);
     expect(keepProvider('linkedin', none)).toBe(true);
     expect(keepProvider('instagram', none)).toBe(false);
   });
 
-  it('lists exactly what to leave out, and only the retired tie kinds when every source is in use', () => {
-    const all = excludedBy(new Set(['instagram', 'x', 'imessage'] as const));
-    // same city is never a tie, whatever is in use: old rows of it are left out by every reader
-    expect(all).toEqual({ touchKinds: [], tieKinds: ['same_city'], providers: [], identityKinds: [] });
-    const onlyIg = excludedBy(new Set(['instagram'] as const));
-    expect(onlyIg.providers).toEqual(['x']);
-    expect(onlyIg.touchKinds.sort()).toEqual(['text_in', 'text_out', 'x_in', 'x_out']);
-    expect(onlyIg.tieKinds.sort()).toEqual(['same_city', 'x_follow', 'x_mutual']);
-    expect(onlyIg.identityKinds).toEqual(['x_id']);
-  });
-});
-
-describe('chat closeness rules (plan 43 §3.8)', () => {
-  it('weighs a chat by its size: two fully, three or four half, five to eight a quarter, more nothing', () => {
-    expect([2, 3, 4, 5, 8, 9, 40].map(chatGroupWeight)).toEqual([1, 0.5, 0.5, 0.25, 0.25, 0, 0]);
-  });
-
-  it("counts days in the student's time zone, not UTC", () => {
-    // 9pm and 11pm in New York on the 11th are the 12th in UTC for the second one
-    expect(localDay('2026-11-12T02:00:00Z', 'America/New_York')).toBe('2026-11-11');
-    expect(localDay('2026-11-12T04:00:00Z', 'America/New_York')).toBe('2026-11-11');
-    expect(localDay('2026-11-12T04:00:00Z')).toBe('2026-11-12');
-    expect(localDay('2026-11-12T04:00:00Z', 'Not/AZone')).toBe('2026-11-12');
-  });
-
-  it('turns fifty messages in one evening into one day each way', () => {
-    const evening = Array.from({ length: 50 }, (_, i) =>
-      msg(new Date(NOW.getTime() - 3_600_000 + i * 60_000).toISOString(), i % 2 ? 'in' : 'out', 'instagram'),
-    );
-    const { messages } = chatDays(history(evening, { timeZone: 'UTC' }));
-    expect(messages).toHaveLength(2);
-    expect(messages.map((m) => m.direction).sort()).toEqual(['in', 'out']);
-  });
-
-  it('never reads reply speed from a chat, which was fitted on email', () => {
-    const { messages } = chatDays(
-      history([msg(daysAgo(1), 'out', 'x'), msg(daysAgo(1, 13), 'in', 'x', { isReplyLatencyHours: 0.01 })]),
-    );
-    expect(messages.every((m) => m.isReplyLatencyHours === undefined)).toBe(true);
-    const fast = scoreTie(
-      history([
-        msg(daysAgo(1), 'out', 'instagram'),
-        msg(daysAgo(1, 13), 'in', 'instagram', { isReplyLatencyHours: 0.02 }),
-      ]),
-      NOW,
-    );
-    expect(fast.features.latency).toBe(0);
-  });
-
-  it('gives no tie for messages from someone the student never answered', () => {
-    const requests = history([msg(daysAgo(3), 'in', 'instagram'), msg(daysAgo(2), 'in', 'instagram')]);
-    const { messages } = chatDays(requests);
-    expect(messages).toHaveLength(0);
-    const { features, facts } = computeTieFeatures(requests, NOW);
-    expect(facts.never).toBe(true);
-    expect(features.log_in).toBe(0);
-    // once the student writes back on any channel, those days count
-    const answered = history([...requests.messages, msg(daysAgo(1), 'out', 'email', { threadId: 'e1' })]);
-    expect(chatDays(answered).messages.filter((m) => m.direction === 'in')).toHaveLength(2);
-  });
-
-  it('counts a day with no words as light engagement, not a conversation', () => {
-    const h = history([
-      msg(daysAgo(5), 'out', 'instagram'),
-      msg(daysAgo(2), 'in', 'instagram', { words: false }),
+  it('tells SQL readers to leave out every optional kind and the retired tie kinds', () => {
+    const out = excludedBy(new Set());
+    expect(out.providers.sort()).toEqual(['instagram', 'x']);
+    expect(out.touchKinds.sort()).toEqual([
+      'instagram_in',
+      'instagram_out',
+      'text_in',
+      'text_out',
+      'x_in',
+      'x_out',
     ]);
-    const { messages, light } = chatDays(h);
-    expect(messages.filter((m) => m.direction === 'in')).toHaveLength(0);
-    expect(light).toHaveLength(1);
-    expect(computeTieFeatures(h, NOW).features.engagement).toBeGreaterThan(0);
-  });
-
-  it('weighs a group chat down, and drops one bigger than eight', () => {
-    const one = computeTieFeatures(
-      history([msg(daysAgo(3), 'out', 'instagram'), msg(daysAgo(3, 14), 'in', 'instagram')]),
-      NOW,
-    ).features;
-    const group = computeTieFeatures(
-      history([
-        msg(daysAgo(3), 'out', 'instagram', { threadParticipants: 6 }),
-        msg(daysAgo(3, 14), 'in', 'instagram', { threadParticipants: 6 }),
-      ]),
-      NOW,
-    ).features;
-    const crowd = computeTieFeatures(
-      history([
-        msg(daysAgo(3), 'out', 'instagram', { threadParticipants: 12 }),
-        msg(daysAgo(3, 14), 'in', 'instagram', { threadParticipants: 12 }),
-      ]),
-      NOW,
-    );
-    expect(group.log_in).toBeLessThan(one.log_in);
-    expect(group.log_in).toBeGreaterThan(0);
-    expect(crowd.facts.never).toBe(true);
-  });
-
-  it('leaves email and LinkedIn messages exactly as they were', () => {
-    const mail = [
-      msg(daysAgo(10), 'out', 'email', { threadId: 'e1' }),
-      msg(daysAgo(10, 15), 'in', 'email', { threadId: 'e1', isReplyLatencyHours: 3 }),
-      msg(daysAgo(9), 'in', 'email', { threadId: 'e1' }),
-      msg(daysAgo(4), 'out', 'linkedin', { threadId: 'l1' }),
-    ];
-    const { messages, light } = chatDays(history(mail));
-    expect(light).toEqual([]);
-    expect(messages.map(({ weight, ...m }) => m)).toEqual(mail);
-    expect(messages.every((m) => m.weight === 1)).toBe(true);
-  });
-
-  it('makes a tie exist when two people follow each other, without changing anyone else', () => {
-    const person = { id: 'p', firstName: 'Maya', emails: [] } as unknown as Person;
-    const touchpoints: Touchpoint[] = [];
-    expect(tieStrength({ person, touchpoints }, NOW).strength).toBe(0);
-    const follows = tieStrength({ person, touchpoints, follows: { instagram: true } }, NOW);
-    expect(follows.strength).toBeGreaterThan(0);
-    expect(follows.tie.explanation.join(' ')).toContain('You follow each other on Instagram');
-    expect(follows.tie.explanation.join(' ')).not.toContain("haven't talked");
-  });
-
-  it('reads Instagram and X touch days as chat days with their group size and words', () => {
-    const person = { id: 'p', firstName: 'Maya', emails: [] } as unknown as Person;
-    const tp = (kind: Touchpoint['kind'], at: string, extra: Partial<Touchpoint> = {}): Touchpoint => ({
-      id: `${kind}${at}`,
-      userId: 'u',
-      personId: 'p',
-      kind,
-      occurredAt: at,
-      refTable: 'instagram_dm',
-      refId: `${kind}${at}`,
-      weight: 0.6,
-      ...extra,
-    });
-    const s = tieStrength(
-      {
-        person,
-        touchpoints: [
-          tp('instagram_out', daysAgo(6)),
-          tp('instagram_in', daysAgo(6, 14)),
-          tp('x_in', daysAgo(2), { group: 6 }),
-        ],
-      },
-      NOW,
-    );
-    expect(s.tie.facts.inCount).toBe(2);
-    expect(s.tie.facts.outCount).toBe(1);
-    expect(s.strength).toBeGreaterThan(0);
+    expect(out.identityKinds.sort()).toEqual(['instagram_id', 'x_id']);
+    expect(new Set(out.tieKinds)).toEqual(new Set(['same_city', ...SOCIAL_TIE_KINDS]));
   });
 });
 
-describe('Instagram and X follows in paths (plan 43 §3.7)', () => {
+describe('closeness is made from email, calendar and LinkedIn only', () => {
+  const person = { id: 'p', firstName: 'Maya', emails: [] } as unknown as Person;
+  const tp = (kind: Touchpoint['kind'], at: string, extra: Partial<Touchpoint> = {}): Touchpoint => ({
+    id: `${kind}${at}`,
+    userId: 'u',
+    personId: 'p',
+    kind,
+    occurredAt: at,
+    refTable: 'chat',
+    refId: `${kind}${at}`,
+    weight: 0.6,
+    ...extra,
+  });
+
+  it('has no feature or weight for following each other', () => {
+    expect(TIE_FEATURES as readonly string[]).not.toContain('instagram_follow');
+    expect(TIE_FEATURES as readonly string[]).not.toContain('x_follow');
+    for (const k of ['text_in', 'text_out', 'instagram_in', 'instagram_out', 'x_in', 'x_out'] as const)
+      expect(TOUCHPOINT_WEIGHTS[k], k).toBe(0);
+  });
+
+  it('gives no tie for days of texts, Instagram or X messages, however many', () => {
+    const touchpoints = [
+      tp('text_out', daysAgo(6)),
+      tp('text_in', daysAgo(6, 14)),
+      tp('instagram_out', daysAgo(5)),
+      tp('instagram_in', daysAgo(5, 14)),
+      tp('x_out', daysAgo(2)),
+      tp('x_in', daysAgo(2, 14)),
+    ];
+    const s = tieStrength({ person, touchpoints }, NOW);
+    expect(s.strength).toBe(0);
+    expect(s.tie.facts.inCount).toBe(0);
+    expect(s.tie.facts.outCount).toBe(0);
+    expect(s.breakdown.counts).toEqual({});
+  });
+
+  it('scores an email conversation the same with or without chat days beside it', () => {
+    const mail = [tp('email_out', daysAgo(10), { weight: 0.6 }), tp('email_in', daysAgo(9), { weight: 0.7 })];
+    const plain = tieStrength({ person, touchpoints: mail }, NOW);
+    const withChat = tieStrength(
+      { person, touchpoints: [...mail, tp('text_in', daysAgo(3)), tp('instagram_in', daysAgo(2))] },
+      NOW,
+    );
+    expect(withChat.strength).toBe(plain.strength);
+    expect(withChat.tie.score).toBe(plain.tie.score);
+  });
+});
+
+describe('following each other on Instagram or X never makes a path', () => {
   const tie = (a: string, b: string, kind: Tie['kind'], weight: number, evidence = {}): Tie => {
     const [x, y] = a < b ? [a, b] : [b, a];
     return { id: `${x}|${y}|${kind}`, userId: 'u', aId: x, bId: y, kind, weight, confidence: 0.9, evidence };
@@ -265,70 +161,44 @@ describe('Instagram and X follows in paths (plan 43 §3.7)', () => {
     ...extra,
   });
 
-  it('weighs a follow back by how selective the busier follower is', () => {
-    expect(socialFollowWeight()).toBe(0.3);
-    expect(socialFollowWeight(150, 200)).toBe(0.3);
-    expect(socialFollowWeight(150, 1200)).toBeCloseTo(0.15, 5);
-    expect(socialFollowWeight(10, 1_000_000)).toBe(0.08);
+  it('retires the follow kinds: not listed, routable, support or a mutual', () => {
+    for (const k of SOCIAL_TIE_KINDS) {
+      expect(isRetiredTieKind(k), k).toBe(true);
+      expect(TIE_KINDS, k).not.toContain(k);
+      expect(ROUTABLE_TIE_KINDS.has(k), k).toBe(false);
+      expect(SUPPORT_ONLY_TIE_KINDS.has(k), k).toBe(false);
+      expect(MUTUAL_TIE_KINDS.has(k), k).toBe(false);
+    }
   });
 
-  it('routes through people who follow each other, and never through a one-way follow alone', () => {
-    const mutual = combineTies([tie('maya', 't', 'instagram_mutual', 0.3)], NOW);
-    expect(isRoutable(mutual.get('maya|t')!)).toBe(true);
-    const fan = combineTies([tie('maya', 't', 'instagram_follow', 0.1, { followerId: 'maya' })], NOW);
-    expect(isRoutable(fan.get('maya|t')!)).toBe(false);
-    const r = rankWarmPaths(
-      input([rp('maya', 0), rp('t', 0)], [tie('maya', 't', 'x_follow', 0.1, { followerId: 't' })]),
-    );
-    expect(r.paths).toEqual([]);
-  });
-
-  it('counts a one-way follow only toward the hop whose second person follows', () => {
-    const pair = combineTies(
-      [
-        tie('maya', 't', 'instagram_mutual', 0.3),
-        tie('maya', 't', 'instagram_follow', 0.2, { followerId: 't' }),
-      ],
+  it('drops a stored follow tie when pairs are built', () => {
+    const pairs = combineTies(
+      [tie('maya', 't', 'instagram_mutual', 0.3), tie('maya', 't', 'x_follow', 0.1, { followerId: 't' })],
       NOW,
-    ).get('maya|t')!;
-    const toTarget = pKnowDirected(pair, 'maya', 't');
-    const toMaya = pKnowDirected(pair, 't', 'maya');
-    expect(toTarget).toBeGreaterThan(toMaya);
-  });
-
-  it('lifts a bridge with no score of its own, like a LinkedIn mutual, and marks the route weaker', () => {
-    const r = rankWarmPaths(
-      input([rp('maya', 0), rp('t', 0)], [], {
-        candidates: [{ introducerId: 'maya', kind: 'instagram_mutual', warmth: 0.3 }],
-      }),
     );
-    expect(r.paths).toHaveLength(1);
-    expect(r.paths[0]!.firstHopId).toBe('maya');
-    expect(r.paths[0]!.weak).toBe(true);
+    expect(pairs.size).toBe(0);
   });
 
-  it('makes one stronger bridge of the same person connected on LinkedIn and following back on Instagram', () => {
+  it('routes no one through a follow, and a LinkedIn bridge is just as strong with one beside it', () => {
+    const only = rankWarmPaths(
+      input([rp('maya', 30), rp('t', 0)], [tie('maya', 't', 'instagram_mutual', 0.3)]),
+    );
+    expect(only.paths).toEqual([]);
     const li = rankWarmPaths(input([rp('maya', 30), rp('t', 0)], [tie('maya', 't', 'linkedin_mutual', 0.3)]));
     const both = rankWarmPaths(
       input(
         [rp('maya', 30), rp('t', 0)],
-        [tie('maya', 't', 'linkedin_mutual', 0.3), tie('maya', 't', 'instagram_mutual', 0.3)],
+        [tie('maya', 't', 'linkedin_mutual', 0.3), tie('maya', 't', 'x_mutual', 0.3)],
       ),
     );
-    expect(both.paths[0]!.p).toBeGreaterThan(li.paths[0]!.p);
+    expect(both.paths[0]!.p).toBe(li.paths[0]!.p);
   });
 
-  it('names the platform in the words', () => {
+  it('never names Instagram or X in a hop', () => {
     const t = (kind: Tie['kind'], ev = {}) => tie('maya', 'priya', kind, 0.3, ev);
-    expect(hopEvidence('maya', t('instagram_mutual'), 'Priya')).toBe(
-      'follows Priya on Instagram and they follow back',
-    );
-    expect(hopEvidence('maya', t('x_mutual'), 'Priya')).toBe('follows Priya on X and they follow back');
-    expect(hopEvidence('maya', t('instagram_follow', { followerId: 'maya' }), 'Priya')).toBe(
-      'follows Priya on Instagram',
-    );
-    expect(hopEvidence('maya', t('x_follow', { followerId: 'priya' }), 'Priya')).toBe(
-      'is followed by Priya on X',
-    );
+    for (const k of SOCIAL_TIE_KINDS) {
+      const words = hopEvidence('maya', t(k, { followerId: 'maya' }), 'Priya');
+      expect(words).not.toMatch(/Instagram|\bX\b/);
+    }
   });
 });

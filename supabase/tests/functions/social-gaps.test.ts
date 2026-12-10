@@ -1,5 +1,6 @@
 /**
- * Plan 43, the five server gaps the web build found:
+ * Plan 43, the five server gaps the web build found. Orbit reads LinkedIn and email only now, so this file keeps the
+ * dormant Instagram and X code honest by handing it a list that offers both:
  *   1. pulled social_links carry the handle, whether they follow the student, and (X) whether they accept messages;
  *   2. the student's pick after a 409 pick_person merges the other person into the one kept, and says it cannot be
  *      undone;
@@ -24,7 +25,6 @@ import { matchAccount } from '../../functions/_shared/social/people.ts';
 import type { XConfig } from '../../functions/_shared/social/x/config.ts';
 import { keepAcceptsDms } from '../../functions/_shared/social/x/lists.ts';
 import { storeXTokens } from '../../functions/_shared/social/x/oauth.ts';
-import { forgetOffered } from '../../functions/_shared/sources/states.ts';
 import { sqlVault } from '../../functions/_shared/vault.ts';
 import { makeApiHandler } from '../../functions/orbit-api/api.ts';
 import { makeWebhookHandler } from '../../functions/orbit-webhooks/webhooks.ts';
@@ -39,10 +39,6 @@ import { freshDb, type TestDb } from '../helpers/pglite.ts';
 let t: TestDb;
 beforeAll(async () => {
   t = await freshDb();
-  // the owner launched X; ORBIT_EXTRA_SOURCES offers Instagram
-  await t.db
-    .sql`insert into orbit_private.source_launch (source, offered, changed_at) values ('x', true, now())`;
-  forgetOffered(t.db);
 });
 afterAll(async () => {
   await t.pg.close();
@@ -63,7 +59,7 @@ const xCfg = (): XConfig => ({
   studentMonthlyUsd: 15,
   orbitMonthlyUsd: 500,
   listLimit: 600,
-  offered: false,
+  offered: true,
 });
 
 /** One fetch for both fakes: Unipile's host goes to the Instagram fake, everything else to X's. */
@@ -77,7 +73,8 @@ function both(ig: FakeInstagram, x: FakeX): typeof fetch {
 const env = (ig: FakeInstagram) => ({
   unipileKey: UNIPILE_KEY,
   unipileBase: ig.base,
-  extraSources: ['instagram' as const],
+  // Orbit offers neither now; the dormant Instagram and X code is reached only by handing it this list
+  extraSources: ['instagram' as const, 'x' as const],
   x: xCfg(),
 });
 

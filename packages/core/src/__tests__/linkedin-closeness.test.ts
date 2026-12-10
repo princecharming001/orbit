@@ -6,7 +6,7 @@ import type { Person, Touchpoint, TouchpointKind } from '../types';
 /**
  * Closeness from LinkedIn (plan 17 B): direct messages count like email, comments and reactions on posts are weak
  * and capped, and a person known from several channels adds them up. Built from touchpoints through the same path
- * the browser uses (buildTieHistory → scoreTie), one touch per day each way for messages and texts.
+ * the browser uses (buildTieHistory → scoreTie), one touch per day each way for messages.
  */
 
 const NOW = new Date('2026-10-20T12:00:00.000Z');
@@ -99,10 +99,9 @@ describe('LinkedIn in closeness: scoring fixtures', () => {
     expect(s.tie.facts.medianLatencyHours).toBeCloseTo(30, 5);
   });
 
-  it('someone you email, text and message on LinkedIn adds it all up: strong or close', () => {
-    // a few texts, a few emails and a few LinkedIn messages over the last year, each answered within a day or two
+  it('someone you email and message on LinkedIn adds it all up, and texts add nothing', () => {
+    // a few emails and a few LinkedIn messages over the last year, each answered within a day or two
     const touches: Touchpoint[] = [];
-    for (const d of [20, 140, 260]) touches.push(tp('text_out', d, 18), tp('text_in', d - 1, 9));
     for (const d of [60, 180, 300]) touches.push(tp('email_out', d, 9), tp('email_in', d - 1, 15));
     for (const d of [100, 220, 340]) touches.push(tp('linkedin_out', d, 10), tp('linkedin_in', d - 2, 12));
     const p = person({ linkedinConnectedOn: '2024-03-01' });
@@ -112,8 +111,11 @@ describe('LinkedIn in closeness: scoring fixtures', () => {
         p,
         touches.filter((t) => t.kind.startsWith(prefix)),
       ).tie.score;
-    expect(['strong', 'close']).toContain(all.tie.band);
-    for (const prefix of ['text_', 'email_', 'linkedin_']) expect(all.tie.score).toBeGreaterThan(one(prefix));
-    expect(all.tie.explanation.join(' ')).toMatch(/18 messages between you \(9 from them\)/);
+    for (const prefix of ['email_', 'linkedin_']) expect(all.tie.score).toBeGreaterThan(one(prefix));
+    expect(all.tie.explanation.join(' ')).toMatch(/12 messages between you \(6 from them\)/);
+    // Orbit no longer reads texts: days of them beside the rest change nothing
+    const texts: Touchpoint[] = [];
+    for (const d of [20, 140, 260]) texts.push(tp('text_out', d, 18), tp('text_in', d - 1, 9));
+    expect(score(p, [...touches, ...texts]).tie.score).toBe(all.tie.score);
   });
 });

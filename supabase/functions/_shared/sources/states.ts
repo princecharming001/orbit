@@ -7,8 +7,9 @@
  * closeness, ties, messages and identities asks `sourcesFor` and filters with what it returns, so a source that is
  * off is left out everywhere without its rows being deleted.
  *
- * With nothing offered (the default: the env list empty and no launch row offered) this reads no student state and
- * excludes every optional kind, so behaviour is exactly what it was before plan 43.
+ * Orbit no longer offers any optional source (core `OPTIONAL_SOURCES` is empty): the env list is parsed to none and a
+ * launch row names nothing that counts, so in production nothing is offered, no student state is read and every
+ * optional kind is excluded. Rows an earlier build stored stay where they are and are left out by every reader.
  *
  * People count too: a person known only from a source not in use (people.sources holds nothing else, or the person
  * was made from an account on that platform, people.source_account) is left out wherever people are read, with
@@ -58,6 +59,7 @@
  */
 import {
   excludedBy,
+  KNOWN_SOURCES,
   OPTIONAL_SOURCES,
   type OptionalSource,
   parseExtraSources,
@@ -149,12 +151,13 @@ export async function loadSourceStates(db: Db, userId: string): Promise<SourceSt
     select source, state from orbit.source_states where user_id = ${userId}::uuid`;
   const out: SourceStates = {};
   for (const r of rows)
-    if ((OPTIONAL_SOURCES as readonly string[]).includes(r.source))
+    if ((KNOWN_SOURCES as readonly string[]).includes(r.source))
       out[r.source as OptionalSource] = r.state as SourceState;
   return out;
 }
 
-const hiddenOf = (inUse: ReadonlySet<OptionalSource>) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+// every source an earlier build knew, so people made only from one of them stay hidden now that none is offered
+const hiddenOf = (inUse: ReadonlySet<OptionalSource>) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
 
 /** What counts for this student right now; `envList` is the owner's env list, joined with the launch switches here. */
 export async function sourcesFor(

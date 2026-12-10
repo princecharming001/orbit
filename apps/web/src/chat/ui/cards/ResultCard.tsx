@@ -42,7 +42,6 @@ import {
 } from '../../../components/DraftEditor';
 import { NeedsYouCard, useAskedQuestion } from '../../../components/NeedsYouCard';
 import { useOpenPrep } from '../../../components/people/PrepHost';
-import { SocialCheckButton, SocialCheckResult } from '../../../components/SocialPeople';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
@@ -847,7 +846,6 @@ function RoutesCard({ env, actions }: { env: ResultEnvelope; actions: CardAction
     return (
       <GlassCard kind="routes">
         <RoutesPlan slots={[{ entry }]} actions={actions} place={inPanel ? 'inline' : 'panel'} />
-        {!inPanel && <RouteChecks to={entry.to} />}
       </GlassCard>
     );
   return <RoutesList env={env} actions={actions} />;
@@ -893,28 +891,8 @@ function RoutesList({ env, actions }: { env: ResultEnvelope; actions: CardAction
       )}
       {stories.length === 0 && <p className="text-ink-2">{env.summary}</p>}
       <WarmIntros intros={warmIntros} divided={stories.length > 0} />
-      {to && <RouteChecks to={to} />}
       <NextSteps steps={cardSteps('find_routes', env)} send={actions.send} />
     </GlassCard>
-  );
-}
-
-/**
- * Plan 43 §3.6: "Check Instagram for Jules" under the routes, while Instagram (or X) is in use and Orbit knows their
- * account for sure, with what the check found. Nothing shows otherwise.
- */
-function RouteChecks({ to }: { to: Pick<Person, 'id' | 'firstName' | 'displayName'> }) {
-  const { user } = useSession();
-  if (!user) return null;
-  return (
-    <div className="mt-2 flex flex-col gap-1.5 empty:hidden" data-testid="route-checks">
-      {(['instagram', 'x'] as const).map((p) => (
-        <Frag key={p}>
-          <SocialCheckButton user={user} person={to} platform={p} />
-          <SocialCheckResult user={user} person={to} platform={p} />
-        </Frag>
-      ))}
-    </div>
   );
 }
 

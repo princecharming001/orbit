@@ -9,15 +9,16 @@ describe('capability manifest', () => {
     // the 184 of the capability inventory plus the networking agent's 22 (plan 16, and plan 20's research), and small talk
     // (plan 19), plus plan 23's job plan and chats, plan 28's playbook lookup, plan 29's replies, voice and five friends
     // capabilities, and plan 32's network search
-    // plan 43 adds five: connect Instagram, X and texts, where they stand, and a check for a way in
+    // plan 43 added five (connect Instagram, X and texts, where they stand, a check for a way in); they are gone again:
+    // Orbit reads LinkedIn and email only
     // plan 44 adds one: roles that fit (find_roles)
     // autopilot's seven are gone (the mode, its status, hold, the batch tap, its pause, autonomy, the trust ladder)
     // and one more: what someone actually said, as a thread (show_conversation)
     // and one more: drafts to the people who fit a description (draft_to_matching)
     // and one fewer: the warm-up length is no longer a setting (a warm-up is two days at most), so
     // limits_warmup_days is gone
-    expect(CAPABILITIES).toHaveLength(232);
-    expect(CAPABILITY_IDS.size).toBe(232);
+    expect(CAPABILITIES).toHaveLength(227);
+    expect(CAPABILITY_IDS.size).toBe(227);
     expect(CAPABILITY_IDS.has('limits_warmup_days')).toBe(false);
     for (const gone of [
       'autopilot_mode',
@@ -81,11 +82,11 @@ describe('registry coverage', () => {
     // five friends tools; plan 29 phase 3: answer_reply and the two voice tools (autopilot's five and set_autonomy are gone);
     // plan 32: search_network and search_network_more; plan 35 A1: search_network_spec, the router's compiled form
     // (the model sees the flat search_network)
-    // plan 43: social_status and check_social_paths
+    // plan 43's social_status and check_social_paths are gone again
     // plan 44: find_roles; then show_conversation (what someone said, as a thread)
     // then draft_to_matching: a request for drafts to people who fit a description, answered in one call
-    expect(names.length).toBe(116);
-    expect(names.length).toBeLessThanOrEqual(116);
+    expect(names.length).toBe(114);
+    expect(names.length).toBeLessThanOrEqual(114);
     for (const gone of [
       'set_autopilot_mode',
       'autopilot_status',
@@ -93,9 +94,13 @@ describe('registry coverage', () => {
       'approve_batch',
       'pause_autopilot',
       'set_autonomy',
+      'social_status',
+      'check_social_paths',
     ])
       expect(registry.has(gone), gone).toBe(false);
     for (const t of tools) expect(t.description, t.name).not.toMatch(/auto-?pilot/i);
+    // Orbit reads LinkedIn and email only: no tool offers Instagram, X or texts
+    for (const t of tools) expect(t.description, t.name).not.toMatch(/Instagram|iMessage|Twitter|\bon X\b/);
     expect(registry.size).toBe(names.length);
     const counts = toolCountByKind();
     expect(counts.read + counts.write + counts.risky).toBe(names.length);

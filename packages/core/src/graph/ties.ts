@@ -27,11 +27,16 @@ export const TIE_KINDS: readonly TieKind[] = [
   'linkedin_mention',
   'common_contacts',
   'student_says_close',
-  'instagram_mutual',
-  'instagram_follow',
-  'x_mutual',
-  'x_follow',
 ];
+
+/**
+ * Following each other on Instagram or X (plan 43 §3.7). Orbit reads LinkedIn, Gmail and Google Calendar only, so these
+ * no longer count toward closeness or paths: they are retired (`RETIRED_TIE_KINDS`) and every reader drops a stored row.
+ */
+export const SOCIAL_TIE_KINDS = ['instagram_mutual', 'instagram_follow', 'x_mutual', 'x_follow'] as const;
+export type SocialTieKind = (typeof SOCIAL_TIE_KINDS)[number];
+/** The tie kinds that count: every kind but the retired social ones. */
+export type CountedTieKind = Exclude<TieKind, SocialTieKind>;
 
 /**
  * Every hand-set number of plan 21 in one place, so a fit on intro outcomes (plan 21 §8) can replace them without
@@ -40,13 +45,6 @@ export const TIE_KINDS: readonly TieKind[] = [
 export const HOP_WEIGHTS = {
   /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
   mutual: 0.3,
-  /**
-   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
-   * as the less selective of the two follows more accounts (`socialFollowWeight`).
-   */
-  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
-  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
-  socialFollow: 0.1,
   recommendation: 0.85,
   /** divided by (people tagged − 1) beyond two */
   mention: 0.6,
@@ -115,8 +113,6 @@ export const ROUTABLE_TIE_KINDS: ReadonlySet<TieKind> = new Set([
   'linkedin_mutual',
   'linkedin_recommendation',
   'student_says_close',
-  'instagram_mutual',
-  'x_mutual',
 ]);
 
 /**
@@ -128,16 +124,15 @@ export const SUPPORT_ONLY_TIE_KINDS: ReadonlySet<TieKind> = new Set([
   'linkedin_engagement',
   'linkedin_mention',
   'common_contacts',
-  'instagram_follow',
-  'x_follow',
 ]);
 
 /**
  * Kinds Orbit no longer counts as a tie between two people, though older rows of them may still be stored. Living in
  * the same city says nothing about whether two people know each other: 60 people in one city are not 60 people
- * someone knows. Every reader drops them (`withoutRetiredTies`), so a stored row never shows or routes.
+ * someone knows. Following each other on Instagram or X is not read at all any more (`SOCIAL_TIE_KINDS`). Every
+ * reader drops them (`withoutRetiredTies`), so a stored row never shows or routes.
  */
-export const RETIRED_TIE_KINDS: ReadonlySet<string> = new Set(['same_city']);
+export const RETIRED_TIE_KINDS: ReadonlySet<string> = new Set(['same_city', ...SOCIAL_TIE_KINDS]);
 
 /** Whether a stored tie or edge kind is one Orbit no longer counts. */
 export const isRetiredTieKind = (kind: unknown): boolean =>
@@ -151,7 +146,7 @@ export function withoutRetiredTies<T extends { type?: unknown; kind?: unknown }>
 }
 
 /** Confidence of kinds whose confidence does not depend on the evidence (§4.1). */
-export const TIE_CONFIDENCE: Record<TieKind, number> = {
+export const TIE_CONFIDENCE: Record<CountedTieKind, number> = {
   email_exchange: 0.95,
   email_cc: 0.85,
   email_cothread: 0.5,
@@ -169,34 +164,10 @@ export const TIE_CONFIDENCE: Record<TieKind, number> = {
   linkedin_mention: 0.9,
   common_contacts: 0.6,
   student_says_close: 0.9,
-  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
-  instagram_mutual: 0.9,
-  instagram_follow: 0.9,
-  x_mutual: 0.9,
-  x_follow: 0.9,
 };
 
-/** The kinds that stand for "these two are connected on a platform": each lifts a first hop like a LinkedIn mutual. */
-export const MUTUAL_TIE_KINDS: ReadonlySet<TieKind> = new Set([
-  'linkedin_mutual',
-  'instagram_mutual',
-  'x_mutual',
-]);
-
-/**
- * Weight of following each other on Instagram or X (plan 43 §3.7). A follow back from someone who follows few accounts
- * says more than one from someone who follows thousands: the weight is the base while the busier follower follows at
- * most `selective` accounts, then shrinks with the square root of the excess, never below `floor`. Unknown counts take
- * the base.
- */
-export function socialFollowWeight(followingA?: number, followingB?: number): number {
-  const { base, selective, floor } = HOP_WEIGHTS.socialMutual;
-  const known = [followingA, followingB].filter((n): n is number => typeof n === 'number' && n >= 0);
-  if (!known.length) return base;
-  const busiest = Math.max(...known);
-  if (busiest <= selective) return base;
-  return Math.max(floor, base * Math.sqrt(selective / busiest));
-}
+/** The kinds that stand for "these two are connected on a platform": each lifts a first hop. Only LinkedIn's. */
+export const MUTUAL_TIE_KINDS: ReadonlySet<TieKind> = new Set(['linkedin_mutual']);
 
 /**
  * Confidence of an affiliation tie from its evidence (plan 16 §4.1, sharpened by plan 21 §3.6): how long the two
@@ -241,7 +212,8 @@ export function affiliationConfidence(
   }
   if (kind === 'same_school_cohort')
     return typeof ev.year === 'number' ? 0.4 : ev.withinTwoYears ? 0.25 : 0.1;
-  return TIE_CONFIDENCE[kind];
+  // a retired kind (following each other on Instagram or X) has no confidence: it never counts
+  return (TIE_CONFIDENCE as Partial<Record<TieKind, number>>)[kind] ?? 0;
 }
 
 export interface Tie {
@@ -722,12 +694,6 @@ export function engagementScore(items: EngagementItem[], ctx: EngagementContext 
 export function pKnowDirected(pair: Pick<TiePair, 'weight' | 'ties'>, _fromId: string, toId: string): number {
   let p = Math.max(0, Math.min(1, pair.weight));
   for (const t of pair.ties) {
-    // a one-way follow (plan 43 §3.7) helps only the hop toward the one who follows: they pay attention to the first
-    if (t.kind === 'instagram_follow' || t.kind === 'x_follow') {
-      const ev = t.evidence as { followerId?: string };
-      if (ev.followerId === toId) p = 1 - (1 - p) * (1 - Math.min(1, t.weight * t.confidence));
-      continue;
-    }
     if (t.kind !== 'linkedin_engagement') continue;
     const ev = t.evidence as { reciprocal?: boolean; wBy?: Record<string, number> };
     if (ev.reciprocal) continue;
@@ -909,6 +875,8 @@ export function mergeTies(
 ): Map<string, TiePair> {
   const out = new Map(pairs);
   for (const t of ties) {
+    // a retired kind (same city, following each other on Instagram or X) never adds to a pair
+    if (isRetiredTieKind(t.kind)) continue;
     const [a, b] = pairKey(t.aId, t.bId);
     const k = `${a}|${b}`;
     const prev = out.get(k);

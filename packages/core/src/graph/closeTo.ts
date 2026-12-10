@@ -12,9 +12,8 @@ import {
  * "Close to {target}": the people the target knows best, whether or not the student knows them (the Map, under the
  * routes). Read from the same pairs the routes rank on, so the two never disagree: every kind of evidence between a
  * person and the target counts (worked together and when, the same school and year, email and meetings, LinkedIn
- * connections, recommendations, the target's own engagement, following each other on Instagram or X), ranked by how
- * well the target knows them (`pKnowDirected`). Each comes with one short reason and whether the student knows them,
- * which is a way in. Pure, so the browser and orbit-api share it.
+ * connections, recommendations, the target's own engagement), ranked by how well the target knows them
+ * (`pKnowDirected`). Each comes with one short reason and whether the student knows them, which is a way in. Pure, so the browser and orbit-api share it.
  */
 
 export interface CloseToPerson {
@@ -104,10 +103,6 @@ export function closeReason(fromId: string, tie: Tie | undefined, toName: string
     }
     case 'linkedin_mutual':
       return `Connected to ${toName} on LinkedIn`;
-    case 'instagram_mutual':
-      return `Follows ${toName} on Instagram, and back`;
-    case 'x_mutual':
-      return `Follows ${toName} on X, and back`;
     case 'student_says_close':
       return `Close to ${toName}, you said`;
     case 'village_path':

@@ -1,17 +1,6 @@
 import { FUNCTION_LABELS, initials } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  Check,
-  ChevronLeft,
-  CircleAlert,
-  Compass,
-  Info,
-  Instagram,
-  type LucideIcon,
-  MessageCircle,
-  Twitter,
-  X,
-} from 'lucide-react';
+import { Check, ChevronLeft, CircleAlert, Compass, Info, type LucideIcon, X } from 'lucide-react';
 import {
   type ButtonHTMLAttributes,
   type CSSProperties,
@@ -399,19 +388,16 @@ export function LinkedInMark({ url, name, testId }: { url: string; name: string;
 }
 
 /** The channels a message can go out on, as the draft and the outbox name them. */
-type MarkChannel = 'gmail' | 'linkedin' | 'instagram' | 'x' | 'imessage';
+type MarkChannel = 'gmail' | 'linkedin';
 const CHANNEL_SAID: Record<MarkChannel, string> = {
   gmail: 'Email',
   linkedin: 'LinkedIn message',
-  instagram: 'Instagram message',
-  x: 'X message',
-  imessage: 'Text message',
 };
 Object.setPrototypeOf(CHANNEL_SAID, null);
 
 /**
- * A small sign of where a message goes: the Gmail logo for an email, the LinkedIn square for a LinkedIn message, the
- * app's own mark for Instagram, X and texts. Quiet on purpose (it sits beside the recipient), and named for a screen
+ * A small sign of where a message goes: the Gmail logo for an email, the LinkedIn square for a LinkedIn message.
+ * Quiet on purpose (it sits beside the recipient), and named for a screen
  * reader and on hover, so "Send to Jai" never leaves it open which inbox Jai will find it in.
  */
 export function ChannelMark({
@@ -435,17 +421,7 @@ export function ChannelMark({
       data-testid="draft-channel"
       data-channel={channel}
     >
-      {channel === 'gmail' ? (
-        <GmailLogo size={size} />
-      ) : channel === 'linkedin' ? (
-        <LinkedInGlyph size={size} />
-      ) : channel === 'instagram' ? (
-        <Instagram size={size} aria-hidden />
-      ) : channel === 'x' ? (
-        <Twitter size={size} aria-hidden />
-      ) : (
-        <MessageCircle size={size} aria-hidden />
-      )}
+      {channel === 'gmail' ? <GmailLogo size={size} /> : <LinkedInGlyph size={size} />}
     </span>
   );
 }

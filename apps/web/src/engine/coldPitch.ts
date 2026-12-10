@@ -53,7 +53,7 @@ interface PitchRead {
  * limits the read to those people (the chat asks about a handful at a time); without it, everyone.
  */
 async function readPitchInputs(userId: string, only?: ReadonlySet<string>): Promise<PitchRead[]> {
-  const [allPeople, allThreads, outbound, events, notes, labels, chats, texts] = await Promise.all([
+  const [allPeople, allThreads, outbound, events, notes, labels, chats] = await Promise.all([
     only
       ? db.people
           .bulkGet([...only])
@@ -65,7 +65,6 @@ async function readPitchInputs(userId: string, only?: ReadonlySet<string>): Prom
     db.notes.where('userId').equals(userId).toArray(),
     db.tieLabels.where('userId').equals(userId).toArray(),
     db.chats.where('userId').equals(userId).toArray(),
-    db.textThreads.where('userId').equals(userId).toArray(),
   ]);
   const people = only ? allPeople.filter((p) => only.has(p.id)) : allPeople;
   let messages: EmailMessage[];
@@ -127,7 +126,6 @@ async function readPitchInputs(userId: string, only?: ReadonlySet<string>): Prom
   const warm = new Set<string>([
     ...labels.map((l) => l.personId),
     ...chats.filter((c) => BY_HAND.has(c.source)).map((c) => c.personId),
-    ...texts.filter((x) => x.outCount > 0).map((x) => x.personId),
   ]);
   // the same opening from several senders: a template
   const senders = new Map<string, Set<string>>();

@@ -88,13 +88,13 @@ export type EdgeType =
   | 'common_contacts'
   /** the student said these two are close (plan 21) */
   | 'student_says_close'
-  /** they follow each other on Instagram (plan 43 §3.7): can carry a route */
+  /**
+   * Following each other on Instagram or X (plan 43 §3.7). No longer counted: retired (core RETIRED_TIE_KINDS), so a
+   * row an earlier build stored is dropped by every reader. Kept in the type for those rows.
+   */
   | 'instagram_mutual'
-  /** one follows the other on Instagram, not back: support only, with a direction */
   | 'instagram_follow'
-  /** they follow each other on X */
   | 'x_mutual'
-  /** one follows the other on X, not back */
   | 'x_follow';
 export type TouchpointKind =
   | 'email_in'
@@ -103,13 +103,14 @@ export type TouchpointKind =
   | 'meeting'
   | 'linkedin_in'
   | 'linkedin_out'
-  /** an iMessage or SMS from them / to them, one per day each way (imported from the Mac's Messages) */
+  /**
+   * A day of texts, Instagram or X messages (plan 43). No longer read or counted: Orbit reads LinkedIn, Gmail and
+   * Google Calendar only. Kept in the type for rows an earlier build stored, which every reader leaves out.
+   */
   | 'text_in'
   | 'text_out'
-  /** an Instagram DM day from them / to them (plan 43 §3.8: one per local day each way) */
   | 'instagram_in'
   | 'instagram_out'
-  /** an X DM day from them / to them */
   | 'x_in'
   | 'x_out'
   | 'linkedin_connected'

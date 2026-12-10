@@ -69,7 +69,7 @@ const MIA = person('p_mia', 'Mia Chen', {
 });
 const BEN = person('p_ben', 'Ben Ortiz', {
   strength: 0.7,
-  connectorReason: 'text',
+  connectorReason: 'met',
   connectorStrength: 0.8,
   currentOrganizationRaw: 'Figma',
   currentTitle: 'Engineer',

@@ -3540,22 +3540,12 @@ var TIE_KINDS = [
   "linkedin_engagement",
   "linkedin_mention",
   "common_contacts",
-  "student_says_close",
-  "instagram_mutual",
-  "instagram_follow",
-  "x_mutual",
-  "x_follow"
+  "student_says_close"
 ];
+var SOCIAL_TIE_KINDS = ["instagram_mutual", "instagram_follow", "x_mutual", "x_follow"];
 var HOP_WEIGHTS = {
   /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
   mutual: 0.3,
-  /**
-   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
-   * as the less selective of the two follows more accounts (`socialFollowWeight`).
-   */
-  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
-  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
-  socialFollow: 0.1,
   recommendation: 0.85,
   /** divided by (people tagged − 1) beyond two */
   mention: 0.6,
@@ -3610,18 +3600,15 @@ var ROUTABLE_TIE_KINDS = /* @__PURE__ */ new Set([
   "introduced_by",
   "linkedin_mutual",
   "linkedin_recommendation",
-  "student_says_close",
-  "instagram_mutual",
-  "x_mutual"
+  "student_says_close"
 ]);
 var SUPPORT_ONLY_TIE_KINDS = /* @__PURE__ */ new Set([
   "linkedin_engagement",
   "linkedin_mention",
-  "common_contacts",
-  "instagram_follow",
-  "x_follow"
+  "common_contacts"
 ]);
-var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city", ...SOCIAL_TIE_KINDS]);
+var isRetiredTieKind = (kind) => typeof kind === "string" && RETIRED_TIE_KINDS.has(kind);
 var TIE_CONFIDENCE = {
   email_exchange: 0.95,
   email_cc: 0.85,
@@ -3639,26 +3626,9 @@ var TIE_CONFIDENCE = {
   linkedin_engagement: 0.9,
   linkedin_mention: 0.9,
   common_contacts: 0.6,
-  student_says_close: 0.9,
-  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
-  instagram_mutual: 0.9,
-  instagram_follow: 0.9,
-  x_mutual: 0.9,
-  x_follow: 0.9
+  student_says_close: 0.9
 };
-var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set([
-  "linkedin_mutual",
-  "instagram_mutual",
-  "x_mutual"
-]);
-function socialFollowWeight(followingA, followingB) {
-  const { base: base2, selective, floor } = HOP_WEIGHTS.socialMutual;
-  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
-  if (!known.length) return base2;
-  const busiest = Math.max(...known);
-  if (busiest <= selective) return base2;
-  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
-}
+var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set(["linkedin_mutual"]);
 var DAY = 864e5;
 var YEAR = 365.25 * DAY;
 var pairKey = (a, b) => a < b ? [a, b] : [b, a];
@@ -3738,11 +3708,6 @@ function engagementScore(items, ctx = {}) {
 function pKnowDirected(pair, _fromId, toId) {
   let p2 = Math.max(0, Math.min(1, pair.weight));
   for (const t of pair.ties) {
-    if (t.kind === "instagram_follow" || t.kind === "x_follow") {
-      const ev2 = t.evidence;
-      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
-      continue;
-    }
     if (t.kind !== "linkedin_engagement") continue;
     const ev = t.evidence;
     if (ev.reciprocal) continue;
@@ -3871,6 +3836,7 @@ function combineTies(ties, now = /* @__PURE__ */ new Date()) {
 function mergeTies(pairs, ties, now = /* @__PURE__ */ new Date()) {
   const out = new Map(pairs);
   for (const t of ties) {
+    if (isRetiredTieKind(t.kind)) continue;
     const [a, b] = pairKey(t.aId, t.bId);
     const k = `${a}|${b}`;
     const prev = out.get(k);
@@ -3960,7 +3926,8 @@ function isRoutable(pair) {
 }
 
 // packages/core/src/sources.ts
-var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
+var KNOWN_SOURCES = ["instagram", "x", "imessage"];
+var OPTIONAL_SOURCES = [];
 var SOURCES = {
   instagram: {
     id: "instagram",
@@ -4112,11 +4079,11 @@ async function loadSourceStates(db2, userId) {
     select source, state from orbit.source_states where user_id = ${userId}::uuid`;
   const out = {};
   for (const r of rows)
-    if (OPTIONAL_SOURCES.includes(r.source))
+    if (KNOWN_SOURCES.includes(r.source))
       out[r.source] = r.state;
   return out;
 }
-var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+var hiddenOf = (inUse) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
 async function sourcesFor(db2, userId, envList3) {
   const offered3 = await offeredNow(db2, envList3);
   const states = offered3.length ? await loadSourceStates(db2, userId) : {};
@@ -10731,8 +10698,6 @@ var TOUCH_WORDS = {
   email_out: "emailed",
   linkedin_in: "messaged on LinkedIn",
   linkedin_out: "messaged on LinkedIn",
-  text_in: "texted",
-  text_out: "texted",
   linkedin_connected: "connected on LinkedIn",
   linkedin_engaged: "engaged on LinkedIn",
   linkedin_comment_in: "were in touch on LinkedIn",
@@ -14691,6 +14656,17 @@ async function loadAccounts(db2, platform, ids) {
 }
 
 // supabase/functions/_shared/social/ties.ts
+var FOLLOW_CONFIDENCE = 0.9;
+function socialFollowWeight(followingA, followingB) {
+  const base2 = 0.3;
+  const selective = 300;
+  const floor = 0.08;
+  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
+  if (!known.length) return base2;
+  const busiest = Math.max(...known);
+  if (busiest <= selective) return base2;
+  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
+}
 var mutualKind = (p2) => `${p2}_mutual`;
 var followKind = (p2) => `${p2}_follow`;
 async function rewriteFollowTies(db2, userId, platform, pairs, o) {
@@ -14713,7 +14689,7 @@ async function rewriteFollowTies(db2, userId, platform, pairs, o) {
       continue;
     }
     const weight = mutual ? socialFollowWeight(p2.aFollowing, p2.bFollowing) : (
-      // a one-way follow: support only (core HOP_WEIGHTS.socialFollow)
+      // a one-way follow: support only
       0.1
     );
     const evidence = {
@@ -14725,7 +14701,7 @@ async function rewriteFollowTies(db2, userId, platform, pairs, o) {
     await db2.sql`
       insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
                               last_seen_at)
-      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep2}, ${weight}::real, ${TIE_CONFIDENCE[keep2]}::real,
+      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep2}, ${weight}::real, ${FOLLOW_CONFIDENCE}::real,
               ${evidence}::jsonb, ${o.now}::timestamptz, ${o.now}::timestamptz)
       on conflict (user_id, a_person_id, b_person_id, kind) do update set
         weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
@@ -22460,9 +22436,8 @@ function withExternal(pairs, targetId, candidates2) {
     if (c.introducerId === targetId) continue;
     const key2 = pk(c.introducerId, targetId);
     const [a, b] = key2.split("|");
-    const social = c.kind === "instagram_mutual" || c.kind === "x_mutual";
-    const w = c.kind === "linkedin_mutual" ? HOP_WEIGHTS.mutual : social ? Math.max(0, Math.min(1, c.warmth ?? HOP_WEIGHTS.socialMutual.base)) : Math.max(0, Math.min(1, c.warmth ?? 0));
-    const conf = c.kind === "linkedin_mutual" ? 0.95 : c.kind === "friend_path" ? 1 : social ? TIE_CONFIDENCE[c.kind] : 0.7;
+    const w = c.kind === "linkedin_mutual" ? HOP_WEIGHTS.mutual : Math.max(0, Math.min(1, c.warmth ?? 0));
+    const conf = c.kind === "linkedin_mutual" ? 0.95 : c.kind === "friend_path" ? 1 : 0.7;
     const tie = {
       id: `${key2}|${c.kind}`,
       userId: "",
@@ -22472,7 +22447,7 @@ function withExternal(pairs, targetId, candidates2) {
       weight: w,
       confidence: conf,
       evidence: {
-        source: c.kind === "linkedin_mutual" ? "unipile" : c.kind === "friend_path" ? "friend" : social ? c.kind === "instagram_mutual" ? "instagram" : "x" : "village"
+        source: c.kind === "linkedin_mutual" ? "unipile" : c.kind === "friend_path" ? "friend" : "village"
       },
       lastSeenAt: c.seenAt
     };
@@ -22583,15 +22558,6 @@ function hopEvidence(fromId, tie, toName) {
     }
     case "linkedin_engagement":
       return engagementPhrase(fromId, ev, toName);
-    case "instagram_mutual":
-      return `follows ${toName} on Instagram and they follow back`;
-    case "x_mutual":
-      return `follows ${toName} on X and they follow back`;
-    case "instagram_follow":
-    case "x_follow": {
-      const where = tie.kind === "instagram_follow" ? "Instagram" : "X";
-      return ev.followerId === fromId ? `follows ${toName} on ${where}` : `is followed by ${toName} on ${where}`;
-    }
     default:
       return `knows ${toName}`;
   }
@@ -32986,10 +32952,6 @@ function closeReason(fromId, tie, toName) {
     }
     case "linkedin_mutual":
       return `Connected to ${toName} on LinkedIn`;
-    case "instagram_mutual":
-      return `Follows ${toName} on Instagram, and back`;
-    case "x_mutual":
-      return `Follows ${toName} on X, and back`;
     case "student_says_close":
       return `Close to ${toName}, you said`;
     case "village_path":
@@ -50450,7 +50412,7 @@ async function list11(ctx) {
 var STATES2 = ["on", "off", "removed"];
 async function put(ctx, raw) {
   const source2 = raw.toLowerCase();
-  if (!OPTIONAL_SOURCES.includes(source2) || !await isOffered(ctx.db, source2, ctx.offered))
+  if (!KNOWN_SOURCES.includes(source2) || !await isOffered(ctx.db, source2, ctx.offered))
     throw new HttpError(404, "not_found", "no such source");
   const b = await body(ctx);
   if (typeof b.state !== "string" || !STATES2.includes(b.state))

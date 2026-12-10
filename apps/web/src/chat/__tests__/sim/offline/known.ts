@@ -41,13 +41,6 @@ export const KNOWN: Known[] = [
     why: 'needs a LinkedIn search card earlier in the thread to pick from (chat-pick e2e covers the flow)',
     match: 'Search again, then pick who to add',
   },
-  // plan 43: Instagram, X and texts are optional sources the owner switches on; the no-key chat's router has no
-  // words for them, so these go to the model (show_setup instagram, x or texts; social_status; check_social_paths).
-  // Their tools and cards are covered in social.test.ts, SocialRows.test.tsx and e2e/social.spec.ts.
-  ...['instagram_connect', 'x_connect', 'texts_connect', 'social_status', 'social_check_paths'].map((c) => ({
-    id: `cap:${c}:`,
-    why: 'plan 43 optional sources: the no-key router has no words for them; the model routes them',
-  })),
   // plan 44: Roles exists only while the owner's switch has it on, and never for a local copy with no Orbit account
   // (the sample student here): there is no tool to route to, by design. The demo routes these (offline-demo), and
   // the tool and card are covered in Roles.test.tsx, roles.test.ts and e2e/roles.spec.ts.

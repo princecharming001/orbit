@@ -272,33 +272,6 @@ function readiness(i) {
   const state = !steps.length ? "nothing" : problem ? "problem" : all ? "ready" : peopleIn && recentIn ? "usable" : "syncing";
   const working = steps.find((s) => s.state === "working");
   const headline = state === "nothing" ? "Nothing connected yet" : state === "ready" ? "Orbit is ready" : state === "problem" ? steps.find((s) => s.state === "problem")?.detail ?? "Something needs you" : state === "usable" ? "Ready to use, still finishing" : working?.key.startsWith("linkedin") ? "Reading your LinkedIn" : working?.key.startsWith("email") ? "Reading your email" : "Getting your network ready";
-  const t = i.texts;
-  if (t?.state === "on")
-    steps.push({
-      key: "texts",
-      label: "Texts",
-      state: t.importedAt ? "done" : "waiting",
-      detail: t.importedAt ? `${fmt(t.people ?? 0)} ${(t.people ?? 0) === 1 ? "person" : "people"}` : "Update from your Mac when you like",
-      optional: true
-    });
-  const ig = i.instagram;
-  if (ig)
-    steps.push({
-      key: "instagram",
-      label: "Instagram",
-      state: BROKEN.has(ig.status) ? "problem" : ig.status === "active" && !ig.reading ? "done" : ig.status === "active" || ig.status === "connecting" ? "working" : "waiting",
-      detail: BROKEN.has(ig.status) ? "Sign in to Instagram again" : ig.status === "active" ? ig.reading ?? "Up to date" : "Not connected yet",
-      optional: true
-    });
-  const xs = i.x;
-  if (xs)
-    steps.push({
-      key: "x",
-      label: "X",
-      state: BROKEN.has(xs.status) ? "problem" : xs.status === "active" ? "done" : "waiting",
-      detail: BROKEN.has(xs.status) ? "Sign in with X again" : xs.status === "active" ? "Connected" : "Not connected yet",
-      optional: true
-    });
   return { state, steps, progress: state === "ready" ? 1 : progress, headline };
 }
 
@@ -1075,12 +1048,13 @@ var ENGAGEMENT = /* @__PURE__ */ new Set([
 var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
 
 // packages/core/src/graph/ties.ts
-var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var SOCIAL_TIE_KINDS = ["instagram_mutual", "instagram_follow", "x_mutual", "x_follow"];
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city", ...SOCIAL_TIE_KINDS]);
 var DAY = 864e5;
 var YEAR = 365.25 * DAY;
 
 // packages/core/src/sources.ts
-var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
+var KNOWN_SOURCES = ["instagram", "x", "imessage"];
 var SOURCES = {
   instagram: {
     id: "instagram",
@@ -1148,7 +1122,7 @@ function excludedBy(inUse) {
 }
 
 // supabase/functions/_shared/sources/states.ts
-var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+var hiddenOf = (inUse) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
 var NO_SOURCES = {
   offered: [],
   states: {},

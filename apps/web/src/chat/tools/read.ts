@@ -96,7 +96,6 @@ import {
   reviewDraft,
 } from '../../engine/send';
 import { allOf } from '../../engine/slightly';
-import { inUseNow } from '../../engine/sources';
 import {
   firstsThisWeek,
   newestRepliesByPerson,
@@ -909,10 +908,6 @@ export const getPerson = defineTool({
     const live = person.summary
       ? undefined
       : personSummary({ user: ctx.user, person, facts, touchpoints: tps, now: ctx.now });
-    // texts from the Mac's Messages: how much and how lately, never what was said
-    const texts = (await inUseNow(person.userId)).has('imessage')
-      ? await db.textThreads.get(person.id)
-      : undefined;
     const header = {
       ...personRef(person),
       headline: person.headline,
@@ -925,9 +920,6 @@ export const getPerson = defineTool({
       relationship: RELATIONSHIP_LABELS[person.relationshipType],
       closeness: localScore(person).score,
       lastTouch: fmtDay(lastTouch(person), ctx),
-      texts: texts
-        ? { fromThem: texts.inCount, fromYou: texts.outCount, last: fmtDay(texts.lastAt, ctx) }
-        : undefined,
       hidden: !!person.hiddenAt,
       tags: person.tags,
       stage: chat ? STAGE_LABELS[chat.stage] : undefined,
@@ -992,10 +984,9 @@ export const getPerson = defineTool({
         .map((t) => ({ ...t, when: fmtWhen(t.at, ctx) }));
       out.timeline = tl;
     }
-    // the messages themselves, every channel Orbit reads (plan 25); texts stay counts only, never what was said
+    // the messages themselves, every channel Orbit reads (plan 25): email and LinkedIn
     if (want.has('conversation'))
       out.conversation = (await conversationWith(ctx.user.id, person.id))
-        .filter((m) => m.channel !== 'text')
         .slice(-PERSON_MESSAGES)
         .map((m) => ({
           from: m.out ? 'student' : person.firstName,
@@ -1348,7 +1339,7 @@ function pathView(
     bandLabel: REACH_BAND_LABELS[path.band],
     score: Math.round(path.score * 100) / 100,
     cold: isColdDirect(path as never),
-    // plan 43 §3.7: a route that rests on a follow and nothing else is a weaker route, and says so
+    // a route that rests on a LinkedIn mutual under the bar is a weaker route, and says so
     ...((path as { weak?: boolean }).weak ? { weak: true } : {}),
     hops: path.hops.map((h) => ({
       from: h.fromId === 'user' ? 'you' : people.get(h.fromId)?.displayName,
@@ -1356,7 +1347,7 @@ function pathView(
       toId: h.toId,
       toLinkedin: people.get(h.toId)?.linkedinUrl,
       tie: Math.round(h.weight * 100) / 100,
-      // what the hop rests on (instagram_mutual, x_follow, ...), so the card can name the platform
+      // what the hop rests on (linkedin_mutual, colleague, ...)
       kind: h.type,
       how: wrapped(ctx, 'edge', h.text, 160),
       // how well the pair knows each other and whether it went quiet: the card says it as the Map does

@@ -706,9 +706,6 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
       }
       await db.kv.put({ key: CURSOR_KEY, value: r.value.cursor });
       more = !!hasMore;
-      // a new "same person" question: its handle and names come with GET /social/asks
-      if (!more && tables.has('social_match_asks'))
-        await import('./social').then((m) => m.refreshAsks(userId)).catch(() => undefined);
       // a warm-up Orbit runs moved (a step ran, it finished or stopped), or its chat arrived: the chat's plan follows
       if (!more && (tables.has('warmups') || tables.has('chats')))
         await mirrorWarmUpRuns(userId).catch((e) => console.warn('[orbit sync] warm-ups', e));

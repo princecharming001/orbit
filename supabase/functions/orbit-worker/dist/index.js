@@ -3824,22 +3824,12 @@ var TIE_KINDS = [
   "linkedin_engagement",
   "linkedin_mention",
   "common_contacts",
-  "student_says_close",
-  "instagram_mutual",
-  "instagram_follow",
-  "x_mutual",
-  "x_follow"
+  "student_says_close"
 ];
+var SOCIAL_TIE_KINDS = ["instagram_mutual", "instagram_follow", "x_mutual", "x_follow"];
 var HOP_WEIGHTS = {
   /** a LinkedIn connection with nothing more known (plan 16 §4.2) */
   mutual: 0.3,
-  /**
-   * Two people who follow each other on Instagram or X (plan 43 §3.7): starts at a LinkedIn mutual's weight and shrinks
-   * as the less selective of the two follows more accounts (`socialFollowWeight`).
-   */
-  socialMutual: { base: 0.3, selective: 300, floor: 0.08 },
-  /** one follows the other and not back: support only, toward the hop whose second person follows the first */
-  socialFollow: 0.1,
   recommendation: 0.85,
   /** divided by (people tagged − 1) beyond two */
   mention: 0.6,
@@ -3894,18 +3884,15 @@ var ROUTABLE_TIE_KINDS = /* @__PURE__ */ new Set([
   "introduced_by",
   "linkedin_mutual",
   "linkedin_recommendation",
-  "student_says_close",
-  "instagram_mutual",
-  "x_mutual"
+  "student_says_close"
 ]);
 var SUPPORT_ONLY_TIE_KINDS = /* @__PURE__ */ new Set([
   "linkedin_engagement",
   "linkedin_mention",
-  "common_contacts",
-  "instagram_follow",
-  "x_follow"
+  "common_contacts"
 ]);
-var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city", ...SOCIAL_TIE_KINDS]);
+var isRetiredTieKind = (kind) => typeof kind === "string" && RETIRED_TIE_KINDS.has(kind);
 var TIE_CONFIDENCE = {
   email_exchange: 0.95,
   email_cc: 0.85,
@@ -3923,26 +3910,9 @@ var TIE_CONFIDENCE = {
   linkedin_engagement: 0.9,
   linkedin_mention: 0.9,
   common_contacts: 0.6,
-  student_says_close: 0.9,
-  // a follow list is what the platform returned; how sure Orbit is the accounts are these people is in the match
-  instagram_mutual: 0.9,
-  instagram_follow: 0.9,
-  x_mutual: 0.9,
-  x_follow: 0.9
+  student_says_close: 0.9
 };
-var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set([
-  "linkedin_mutual",
-  "instagram_mutual",
-  "x_mutual"
-]);
-function socialFollowWeight(followingA, followingB) {
-  const { base: base2, selective, floor } = HOP_WEIGHTS.socialMutual;
-  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
-  if (!known.length) return base2;
-  const busiest = Math.max(...known);
-  if (busiest <= selective) return base2;
-  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
-}
+var MUTUAL_TIE_KINDS = /* @__PURE__ */ new Set(["linkedin_mutual"]);
 function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOrg) {
   const bucket2 = typeof ev.sizeBucket === "string" ? ev.sizeBucket : void 0;
   const size = sizeClass(bucket2);
@@ -3971,7 +3941,7 @@ function affiliationConfidence(kind, ev, now = /* @__PURE__ */ new Date(), bigOr
   }
   if (kind === "same_school_cohort")
     return typeof ev.year === "number" ? 0.4 : ev.withinTwoYears ? 0.25 : 0.1;
-  return TIE_CONFIDENCE[kind];
+  return TIE_CONFIDENCE[kind] ?? 0;
 }
 var DAY2 = 864e5;
 var YEAR = 365.25 * DAY2;
@@ -4305,11 +4275,6 @@ function engagementScore(items, ctx = {}) {
 function pKnowDirected(pair, _fromId, toId) {
   let p2 = Math.max(0, Math.min(1, pair.weight));
   for (const t of pair.ties) {
-    if (t.kind === "instagram_follow" || t.kind === "x_follow") {
-      const ev2 = t.evidence;
-      if (ev2.followerId === toId) p2 = 1 - (1 - p2) * (1 - Math.min(1, t.weight * t.confidence));
-      continue;
-    }
     if (t.kind !== "linkedin_engagement") continue;
     const ev = t.evidence;
     if (ev.reciprocal) continue;
@@ -4438,6 +4403,7 @@ function combineTies(ties, now = /* @__PURE__ */ new Date()) {
 function mergeTies(pairs, ties, now = /* @__PURE__ */ new Date()) {
   const out = new Map(pairs);
   for (const t of ties) {
+    if (isRetiredTieKind(t.kind)) continue;
     const [a, b] = pairKey(t.aId, t.bId);
     const k = `${a}|${b}`;
     const prev = out.get(k);
@@ -4527,7 +4493,8 @@ function isRoutable(pair) {
 }
 
 // packages/core/src/sources.ts
-var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
+var KNOWN_SOURCES = ["instagram", "x", "imessage"];
+var OPTIONAL_SOURCES = [];
 var SOURCES = {
   instagram: {
     id: "instagram",
@@ -4610,8 +4577,6 @@ function excludedBy(inUse) {
   }
   return out;
 }
-var CHAT_CHANNELS = ["instagram", "x", "text"];
-var isChatChannel = (c) => CHAT_CHANNELS.includes(c);
 
 // supabase/functions/_shared/social/x/config.ts
 var X_API = "https://api.x.com";
@@ -4677,11 +4642,11 @@ async function loadSourceStates(db2, userId) {
     select source, state from orbit.source_states where user_id = ${userId}::uuid`;
   const out = {};
   for (const r of rows)
-    if (OPTIONAL_SOURCES.includes(r.source))
+    if (KNOWN_SOURCES.includes(r.source))
       out[r.source] = r.state;
   return out;
 }
-var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+var hiddenOf = (inUse) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
 async function sourcesFor(db2, userId, envList) {
   const offered2 = await offeredNow(db2, envList);
   const states = offered2.length ? await loadSourceStates(db2, userId) : {};
@@ -18128,8 +18093,6 @@ var TOUCH_WORDS = {
   email_out: "emailed",
   linkedin_in: "messaged on LinkedIn",
   linkedin_out: "messaged on LinkedIn",
-  text_in: "texted",
-  text_out: "texted",
   linkedin_connected: "connected on LinkedIn",
   linkedin_engaged: "engaged on LinkedIn",
   linkedin_comment_in: "were in touch on LinkedIn",
@@ -29005,6 +28968,17 @@ async function touchLinks(db2, userId, platform) {
 }
 
 // supabase/functions/_shared/social/ties.ts
+var FOLLOW_CONFIDENCE = 0.9;
+function socialFollowWeight(followingA, followingB) {
+  const base2 = 0.3;
+  const selective = 300;
+  const floor = 0.08;
+  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
+  if (!known.length) return base2;
+  const busiest = Math.max(...known);
+  if (busiest <= selective) return base2;
+  return Math.max(floor, base2 * Math.sqrt(selective / busiest));
+}
 var mutualKind = (p2) => `${p2}_mutual`;
 var followKind = (p2) => `${p2}_follow`;
 async function rewriteFollowTies(db2, userId, platform, pairs, o) {
@@ -29027,7 +29001,7 @@ async function rewriteFollowTies(db2, userId, platform, pairs, o) {
       continue;
     }
     const weight = mutual ? socialFollowWeight(p2.aFollowing, p2.bFollowing) : (
-      // a one-way follow: support only (core HOP_WEIGHTS.socialFollow)
+      // a one-way follow: support only
       0.1
     );
     const evidence = {
@@ -29039,7 +29013,7 @@ async function rewriteFollowTies(db2, userId, platform, pairs, o) {
     await db2.sql`
       insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
                               last_seen_at)
-      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep2}, ${weight}::real, ${TIE_CONFIDENCE[keep2]}::real,
+      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep2}, ${weight}::real, ${FOLLOW_CONFIDENCE}::real,
               ${evidence}::jsonb, ${o.now}::timestamptz, ${o.now}::timestamptz)
       on conflict (user_id, a_person_id, b_person_id, kind) do update set
         weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
@@ -41284,7 +41258,6 @@ var GOAL_KINDS = [
 var CONNECTOR_RULE_VERSION = 1;
 var CONNECTOR_REASONS = [
   "dm",
-  "text",
   "email",
   "met",
   "introduced",
@@ -41337,8 +41310,6 @@ function qualifyConnector(e, now = /* @__PURE__ */ new Date()) {
   const held = [];
   if (isConversation(e.dm))
     held.push({ reason: "dm", strength: conversationStrength(e.dm, 0.8, now), at: e.dm.lastAt });
-  if (isConversation(e.text))
-    held.push({ reason: "text", strength: conversationStrength(e.text, 0.75, now), at: e.text.lastAt });
   if (isConversation(e.email))
     held.push({ reason: "email", strength: conversationStrength(e.email, 0.65, now), at: e.email.lastAt });
   if ((e.meetings?.count ?? 0) >= 1) {
@@ -41378,16 +41349,13 @@ function qualifyConnector(e, now = /* @__PURE__ */ new Date()) {
 }
 var CHANNEL = {
   linkedin: "dm",
-  instagram: "dm",
-  x: "dm",
-  text: "text",
   email: "email"
 };
 function connectorEvidence(h, extra = {}) {
   const now = extra.now ?? /* @__PURE__ */ new Date();
   const out = {};
   for (const m of h.messages) {
-    if (m.automated || m.threadParticipants > CONVERSATION_MAX_PEOPLE || m.words === false) continue;
+    if (m.automated || m.threadParticipants > CONVERSATION_MAX_PEOPLE) continue;
     const t = ms(m.at);
     if (t === void 0 || t > now.getTime() + DAY15) continue;
     const ch = CHANNEL[m.channel];
@@ -41406,7 +41374,6 @@ function connectorEvidence(h, extra = {}) {
   if (h.introRole === "they_introduced_you") out.introducedYou = true;
   if (h.label) out.closeness = { value: h.label.closeness, at: h.label.at };
   for (const g of h.engagement ?? []) {
-    if (g.kind === "chat_light") continue;
     const e = out.engagement ??= { commentsIn: 0, commentsOut: 0, reactionsIn: 0 };
     if (g.kind === "comment_in") e.commentsIn++;
     else if (g.kind === "comment_out") e.commentsOut++;
@@ -41721,9 +41688,7 @@ var TIE_FEATURES = [
   "warmth",
   "never",
   "engagement",
-  "rapport",
-  "instagram_follow",
-  "x_follow"
+  "rapport"
 ];
 var TIE_WEIGHTS = {
   bias: -2.33,
@@ -41742,11 +41707,7 @@ var TIE_WEIGHTS = {
   warmth: 0.5,
   never: -0.1,
   engagement: 0.5,
-  rapport: 0.6,
-  // plan 43: following each other is set by hand (no anchor carries it), a little under a LinkedIn connection, and
-  // X's a little under Instagram's, where students follow the people they actually know
-  instagram_follow: 0.6,
-  x_follow: 0.4
+  rapport: 0.6
 };
 var TIE_BASELINE = {
   log_days_last: 5.27,
@@ -41766,10 +41727,7 @@ var TIE_BASELINE = {
   // the demo network had no post engagement when the baseline was taken
   engagement: 0,
   // no replies is neutral: silence never lowers a tie
-  rapport: 0,
-  // nobody followed anyone when the baseline was taken: a follow only ever adds
-  instagram_follow: 0,
-  x_follow: 0
+  rapport: 0
 };
 var RAPPORT_MAX_POINTS = 8;
 var RAPPORT_PRIOR = 3;
@@ -41810,65 +41768,8 @@ function meetingWeight(attendees) {
 var ENGAGEMENT_WEIGHT = {
   comment_in: 1,
   comment_out: 1,
-  reaction_in: 0.3,
-  chat_light: 0.3
+  reaction_in: 0.3
 };
-function chatGroupWeight(participants) {
-  if (participants <= 2) return 1;
-  if (participants <= 4) return 0.5;
-  if (participants <= 8) return 0.25;
-  return 0;
-}
-function localDay(iso5, timeZone) {
-  const d = new Date(iso5);
-  if (Number.isNaN(d.getTime())) return iso5.slice(0, 10);
-  if (timeZone) {
-    try {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-      }).format(d);
-    } catch {
-    }
-  }
-  return d.toISOString().slice(0, 10);
-}
-function chatDays(h) {
-  const out = [];
-  const light = [];
-  const answered = h.intros > 0 || h.meetings.length > 0 || h.messages.some((m) => m.direction === "out" && !m.automated);
-  const days = /* @__PURE__ */ new Map();
-  for (const m of h.messages) {
-    if (!isChatChannel(m.channel)) {
-      out.push({ ...m, weight: 1 });
-      continue;
-    }
-    if (m.automated) continue;
-    const weight = chatGroupWeight(m.threadParticipants);
-    if (weight <= 0) continue;
-    if (m.direction === "in" && !answered) continue;
-    if (m.words === false) {
-      light.push({ at: m.at, kind: "chat_light" });
-      continue;
-    }
-    const key2 = `${m.channel}|${m.direction}|${localDay(m.at, h.timeZone)}`;
-    const cur = days.get(key2);
-    if (!cur) {
-      days.set(key2, { ...m, isReplyLatencyHours: void 0, weight });
-      continue;
-    }
-    if (m.at < cur.at) cur.at = m.at;
-    if (weight > cur.weight) {
-      cur.weight = weight;
-      cur.threadId = m.threadId;
-      cur.threadParticipants = m.threadParticipants;
-    }
-  }
-  out.push(...days.values());
-  return { messages: out, light };
-}
 var ENGAGEMENT_SATURATION = 8;
 function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   const t = now.getTime();
@@ -41877,8 +41778,9 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
     if (x === void 0 || x > t + DAY16) return void 0;
     return Math.min(x, t);
   };
-  const chat = chatDays(h);
-  const messages = chat.messages.filter((m) => !m.automated && m.threadParticipants <= 8).map((m) => ({ ...m, t: when3(m.at) })).filter((m) => m.t !== void 0);
+  const messages = h.messages.filter(
+    (m) => (m.channel === "email" || m.channel === "linkedin") && !m.automated && m.threadParticipants <= 8
+  ).map((m) => ({ ...m, weight: 1, t: when3(m.at) })).filter((m) => m.t !== void 0);
   const meetings = h.meetings.filter((m) => m.attendees <= 8).map((m) => ({ ...m, t: when3(m.at) })).filter((m) => m.t !== void 0);
   const connectedAt = h.linkedinConnected && h.connectedAt ? when3(h.connectedAt) : void 0;
   const directions = /* @__PURE__ */ new Map();
@@ -41960,14 +41862,12 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   let commentsIn = 0;
   let commentsOut = 0;
   let reactionsIn = 0;
-  let chatLight = 0;
-  for (const e of [...h.engagement ?? [], ...chat.light]) {
+  for (const e of h.engagement ?? []) {
     const x = when3(e.at);
     if (x === void 0) continue;
     engaged += ENGAGEMENT_WEIGHT[e.kind] * decay(x);
     if (e.kind === "comment_in") commentsIn++;
     else if (e.kind === "comment_out") commentsOut++;
-    else if (e.kind === "chat_light") chatLight++;
     else reactionsIn++;
   }
   const engagement = Math.min(1, Math.log(1 + engaged) / Math.log(1 + ENGAGEMENT_SATURATION));
@@ -42006,9 +41906,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
     warmth,
     never: never ? 1 : 0,
     engagement,
-    rapport,
-    instagram_follow: h.follows?.instagram ? 1 : 0,
-    x_follow: h.follows?.x ? 1 : 0
+    rapport
   };
   const facts = {
     name: h.name,
@@ -42035,9 +41933,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
     rapport,
     rapportReadings,
     rapportCues,
-    askedToStop,
-    chatLight,
-    follows: { instagram: !!h.follows?.instagram, x: !!h.follows?.x }
+    askedToStop
   };
   return { features, facts };
 }
@@ -42105,8 +42001,7 @@ function shareHistory(h) {
     noteWarmth: h.noteWarmth,
     mutualScores: [],
     ...h.label ? { label: h.label } : {},
-    ...h.engagement ? { engagement: h.engagement } : {},
-    ...h.timeZone ? { timeZone: h.timeZone } : {}
+    ...h.engagement ? { engagement: h.engagement } : {}
   };
 }
 function shareScore(history, now = /* @__PURE__ */ new Date(), weights = TIE_WEIGHTS, calibration) {
@@ -42190,11 +42085,7 @@ function explainTie(features, facts, weights = TIE_WEIGHTS) {
       // the connection's age is a fact about the connection, said as one
       positive: facts.daysConnected !== void 0 && facts.daysConnected >= 60 ? `Connected on LinkedIn ${ago(facts.daysConnected)} ago` : "Connected on LinkedIn"
     });
-  else if (facts.never && !facts.follows.instagram && !facts.follows.x)
-    topics.push({ value: c.never, negative: "You haven't talked yet" });
-  if (facts.follows.instagram)
-    topics.push({ value: c.instagram_follow, positive: "You follow each other on Instagram" });
-  if (facts.follows.x) topics.push({ value: c.x_follow, positive: "You follow each other on X" });
+  else if (facts.never) topics.push({ value: c.never, negative: "You haven't talked yet" });
   if (facts.medianLatencyHours !== void 0) {
     const h = facts.medianLatencyHours;
     topics.push({
@@ -42579,9 +42470,8 @@ function withExternal(pairs, targetId, candidates) {
     if (c.introducerId === targetId) continue;
     const key2 = pk(c.introducerId, targetId);
     const [a, b] = key2.split("|");
-    const social = c.kind === "instagram_mutual" || c.kind === "x_mutual";
-    const w = c.kind === "linkedin_mutual" ? HOP_WEIGHTS.mutual : social ? Math.max(0, Math.min(1, c.warmth ?? HOP_WEIGHTS.socialMutual.base)) : Math.max(0, Math.min(1, c.warmth ?? 0));
-    const conf = c.kind === "linkedin_mutual" ? 0.95 : c.kind === "friend_path" ? 1 : social ? TIE_CONFIDENCE[c.kind] : 0.7;
+    const w = c.kind === "linkedin_mutual" ? HOP_WEIGHTS.mutual : Math.max(0, Math.min(1, c.warmth ?? 0));
+    const conf = c.kind === "linkedin_mutual" ? 0.95 : c.kind === "friend_path" ? 1 : 0.7;
     const tie = {
       id: `${key2}|${c.kind}`,
       userId: "",
@@ -42591,7 +42481,7 @@ function withExternal(pairs, targetId, candidates) {
       weight: w,
       confidence: conf,
       evidence: {
-        source: c.kind === "linkedin_mutual" ? "unipile" : c.kind === "friend_path" ? "friend" : social ? c.kind === "instagram_mutual" ? "instagram" : "x" : "village"
+        source: c.kind === "linkedin_mutual" ? "unipile" : c.kind === "friend_path" ? "friend" : "village"
       },
       lastSeenAt: c.seenAt
     };
@@ -42702,15 +42592,6 @@ function hopEvidence(fromId, tie, toName) {
     }
     case "linkedin_engagement":
       return engagementPhrase(fromId, ev, toName);
-    case "instagram_mutual":
-      return `follows ${toName} on Instagram and they follow back`;
-    case "x_mutual":
-      return `follows ${toName} on X and they follow back`;
-    case "instagram_follow":
-    case "x_follow": {
-      const where = tie.kind === "instagram_follow" ? "Instagram" : "X";
-      return ev.followerId === fromId ? `follows ${toName} on ${where}` : `is followed by ${toName} on ${where}`;
-    }
     default:
       return `knows ${toName}`;
   }
@@ -43109,7 +42990,8 @@ async function writeConnectors(db2, userId, rows) {
 // supabase/functions/_shared/ingest/score.ts
 var HOUR = 36e5;
 var FLOOR_TYPES = /* @__PURE__ */ new Set(["family", "partner"]);
-var channelOf = (m) => m.text ? "text" : m.provider === "linkedin" ? "linkedin" : m.provider === "instagram" ? "instagram" : m.provider === "x" ? "x" : "email";
+var NOT_READ = /* @__PURE__ */ new Set(["instagram", "x", "imessage"]);
+var channelOf = (m) => m.provider === "linkedin" ? "linkedin" : "email";
 function readCalibration(settings) {
   const c = settings.tie_calibration;
   if (!c || typeof c.a !== "number" || typeof c.c !== "number") return void 0;
@@ -43130,7 +43012,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
   const stints = /* @__PURE__ */ new Map();
   if (!ids.length) return { people: [], histories, relationship, stints, studentJobs: [] };
   const [user] = await db2.sql`
-    select school, current_city, current_org, (settings ->> 'read_reply_tone')::boolean as tone, timezone
+    select school, current_city, current_org, (settings ->> 'read_reply_tone')::boolean as tone
       from orbit.users where id = ${userId}::uuid`;
   const readTone = user?.tone !== false;
   const affRows = await db2.sql`
@@ -43165,39 +43047,11 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
   const msgs = await db2.sql`
     select m.from_person_id, m.to_person_ids, m.direction, m.sent_at, m.provider, m.thread_id,
            m.is_automated or m.list_unsubscribe as automated, m.from_addr, t.participant_count,
-           m.extraction -> 'rapport' as rapport, m.has_words
+           m.extraction -> 'rapport' as rapport
       from orbit.messages m join orbit.threads t on t.id = m.thread_id
      where m.user_id = ${userId}::uuid and m.provider <> all(${src.excluded.providers}::text[])
        and ((m.direction = 'in' and m.from_person_id = any(${ids}::uuid[]))
          or (m.direction = 'out' and m.to_person_ids && ${ids}::uuid[]))`;
-  if (src.inUse.has("imessage")) {
-    const days = await db2.sql`
-      select person_id, day, in_count, out_count, group_size, words from orbit.text_days
-       where user_id = ${userId}::uuid and person_id = any(${ids}::uuid[]) and (in_count > 0 or out_count > 0)`;
-    for (const d of days) {
-      const at2 = `${day(d.day)}T12:00:00.000Z`;
-      for (const [direction, n] of [
-        ["in", d.in_count],
-        ["out", d.out_count]
-      ])
-        if (n > 0)
-          msgs.push({
-            text: true,
-            from_person_id: direction === "in" ? d.person_id : null,
-            to_person_ids: direction === "out" ? [d.person_id] : [],
-            direction,
-            sent_at: at2,
-            provider: "imessage",
-            thread_id: `text:${d.person_id}`,
-            automated: false,
-            from_addr: null,
-            // a thread's participant count leaves the student out; the row counts everyone in the chat
-            participant_count: Math.max(1, Number(d.group_size) - 1),
-            rapport: null,
-            has_words: d.words
-          });
-    }
-  }
   const msgsBy = /* @__PURE__ */ new Map();
   const push = (map, k, v) => {
     const arr2 = map.get(k) ?? [];
@@ -43261,22 +43115,6 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
   for (const m of mutualRows)
     if (structural && m.score != null)
       push(mutualBy, m.person, { score: Number(m.score), name: m.name ?? "" });
-  const platforms = ["instagram", "x"].filter((s) => src.inUse.has(s));
-  const followsBy = /* @__PURE__ */ new Map();
-  if (platforms.length)
-    for (const f of await db2.sql`
-      select distinct l.person_id, l.platform from orbit.social_links l
-        join orbit.integration_accounts i
-          on i.user_id = l.user_id and i.provider = l.platform and i.social_account_id is not null
-       where l.user_id = ${userId}::uuid and l.platform = any(${platforms}::text[]) and l.person_id = any(${ids}::uuid[])
-         and exists (select 1 from orbit.social_follows f
-                      where f.platform = l.platform and f.owner_user_id = l.user_id
-                        and f.follower_id = i.social_account_id and f.followed_id = l.account_id)
-         and exists (select 1 from orbit.social_follows f
-                      where f.platform = l.platform and f.owner_user_id = l.user_id
-                        and f.follower_id = l.account_id and f.followed_id = i.social_account_id)`)
-      followsBy.set(f.person_id, { ...followsBy.get(f.person_id), [f.platform]: true });
-  const timeZone = src.inUse.size && user?.timezone ? user.timezone : void 0;
   const labels = new Map(
     (await db2.sql`
         select person_id, closeness, updated_at from orbit.tie_labels
@@ -43327,9 +43165,7 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
       mutualScores: mutual.map((m) => m.score),
       mutualNames: mutual.map((m) => m.name),
       label: labels.get(person.id),
-      ...rapport.length ? { rapport } : {},
-      ...followsBy.has(person.id) ? { follows: followsBy.get(person.id) } : {},
-      ...timeZone ? { timeZone } : {}
+      ...rapport.length ? { rapport } : {}
     });
   }
   const studentJobs = studentStints(
@@ -43338,15 +43174,13 @@ async function loadHistories(db2, userId, now, personIds, src = NO_SOURCES, stru
   return { people: people.map((p2) => p2.person), histories, relationship, stints, studentJobs };
 }
 function toTieMessages(rows) {
-  const out = rows.map((m) => ({
+  const out = rows.filter((m) => !NOT_READ.has(m.provider)).map((m) => ({
     at: iso2(m.sent_at),
     direction: m.direction,
     channel: channelOf(m),
     threadParticipants: Math.max(2, Number(m.participant_count ?? 1) + 1),
     threadId: m.thread_id,
-    automated: !!m.automated || m.direction === "in" && !!m.from_addr && isAtsSender(m.from_addr),
-    // a chat message with nothing written counts as light engagement (plan 43 §3.8)
-    ...m.has_words === false ? { words: false } : {}
+    automated: !!m.automated || m.direction === "in" && !!m.from_addr && isAtsSender(m.from_addr)
   })).sort((a, b) => a.at.localeCompare(b.at));
   const lastOut = /* @__PURE__ */ new Map();
   const prevDir = /* @__PURE__ */ new Map();
@@ -43406,7 +43240,7 @@ async function scorePeople(db2, userId, opts) {
     const tie = scoreTie(h, now, TIE_WEIGHTS, calibration);
     const score = FLOOR_TYPES.has(relationship.get(p2.id) ?? "") ? Math.max(80, tie.score) : tie.score;
     const share = shareScore(h, now, TIE_WEIGHTS, calibration);
-    const exists2 = !tie.facts.never || h.linkedinConnected || h.intros > 0 || !!h.follows?.instagram || !!h.follows?.x;
+    const exists2 = !tie.facts.never || h.linkedinConnected || h.intros > 0;
     const lastAt = [
       ...h.messages.filter((m) => !m.automated && m.threadParticipants <= 9).map((m) => m.at),
       ...h.meetings.map((m) => m.at)

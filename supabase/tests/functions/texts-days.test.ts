@@ -1,7 +1,8 @@
 /**
  * Plan 43 §6, texts for a signed-in student: POST /texts/days takes counts per person and local day, never words;
  * makes a text-only friend from a name and numbers (matched by phone first), upserts the days, needs the Texts source
- * on, and queues a rescore. Closeness moves only while Texts is on. /sync/push takes numbers on a person too.
+ * on, and queues a rescore. The route is dormant: Orbit offers no Texts source now, these tests hand it the list, and
+ * closeness never reads the days. /sync/push takes numbers on a person too.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { sqlQueue } from '../../functions/_shared/queue.ts';
@@ -164,7 +165,7 @@ describe('POST /texts/days', () => {
     expect(r.status).toBe(404);
   });
 
-  it('moves closeness only while Texts is on', async () => {
+  it('never moves closeness: texts are stored but scored as nothing, on or off', async () => {
     const s = await student('on');
     const score = async () => {
       const [r] = await t.db.sql<{ score: number }>`
@@ -189,9 +190,8 @@ describe('POST /texts/days', () => {
     }));
     expect((await client(ALL)('/texts/days', s.token, { days })).status).toBe(200);
     await drain(t, handlers, () => NOW);
-    const on = await score();
-    expect(on!).toBeGreaterThan(before!);
-    // off: the texts count for nothing, and the score is what it was
+    // closeness reads LinkedIn and email only: the days are kept, and the score is what it was
+    expect(await score()).toBe(before);
     await switchSource(t.db, sqlQueue(t.db), s.userId, 'imessage', { state: 'off' }, NOW);
     await drain(t, handlers, () => NOW);
     expect(await score()).toBe(before);

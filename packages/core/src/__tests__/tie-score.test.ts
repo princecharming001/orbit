@@ -51,7 +51,7 @@ describe('tie score anchors (§3.7)', () => {
     const fit = fitTieWeights(rows, {
       ridge: 0.1,
       rangePenalty: 10,
-      fixed: ['intros', 'structural', 'warmth', 'engagement', 'rapport', 'instagram_follow', 'x_follow'],
+      fixed: ['intros', 'structural', 'warmth', 'engagement', 'rapport'],
       bounds: {
         time: [0.2, Number.POSITIVE_INFINITY],
         recency: [0, Number.POSITIVE_INFINITY],

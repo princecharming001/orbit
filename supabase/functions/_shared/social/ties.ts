@@ -1,15 +1,39 @@
 /**
- * Follow ties (plan 43 §3.6, §3.7): `<platform>_mutual` between two people who follow each other, with core's
+ * Follow ties (plan 43 §3.6, §3.7): `<platform>_mutual` between two people who follow each other, with
  * `socialFollowWeight` (a follow back from someone selective weighs more), and `<platform>_follow` for a one-way
  * follow, with `evidence.followerId` naming who follows. They are rewritten from the graph every time, never kept at
  * the higher of an old and a new weight (the tie writer for other kinds only ever raises one), and removed when the
  * follow is gone or the list behind it expired. Evidence records which account stood for each person, so a detach
  * can take back exactly the ties an account made.
+ *
+ * Dormant: Orbit no longer offers Instagram or X, and these kinds are retired in core (`RETIRED_TIE_KINDS`): no
+ * closeness score, route or path reads them, whatever this writer kept. It stays for the server's own tests and for
+ * the rows an earlier build stored, and its weights live here now that core has none for them.
  */
 import type { SocialPlatform } from '@orbit/core/entity/social';
 import type { Direction } from '@orbit/core/graph/socialLookup';
-import { socialFollowWeight, TIE_CONFIDENCE, type TieKind } from '@orbit/core/graph/ties';
+import type { TieKind } from '@orbit/core/graph/ties';
 import type { Db } from '../db.ts';
+
+/** How sure a follow tie is that the two know each other (core's value for them before they were retired). */
+const FOLLOW_CONFIDENCE = 0.9;
+
+/**
+ * Weight of following each other on Instagram or X (plan 43 §3.7). A follow back from someone who follows few accounts
+ * says more than one from someone who follows thousands: the weight is the base while the busier follower follows at
+ * most `selective` accounts, then shrinks with the square root of the excess, never below `floor`. Unknown counts take
+ * the base.
+ */
+export function socialFollowWeight(followingA?: number, followingB?: number): number {
+  const base = 0.3;
+  const selective = 300;
+  const floor = 0.08;
+  const known = [followingA, followingB].filter((n): n is number => typeof n === 'number' && n >= 0);
+  if (!known.length) return base;
+  const busiest = Math.max(...known);
+  if (busiest <= selective) return base;
+  return Math.max(floor, base * Math.sqrt(selective / busiest));
+}
 
 export const mutualKind = (p: SocialPlatform) => `${p}_mutual` as TieKind;
 export const followKind = (p: SocialPlatform) => `${p}_follow` as TieKind;
@@ -60,7 +84,7 @@ export async function rewriteFollowTies(
     }
     const weight = mutual
       ? socialFollowWeight(p.aFollowing, p.bFollowing)
-      : // a one-way follow: support only (core HOP_WEIGHTS.socialFollow)
+      : // a one-way follow: support only
         0.1;
     const evidence = {
       platform,
@@ -71,7 +95,7 @@ export async function rewriteFollowTies(
     await db.sql`
       insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
                               last_seen_at)
-      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep}, ${weight}::real, ${TIE_CONFIDENCE[keep]}::real,
+      values (${userId}::uuid, ${aId}::uuid, ${bId}::uuid, ${keep}, ${weight}::real, ${FOLLOW_CONFIDENCE}::real,
               ${evidence}::jsonb, ${o.now}::timestamptz, ${o.now}::timestamptz)
       on conflict (user_id, a_person_id, b_person_id, kind) do update set
         weight = excluded.weight, confidence = excluded.confidence, evidence = excluded.evidence,
