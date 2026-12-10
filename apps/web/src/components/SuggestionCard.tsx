@@ -1,7 +1,7 @@
 import type { OutboundStatus, Person, Suggestion } from '@orbit/core';
 import { draftWarmUpComment, STAGE_LABELS, warmUpProgress, warmUpSendStep } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronUp, Copy, ExternalLink, Sparkles } from 'lucide-react';
+import { Check, ChevronUp, Copy, ExternalLink, UserRound } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { feedback } from '../db/repo';
@@ -602,7 +602,7 @@ export function SuggestionCard({
           <span className="skeleton w-9 h-9 rounded-full shrink-0" aria-hidden />
         ) : (
           <span className="w-9 h-9 rounded-full bg-accent-soft inline-flex items-center justify-center text-accent shrink-0">
-            <Sparkles size={15} />
+            <UserRound size={15} />
           </span>
         )}
         <div className="min-w-0 flex-1 leading-tight">

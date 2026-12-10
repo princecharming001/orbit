@@ -6,7 +6,7 @@
  * when there are none the strip says so plainly.
  */
 import type { User } from '@orbit/core';
-import { HeartHandshake, MessageSquare, Sparkles, Users } from 'lucide-react';
+import { Bookmark, HeartHandshake, MessageSquare, Users } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { startWarmUpOrOutreach } from '../engine/brief';
@@ -44,7 +44,7 @@ export function careerAction(c: DiscoverCard): string {
   return 'Write a first message';
 }
 
-const ICON = { intro: Users, warm_up: HeartHandshake, write: MessageSquare, save: Sparkles } as const;
+const ICON = { intro: Users, warm_up: HeartHandshake, write: MessageSquare, save: Bookmark } as const;
 
 function lineOf(c: DiscoverCard): string | undefined {
   if (c.kind === 'found')
