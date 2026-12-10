@@ -269,8 +269,13 @@ export function step(g: Game, dt: number, now: number): boolean {
     g.spawnIn = minGap + g.random() * 0.9;
   }
 
-  for (const o of g.obstacles) o.x -= g.speed * dt;
-  g.obstacles = g.obstacles.filter((o) => o.x + gridWidth(o.grid) > -4);
+  // moved and dropped in place: a new array every step (hundreds a second) made the garbage collector stop the game
+  let kept = 0;
+  for (const o of g.obstacles) {
+    o.x -= g.speed * dt;
+    if (o.x + gridWidth(o.grid) > -4) g.obstacles[kept++] = o;
+  }
+  g.obstacles.length = kept;
 
   for (const o of g.obstacles) {
     if (touches(SHIP_X, g.shipY, SHIP, o.x, o.y, o.grid)) {

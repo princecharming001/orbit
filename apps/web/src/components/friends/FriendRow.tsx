@@ -1,24 +1,20 @@
 /**
- * One friend on the Friends tab (plan 29 §A1): avatar, name, school and year, what they share ("shares 312 people ·
- * close to 40 · 14 at your targets"), Ask for an intro, and under it what the student shares back: the switch (all of
- * it or nothing), what that friend sees of it, and End.
+ * One friend on the Friends tab (plan 29 §A1), one quiet line: avatar, name and school, what they share ("312 people ·
+ * 14 at your targets"), Ask for an intro, and a three-dot menu holding the rest: share my people or stop, see what
+ * they see, and End friendship (asked once more before it happens).
  */
 import type { Friend, FriendShareMode } from '@orbit/core';
 import { useState } from 'react';
-import { SHARE_MODE_LABELS } from '../../engine/friends';
-import { Avatar, Button, Chip, cx, Select } from '../../ui';
+import { Avatar, Button, Chip, cx } from '../../ui';
+import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 import { NameLink } from './Discover';
 
 const TAP = 'pointer-coarse:min-h-11';
 
-/**
- * "shares 312 people · close to 40 · 14 at your targets": how large the friend's network is, how many of them the
- * friend is close to (the people they can really introduce), and how many are where the student wants to be.
- */
+/** "6,473 people · 29 at your targets": how large the friend's network is, and how many are where the student wants to be. */
 export function friendLine(f: Friend): string {
-  const parts = [`shares ${f.shares} ${f.shares === 1 ? 'person' : 'people'}`];
-  if (f.close) parts.push(`close to ${f.close}`);
-  if (f.atTargets) parts.push(`${f.atTargets} at your targets`);
+  const parts = [`${f.shares.toLocaleString('en-US')} ${f.shares === 1 ? 'person' : 'people'}`];
+  if (f.atTargets) parts.push(`${f.atTargets.toLocaleString('en-US')} at your targets`);
   return parts.join(' · ');
 }
 
@@ -66,13 +62,28 @@ export function FriendRow({
   busy?: boolean;
 }) {
   const [confirm, setConfirm] = useState(false);
+  const first = friend.name.split(' ')[0];
   const who = [friend.school, friend.gradYear].filter(Boolean).join(' ');
+  const sharing = friend.myMode !== 'none';
+  const items: RowMenuItem[] = [
+    {
+      label: sharing ? 'Stop sharing my people' : 'Share my people',
+      onSelect: () => onShareMode(friend, sharing ? 'none' : 'all'),
+      disabled: busy,
+      ...(friend.myMode === 'companies' ? { detail: 'Some companies' } : {}),
+      testId: 'friend-row-share-toggle',
+    },
+    ...(onPreview && sharing
+      ? [{ label: `See what ${first} sees`, onSelect: () => onPreview(friend), testId: 'friend-row-preview' }]
+      : []),
+    { label: 'End friendship', tone: 'bad' as const, onSelect: () => setConfirm(true), testId: 'friend-end' },
+  ];
   return (
-    <li className="py-4" data-testid="friend-row" data-friend-id={friend.userId}>
+    <li className="py-3.5" data-testid="friend-row" data-friend-id={friend.userId}>
       <div className="flex items-center gap-3">
         <Avatar name={friend.name} src={friend.avatarUrl ?? undefined} id={friend.userId} size={40} />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-baseline gap-2 min-w-0">
             <NameLink
               to={friend.personId ? `/people/${friend.personId}` : undefined}
               href={friend.linkedinUrl}
@@ -83,81 +94,57 @@ export function FriendRow({
             </NameLink>
             {/* the school is the first thing to give way on a phone: the name and the counts are what the row is for */}
             {who && <span className="text-[12.5px] text-ink-3 truncate max-sm:hidden">{who}</span>}
-            {friend.shares === 0 && friend.myMode !== 'none' && <Chip>Shares nothing yet</Chip>}
           </div>
-          <div className="text-[13px] text-ink-3 mt-0.5" data-testid="friend-line">
-            {friendLine(friend)}
+          <div className="flex items-center gap-2 text-[13px] text-ink-3 mt-0.5 min-w-0">
+            <span className="truncate tabular-nums" data-testid="friend-line">
+              {friendLine(friend)}
+            </span>
+            {friend.shares === 0 && sharing && <Chip>Shares nothing yet</Chip>}
+            {!sharing && <span className="shrink-0 text-ink-3/80">· you share nothing</span>}
           </div>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          className={cx('shrink-0', TAP)}
-          onClick={() => onAsk(friend)}
-          disabled={friend.shares === 0}
-          data-testid="friend-ask-intro"
-        >
-          Ask for an intro
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button
+            size="sm"
+            variant="secondary"
+            className={cx('shrink-0', TAP)}
+            onClick={() => onAsk(friend)}
+            disabled={friend.shares === 0}
+            data-testid="friend-ask-intro"
+            aria-label={`Ask ${first} for an intro`}
+          >
+            {/* a phone keeps the friend's line whole: the button says just Intro there */}
+            <span className="sm:hidden">Intro</span>
+            <span className="hidden sm:inline">Ask for an intro</span>
+          </Button>
+          <RowMenu items={items} label={`More for ${friend.name}`} testId="friend-row-menu" />
+        </div>
       </div>
-      <div className="mt-2.5 pl-[52px] flex flex-wrap items-center gap-x-4 gap-y-2 text-[12.5px]">
-        <label className="flex items-center gap-2 text-ink-3">
-          <span>You share</span>
-          <Select
-            value={friend.myMode}
-            onChange={(e) => onShareMode(friend, e.target.value as FriendShareMode)}
-            className="h-8 w-auto text-[12.5px]"
-            aria-label={`What you share with ${friend.name}`}
-            data-testid="friend-row-share-mode"
-            disabled={busy}
-          >
-            {shareModeChoices(friend.myMode).map((m) => (
-              <option key={m} value={m}>
-                {SHARE_MODE_LABELS[m]}
-              </option>
-            ))}
-          </Select>
-        </label>
-        {onPreview && friend.myMode !== 'none' && (
-          <button
-            type="button"
-            className={cx('text-ink-2 hover:text-ink hover:underline underline-offset-2', TAP)}
-            onClick={() => onPreview(friend)}
-            data-testid="friend-row-preview"
-          >
-            See what {friend.name.split(' ')[0]} sees
-          </button>
-        )}
-        {confirm ? (
-          <span className="flex items-center gap-2">
-            <span className="text-ink-3">Ends it both ways, at once.</span>
-            <Button
-              size="sm"
-              variant="danger"
-              className={TAP}
-              onClick={() => {
-                setConfirm(false);
-                onEnd(friend);
-              }}
-              data-testid="friend-end-confirm"
-            >
-              End friendship
-            </Button>
-            <Button size="sm" variant="ghost" className={TAP} onClick={() => setConfirm(false)}>
-              Keep
-            </Button>
+      {confirm && (
+        <div
+          className="mt-2.5 ml-[52px] flex flex-wrap items-center gap-2 rounded-[10px] bg-canvas-2 px-3 py-2 text-[13px]"
+          data-testid="friend-end-ask"
+        >
+          <span className="text-ink-2 flex-1 min-w-0">
+            End your friendship with {first}? It ends both ways, at once.
           </span>
-        ) : (
-          <button
-            type="button"
-            className={cx('ml-auto text-ink-3 hover:text-bad', TAP)}
-            onClick={() => setConfirm(true)}
-            data-testid="friend-end"
+          <Button size="sm" variant="ghost" className={TAP} onClick={() => setConfirm(false)}>
+            Keep
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            className={TAP}
+            onClick={() => {
+              setConfirm(false);
+              onEnd(friend);
+            }}
+            data-testid="friend-end-confirm"
           >
             End friendship
-          </button>
-        )}
-      </div>
+          </Button>
+        </div>
+      )}
     </li>
   );
 }

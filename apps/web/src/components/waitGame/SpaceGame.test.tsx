@@ -1,7 +1,8 @@
 /**
  * The space game on the page: it waits for the first press, takes Space only while it has focus (never from the chat's
- * composer or the page), starts on a tap, counts the score, pauses when it loses focus or the tab is hidden, honours
- * reduced motion, and leaves nothing running when it unmounts.
+ * composer or the page), starts on a tap, counts the score, keeps running when focus moves, pauses only when the
+ * student leaves the window or the tab, honours reduced motion, runs in a worker where the browser allows it, and
+ * leaves nothing running when it unmounts.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -157,12 +158,41 @@ describe('the space game', () => {
     expect(frames.size).toBe(0);
   });
 
-  it('pauses when it loses focus, and goes on with the next press', async () => {
+  it('keeps running when the page moves focus away (a panel opening), and Space still hops', async () => {
     const game = await render();
     game.focus();
     key(game);
     play(10);
-    act(() => game.blur());
+    // a panel takes focus mid-answer: the run goes on, nothing pauses
+    const panel = document.createElement('div');
+    panel.tabIndex = -1;
+    document.body.appendChild(panel);
+    act(() => panel.focus());
+    expect(game.dataset.phase).toBe('running');
+    const score = Number(game.dataset.score);
+    play(30);
+    expect(Number(game.dataset.score)).toBeGreaterThan(score);
+    // Space on the panel (it takes no keys of its own) is the game's
+    const hop = key(panel);
+    expect(hop.defaultPrevented).toBe(true);
+    // Space in the composer or on a button stays theirs, even mid-run
+    const composer = document.createElement('textarea');
+    const button = document.createElement('button');
+    document.body.append(composer, button);
+    composer.focus();
+    expect(key(composer).defaultPrevented).toBe(false);
+    expect(key(button).defaultPrevented).toBe(false);
+    expect(game.dataset.phase).toBe('running');
+  });
+
+  it('pauses when the student leaves the window, and goes on with the next press', async () => {
+    const game = await render();
+    game.focus();
+    key(game);
+    play(10);
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
     expect(game.dataset.phase).toBe('paused');
     expect(caption()).toBe('Paused. Press Space or tap to go on.');
     const score = game.dataset.score;
@@ -218,5 +248,57 @@ describe('the space game', () => {
     key(game);
     expect(game.dataset.phase).toBe('running');
     expect(frames.size).toBe(1);
+  });
+
+  it('runs in a worker on an offscreen canvas where the browser allows it, and stops it on unmount', async () => {
+    const sent: { type: string; [k: string]: unknown }[] = [];
+    let worker:
+      | { onmessage?: (e: { data: unknown }) => void; terminate: ReturnType<typeof vi.fn> }
+      | undefined;
+    class FakeWorker {
+      onmessage?: (e: { data: unknown }) => void;
+      onerror?: () => void;
+      terminate = vi.fn();
+      constructor() {
+        worker = this;
+      }
+      postMessage(m: { type: string }) {
+        sent.push(m);
+      }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    vi.stubGlobal('OffscreenCanvas', class {});
+    const offscreen = {};
+    Object.defineProperty(HTMLCanvasElement.prototype, 'transferControlToOffscreen', {
+      configurable: true,
+      value: () => offscreen,
+    });
+    try {
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      root = createRoot(host);
+      await act(async () => root!.render(<SpaceGame />));
+      const game = host.querySelector<HTMLElement>('[data-testid="wait-game"]')!;
+      expect(sent[0]).toMatchObject({ type: 'init', canvas: offscreen, reduced: false });
+      // the page draws nothing itself and asks for no frames
+      expect(frames.size).toBe(0);
+      game.focus();
+      key(game);
+      expect(sent.at(-1)).toEqual({ type: 'press' });
+      // the worker says how the run is going
+      act(() => worker!.onmessage!({ data: { phase: 'running', score: 7, best: 0 } }));
+      expect(game.dataset.phase).toBe('running');
+      expect(game.dataset.score).toBe('7');
+      act(() => worker!.onmessage!({ data: { phase: 'crashed', score: 12, best: 12 } }));
+      expect(caption()).toBe('Score 12 · Best 12 · tap to go again');
+      expect(localStorage.getItem(BEST_KEY)).toBe('12');
+      act(() => root!.unmount());
+      root = undefined;
+      expect(sent.at(-1)).toEqual({ type: 'stop' });
+      expect(worker!.terminate).toHaveBeenCalled();
+    } finally {
+      delete (HTMLCanvasElement.prototype as { transferControlToOffscreen?: unknown })
+        .transferControlToOffscreen;
+    }
   });
 });

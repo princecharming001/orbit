@@ -186,10 +186,11 @@ describe('a friend’s row', () => {
   });
 
   it('says how many people the friend shares, how many they are close to, and how many are at the targets', () => {
-    expect(friendLine(friend())).toBe('shares 312 people · close to 40 · 14 at your targets');
-    expect(friendLine(friend({ close: 0, atTargets: 0, shares: 1 }))).toBe('shares 1 person');
+    expect(friendLine(friend())).toBe('312 people · 14 at your targets');
+    expect(friendLine(friend({ close: 0, atTargets: 0, shares: 1 }))).toBe('1 person');
+    expect(friendLine(friend({ shares: 6473, atTargets: 29 }))).toBe('6,473 people · 29 at your targets');
     // a server that does not say how many they are close to: the line as it was
-    expect(friendLine(friend({ close: undefined }))).toBe('shares 312 people · 14 at your targets');
+    expect(friendLine(friend({ close: undefined }))).toBe('312 people · 14 at your targets');
     expect(friendLine(friend())).not.toMatch(DASH_OR_BANG);
   });
 
@@ -220,15 +221,21 @@ describe('a friend’s row', () => {
         ),
       );
     await render(friend());
+    // the row is one line: the rest waits in its menu
+    expect(q('friend-row-preview')).toBeNull();
+    await act(async () => q('friend-row-menu')!.click());
     expect(q('friend-row-preview')!.textContent).toBe('See what Ana sees');
     await act(async () => q('friend-row-preview')!.click());
     expect(seen).toEqual(['Ana Okafor']);
-    const options = [...q('friend-row-share-mode')!.querySelectorAll('option')].map((o) => o.textContent);
-    expect(options).toEqual(['Everyone I know', 'Nothing yet']);
-    // stopping is the same control, and ending is always there
+    // stopping is one item, and ending is always there
+    await act(async () => q('friend-row-menu')!.click());
+    expect(q('friend-row-share-toggle')!.textContent).toBe('Stop sharing my people');
     expect(q('friend-end')).not.toBeNull();
+    await act(async () => q('friend-row-menu')!.click());
     await render(friend({ myMode: 'none' }));
+    await act(async () => q('friend-row-menu')!.click());
     expect(q('friend-row-preview')).toBeNull();
+    expect(q('friend-row-share-toggle')!.textContent).toBe('Share my people');
   });
 
   it('what a friend sees lists the student’s people, and one of them is kept out with Hide and brought back with Show', async () => {

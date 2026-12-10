@@ -37,7 +37,7 @@ async function signedInWithAna(page: Page): Promise<FakeOrbitApi> {
 }
 
 test.describe('friends (plan 29 A7, fake orbit-api)', () => {
-  test('A invites B by email, B accepts, A sees "shares N people"', async ({ page }) => {
+  test('A invites B by email, B accepts, A sees "N people"', async ({ page }) => {
     const api = await signedInWithAna(page);
     await page.goto('friends');
     await page.getByTestId('friends-invite-email').fill('noah.patel@cornell.edu');
@@ -58,7 +58,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(requested.getByTestId('friends-requested-count')).toHaveText('1');
     // the other side: the request arrives and is accepted, sharing everyone back
     expect(api.state.friendInvites.filter((i) => i.status === 'pending')).toHaveLength(1);
-    await expect(page.getByTestId('friend-row').first()).toContainText('shares 120 people');
+    await expect(page.getByTestId('friend-row').first()).toContainText('120 people');
     await expect(page.getByTestId('friend-row').first()).toContainText('6 at your targets');
   });
 
@@ -89,14 +89,11 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     const api = await signedInWithAna(page);
     await page.goto('friends');
     const row = page.getByTestId('friend-row').first();
-    await expect(row.getByTestId('friend-line')).toHaveText(
-      /^shares 120 people · close to \d+ · 6 at your targets$/,
-    );
-    // the switch offers what it can do here: everyone, or nothing
-    await expect(row.getByTestId('friend-row-share-mode').locator('option')).toHaveText([
-      'Everyone I know',
-      'Nothing yet',
-    ]);
+    await expect(row.getByTestId('friend-line')).toHaveText('120 people · 6 at your targets');
+    // the rest of the row waits in its menu: stop sharing, see what she sees, end
+    await row.getByTestId('friend-row-menu').click();
+    await expect(row.getByTestId('friend-row-share-toggle')).toHaveText('Stop sharing my people');
+    await page.keyboard.press('Escape');
     // the page asked for how many people the student shares, never for the rows
     const previews = () => api.calls.filter((c) => c.route === '/friends/preview').map((c) => c.body);
     expect(previews().length).toBeGreaterThan(0);
@@ -113,6 +110,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
       'Dan Lee, Staff Engineer, Payments at Stripe. Ana is close to Dan.',
     );
     // what Ana sees of the student's own people, row for row
+    await row.getByTestId('friend-row-menu').click();
     await row.getByTestId('friend-row-preview').click();
     const panel = page.getByTestId('friend-preview-panel');
     await expect(panel.getByTestId('share-preview-summary')).toHaveText(
@@ -163,11 +161,13 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await page.goto('friends');
     await expect(page.getByTestId('friend-row').first()).toBeVisible();
     // what the student shares is set on the friend's own row
-    await page.getByTestId('friend-row-share-mode').first().selectOption('none');
+    await page.getByTestId('friend-row-menu').first().click();
+    await page.getByTestId('friend-row-share-toggle').first().click();
     await expect.poll(() => api.state.friends[0]?.myMode).toBe('none');
     // the other direction: ending the friendship removes Ana's people from Reach within the same load
+    await page.getByTestId('friend-row-menu').first().click();
     await page.getByTestId('friend-end').first().click();
-    await page.getByRole('button', { name: /^end friendship/i }).click();
+    await page.getByTestId('friend-end-confirm').click();
     await expect(page.getByTestId('friends-empty')).toBeVisible();
     await page.goto('map?reach=1&company=Stripe');
     await expect(page.getByTestId('company-none')).toBeVisible({ timeout: 20_000 });

@@ -3,11 +3,14 @@
  * words over it. Loaded on its own (see WaitGame.tsx), so it never weighs on the first page load.
  *
  * The frame loop follows 404game's Engine (src/core/Engine.ts of https://github.com/x1n-Q/404game, v0.1.0, commit
- * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame and a canvas sized for the screen's pixel ratio. Orbit's changes: it takes keys only while it has focus (Space and
- * the Up arrow; a click or a tap focuses it), never from the window, so the chat's composer keeps its Space; it waits
- * for the first press; it pauses when it loses focus or the tab is hidden; it draws one still frame under reduced
- * motion until the student starts; it moves in fixed small steps so a late frame never slows or skips the run (see
- * FIXED_STEP); and it cleans up everything it started when it unmounts.
+ * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame and a canvas sized for the
+ * screen's pixel ratio. Orbit's changes: the loop (loop.ts) runs in a worker of its own on an offscreen canvas where
+ * the browser allows it, so the chat writing its answer never makes the game lag or freeze (on the page otherwise); it
+ * waits for the first press; it takes keys while it has focus (Space and the Up arrow; a click or a tap focuses it),
+ * and while a run is going also when the page moved focus to something that takes no keys (a panel opening), never
+ * from the composer or a button; it keeps running when focus moves and pauses only when the student leaves the tab or
+ * the window; it draws one still frame under reduced motion until the student starts; it moves in small equal steps
+ * every frame (see MAX_STEP); and it cleans up everything it started when it unmounts.
  */
 import {
   type KeyboardEvent,
@@ -18,8 +21,11 @@ import {
   useRef,
   useState,
 } from 'react';
-import { draw } from './draw';
-import { createGame, drift, HEIGHT, loadBest, type Phase, pause, press, resize, step } from './game';
+import { HEIGHT, loadBest, type Phase, saveBest } from './game';
+import type { FromWorker, ToWorker } from './gameWorker';
+import { createLoop, type LoopState } from './loop';
+
+export { MAX_CATCH_UP, MAX_STEP } from './loop';
 
 const matches = (q: string) => typeof window !== 'undefined' && !!window.matchMedia?.(q).matches;
 
@@ -28,7 +34,7 @@ export const GAME_LABEL = 'Space game while Orbit works. Press Space to play.';
 export interface SpaceGameProps {
   /** The last run's score once the student has played (undefined until then), for the line shown when Orbit is done. */
   scoreRef?: MutableRefObject<number | undefined>;
-  /** The obstacles' random source (the tests pass a seeded one). */
+  /** The obstacles' random source (the tests pass a seeded one). It keeps the game on the page, out of the worker. */
   random?: () => number;
   /**
    * Fill the box it is given (the chat's wait): the same pixel world drawn bigger, in whole steps so the squares stay
@@ -37,21 +43,35 @@ export interface SpaceGameProps {
   fill?: boolean;
 }
 
-/**
- * The run moves in fixed steps of this long, however uneven the frames are: a frame that comes late (the page busy
- * drawing the chat's answer) catches up in several small steps instead of slowing the game down or jumping through a
- * rock, and a fast screen (120 Hz) moves exactly as a 60 Hz one does.
- */
-export const FIXED_STEP = 1 / 120;
-/** The most a single late frame catches up: past this the game slows for a moment rather than leaping ahead. */
-export const MAX_CATCH_UP = 0.25;
+const isGameKey = (e: { key: string; code: string }) =>
+  e.key === ' ' || e.key === 'ArrowUp' || e.code === 'Space';
+
+/** What takes keys of its own: Space there is the student's (typing, pressing a button), never the game's. */
+const TAKES_KEYS =
+  'input,textarea,select,button,a[href],summary,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="button"],[role="link"],[role="menuitem"],[role="option"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="combobox"],[role="slider"],[role="application"]';
+export const takesNoKeys = (t: EventTarget | null) => !(t instanceof Element) || !t.closest(TAKES_KEYS);
+
+/** Whether the browser can run the game in a worker on an offscreen canvas. */
+const canUseWorker = () =>
+  typeof Worker !== 'undefined' &&
+  typeof OffscreenCanvas !== 'undefined' &&
+  typeof HTMLCanvasElement !== 'undefined' &&
+  'transferControlToOffscreen' in HTMLCanvasElement.prototype;
+
+interface Driver {
+  press: () => void;
+  pause: () => void;
+  setHidden: (hidden: boolean) => void;
+  setInk: (ink: string) => void;
+  layout: (width: number, scale: number, dpr: number) => void;
+  destroy: () => void;
+}
 
 export default memo(SpaceGame);
 
 function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const controls = useRef<{ press: () => void; pause: () => void } | undefined>(undefined);
+  const controls = useRef<{ press: () => void } | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>('idle');
   const [result, setResult] = useState<{ score: number; best: number }>();
   const [reduced] = useState(() => matches('(prefers-reduced-motion: reduce)'));
@@ -61,150 +81,183 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
 
   useEffect(() => {
     const box = boxRef.current;
-    const canvas = canvasRef.current;
-    if (!box || !canvas) return;
-    const g = createGame(box.clientWidth || 320, { best: loadBest(), random });
-    let ctx: CanvasRenderingContext2D | null = null;
-    try {
-      ctx = canvas.getContext('2d');
-    } catch {
-      ctx = null;
-    }
-    let raf = 0;
-    let last = 0;
-    let acc = 0;
-    let shown: Phase = 'idle';
+    if (!box) return;
     let alive = true;
+    let shown: Phase = 'idle';
+    let scoreSeen = '';
     // the ink is read from the page only when it can change (a resize, a theme switch, the tab coming back), never once
     // a frame: reading a computed style each frame makes the browser redo the whole page's styles while the chat writes
-    let ink = '#0a0a0a';
-    const readInk = () => {
-      ink = getComputedStyle(box).color || '#0a0a0a';
-    };
-    let scoreSeen = '';
-
-    const size = () => {
-      const w = Math.round(box.clientWidth || 320);
-      const h = Math.round(box.clientHeight || HEIGHT);
-      // filled: as tall as the box allows, in whole steps, and never so big the world is too narrow to play
-      const scale = fill ? Math.max(1, Math.min(Math.floor(h / HEIGHT), Math.floor(w / 200))) : 1;
-      resize(g, Math.max(160, Math.floor(w / scale)));
-      // a whole number of device pixels per CSS pixel keeps every square the same size
-      const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
-      canvas.width = g.width * scale * dpr;
-      canvas.height = HEIGHT * scale * dpr;
-      canvas.style.width = `${g.width * scale}px`;
-      canvas.style.height = `${HEIGHT * scale}px`;
-      if (ctx) {
-        ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
-        ctx.imageSmoothingEnabled = false;
-      }
-      const top = fill ? Math.max(0, Math.floor((h - HEIGHT * scale) / 2)) : 0;
-      setFrame((f) => (f.scale === scale && f.top === top ? f : { scale, top }));
-    };
-    const render = (now: number) => {
-      if (ctx) draw(ctx, g, ink, now);
+    const readInk = () => getComputedStyle(box).color || '#0a0a0a';
+    const report = (s: LoopState) => {
+      if (!alive) return;
+      if (s.phase !== 'idle' && scoreRef) scoreRef.current = s.score;
       // the score is written to the page only when it changes (a write each frame dirties the page's styles too)
-      const sc = String(g.score);
+      const sc = String(s.score);
       if (sc !== scoreSeen) {
         scoreSeen = sc;
         box.dataset.score = sc;
       }
-    };
-    const sync = () => {
-      if (!alive) return;
-      if (g.phase !== 'idle' && scoreRef) scoreRef.current = g.score;
-      if (g.phase === shown) return;
-      shown = g.phase;
-      setPhase(g.phase);
-      if (g.phase === 'crashed') setResult({ score: g.score, best: g.best });
-    };
-    const wantsFrames = () => !document.hidden && (g.phase === 'running' || (g.phase === 'idle' && !reduced));
-    const tick = (now: number) => {
-      raf = 0;
-      if (!alive) return;
-      const dt = Math.min(MAX_CATCH_UP, Math.max(0, (now - last) / 1000));
-      last = now;
-      if (g.phase === 'running') {
-        acc += dt;
-        while (acc >= FIXED_STEP && g.phase === 'running') {
-          acc -= FIXED_STEP;
-          if (step(g, FIXED_STEP, now)) acc = 0;
-        }
-      } else {
-        acc = 0;
-        if (g.phase === 'idle') drift(g, Math.min(0.05, dt));
-      }
-      render(now);
-      sync();
-      if (wantsFrames()) raf = requestAnimationFrame(tick);
-    };
-    const kick = () => {
-      if (raf || !wantsFrames()) return;
-      last = performance.now();
-      acc = 0;
-      raf = requestAnimationFrame(tick);
-    };
-    const stop = () => {
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
-    };
-    controls.current = {
-      press: () => {
-        if (!press(g, performance.now())) return;
-        render(performance.now());
-        sync();
-        kick();
-      },
-      pause: () => {
-        pause(g);
-        render(performance.now());
-        sync();
-      },
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        pause(g);
-        stop();
-        sync();
-      } else {
-        readInk();
-        kick();
+      if (s.phase === shown) return;
+      shown = s.phase;
+      setPhase(s.phase);
+      if (s.phase === 'crashed') {
+        setResult({ score: s.score, best: s.best });
+        saveBest(s.best);
       }
     };
-    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
-    const onScheme = () => {
-      readInk();
-      render(performance.now());
+    const measure = () => {
+      const w = Math.round(box.clientWidth || 320);
+      const h = Math.round(box.clientHeight || HEIGHT);
+      // filled: as tall as the box allows, in whole steps, and never so big the world is too narrow to play
+      const scale = fill ? Math.max(1, Math.min(Math.floor(h / HEIGHT), Math.floor(w / 200))) : 1;
+      const width = Math.max(160, Math.floor(w / scale));
+      // a whole number of device pixels per CSS pixel keeps every square the same size
+      const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
+      const top = fill ? Math.max(0, Math.floor((h - HEIGHT * scale) / 2)) : 0;
+      return { width, scale, dpr, top };
     };
 
-    readInk();
-    size();
-    render(performance.now());
-    kick();
+    // a canvas of this mount's own: one handed to a worker can never be drawn on from the page again
+    let canvas = document.createElement('canvas');
+    const fitCanvas = (m: ReturnType<typeof measure>) => {
+      canvas.style.width = `${m.width * m.scale}px`;
+      canvas.style.height = `${HEIGHT * m.scale}px`;
+      setFrame((f) => (f.scale === m.scale && f.top === m.top ? f : { scale: m.scale, top: m.top }));
+    };
+    const newCanvas = () => {
+      canvas.remove();
+      canvas = document.createElement('canvas');
+      canvas.setAttribute('aria-hidden', 'true');
+      canvas.className = 'block [image-rendering:pixelated]';
+      box.prepend(canvas);
+    };
+
+    let driver: Driver;
+    const onPage = (): Driver => {
+      let ctx: CanvasRenderingContext2D | null = null;
+      try {
+        ctx = canvas.getContext('2d');
+      } catch {
+        ctx = null;
+      }
+      const m = measure();
+      const loop = createLoop(
+        {
+          ctx,
+          canvas,
+          now: () => performance.now(),
+          frame: (cb) => requestAnimationFrame(cb),
+          cancel: (id) => cancelAnimationFrame(id),
+          report,
+        },
+        { width: m.width, best: loadBest(), reduced, random },
+      );
+      loop.setInk(readInk());
+      loop.layout(m.width, m.scale, m.dpr);
+      fitCanvas(m);
+      if (document.hidden) loop.setHidden(true);
+      loop.start();
+      return loop;
+    };
+
+    const inWorker = (): Driver => {
+      const worker = new Worker(new URL('./gameWorker.ts', import.meta.url), { type: 'module' });
+      const send = (msg: ToWorker, transfer: Transferable[] = []) => worker.postMessage(msg, transfer);
+      const offscreen = canvas.transferControlToOffscreen();
+      const m = measure();
+      worker.onmessage = (e: MessageEvent<FromWorker>) => report(e.data);
+      // the worker could not start (blocked or broken): the game carries on on the page, from the start
+      worker.onerror = () => {
+        worker.terminate();
+        if (!alive) return;
+        newCanvas();
+        driver = onPage();
+      };
+      send(
+        {
+          type: 'init',
+          canvas: offscreen,
+          width: m.width,
+          scale: m.scale,
+          dpr: m.dpr,
+          best: loadBest(),
+          reduced,
+          ink: readInk(),
+          hidden: document.hidden,
+        },
+        [offscreen],
+      );
+      fitCanvas(m);
+      return {
+        press: () => send({ type: 'press' }),
+        pause: () => send({ type: 'pause' }),
+        setHidden: (hidden) => send({ type: 'hidden', hidden }),
+        setInk: (ink) => send({ type: 'ink', ink }),
+        layout: (width, scale, dpr) => send({ type: 'layout', width, scale, dpr }),
+        destroy: () => {
+          send({ type: 'stop' });
+          worker.terminate();
+        },
+      };
+    };
+
+    newCanvas();
+    if (!random && canUseWorker()) {
+      try {
+        driver = inWorker();
+      } catch {
+        newCanvas();
+        driver = onPage();
+      }
+    } else driver = onPage();
+
+    controls.current = { press: () => driver.press() };
+    const onVisibility = () => {
+      if (!document.hidden) driver.setInk(readInk());
+      driver.setHidden(document.hidden);
+    };
+    // the student went to another window or app: the run waits for them
+    const onWindowBlur = () => driver.pause();
+    // a run going on while the page moved focus to something that takes no keys (a panel opening, the page itself):
+    // Space and the Up arrow still hop, so the game never stops answering
+    const onWindowKey = (e: globalThis.KeyboardEvent) => {
+      if (shown !== 'running' || e.defaultPrevented || !isGameKey(e)) return;
+      if (box.contains(e.target as Node) || !takesNoKeys(e.target)) return;
+      e.preventDefault();
+      if (!e.repeat) driver.press();
+    };
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const onScheme = () => driver.setInk(readInk());
+
     const ro =
       typeof ResizeObserver === 'undefined'
         ? undefined
         : new ResizeObserver(() => {
-            readInk();
-            size();
-            render(performance.now());
+            const m = measure();
+            driver.setInk(readInk());
+            driver.layout(m.width, m.scale, m.dpr);
+            fitCanvas(m);
           });
     ro?.observe(box);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('keydown', onWindowKey);
     scheme?.addEventListener?.('change', onScheme);
     return () => {
       alive = false;
-      stop();
+      driver.destroy();
+      canvas.remove();
       ro?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('keydown', onWindowKey);
       scheme?.removeEventListener?.('change', onScheme);
       controls.current = undefined;
     };
   }, [random, reduced, scoreRef, fill]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== ' ' && e.key !== 'ArrowUp' && e.code !== 'Space') return;
+    if (!isGameKey(e)) return;
     // only while the game has focus: the key is the game's, so the page does not scroll
     e.preventDefault();
     e.stopPropagation();
@@ -245,10 +298,9 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
       data-phase={phase}
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
-      onBlur={() => controls.current?.pause()}
       className={`relative ${fill ? 'flex h-full items-center justify-center' : 'h-[90px]'} w-full cursor-pointer touch-manipulation select-none overflow-hidden text-ink outline-none motion-safe:transition-opacity motion-safe:duration-300 starting:opacity-0`}
     >
-      <canvas ref={canvasRef} aria-hidden className="block [image-rendering:pixelated]" />
+      {/* the canvas is added by the effect: a fresh one each mount, since one handed to the game's worker stays its */}
       {caption ? (
         <p
           className={`pointer-events-none absolute inset-x-2 text-center leading-tight text-ink-3 ${fill && frame.scale > 1 ? 'text-[15px]' : 'top-[26px] text-[12.5px]'}`}

@@ -408,9 +408,9 @@ describe('Your friends', () => {
     expect(friendStatus(friend(1, { network: 'empty' }))).toBe('Nothing to search yet');
     expect(friendStatus(friend(1, { network: 'not_sharing' }))).toBe('Not sharing with you yet');
     // a row kept from before the server said: what it shares, which it always knew
-    expect(friendStatus(friend(1, { network: undefined, shares: 1 }))).toBe('shares 1 person');
+    expect(friendStatus(friend(1, { network: undefined, shares: 1 }))).toBe('1 person');
     expect(friendStatus(friend(1, { network: undefined, shares: 120, atTargets: 6 }))).toBe(
-      'shares 120 people · 6 at your targets',
+      '120 people · 6 at your targets',
     );
   });
 });
