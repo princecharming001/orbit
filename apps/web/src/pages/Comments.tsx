@@ -363,7 +363,7 @@ function CommentsBody({ userId }: { userId: string }) {
     <Column>
       <PageHeader
         title="Comments"
-        subtitle="People hiring on LinkedIn, with a comment already written for you."
+        subtitle="Posts from people at the companies you want, with a comment already written for you."
         actions={
           <IconButton
             icon={RefreshCw}
