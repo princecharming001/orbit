@@ -3382,7 +3382,7 @@ test.describe('Morning brief', () => {
     await names.nth(1).click();
     await expect(page).toHaveURL(/\/people\/[^/?]+/);
     await expect(page.getByTestId('people-duplicates-dialog')).toHaveCount(0);
-    // a merge can be taken back: the same line lists it, Undo asks once, and both people are there again
+    // merging asks once, then the pair is one person
     await page.goto('people');
     const people = () =>
       page.evaluate(() =>
@@ -3395,19 +3395,9 @@ test.describe('Morning brief', () => {
     await page.getByTestId('people-duplicate-merge').first().click();
     await page.getByTestId('people-duplicate-confirm').click();
     await expect(page.getByTestId('people-duplicates-dialog')).toHaveCount(0);
-    await expect(page.getByTestId('people-duplicates')).toHaveText('1 merged by you');
-    expect(await people()).toBe(before - 1);
-    await page.getByTestId('people-duplicates').click();
-    const row = page.getByTestId('people-merged-row');
-    await expect(row).toHaveCount(1);
-    await expect(row).toContainText(/ · merged today/);
-    await row.getByTestId('people-merged-undo').click();
-    await expect(row).toContainText(/two people again\?/);
-    await row.getByTestId('people-merged-confirm').click();
-    await expect(page.getByTestId('toasts')).toContainText(/is two people again\./);
-    // nothing left to answer (the two are marked different people) and nothing merged: no line
+    // with no question left the line goes; a merge is never a count of its own (undo lives in the dialog and on their page)
     await expect(page.getByTestId('people-duplicates')).toHaveCount(0);
-    expect(await people()).toBe(before);
+    expect(await people()).toBe(before - 1);
   });
 });
 

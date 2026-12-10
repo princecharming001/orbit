@@ -324,6 +324,7 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.warmup_steps (user_id, warmup_id, seq, kind, due_at) values ('${u}', '00000000-0000-4000-8000-0000000000b1', 1, 'view_profile', now());
       insert into orbit.warmup_actions (user_id, person_id, kind, account) values ('${u}', '${p2}', 'view_profile', 'acc-li');
       insert into orbit.comment_settings (user_id) values ('${u}');
+      insert into orbit.memberships (user_id, status) values ('${u}', 'code');
       insert into orbit.comment_posts (user_id, post_id, author_name, body, score, status) values ('${u}', 'urn:li:activity:1', 'A Person', 'We are hiring interns', 50, 'ready');
       insert into orbit.comment_runs (user_id, searched, found, kept, drafted) values ('${u}', 3, 2, 1, 1);
       insert into orbit.linkedin_connects (user_id, target, person_id, status) values ('${u}', 'in:ann', '${p2}', 'sent');
