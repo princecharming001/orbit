@@ -1,13 +1,10 @@
 /**
  * Plan 46: every limit Comments keeps, in one place (like warmup/auto.ts for the warm-up). LinkedIn bans automated
- * commenting and publishes no safe numbers, so these are small on purpose.
+ * commenting and publishes no safe numbers, so comments go one at a time with random gaps and stop at 30 a day.
  */
 export const COMMENT_CAPS = {
-  /** comments posted from a student's account in one of their days */
-  perDay: 5,
-  /** ... in the first two weeks after the first one */
-  perDayFirstTwoWeeks: 3,
-  firstWeeksDays: 14,
+  /** comments posted from a student's account in one of their days, sent by hand and by autopilot together */
+  perDay: 30,
   /** any two comments of one student are at least this far apart, and up to `jitterSeconds` more at random */
   minGapSeconds: 8 * 60,
   jitterSeconds: 12 * 60,
@@ -25,21 +22,21 @@ export const COMMENT_CAPS = {
   minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
   searchesPerLook: 4,
-  looksPerDay: 3,
-  draftsPerLook: 6,
+  looksPerDay: 4,
+  draftsPerLook: 10,
   /** a ready post nobody acted on goes stale after this many days */
   readyDays: 6,
   /** a failed post is tried once more */
   maxAttempts: 2,
 } as const;
 
-/** How many comments a student may post today: the lower of their own cap and the safe one for how long they have used it. */
-export function allowedToday(o: { settingsCap: number; firstPostedAt?: Date | null; now: Date }): number {
-  const young =
-    !o.firstPostedAt ||
-    o.now.getTime() - o.firstPostedAt.getTime() < COMMENT_CAPS.firstWeeksDays * 86_400_000;
-  const safe = young ? COMMENT_CAPS.perDayFirstTwoWeeks : COMMENT_CAPS.perDay;
-  return Math.max(0, Math.min(o.settingsCap, safe));
+/**
+ * How many comments a student may post today, by hand and by autopilot together: 30. Autopilot also stops at the
+ * student's own number when they set a lower one.
+ */
+export function allowedToday(o: { settingsCap: number; by?: 'auto' | 'user' }): number {
+  if (o.by !== 'auto') return COMMENT_CAPS.perDay;
+  return Math.max(0, Math.min(o.settingsCap, COMMENT_CAPS.perDay));
 }
 
 /** When the next comment may go: after the last one by the gap and a random extra. */

@@ -134,6 +134,8 @@ export interface CommentCard {
   /** what kind of post it is: someone hiring, or someone at a company the student wants, talking about their work */
   kind?: 'hiring' | 'insider';
   ask: CommentAsk;
+  /** a recruiter's event for students (a fair, an info session, a coffee chat) */
+  event?: boolean;
   summary: string;
   /** the post's own words, shown behind "Read the post" */
   body: string;
@@ -153,6 +155,8 @@ export interface CommentCard {
   /** auto mode: when it is due */
   dueAt?: string;
   postedAtOrbit?: string;
+  /** the student's own focus words this post matched, as they wrote them (a reason it is in the feed) */
+  matched?: string;
   /** a private message to the author, drafted with the comment (at most COMMENT_DM_MAX_CHARS) */
   dmDraft?: string;
   /** the message to the author, once the student sent it */
@@ -209,7 +213,15 @@ export type CommentsActRequest =
   /** the student pasted it into LinkedIn themselves */
   | { id: string; act: 'copied'; text: string }
   /** a private message to the post's author, from the student's own LinkedIn; on success they join the pipeline */
-  | { id: string; act: 'dm'; text: string };
+  | { id: string; act: 'dm'; text: string }
+  /** another version of the drafted comment, written the way `style` says; `text` is the comment as it stands now */
+  | { id: string; act: 'redraft'; style: CommentRedraftStyle; text?: string };
+
+/** The one-tap ways to rewrite a drafted comment. */
+export const COMMENT_REDRAFT_STYLES = ['shorter', 'warmer', 'question', 'fresh'] as const;
+export type CommentRedraftStyle = (typeof COMMENT_REDRAFT_STYLES)[number];
+/** How many rewrites one student may ask for in an hour (each is one call to the writer). */
+export const COMMENT_REDRAFTS_PER_HOUR = 30;
 export interface CommentsActResponse {
   card: CommentCard;
   /** a refusal in plain words: nothing was posted */

@@ -192,6 +192,8 @@ export function AppShell() {
   // the room the screen has, so a wide screen shows more at once instead of margins
   const reading = /^\/(settings|notes)(\/|$)/.test(pathname);
   const focused = /^\/(people|companies)\/[^/]+/.test(pathname);
+  // a feed of white cards reads best on a soft grey page, as LinkedIn's and Nextdoor's do
+  const tinted = pathname === '/comments';
   const isChat = pathname === '/';
   const engine = useChatEngine();
   const chat = useMemo(() => threadActions(engine), [engine]);
@@ -646,7 +648,8 @@ export function AppShell() {
         <main
           ref={mainRef}
           className={cx(
-            'flex-1 min-h-0 bg-page outline-none',
+            'flex-1 min-h-0 outline-none',
+            tinted ? 'bg-canvas-2' : 'bg-page',
             isChat ? 'overflow-hidden' : 'overflow-y-auto scroll-thin',
           )}
         >

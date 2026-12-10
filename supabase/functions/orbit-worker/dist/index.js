@@ -37503,11 +37503,8 @@ function cadenceUser(config) {
 
 // packages/core/src/comments/caps.ts
 var COMMENT_CAPS = {
-  /** comments posted from a student's account in one of their days */
-  perDay: 5,
-  /** ... in the first two weeks after the first one */
-  perDayFirstTwoWeeks: 3,
-  firstWeeksDays: 14,
+  /** comments posted from a student's account in one of their days, sent by hand and by autopilot together */
+  perDay: 30,
   /** any two comments of one student are at least this far apart, and up to `jitterSeconds` more at random */
   minGapSeconds: 8 * 60,
   jitterSeconds: 12 * 60,
@@ -37525,17 +37522,16 @@ var COMMENT_CAPS = {
   minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
   searchesPerLook: 4,
-  looksPerDay: 3,
-  draftsPerLook: 6,
+  looksPerDay: 4,
+  draftsPerLook: 10,
   /** a ready post nobody acted on goes stale after this many days */
   readyDays: 6,
   /** a failed post is tried once more */
   maxAttempts: 2
 };
 function allowedToday(o) {
-  const young = !o.firstPostedAt || o.now.getTime() - o.firstPostedAt.getTime() < COMMENT_CAPS.firstWeeksDays * 864e5;
-  const safe = young ? COMMENT_CAPS.perDayFirstTwoWeeks : COMMENT_CAPS.perDay;
-  return Math.max(0, Math.min(o.settingsCap, safe));
+  if (o.by !== "auto") return COMMENT_CAPS.perDay;
+  return Math.max(0, Math.min(o.settingsCap, COMMENT_CAPS.perDay));
 }
 function nextGap(random = Math.random) {
   return (COMMENT_CAPS.minGapSeconds + Math.floor(random() * COMMENT_CAPS.jitterSeconds)) * 1e3;
@@ -37544,13 +37540,33 @@ function nextGap(random = Math.random) {
 // packages/core/src/comments/checks.ts
 var COMMENT_MIN_WORDS = 8;
 var COMMENT_MAX_WORDS = 70;
-var COMMENT_TARGET_WORDS = 45;
+var COMMENT_DRAFT_MAX_WORDS = 35;
 var COMMENT_MAX_CHARS = 1250;
 var COMMENT_DM_MAX_CHARS = 300;
 var EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
 var PRAISE = /\b(great post|love this|inspiring|insightful|thanks for sharing|thank you for sharing|amazing opportunity|incredible opportunity|fantastic opportunity|exciting opportunity|dream (?:job|company|role)|passionate about|perfect fit|would love the opportunity|i(?:'|’)?d love the opportunity|excited to apply|very interested|highly interested|great initiative|congrats)\b/i;
 var FALSE_CLAIM = /\b(i (?:have |already |just )?(?:applied|sent (?:you )?(?:my|a)|messaged|dm(?:'|’)?d|dmed|emailed|submitted|reached out)|i was referred|my application|i(?:'|’)?ve applied|i(?:'|’)?ve sent)\b/i;
 var PROMISE = /\b(i(?:'|’)?ll|i will|let me)\s+(?:send|dm|message|drop|share|email)\b/i;
+var AI_TELLS = [
+  [/\b(?:is|was) the (?:part|bit|piece|detail|one) (?:i(?:'|’)?d|i would|i)\b/i, "is the part I would"],
+  [/\bthe (?:part|bit|detail) that (?:stands out|caught|grabbed|got)\b/i, "the part that stands out"],
+  [/\b(?:caught|grabbed) my (?:eye|attention)\b/i, "caught my eye"],
+  [/\bstands? out\b/i, "stands out"],
+  [/\bpoke at\b/i, "poke at"],
+  [/\bi keep (?:thinking|coming back)\b/i, "I keep thinking about"],
+  [/\b(?:i(?:'|’)?m |i am |so )?curious\b/i, "curious"],
+  [
+    /\b(?:fascinating|resonates?|game[- ]?changer|delve|dive into|deep dive|navigat(?:e|ing)|landscape|seamless(?:ly)?|robust|leverag(?:e|ing)|testament|underscores?|nuanced?|intriguing|compelling|pivotal|realm)\b/i,
+    "a word models overuse"
+  ],
+  [/\bthe real (?:question|challenge|test)\b/i, "the real question"],
+  [/\bnot just\b[^.?]*\bbut\b/i, "not just X but Y"],
+  [/\b(?:love|loved|like) how\b/i, "love how"],
+  [/[;:]/, "a colon or semicolon"]
+];
+function aiTells(text5) {
+  return AI_TELLS.filter(([re]) => re.test(text5)).map(([, name]) => name);
+}
 function tidyComment(text5) {
   return text5.replace(/^["“”'`]+|["“”'`]+$/g, "").replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\.{2,}/g, ".").replace(/\s+/g, " ").trim();
 }
@@ -37637,7 +37653,10 @@ var YEARS_LIVE = /\b(2027|2028)\b/;
 var SEASON_LIVE = /\b(summer|spring|winter|fall|autumn)\s+(?:of\s+)?(2027|2028)\b|\b(2027|2028)\s+(summer|spring|winter|fall)\b|\bclass of (2027|2028)\b|\bcohort 202[78]\b/i;
 var SEASON_DEAD = /\b(summer|spring|fall|autumn|winter)\s+(?:of\s+)?(2024|2025|2026)\b|\bclass of (2024|2025|2026)\b/i;
 var CANDIDATE = /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking)\b|\bi am (?:currently )?(?:looking|searching|seeking)\b|\bseeking (?:an? )?(?:internship|opportunit|role|position|placement|summer)|\blooking for (?:an? |my )?(?:\w+\s+){0,3}(?:internship|placement|opportunit|role|position|co-?op)\b|\bcalling on my network\b|\bany(?:one)? (?:hiring|know of|have|aware)|\bplease (?:refer|help|share)|\bmy (?:last|first) day\b|\bi (?:just )?(?:got|received|accepted|landed|secured)\b|\bthrilled to (?:announce|share) that i|\bhappy to announce that i)/i;
-var BAIT = /(comment\s*["'“”‘’]?[\w .+-]{1,24}["'“”‘’]?\s*(?:and|&|to)\s*(?:i(?:'|’)?ll|i will|get|receive)\s*(?:send|dm|share|drop)|comment (?:your|ur) (?:email|id|mail)|topmate|waitlist|\bfollow (?:me|my page|this page)\b|\brepost (?:this|to)\b|\blpa\b|\bctc\b|\bpackage of\b|\bfree (?:resume|template|course|pdf|guide)\b|started hiring yesterday|link in (?:my )?bio|join (?:my|our) (?:telegram|whatsapp|discord) (?:group|channel)|t\.me\/|wa\.me\/|chat\.whatsapp\.com)/i;
+var BAIT = /(topmate|waitlist|\bfollow (?:me|my page|this page)\b|\brepost (?:this|to)\b|♻️|\blpa\b|\bctc\b|\bpackage of\b|\bfree (?:resume|template|course|pdf|guide)\b|\b(?:guide|template|pdf|cheat ?sheet|roadmap|notes|interview questions|list of (?:companies|jobs))\b[^.]{0,40}\b(?:comment|drop|dm)\b|\b(?:comment|drop|dm)\b[^.]{0,40}\b(?:guide|template|pdf|cheat ?sheet|roadmap|interview questions|list of (?:companies|jobs))\b|started hiring yesterday|link in (?:my )?bio|join (?:my|our) (?:telegram|whatsapp|discord) (?:group|channel)|t\.me\/|wa\.me\/|chat\.whatsapp\.com|\b(?:faang|maang)\b|top (?:mncs|companies) (?:are )?hiring|urgent(?:ly)? hiring|\bguaranteed\b|100% placement|registration fee|(?:connect|follow) (?:with )?me (?:so|to) (?:i can|receive|get))/i;
+var COMMENT_BAIT = /comment\s*["'“”‘’]?[\w .+-]{1,24}["'“”‘’]?\s*(?:and|&|to)\s*(?:i(?:'|’)?ll|i will|get|receive)\s*(?:send|dm|share|drop|reach out|message)|(?:comment|drop|share|leave|post)\s+(?:your|ur)\s+(?:e-?mail|mail|email id|id|cv|resume)\b|\bcomment\s*["'“”‘’]?interested["'“”‘’]?/i;
+var APPLY_PATH = /(greenhouse\.io|lever\.co|myworkdayjobs\.com|ashbyhq\.com|smartrecruiters\.com|icims\.com|jobvite\.com|workable\.com|\bcareers?\.|\bjobs\.|lnkd\.in|\b(?:req(?:uisition)?|job)\s*(?:id|#|number)\s*[:#]?\s*[a-z0-9-]{4,}|\bapply (?:here|at|via|through|now|below|on)\b|application link|link (?:is )?(?:in|below))/i;
+var EVENT = /\b(career fair|job fair|info(?:rmation)? sessions?|campus (?:visit|tour|event)|coffee chats?|office hours|recruiting event|meet (?:the|our) team|i(?:'|’)?ll be at|we(?:'|’)?ll be at|see you at|stop by (?:our|the) booth|virtual (?:event|session))\b/i;
 var ADVICE = /\b(how to (?:land|get|find|crack|ace|build)|tips? (?:for|to|on)|(?:\d+|three|five|seven|ten) (?:tips|ways|mistakes|lessons|things)|hiring (?:season )?starts? in|my (?:advice|journey|story)|lessons? (?:i|from)|here(?:'|’)?s (?:how|what|why)|stop (?:doing|applying)|unpopular opinion)\b/i;
 var ROLE_WORDS = [
   [
@@ -37687,6 +37706,7 @@ function headlineCompany(headline) {
   const at2 = /(?:\bat\b|@)\s+([A-Z][\w&.\- ]{1,40})/.exec(headline);
   return at2 ? { company: at2[1].trim() } : {};
 }
+var RECRUITER_HEAD = /\b(recruit(?:er|ing|ment)|talent acquisition|talent partner|university (?:relations|recruiting)|campus|early careers?|hiring manager|manager|director|head of|founder|co-?founder|cto|ceo|vp)\b/i;
 var HIRER = /\b(recruit(?:er|ing|ment)|talent|sourcer|campus|university relations|people|hr|human resources|hiring manager|manager|director|head of|lead|vp|vice president|founder|co-?founder|ceo|cto|coo|chief|principal|staff|senior|sr\.?|engineer|scientist|partner|professor)\b/i;
 var drop2 = (why, ask, signals = {}) => ({
   keep: false,
@@ -37698,6 +37718,7 @@ var drop2 = (why, ask, signals = {}) => ({
 });
 function askOf(text5) {
   if (REFER.test(text5)) return "refer";
+  if (COMMENT_BAIT.test(text5)) return "comment";
   if (DM.test(text5)) return "dm";
   if (APPLY.test(text5)) return "apply";
   if (COMMENT_ASK.test(text5)) return "comment";
@@ -37718,6 +37739,8 @@ function summaryOf(text5, ask) {
     comment: "Asks for a comment.",
     none: ""
   };
+  if (!HIRING.test(text5) && EVENT.test(text5))
+    return [`Recruiting event for ${level === "early-career" ? "students" : `${level}s`}.`, tail[ask]].filter(Boolean).join(" ");
   return [hire + ".", tail[ask]].filter(Boolean).join(" ");
 }
 function judgeHiring(c, o) {
@@ -37737,17 +37760,30 @@ function judgeHiring(c, o) {
   if (BAIT.test(text5)) return drop2("bait", ask);
   const hiring = HIRING.test(text5);
   const early = EARLY2.test(text5);
+  const recruiter = !!c.author.headline && RECRUITER_HEAD.test(c.author.headline);
+  const event = !hiring && early && recruiter && EVENT.test(text5);
+  const commentAsk = COMMENT_BAIT.test(text5);
+  if (commentAsk && !(hiring && early && recruiter && (APPLY_PATH.test(text5) || SEASON_LIVE.test(text5))))
+    return drop2("bait", ask);
   if (CANDIDATE.test(text5) && !/\b(we(?:'|’)?re|we are|my team|our team|i(?:'|’)?m hiring)\b/i.test(text5))
     return drop2("candidate", ask);
   if (ADVICE.test(text5) && !hiring) return drop2("advice", ask);
   if (SEASON_DEAD.test(text5) && !SEASON_LIVE.test(text5) && !YEARS_LIVE.test(text5)) return drop2("stale", ask);
-  if (!hiring) return drop2("no_signal", ask);
+  if (!hiring && !event) return drop2("no_signal", ask);
   if (!early) return drop2("not_early_career", ask);
   if (c.author.company && !TEAM_VOICE.test(text5) && !DM.test(text5) && !REFER.test(text5))
     return drop2("company_page", ask);
   let score = 30;
-  signals.hiring = true;
+  if (hiring) signals.hiring = true;
   signals.early = true;
+  if (event) {
+    score += 6;
+    signals.event = true;
+  }
+  if (commentAsk) {
+    score += 6;
+    signals.commentAsk = true;
+  }
   if (SEASON_LIVE.test(text5)) {
     score += 12;
     signals.season = true;
@@ -37852,7 +37888,7 @@ function judgeInsider(c, o, target) {
   if (there === "elsewhere") return drop2("not_there", ask, signals);
   if (text5.length < COMMENT_CAPS.minInsiderChars) return drop2("short", ask, signals);
   if (OPEN_TO_WORK.test(text5)) return drop2("candidate", ask, signals);
-  if (BAIT.test(text5)) return drop2("bait", ask, signals);
+  if (BAIT.test(text5) || COMMENT_BAIT.test(text5)) return drop2("bait", ask, signals);
   const at2 = c.at ? new Date(c.at) : postedAtFromActivityId(c.activityId) ?? void 0;
   const ageDays = at2 ? (o.now.getTime() - at2.getTime()) / DAY13 : void 0;
   let score = 34 + 14;
@@ -38001,7 +38037,9 @@ var COMMENT_SEARCHES = [
   `"university recruiting" 2027 hiring`,
   `"link in comments" internship 2027 hiring`,
   `"fall 2027" internship hiring`,
-  `"now hiring" "early career" 2027`
+  `"now hiring" "early career" 2027`,
+  `"career fair" OR "info session" internship 2027 recruiter`,
+  `"comment" "interested" internship 2027 "apply"`
 ];
 function searchesFor(look, focus, n = COMMENT_CAPS.searchesPerLook) {
   const out = [];
@@ -38464,7 +38502,7 @@ async function countCall(db2, accountId, kind) {
     () => void 0
   );
 }
-var MANUAL_FLOOR_MS = 13e3;
+var MANUAL_FLOOR_MS = 3e4;
 var TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
 var failWords = (f) => {
   if (f.kind === "account") return "LinkedIn needs you to sign in again before Orbit can comment.";
@@ -38534,11 +38572,7 @@ async function postComment(s, userId, id, o) {
     select count(*) filter (where posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
            min(posted_at_ts) as first, max(posted_at_ts) as last
       from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted'`;
-  const allowed2 = allowedToday({
-    settingsCap: settings.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now
-  });
+  const allowed2 = allowedToday({ settingsCap: settings.dailyCap, by: o.by });
   if ((c?.today ?? 0) >= allowed2)
     return {
       ok: false,
@@ -38645,6 +38679,21 @@ var schema = z7.object({
   /** the private message to the author; an older answer without one still gives its comment */
   dm: z7.string().optional()
 });
+var SOUND = [
+  "- short: 8 to 30 words, most often 12 to 22. One or two sentences. Shorter beats longer every time;",
+  "- sounds like a real person typing fast under a post: everyday words, contractions, a fragment is fine. Not polished, not a mini essay;",
+  "- reacts to one thing in the post in your own plain words; do not repeat the post's jargon back at the author or summarize it;",
+  "- vary the shape from <recent>: sometimes just a quick opinion or reaction, sometimes a short question, sometimes a small link to something the student did. At most one question, and only when it is a real one; many comments have none;",
+  `- never the phrases that mark a comment as AI-written: "is the part I'd poke at", "the part that stands out", "caught my eye", "stands out", "I'm curious", "curious how", "I keep thinking about", "fascinating", "resonates", "game changer", "dive into", "navigate", "landscape", "seamless", "robust", "leverage", "the real question", "not just X but Y", "love how", lists of three, colons, semicolons;`,
+  '- when the post asks readers to comment "interested" or drop their email, never do that and never write an email address: say one real thing about the role or team instead, so the comment stands out from the pile;',
+  '- shapes that read as human (for the feel only, never copy the words): "Running this on a laptop is wild. What did you have to cut to keep it fast?" / "Equal votes for students is bold. Who covers it when a student-run budget goes over?" / "Did not expect packaging to be the hard part, but real boxes are messy so it makes sense.";'
+];
+var REDRAFT_ASKS = {
+  shorter: "This is a rewrite of <current>. Make it shorter: one sentence if it can be, under 15 words, keeping its one best point.",
+  warmer: "This is a rewrite of <current>. Make it warmer and more personal: still specific to the post, still no flattery or stock phrases, as a friendly student would type it.",
+  question: "This is a rewrite of <current>. End it with one sharp question about the work that the author would enjoy answering, and that the post does not already answer.",
+  fresh: "Write a completely different comment from <current>: a different angle on the post, a different opener, different words."
+};
 function commentSystem(first, ask, rule, kind = "hiring", company) {
   if (kind === "insider") return insiderSystem(first, ask, rule, company);
   const askLine = {
@@ -38657,15 +38706,15 @@ function commentSystem(first, ask, rule, kind = "hiring", company) {
   return [
     `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
     "The comment:",
-    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
-    `- names something specific the post says (the team, the problem, the role, the stack) so it would make no sense under any other post;`,
+    ...SOUND,
+    `- names something specific the post says (the team, the problem, the role) so it would make no sense under any other post;`,
     `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on this post; never invents a project, grade, company, number or year;`,
-    "- may ask one real question about the work, the kind the poster would enjoy answering (what the first month looks like, what the team is stuck on), never one the post already answers;",
-    `- sounds like a student typing under a post, not a cover letter: casual, contractions, two or three short sentences. It is often the first thing the poster sees from ${first}, and a later message will point back to it, so it should be worth remembering;`,
+    "- a question, when there is one, is about the work and the poster would enjoy answering it, never one the post already answers;",
+    `- it is often the first thing the poster sees from ${first}, so it should sound like a sharp, friendly student, never a cover letter;`,
     '- no flattery and no stock phrases: never "great post", "love this", "excited", "passionate", "dream company", "perfect fit", "thanks for sharing", "I would love the opportunity", "this is a great opportunity", and never a bare "interested" as its point;',
     `- never says ${first} applied, was referred, or already messaged anyone;`,
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
-    "- matches <voice> for contractions and sentence length; the opener must differ from <recent>.",
+    "- matches <voice> for contractions; the opener and the shape must differ from <recent>.",
     askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
     `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
@@ -38677,15 +38726,14 @@ function insiderSystem(first, ask, rule, company) {
   return [
     `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at2}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
     "The comment:",
-    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
-    "- engages with the substance: picks one specific thing the post says (a decision, a number, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one sharp question the author would enjoy answering, never one the post already answers;",
+    ...SOUND,
+    "- engages with the substance: picks one specific thing the post says (a decision, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one short question the author would enjoy answering, never one the post already answers;",
     "- would make no sense under any other post;",
     `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
     `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says ${first} wants to work there: the comment is about their work, and that is what makes it remembered;`,
-    `- sounds like a curious student typing under a post: casual, contractions, two or three short sentences;`,
     '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
-    "- matches <voice> for contractions and sentence length; the opener must differ from <recent>.",
+    "- matches <voice> for contractions; the opener and the shape must differ from <recent>.",
     ask === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
     "If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.",
     `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
@@ -38695,25 +38743,51 @@ function insiderSystem(first, ask, rule, company) {
 async function writeComment(claude, o) {
   if (!claude.configured) return { note: "no_writer" };
   const fence = makeFence();
-  const r = await claude.structured({
-    task: "comment_write",
-    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
-    user: [
-      `<student>
+  const system = [
+    commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
+    o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""
+  ].filter(Boolean).join("\n");
+  const user = [
+    `<student>
 ${o.student.slice(0, STUDENT_CHARS)}
 </student>`,
-      `<voice>
+    `<voice>
 ${o.voice}
 </voice>`,
-      `<recent>
+    `<recent>
 ${o.recent.slice(0, RECENT_SEEN).join("\n") || "(none yet)"}
 </recent>`,
-      fence.wrap("author", [o.authorName, o.authorHeadline ?? ""].filter(Boolean).join(", ")),
-      fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))
-    ].join("\n"),
+    fence.wrap("author", [o.authorName, o.authorHeadline ?? ""].filter(Boolean).join(", ")),
+    fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS)),
+    // the comment as the student has it now: their own words, so not fenced like the post
+    ...o.redraft ? [`<current>
+${o.redraft.current.slice(0, 1200) || "(empty)"}
+</current>`] : []
+  ].join("\n");
+  const ask = (extra) => claude.structured({
+    task: "comment_write",
+    system: extra ? `${system}
+${extra}` : system,
+    user,
     schema,
     userId: o.userId
   });
+  let r = await ask();
+  if (r.ok && !r.data.skip) {
+    const tells = aiTells(r.data.comment);
+    const long = commentWords(r.data.comment) > COMMENT_DRAFT_MAX_WORDS;
+    if (tells.length || long) {
+      const again = await ask(
+        [
+          `Your last comment read as written by a machine: "${r.data.comment.slice(0, 600)}"`,
+          long ? `It was too long: keep it under ${COMMENT_DRAFT_MAX_WORDS - 10} words.` : "",
+          tells.length ? `It used: ${tells.join(", ")}. Use none of these.` : "",
+          "Write it again, shorter and plainer, the way a person would type it."
+        ].filter(Boolean).join(" ")
+      );
+      if (again.ok && !again.data.skip && again.data.comment.trim()) r = again;
+    }
+  }
   if (!r.ok) return { note: "writer_failed" };
   if (r.data.skip) return { note: "no_fit" };
   const comment = tidyComment(r.data.comment);
@@ -38955,6 +39029,7 @@ function bestCompany(name, items) {
     return n.startsWith(`${k} `) && n.slice(k.length + 1).split(" ").every((w) => SUFFIX.test(w));
   });
 }
+var DRAFT_AT_ONCE = 3;
 async function draftSome(s, userId, user, auto, limit2 = COMMENT_CAPS.draftsPerLook, done2) {
   const { db: db2 } = s;
   const now = s.now();
@@ -38974,42 +39049,50 @@ async function draftSome(s, userId, user, auto, limit2 = COMMENT_CAPS.draftsPerL
     select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
   let lastAt = last?.at ? new Date(last.at) : null;
-  for (const p2 of todo) {
-    const ask = p2.signals.ask ?? "none";
-    const w = await writeComment(s.claude, {
-      userId,
-      studentFirstName: userFirstName(user),
-      student,
-      voice,
-      authorName: p2.author_name,
-      authorHeadline: p2.author_headline,
-      postText: p2.body,
-      ask,
-      recent,
-      kind: p2.kind ?? "hiring",
-      company: p2.author_company
-    });
-    if (w.comment) {
-      let due = null;
-      if (auto) {
-        due = nextAutoSlot(now, lastAt, s.random);
-        lastAt = due;
+  for (let i = 0; i < todo.length; i += DRAFT_AT_ONCE) {
+    const batch = todo.slice(i, i + DRAFT_AT_ONCE);
+    const seen = [...recent];
+    const words9 = await Promise.all(
+      batch.map(
+        (p2) => writeComment(s.claude, {
+          userId,
+          studentFirstName: userFirstName(user),
+          student,
+          voice,
+          authorName: p2.author_name,
+          authorHeadline: p2.author_headline,
+          postText: p2.body,
+          ask: p2.signals.ask ?? "none",
+          recent: seen,
+          kind: p2.kind ?? "hiring",
+          company: p2.author_company
+        }).catch(() => ({ note: "writer_failed" }))
+      )
+    );
+    for (const [j, p2] of batch.entries()) {
+      const w = words9[j];
+      if (w.comment) {
+        let due = null;
+        if (auto) {
+          due = nextAutoSlot(now, lastAt, s.random);
+          lastAt = due;
+        }
+        await db2.sql`
+          update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
+                 dm_draft = ${w.dm ?? null}
+           where id = ${p2.id}::uuid and status = 'new'`;
+        recent.unshift(w.comment);
+        drafted++;
+        done2?.push(p2.id);
+      } else if (w.note === "no_fit") {
+        await db2.sql`
+          update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
+           where id = ${p2.id}::uuid and status = 'new'`;
+      } else {
+        await db2.sql`
+          update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
+           where id = ${p2.id}::uuid and status = 'new'`;
       }
-      await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
-               dm_draft = ${w.dm ?? null}
-         where id = ${p2.id}::uuid and status = 'new'`;
-      recent.unshift(w.comment);
-      drafted++;
-      done2?.push(p2.id);
-    } else if (w.note === "no_fit") {
-      await db2.sql`
-        update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
-         where id = ${p2.id}::uuid and status = 'new'`;
-    } else {
-      await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
-         where id = ${p2.id}::uuid and status = 'new'`;
     }
   }
   return drafted;

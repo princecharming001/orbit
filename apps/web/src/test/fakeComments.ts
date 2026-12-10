@@ -35,6 +35,18 @@ export interface FakeComments {
   moreLooking?: boolean;
   /** an older server, with no /comments/more */
   moreMissing?: boolean;
+  /** a rewrite is refused with these words (the draft stays) */
+  refuseRedraft?: string;
+}
+
+/** What the fake writer gives for each one-tap rewrite of `text`. */
+export function fakeRedraft(style: string, text: string): string {
+  const first = (text.split(/(?<=[.?])\s+/)[0] ?? text).trim();
+  if (style === 'shorter') return first;
+  if (style === 'warmer') return `Really liked this. ${first}`;
+  if (style === 'question')
+    return `${first.replace(/[.?]$/, '')}. What does the first month look like for an intern?`;
+  return 'A different take: how does the team decide what an intern owns in their first few weeks?';
 }
 
 let seq = 0;
@@ -62,7 +74,7 @@ export function commentCard(over: Partial<CommentCard> = {}): CommentCard {
 export function createFakeComments(): FakeComments {
   return {
     cards: [],
-    settings: { mode: 'review', dailyCap: 5, paused: false, focus: '' },
+    settings: { mode: 'review', dailyCap: 30, paused: false, focus: '' },
     arriving: [],
     calls: [],
     more: [],
@@ -115,7 +127,7 @@ export function handleComments(
         skipped: n('skipped'),
         posted: n('posted'),
         postedToday: today,
-        leftToday: Math.max(0, Math.min(s.settings.dailyCap, 3) - today),
+        leftToday: Math.max(0, COMMENT_CAPS.perDay - today),
       },
       ...(nextCursor ? { nextCursor } : {}),
       ...(s.lastLook ? { lastLook: s.lastLook } : {}),
@@ -148,6 +160,9 @@ export function handleComments(
         return ok({ card: c, problem: s.refuseDm });
       }
       c.dm = { status: 'sent', text: b.text.trim(), at: now.toISOString() };
+    } else if (b.act === 'redraft') {
+      if (s.refuseRedraft) return ok({ card: c, problem: s.refuseRedraft });
+      c.draft = fakeRedraft(b.style, b.text ?? c.draft ?? '');
     } else if (b.act === 'copied') {
       c.status = 'posted';
       c.final = b.text;
@@ -171,7 +186,7 @@ export function handleComments(
     }
     if (typeof body.dailyCap === 'number') {
       if (!Number.isInteger(body.dailyCap) || body.dailyCap < 1 || body.dailyCap > COMMENT_CAPS.perDay)
-        return { status: 400, body: { error: { code: 'bad_request', message: 'dailyCap is 1 to 5' } } };
+        return { status: 400, body: { error: { code: 'bad_request', message: 'dailyCap is 1 to 30' } } };
       s.settings.dailyCap = body.dailyCap;
     }
     return ok({ settings: s.settings });

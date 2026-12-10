@@ -1100,11 +1100,8 @@ async function sourceIsOn(db2, userId, source, envList = []) {
 
 // packages/core/src/comments/caps.ts
 var COMMENT_CAPS = {
-  /** comments posted from a student's account in one of their days */
-  perDay: 5,
-  /** ... in the first two weeks after the first one */
-  perDayFirstTwoWeeks: 3,
-  firstWeeksDays: 14,
+  /** comments posted from a student's account in one of their days, sent by hand and by autopilot together */
+  perDay: 30,
   /** any two comments of one student are at least this far apart, and up to `jitterSeconds` more at random */
   minGapSeconds: 8 * 60,
   jitterSeconds: 12 * 60,
@@ -1122,8 +1119,8 @@ var COMMENT_CAPS = {
   minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
   searchesPerLook: 4,
-  looksPerDay: 3,
-  draftsPerLook: 6,
+  looksPerDay: 4,
+  draftsPerLook: 10,
   /** a ready post nobody acted on goes stale after this many days */
   readyDays: 6,
   /** a failed post is tried once more */

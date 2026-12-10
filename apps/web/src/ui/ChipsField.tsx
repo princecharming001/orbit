@@ -33,6 +33,7 @@ export function ChipsField({
   check,
   addOnBlur,
   label,
+  compact,
 }: {
   id?: string;
   values: string[];
@@ -48,6 +49,8 @@ export function ChipsField({
   addOnBlur?: boolean;
   /** the box's name for screen readers, when no label points at it */
   label?: string;
+  /** small tags and a quiet "Add" with no rule under it, for a field inside a panel (Comments' focus) */
+  compact?: boolean;
 }) {
   const [draft, setDraft] = useState('');
   // a word on what was left out, until the next keystroke
@@ -87,20 +90,33 @@ export function ChipsField({
   return (
     <div>
       <div
-        className="flex flex-wrap items-center gap-x-1.5 gap-y-1.5 border-b border-line py-1.5 transition-colors focus-within:border-ink hover:border-[#cfccc6]"
+        className={cx(
+          'flex flex-wrap items-center',
+          compact
+            ? 'gap-1.5 py-0.5'
+            : 'gap-x-1.5 gap-y-1.5 border-b border-line py-1.5 transition-colors focus-within:border-ink hover:border-[#cfccc6]',
+        )}
         data-testid={testId}
       >
         {values.map((v) => (
           <span
             key={v}
-            className="group inline-flex h-7 items-center gap-1 rounded-full bg-canvas-2 pl-2.5 pr-1 text-[13px] text-ink"
+            className={cx(
+              'group inline-flex items-center text-ink',
+              compact
+                ? 'h-6 gap-0.5 rounded-[5px] border border-line bg-canvas pl-2 pr-0.5 text-[12.5px]'
+                : 'h-7 gap-1 rounded-full bg-canvas-2 pl-2.5 pr-1 text-[13px]',
+            )}
             data-testid={testId ? `${testId}-chip` : undefined}
           >
             {v}
             <button
               type="button"
               onClick={() => remove(v)}
-              className="inline-flex h-5 w-5 items-center justify-center rounded-full text-ink-3 hover:bg-line hover:text-ink"
+              className={cx(
+                'inline-flex items-center justify-center text-ink-3 hover:bg-line hover:text-ink',
+                compact ? 'h-[18px] w-[18px] rounded-[4px]' : 'h-5 w-5 rounded-full',
+              )}
               aria-label={`Remove ${v}`}
             >
               <X size={11} strokeWidth={2.25} aria-hidden />
@@ -109,7 +125,7 @@ export function ChipsField({
         ))}
         <Suggest
           id={id}
-          className="min-w-[140px] flex-1"
+          className={compact ? 'min-w-[96px] flex-1' : 'min-w-[140px] flex-1'}
           value={draft}
           onChange={(v) => {
             setNote(undefined);
@@ -121,7 +137,7 @@ export function ChipsField({
           // Enter adds what was typed; a suggestion is taken only once the student chose it (arrow keys, the pointer)
           highlightFirst={false}
           minChars={0}
-          placeholder={values.length ? 'Add another' : placeholder}
+          placeholder={values.length ? (compact ? '+' : 'Add another') : placeholder}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && draft.trim()) {
               // a suggestion the student chose with the arrows is picked by Suggest itself
@@ -139,7 +155,7 @@ export function ChipsField({
             if (addOnBlur && draft.trim()) add(draft);
           }}
           aria-label={label}
-          input={ChipInput}
+          input={compact ? ChipInputSmall : ChipInput}
           data-testid={testId ? `${testId}-input` : undefined}
         />
       </div>
@@ -168,6 +184,22 @@ function ChipInput(props: InputHTMLAttributes<HTMLInputElement>) {
         'h-8 w-full bg-transparent text-[14px] outline-none placeholder:text-[#a59f97]',
         // the settings page's flat style is for whole fields; this box sits inside one
         'settings-chip-input',
+      )}
+    />
+  );
+}
+
+/** The same box at the compact field's size. */
+function ChipInputSmall(props: InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      {...props}
+      className={cx(
+        'settings-chip-input h-6 w-full bg-transparent text-[13px] outline-none',
+        // after the chips the box shows only a plus, a little larger so it reads as the way to add one
+        props.placeholder === '+'
+          ? 'placeholder:text-[17px] placeholder:text-ink-3'
+          : 'placeholder:text-[#a59f97]',
       )}
     />
   );

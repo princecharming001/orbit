@@ -45,12 +45,12 @@ export async function countCall(db: Db, accountId: string, kind: string): Promis
 }
 
 /**
- * A tap never waits for the auto gap. Taps in a row are sent one after another, each 13 to 17 seconds after the last
+ * A tap never waits for the auto gap. Taps in a row are sent one after another, each 30 to 60 seconds after the last
  * (queueComment), so a burst of taps never reaches LinkedIn as a burst; the floor here is the shortest of those.
  */
-const MANUAL_FLOOR_MS = 13_000;
-/** The spacing between comments the student sent in a row: 13 to 17 seconds, never the same twice. */
-export const SEND_SPACING_MS = { min: 13_000, max: 17_000 } as const;
+const MANUAL_FLOOR_MS = 30_000;
+/** The spacing between comments the student sent in a row: 30 to 60 seconds at random, never the same twice. */
+export const SEND_SPACING_MS = { min: 30_000, max: 60_000 } as const;
 /** A post this old is gone from the list and is not commented on any more. */
 const TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
 
@@ -156,11 +156,7 @@ export async function postComment(
     select count(*) filter (where posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
            min(posted_at_ts) as first, max(posted_at_ts) as last
       from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted'`;
-  const allowed = allowedToday({
-    settingsCap: settings.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now,
-  });
+  const allowed = allowedToday({ settingsCap: settings.dailyCap, by: o.by });
   if ((c?.today ?? 0) >= allowed)
     return {
       ok: false,
@@ -270,7 +266,7 @@ export type QueueResult =
 
 /**
  * The student pressed Send: the comment counts as sent from that moment (the card says so), and goes to LinkedIn
- * right away, or 13 to 17 seconds after the one before it when they send several in a row. Everything that can be
+ * right away, or 30 to 60 seconds after the one before it when they send several in a row. Everything that can be
  * known now is checked now (the words, today's allowance counting what is already on its way, one a week per author,
  * the account), so a send that would be refused is refused at the tap, in plain words. postComment checks it all again
  * when its time comes.
@@ -314,11 +310,7 @@ export async function queueComment(
            max(case when status in ('queued','posting') then coalesce(due_at, ${now}::timestamptz) else posted_at_ts end) as last
       from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('posted','queued','posting')`;
-  const allowed = allowedToday({
-    settingsCap: settings.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now,
-  });
+  const allowed = allowedToday({ settingsCap: settings.dailyCap, by: 'user' });
   if ((c?.today ?? 0) >= allowed)
     return {
       ok: false,

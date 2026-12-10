@@ -117,7 +117,7 @@ describe('a post in the feed', () => {
     const card = q('comment-card')!;
     expect(card.textContent).toMatch(/Maya Chen/);
     expect(card.textContent).toMatch(/Engineering Manager at Netflix, hiring ML interns/);
-    expect(card.textContent).toMatch(/3h ago/);
+    expect(card.textContent).toMatch(/·3h/);
     expect(text('comment-ask')).toBe('Wants a DM');
     expect(text('comment-post-body')).toMatch(/We're hiring machine learning interns/);
     expect((q('comment-text') as HTMLTextAreaElement).value).toMatch(
@@ -128,22 +128,27 @@ describe('a post in the feed', () => {
     // the comment is the field itself: no instruction text, and no photo of the student beside it
     expect(card.textContent).not.toMatch(/Tap to edit/);
     expect(q('comment-draft')!.querySelector('img, span.rounded-full')).toBeNull();
-    // the name is the link to their LinkedIn, with LinkedIn's small logo after it, and no separate line for it
-    const name = q('comment-author') as HTMLAnchorElement;
-    expect(name.tagName).toBe('A');
-    expect(name.href).toBe('https://www.linkedin.com/in/maya');
-    expect(name.target).toBe('_blank');
-    expect(name.rel).toBe('noopener noreferrer');
+    // the name opens them in Orbit; LinkedIn's small logo beside it opens their LinkedIn
+    const name = q('comment-author')!;
+    expect(name.tagName).toBe('BUTTON');
     expect(name.textContent).toBe('Maya Chen');
-    expect(q('linkedin-logo', name)).toBeTruthy();
+    const li = q('comment-author-linkedin') as HTMLAnchorElement;
+    expect(li.href).toBe('https://www.linkedin.com/in/maya');
+    expect(li.target).toBe('_blank');
+    expect(li.rel).toBe('noopener noreferrer');
+    expect(q('linkedin-logo', li)).toBeTruthy();
     expect(card.textContent).not.toMatch(/Open on LinkedIn/);
     expect(q('comment-open')).toBeNull();
     // the time opens the post
     const time = q('comment-time') as HTMLAnchorElement;
-    expect(time.textContent).toBe('3h ago');
+    expect(time.textContent).toBe('3h');
     expect(time.href).toBe(api.state.comments.cards[0]!.url);
-    // no tabs, no status line, no Pause
-    expect(document.querySelector('[role="tab"]')).toBeNull();
+    // three tabs, To send open; no status line, no Pause
+    expect([...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual([
+      'To send1',
+      'Sent0',
+      'Skipped0',
+    ]);
     expect(q('comments-status')).toBeNull();
     expect(button('Pause')).toBeUndefined();
   });
@@ -170,12 +175,15 @@ describe('a post in the feed', () => {
     expect(withPhoto!.textContent).toMatch(/MC/);
   });
 
-  it('with no LinkedIn link the name is plain text, with no logo', async () => {
+  it('with no LinkedIn link there is no logo, and the name still opens them in Orbit', async () => {
     api.state.comments.cards = [commentCard({ author: { name: 'Maya Chen' } }), ...several(3)];
     await mount();
-    const name = q('comment-author')!;
-    expect(name.tagName).toBe('SPAN');
-    expect(q('linkedin-logo', name)).toBeNull();
+    const card = q('comment-card')!;
+    expect(q('comment-author-linkedin', card)).toBeNull();
+    await click(q('comment-author', card));
+    await settle(10);
+    const person = (await db.people.toArray()).find((p) => p.displayName === 'Maya Chen');
+    expect(person).toBeTruthy();
   });
 
   it('shows the post’s pictures under its words: one at full width, more in a grid', async () => {
@@ -266,13 +274,13 @@ describe('a post in the feed', () => {
     const card = q('comment-card')!;
     // it reads as sent the moment Send is pressed, before the server has answered
     await act(async () => q('comment-post', card)!.click());
-    expect(text('comment-posted')).toMatch(/Commented on LinkedIn/);
+    expect(text('comment-sending')).toMatch(/Sending/);
     expect(q('comment-post', card)).toBeNull();
     await settle(20);
     expect(calls('/comments/act')).toEqual([{ id: first.id, act: 'post', text: first.draft }]);
-    // the server queued it (it goes a few seconds later): to the student it is sent, the same words and look
+    // the server queued it (it goes out shortly, spaced from the others): the card says it is on its way
     expect(first.status).toBe('queued');
-    expect(text('comment-posted')).toMatch(/Commented on LinkedIn/);
+    expect(text('comment-sending')).toMatch(/Sending/);
     expect(card.dataset.status).toBe('posted');
     expect(text('comment-final')).toMatch(/Which part of the recommendation pipeline/);
     expect(q('comment-skip', card)).toBeNull();
@@ -294,7 +302,7 @@ describe('a post in the feed', () => {
     const box = q('comment-text', card) as HTMLTextAreaElement;
     expect(box.tagName).toBe('TEXTAREA');
     expect(q('comment-draft', card)!.className).toMatch(/cursor-text/);
-    expect(document.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Your comment');
+    expect(document.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Replying to Maya');
     expect(box.value).toMatch(/^Which part of the recommendation pipeline/);
     await type(box, 'The data side or the serving side, which one does the intern own first on your team?');
     await click(q('comment-post', card));
@@ -585,6 +593,173 @@ describe('the feed', () => {
   });
 });
 
+describe('round 3: rewrites, keys, tabs and reasons', () => {
+  it('a rewrite chip puts the new version in the box, and a refusal keeps the words', async () => {
+    api.state.comments.cards = several();
+    await mount();
+    const box = () => q('comment-text') as HTMLTextAreaElement;
+    expect(all('comment-rewrites')).toHaveLength(4);
+    await click(q('comment-rewrite-shorter'));
+    expect(calls('/comments/act').at(-1)).toMatchObject({ act: 'redraft', style: 'shorter' });
+    expect(box().value).toBe(
+      'Which part of the recommendation pipeline will an intern own first, the data side or the serving side?',
+    );
+    await click(q('comment-rewrite-fresh'));
+    expect(box().value).toMatch(/^A different take/);
+    api.state.comments.refuseRedraft = 'That is a lot of rewrites for one hour.';
+    await click(q('comment-rewrite-warmer'));
+    expect(box().value).toMatch(/^A different take/);
+    expect(document.body.textContent).toMatch(/a lot of rewrites/);
+  });
+
+  it('shows the comment length, amber when it is too short to be noticed', async () => {
+    api.state.comments.cards = several();
+    await mount();
+    expect(text('comment-words')).toBe('18 words');
+    await type(q('comment-text') as HTMLTextAreaElement, 'Nice one');
+    expect(text('comment-words')).toBe('2 words');
+    expect(q('comment-words')!.className).toMatch(/text-warn/);
+  });
+
+  it('J moves to the next post, S skips it, and Cmd+Enter in the box sends', async () => {
+    api.state.comments.cards = several(4);
+    await mount();
+    const cards = () => all('comment-card');
+    await press(document.body, 'j');
+    expect(cards()[0]!.dataset.selected).toBe('true');
+    await press(document.body, 'j');
+    expect(cards()[1]!.dataset.selected).toBe('true');
+    await press(document.body, 'k');
+    expect(cards()[0]!.dataset.selected).toBe('true');
+    const id = cards()[0]!.dataset.cardId;
+    await press(document.body, 's');
+    expect(calls('/comments/act').at(-1)).toMatchObject({ id, act: 'skip' });
+    expect(cards()).toHaveLength(3);
+    // the next post is the one the keys act on now
+    expect(cards()[0]!.dataset.selected).toBe('true');
+    const box = q('comment-text', cards()[0]!) as HTMLTextAreaElement;
+    await act(async () => {
+      box.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await settle(20);
+    expect(calls('/comments/act').at(-1)).toMatchObject({ act: 'post' });
+    // a key typed in the box is a letter, not a shortcut
+    await press(q('comment-text', cards()[1]!)!, 's');
+    expect(cards()).toHaveLength(3);
+  });
+
+  it('chips narrow the feed to one kind of post, and the time filter to recent ones', async () => {
+    const hour = 3_600_000;
+    api.state.comments.cards = [
+      commentCard({ ask: 'comment', postedAt: new Date(Date.now() - 2 * hour).toISOString() }),
+      commentCard({ ask: 'dm', postedAt: new Date(Date.now() - 50 * hour).toISOString() }),
+      commentCard({ ask: 'none', event: true, postedAt: new Date(Date.now() - 5 * hour).toISOString() }),
+      commentCard({ ask: 'apply', postedAt: new Date(Date.now() - 30 * hour).toISOString() }),
+    ];
+    await mount();
+    expect(all('comment-card')).toHaveLength(4);
+    expect(text('comments-kind-comment')).toBe('Asks for a comment1');
+    // no post can refer: no chip for it
+    expect(q('comments-kind-refer')).toBeNull();
+    await click(q('comments-kind-comment'));
+    expect(all('comment-card')).toHaveLength(1);
+    expect(q('comment-ask')!.textContent).toBe('Asks for a comment');
+    await click(q('comments-kind-event'));
+    expect(all('comment-card')).toHaveLength(1);
+    expect(q('comment-ask')!.textContent).toBe('Recruiting event');
+    await click(q('comments-kind-all'));
+    const time = q('comments-time') as HTMLSelectElement;
+    await act(async () => {
+      time.value = 'day';
+      time.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(all('comment-card')).toHaveLength(2);
+    await click(q('comments-kind-dm'));
+    expect(q('comments-filtered-empty')).toBeTruthy();
+    await click(q('comments-filtered-empty')!.querySelector('button'));
+    expect(all('comment-card')).toHaveLength(4);
+  });
+
+  it('Cmd+Enter sends the selected post from anywhere on the page, not only from inside its box', async () => {
+    api.state.comments.cards = several(3);
+    await mount();
+    await press(document.body, 'j');
+    const first = all('comment-card')[0]!;
+    expect(first.dataset.selected).toBe('true');
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await settle(20);
+    expect(calls('/comments/act').at(-1)).toMatchObject({ id: first.dataset.cardId, act: 'post' });
+  });
+
+  it('Sent and Skipped are tabs with counts; a skipped post comes back to the feed', async () => {
+    const gone = commentCard({ status: 'skipped', author: { name: 'Lee Park', company: 'Figma' } });
+    const done = commentCard({
+      status: 'posted',
+      final: 'How do interns pick their first project?',
+      postedAtOrbit: new Date().toISOString(),
+    });
+    api.state.comments.cards = [...several(4), gone, done];
+    await mount();
+    const tab = (label: string) =>
+      [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) =>
+        t.textContent?.startsWith(label),
+      );
+    expect(tab('Sent')!.textContent).toBe('Sent1');
+    await click(tab('Sent'));
+    expect(text('comments-posted')).toMatch(/How do interns pick their first project/);
+    await click(tab('Skipped'));
+    expect(text('comments-skipped')).toMatch(/Lee Park/);
+    await click(q('comment-restore'));
+    expect(q('comments-skipped-empty')).toBeTruthy();
+    await click(tab('To send'));
+    expect(all('comment-card')).toHaveLength(5);
+    expect(tab('Skipped')!.textContent).toBe('Skipped0');
+  });
+
+  it('says why a post is here: hiring, fresh, few comments, and the focus it matched', async () => {
+    api.state.comments.cards = [
+      commentCard({
+        kind: 'hiring',
+        comments: 2,
+        matched: 'product',
+        postedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+        author: { name: 'Ana Ruiz', company: 'Stripe' },
+      }),
+      ...several(3).map((c) => ({
+        ...c,
+        comments: 80,
+        postedAt: new Date(Date.now() - 30 * 3_600_000).toISOString(),
+      })),
+    ];
+    await mount();
+    const first = all('comment-card')[0]!;
+    expect([...first.querySelectorAll('[data-testid^="comment-why-"]')].map((c) => c.textContent)).toEqual([
+      'Hiring',
+      'Fresh',
+      'Only 2 comments',
+      'Matches product',
+    ]);
+    expect(q('comment-why-early', all('comment-card')[1]!)).toBeNull();
+    expect(q('comment-why-fresh', all('comment-card')[1]!)).toBeNull();
+  });
+
+  it('a send moves Today and the tab counts at once', async () => {
+    api.state.comments.cards = several(4);
+    await mount();
+    expect(text('comments-today')).toMatch(/0 of 30 sent today/);
+    await click(q('comment-post'));
+    expect(text('comments-today')).toMatch(/1 of 30 sent today/);
+    expect(text('comments-tabs')).toMatch(/To send3/);
+    expect(text('comments-tabs')).toMatch(/Sent1/);
+  });
+});
+
 describe('the focus', () => {
   const input = () => q('comments-focus-input') as HTMLInputElement;
 
@@ -689,9 +864,9 @@ describe('Post for me', () => {
     const slider = q('comments-cap-input') as HTMLInputElement;
     expect(slider.type).toBe('range');
     expect(slider.min).toBe('1');
-    expect(slider.max).toBe('5');
+    expect(slider.max).toBe('30');
     expect(document.querySelector(`label[for="${slider.id}"]`)).toBeTruthy();
-    expect(text('comments-cap-value')).toBe('5');
+    expect(text('comments-cap-value')).toBe('30');
     await type(slider, '2');
     expect(text('comments-cap-value')).toBe('2');
     await act(() => new Promise((r) => setTimeout(r, 600)));

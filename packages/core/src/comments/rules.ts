@@ -77,7 +77,19 @@ const SEASON_DEAD =
 const CANDIDATE =
   /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking)\b|\bi am (?:currently )?(?:looking|searching|seeking)\b|\bseeking (?:an? )?(?:internship|opportunit|role|position|placement|summer)|\blooking for (?:an? |my )?(?:\w+\s+){0,3}(?:internship|placement|opportunit|role|position|co-?op)\b|\bcalling on my network\b|\bany(?:one)? (?:hiring|know of|have|aware)|\bplease (?:refer|help|share)|\bmy (?:last|first) day\b|\bi (?:just )?(?:got|received|accepted|landed|secured)\b|\bthrilled to (?:announce|share) that i|\bhappy to announce that i)/i;
 const BAIT =
-  /(comment\s*["'“”‘’]?[\w .+-]{1,24}["'“”‘’]?\s*(?:and|&|to)\s*(?:i(?:'|’)?ll|i will|get|receive)\s*(?:send|dm|share|drop)|comment (?:your|ur) (?:email|id|mail)|topmate|waitlist|\bfollow (?:me|my page|this page)\b|\brepost (?:this|to)\b|\blpa\b|\bctc\b|\bpackage of\b|\bfree (?:resume|template|course|pdf|guide)\b|started hiring yesterday|link in (?:my )?bio|join (?:my|our) (?:telegram|whatsapp|discord) (?:group|channel)|t\.me\/|wa\.me\/|chat\.whatsapp\.com)/i;
+  /(topmate|waitlist|\bfollow (?:me|my page|this page)\b|\brepost (?:this|to)\b|♻️|\blpa\b|\bctc\b|\bpackage of\b|\bfree (?:resume|template|course|pdf|guide)\b|\b(?:guide|template|pdf|cheat ?sheet|roadmap|notes|interview questions|list of (?:companies|jobs))\b[^.]{0,40}\b(?:comment|drop|dm)\b|\b(?:comment|drop|dm)\b[^.]{0,40}\b(?:guide|template|pdf|cheat ?sheet|roadmap|interview questions|list of (?:companies|jobs))\b|started hiring yesterday|link in (?:my )?bio|join (?:my|our) (?:telegram|whatsapp|discord) (?:group|channel)|t\.me\/|wa\.me\/|chat\.whatsapp\.com|\b(?:faang|maang)\b|top (?:mncs|companies) (?:are )?hiring|urgent(?:ly)? hiring|\bguaranteed\b|100% placement|registration fee|(?:connect|follow) (?:with )?me (?:so|to) (?:i can|receive|get))/i;
+/**
+ * "Comment X and I'll send it" and "drop your email below": engagement bait from most authors, kept only when a
+ * recruiter or hiring manager names a real early-career role and gives a way to apply (`realAsk`).
+ */
+const COMMENT_BAIT =
+  /comment\s*["'“”‘’]?[\w .+-]{1,24}["'“”‘’]?\s*(?:and|&|to)\s*(?:i(?:'|’)?ll|i will|get|receive)\s*(?:send|dm|share|drop|reach out|message)|(?:comment|drop|share|leave|post)\s+(?:your|ur)\s+(?:e-?mail|mail|email id|id|cv|resume)\b|\bcomment\s*["'“”‘’]?interested["'“”‘’]?/i;
+/** A way to apply that a real hiring post gives: a jobs site, a careers page, a job id, or plain words. */
+const APPLY_PATH =
+  /(greenhouse\.io|lever\.co|myworkdayjobs\.com|ashbyhq\.com|smartrecruiters\.com|icims\.com|jobvite\.com|workable\.com|\bcareers?\.|\bjobs\.|lnkd\.in|\b(?:req(?:uisition)?|job)\s*(?:id|#|number)\s*[:#]?\s*[a-z0-9-]{4,}|\bapply (?:here|at|via|through|now|below|on)\b|application link|link (?:is )?(?:in|below))/i;
+/** A recruiting event aimed at students: a fair, an info session, a campus visit, a coffee chat. */
+const EVENT =
+  /\b(career fair|job fair|info(?:rmation)? sessions?|campus (?:visit|tour|event)|coffee chats?|office hours|recruiting event|meet (?:the|our) team|i(?:'|’)?ll be at|we(?:'|’)?ll be at|see you at|stop by (?:our|the) booth|virtual (?:event|session))\b/i;
 const ADVICE =
   /\b(how to (?:land|get|find|crack|ace|build)|tips? (?:for|to|on)|(?:\d+|three|five|seven|ten) (?:tips|ways|mistakes|lessons|things)|hiring (?:season )?starts? in|my (?:advice|journey|story)|lessons? (?:i|from)|here(?:'|’)?s (?:how|what|why)|stop (?:doing|applying)|unpopular opinion)\b/i;
 
@@ -134,6 +146,10 @@ export function headlineCompany(headline: string | undefined | null): { role?: s
   return at ? { company: at[1]!.trim() } : {};
 }
 
+/** A headline of someone who runs hiring: recruiters, campus teams, managers, founders. */
+const RECRUITER_HEAD =
+  /\b(recruit(?:er|ing|ment)|talent acquisition|talent partner|university (?:relations|recruiting)|campus|early careers?|hiring manager|manager|director|head of|founder|co-?founder|cto|ceo|vp)\b/i;
+
 const HIRER =
   /\b(recruit(?:er|ing|ment)|talent|sourcer|campus|university relations|people|hr|human resources|hiring manager|manager|director|head of|lead|vp|vice president|founder|co-?founder|ceo|cto|coo|chief|principal|staff|senior|sr\.?|engineer|scientist|partner|professor)\b/i;
 
@@ -167,6 +183,7 @@ const drop = (
 
 export function askOf(text: string): CommentAsk {
   if (REFER.test(text)) return 'refer';
+  if (COMMENT_BAIT.test(text)) return 'comment';
   if (DM.test(text)) return 'dm';
   if (APPLY.test(text)) return 'apply';
   if (COMMENT_ASK.test(text)) return 'comment';
@@ -193,6 +210,10 @@ export function summaryOf(text: string, ask: CommentAsk): string {
     comment: 'Asks for a comment.',
     none: '',
   };
+  if (!HIRING.test(text) && EVENT.test(text))
+    return [`Recruiting event for ${level === 'early-career' ? 'students' : `${level}s`}.`, tail[ask]]
+      .filter(Boolean)
+      .join(' ');
   return [hire + '.', tail[ask]].filter(Boolean).join(' ');
 }
 
@@ -216,18 +237,34 @@ function judgeHiring(c: CommentCandidate, o: JudgeOptions): CommentVerdict {
   if (BAIT.test(text)) return drop('bait', ask);
   const hiring = HIRING.test(text);
   const early = EARLY.test(text);
+  const recruiter = !!c.author.headline && RECRUITER_HEAD.test(c.author.headline);
+  // a recruiter's fair, info session or coffee chat for students is as good a door as a hiring post
+  const event = !hiring && early && recruiter && EVENT.test(text);
+  // "comment interested" or "drop your email": only from a recruiter or manager naming a live role with a way in
+  const commentAsk = COMMENT_BAIT.test(text);
+  if (commentAsk && !(hiring && early && recruiter && (APPLY_PATH.test(text) || SEASON_LIVE.test(text))))
+    return drop('bait', ask);
   if (CANDIDATE.test(text) && !/\b(we(?:'|’)?re|we are|my team|our team|i(?:'|’)?m hiring)\b/i.test(text))
     return drop('candidate', ask);
   if (ADVICE.test(text) && !hiring) return drop('advice', ask);
   if (SEASON_DEAD.test(text) && !SEASON_LIVE.test(text) && !YEARS_LIVE.test(text)) return drop('stale', ask);
-  if (!hiring) return drop('no_signal', ask);
+  if (!hiring && !event) return drop('no_signal', ask);
   if (!early) return drop('not_early_career', ask);
   if (c.author.company && !TEAM_VOICE.test(text) && !DM.test(text) && !REFER.test(text))
     return drop('company_page', ask);
 
   let score = 30;
-  signals.hiring = true;
+  if (hiring) signals.hiring = true;
   signals.early = true;
+  if (event) {
+    score += 6;
+    signals.event = true;
+  }
+  if (commentAsk) {
+    // the author asked for comments: one that says something real stands out among the "interested" replies
+    score += 6;
+    signals.commentAsk = true;
+  }
   if (SEASON_LIVE.test(text)) {
     score += 12;
     signals.season = true;
@@ -385,7 +422,7 @@ function judgeInsider(c: CommentCandidate, o: JudgeOptions, target: string): Com
   if (there === 'elsewhere') return drop('not_there', ask, signals);
   if (text.length < COMMENT_CAPS.minInsiderChars) return drop('short', ask, signals);
   if (OPEN_TO_WORK.test(text)) return drop('candidate', ask, signals);
-  if (BAIT.test(text)) return drop('bait', ask, signals);
+  if (BAIT.test(text) || COMMENT_BAIT.test(text)) return drop('bait', ask, signals);
   const at = c.at ? new Date(c.at) : (postedAtFromActivityId(c.activityId) ?? undefined);
   const ageDays = at ? (o.now.getTime() - at.getTime()) / DAY : undefined;
   let score = 34 + 14;
@@ -571,6 +608,8 @@ export const COMMENT_SEARCHES = [
   `"link in comments" internship 2027 hiring`,
   `"fall 2027" internship hiring`,
   `"now hiring" "early career" 2027`,
+  `"career fair" OR "info session" internship 2027 recruiter`,
+  `"comment" "interested" internship 2027 "apply"`,
 ] as const;
 
 /**

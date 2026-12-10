@@ -9,6 +9,7 @@ import {
   COMMENT_MAX_CHARS,
   type CommentAsk,
   type CommentCard,
+  type CommentRedraftStyle,
   type CommentStatus,
   type CommentsActRequest,
   commentProblems,
@@ -27,6 +28,8 @@ import type { Suggestion } from '../ui/Suggest';
 /** A page of the feed, after `cursor` (the last page's nextCursor) when there is one. */
 export const commentsFeed = (cursor?: string, limit = 10) =>
   callApi('/comments/list', { view: 'feed', limit, ...(cursor ? { cursor } : {}) });
+/** The sent or skipped posts, newest first (the server keeps the last 60 of each). */
+export const commentsList = (view: 'posted' | 'skipped') => callApi('/comments/list', { view });
 export const commentsAct = (body: CommentsActRequest) => callApi('/comments/act', body);
 export const commentsSettings = (patch: {
   mode?: 'review' | 'auto';
@@ -62,6 +65,43 @@ export const ASK_WORDS: Record<CommentAsk, string> = {
   comment: 'Asks for a comment',
   none: '',
 };
+
+/** The kinds of post the feed can be narrowed to, in the order the chips show them. */
+export const FEED_KINDS = [
+  { key: 'all', label: 'All' },
+  { key: 'comment', label: 'Asks for a comment' },
+  { key: 'dm', label: 'Wants a DM' },
+  { key: 'apply', label: 'Apply link' },
+  { key: 'refer', label: 'Can refer' },
+  { key: 'event', label: 'Events' },
+  { key: 'insider', label: 'At your companies' },
+] as const;
+export type FeedKind = (typeof FEED_KINDS)[number]['key'];
+
+/** How recent a post must be to show. */
+export const FEED_TIMES = [
+  { key: 'any', label: 'Any time', hours: 0 },
+  { key: 'day', label: 'Past 24 hours', hours: 24 },
+  { key: 'days3', label: 'Past 3 days', hours: 72 },
+] as const;
+export type FeedTime = (typeof FEED_TIMES)[number]['key'];
+
+/** Whether a post is one of a kind the student picked. */
+export function isKind(card: CommentCard, kind: FeedKind): boolean {
+  if (kind === 'all') return true;
+  if (kind === 'event') return !!card.event;
+  if (kind === 'insider') return card.kind === 'insider';
+  return card.ask === kind;
+}
+
+/** Whether a post is as recent as the student asked (a post with no date always shows). */
+export function isRecent(card: CommentCard, time: FeedTime, now = new Date()): boolean {
+  const hours = FEED_TIMES.find((t) => t.key === time)?.hours ?? 0;
+  if (!hours) return true;
+  const at = Date.parse(card.postedAt ?? '');
+  if (Number.isNaN(at)) return true;
+  return now.getTime() - at <= hours * 3_600_000;
+}
 
 /** "2h", "3d": how long ago, short enough for the corner of a card. */
 export function agoShort(iso: string | undefined, now = new Date()): string {
@@ -316,4 +356,64 @@ export function focusSuggestions(q: string, own: readonly string[], chosen: read
     (v) => !starts.includes(v) && !words.includes(v) && v.toLowerCase().includes(query),
   );
   return [...starts, ...words, ...has].slice(0, 8).map((value) => ({ value }));
+}
+
+/** The one-tap rewrites under a drafted comment, in the order shown. */
+export const REDRAFT_LABELS: Record<CommentRedraftStyle, string> = {
+  shorter: 'Shorter',
+  warmer: 'Warmer',
+  question: 'Ask a question',
+  fresh: 'New version',
+};
+
+/** A post with this many comments or fewer is still early: a comment now is near the top. */
+export const EARLY_COMMENTS = 10;
+/** A post this many hours old or newer is fresh. */
+export const FRESH_HOURS = 6;
+
+/** One reason a post is in the feed, as a small chip on its card. */
+export interface WhyChip {
+  key: 'kind' | 'early' | 'fresh' | 'matched';
+  text: string;
+  tone: 'accent' | 'neutral' | 'good';
+}
+
+/**
+ * Why this post is worth a comment, in two or three short chips (where the author works is already in the headline):
+ * that it is a hiring post, that few people have commented yet, that it went up in the last few hours, and the
+ * student's own focus words it matched. Only what the card truly says; nothing is guessed.
+ */
+export function whyChips(card: CommentCard, now = new Date()): WhyChip[] {
+  const out: WhyChip[] = [];
+  if (card.kind === 'hiring') out.push({ key: 'kind', text: 'Hiring', tone: 'neutral' });
+  const age = card.postedAt ? (now.getTime() - Date.parse(card.postedAt)) / 3_600_000 : Number.NaN;
+  if (age >= 0 && age <= FRESH_HOURS) out.push({ key: 'fresh', text: 'Fresh', tone: 'good' });
+  if (card.comments !== undefined && card.comments <= EARLY_COMMENTS)
+    out.push({
+      key: 'early',
+      text:
+        card.comments === 0
+          ? 'No comments yet'
+          : `Only ${card.comments} comment${card.comments === 1 ? '' : 's'}`,
+      tone: 'good',
+    });
+  if (card.matched) out.push({ key: 'matched', text: `Matches ${card.matched}`, tone: 'neutral' });
+  return out.slice(0, 4);
+}
+
+/** "12 words": the length of a comment, for the corner of the box. */
+export function wordCount(text: string): number {
+  return text.trim() ? text.trim().split(/\s+/).length : 0;
+}
+
+/** "Checked 20 min ago": when the last look ran, in a few words. */
+export function checkedWords(iso: string | undefined, now = new Date()): string {
+  const at = Date.parse(iso ?? '');
+  if (!at) return 'Not checked yet';
+  const mins = Math.max(0, Math.round((now.getTime() - at) / 60_000));
+  if (mins < 2) return 'Checked just now';
+  if (mins < 60) return `Checked ${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `Checked ${hours}h ago`;
+  return `Checked ${Math.round(hours / 24)}d ago`;
 }

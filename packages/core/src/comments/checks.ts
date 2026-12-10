@@ -6,8 +6,10 @@ import type { CommentAsk } from './types';
 
 export const COMMENT_MIN_WORDS = 8;
 export const COMMENT_MAX_WORDS = 70;
-/** what the writer is asked for; the student may write more up to the limit */
-export const COMMENT_TARGET_WORDS = 45;
+/** what the writer is asked for (a short comment reads as a person's); the student may write more up to the limit */
+export const COMMENT_TARGET_WORDS = 20;
+/** a draft longer than this goes back to the writer once: long comments read as written by a machine */
+export const COMMENT_DRAFT_MAX_WORDS = 35;
 /** LinkedIn's limit for a comment */
 export const COMMENT_MAX_CHARS = 1250;
 /**
@@ -22,6 +24,33 @@ const PRAISE =
 const FALSE_CLAIM =
   /\b(i (?:have |already |just )?(?:applied|sent (?:you )?(?:my|a)|messaged|dm(?:'|’)?d|dmed|emailed|submitted|reached out)|i was referred|my application|i(?:'|’)?ve applied|i(?:'|’)?ve sent)\b/i;
 const PROMISE = /\b(i(?:'|’)?ll|i will|let me)\s+(?:send|dm|message|drop|share|email)\b/i;
+
+/**
+ * The phrases and shapes that give a comment away as written by a model (Orbit's own drafts used them over and over).
+ * Checked on drafts only, never on what the student types.
+ */
+const AI_TELLS: [RegExp, string][] = [
+  [/\b(?:is|was) the (?:part|bit|piece|detail|one) (?:i(?:'|’)?d|i would|i)\b/i, 'is the part I would'],
+  [/\bthe (?:part|bit|detail) that (?:stands out|caught|grabbed|got)\b/i, 'the part that stands out'],
+  [/\b(?:caught|grabbed) my (?:eye|attention)\b/i, 'caught my eye'],
+  [/\bstands? out\b/i, 'stands out'],
+  [/\bpoke at\b/i, 'poke at'],
+  [/\bi keep (?:thinking|coming back)\b/i, 'I keep thinking about'],
+  [/\b(?:i(?:'|’)?m |i am |so )?curious\b/i, 'curious'],
+  [
+    /\b(?:fascinating|resonates?|game[- ]?changer|delve|dive into|deep dive|navigat(?:e|ing)|landscape|seamless(?:ly)?|robust|leverag(?:e|ing)|testament|underscores?|nuanced?|intriguing|compelling|pivotal|realm)\b/i,
+    'a word models overuse',
+  ],
+  [/\bthe real (?:question|challenge|test)\b/i, 'the real question'],
+  [/\bnot just\b[^.?]*\bbut\b/i, 'not just X but Y'],
+  [/\b(?:love|loved|like) how\b/i, 'love how'],
+  [/[;:]/, 'a colon or semicolon'],
+];
+
+/** The tells of a machine-written comment found in a draft; empty when it reads like a person. */
+export function aiTells(text: string): string[] {
+  return AI_TELLS.filter(([re]) => re.test(text)).map(([, name]) => name);
+}
 
 /** Tidy a draft: one paragraph, plain quotes and dashes, no exclamation marks. */
 export function tidyComment(text: string): string {
