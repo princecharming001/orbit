@@ -101,7 +101,6 @@ export function ThroughFriends({
   const [asking, setAsking] = useState<FriendRoute>();
   // the note opens already written (the student's lines and one for this person), so the ask is ready to send
   const [note, setNote] = useState<{ pathId: string; text: string }>();
-  const [sending, setSending] = useState(false);
   // who was asked in this visit, by friend and person, so the row says so
   const [asked, setAsked] = useViewState<string[]>(`friends:asked:${user?.id ?? ''}`, []);
   const askKey = (r: FriendRoute) => `${r.friend.userId}:${r.target.nodeId}`;
@@ -199,27 +198,35 @@ export function ThroughFriends({
               friend={asking.friend}
               initialTarget={asking.target.sharedPersonId}
               initialNote={note?.pathId === asking.pathId ? note.text : undefined}
-              busy={sending}
               onClose={() => setAsking(undefined)}
+              // the ask reads as sent the moment it is pressed (the panel closes, the row says Asked); the call goes
+              // on behind, and a refusal is told when it comes, with the row back to Ask
               onSend={async (t, note) => {
-                setSending(true);
-                try {
-                  const r = await askFriendForIntro(user, asking.friend.userId, t.personId, note);
-                  if (!r.ok) {
-                    toast.push({ text: r.message, tone: 'bad' });
-                    return false;
-                  }
-                  const to = t.displayName.split(' ')[0];
-                  toast.push({
-                    text: `Asked ${asking.friend.first} to introduce you to ${to}. It waits on them. Nothing was sent to ${to}.`,
-                    tone: 'good',
-                    ttl: 7000,
+                const route = asking;
+                const key = askKey(route);
+                const to = t.displayName.split(' ')[0];
+                toast.push({
+                  text: `Asked ${route.friend.first} to introduce you to ${to}. It waits on them. Nothing was sent to ${to}.`,
+                  tone: 'good',
+                  ttl: 7000,
+                });
+                setAsked((a) => [...new Set([...a, key])]);
+                void askFriendForIntro(user, route.friend.userId, t.personId, note)
+                  .catch((e: unknown) => ({
+                    ok: false as const,
+                    message: e instanceof Error ? e.message : 'Try again.',
+                  }))
+                  .then((r) => {
+                    if (r.ok) return;
+                    setAsked((a) => a.filter((k) => k !== key));
+                    toast.push({
+                      text: `Your ask to ${route.friend.first} did not go. ${r.message}`,
+                      tone: 'bad',
+                      ttl: 12_000,
+                      sticky: true,
+                    });
                   });
-                  setAsked((a) => [...new Set([...a, askKey(asking)])]);
-                  return true;
-                } finally {
-                  setSending(false);
-                }
+                return true;
               }}
             />
           </div>

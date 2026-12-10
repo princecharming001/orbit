@@ -260,18 +260,24 @@ export function FriendsPage() {
     if (seq !== searchSeq.current) return;
     setResults(r.ok ? r.value : []);
   };
+  // the request reads as sent the moment it is pressed; a refusal puts the tile back and says why
   const add = async (s: FriendSuggestion) => {
-    tile(s.userId, 'busy');
-    const r = await requestFriend(user, s.userId);
-    if (!r.ok) {
-      tile(s.userId, 'none');
-      return void toast.push({ text: r.message, tone: 'bad' });
-    }
     tile(s.userId, 'requested');
     toast.push({
       text: `Request sent to ${s.name.split(' ')[0]}. Nothing is shared until they accept.`,
       tone: 'good',
     });
+    const r = await requestFriend(user, s.userId).catch((e: unknown) => ({
+      ok: false as const,
+      message: e instanceof Error ? e.message : 'Try again.',
+    }));
+    if (!r.ok) {
+      tile(s.userId, 'none');
+      return void toast.push({
+        text: `Your request to ${s.name.split(' ')[0]} did not go. ${r.message}`,
+        tone: 'bad',
+      });
+    }
     // they show under Requested from here on
     await refresh();
   };

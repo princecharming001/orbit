@@ -274,13 +274,15 @@ describe('a post in the feed', () => {
     const card = q('comment-card')!;
     // it reads as sent the moment Send is pressed, before the server has answered
     await act(async () => q('comment-post', card)!.click());
-    expect(text('comment-sending')).toMatch(/Sending/);
+    expect(text('comment-sending')).toMatch(/^Sent/);
+    expect(document.body.textContent).not.toMatch(/Sending/);
     expect(q('comment-post', card)).toBeNull();
     await settle(20);
     expect(calls('/comments/act')).toEqual([{ id: first.id, act: 'post', text: first.draft }]);
-    // the server queued it (it goes out shortly, spaced from the others): the card says it is on its way
+    // the server queued it (it goes out shortly, spaced from the others): the card says it is sent, and when it shows
     expect(first.status).toBe('queued');
-    expect(text('comment-sending')).toMatch(/Sending/);
+    expect(text('comment-sending')).toMatch(/^Sent/);
+    expect(document.body.textContent).not.toMatch(/Sending/);
     expect(card.dataset.status).toBe('posted');
     expect(text('comment-final')).toMatch(/Which part of the recommendation pipeline/);
     expect(q('comment-skip', card)).toBeNull();
@@ -400,6 +402,29 @@ describe('a message to the author', () => {
     expect(q('comment-dm-toggle', card)).toBeNull();
     // the comment can still be sent too
     expect((q('comment-post', card) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Send message reads as sent at once, while LinkedIn has not answered', async () => {
+    api.state.comments.cards = [commentCard({ author: { name: 'Maya Chen' } }), ...several(3)];
+    await mount();
+    const real = api.fetch;
+    let release: (() => void) | undefined;
+    const { setOrbitApiFetchForTests } = await import('../../integrations/orbitApi');
+    setOrbitApiFetchForTests(((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.endsWith('/comments/act')) return real(input, init);
+      return new Promise<Response>((resolve) => (release = () => resolve(real(input, init))));
+    }) as typeof fetch);
+    const card = q('comment-card')!;
+    await click(q('comment-dm-toggle', card));
+    await act(async () => q('comment-dm-send', card)!.click());
+    // the call is still held: the card and the toast already say it went
+    expect(release).toBeDefined();
+    expect(text('comment-dm-sent')).toMatch(/Message sent. Maya is in your pipeline/);
+    expect(document.body.textContent).not.toMatch(/Sending/);
+    await act(async () => release!());
+    await settle(20);
+    expect(text('comment-dm-sent')).toMatch(/Message sent/);
   });
 
   it('with no draft from the writer, a plain message starts the box', async () => {

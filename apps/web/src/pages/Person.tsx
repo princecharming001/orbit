@@ -795,7 +795,7 @@ export function PersonPage() {
                             // said at once; Google's answer comes behind, and only a refusal or a note about the
                             // call link needs a second line
                             toast.push({
-                              text: `On your calendar, and Google is sending ${person.firstName} the invite.`,
+                              text: `On your calendar. The invite is on its way to ${person.firstName}.`,
                               tone: 'good',
                             });
                             try {

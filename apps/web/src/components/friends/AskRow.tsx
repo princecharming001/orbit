@@ -72,17 +72,37 @@ export function ReceivedAskRow({
       setBody(r.draft.body);
     }
   };
+  /**
+   * Approve and send reads as sent the moment it is pressed; the email goes out behind. A refusal brings the draft
+   * back with the reason (a toast says it too, on whatever page the student is on). A send held for a later time says
+   * so once the server answers.
+   */
   const approve = async () => {
-    if (!draft) return;
+    if (!draft || approving) return;
     setApproving(true);
+    const sent = `Sent to ${ask.targetName.split(' ')[0]}, with ${askerFirst} in cc.`;
+    setApproved(sent);
+    toast.push({ text: sent, tone: 'good' });
     try {
-      const r = await approveServerDraft(user, draft, { body });
+      const r = await approveServerDraft(user, draft, { body }).catch((e: unknown) => ({
+        ok: false as const,
+        message: e instanceof Error ? e.message : 'Try again.',
+      }));
       if (!r.ok) {
-        toast.push({ text: r.message, tone: 'bad' });
+        setApproved(undefined);
+        toast.push({
+          text: `The intro to ${ask.targetName} did not go. ${r.message}`,
+          tone: 'bad',
+          ttl: 12_000,
+        });
         return;
       }
-      setApproved(r.text);
-      toast.push({ text: r.text, tone: 'good' });
+      if (
+        r.draft.status === 'scheduled' &&
+        r.draft.sendAt &&
+        Date.parse(r.draft.sendAt) - Date.now() > 60_000
+      )
+        setApproved(r.text);
     } finally {
       setApproving(false);
     }
@@ -142,7 +162,6 @@ export function ReceivedAskRow({
               variant="primary"
               className={TAP}
               onClick={() => void approve()}
-              loading={approving}
               data-testid="draft-approve"
             >
               Approve and send

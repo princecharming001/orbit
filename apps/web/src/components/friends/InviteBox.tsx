@@ -71,18 +71,25 @@ export function InviteBox({
   // one invite at a time: Enter and a click together, or a second tap while the first is out, send once
   const out = useRef(false);
   const [sending, setSending] = useState(false);
+  /**
+   * Invite answers at once: "Invite sent to ..." the moment it is pressed, while the email goes out behind. Only an
+   * answer that is not a plain sent invite (they are on Orbit already, asked before, or no email could go and the link
+   * is to pass on) says a second line.
+   */
   const send = async () => {
     const to = email.trim();
     if (out.current || !to) return;
     out.current = true;
     setSending(true);
+    toast.push({ text: `Invite sent to ${to}.`, tone: 'good' });
+    setEmail('');
     try {
       const r = await onInvite(to);
-      if (!r) return;
+      // it did not go (the page said why): the address comes back, to try again
+      if (!r) return setEmail((now) => now || to);
       // only a link nobody was sent is worth showing: the student has to pass it on themselves
       setLink(r.status === 'link' ? r.link : undefined);
-      toast.push(inviteSaid(r, to));
-      setEmail('');
+      if (r.status !== 'sent' || r.already) toast.push(inviteSaid(r, to));
     } finally {
       out.current = false;
       setSending(false);
@@ -110,8 +117,8 @@ export function InviteBox({
           type="submit"
           variant={email.trim() ? 'primary' : 'secondary'}
           className={`h-11 rounded-[10px] !shadow-none ${TAP} disabled:opacity-100 disabled:text-ink-3`}
-          loading={busy || sending}
-          disabled={!email.trim() || sending}
+          loading={busy}
+          disabled={!email.trim()}
           data-testid="friends-invite-send"
         >
           Invite

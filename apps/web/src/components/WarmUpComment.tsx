@@ -38,11 +38,14 @@ export function WarmUpCommentOk({
   useFitHeight(textId, [text, editing]);
   const [busy, setBusy] = useState<'post' | 'skip'>();
   const [problem, setProblem] = useState<string>();
-  if (st.state !== 'waiting') return null;
+  // answered at once: the box goes the moment Post or Skip is pressed, while the server takes the OK behind
+  const [decided, setDecided] = useState(false);
+  if (st.state !== 'waiting' || decided) return null;
   const day = autoDayLabel(st.dueAt, now, user.timezone);
   const on = day === 'Today' || day === 'Tomorrow' ? day.toLowerCase() : `on ${day}`;
 
   const decide = async (comment: string | null) => {
+    if (busy) return;
     if (comment !== null) {
       const wrong = approvedCommentError(comment);
       if (wrong) {
@@ -52,16 +55,26 @@ export function WarmUpCommentOk({
     }
     setBusy(comment === null ? 'skip' : 'post');
     setProblem(undefined);
+    setDecided(true);
+    toast.push({
+      text: comment === null ? 'No comment will be posted.' : `Orbit posts your comment ${on}.`,
+      tone: 'good',
+    });
     try {
-      const r = await approveAutoComment(user, chat.id, comment);
+      const r = await approveAutoComment(user, chat.id, comment).catch((e: unknown) => ({
+        ok: false as const,
+        message: e instanceof Error ? e.message : 'Try again.',
+      }));
       if (!r.ok) {
+        // the box comes back with the reason, and a toast says it wherever the student is now
+        setDecided(false);
         setProblem(r.message);
-        return;
+        toast.push({
+          text: `Your OK for the comment did not go through. ${r.message}`,
+          tone: 'bad',
+          ttl: 12_000,
+        });
       }
-      toast.push({
-        text: comment === null ? 'No comment will be posted.' : `Orbit posts your comment ${on}.`,
-        tone: 'good',
-      });
     } finally {
       setBusy(undefined);
     }
