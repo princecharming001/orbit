@@ -82,7 +82,7 @@ describe('the research opener in a first message (docs/plan/20 §6)', () => {
       stranger({ person: { ...stranger().person, headline: undefined, org: undefined } }),
     );
     expect(none.body).not.toMatch(WHY_THEM_GAP);
-    expect(none.body).toMatch(/I'd love to learn how you got to where you are\./);
+    expect(none.body).toMatch(/I'm curious what you wish you'd known when you were starting out\./);
   });
 
   it('is one sentence, ended, and never a bracketed prompt', () => {

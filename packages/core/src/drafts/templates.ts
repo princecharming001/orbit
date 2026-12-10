@@ -1266,7 +1266,7 @@ function plainRole(title: string | undefined, org: string): string | undefined {
 export function plainWhyThem(commented = false): string {
   return commented
     ? 'I left a comment on your recent post and wanted to say hello properly.'
-    : "I'd love to learn how you got to where you are.";
+    : "I'm curious what you wish you'd known when you were starting out.";
 }
 
 /** A research opener as the sentence a first message opens with: one sentence, ending in a full stop. */
@@ -1828,7 +1828,7 @@ function firstSentence(body: string): string {
 
 /** The stock lines that stand in for something only true of them (plainWhyThem and the plain check-ins). */
 const STOCK_OPENING =
-  /^(I came across your profile and thought I'd introduce myself|I'd love to learn how you got to where you are|I left a comment on your recent post and wanted to say hello properly|I wanted to check in and see how things are going|Wanted to check in\b|Small ask\.)/;
+  /^(I came across your profile and thought I'd introduce myself|I'm curious what you wish you'd known when you were starting out|I left a comment on your recent post and wanted to say hello properly|I wanted to check in and see how things are going|Wanted to check in\b|Small ask\.)/;
 
 /** A note of at most `max` characters that still reads whole: `fitConnectionNote` (./note), under its older name. */
 export function fitNote(text: string, max: number): string {

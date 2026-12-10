@@ -209,7 +209,7 @@ describe('outreach', () => {
   });
   it('with nothing known about them the draft is still whole: a plain true opening, no gap', () => {
     const r = check(base({ person: { ...base().person, isAlumni: false, org: undefined } }));
-    expect(r.d.body).toMatch(/I'd love to learn how you got to where you are\./);
+    expect(r.d.body).toMatch(/I'm curious what you wish you'd known when you were starting out\./);
     expect(r.d.body).not.toMatch(/\[/);
     expect(r.d.needsInput).toEqual([]);
     expect(r.blocking, JSON.stringify(r.issues)).toEqual([]);

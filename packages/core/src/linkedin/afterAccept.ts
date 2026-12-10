@@ -237,9 +237,12 @@ export function followUpWords(o: FollowUpFacts): string {
             ? `how you ended up at ${org}`
             : hook
               ? 'how you think about it'
-              : 'how you got to where you are';
-    const advice = aim ? `, and what you'd tell someone trying to get into ${aim}` : '';
-    return [`Hey ${first}, thanks for accepting.`, about, `Would love to hear ${how}${advice}.`, ask]
+              : '';
+    const advice = aim ? `what you'd tell someone trying to get into ${aim}` : '';
+    const want = how
+      ? `${how}${advice ? `, and ${advice}` : ''}`
+      : advice || "what you wish you'd known when you were starting out";
+    return [`Hey ${first}, thanks for accepting.`, about, `Would love to hear ${want}.`, ask]
       .filter(Boolean)
       .join(' ');
   }
@@ -265,7 +268,7 @@ export function followUpWords(o: FollowUpFacts): string {
       ? 'Would love to hear how you made the jump.'
       : org
         ? 'Would love to hear how you ended up there and what the work is actually like.'
-        : 'Would love to hear how you got to where you are.';
+        : "Would love to hear what you wish you'd known when you were starting out.";
   return [
     tie ? `Hey ${first}, ${tie}` : `Hey ${first}, thanks for connecting.`,
     me,

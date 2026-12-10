@@ -44,7 +44,7 @@ describe('followUpWords', () => {
   it('degrades to a short honest message with only a name', () => {
     const text = followUpWords({ first: 'Jane' });
     expect(text).toBe(
-      "Hey Jane, thanks for connecting. Would love to hear how you got to where you are. Any chance you'd have 15 min in the next couple weeks? No worries if not.",
+      "Hey Jane, thanks for connecting. Would love to hear what you wish you'd known when you were starting out. Any chance you'd have 15 min in the next couple weeks? No worries if not.",
     );
   });
 

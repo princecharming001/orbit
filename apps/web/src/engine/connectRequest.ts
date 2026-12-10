@@ -165,7 +165,7 @@ async function noteFor(user: User, person: Person, model: boolean): Promise<stri
 function plainNote(user: Pick<User, 'firstName' | 'fullName'>, first: string): string {
   const me = user.firstName || user.fullName?.split(/\s+/)[0] || '';
   return fitConnectNote(
-    `Hi ${first}, I'd love to learn how you got to where you are. Would be glad to connect.${me ? ` ${me}` : ''}`,
+    `Hi ${first}, curious what you wish you'd known starting out. Would be glad to connect.${me ? ` ${me}` : ''}`,
   );
 }
 
