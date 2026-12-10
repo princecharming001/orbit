@@ -9,6 +9,7 @@ import {
   COMMENT_MAX_CHARS,
   type CommentAsk,
   type CommentCard,
+  type CommentRedraftStyle,
   type CommentStatus,
   type CommentsActRequest,
   commentProblems,
@@ -27,6 +28,8 @@ import type { Suggestion } from '../ui/Suggest';
 /** A page of the feed, after `cursor` (the last page's nextCursor) when there is one. */
 export const commentsFeed = (cursor?: string, limit = 10) =>
   callApi('/comments/list', { view: 'feed', limit, ...(cursor ? { cursor } : {}) });
+/** The sent or skipped posts, newest first (the server keeps the last 60 of each). */
+export const commentsList = (view: 'posted' | 'skipped') => callApi('/comments/list', { view });
 export const commentsAct = (body: CommentsActRequest) => callApi('/comments/act', body);
 export const commentsSettings = (patch: {
   mode?: 'review' | 'auto';
@@ -316,4 +319,64 @@ export function focusSuggestions(q: string, own: readonly string[], chosen: read
     (v) => !starts.includes(v) && !words.includes(v) && v.toLowerCase().includes(query),
   );
   return [...starts, ...words, ...has].slice(0, 8).map((value) => ({ value }));
+}
+
+/** The one-tap rewrites under a drafted comment, in the order shown. */
+export const REDRAFT_LABELS: Record<CommentRedraftStyle, string> = {
+  shorter: 'Shorter',
+  warmer: 'Warmer',
+  question: 'Ask a question',
+  fresh: 'New version',
+};
+
+/** A post with this many comments or fewer is still early: a comment now is near the top. */
+export const EARLY_COMMENTS = 10;
+/** A post this many hours old or newer is fresh. */
+export const FRESH_HOURS = 6;
+
+/** One reason a post is in the feed, as a small chip on its card. */
+export interface WhyChip {
+  key: 'kind' | 'early' | 'fresh' | 'matched';
+  text: string;
+  tone: 'accent' | 'neutral' | 'good';
+}
+
+/**
+ * Why this post is worth a comment, in two or three short chips (where the author works is already in the headline):
+ * that it is a hiring post, that few people have commented yet, that it went up in the last few hours, and the
+ * student's own focus words it matched. Only what the card truly says; nothing is guessed.
+ */
+export function whyChips(card: CommentCard, now = new Date()): WhyChip[] {
+  const out: WhyChip[] = [];
+  if (card.kind === 'hiring') out.push({ key: 'kind', text: 'Hiring', tone: 'neutral' });
+  const age = card.postedAt ? (now.getTime() - Date.parse(card.postedAt)) / 3_600_000 : Number.NaN;
+  if (age >= 0 && age <= FRESH_HOURS) out.push({ key: 'fresh', text: 'Fresh', tone: 'good' });
+  if (card.comments !== undefined && card.comments <= EARLY_COMMENTS)
+    out.push({
+      key: 'early',
+      text:
+        card.comments === 0
+          ? 'No comments yet'
+          : `Only ${card.comments} comment${card.comments === 1 ? '' : 's'}`,
+      tone: 'good',
+    });
+  if (card.matched) out.push({ key: 'matched', text: `Matches ${card.matched}`, tone: 'neutral' });
+  return out.slice(0, 4);
+}
+
+/** "12 words": the length of a comment, for the corner of the box. */
+export function wordCount(text: string): number {
+  return text.trim() ? text.trim().split(/\s+/).length : 0;
+}
+
+/** "Checked 20 min ago": when the last look ran, in a few words. */
+export function checkedWords(iso: string | undefined, now = new Date()): string {
+  const at = Date.parse(iso ?? '');
+  if (!at) return 'Not checked yet';
+  const mins = Math.max(0, Math.round((now.getTime() - at) / 60_000));
+  if (mins < 2) return 'Checked just now';
+  if (mins < 60) return `Checked ${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `Checked ${hours}h ago`;
+  return `Checked ${Math.round(hours / 24)}d ago`;
 }

@@ -23,7 +23,7 @@ import type { Services } from '../services.ts';
 import { actionOn } from '../switches.ts';
 import { commentsClient, countCall, nextAutoSlot } from './post.ts';
 import { accountProblem, loadSettings, ownLinkedin } from './store.ts';
-import { writeComment } from './write.ts';
+import { type CommentWords, writeComment } from './write.ts';
 
 export interface LookSummary {
   searched: number;
@@ -327,6 +327,9 @@ export function bestCompany(
 
 type UserRowT = Awaited<ReturnType<typeof loadUserRow>>;
 
+/** How many comments are written at the same time. */
+const DRAFT_AT_ONCE = 3;
+
 /** Writes a comment for the best few posts that have none; in auto mode, gives each ready draft its time. */
 export async function draftSome(
   s: Services,
@@ -365,43 +368,53 @@ export async function draftSome(
     select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
   let lastAt = last?.at ? new Date(last.at) : null;
-  for (const p of todo) {
-    const ask = (p.signals.ask as 'dm' | 'refer' | 'apply' | 'comment' | 'none') ?? 'none';
-    const w = await writeComment(s.claude, {
-      userId,
-      studentFirstName: userFirstName(user),
-      student,
-      voice,
-      authorName: p.author_name,
-      authorHeadline: p.author_headline,
-      postText: p.body,
-      ask,
-      recent,
-      kind: p.kind ?? 'hiring',
-      company: p.author_company,
-    });
-    if (w.comment) {
-      let due: Date | null = null;
-      if (auto) {
-        due = nextAutoSlot(now, lastAt, s.random);
-        lastAt = due;
+  // a few at a time: each is one call to the writer, so a look's drafts take one round trip per batch, not per post.
+  // Each batch sees the comments written before it, so openers still differ.
+  for (let i = 0; i < todo.length; i += DRAFT_AT_ONCE) {
+    const batch = todo.slice(i, i + DRAFT_AT_ONCE);
+    const seen = [...recent];
+    const words = await Promise.all(
+      batch.map((p) =>
+        writeComment(s.claude, {
+          userId,
+          studentFirstName: userFirstName(user),
+          student,
+          voice,
+          authorName: p.author_name,
+          authorHeadline: p.author_headline,
+          postText: p.body,
+          ask: (p.signals.ask as 'dm' | 'refer' | 'apply' | 'comment' | 'none') ?? 'none',
+          recent: seen,
+          kind: p.kind ?? 'hiring',
+          company: p.author_company,
+        }).catch((): CommentWords => ({ note: 'writer_failed' })),
+      ),
+    );
+    for (const [j, p] of batch.entries()) {
+      const w = words[j]!;
+      if (w.comment) {
+        let due: Date | null = null;
+        if (auto) {
+          due = nextAutoSlot(now, lastAt, s.random);
+          lastAt = due;
+        }
+        await db.sql`
+          update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
+                 dm_draft = ${w.dm ?? null}
+           where id = ${p.id}::uuid and status = 'new'`;
+        recent.unshift(w.comment);
+        drafted++;
+        done?.push(p.id);
+      } else if (w.note === 'no_fit') {
+        await db.sql`
+          update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
+           where id = ${p.id}::uuid and status = 'new'`;
+      } else {
+        // no writer, or its draft was not usable: the post waits as ready with no draft, so the student can write their own
+        await db.sql`
+          update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? 'not_usable'}
+           where id = ${p.id}::uuid and status = 'new'`;
       }
-      await db.sql`
-        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
-               dm_draft = ${w.dm ?? null}
-         where id = ${p.id}::uuid and status = 'new'`;
-      recent.unshift(w.comment);
-      drafted++;
-      done?.push(p.id);
-    } else if (w.note === 'no_fit') {
-      await db.sql`
-        update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
-         where id = ${p.id}::uuid and status = 'new'`;
-    } else {
-      // no writer, or its draft was not usable: the post waits as ready with no draft, so the student can write their own
-      await db.sql`
-        update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? 'not_usable'}
-         where id = ${p.id}::uuid and status = 'new'`;
     }
   }
   return drafted;

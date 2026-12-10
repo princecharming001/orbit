@@ -7,8 +7,15 @@
  * "Message" opens a short private note to the author instead, which goes from the student's own LinkedIn and puts the
  * author in their pipeline once it went.
  */
-import { COMMENT_DM_MAX_CHARS, COMMENT_MEDIA_MAX, type CommentCard, type CommentMedia } from '@orbit/core';
-import { Check, Clock, MessageCircle, Play, Send, X } from 'lucide-react';
+import {
+  COMMENT_DM_MAX_CHARS,
+  COMMENT_MEDIA_MAX,
+  COMMENT_REDRAFT_STYLES,
+  type CommentCard,
+  type CommentMedia,
+  type CommentRedraftStyle,
+} from '@orbit/core';
+import { Check, Clock, ExternalLink, MessageCircle, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import {
   ASK_WORDS,
@@ -21,10 +28,13 @@ import {
   firstName,
   isSent,
   postPreview,
+  REDRAFT_LABELS,
   softProblem,
   whoLine,
+  whyChips,
+  wordCount,
 } from '../../engine/comments';
-import { Avatar, Button, Chip, cx, Skeleton } from '../../ui';
+import { Avatar, Button, Chip, cx, Kbd, modKeyLabel, Skeleton, Working } from '../../ui';
 import { IconButton } from '../../ui/IconButton';
 import { LinkedInName } from '../../ui/LinkedInName';
 import { FitTextarea } from '../FitTextarea';
@@ -43,11 +53,14 @@ function Header({
   now,
   onSkip,
   busy,
+  why,
 }: {
   card: CommentCard;
   now: Date;
   onSkip?: () => void;
   busy?: boolean;
+  /** show why the post is in the feed */
+  why?: boolean;
 }) {
   const who = whoLine(card.author);
   const ago = agoShort(card.postedAt, now);
@@ -72,7 +85,7 @@ function Header({
         </div>
         {who && <div className="truncate text-[12.5px] leading-snug text-ink-3">{who}</div>}
         {ago && (
-          <div className="mt-0.5 text-[12px] text-ink-3">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-3">
             {card.url ? (
               <a
                 href={card.url}
@@ -89,6 +102,7 @@ function Header({
             )}
           </div>
         )}
+        {why && <Why card={card} now={now} />}
       </div>
       {onSkip && (
         <IconButton
@@ -100,6 +114,21 @@ function Header({
           data-testid="comment-skip"
         />
       )}
+    </div>
+  );
+}
+
+/** Why this post is worth a comment: two to four small chips under the time. */
+function Why({ card, now }: { card: CommentCard; now: Date }) {
+  const chips = whyChips(card, now);
+  if (!chips.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="comment-why">
+      {chips.map((c) => (
+        <Chip key={c.key} tone={c.tone} data-testid={`comment-why-${c.key}`}>
+          {c.text}
+        </Chip>
+      ))}
     </div>
   );
 }
@@ -265,28 +294,40 @@ function Bubble({
   );
 }
 
-/** A post waiting in the feed: the comment ready to send, and a message to the author as the other way in. */
+/**
+ * A post waiting in the feed: the comment ready to send, with one-tap rewrites under it, and a message to the author as
+ * the other way in. Once sent, the card folds to who it was for and what was said.
+ */
 export function FeedCard({
   card,
   now,
   me,
   busy,
+  selected,
+  onSelect,
   onSend,
   onSkip,
   onDm,
+  onRedraft,
 }: {
   card: CommentCard;
   now: Date;
   me: Me;
   /** what is running on this card */
   busy?: 'skip' | 'dm';
+  /** the post the keys act on */
+  selected?: boolean;
+  onSelect?: () => void;
   onSend: (text: string) => void;
   onSkip: () => void;
   onDm: (text: string) => void;
+  /** another version of the comment; answers the new words, or nothing when it did not work */
+  onRedraft?: (style: CommentRedraftStyle, text: string) => Promise<string | undefined>;
 }) {
   const [text, setText] = useState(card.draft ?? '');
   const [dmOpen, setDmOpen] = useState(false);
   const [dmText, setDmText] = useState(card.dmDraft || dmFallback(card));
+  const [rewriting, setRewriting] = useState<CommentRedraftStyle>();
   const boxId = useId();
   const dmId = useId();
   // sent, or waiting a few seconds to go: the student sees both as sent
@@ -298,29 +339,83 @@ export function FeedCard({
   const failed = errorWords(card.error);
   const due = dueWords(card.dueAt);
   const first = firstName(card.author.name);
+  const words = wordCount(text);
 
-  return (
-    <article
-      className={cx(CARD, 'p-4 sm:p-5')}
-      data-testid="comment-card"
-      data-status={sent ? 'posted' : card.status}
-    >
-      <Header card={card} now={now} onSkip={sent ? undefined : onSkip} busy={!!busy} />
-      <PostText card={card} />
+  const rewrite = async (style: CommentRedraftStyle) => {
+    if (!onRedraft || rewriting) return;
+    setRewriting(style);
+    try {
+      const next = await onRedraft(style, text);
+      if (next) setText(next);
+    } finally {
+      setRewriting(undefined);
+    }
+  };
 
-      <div className="mt-3">
-        {sent ? (
-          <Bubble me={me} testId="comment-final" className="pb-2">
+  if (sent)
+    return (
+      <article
+        className={cx(CARD, 'p-4 sm:p-5', selected && 'ring-2 ring-accent/35')}
+        data-testid="comment-card"
+        data-card-id={card.id}
+        data-status="posted"
+        onFocusCapture={onSelect}
+        onMouseDown={onSelect}
+      >
+        <Header card={card} now={now} />
+        <div className="mt-3">
+          <Bubble me={me} testId="comment-final" className="flex-1 pb-2">
             <p className="whitespace-pre-wrap px-3 text-[14px] leading-relaxed text-ink">
               {card.final ?? text}
             </p>
           </Bubble>
-        ) : (
-          // the comment is the field: a click into it edits it; a soft shade on hover says so without words
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+          <span className="inline-flex items-center gap-1.5 text-good" data-testid="comment-posted">
+            <Check size={14} aria-hidden /> Commented on LinkedIn
+          </span>
+          {card.url && (
+            <a
+              href={card.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-ink-3 hover:text-ink hover:underline"
+            >
+              View post <ExternalLink size={12} aria-hidden />
+            </a>
+          )}
+          {dmSent && (
+            <span className="inline-flex items-center gap-1.5 text-good" data-testid="comment-dm-sent">
+              <Check size={14} aria-hidden /> Message sent. {first || 'They'} is in your pipeline.
+            </span>
+          )}
+        </div>
+      </article>
+    );
+
+  return (
+    <article
+      className={cx(CARD, 'p-4 sm:p-5 transition-shadow', selected && 'ring-2 ring-accent/35')}
+      data-testid="comment-card"
+      data-card-id={card.id}
+      data-status={card.status}
+      data-selected={selected ? 'true' : undefined}
+      onFocusCapture={onSelect}
+      onMouseDown={onSelect}
+    >
+      <Header card={card} now={now} onSkip={onSkip} busy={!!busy} why />
+      <PostText card={card} />
+
+      <div className="mt-3">
+        <div className="min-w-0 flex-1">
+          {/* the comment is the field: a click into it edits it; a soft shade on hover says so without words */}
           <Bubble
             me={me}
             testId="comment-draft"
-            className="cursor-text transition-colors hover:bg-[#efede9] focus-within:bg-[#efede9]"
+            className={cx(
+              'cursor-text transition-colors hover:bg-[#efede9] focus-within:bg-[#efede9]',
+              rewriting && 'animate-pulse',
+            )}
           >
             <label htmlFor={boxId} className="sr-only">
               Your comment
@@ -329,17 +424,62 @@ export function FeedCard({
               id={boxId}
               value={text}
               minRows={1}
+              disabled={!!rewriting}
               onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                // Cmd or Ctrl with Enter sends, as in Supergrow's and LinkedIn's own boxes; Escape leaves the box
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  if (!stop && !busy) onSend(text);
+                } else if (e.key === 'Escape') e.currentTarget.blur();
+              }}
               placeholder="Write a comment"
               className="block cursor-text !rounded-none !border-0 !bg-transparent !px-3 !pb-2 !pt-0.5 !text-ink focus:!ring-0"
               data-testid="comment-text"
             />
           </Bubble>
-        )}
-        {!sent && soft && <p className="mt-1.5 text-[12px] text-warn">{soft}</p>}
-        {!sent && failed && <p className="mt-1.5 text-[12px] text-ink-3">{failed}</p>}
+          {onRedraft && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="comment-rewrites">
+              <Sparkles size={13} className="mr-0.5 text-ink-3" aria-hidden />
+              {COMMENT_REDRAFT_STYLES.map((style) => (
+                <button
+                  key={style}
+                  type="button"
+                  onClick={() => void rewrite(style)}
+                  disabled={!!rewriting || !!busy}
+                  className={cx(
+                    'inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-[12px] text-ink-2 transition-colors',
+                    'hover:border-ink/25 hover:text-ink disabled:cursor-default disabled:opacity-50',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
+                  )}
+                  data-testid={`comment-rewrite-${style}`}
+                >
+                  {rewriting === style && <Working />}
+                  {REDRAFT_LABELS[style]}
+                </button>
+              ))}
+              <span
+                className={cx(
+                  'ml-auto text-[12px] tabular-nums',
+                  // LinkedIn's research: 15 words or more reach further; over 60 reads like a cover letter
+                  words > 0 && words < 15 ? 'text-warn' : 'text-ink-3',
+                )}
+                data-testid="comment-words"
+              >
+                {words} words
+              </span>
+            </div>
+          )}
+          {soft && <p className="mt-1.5 text-[12px] text-warn">{soft}</p>}
+          {failed && <p className="mt-1.5 text-[12px] text-ink-3">{failed}</p>}
+        </div>
       </div>
 
+      {card.dm?.status === 'queued' && (
+        <p className="mt-3 text-[13px] text-ink-3" data-testid="comment-dm-queued">
+          LinkedIn was busy. Orbit sends your message in a few minutes.
+        </p>
+      )}
       {dmSent && (
         <p
           className="mt-3 inline-flex items-center gap-1.5 text-[13px] text-good"
@@ -348,32 +488,18 @@ export function FeedCard({
           <Check size={14} aria-hidden /> Message sent. {first || 'They'} is in your pipeline.
         </p>
       )}
-      {card.dm?.status === 'queued' && (
-        <p className="mt-3 text-[13px] text-ink-3" data-testid="comment-dm-queued">
-          LinkedIn was busy. Orbit sends your message in a few minutes.
-        </p>
-      )}
 
-      <div className="mt-4 flex items-center gap-2">
-        {sent ? (
-          <span
-            className="inline-flex items-center gap-1.5 text-[13px] text-ink-2"
-            data-testid="comment-posted"
-          >
-            <Check size={14} aria-hidden /> Commented on LinkedIn
-          </span>
-        ) : (
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={!!stop || !!busy}
-            title={stop}
-            onClick={() => onSend(text)}
-            data-testid="comment-post"
-          >
-            <Send size={14} aria-hidden /> Send
-          </Button>
-        )}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!!stop || !!busy || !!rewriting}
+          title={stop}
+          onClick={() => onSend(text)}
+          data-testid="comment-post"
+        >
+          <Send size={14} aria-hidden /> Send
+        </Button>
         {!dmSent && card.dm?.status !== 'queued' && (
           <Button
             size="sm"
@@ -385,13 +511,20 @@ export function FeedCard({
             <MessageCircle size={14} aria-hidden /> {first ? `Message ${first}` : 'Message'}
           </Button>
         )}
-        {due && !sent && (
+        {due ? (
           <span
             className="ml-auto inline-flex items-center gap-1 text-[12px] text-ink-3"
             data-testid="comment-due"
           >
             <Clock size={13} aria-hidden /> Orbit sends at {due}
           </span>
+        ) : (
+          selected && (
+            <span className="ml-auto hidden items-center gap-1 text-[12px] text-ink-3 lg:inline-flex">
+              <Kbd>{modKeyLabel()}</Kbd>
+              <Kbd>Enter</Kbd> to send
+            </span>
+          )
         )}
       </div>
 
@@ -434,6 +567,76 @@ export function FeedCard({
         </div>
       )}
     </article>
+  );
+}
+
+/**
+ * One post on the Sent or Skipped tab: who posted it and when, then what the student said (sent) or the start of the
+ * post (skipped, with Bring back).
+ */
+export function HistoryRow({
+  card,
+  now,
+  me,
+  onRestore,
+}: {
+  card: CommentCard;
+  now: Date;
+  me: Me;
+  onRestore?: () => void;
+}) {
+  const sentAt = agoShort(card.postedAtOrbit, now);
+  const said = card.final ?? card.draft ?? '';
+  return (
+    <div className="flex items-start gap-3 px-4 py-3.5" data-testid="comment-row" data-card-id={card.id}>
+      <Avatar name={card.author.name} src={card.author.photo} size={36} lazy />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <LinkedInName
+            url={card.author.url}
+            name={card.author.name}
+            className="text-[13.5px] font-semibold text-ink"
+          />
+          {card.author.company && <span className="text-[12px] text-ink-3">{card.author.company}</span>}
+          {onRestore
+            ? card.postedAt && (
+                <span className="text-[12px] text-ink-3">· {agoShort(card.postedAt, now)}</span>
+              )
+            : sentAt && (
+                <span className="text-[12px] text-ink-3">
+                  · sent {sentAt === 'Just now' ? 'just now' : `${sentAt} ago`}
+                </span>
+              )}
+        </div>
+        {onRestore ? (
+          <p className="mt-1 line-clamp-2 text-[13px] leading-snug text-ink-2">
+            {postPreview(card.body, 160, 2).text}
+          </p>
+        ) : (
+          <p className="mt-1 line-clamp-3 text-[13px] leading-snug text-ink-2">
+            <span className="font-medium text-ink">{me.name ? `${firstName(me.name)}: ` : 'You: '}</span>
+            {said}
+          </p>
+        )}
+      </div>
+      {onRestore ? (
+        <Button size="sm" variant="ghost" onClick={onRestore} data-testid="comment-restore">
+          <RotateCcw size={13} aria-hidden /> Bring back
+        </Button>
+      ) : (
+        card.url && (
+          <a
+            href={card.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="View the post on LinkedIn"
+            className="shrink-0 rounded-full p-1.5 text-ink-3 hover:bg-canvas-2 hover:text-ink"
+          >
+            <ExternalLink size={14} aria-hidden />
+          </a>
+        )
+      )}
+    </div>
   );
 }
 

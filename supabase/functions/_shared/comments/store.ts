@@ -142,6 +142,12 @@ export async function userZone(db: Db, userId: string): Promise<string> {
 /** The start of the student's day. */
 export const dayStart = (now: Date, tz: string): Date => zonedTime(localParts(now, tz).key, 0, 0, tz);
 
+/** The focus words a post matched when it was judged, kept short. */
+const matchedOf = (signals: Record<string, unknown>): string | undefined => {
+  const f = typeof signals.focus === 'string' ? signals.focus.replace(/\s+/g, ' ').trim() : '';
+  return f ? f.split(' ').slice(0, 3).join(' ') : undefined;
+};
+
 export function cardOf(r: PostRow): CommentCard {
   return {
     id: r.id,
@@ -171,6 +177,7 @@ export function cardOf(r: PostRow): CommentCard {
     ...(r.error ? { error: r.error } : {}),
     ...(r.due_at ? { dueAt: iso(r.due_at)! } : {}),
     ...(r.posted_at_ts ? { postedAtOrbit: iso(r.posted_at_ts)! } : {}),
+    ...(matchedOf(r.signals) ? { matched: matchedOf(r.signals)! } : {}),
     ...(r.dm_draft ? { dmDraft: r.dm_draft } : {}),
     ...(r.dm_status
       ? {
@@ -198,26 +205,33 @@ export const FEED_PAGE = 12;
 const FEED_PAGE_MAX = 30;
 
 /**
- * Where a page of the feed ends: the last card's score, when it was found (to the microsecond, as Postgres keeps it, so
- * two posts found in the same millisecond are still told apart) and its id.
+ * Where a page of the feed ends: the day the last card's post went up (UTC), its score, when it was found (to the
+ * microsecond, as Postgres keeps it, so two posts found in the same millisecond are still told apart) and its id.
  */
-export function feedCursor(r: Pick<PostRow, 'score' | 'id'> & { created_key: string }): string {
-  return `${r.score}~${r.created_key}~${r.id}`;
+export function feedCursor(
+  r: Pick<PostRow, 'score' | 'id'> & { created_key: string; day_key: string },
+): string {
+  return `${r.day_key}~${r.score}~${r.created_key}~${r.id}`;
 }
-export function parseFeedCursor(c: unknown): { score: number; createdAt: string; id: string } | undefined {
-  if (typeof c !== 'string' || c.length > 120) return undefined;
-  const [score, createdAt, id] = c.split('~');
-  if (!score || !createdAt || !id) return undefined;
+export function parseFeedCursor(
+  c: unknown,
+): { day: string; score: number; createdAt: string; id: string } | undefined {
+  if (typeof c !== 'string' || c.length > 140) return undefined;
+  const [day, score, createdAt, id] = c.split('~');
+  if (!day || !score || !createdAt || !id) return undefined;
   const n = Number(score);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
   if (!Number.isInteger(n) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(createdAt))
     return undefined;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return undefined;
-  return { score: n, createdAt, id };
+  return { day, score: n, createdAt, id };
 }
 
 /**
- * The feed: posts still waiting with a drafted comment, best first (score, then newest found), one page after the
- * cursor. Keyset paging, so a card posted or skipped meanwhile never shifts the next page.
+ * The feed: posts still waiting with a drafted comment, the newest day's posts first and the best of each day first
+ * (a comment in a post's first hours is the one its author and readers see; yesterday's best post comes after today's),
+ * then newest found, one page after the cursor. Keyset paging, so a card posted or skipped meanwhile never shifts the
+ * next page. A post with no time of its own counts from when Orbit found it.
  */
 async function feedRows(
   db: Db,
@@ -226,20 +240,23 @@ async function feedRows(
 ): Promise<{ rows: PostRow[]; next?: string }> {
   const limit = Math.max(1, Math.min(FEED_PAGE_MAX, Math.floor(o.limit ?? FEED_PAGE)));
   const at = parseFeedCursor(o.cursor);
-  type FeedRow = PostRow & { created_key: string };
+  type FeedRow = PostRow & { created_key: string; day_key: string };
   const rows = at
     ? await db.sql<FeedRow>`
-        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key
-          from orbit.comment_posts
-         where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null
-           and (score, created_at, id) < (${at.score}::smallint, ${at.createdAt}::timestamptz, ${at.id}::uuid)
-         order by score desc, created_at desc, id desc
+        select * from (
+          select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key,
+                 to_char(coalesce(posted_at, created_at) at time zone 'UTC', 'YYYY-MM-DD') as day_key
+            from orbit.comment_posts
+           where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null) f
+         where (day_key, score, created_at, id) < (${at.day}::text, ${at.score}::smallint, ${at.createdAt}::timestamptz, ${at.id}::uuid)
+         order by day_key desc, score desc, created_at desc, id desc
          limit ${limit + 1}`
     : await db.sql<FeedRow>`
-        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key
+        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key,
+               to_char(coalesce(posted_at, created_at) at time zone 'UTC', 'YYYY-MM-DD') as day_key
           from orbit.comment_posts
          where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null
-         order by score desc, created_at desc, id desc
+         order by day_key desc, score desc, created_at desc, id desc
          limit ${limit + 1}`;
   const page = rows.slice(0, limit);
   return { rows: page, ...(rows.length > limit ? { next: feedCursor(page[page.length - 1]!) } : {}) };

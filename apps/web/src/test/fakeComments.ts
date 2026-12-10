@@ -35,6 +35,18 @@ export interface FakeComments {
   moreLooking?: boolean;
   /** an older server, with no /comments/more */
   moreMissing?: boolean;
+  /** a rewrite is refused with these words (the draft stays) */
+  refuseRedraft?: string;
+}
+
+/** What the fake writer gives for each one-tap rewrite of `text`. */
+export function fakeRedraft(style: string, text: string): string {
+  const first = (text.split(/(?<=[.?])\s+/)[0] ?? text).trim();
+  if (style === 'shorter') return first;
+  if (style === 'warmer') return `Really liked this. ${first}`;
+  if (style === 'question')
+    return `${first.replace(/[.?]$/, '')}. What does the first month look like for an intern?`;
+  return 'A different take: how does the team decide what an intern owns in their first few weeks?';
 }
 
 let seq = 0;
@@ -148,6 +160,9 @@ export function handleComments(
         return ok({ card: c, problem: s.refuseDm });
       }
       c.dm = { status: 'sent', text: b.text.trim(), at: now.toISOString() };
+    } else if (b.act === 'redraft') {
+      if (s.refuseRedraft) return ok({ card: c, problem: s.refuseRedraft });
+      c.draft = fakeRedraft(b.style, b.text ?? c.draft ?? '');
     } else if (b.act === 'copied') {
       c.status = 'posted';
       c.final = b.text;

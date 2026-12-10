@@ -66,9 +66,11 @@ test('the owner has the tab; the feed shows drafted posts, a comment is edited i
   // the post with no comment written is not in the feed
   await expect(page.getByTestId('comment-card')).toHaveCount(2);
   await expect(page.getByText('Priya Natarajan')).toHaveCount(0);
-  // the feed is one narrow column, never the whole page
-  const width = await page.getByTestId('comments-page').evaluate((el) => el.getBoundingClientRect().width);
+  // the feed is one narrow column, never the whole page; on a wide screen the side column sits beside it
+  const width = await page.getByTestId('comments-feed').evaluate((el) => el.getBoundingClientRect().width);
   expect(width).toBeLessThanOrEqual(600);
+  await expect(page.getByTestId('comments-side')).toBeVisible();
+  await expect(page.getByTestId('comments-today')).toContainText('of 3 sent');
   await shot(page, 'feed-desktop');
 
   // the comment is the field itself: no "Tap to edit", a click into it edits it
