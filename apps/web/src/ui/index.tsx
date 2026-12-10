@@ -240,6 +240,7 @@ export function Avatar({
   size = 32,
   ring,
   shape = 'round',
+  lazy,
 }: {
   name: string;
   src?: string;
@@ -248,6 +249,8 @@ export function Avatar({
   ring?: string;
   /** a circle, or a square with rounded corners (the people in the Friends side column) */
   shape?: 'round' | 'square';
+  /** load the photo only as it nears the screen (a long feed) */
+  lazy?: boolean;
 }) {
   // a square's corners grow with it: 12px at 56, never less than 6
   const corner = shape === 'square' ? { borderRadius: Math.max(6, Math.round(size * 0.215)) } : undefined;
@@ -285,6 +288,7 @@ export function Avatar({
           className={cx(round, 'object-cover w-full h-full')}
           style={corner}
           referrerPolicy="no-referrer"
+          loading={lazy ? 'lazy' : undefined}
           onError={() => {
             setFailed({ src: shown, tries: tries + 1 });
             if (tries + 1 >= 2 && id) photoBroken(id, shown);

@@ -7,8 +7,10 @@ import {
   agoShort,
   dmBlockingProblem,
   dmFallback,
+  errorWords,
   focusCheck,
   focusSuggestions,
+  isSent,
   postPreview,
   profileFocus,
   whoLine,
@@ -116,5 +118,18 @@ describe('card words', () => {
     expect(text).toMatch(/^Hi Maya, /);
     expect(text.length).toBeLessThanOrEqual(300);
     expect(text).not.toMatch(/!|—/);
+  });
+
+  it('a comment the server held back says why in its own words; queued reads as sent', () => {
+    expect(errorWords('held:You already commented on this person this week.')).toBe(
+      'You already commented on this person this week.',
+    );
+    expect(errorWords('unsure')).toMatch(/nothing is posted twice/);
+    expect(errorWords('rejected')).toMatch(/would not take that comment/);
+    expect(errorWords(undefined)).toBe('');
+    expect(isSent('queued')).toBe(true);
+    expect(isSent('posted')).toBe(true);
+    expect(isSent('ready')).toBe(false);
+    expect(isSent('failed')).toBe(false);
   });
 });

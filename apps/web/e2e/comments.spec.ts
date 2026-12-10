@@ -71,8 +71,11 @@ test('the owner has the tab; the feed shows drafted posts, a comment is edited i
   expect(width).toBeLessThanOrEqual(600);
   await shot(page, 'feed-desktop');
 
-  await page.getByTestId('comment-draft').first().click();
+  // the comment is the field itself: no "Tap to edit", a click into it edits it
+  await expect(page.getByText('Tap to edit')).toHaveCount(0);
+  await expect(page.getByText('Open on LinkedIn')).toHaveCount(0);
   const box = page.getByTestId('comment-text').first();
+  await box.click();
   // the whole comment is in the box with no scrolling
   const fits = await box.evaluate((el) => el.scrollHeight <= el.clientHeight + 2);
   expect(fits).toBe(true);
@@ -81,8 +84,9 @@ test('the owner has the tab; the feed shows drafted posts, a comment is edited i
   );
   await shot(page, 'feed-editing');
   await page.getByTestId('comment-post').first().click();
+  // it reads as sent at once; the server queues it and it goes a few seconds later
   await expect(page.getByTestId('comment-posted')).toBeVisible();
-  expect(api.state.comments.cards.find((c) => c.status === 'posted')?.final).toMatch(
+  expect(api.state.comments.cards.find((c) => c.status === 'queued')?.final).toMatch(
     /^Does an intern on personalization/,
   );
   await expect(page.getByTestId('comment-final')).toContainText('Does an intern on personalization');

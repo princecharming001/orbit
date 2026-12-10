@@ -10,6 +10,7 @@ import {
   type CommentStatus,
   type CommentsActRequest,
   type CommentsListResponse,
+  type CommentsMoreResponse,
   cleanFocus,
   focusProblemWords,
 } from '@orbit/core';
@@ -29,6 +30,11 @@ export interface FakeComments {
   lookProblem?: string;
   /** a message to an author is refused with these words (nothing is sent) */
   refuseDm?: string;
+  /** what the next /comments/more drafts (moved into `cards`); when empty, `moreLooking` says whether a look started */
+  more: CommentCard[];
+  moreLooking?: boolean;
+  /** an older server, with no /comments/more */
+  moreMissing?: boolean;
 }
 
 let seq = 0;
@@ -59,12 +65,14 @@ export function createFakeComments(): FakeComments {
     settings: { mode: 'review', dailyCap: 5, paused: false, focus: '' },
     arriving: [],
     calls: [],
+    more: [],
   };
 }
 
 const GROUP: Record<'ready' | 'posted' | 'skipped', CommentStatus[]> = {
   ready: ['ready', 'posting', 'failed'],
-  posted: ['posted'],
+  // a queued comment goes out a few seconds later and counts as sent
+  posted: ['queued', 'posted'],
   skipped: ['skipped', 'expired'],
 };
 
@@ -94,7 +102,9 @@ export function handleComments(
     const nextCursor = view === 'feed' && from + limit < feed.length ? String(from + limit) : undefined;
     const today = s.cards.filter(
       (c) =>
-        c.status === 'posted' && c.postedAtOrbit && now.getTime() - Date.parse(c.postedAtOrbit) < 86_400_000,
+        GROUP.posted.includes(c.status) &&
+        c.postedAtOrbit &&
+        now.getTime() - Date.parse(c.postedAtOrbit) < 86_400_000,
     ).length;
     return ok({
       cards: page,
@@ -122,7 +132,8 @@ export function handleComments(
       };
     if (b.act === 'post') {
       if (s.refuse) return ok({ card: c, problem: s.refuse });
-      c.status = 'posted';
+      // like the server: the comment is queued and goes out a few seconds later
+      c.status = 'queued';
       c.final = b.text;
       c.postedAtOrbit = now.toISOString();
     } else if (b.act === 'skip') {
@@ -164,6 +175,14 @@ export function handleComments(
       s.settings.dailyCap = body.dailyCap;
     }
     return ok({ settings: s.settings });
+  }
+  if (route === '/comments/more') {
+    if (s.moreMissing)
+      return { status: 404, body: { error: { code: 'not_found', message: 'no such route' } } };
+    const drafted = s.more;
+    s.more = [];
+    s.cards.push(...drafted);
+    return ok({ cards: drafted, looking: !drafted.length && !!s.moreLooking } satisfies CommentsMoreResponse);
   }
   if (route === '/comments/look') {
     if (s.lookProblem) return ok({ started: false, problem: s.lookProblem });

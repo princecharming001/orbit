@@ -831,6 +831,8 @@ describe('one role, opened', () => {
     const profile = $('role-find-profile', rows[1]!) as HTMLAnchorElement;
     expect(profile.href).toBe('https://www.linkedin.com/in/rae-lin');
     expect(profile.target).toBe('_blank');
+    expect(profile.textContent).toBe('Rae Lin');
+    expect($('linkedin-logo', profile)).toBeTruthy();
     // one action each: a first message where there is something to open with, a warm-up for a stranger
     expect($('role-find-write', rows[0]!)!.textContent).toBe('Write first message');
     expect($('role-find-warm', rows[1]!)!.textContent).toBe('Warm up');
