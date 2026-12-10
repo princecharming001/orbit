@@ -1,8 +1,8 @@
 /**
  * Sourcing (§6):
  *   POST /source/search {goalId?, purpose, query?, homeCity?, filters?, limit?}  → {batchId, results, unconfigured, relaxed}
- *   POST /source/add {recommendationIds, pipeline?}                   → {people: [{id, displayName, chatId?}]}
- *        pipeline false saves to People only: no chat is opened, so nobody lands on the pipeline
+ *   POST /source/add {recommendationIds}                              → {people: [{id, displayName, chatId}]}
+ *        each is in People with a chat at To contact (an old client's `pipeline` is read and ignored)
  *   POST /source/connect {recommendationId} | {personId, keep?}       → {person: {id, displayName, chatId}, sent, code?, reason?, kept?}
  *                                                                       keep {draftId, body, kind}: the LinkedIn note waits
  *                                                                       for them to accept (a request with no note goes)
@@ -96,14 +96,10 @@ async function search(ctx: Ctx): Promise<Response> {
 
 async function add(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
+  // an older client may still send `pipeline`: it is checked for shape and ignored, since a save always opens a card
   if (b.pipeline !== undefined && typeof b.pipeline !== 'boolean')
     throw badRequest('pipeline must be true or false');
-  return json(
-    200,
-    await addSourced(ctx.services(), ctx.userId!, b.recommendationIds, {
-      pipeline: b.pipeline as boolean | undefined,
-    }),
-  );
+  return json(200, await addSourced(ctx.services(), ctx.userId!, b.recommendationIds));
 }
 
 async function connect(ctx: Ctx): Promise<Response> {
