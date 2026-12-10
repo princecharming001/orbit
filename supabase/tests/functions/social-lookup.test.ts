@@ -5,7 +5,6 @@
  * target makes no call; a list of an account that turned private is dropped, not reused; an unfollow removes the tie
  * on the next lookup; a lookup the budget stops resumes where it was; and the bridge carries a warm path.
  */
-import { socialFollowWeight } from '@orbit/core/graph/ties';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Db } from '../../functions/_shared/db.ts';
 import { findPaths } from '../../functions/_shared/paths/find.ts';
@@ -16,6 +15,7 @@ import { readListPage } from '../../functions/_shared/social/graph.ts';
 import { createInstagramAdapter } from '../../functions/_shared/social/instagram.ts';
 import { attachAccount } from '../../functions/_shared/social/links.ts';
 import { startLookup } from '../../functions/_shared/social/lookup.ts';
+import { socialFollowWeight } from '../../functions/_shared/social/ties.ts';
 import { socialHandlers } from '../../functions/orbit-worker/handlers/social.ts';
 import type { JobHandler } from '../../functions/orbit-worker/worker.ts';
 import { agentConfig, fakeNet, signedInUser } from '../helpers/agents.ts';
@@ -221,24 +221,23 @@ describe('the Instagram lookup on a known graph', () => {
     expect(n!.body).not.toMatch(/[!—]/);
   });
 
-  it('carries a warm path through the bridge, only while Instagram is offered and on', async () => {
+  it('carries no path through an Instagram tie, even with Instagram handed to the server', async () => {
     const a = (
       await t.db.sql<{ id: string }>`
       select id from orbit.people where user_id = ${s.userId}::uuid and source_account = ${`instagram:${w.id('A')}`}`
     )[0]!.id;
-    // the bridges also message the student on Instagram: close ties, so the warm-connector pool lets them be asked
-    // (a mutual follow alone is only a connection)
+    // the bridges also message the student on Instagram, but closeness and paths read LinkedIn and email only, so the
+    // Instagram ties the lookup wrote are retired kinds and no path rests on them
     await t.db.sql`update orbit.people set connector_reason = 'dm', connector_strength = 0.8
                     where id = any(${[a, s.known[w.id('E')]!]}::uuid[])`;
+    const viaBridge = (paths: { nodes: string[] }[], id: string) =>
+      paths.some((p) => p.nodes.includes(id) || p.nodes.includes(s.known[w.id('E')]!));
     const off = makeServices(agentConfig(fakeNet(), {}), { db: t.db, now });
     const hidden = await findPaths(off, s.userId, { target: { personId: s.targetPerson } });
-    const viaBridge = (paths: typeof hidden.paths, id: string) =>
-      paths.some((p) => p.nodes.includes(id) || p.nodes.includes(s.known[w.id('E')]!));
+    expect(viaBridge(hidden.paths, a)).toBe(false);
     const services = makeServices(agentConfig(fakeNet(), { extraSources: ['instagram'] }), { db: t.db, now });
     const got = await findPaths(services, s.userId, { target: { personId: s.targetPerson } });
-    expect(viaBridge(got.paths, a)).toBe(true);
-    // with Instagram not offered (the shipped default) the same rows carry no path
-    expect(viaBridge(hidden.paths, a)).toBe(false);
+    expect(viaBridge(got.paths, a)).toBe(false);
   });
 
   it('a second student asking about the same target makes no call', async () => {

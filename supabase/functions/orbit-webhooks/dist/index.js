@@ -961,12 +961,14 @@ var ENGAGEMENT = /* @__PURE__ */ new Set([
 var AMBIENT = /* @__PURE__ */ new Set(["email_cc", "linkedin_connected", ...ENGAGEMENT]);
 
 // packages/core/src/graph/ties.ts
-var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city"]);
+var SOCIAL_TIE_KINDS = ["instagram_mutual", "instagram_follow", "x_mutual", "x_follow"];
+var RETIRED_TIE_KINDS = /* @__PURE__ */ new Set(["same_city", ...SOCIAL_TIE_KINDS]);
 var DAY = 864e5;
 var YEAR = 365.25 * DAY;
 
 // packages/core/src/sources.ts
-var OPTIONAL_SOURCES = ["instagram", "x", "imessage"];
+var KNOWN_SOURCES = ["instagram", "x", "imessage"];
+var OPTIONAL_SOURCES = [];
 var SOURCES = {
   instagram: {
     id: "instagram",
@@ -1064,7 +1066,7 @@ async function offeredNow(db2, envList = [], clock) {
 async function isOffered(db2, source, envList = []) {
   return (await offeredNow(db2, envList)).includes(source);
 }
-var hiddenOf = (inUse) => OPTIONAL_SOURCES.filter((s) => !inUse.has(s));
+var hiddenOf = (inUse) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
 var NO_SOURCES = {
   offered: [],
   states: {},

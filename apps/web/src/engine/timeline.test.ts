@@ -56,13 +56,13 @@ describe('a person timeline folds a back-and-forth into one conversation', () =>
         { at: '2026-03-03T12:00:00Z', text: 'Email to Shubh: Hello', icon: '↗', kind: 'email_out' },
         li('2026-03-03T13:00:00Z', true),
         li('2026-03-03T14:00:00Z', false),
-        { at: '2026-03-03T15:00:00Z', text: 'Text', icon: 'T', kind: 'text_in' },
-        { at: '2026-03-03T16:00:00Z', text: 'Text', icon: 'T', kind: 'text_out' },
+        { at: '2026-03-03T15:00:00Z', text: 'Email from Shubh: Coffee', icon: '↙', kind: 'email_in' },
+        { at: '2026-03-03T16:00:00Z', text: 'Email to Shubh: Re: Coffee', icon: '↗', kind: 'email_out' },
       ],
       'Shubh',
     );
     expect(rows.map((r) => (r.type === 'conversation' ? r.text : r.kind))).toEqual([
-      'Texts with Shubh',
+      'Email thread with Shubh: Coffee',
       'LinkedIn conversation with Shubh',
       'email_out',
       'LinkedIn conversation with Shubh',

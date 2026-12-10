@@ -1,7 +1,7 @@
 /**
  * A person's timeline, as their page shows it. Every message stays its own touchpoint (the tie score counts each one),
- * but a back-and-forth on one channel reads as one conversation: LinkedIn messages, texts, Instagram and X DMs that
- * follow each other with no long silence fold into one row ("LinkedIn conversation with Shubh, 16 messages"), opened
+ * but a back-and-forth on one channel reads as one conversation: LinkedIn messages that follow each
+ * other with no long silence fold into one row ("LinkedIn conversation with Shubh, 16 messages"), opened
  * to see each. A gap of CONVERSATION_GAP_DAYS or more starts a new conversation, and an entry on another channel in
  * between (a meeting, a note) ends the one before it. Emails fold by thread: replies on one subject ("Re: Coffee
  * chat") are one row ("Email thread with Eric: Coffee chat, 6 messages"), with up to EMAIL_THREAD_GAP_DAYS between
@@ -42,26 +42,17 @@ export type TimelineRow =
       entries: TimelineEntry[];
     };
 
-type Channel = 'linkedin' | 'text' | 'instagram' | 'x' | 'email';
+type Channel = 'linkedin' | 'email';
 
 const CHANNEL_OF: Record<string, { channel: Channel; side: 'in' | 'out' }> = {
   linkedin_in: { channel: 'linkedin', side: 'in' },
   linkedin_out: { channel: 'linkedin', side: 'out' },
-  text_in: { channel: 'text', side: 'in' },
-  text_out: { channel: 'text', side: 'out' },
-  instagram_in: { channel: 'instagram', side: 'in' },
-  instagram_out: { channel: 'instagram', side: 'out' },
-  x_in: { channel: 'x', side: 'in' },
-  x_out: { channel: 'x', side: 'out' },
   email_in: { channel: 'email', side: 'in' },
   email_out: { channel: 'email', side: 'out' },
 };
 
 const CHANNEL_WORDS: Record<Channel, string> = {
   linkedin: 'LinkedIn conversation',
-  text: 'Texts',
-  instagram: 'Instagram conversation',
-  x: 'X conversation',
   email: 'Email thread',
 };
 

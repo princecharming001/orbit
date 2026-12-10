@@ -48,7 +48,6 @@ import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow
 import { openMorningBrief } from '../components/MorningBrief';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
 import { ResumeFacetList } from '../components/ResumeFacets';
-import { InstagramRow, XRow } from '../components/SocialRows';
 import {
   ConnectorPanels,
   ConnectorRow,
@@ -83,7 +82,6 @@ import { LimitRow } from '../components/settings/LimitRow';
 import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
 import { isUnsetZone, ZonePicker, zoneForProfile } from '../components/settings/ZonePicker';
-import { TextsRow } from '../components/TextsRow';
 import { WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import { companyNote, splitCompanyInput, unknownCompanies } from '../data/companyInput';
@@ -288,9 +286,8 @@ export function SettingsPage() {
   // a link to a setting in a section that was folded into another lands on it all the same
   useSettingFocus(SECTION_ALIASES[section] ?? section);
   const SECTIONS = sections();
-  // back from Instagram's, X's or Zoom's sign-in (/settings?x=connected): the rows that say how it went are under
-  // Integrations
-  if (section !== 'integrations' && /[?&](x|instagram|zoom)=/.test(search))
+  // back from Zoom's sign-in (/settings?zoom=connected): the row that says how it went is under Integrations
+  if (section !== 'integrations' && /[?&]zoom=/.test(search))
     return <Navigate to={`/settings/integrations${search}`} replace />;
   // the owner's cost view (plan 34 E3) is not listed: it opens at /settings/costs in account mode
   const hidden = section === 'costs' && isAccountMode();
@@ -1383,14 +1380,14 @@ function ReplyToneRow() {
 }
 
 /** The apps under Sources (the count line counts these) and under More sources (any connected opens the fold). */
-const SOURCE_IDS = ['google', 'linkedin', 'instagram', 'x', 'texts'];
+const SOURCE_IDS = ['google', 'linkedin'];
 const MORE_IDS = ['fathom', 'granola', 'fireflies', 'wispr', 'zoom', 'meet', 'calcom', 'calendly'];
 
 /**
- * Integrations, the way a connectors page reads: Sources (Google, LinkedIn, and Instagram, X and Texts where this
- * Orbit offers them) with how many are connected; the meeting notetakers, call apps and booking apps folded under
- * More sources, open whenever one of them is connected; Orbit's AI last; and when something synced, when. A link to
- * a setting kept in an app's panel (`#warm-ups`, `#booking-link`, `#claude`) opens that panel.
+ * Integrations, the way a connectors page reads: Sources (Google and LinkedIn) with how many are connected; the
+ * meeting notetakers, call apps and booking apps folded under More sources, open whenever one of them is connected;
+ * Orbit's AI last; and when something synced, when. A link to a setting kept in an app's panel (`#warm-ups`,
+ * `#booking-link`, `#claude`) opens that panel.
  */
 function Integrations() {
   const user = useSession().user!;
@@ -1449,10 +1446,6 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
         >
           {isServerUser(user.id) ? <GoogleAccountRow /> : <GoogleLocalRow user={user} google={google} />}
           <LinkedInLiveCard user={user} settings={<LinkedInWarmUps />} />
-          {/* plan 43 §4, §5, §6: Instagram, X and texts, each only when this Orbit offers it */}
-          <InstagramRow user={user} />
-          <XRow user={user} />
-          <TextsRow user={user} />
         </SettingsCard>
         <details
           open={more}

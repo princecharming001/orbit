@@ -11,7 +11,6 @@
         ],
         "features": {
           "engagement": 0,
-          "instagram_follow": 0,
           "intros": 0,
           "latency": 0.37252643692469667,
           "linkedin": 0,
@@ -26,8 +25,7 @@
           "reciprocity": 1,
           "shared": 0,
           "structural": 0.07,
-          "warmth": 0,
-          "x_follow": 0
+          "warmth": 0
         },
         "last_interaction_at": "2026-10-21T12:00:00.000Z",
         "score": 70,
@@ -43,7 +41,6 @@
         ],
         "features": {
           "engagement": 0,
-          "instagram_follow": 0,
           "intros": 0,
           "latency": 0,
           "linkedin": 1,
@@ -58,8 +55,7 @@
           "reciprocity": 0,
           "shared": 0,
           "structural": 0.11,
-          "warmth": 0,
-          "x_follow": 0
+          "warmth": 0
         },
         "last_interaction_at": null,
         "score": 12,
@@ -75,7 +71,6 @@
         ],
         "features": {
           "engagement": 0,
-          "instagram_follow": 0,
           "intros": 0,
           "latency": 0,
           "linkedin": 1,
@@ -90,8 +85,7 @@
           "reciprocity": 0,
           "shared": 0,
           "structural": 0.09,
-          "warmth": 0,
-          "x_follow": 0
+          "warmth": 0
         },
         "last_interaction_at": null,
         "score": 12,
@@ -104,7 +98,6 @@
         "explanation": ["Close with people you're close to (Ana Lopez, Cara Diaz)"],
         "features": {
           "engagement": 0,
-          "instagram_follow": 0,
           "intros": 0,
           "latency": 0,
           "linkedin": 0,
@@ -119,8 +112,7 @@
           "reciprocity": 0,
           "shared": 0,
           "structural": 0.405,
-          "warmth": 0,
-          "x_follow": 0
+          "warmth": 0
         },
         "last_interaction_at": "2026-08-03T12:00:00.000Z",
         "score": 10,
@@ -178,9 +170,9 @@
             }
           ],
           "names": {
-            "person:Ana Lopez": "Ana Lopez",
             "person:Cara Diaz": "Cara Diaz",
             "person:Dev Shah": "Dev Shah",
+            "person:Ana Lopez": "Ana Lopez",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -262,9 +254,9 @@
             }
           ],
           "names": {
-            "person:Ana Lopez": "Ana Lopez",
             "person:Cara Diaz": "Cara Diaz",
             "person:Dev Shah": "Dev Shah",
+            "person:Ana Lopez": "Ana Lopez",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -919,7 +911,6 @@
         "explanation": ["You haven't talked yet"],
         "features": {
           "engagement": 0,
-          "instagram_follow": 0,
           "intros": 0,
           "latency": 0,
           "linkedin": 0,
@@ -934,8 +925,7 @@
           "reciprocity": 0,
           "shared": 0,
           "structural": 0,
-          "warmth": 0,
-          "x_follow": 0
+          "warmth": 0
         },
         "last_interaction_at": null,
         "score": 8,
@@ -948,7 +938,6 @@
         "explanation": ["You haven't talked yet"],
         "features": {
           "engagement": 0,
-          "instagram_follow": 0,
           "intros": 0,
           "latency": 0,
           "linkedin": 0,
@@ -963,8 +952,7 @@
           "reciprocity": 0,
           "shared": 0,
           "structural": 0,
-          "warmth": 0,
-          "x_follow": 0
+          "warmth": 0
         },
         "last_interaction_at": null,
         "score": 8,

@@ -160,7 +160,7 @@ export interface WhySignals {
     talk?: {
       fromThem: number;
       fromYou: number;
-      channel?: 'email' | 'LinkedIn' | 'text' | 'mixed';
+      channel?: 'email' | 'LinkedIn' | 'mixed';
       firstAt?: string;
       lastAt?: string;
       lastFrom?: 'them' | 'you';
@@ -505,19 +505,15 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
   if (h) {
     const t = h.talk;
     const ch = t?.channel && t.channel !== 'mixed' ? t.channel : undefined;
-    // the channel in the words a person uses: "by email", "your LinkedIn message", "You texted them"
-    const by =
-      ch === 'email' ? ' by email' : ch === 'LinkedIn' ? ' on LinkedIn' : ch === 'text' ? ' by text' : '';
-    const yourMessage =
-      ch === 'email' ? 'email' : ch === 'LinkedIn' ? 'LinkedIn message' : ch === 'text' ? 'text' : 'message';
+    // the channel in the words a person uses: "by email", "your LinkedIn message"
+    const by = ch === 'email' ? ' by email' : ch === 'LinkedIn' ? ' on LinkedIn' : '';
+    const yourMessage = ch === 'email' ? 'email' : ch === 'LinkedIn' ? 'LinkedIn message' : 'message';
     const youWrote =
       ch === 'email'
         ? 'You emailed them'
         : ch === 'LinkedIn'
           ? 'You messaged them on LinkedIn'
-          : ch === 'text'
-            ? 'You texted them'
-            : 'You wrote to them';
+          : 'You wrote to them';
     const about = subjectLine(t?.subject);
     const aboutPart = about ? ` about ${about}` : '';
     const recent = (iso?: string) => {

@@ -52,21 +52,17 @@ import {
   emailSendsFromOrbit,
   handoffLink,
   isConnectionNote,
-  openInMessages,
   pendingNoteFor,
   restorePerson,
   revertHandoff,
   reviewDraft,
   sendHandedOffFromOrbit,
-  sendOnSocial,
   snapshotPerson,
   undoQueued,
   withNote,
   withoutNote,
 } from '../engine/send';
 import { linkedinStatus } from '../engine/serverSync';
-import { PLATFORM_NAME, socialSendsHere, usePersonLinks } from '../engine/social';
-import { useSources } from '../engine/sources';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { googleClientId } from '../integrations/google';
 import { isServerUser } from '../integrations/orbitApi';
@@ -86,7 +82,7 @@ import {
   useToast,
 } from '../ui';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
-import { copyText, handoffToast, openHandoff, runApproval, sendingLine } from './approve';
+import { copyText, openHandoff, runApproval, sendingLine } from './approve';
 import { ConnectFields } from './ConnectComposer';
 import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
@@ -343,24 +339,6 @@ export function DraftEditor({
   const [confirmingRedraft, setConfirmingRedraft] = useState(false);
   const [showAllLines, setShowAllLines] = useState(false);
   const [copying, setCopying] = useState(false);
-  const [texting, setTexting] = useState(false);
-  // texting is a way to send once the owner offers Texts and Orbit has their number (plan 43 §6)
-  const sources = useSources(user?.id);
-  const canText =
-    !!person?.phones?.length && !!sources?.offered.includes('imessage') && draft.channel !== 'imessage';
-  // plan 43 §4, §5: Instagram for someone with an attached account, X when they accept messages from the student
-  const socialLinks = usePersonLinks(user?.id, draft.personId);
-  const socialWays = socialLinks.filter(
-    (l, i, all) =>
-      all.findIndex((x) => x.platform === l.platform) === i &&
-      draft.channel !== l.platform &&
-      (l.platform === 'instagram' || l.acceptsDms === true),
-  );
-  const [sendingOn, setSendingOn] = useState<'instagram' | 'x'>();
-  const socialHere = useLiveQuery(
-    async () => (user ? socialSendsHere(user.id) : new Set<string>()),
-    [user?.id, sources?.inUse.size],
-  );
   // edits are kept as they are typed, so leaving the page (to check LinkedIn) and coming back loses nothing; the
   // latest text is also written when the editor closes, so a change made just before leaving is never dropped
   const latest = useRef({ body, subject, draft });
@@ -670,15 +648,9 @@ export function DraftEditor({
       : connectionNote
         ? 'Copy note & open LinkedIn'
         : 'Copy & open LinkedIn'
-    : draft.channel === 'imessage'
-      ? `Open in Messages to ${first}`
-      : draft.channel === 'instagram' || draft.channel === 'x'
-        ? socialHere?.has(draft.channel)
-          ? `Send to ${first} on ${PLATFORM_NAME[draft.channel]}`
-          : `Open in ${PLATFORM_NAME[draft.channel]}`
-        : direct
-          ? `Send to ${first}`
-          : `Open email to ${first}`;
+    : direct
+      ? `Send to ${first}`
+      : `Open email to ${first}`;
   const canRegenerate = needs.every(
     (n) => (inputs[n] ?? '').trim().length >= (n === 'mutual' ? 2 : n === 'role' ? 4 : 8),
   );
@@ -737,9 +709,9 @@ export function DraftEditor({
     });
   };
   // the other ways to send it, besides the main button: the first is a button of its own, the rest wait under More,
-  // so a draft never shows a row of five buttons (an email to someone with a phone, Instagram and X had)
+  // so a draft never shows a long row of buttons
   const ways: OtherWay[] = [];
-  if (!isLinkedIn && draft.channel !== 'imessage' && !direct && !approveLabel)
+  if (!isLinkedIn && !direct && !approveLabel)
     ways.push({
       key: 'copy',
       label: 'Copy text',
@@ -752,92 +724,6 @@ export function DraftEditor({
           : 'Copy the message to paste into Gmail in your browser',
       testId: 'draft-copy',
     });
-  // plan 43 §6: someone with a phone number can be texted instead. Messages opens with the draft written, and the
-  // message waits for "I sent it" like any hand-off
-  if (canText && !approveLabel)
-    ways.push({
-      key: 'messages',
-      label: 'Open in Messages',
-      disabled: busy || texting || !body.trim() || missingLine,
-      title: missingLine
-        ? (notAllowed ?? issues.find((i) => i.blocking)?.text ?? 'Add the missing line first')
-        : `Open Messages with this written to ${first}`,
-      run: async () => {
-        if (!user) return;
-        setError(undefined);
-        setTexting(true);
-        try {
-          const r = await openInMessages(user, draft.id, body);
-          if (!r.ok) setError(r.error);
-          else if (r.status === 'handed_off' && openHandoff(r.handoffUrl))
-            toast.push({ text: handoffToast('sms', false, false), tone: 'good', ttl: 8000 });
-        } finally {
-          setTexting(false);
-        }
-      },
-      testId: 'draft-messages',
-    });
-  // each send on Instagram or X is its own tap, never automatic: from Orbit while it is connected, else the app's chat
-  // opens with the draft copied and the message waits for "I sent it"
-  if (!approveLabel)
-    for (const l of socialWays) {
-      const fromOrbit = !!socialHere?.has(l.platform);
-      const where = PLATFORM_NAME[l.platform];
-      ways.push({
-        key: l.platform,
-        label: fromOrbit ? `Send on ${where}` : `Open in ${where}`,
-        disabled: busy || !!sendingOn || !body.trim() || missingLine,
-        title:
-          l.platform === 'instagram' && l.followsYou === false
-            ? 'They do not follow you on Instagram, so it lands in their message requests.'
-            : fromOrbit
-              ? `Send to ${first} on ${where}, after a few seconds to undo`
-              : `Open ${where} with this copied`,
-        run: async () => {
-          if (!user) return;
-          setError(undefined);
-          setSendingOn(l.platform);
-          // the copy starts inside the tap: browsers drop clipboard access after a long wait
-          const copying = fromOrbit ? Promise.resolve(false) : copyText(body);
-          try {
-            const r = await sendOnSocial(user, draft.id, l.platform, body);
-            const copied = await copying;
-            if (!r.ok) setError(r.error);
-            else if (r.status === 'handed_off') {
-              if (openHandoff(r.handoffUrl))
-                toast.push({ text: handoffToast(r.via, copied, false), tone: 'good', ttl: 8000 });
-              else
-                toast.push({
-                  text: `Your browser blocked ${where}, so open it here.`,
-                  ttl: 15_000,
-                  action: { label: `Open ${where}`, onClick: () => openHandoff(r.handoffUrl) },
-                });
-            } else if (r.status === 'queued')
-              toast.push({
-                text: `Sending to ${first} on ${where} in a few seconds.`,
-                ttl: 6000,
-                action: {
-                  label: 'Undo',
-                  onClick: () =>
-                    void undoQueued(user, draft.id).then((u) =>
-                      toast.push({
-                        text: u ? 'Not sent. The draft is back.' : 'Too late, it already went out.',
-                      }),
-                    ),
-                },
-              });
-            else toast.push({ text: `Sent to ${first} on ${where}.`, tone: 'good' });
-          } finally {
-            setSendingOn(undefined);
-          }
-        },
-        testId: `draft-${l.platform}`,
-      });
-    }
-  const requestsNote =
-    socialWays.some((l) => l.platform === 'instagram' && l.followsYou === false) ||
-    (draft.channel === 'instagram' &&
-      socialLinks.some((l) => l.platform === 'instagram' && l.followsYou === false));
   // the reason an in-app send is off (said once, with its fix), or the note limit the greyed note box already says, is not said twice
   const blockSaid =
     (!!linkedInBlock && shownError === linkedInBlock.text) ||
@@ -1300,11 +1186,6 @@ export function DraftEditor({
             {scheduleButton}
           </span>
         </div>
-        {requestsNote && (
-          <p className="mt-1.5 text-[12px] text-ink-3" data-testid="draft-requests-note">
-            {first} does not follow you on Instagram. It lands in their message requests.
-          </p>
-        )}
         {shownLines.length > 0 && (
           <ul className="mt-2.5 space-y-1 text-[12px]">
             {shownLines.map((l, i) => (
@@ -1523,11 +1404,6 @@ export function DraftEditor({
           {secondButton}
           {moreMenu}
         </span>
-        {requestsNote && (
-          <span className="basis-full" data-testid="draft-requests-note">
-            {first} does not follow you on Instagram. It lands in their message requests.
-          </span>
-        )}
         {user && (
           <DraftFiles
             draft={draft}
@@ -1711,12 +1587,6 @@ export function whereLine(
     }
     case 'linkedin':
       return `${opts.connectionNote ? 'LinkedIn connection note' : 'LinkedIn message'} to ${name}`;
-    case 'imessage':
-      return `Text to ${name}`;
-    case 'instagram':
-      return `Instagram message to ${name}`;
-    case 'x':
-      return `X message to ${name}`;
     default:
       return `Message to ${name}`;
   }
@@ -1725,9 +1595,6 @@ export function whereLine(
 /** Where a message waiting for "I sent it" went: "opened in LinkedIn", "opened in your mail app", "copied for Gmail". */
 export function handoffWhere(o: Pick<OutboundMessage, 'channel' | 'handoffVia'>): string {
   if (o.handoffVia === 'copy') return 'copied to paste into Gmail';
-  if (o.channel === 'imessage' || o.handoffVia === 'sms') return 'opened in Messages';
-  if (o.channel === 'instagram' || o.handoffVia === 'instagram_dm') return 'opened in Instagram';
-  if (o.channel === 'x' || o.handoffVia === 'x_dm') return 'opened in X';
   return o.channel === 'linkedin' ? 'opened in LinkedIn' : 'opened in your mail app';
 }
 
@@ -1752,16 +1619,7 @@ export function handoffLine(
       : `Copied ${ago}. Paste it into a new email to ${o.email ?? o.name}, then mark it sent.`;
   if (o.connect)
     return `Opened ${o.name}'s LinkedIn profile ${ago}. ${o.coarse ? 'Tap' : 'Click'} Connect, add a note and paste it, then mark it sent.`;
-  const where =
-    draft.channel === 'imessage' || draft.handoffVia === 'sms'
-      ? 'in Messages'
-      : draft.channel === 'instagram' || draft.handoffVia === 'instagram_dm'
-        ? 'in Instagram'
-        : draft.channel === 'x' || draft.handoffVia === 'x_dm'
-          ? 'in X'
-          : draft.channel === 'linkedin'
-            ? 'on LinkedIn'
-            : 'in your mail app';
+  const where = draft.channel === 'linkedin' ? 'on LinkedIn' : 'in your mail app';
   return `Opened ${where} ${ago}. Mark it sent once it is.`;
 }
 
@@ -1858,8 +1716,7 @@ export function OutboxStatus({
     const more: RowMenuItem[] = [];
     if (link)
       more.push({
-        label:
-          link.via === 'mailto' ? 'Open mail app' : link.via === 'sms' ? 'Open Messages' : 'Open LinkedIn',
+        label: link.via === 'mailto' ? 'Open mail app' : 'Open LinkedIn',
         testId: 'handoff-open',
         disabled: working,
         onSelect: () => {

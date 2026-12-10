@@ -126,9 +126,9 @@ describe('the words that say where a message goes', () => {
     expect(whereLine({ channel: 'linkedin' }, lena, { connectionNote: true })).toBe(
       'LinkedIn connection note to Lena Novak',
     );
-    expect(whereLine({ channel: 'imessage' }, lena)).toBe('Text to Lena Novak');
-    expect(whereLine({ channel: 'instagram' }, lena)).toBe('Instagram message to Lena Novak');
-    expect(whereLine({ channel: 'x' }, lena)).toBe('X message to Lena Novak');
+    // a draft an older build kept for another channel names no platform
+    for (const c of ['imessage', 'instagram', 'x'] as const)
+      expect(whereLine({ channel: c }, lena)).toBe('Message to Lena Novak');
   });
 
   it('an email with no address yet says so, and nothing has a dash or an exclamation mark', () => {

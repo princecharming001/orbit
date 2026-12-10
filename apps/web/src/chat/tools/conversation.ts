@@ -1,7 +1,7 @@
 /**
  * show_conversation: what someone actually said. "What did John say", "show my chat with Maya", "what was the last
  * message from Priya" get the last few messages with them in order, both directions, every channel Orbit reads
- * (email and LinkedIn; texts stay counts only), as a thread card: who wrote, the channel, when, and the words
+ * (email and LinkedIn), as a thread card: who wrote, the channel, when, and the words
  * themselves, never a paraphrase. The card's main button drafts a reply in the chat, and it links to the whole
  * conversation on their page.
  *
@@ -33,7 +33,7 @@ const roleOf = (p: Person) =>
 
 /** The thread card's data for one person: their last `limit` messages either way, oldest first. */
 export async function threadFor(userId: string, person: Person, limit = THREAD_DEFAULT): Promise<ThreadData> {
-  const all = (await conversationWith(userId, person.id)).filter((m) => m.channel !== 'text');
+  const all = await conversationWith(userId, person.id);
   const shown = all.slice(-limit);
   const messages: ThreadMessage[] = shown.map((m) => ({
     id: m.id,

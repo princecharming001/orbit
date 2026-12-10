@@ -25,7 +25,7 @@ describe('close to the target', () => {
     tie('dee', 'same_current_company', 0.35, 0.35, { orgName: 'Google' }),
     // the same school, same years
     tie('eli', 'same_school_cohort', 0.3, 0.6, { school: 'Michigan', year: 2022 }),
-    // following each other on Instagram
+    // following each other on Instagram: no longer counted, never listed
     tie('fay', 'instagram_mutual', 0.3, 0.9),
     // someone the routes already show
     tie('gus', 'email_exchange', 0.9, 0.95),
@@ -41,7 +41,7 @@ describe('close to the target', () => {
       exclude: new Set(['gus']),
       now: NOW,
     });
-    expect(out.map((e) => e.personId)).toEqual(['bea', 'ari', 'cal', 'fay', 'eli']);
+    expect(out.map((e) => e.personId)).toEqual(['bea', 'ari', 'cal', 'eli']);
     const ari = out.find((e) => e.personId === 'ari')!;
     expect(ari.reason).toBe('Worked with Naomi at Ramp, 2021 to 2023');
     expect(ari.youKnow).toBe(false);
@@ -55,7 +55,6 @@ describe('close to the target', () => {
       reason: 'Connected to Naomi on LinkedIn',
       youKnow: true,
     });
-    expect(out.find((e) => e.personId === 'fay')!.reason).toBe('Follows Naomi on Instagram, and back');
     expect(out.find((e) => e.personId === 'eli')!.reason).toBe('At Michigan with Naomi, around 2022');
     // never listed twice, and a big employer alone is not enough
     expect(out.some((e) => e.personId === 'gus')).toBe(false);
@@ -103,7 +102,7 @@ describe('close to the target', () => {
     expect(say('meeting_coattendee', { lastAt: '2026-03-04T00:00:00Z' })).toBe('Met Naomi, Mar 2026');
     expect(say('student_says_close')).toBe('Close to Naomi, you said');
     expect(say('common_contacts', { n: 3 })).toBe('3 contacts in common with Naomi');
-    expect(say('x_follow', { followerId: 'naomi' })).toBe('Is followed by Naomi on X');
+    expect(say('x_follow', { followerId: 'naomi' })).not.toMatch(/Instagram|\bX\b/);
     for (const k of ['co_tenure', 'email_exchange', 'linkedin_mutual', 'village_path'] as TieKind[])
       expect(say(k)).not.toMatch(/[–—!]/);
   });

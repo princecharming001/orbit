@@ -39,8 +39,6 @@ const TOUCH_CHANNEL: Partial<Record<Touchpoint['kind'], [Channel, 'in' | 'out']>
   meeting: ['meeting', 'in'],
   linkedin_in: ['linkedin', 'in'],
   linkedin_out: ['linkedin', 'out'],
-  text_in: ['text', 'in'],
-  text_out: ['text', 'out'],
 };
 
 export interface SearchWorld {

@@ -89,7 +89,7 @@ describe('setup steps', () => {
     // the older written questions are part of Goals and Settings now: their addresses move on to LinkedIn
     for (const word of ['aim', 'story', 'people', 'style', 'job'])
       expect(resolveStep(stepFromAddress(word), false)).toBe(STEP.linkedin);
-    // texts, Instagram and X came after LinkedIn, and are in Settings now: on to what is next
+    // the old optional source steps came after LinkedIn and are gone: their addresses go on to what is next
     for (const word of ['texts', 'instagram', 'x']) {
       expect(resolveStep(stepFromAddress(word), false)).toBe(STEP.ready);
       expect(resolveStep(stepFromAddress(word), true)).toBe(STEP.phone);

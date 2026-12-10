@@ -7,19 +7,11 @@
  * When readiness turns `ready` in front of the student (it was not ready earlier in this visit), listeners hear it
  * once, so the app can say "Orbit is ready" at that moment and not on every load after.
  */
-import type { Readiness, ReadinessInput } from '@orbit/core';
+import type { Readiness } from '@orbit/core';
 import { useEffect, useState } from 'react';
-import {
-  type NotifyStatus,
-  notifyStatus,
-  readinessFromSync,
-  socialReadiness,
-  textsReadiness,
-  withSocialSteps,
-  withTextsStep,
-} from '../engine/notify';
+import { type NotifyStatus, notifyStatus, readinessFromSync } from '../engine/notify';
 import { subscribeSyncStatus, syncStatusNow } from '../engine/serverSync';
-import { accountUser, isAccountMode, isSignedIn } from '../integrations/orbitApi';
+import { isAccountMode, isSignedIn } from '../integrations/orbitApi';
 
 export interface ReadinessView {
   readiness: Readiness;
@@ -58,31 +50,17 @@ export async function refreshReadiness(): Promise<ReadinessView | undefined> {
     set(undefined);
     return undefined;
   }
-  const [s, texts, social] = await Promise.all([
-    notifyStatus().catch(() => undefined),
-    textsReadiness(accountUser()?.id).catch(() => undefined),
-    socialReadiness(accountUser()?.id).catch(() => undefined),
-  ]);
-  lastTexts = texts;
-  lastSocial = social;
+  const s = await notifyStatus().catch(() => undefined);
   if (s) {
     lastServer = Date.now();
-    set({ readiness: optional(s.readiness), notify: s });
+    set({ readiness: s.readiness, notify: s });
   } else {
     const fromSync = readinessFromSync(syncStatusNow());
     // a server answer from a moment ago stays: a missed poll is not news
-    if (fromSync && Date.now() - lastServer > 3 * WHILE_SYNCING_MS) set({ readiness: optional(fromSync) });
+    if (fromSync && Date.now() - lastServer > 3 * WHILE_SYNCING_MS) set({ readiness: fromSync });
   }
   return view;
 }
-
-/** the Texts step as last read (plan 43 §6), added to readiness however it came */
-let lastTexts: ReadinessInput['texts'];
-/** Instagram's and X's steps as last read (plan 43 §3.10) */
-let lastSocial: Pick<ReadinessInput, 'instagram' | 'x'> | undefined;
-
-/** The optional sources' steps, after the rest: they never hold up "ready". */
-const optional = (r: Readiness) => withSocialSteps(withTextsStep(r, lastTexts), lastSocial);
 
 function schedule(): void {
   if (timer) clearTimeout(timer);
@@ -105,7 +83,7 @@ export function watchReadiness(): () => void {
     // without a server answer, the sync status is the next best thing
     if (!view?.notify) {
       const r = readinessFromSync(s);
-      if (r) set({ readiness: optional(r) });
+      if (r) set({ readiness: r });
     }
   });
   const onVisible = () => {

@@ -191,7 +191,6 @@ export function demoDossiers(userId: string, now = new Date(), school = 'Cornell
       sources: [
         src('S1', 'https://www.linkedin.com/', 'LinkedIn profile'),
         src('S2', 'https://medium.com/', 'What I wish I knew before my first on-call'),
-        src('S3', 'https://x.com/', 'Posts on X'),
       ],
       content: {
         who: 'Maya Chen is a software engineer at Stripe in San Francisco and a fellow alum who mentors students applying to Stripe.',

@@ -9,7 +9,7 @@ import type { Affiliation } from '../types';
  * relationship with the student. In order of strength:
  *
  *   1. a conversation: messages both ways, at least three in all, one to one or in a small thread, never machine mail:
- *      direct messages (LinkedIn, Instagram, X) first, then texts, then email. A connection note, a one-way pitch or a
+ *      LinkedIn messages first, then email. A connection note, a one-way pitch or a
  *      note and a "thanks for connecting" is not one.
  *   2. a meeting held together (four people at most), or an introduction they made for the student
  *   3. the student said they are close (4 or 5 of 5)
@@ -29,7 +29,6 @@ export const CONNECTOR_RULE_VERSION = 1;
 
 export type ConnectorReason =
   | 'dm'
-  | 'text'
   | 'email'
   | 'met'
   | 'introduced'
@@ -40,7 +39,6 @@ export type ConnectorReason =
 /** Strongest first: the reason a connector is stored with is the first that holds. */
 export const CONNECTOR_REASONS: readonly ConnectorReason[] = [
   'dm',
-  'text',
   'email',
   'met',
   'introduced',
@@ -52,7 +50,6 @@ export const CONNECTOR_REASONS: readonly ConnectorReason[] = [
 /** Why someone is a close tie, in a few words (the Map's route card and the chat say it). */
 export const CONNECTOR_REASON_LABELS: Record<ConnectorReason, string> = {
   dm: 'You have messaged each other',
-  text: 'You text each other',
   email: 'You have emailed each other',
   met: 'You have met',
   introduced: 'They introduced you before',
@@ -88,9 +85,8 @@ export interface CoworkerOverlap {
 
 /** What the rule reads about one person, from either side's records. */
 export interface ConnectorEvidence {
-  /** direct messages: LinkedIn, Instagram, X */
+  /** LinkedIn messages */
   dm?: ConversationCount;
-  text?: ConversationCount;
   email?: ConversationCount;
   /** meetings held together, four people at most */
   meetings?: { count: number; lastAt?: string };
@@ -166,8 +162,6 @@ export function qualifyConnector(e: ConnectorEvidence, now: Date = new Date()): 
   const held: { reason: ConnectorReason; strength: number; at?: string }[] = [];
   if (isConversation(e.dm))
     held.push({ reason: 'dm', strength: conversationStrength(e.dm, 0.8, now), at: e.dm.lastAt });
-  if (isConversation(e.text))
-    held.push({ reason: 'text', strength: conversationStrength(e.text, 0.75, now), at: e.text.lastAt });
   if (isConversation(e.email))
     held.push({ reason: 'email', strength: conversationStrength(e.email, 0.65, now), at: e.email.lastAt });
   if ((e.meetings?.count ?? 0) >= 1) {
@@ -212,19 +206,16 @@ export function qualifyConnector(e: ConnectorEvidence, now: Date = new Date()): 
 
 // ---- evidence from a tie history ---------------------------------------------------------------------------------
 
-const CHANNEL: Record<TieMessage['channel'], 'dm' | 'text' | 'email'> = {
+const CHANNEL: Record<TieMessage['channel'], 'dm' | 'email'> = {
   linkedin: 'dm',
-  instagram: 'dm',
-  x: 'dm',
-  text: 'text',
   email: 'email',
 };
 
 /**
  * The rule's evidence from the same TieHistory the tie score reads (scoring/tieScore.ts), so both sides count the same
- * messages: machine mail, threads of more than four people and chat days with nothing written are left out. The
- * caller adds what the history does not hold: whether they worked together (coworkerOverlap) and the pitcher flag.
- * Units are as stored: a message, or a day each way where only days are kept (texts, the browser's LinkedIn reader).
+ * messages: machine mail and threads of more than four people are left out. The caller adds what the history does not
+ * hold: whether they worked together (coworkerOverlap) and the pitcher flag. Units are as stored: a message, or a day
+ * each way where only days are kept (the browser's LinkedIn reader).
  */
 export function connectorEvidence(
   h: Pick<TieHistory, 'messages' | 'meetings' | 'introRole' | 'label' | 'engagement'>,
@@ -233,7 +224,7 @@ export function connectorEvidence(
   const now = extra.now ?? new Date();
   const out: ConnectorEvidence = {};
   for (const m of h.messages) {
-    if (m.automated || m.threadParticipants > CONVERSATION_MAX_PEOPLE || m.words === false) continue;
+    if (m.automated || m.threadParticipants > CONVERSATION_MAX_PEOPLE) continue;
     const t = ms(m.at);
     if (t === undefined || t > now.getTime() + DAY) continue;
     const ch = CHANNEL[m.channel];
@@ -252,7 +243,6 @@ export function connectorEvidence(
   if (h.introRole === 'they_introduced_you') out.introducedYou = true;
   if (h.label) out.closeness = { value: h.label.closeness, at: h.label.at };
   for (const g of h.engagement ?? []) {
-    if (g.kind === 'chat_light') continue;
     const e = (out.engagement ??= { commentsIn: 0, commentsOut: 0, reactionsIn: 0 });
     if (g.kind === 'comment_in') e.commentsIn++;
     else if (g.kind === 'comment_out') e.commentsOut++;

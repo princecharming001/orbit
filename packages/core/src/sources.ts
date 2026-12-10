@@ -1,18 +1,23 @@
 /**
- * The optional sources of plan 43: Instagram, X and texts (the Mac's Messages). LinkedIn, Gmail and Calendar are
- * always part of Orbit and keep their own connect and disconnect; these three can be switched on for the whole
- * product by the owner (`ORBIT_EXTRA_SOURCES`) and then on or off by each student.
+ * The optional sources of plan 43: Instagram, X and texts (the Mac's Messages). Orbit no longer offers any of them:
+ * it reads LinkedIn, Gmail and Google Calendar only. `OPTIONAL_SOURCES`, the list the product can offer, is empty, so
+ * neither the owner's env list (`ORBIT_EXTRA_SOURCES`), nor a launch switch, nor the demo can turn one on.
  *
- * Every row Orbit keeps from an optional source says which one it came from: a message by its provider, a touch, a tie
- * and an identity by their kind. `inUse` is the one answer every reader asks, and the `keep*` helpers apply it, so a
- * source that is off is left out everywhere without its rows being deleted (plan 43 §3.2).
+ * `KNOWN_SOURCES` still names the three so that rows an earlier build may have stored from them are recognised and
+ * left out: every row Orbit keeps from an optional source says which one it came from (a message by its provider, a
+ * touch, a tie and an identity by their kind), `inUse` is the one answer every reader asks, and the `keep*` helpers
+ * apply it. With nothing offered nothing is in use, so every such row is left out everywhere (plan 43 §3.2).
  */
 import { RETIRED_TIE_KINDS, type TieKind } from './graph/ties';
 import type { IntegrationProvider, PersonSource, TouchpointKind } from './types';
 
 export type OptionalSource = 'instagram' | 'x' | 'imessage';
 
-export const OPTIONAL_SOURCES: readonly OptionalSource[] = ['instagram', 'x', 'imessage'];
+/** Every optional source an earlier build could store rows from: recognised so their rows stay left out. */
+export const KNOWN_SOURCES: readonly OptionalSource[] = ['instagram', 'x', 'imessage'];
+
+/** The optional sources the product can offer: none. Orbit reads LinkedIn, Gmail and Google Calendar only. */
+export const OPTIONAL_SOURCES: readonly OptionalSource[] = [];
 
 /**
  * Where a student stands with one optional source (plan 43 §3.1).
@@ -89,9 +94,8 @@ export const SOURCES: Readonly<Record<OptionalSource, SourceInfo>> = {
 const isSource = (s: string): s is OptionalSource => (OPTIONAL_SOURCES as readonly string[]).includes(s);
 
 /**
- * The owner's switch: which optional sources exist in this Orbit at all, from a comma list such as
- * "instagram,imessage". Unknown names are ignored; unset or empty means none, so nothing changes until the owner
- * opts in. Texts are named `imessage` in code and "Texts" on screen; "texts" is accepted too.
+ * The owner's switch: which optional sources exist in this Orbit at all, from a comma list. Only names in
+ * `OPTIONAL_SOURCES` count, and that list is empty, so this is always none whatever the list says.
  */
 export function parseExtraSources(raw: string | undefined | null): OptionalSource[] {
   if (!raw) return [];
@@ -178,9 +182,3 @@ export function excludedBy(inUse: ReadonlySet<OptionalSource>): {
   }
   return out;
 }
-
-/** The chat channels (plan 43 §3.8): counted by days, never for reply speed, words required, groups weighed down. */
-export const CHAT_CHANNELS = ['instagram', 'x', 'text'] as const;
-export type ChatChannel = (typeof CHAT_CHANNELS)[number];
-export const isChatChannel = (c: string): c is ChatChannel =>
-  (CHAT_CHANNELS as readonly string[]).includes(c);

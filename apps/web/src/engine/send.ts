@@ -177,7 +177,6 @@ async function declineWindowPassed(chat: CoffeeChat, now: Date): Promise<boolean
  */
 /** The day's limit for a channel: the provider's own (the cap table). */
 export function dailyCapFor(channel: OutboundMessage['channel']): number {
-  if (isSocial(channel)) return SOCIAL_SENDS_PER_DAY;
   return channel === 'linkedin' ? SEND_CAPS.linkedinPerDay : SEND_CAPS.gmailPerDay;
 }
 
@@ -267,24 +266,22 @@ export async function checkSendAllowed(
   // the cap table, or (with pacing on) the student's own lower limit, which only pacing's controls set
   const cap = salesGoalIds
     ? SEND_CAPS.gmailSalesFirstTouchesPerDay
-    : isSocial(channel)
-      ? SOCIAL_SENDS_PER_DAY
-      : channel === 'linkedin'
-        ? Math.min(
-            (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
-            SEND_CAPS.linkedinPerDay,
-          )
-        : Math.min(
-            (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
-            SEND_CAPS.gmailPerDay,
-          );
+    : channel === 'linkedin'
+      ? Math.min(
+          (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
+          SEND_CAPS.linkedinPerDay,
+        )
+      : Math.min(
+          (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
+          SEND_CAPS.gmailPerDay,
+        );
   if (sentToday >= cap)
     return {
       allowed: false,
       code: 'daily_cap',
       reason: salesGoalIds
         ? `Daily limit reached: ${cap} first sales emails today. It resets at midnight.`
-        : `Daily limit reached: ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : channel === 'imessage' ? 'texts' : channel === 'instagram' ? 'Instagram messages' : channel === 'x' ? 'X messages' : 'emails'} today. It resets at midnight.`,
+        : `Daily limit reached: ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} today. It resets at midnight.`,
     };
   const chat = await chatFor(personId, kind, opts.chatId);
   if (
@@ -371,8 +368,6 @@ interface Envelope {
   threaded: boolean;
   /** the server threads it with its own copy of the thread: no subject is known or needed here */
   serverHeld?: boolean;
-  /** plan 43: an Instagram or X message's chat with them, where a hand-off opens */
-  socialUrl?: string;
 }
 
 /**
@@ -603,38 +598,16 @@ export function withNote(ask: string, note: string | undefined): string {
   return note?.trim() ? `${ask.trimEnd()}${NOTE_RULE}${note.trim()}` : ask;
 }
 
-export type HandoffVia =
-  | 'mailto'
-  | 'linkedin_compose'
-  | 'linkedin_connect'
-  | 'copy'
-  | 'sms'
-  | 'instagram_dm'
-  | 'x_dm';
-
-/** Plan 43 §4: Instagram and X messages Orbit sends with the student's tap, at most this many a day each. */
-export const SOCIAL_SENDS_PER_DAY = 10;
-
-const isSocial = (c: OutboundMessage['channel']): c is 'instagram' | 'x' => c === 'instagram' || c === 'x';
-
-/** The person's account on the channel's platform, where a message to them goes. */
-async function socialLinkFor(personId: string, platform: 'instagram' | 'x') {
-  return db.socialLinks
-    .where('personId')
-    .equals(personId)
-    .filter((l) => l.platform === platform)
-    .first();
-}
+export type HandoffVia = 'mailto' | 'linkedin_compose' | 'linkedin_connect' | 'copy';
 
 /**
- * Orbit sends this Instagram or X message itself, on the student's tap: the source is connected and in use, and the
- * account is an Orbit account's (the server sends) or the sample student's made-up one. Otherwise it is handed off to
- * the platform's own chat with the draft copied.
+ * Orbit sends email and LinkedIn messages only (and copies text for the student to paste). A draft stored on another
+ * channel by an earlier build (texts, Instagram, X) is refused with this, never sent.
  */
-export async function socialSendsFromOrbit(userId: string, platform: 'instagram' | 'x'): Promise<boolean> {
-  const { socialInUse } = await import('./social');
-  return (await socialInUse(userId)).has(platform);
-}
+const sendsHere = (c: OutboundMessage['channel']): boolean =>
+  c === 'gmail' || c === 'linkedin' || c === 'clipboard';
+const ONLY_EMAIL_AND_LINKEDIN =
+  'Orbit sends email and LinkedIn messages only. Write this one as an email or a LinkedIn message.';
 
 export type ApproveResult =
   /**
@@ -1025,28 +998,6 @@ async function transition(
   });
 }
 
-/** A Mac, iPhone or iPad: Messages reads the draft after `&body=` there, other phones after `?body=`. */
-export function applePlatform(): boolean {
-  if (typeof navigator === 'undefined') return true;
-  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-  const p = `${nav.userAgentData?.platform ?? ''} ${nav.platform ?? ''} ${nav.userAgent ?? ''}`;
-  return /mac|iphone|ipad|ipod/i.test(p);
-}
-
-/**
- * Messages opened on a conversation with the draft written (plan 43 §6): `sms:+15551234567&body=...` on Apple
- * platforms, `?body=` elsewhere. Undefined without a number.
- */
-export function smsLink(
-  phone: string | undefined,
-  body: string,
-  apple = applePlatform(),
-): string | undefined {
-  const number = phone?.replace(/[^\d+]/g, '');
-  if (!number || number.replace(/\D/g, '').length < 7) return undefined;
-  return `sms:${number}${apple ? '&' : '?'}body=${encodeURIComponent(body)}`;
-}
-
 /** Where a hand-off opens: the mail app, LinkedIn compose for a connection, the profile (Connect, Add a note) otherwise. */
 function handoffFor(
   msg: OutboundMessage,
@@ -1061,18 +1012,6 @@ function handoffFor(
       url: `mailto:${encodeURIComponent(msg.toEmail)}?${msg.bccEmails?.length ? `bcc=${encodeURIComponent(msg.bccEmails.join(','))}&` : ''}subject=${encodeURIComponent(env.subject ?? '')}&body=${encodeURIComponent(body)}`,
       via: 'mailto',
     };
-  }
-  if (msg.channel === 'imessage') {
-    const url = smsLink(person.phones?.[0], body);
-    if (!url) return { error: `There is no phone number for ${person.firstName}.` };
-    return { url, via: 'sms' };
-  }
-  if (isSocial(msg.channel)) {
-    if (!env.socialUrl)
-      return {
-        error: `Orbit has no ${msg.channel === 'x' ? 'X' : 'Instagram'} account for ${person.firstName}, so there is nowhere to send this.`,
-      };
-    return { url: env.socialUrl, via: msg.channel === 'x' ? 'x_dm' : 'instagram_dm' };
   }
   const slug = person.linkedinSlug;
   const profile = slug ? linkedinProfileUrl(slug) : person.linkedinUrl;
@@ -1153,6 +1092,7 @@ export async function approveAndSend(
     return { ok: false, error: alreadyText(msg.status) };
   const person = await db.people.get(msg.personId);
   if (!person) return { ok: false, error: 'Person not found' };
+  if (!sendsHere(msg.channel)) return { ok: false, error: ONLY_EMAIL_AND_LINKEDIN };
   if (!bodyFinal.trim()) return { ok: false, error: 'The message is empty.' };
   // a message kept for after a request waits for them to accept: sent now it would go as a second request. Opening
   // LinkedIn to paste it is still the student's own choice (they may have accepted before Orbit has heard).
@@ -1208,10 +1148,6 @@ export async function approveAndSend(
     if (problems.length) return { ok: false, error: `The note to forward: ${problems[0]}` };
   }
   const env: Envelope = await envelopeFor(msg, subject);
-  if (isSocial(msg.channel)) {
-    const link = await socialLinkFor(msg.personId, msg.channel);
-    if (link) env.socialUrl = (await import('./social')).chatUrl(link);
-  }
   if (msg.channel === 'gmail' && !env.subject && !env.serverHeld)
     return {
       ok: false,
@@ -1221,15 +1157,6 @@ export async function approveAndSend(
     };
   // an account's email goes out from the server, in the recipient's window or after the undo window (plan 29 §B2.1)
   // and its LinkedIn message from the server too, through the LinkedIn it connected, sent now on this tap
-  // plan 43 §4, §5: an account's Instagram or X message goes from the server on this tap, like LinkedIn's
-  if (!opts.via && isSocial(msg.channel) && isServerUser(user.id) && !opts.scheduleAt) {
-    const { serverIdOf } = await import('./serverSync');
-    const serverId = serverIdOf(msg.id);
-    if (serverId && (await socialSendsFromOrbit(user.id, msg.channel))) {
-      const viaServer = await approveOnServer(user, msg, serverId, bodyFinal, undefined, 0, undefined, true);
-      if (viaServer) return viaServer;
-    }
-  }
   // Send to many's one click on an account: the server holds this LinkedIn message for the time Orbit paced it for and
   // sends it then from the student's own LinkedIn, checking it again right before it goes
   if (paced && opts.scheduleAt && isServerUser(user.id)) {
@@ -1320,14 +1247,7 @@ export async function approveAndSend(
       ? (await googleSendActive(user.id)) ||
         demoSendsFromOrbit(user.id) ||
         (!!opts.scheduleAt && usesMockConnectors(user.id))
-      : msg.channel === 'linkedin'
-        ? !isServerUser(user.id) && (await linkedInSendActive(user, person))
-        : // the demo's made-up Instagram and X send on the tap, after the undo window; nothing leaves the browser
-          isSocial(msg.channel) &&
-          !opts.scheduleAt &&
-          usesMockConnectors(user.id) &&
-          !!env.socialUrl &&
-          (await socialSendsFromOrbit(user.id, msg.channel)));
+      : msg.channel === 'linkedin' && !isServerUser(user.id) && (await linkedInSendActive(user, person)));
   // the note goes in the same text by email and in anything handed off; a LinkedIn message Orbit sends itself goes
   // alone, and the note waits as a second message for the student's tap (every LinkedIn send is a tap)
   const noteApart = !!note && msg.channel === 'linkedin' && !!direct;
@@ -1549,33 +1469,6 @@ export async function revertHandoff(user: User, messageId: string): Promise<bool
 }
 
 /**
- * "Open in Messages" (plan 43 §6): the draft goes by text instead. It is approved like any other, opened in Messages
- * with the draft written, and waits as `handed_off` until the student says it went; Orbit never claims it was sent
- * before that. A draft that cannot go this way keeps the channel it had.
- */
-export async function openInMessages(
-  user: User,
-  messageId: string,
-  bodyFinal: string,
-  now = new Date(),
-): Promise<ApproveResult> {
-  const msg = await db.outbound.get(messageId);
-  if (!msg || msg.userId !== user.id) return { ok: false, error: 'Message not found' };
-  const person = await db.people.get(msg.personId);
-  if (!person?.phones?.length)
-    return { ok: false, error: `There is no phone number for ${person?.firstName ?? 'them'}.` };
-  const was = msg.channel;
-  if (was !== 'imessage') await db.outbound.update(messageId, { channel: 'imessage' });
-  const r = await approveAndSend(user, messageId, bodyFinal, undefined, now);
-  if (!r.ok && was !== 'imessage') {
-    const now2 = await db.outbound.get(messageId);
-    if (now2 && ['draft', 'failed', 'cancelled'].includes(now2.status))
-      await db.outbound.update(messageId, { channel: was });
-  }
-  return r;
-}
-
-/**
  * The student picked another way to send Orbit's own draft (a follow-up written for email, sent on LinkedIn from the
  * Messages tab). The same draft goes there, so it keeps its kind (a follow-up still counts as a follow-up) and its card
  * leaves To send once it is handed off, instead of a second "Reply" being started beside it. Returns the way back, for
@@ -1628,34 +1521,6 @@ export async function switchDraftChannel(
     });
   }
   return { undo: async () => void (await db.outbound.update(messageId, was)) };
-}
-
-/**
- * Plan 43 §4, §5: the draft goes on Instagram or X instead. Approved like any other, on this tap and never by itself:
- * sent from Orbit while the source is connected and in use, else the platform's chat opens with the draft copied and it
- * waits as `handed_off` until the student says it went. A draft that cannot go this way keeps the channel it had.
- */
-export async function sendOnSocial(
-  user: User,
-  messageId: string,
-  platform: 'instagram' | 'x',
-  bodyFinal: string,
-  now = new Date(),
-): Promise<ApproveResult> {
-  const msg = await db.outbound.get(messageId);
-  if (!msg || msg.userId !== user.id) return { ok: false, error: 'Message not found' };
-  const link = await socialLinkFor(msg.personId, platform);
-  if (!link)
-    return { ok: false, error: `Orbit has no ${platform === 'x' ? 'X' : 'Instagram'} account for them.` };
-  const was = msg.channel;
-  if (was !== platform) await db.outbound.update(messageId, { channel: platform });
-  const r = await approveAndSend(user, messageId, bodyFinal, undefined, now);
-  if (!r.ok && was !== platform) {
-    const now2 = await db.outbound.get(messageId);
-    if (now2 && ['draft', 'failed', 'cancelled'].includes(now2.status))
-      await db.outbound.update(messageId, { channel: was });
-  }
-  return r;
 }
 
 /**
@@ -2132,12 +1997,7 @@ async function deliver(
   const person = await db.people.get(msg.personId);
   if (!person || person.hiddenAt) return fail('This person is hidden.');
   if (msg.channel === 'linkedin') return deliverLinkedIn(user, msg, person, now, fail);
-  if (isSocial(msg.channel)) {
-    // only the demo's made-up accounts send from this browser; an account's go from the server on the tap
-    if (!usesMockConnectors(user.id)) return fail('Send this from the Instagram or X app.');
-    await finalizeSent(user, msg, { providerMessageId: `demo-${msg.channel}-${msg.id}` }, now);
-    return { ok: true };
-  }
+  if (!sendsHere(msg.channel)) return fail(ONLY_EMAIL_AND_LINKEDIN);
   if (!msg.toEmail) return fail(`There is no email address for ${person.firstName}.`);
   const env = await envelopeFor(msg, msg.subject);
   if (!env.subject) return fail('This email has no subject.');
@@ -2366,34 +2226,12 @@ async function finalizeSent(
     addTouchpoint({
       userId: user.id,
       personId: msg.personId,
-      // a text the student sent from Messages is a text day like any other (it counts while Texts are on)
-      kind:
-        msg.channel === 'linkedin'
-          ? 'linkedin_out'
-          : msg.channel === 'imessage'
-            ? 'text_out'
-            : msg.channel === 'instagram'
-              ? 'instagram_out'
-              : msg.channel === 'x'
-                ? 'x_out'
-                : 'email_out',
+      kind: msg.channel === 'linkedin' ? 'linkedin_out' : 'email_out',
       occurredAt: now.toISOString(),
       refTable: 'outbound',
       refId: msg.id,
-      summary: `${
-        msg.channel === 'linkedin'
-          ? 'LinkedIn message'
-          : msg.channel === 'imessage'
-            ? 'Text'
-            : msg.channel === 'instagram'
-              ? 'Instagram message'
-              : msg.channel === 'x'
-                ? 'X message'
-                : 'Email'
-      }: ${msg.subject ?? MESSAGE_KIND_LABELS[msg.kind]}`,
-      weight:
-        msg.channel === 'linkedin' ? 0.5 : msg.channel === 'imessage' || isSocial(msg.channel) ? 0.45 : 0.6,
-      ...(msg.channel === 'imessage' || isSocial(msg.channel) ? { group: 2 } : {}),
+      summary: `${msg.channel === 'linkedin' ? 'LinkedIn message' : 'Email'}: ${msg.subject ?? MESSAGE_KIND_LABELS[msg.kind]}`,
+      weight: msg.channel === 'linkedin' ? 0.5 : 0.6,
     }),
   );
   if (provider.providerMessageId && provider.providerThreadId) {

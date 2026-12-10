@@ -69,9 +69,10 @@ describe('the Sent list says which channel a message went by (PL-12)', () => {
   it('names the channel in plain words', () => {
     expect(sentVia({ channel: 'gmail' })).toBe('by email');
     expect(sentVia({ channel: 'linkedin' })).toBe('on LinkedIn');
-    expect(sentVia({ channel: 'imessage' })).toBe('as a text');
-    expect(sentVia({ channel: 'instagram' })).toBe('on Instagram');
-    expect(sentVia({ channel: 'x' })).toBe('on X');
+    // a channel Orbit no longer offers is never named
+    expect(sentVia({ channel: 'imessage' })).toBe('');
+    expect(sentVia({ channel: 'instagram' })).toBe('');
+    expect(sentVia({ channel: 'x' })).toBe('');
   });
 
   it('a row shows it next to the name and the kind', async () => {

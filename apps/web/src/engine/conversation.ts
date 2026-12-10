@@ -7,8 +7,8 @@
  * conversations are found by person.
  *
  * `latestReply` is the newest answer from someone across their chat's email thread and their LinkedIn chats, which
- * is what the cards and drafts answer; `conversationWith` is every message with them, Gmail, LinkedIn and the recent
- * iMessage texts, for the Messages tab and the chat.
+ * is what the cards and drafts answer; `conversationWith` is every message with them, Gmail and LinkedIn, for the
+ * Messages tab and the chat.
  */
 import type {
   CoffeeChat,
@@ -22,7 +22,6 @@ import type {
 import { decodeEntities, heuristicSignal, newId } from '@orbit/core';
 import { db } from '../db/schema';
 import { readReply } from './rapport';
-import { inUseNow } from './sources';
 
 export const LINKEDIN_THREAD_PREFIX = 'linkedin:';
 
@@ -182,7 +181,7 @@ export const newer = (a: EmailMessage | undefined, b: EmailMessage | undefined) 
 /** One message in the Conversation tab: from any channel, in the shape the tab and the chat read. */
 export interface ConversationItem {
   id: string;
-  channel: 'gmail' | 'linkedin' | 'text';
+  channel: 'gmail' | 'linkedin';
   /** the student wrote it */
   out: boolean;
   at: string;
@@ -205,7 +204,7 @@ const squash = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
  * Every message with someone, oldest first: their Gmail threads (only messages they wrote or that were written to
- * them), their LinkedIn chats, and the recent texts Orbit imported from the Mac's Messages.
+ * them), and their LinkedIn chats.
  */
 export async function conversationWith(userId: string, personId: string): Promise<ConversationItem[]> {
   const person = await db.people.get(personId);
@@ -278,13 +277,6 @@ export async function conversationWith(userId: string, personId: string): Promis
       ...(o.status === 'sent' ? {} : { pending: true }),
     });
   }
-  // texts count only while Texts are on (plan 43 §3.2)
-  const texts = (await inUseNow(userId)).has('imessage')
-    ? await db.textThreads.where('personId').equals(personId).toArray()
-    : [];
-  for (const tt of texts)
-    for (const [i, r] of tt.recent.entries())
-      items.push({ id: `text:${tt.id}:${i}`, channel: 'text', out: r.fromMe, at: r.at, text: r.text });
   return items.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }
 

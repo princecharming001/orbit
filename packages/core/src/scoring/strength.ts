@@ -8,14 +8,13 @@ export const TOUCHPOINT_WEIGHTS: Record<TouchpointKind, number> = {
   // a LinkedIn direct message is a message like an email (plan 17 B)
   linkedin_in: 0.7,
   linkedin_out: 0.6,
-  // a day of texting each way: people who text are close, but a day of texts is lighter than an email thread
-  text_in: 0.6,
-  text_out: 0.45,
-  // a day of DMs on Instagram or X counts like a day of texts (plan 43 §3.8)
-  instagram_in: 0.6,
-  instagram_out: 0.45,
-  x_in: 0.6,
-  x_out: 0.45,
+  // texts, Instagram and X are not read any more: a stored day of them weighs nothing (`NOT_COUNTED`)
+  text_in: 0,
+  text_out: 0,
+  instagram_in: 0,
+  instagram_out: 0,
+  x_in: 0,
+  x_out: 0,
   linkedin_connected: 0.2,
   linkedin_engaged: 0.15,
   // comments and reactions on posts show attention, not a relationship: light, and capped together below
@@ -38,32 +37,30 @@ export const SATURATION_RAW = 1.6;
 const LN2 = Math.LN2;
 const DAY = 86_400_000;
 
+/**
+ * Touches from sources Orbit no longer reads (texts, Instagram, X): closeness is made from email, calendar and
+ * LinkedIn only, so a row an earlier build stored is skipped.
+ */
+export const NOT_COUNTED: ReadonlySet<TouchpointKind> = new Set([
+  'text_in',
+  'text_out',
+  'instagram_in',
+  'instagram_out',
+  'x_in',
+  'x_out',
+]);
+
 /** Evidence that the other person engaged back: they wrote, met the student, or were introduced. */
 const TWO_WAY: ReadonlySet<TouchpointKind> = new Set([
   'meeting',
   'email_in',
   'linkedin_in',
-  'text_in',
-  'instagram_in',
-  'x_in',
   'manual_log',
   'intro_observed',
 ]);
 /** Messages from them: only an exchange once the student has written too (a cold email or a newsletter is not). */
-const FROM_THEM: ReadonlySet<TouchpointKind> = new Set([
-  'email_in',
-  'linkedin_in',
-  'text_in',
-  'instagram_in',
-  'x_in',
-]);
-const FROM_STUDENT: ReadonlySet<TouchpointKind> = new Set([
-  'email_out',
-  'linkedin_out',
-  'text_out',
-  'instagram_out',
-  'x_out',
-]);
+const FROM_THEM: ReadonlySet<TouchpointKind> = new Set(['email_in', 'linkedin_in']);
+const FROM_STUDENT: ReadonlySet<TouchpointKind> = new Set(['email_out', 'linkedin_out']);
 /** Comments and reactions on LinkedIn posts: attention, not a conversation. */
 export const ENGAGEMENT: ReadonlySet<TouchpointKind> = new Set([
   'linkedin_comment_in',
@@ -81,12 +78,6 @@ const CONVERSATION: ReadonlySet<TouchpointKind> = new Set([
   'email_out',
   'linkedin_in',
   'linkedin_out',
-  'text_in',
-  'text_out',
-  'instagram_in',
-  'instagram_out',
-  'x_in',
-  'x_out',
 ]);
 
 /** Decayed raw evidence that outbound-only touches (cold emails, bumps, likes) can add before any reply. */
@@ -114,6 +105,7 @@ export function computeStrength(
   const counts: Partial<Record<TouchpointKind, number>> = {};
   const t = now.getTime();
   for (const tp of touchpoints) {
+    if (NOT_COUNTED.has(tp.kind)) continue;
     const at = new Date(tp.occurredAt).getTime();
     if (Number.isNaN(at) || at > t + DAY) continue;
     // a touch a few hours "in the future" (clock skew, a meeting later today) counts as happening now

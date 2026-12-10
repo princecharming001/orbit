@@ -9,7 +9,6 @@ import { bubbleClass } from './Conversation';
 const CHANNEL: Record<ConversationItem['channel'], string> = {
   gmail: 'Email',
   linkedin: 'LinkedIn',
-  text: 'Text',
 };
 
 /** The most a "Show conversation" opens: the last few messages, enough to remember where things stand. */

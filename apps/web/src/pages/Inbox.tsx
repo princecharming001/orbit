@@ -69,7 +69,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   fathom: 'Fathom',
   fireflies: 'Fireflies',
   wispr: 'Wispr Flow',
-  imessage: 'iMessage',
   calcom: 'Cal.com',
   wispr_export: 'Wispr Flow',
   tracker_import: 'Tracker import',
@@ -1046,12 +1045,6 @@ export function sentVia(o: Pick<OutboundMessage, 'channel'>): string {
       return 'by email';
     case 'linkedin':
       return 'on LinkedIn';
-    case 'imessage':
-      return 'as a text';
-    case 'instagram':
-      return 'on Instagram';
-    case 'x':
-      return 'on X';
     default:
       return '';
   }

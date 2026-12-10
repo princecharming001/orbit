@@ -694,7 +694,7 @@ function pickWords(
 export const DRAFT_CONVERSATION = { messages: 8, chars: 600 };
 
 /**
- * The last few messages between the student and this person, oldest first, on any channel (email, LinkedIn, texts):
+ * The last few messages between the student and this person, oldest first, on any channel (email or LinkedIn):
  * only what passed directly between them, never sent-but-pending ones, quoted text and long signatures cut.
  */
 /** How much of the student's own notes on a person a draft reads, from the end (the newest call). */
@@ -874,7 +874,7 @@ export async function buildDraftContext(
       if (history.repliedEver && history.threadId && channel === 'gmail')
         thread = { inThread: true, subject: lastThread?.subject };
     }
-    // a LinkedIn chat or texts filed without this person on the thread still count: the conversation the draft
+    // a LinkedIn chat filed without this person on the thread still count: the conversation the draft
     // card shows ("Show conversation (49)") is the one the draft picks back up, never a stranger's introduction
     if (!history) {
       const said = (await conversationWith(user.id, person.id)).filter((m) => !m.pending && m.text.trim());
@@ -2016,50 +2016,6 @@ async function retireMovedOnConfirmations(userId: string, now: Date): Promise<vo
   }
 }
 
-/**
- * Plan 43 §3.4: "Is @jchen_22 on Instagram the Jason Chen you know from Stripe?", one card per open question, only
- * for a source in use. A question answered elsewhere (the person page, another device) closes its card.
- */
-export async function addSocialMatchCards(userId: string, now: Date): Promise<void> {
-  const { socialInUse } = await import('./social');
-  const inUse = await socialInUse(userId);
-  const asks = await db.socialAsks.where('userId').equals(userId).toArray();
-  const open = asks.filter((a) => a.status === 'open' && inUse.has(a.platform));
-  const cards = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter((s) => s.kind === 'confirm_social_match' && (s.status === 'pending' || s.status === 'snoozed'))
-    .toArray();
-  const live = new Set(open.map((a) => a.id));
-  await retireSuggestions(
-    cards.filter((s) => !live.has(s.payload.askId as string)),
-    'social_ask_closed',
-    now,
-  );
-  for (const a of open) {
-    const person = await db.people.get(a.personId);
-    if (!person || person.hiddenAt) continue;
-    await upsertSuggestions(
-      userId,
-      [
-        {
-          kind: 'confirm_social_match',
-          personId: person.id,
-          dedupeKey: `social:${a.id}`,
-          reasonText: `Is @${a.username ?? 'this account'} on ${a.platform === 'x' ? 'X' : 'Instagram'} the ${person.displayName} you know${person.currentOrganizationRaw ? ` from ${person.currentOrganizationRaw}` : ''}?`,
-          signals: { score: a.score },
-          payload: { askId: a.id },
-          urgency: 0.4,
-          goalRelevance: 0.3,
-          confidence: a.score,
-          priorityScore: 0.3,
-        },
-      ],
-      now,
-    );
-  }
-}
-
 async function addConfirmationCards(userId: string, now: Date): Promise<void> {
   await retireMovedOnConfirmations(userId, now);
   const proposed = await db.stageEvents
@@ -2095,7 +2051,6 @@ async function addConfirmationCards(userId: string, now: Date): Promise<void> {
     const c = await introductionQuestionCandidate(t);
     if (c) await upsertSuggestions(userId, [c], now);
   }
-  await addSocialMatchCards(userId, now);
   const merges = await db.merges
     .where('userId')
     .equals(userId)
@@ -2187,7 +2142,7 @@ const BRIEF_LABELS: Record<SuggestionKind, (n: number) => string> = {
   breaker: (n) => `${n} to review`,
   batch_ready: (n) => `${n} to review`,
   friend_ask_ready: (n) => `${n} to review`,
-  confirm_social_match: (n) => `${n} account${n > 1 ? 's' : ''} to confirm`,
+  confirm_social_match: (n) => `${n} to review`,
   book_call: (n) => `${n} call${n > 1 ? 's' : ''} to book`,
 };
 

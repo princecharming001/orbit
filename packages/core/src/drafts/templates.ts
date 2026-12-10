@@ -302,8 +302,8 @@ export interface DraftContext {
     repliedEver: boolean;
     /** the app's id for the thread the outreach replies in, when it picks that thread back up */
     threadId?: string;
-    /** where the last of it passed: an email, a LinkedIn chat or texts (an email when unset) */
-    channel?: 'email' | 'linkedin' | 'text';
+    /** where the last of it passed: an email or a LinkedIn chat (an email when unset) */
+    channel?: 'email' | 'linkedin';
   };
   /**
    * The last messages that passed between the student and this person on any channel, oldest first (their words and
@@ -313,7 +313,7 @@ export interface DraftContext {
   conversation?: {
     at: string;
     from: 'student' | 'them';
-    channel: 'email' | 'linkedin' | 'text';
+    channel: 'email' | 'linkedin';
     text: string;
   }[];
   /** open promises the student made to this person ("I will send my resume by Friday"), kept in the thank-you */
@@ -1312,9 +1312,9 @@ function reconnectLine(ctx: DraftContext, c: Connection, now: Date): string {
           'reconnect-friend',
         )
       : 'Hope things are good.';
-  // what the earlier exchange was: a LinkedIn chat or texts are "messages", an email read on LinkedIn an "email"
+  // what the earlier exchange was: a LinkedIn chat is a "message", an email read on LinkedIn an "email"
   const was = ctx.history?.channel;
-  const chatBefore = was === 'linkedin' || was === 'text';
+  const chatBefore = was === 'linkedin';
   const medium = chatBefore ? 'message' : ctx.channel === 'linkedin' ? 'email' : 'note';
   const topic = talkTopic(subjectTopic(ctx.thread?.subject));
   const about = topic ? ` about ${topic}` : '';

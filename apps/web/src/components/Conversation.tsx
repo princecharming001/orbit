@@ -1,6 +1,6 @@
 /**
- * A person's Messages tab (plan 25): every message with them, oldest first, whatever it went through (Gmail,
- * LinkedIn, the texts Orbit imported), each marked by channel, and a box at the bottom to answer on the channel picked
+ * A person's Messages tab (plan 25): every message with them, oldest first, whatever it went through (Gmail or
+ * LinkedIn), each marked by channel, and a box at the bottom to answer on the channel picked
  * without leaving Orbit. "Check now" reads Gmail and LinkedIn this second. When Orbit has a message waiting on the
  * student for them (a time to suggest, a thank-you, a follow-up), its draft fills that box, ready to edit and send,
  * with Dismiss beside it: the reply is written where the conversation is.
@@ -34,7 +34,6 @@ type Filter = 'all' | ConversationItem['channel'];
 const CHANNEL_NAME: Record<ConversationItem['channel'], string> = {
   gmail: 'Email',
   linkedin: 'LinkedIn',
-  text: 'Text',
 };
 
 /** Cards that are a reply in this conversation; a first message and a warm-up step keep their own card. */
@@ -111,7 +110,7 @@ export function Conversation({ person }: { person: Person }) {
     return out;
   }, [person.linkedinUrl, person.linkedinMemberId, person.primaryEmail]);
   // answer where they last wrote
-  const lastIn = [...(items ?? [])].reverse().find((i) => !i.out && i.channel !== 'text');
+  const lastIn = [...(items ?? [])].reverse().find((i) => !i.out);
   const preferred =
     lastIn && canSend.includes(lastIn.channel as 'linkedin' | 'gmail')
       ? (lastIn.channel as 'linkedin' | 'gmail')

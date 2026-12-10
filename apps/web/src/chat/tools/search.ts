@@ -251,7 +251,7 @@ const spec = z
       })
       .strict()
       .optional()
-      .describe('The tie to the student, from their email, calendar, texts and LinkedIn.'),
+      .describe('The tie to the student, from their email, calendar and LinkedIn.'),
     criteria: z
       .array(
         z

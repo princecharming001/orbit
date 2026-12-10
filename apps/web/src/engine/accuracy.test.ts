@@ -1,22 +1,19 @@
 /**
  * The skeptical student's checklist (plan 17 §F): a real-looking account, not the demo, seeded through the same
  * import paths a student's data takes (Gmail threads with a group email and a newsletter, a calendar with a class, a
- * one-on-one and a small meeting, LinkedIn connections with tricky headlines, notes that only mention people, texts),
+ * one-on-one and a small meeting, LinkedIn connections with tricky headlines, notes that only mention people),
  * and every claim the Person page, People, Drafts and the morning brief make about someone checked against what
  * Orbit actually holds.
  */
 import type { Person, Touchpoint, User } from '@orbit/core';
 import { buildDemoDataset, DEMO_ORGS, isRecruiter, newId } from '@orbit/core';
-import initSqlJs from 'sql.js';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { loadSchoolIndex, sameSchool } from '../data/schoolMatch';
 import { db, wipeDatabase } from '../db/schema';
-import { setSqlJsForTests } from '../integrations/imessageDb';
 import { createLocalUser } from './account';
 import { recomputeAlumni, schoolTie } from './alumni';
 import { draftMessage, recommendationsRefresh } from './brief';
 import { importMeetings } from './fathom';
-import { importTexts } from './imessage';
 import { ingestEmails, ingestEvents, type RawEmail, type RawEvent } from './ingest';
 import { importLiveConnections } from './linkedin';
 import { morningDeck } from './morning';
@@ -31,42 +28,6 @@ const NOW = new Date('2026-10-21T17:00:00Z');
 const DAY = 86_400_000;
 const ago = (days: number, hourUtc = 17) =>
   new Date(Date.UTC(2026, 9, 21 - days, hourUtc, 0, 0)).toISOString();
-
-const appleNs = (iso: string) => (Date.parse(iso) - Date.UTC(2001, 0, 1)) * 1e6;
-async function textsDb(): Promise<Uint8Array> {
-  const SQL = await initSqlJs();
-  const d = new SQL.Database();
-  d.run(`
-    create table handle (ROWID integer primary key, id text);
-    create table chat (ROWID integer primary key, chat_identifier text);
-    create table chat_handle_join (chat_id integer, handle_id integer);
-    create table chat_message_join (chat_id integer, message_id integer);
-    create table message (ROWID integer primary key, date integer, is_from_me integer, text text, attributedBody blob,
-      associated_message_type integer default 0, item_type integer default 0, handle_id integer);
-    insert into handle values (1, '+1 (555) 222-3333');
-    insert into chat values (1, 'ana');
-    insert into chat_handle_join values (1, 1);
-  `);
-  const msg = (id: number, iso: string, fromMe: 0 | 1, text: string) => {
-    d.run('insert into message (ROWID, date, is_from_me, text) values (?, ?, ?, ?)', [
-      id,
-      appleNs(iso),
-      fromMe,
-      text,
-    ]);
-    d.run('insert into chat_message_join values (1, ?)', [id]);
-  };
-  msg(1, ago(12), 1, 'Hey Ana, are you around this week?');
-  msg(2, ago(12, 18), 0, 'Yes! Lunch Thursday?');
-  msg(3, ago(5), 0, 'Great seeing you');
-  return d.export();
-}
-const VCF = `BEGIN:VCARD
-VERSION:3.0
-N:Ruiz;Ana;;;
-FN:Ana Ruiz
-TEL;type=CELL:(555) 222-3333
-END:VCARD`;
 
 let seq = 0;
 const mail = (p: Partial<RawEmail> & { from: string; bodyText: string; sentAt: string }): RawEmail => ({
@@ -283,9 +244,6 @@ async function seedAccount() {
     source: 'enrichment',
   });
 
-  // texts with a friend from the student's Contacts
-  await importTexts(user, { messagesDb: await textsDb(), contactsVcf: VCF }, { now: NOW });
-
   // notes: one that only mentions someone, one written after a lunch with two people that names neither
   await ingestNote(
     user,
@@ -305,7 +263,6 @@ async function seedAccount() {
 }
 
 describe('a real account: every claim is backed by evidence', () => {
-  beforeAll(() => setSqlJsForTests(initSqlJs()));
   beforeEach(async () => {
     await wipeDatabase();
     await seedAccount();
@@ -415,8 +372,6 @@ describe('a real account: every claim is backed by evidence', () => {
     expect(await summaryOf(await must('Maya Chen'))).toMatch(/You last met .*You've been in touch 3 times/);
     // Lena was only on CC
     expect(await summaryOf(await must('Lena Novak'))).toMatch(/You haven't been in touch yet\./);
-    // Ana: two days of texting
-    expect(await summaryOf(await must('Ana Ruiz'))).toMatch(/You've been in touch twice/);
     expect(await byName('Morning Brew')).toSatisfy((p: Person | undefined) => !p?.isHuman);
     // every "in touch N times" matches the distinct days with a real touch in the last three months
     for (const p of await db.people.where('userId').equals(user.id).toArray()) {
@@ -545,7 +500,6 @@ describe('meeting language', () => {
 });
 
 describe('repairing what older versions saved', () => {
-  beforeAll(() => setSqlJsForTests(initSqlJs()));
   beforeEach(async () => {
     await wipeDatabase();
   });

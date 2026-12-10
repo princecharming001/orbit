@@ -379,23 +379,19 @@ describe('a message waiting for "I sent it": one main button, one other, the res
     ui.unmount();
   });
 
-  it('a draft with more ways to send than one: the main button, one other, and the rest under More', async () => {
-    // an email to Kelly that opens the mail app, with her number on file and Texts offered: Copy text is the other
-    // way, and Messages waits under More
+  it('an email with their number on file: the main button and Copy text, never a way to text them', async () => {
+    // the server offering texts changes nothing: Orbit sends email and LinkedIn only
     api.state.sources.offered = ['imessage'];
     await loadSources(user.id);
     await db.outbound.update(draftId, { channel: 'gmail', subject: 'Hello', toEmail: 'kelly@figma.com' });
     await db.people.update(PERSON_ID, { primaryEmail: 'kelly@figma.com', phones: ['+14155550100'] });
     const ui = await mount();
-    await until(() => !!ui.q('draft-more'), 'More');
+    await until(() => !!ui.q('draft-copy'), 'Copy text');
     expect(ui.q('draft-copy')!.textContent).toBe('Copy text');
     expect(ui.q('draft-copy')!.className).not.toMatch(/bg-accent/);
     expect(ui.q('draft-messages')).toBeNull();
-    await click(ui.q('draft-more'));
-    expect([...ui.host.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual([
-      'Open in Messages',
-    ]);
-    expect(ui.q('draft-messages')).not.toBeNull();
+    expect(ui.q('draft-more')).toBeNull();
+    expect(ui.host.textContent).not.toMatch(/Messages|Instagram|text them/);
     // one main button in the row, never a row of them
     const row = ui.q('draft-copy')!.parentElement!;
     expect(row.querySelectorAll('.bg-accent')).toHaveLength(1);

@@ -14,6 +14,9 @@
  *
  * Refreshed again for one new column and nothing else: each person pulled now carries linkedinActivity (null here;
  * people.linkedin_activity, the warm-up's "active on LinkedIn" verdict, migration 20261226_orbit_warmup_request.sql).
+ *
+ * Refreshed again for two feature keys and nothing else: closeness reads LinkedIn and email only, so the
+ * instagram_follow and x_follow features (0 for every person here) are gone from each score's features.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

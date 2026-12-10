@@ -19,6 +19,7 @@ import {
   linkedinActivityUrl,
   linkedinProfileUrl,
   matchedFunction,
+  NOT_COUNTED,
   sectorOf,
   seniorityOf,
   yearLabel,
@@ -26,14 +27,20 @@ import {
 import { sameSchool } from '../data/schoolMatch';
 
 const DAY = 86_400_000;
-/** Not a touch between the two of them: sharing a CC line, or the LinkedIn connection itself. */
-const NOT_A_TOUCH: ReadonlySet<Touchpoint['kind']> = new Set(['email_cc', 'linkedin_connected']);
+/**
+ * Not a touch between the two of them: sharing a CC line, the LinkedIn connection itself, or a row from a source Orbit
+ * no longer reads (texts, Instagram, X).
+ */
+const NOT_A_TOUCH: ReadonlySet<Touchpoint['kind']> = new Set([
+  'email_cc',
+  'linkedin_connected',
+  ...NOT_COUNTED,
+]);
 /** Touches that are theirs too: they wrote, they met the student, or someone introduced them. */
 const FROM_THEM_OR_TOGETHER: ReadonlySet<Touchpoint['kind']> = new Set([
   'meeting',
   'email_in',
   'linkedin_in',
-  'text_in',
   'manual_log',
   'intro_observed',
 ]);
@@ -95,10 +102,6 @@ function lastTouchSentence(tp: Touchpoint, first: string, when: string): string 
     case 'linkedin_in':
     case 'linkedin_out':
       return `You last messaged on LinkedIn ${when}.`;
-    case 'text_in':
-      return `${first} last texted you ${when}.`;
-    case 'text_out':
-      return `You last texted ${first} ${when}.`;
     case 'linkedin_engaged':
       return `You last engaged with ${first}'s LinkedIn posts ${when}.`;
     case 'note':

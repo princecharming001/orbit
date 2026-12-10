@@ -1,8 +1,9 @@
 /**
- * Plan 43, launching a source "like pressing a button": the owner's launch switches (orbit_private.source_launch,
- * 20261204_orbit_launch.sql) joined to ORBIT_EXTRA_SOURCES by `offeredNow`, the owner's API (GET and PUT
- * /admin/sources), `isOwner`, everything Instagram and X gated on what is offered, the text_days pull in the browser's
- * field names, and a draft moved to Messages kept on the server and never sent by it.
+ * Plan 43's launch switches (orbit_private.source_launch, 20261204_orbit_launch.sql), now that Orbit reads LinkedIn
+ * and email only: core offers no optional source, so a launch row counts for nothing, the owner's API (GET and PUT
+ * /admin/sources) lists none and launches none, and everything Instagram and X stays shut whatever the owner
+ * switched on. Also `isOwner`, the text_days pull in the browser's field names, and a draft moved to Messages kept on
+ * the server and never sent by it.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../../functions/_shared/db.ts';
@@ -12,19 +13,12 @@ import { sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { attachAccount } from '../../functions/_shared/social/links.ts';
 import type { XConfig } from '../../functions/_shared/social/x/config.ts';
-import {
-  forgetOffered,
-  OFFERED_TTL_MS,
-  offeredNow,
-  sourceIsOn,
-  sourcesFor,
-} from '../../functions/_shared/sources/states.ts';
+import { forgetOffered, offeredNow, sourceIsOn, sourcesFor } from '../../functions/_shared/sources/states.ts';
 import { switchSource } from '../../functions/_shared/sources/switch.ts';
 import { type ApiEnv, makeApiHandler } from '../../functions/orbit-api/api.ts';
 import { makeWebhookHandler } from '../../functions/orbit-webhooks/webhooks.ts';
 import { JobSkipped } from '../../functions/orbit-worker/handlers/deps.ts';
 import { socialHandlers } from '../../functions/orbit-worker/handlers/social.ts';
-import { sourceHandlers } from '../../functions/orbit-worker/handlers/sources.ts';
 import type { Job, JobContext } from '../../functions/orbit-worker/worker.ts';
 import { APP, agentConfig, BASE, fakeNet, SECRET, signedInUser } from '../helpers/agents.ts';
 import { FakeInstagram } from '../helpers/fakeInstagram.ts';
@@ -134,31 +128,17 @@ describe('offeredNow', () => {
     expect(await offeredNow(t.db, ['imessage'])).toEqual(['imessage']);
   });
 
-  it('is the launched sources alone with the env list empty; a row that is not offered counts for nothing', async () => {
+  it('a launch row counts for nothing: Orbit offers no optional source, whatever the owner switched on', async () => {
     await launch('x');
-    await launch('instagram', false);
-    expect(await offeredNow(t.db, [])).toEqual(['x']);
-  });
-
-  it('is the env list and the launched sources together, each once', async () => {
-    await launch('x');
+    await launch('instagram');
     await launch('imessage');
-    expect(await offeredNow(t.db, ['imessage', 'instagram'])).toEqual(['imessage', 'instagram', 'x']);
-  });
-
-  it('keeps what it read about a minute per database handle', async () => {
-    let at = 1_000_000;
-    const clock = () => at;
-    expect(await offeredNow(t.db, [], clock)).toEqual([]);
-    await t.db.sql`insert into orbit_private.source_launch (source, offered) values ('imessage', true)`;
-    at += OFFERED_TTL_MS - 1;
-    expect(await offeredNow(t.db, [], clock)).toEqual([]);
-    at += 2;
-    expect(await offeredNow(t.db, [], clock)).toEqual(['imessage']);
-    // and forgetting reads it again at once
-    await t.db.sql`update orbit_private.source_launch set offered = false`;
-    forgetOffered(t.db);
-    expect(await offeredNow(t.db, [], clock)).toEqual([]);
+    expect(await offeredNow(t.db, [])).toEqual([]);
+    const s = await instagramStudent();
+    expect(await sourceIsOn(t.db, s.userId, 'instagram', [])).toBe(false);
+    const src = await sourcesFor(t.db, s.userId, []);
+    expect(src.offered).toEqual([]);
+    expect(src.inUse.has('instagram')).toBe(false);
+    expect(src.hidden).toEqual(['instagram', 'x', 'imessage']);
   });
 
   it('falls back to the env list when the switches cannot be read', async () => {
@@ -174,18 +154,6 @@ describe('offeredNow', () => {
       },
     } as unknown as Db;
     expect(await offeredNow(throws, [])).toEqual([]);
-  });
-
-  it('reaches sourcesFor and sourceIsOn: a launched source counts for a student who has it on', async () => {
-    const s = await instagramStudent();
-    expect(await sourceIsOn(t.db, s.userId, 'instagram', [])).toBe(false);
-    expect((await sourcesFor(t.db, s.userId, [])).inUse.has('instagram')).toBe(false);
-    await launch('instagram');
-    expect(await sourceIsOn(t.db, s.userId, 'instagram', [])).toBe(true);
-    const src = await sourcesFor(t.db, s.userId, []);
-    expect(src.offered).toEqual(['instagram']);
-    expect(src.inUse.has('instagram')).toBe(true);
-    expect(src.hidden).toEqual(['x', 'imessage']);
   });
 
   it('only the service role may call the read and write functions', async () => {
@@ -226,183 +194,23 @@ describe('/admin/sources', () => {
     expect((await call('GET', '/auth/me', student.token)).body.isOwner).toBe(false);
   });
 
-  it('says in plain words what each source needs, and never returns a key', async () => {
-    const owner = await signedInUser(t);
-    const bare = await apiWith({ ownerId: owner.userId })('GET', '/admin/sources', owner.token);
-    const by = (b: Record<string, any>, s: string) =>
-      (b.sources as { source: string }[]).find((x) => x.source === s) as Record<string, any>;
-    expect(bare.body.sources.map((s: { source: string }) => s.source)).toEqual([
-      'instagram',
-      'x',
-      'imessage',
-    ]);
-    expect(by(bare.body, 'instagram')).toMatchObject({
-      offered: false,
-      env: false,
-      ready: false,
-      // the webhook secret is made inside the database (20261014_orbit_secrets.sql), so it is never missing here
-      missing: ['The Unipile API key (UNIPILE_API_KEY)', 'The Unipile base URL (UNIPILE_BASE_URL)'],
-    });
-    expect(by(bare.body, 'x')).toMatchObject({
-      ready: false,
-      missing: [
-        'The X app client ID (ORBIT_X_CLIENT_ID)',
-        'The X app client secret (ORBIT_X_CLIENT_SECRET)',
-        'A monthly X spending limit above 0 dollars (ORBIT_X_MONTHLY_USD)',
-      ],
-    });
-    expect(by(bare.body, 'imessage')).toMatchObject({ ready: true, missing: [] });
-
-    const set = await apiWith({
-      ownerId: owner.userId,
-      unipileKey: 'unipile-key-placeholder',
-      unipileBase: 'https://unipile.test',
-      unipileWebhookSecret: HOOK,
-      x: xCfg({ orbitMonthlyUsd: 0 }),
-    })('GET', '/admin/sources', owner.token);
-    expect(by(set.body, 'instagram')).toMatchObject({ ready: true, missing: [] });
-    expect(by(set.body, 'x')).toMatchObject({
-      ready: false,
-      missing: ['A monthly X spending limit above 0 dollars (ORBIT_X_MONTHLY_USD)'],
-    });
-    const text = JSON.stringify(set.body);
-    for (const secret of ['unipile-key-placeholder', HOOK, FAKE_X_CLIENT_SECRET, FAKE_X_CLIENT_ID])
-      expect(text).not.toContain(secret);
-    expect(text).not.toMatch(/[!—]/);
-  });
-
-  it('counts the students who have each source on and connected', async () => {
-    const owner = await signedInUser(t);
-    const call = apiWith({ ownerId: owner.userId });
-    const before = await call('GET', '/admin/sources', owner.token);
-    const count = (b: Record<string, any>, s: string) =>
-      (b.sources as { source: string; students: { on: number; connected: number } }[]).find(
-        (x) => x.source === s,
-      )!.students;
-    const ig0 = count(before.body, 'instagram');
-    const tx0 = count(before.body, 'imessage');
-    await instagramStudent();
-    const off = await instagramStudent();
-    await t.db.sql`update orbit.source_states set state = 'off' where user_id = ${off.userId}::uuid`;
-    const texter = await signedInUser(t);
-    await t.db.sql`
-      insert into orbit.source_states (user_id, source, state) values (${texter.userId}::uuid, 'imessage', 'on')`;
-    const [p] = await t.db.sql<{ id: string }>`
-      insert into orbit.people (user_id, display_name, name_norm) values (${texter.userId}::uuid, 'Tia', 'tia') returning id`;
-    await t.db.sql`
-      insert into orbit.text_days (user_id, person_id, day, in_count, out_count, group_size, words)
-      values (${texter.userId}::uuid, ${p!.id}::uuid, '2026-11-01', 2, 1, 2, true),
-             (${texter.userId}::uuid, ${p!.id}::uuid, '2026-11-02', 1, 1, 2, true)`;
-    const after = await call('GET', '/admin/sources', owner.token);
-    expect(count(after.body, 'instagram')).toEqual({ on: ig0.on + 1, connected: ig0.connected + 2 });
-    expect(count(after.body, 'imessage')).toEqual({ on: tx0.on + 1, connected: tx0.connected + 1 });
-  });
-
-  it('launches a source with one PUT, audit-logged, in effect for students at once', async () => {
+  it('lists no source and launches none: every PUT is 404 and writes nothing', async () => {
     const owner = await signedInUser(t);
     const student = await signedInUser(t);
-    const call = apiWith({ ownerId: owner.userId });
-    expect((await call('GET', '/sources', student.token)).body.offered).toEqual([]);
-    const r = await call('PUT', '/admin/sources/imessage', owner.token, { offered: true });
-    expect(r).toEqual({ status: 200, body: { ok: true } });
-    expect((await call('GET', '/sources', student.token)).body.offered).toEqual(['imessage']);
-    const listed = await call('GET', '/admin/sources', owner.token);
-    expect(listed.body.sources.find((s: { source: string }) => s.source === 'imessage').offered).toBe(true);
-    const [row] = await t.db.sql<{ offered: boolean; changed_by: string }>`
-      select offered, changed_by from orbit_private.source_launch where source = 'imessage'`;
-    expect(row).toEqual({ offered: true, changed_by: owner.userId });
-    const [audit] = await t.db.sql<{ action: string; target_id: string; details: Record<string, unknown> }>`
-      select action, target_id, details from orbit.audit_log
-       where user_id = ${owner.userId}::uuid and target_table = 'source_launch' order by id desc limit 1`;
-    expect(audit).toEqual({
-      action: 'source.launch',
-      target_id: 'imessage',
-      details: { offered: true, was: false },
-    });
-    // bad input and unknown sources
-    expect((await call('PUT', '/admin/sources/imessage', owner.token, { offered: 'yes' })).status).toBe(400);
-    expect((await call('PUT', '/admin/sources/linkedin', owner.token, { offered: true })).status).toBe(404);
-  });
-
-  it('refuses to launch a source before what it needs is set, and to turn off one the env list names', async () => {
-    const owner = await signedInUser(t);
-    const notReady = await apiWith({ ownerId: owner.userId })('PUT', '/admin/sources/x', owner.token, {
-      offered: true,
-    });
-    expect(notReady.status).toBe(409);
-    expect(notReady.body.error.code).toBe('not_ready');
-    expect(notReady.body.missing).toHaveLength(3);
-    const listed = await apiWith({ ownerId: owner.userId, extraSources: ['imessage'] })(
-      'PUT',
-      '/admin/sources/imessage',
-      owner.token,
-      { offered: false },
-    );
-    expect(listed.status).toBe(409);
-    expect(listed.body.error.message).toBe(
-      'It is listed in ORBIT_EXTRA_SOURCES, so it stays on until that setting is changed.',
-    );
-    expect(await t.db.sql`select 1 from orbit_private.source_launch`).toHaveLength(0);
-  });
-
-  it('turning a source off keeps what students took, pauses their drafts on it and queues their switch job', async () => {
-    const owner = await signedInUser(t);
     const call = apiWith({
       ownerId: owner.userId,
       unipileKey: 'unipile-key-placeholder',
       unipileBase: 'https://unipile.test',
       unipileWebhookSecret: HOOK,
+      x: xCfg(),
     });
-    await call('PUT', '/admin/sources/instagram', owner.token, { offered: true });
-    await t.db.sql`delete from pgmq.q_orbit_score`;
-    const s = await instagramStudent();
-    const [p] = await t.db.sql<{ id: string }>`
-      insert into orbit.people (user_id, display_name, name_norm) values (${s.userId}::uuid, 'Rin', 'rin') returning id`;
-    await attachAccount(t.db, s.userId, {
-      platform: 'instagram',
-      accountId: 'ig-rin',
-      personId: p!.id,
-      via: 'student',
-      now: new Date(),
-    });
-    const [d] = await t.db.sql<{ id: string }>`
-      insert into orbit.drafts (user_id, person_id, channel, kind, body, status, send_at)
-      values (${s.userId}::uuid, ${p!.id}::uuid, 'instagram', 'bump', 'Still on for Friday?', 'approved', now())
-      returning id`;
-    expect(await sourceIsOn(t.db, s.userId, 'instagram', [])).toBe(true);
-
-    expect((await call('PUT', '/admin/sources/instagram', owner.token, { offered: false })).body).toEqual({
-      ok: true,
-    });
-    // reading stops: nothing is offered, so nothing is on
-    expect(await sourceIsOn(t.db, s.userId, 'instagram', [])).toBe(false);
-    // the student's own switch and what was taken stay
-    const [st] = await t.db.sql<{ state: string }>`
-      select state from orbit.source_states where user_id = ${s.userId}::uuid and source = 'instagram'`;
-    expect(st!.state).toBe('on');
-    expect(
-      await t.db
-        .sql`select 1 from orbit.social_links where user_id = ${s.userId}::uuid and platform = 'instagram'`,
-    ).toHaveLength(1);
-    const [draft] = await t.db.sql<{ status: string; error: string }>`
-      select status, error from orbit.drafts where id = ${d!.id}::uuid`;
-    expect(draft).toEqual({ status: 'draft', error: 'source_off:instagram' });
-    const jobs = await t.db.sql<{ kind: string; user_id: string; payload: Record<string, unknown> }>`
-      select message->>'kind' as kind, message->>'userId' as user_id, message->'payload' as payload
-        from pgmq.q_orbit_score where message->>'kind' = 'sources.switch'`;
-    const mine = jobs.filter((j) => j.user_id === s.userId);
-    expect(mine).toHaveLength(1);
-    expect(mine[0]!.payload).toMatchObject({ source: 'instagram', state: 'off', by: 'owner' });
-
-    // the switch job runs with the source out
-    await sourceHandlers({})['sources.switch']!(
-      { ...job('sources.switch', s.userId, mine[0]!.payload), queue: 'orbit_score' },
-      ctx(),
-    );
-    const [audit] = await t.db.sql<{ details: Record<string, unknown> }>`
-      select details from orbit.audit_log
-       where user_id = ${owner.userId}::uuid and action = 'source.unlaunch' order by id desc limit 1`;
-    expect(audit!.details).toEqual({ offered: false, was: true });
+    expect((await call('GET', '/admin/sources', owner.token)).body.sources).toEqual([]);
+    for (const source of ['instagram', 'x', 'imessage', 'linkedin'])
+      expect((await call('PUT', `/admin/sources/${source}`, owner.token, { offered: true })).status).toBe(
+        404,
+      );
+    expect(await t.db.sql`select 1 from orbit_private.source_launch`).toHaveLength(0);
+    expect((await call('GET', '/sources', student.token)).body.offered).toEqual([]);
   });
 });
 
@@ -483,14 +291,14 @@ describe('Instagram and X not offered', () => {
     }
     expect(fake.calls).toHaveLength(0);
 
-    // the owner launches it: the same message is stored, and /sources lists it
+    // a launch row from an earlier build changes nothing: the message is still not stored, and nothing is listed
     await launch('instagram');
-    expect((await webhook('/unipile', { ...msg, message_id: 'm-launch-2' })).body.result).toBe('stored');
-    expect((await call('GET', '/sources', s.token)).body.offered).toEqual(['instagram']);
-    expect((await call('POST', '/instagram/connect/start', s.token, {})).status).toBe(200);
+    expect((await webhook('/unipile', { ...msg, message_id: 'm-launch-2' })).body.result).toBe('source_off');
+    expect((await call('GET', '/sources', s.token)).body.offered).toEqual([]);
+    expect((await call('POST', '/instagram/connect/start', s.token, {})).status).toBe(404);
   });
 
-  it('X: every route is 503 until X is offered, by the env list or the launch switch', async () => {
+  it('X: every route is 503, and a launch row changes nothing', async () => {
     const s = await signedInUser(t);
     const call = apiWith({ x: xCfg() });
     for (const [method, path] of [
@@ -507,11 +315,7 @@ describe('Instagram and X not offered', () => {
         .status,
     ).toBe(404);
     await launch('x');
-    expect((await call('POST', '/x/connect/start', s.token, { consent: true })).status).toBe(200);
-    expect((await call('GET', '/x/status', s.token)).status).toBe(200);
-    // the env list alone does it too
-    await launch('x', false);
-    expect((await apiWith({ x: xCfg({ offered: true }) })('GET', '/x/status', s.token)).status).toBe(200);
+    expect((await call('POST', '/x/connect/start', s.token, { consent: true })).status).toBe(503);
     expect((await call('GET', '/x/status', s.token)).status).toBe(503);
   });
 });

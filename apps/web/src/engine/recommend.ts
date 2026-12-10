@@ -156,14 +156,12 @@ export function waitingOnThem(
 ): boolean {
   const mine = touches.filter((t) => t.personId === personId);
   const out = mine
-    .filter((t) => t.kind === 'email_out' || t.kind === 'linkedin_out' || t.kind === 'text_out')
+    .filter((t) => t.kind === 'email_out' || t.kind === 'linkedin_out')
     .map((t) => t.occurredAt)
     .sort()
     .at(-1);
   if (!out || now.getTime() - new Date(out).getTime() > WAITING_DAYS * 86_400_000) return false;
-  return !mine.some(
-    (t) => (t.kind === 'email_in' || t.kind === 'linkedin_in' || t.kind === 'text_in') && t.occurredAt > out,
-  );
+  return !mine.some((t) => (t.kind === 'email_in' || t.kind === 'linkedin_in') && t.occurredAt > out);
 }
 
 /** Everyone the student is waiting on (waitingOnThem), from all their touches at once. */

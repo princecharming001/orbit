@@ -56,10 +56,7 @@ describe('the warm-connector rule: who qualifies', () => {
     expect(c!.evidenceAt).toBe(daysAgo(12));
   });
 
-  it('a few days of texting each way, and an email exchange with a recruiter who answered', () => {
-    expect(
-      rule({ messages: [msg('in', 5, 'text'), msg('out', 5, 'text'), msg('in', 3, 'text')] })?.reason,
-    ).toBe('text');
+  it('an email exchange with a recruiter who answered', () => {
     const email = rule({
       messages: [
         msg('out', 60, 'email', { threadId: 't1' }),
@@ -210,15 +207,6 @@ describe('the warm-connector rule: who does not', () => {
           msg('in', 30, 'email', { threadParticipants: 9 }),
           msg('out', 29, 'email', { threadParticipants: 9 }),
           msg('in', 28, 'email', { threadParticipants: 9 }),
-        ],
-      }),
-    ).toBeUndefined();
-    expect(
-      rule({
-        messages: [
-          msg('in', 3, 'instagram', { words: false }),
-          msg('out', 3, 'instagram'),
-          msg('in', 2, 'instagram', { words: false }),
         ],
       }),
     ).toBeUndefined();
@@ -493,14 +481,12 @@ describe('evidence is counted the same from a history on either side', () => {
   it('counts each channel each way, the newest date kept', () => {
     const e: ConnectorEvidence = connectorEvidence(
       history({
-        messages: [msg('out', 9), msg('in', 8, 'x'), msg('in', 4, 'text'), msg('out', 3, 'email')],
+        messages: [msg('out', 9), msg('in', 8), msg('out', 3, 'email')],
         meetings: [{ at: daysAgo(100), attendees: 3 }],
-        engagement: [{ at: daysAgo(5), kind: 'chat_light' }],
       }),
       { now: NOW },
     );
     expect(e.dm).toEqual({ in: 1, out: 1, lastAt: daysAgo(8) });
-    expect(e.text).toEqual({ in: 1, out: 0, lastAt: daysAgo(4) });
     expect(e.email).toEqual({ in: 0, out: 1, lastAt: daysAgo(3) });
     expect(e.meetings).toEqual({ count: 1, lastAt: daysAgo(100) });
     expect(e.engagement).toBeUndefined();

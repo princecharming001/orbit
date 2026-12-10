@@ -22,7 +22,6 @@ import {
   pairsFromEdges,
   qualifyConnector,
   type RapportSource,
-  replyRapport,
   type TieCalibration,
   type TieHistory,
   type TieHistoryInput,
@@ -87,24 +86,10 @@ export async function addTouchpoint(tp: Omit<Touchpoint, 'id'>): Promise<boolean
   return true;
 }
 
-/**
- * What the tie score needs to know about the student: their school and city, where they have worked, and their time
- * zone (chat days are counted as the student lives them, plan 43 §3.8).
- */
+/** What the tie score needs to know about the student: their school and city, and where they have worked. */
 interface TieContext {
   user?: { school?: string; currentCity?: string };
   userEmployers: { name: string; startDate?: string; endDate?: string }[];
-  timeZone?: string;
-}
-
-/** The student's time zone: their own setting, else this browser's. */
-export function studentTimeZone(user?: { timezone?: string }): string | undefined {
-  if (user?.timezone) return user.timezone;
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 async function loadTieContext(userId: string): Promise<TieContext> {
@@ -114,13 +99,11 @@ async function loadTieContext(userId: string): Promise<TieContext> {
   ]);
   const current = resumes.find((r) => r.isCurrent) ?? resumes[0];
   const facets = current ? await db.resumeFacets.where('resumeId').equals(current.id).toArray() : [];
-  const timeZone = studentTimeZone(user);
   return {
     user: user ? { school: user.school, currentCity: user.currentCity } : undefined,
     userEmployers: facets
       .filter((f) => f.kind === 'experience' && !f.excluded && f.organizationName)
       .map((f) => ({ name: f.organizationName!, startDate: f.startDate, endDate: f.endDate })),
-    ...(timeZone ? { timeZone } : {}),
   };
 }
 
@@ -144,31 +127,22 @@ function noteWarmthByPerson(notes: MeetingNote[]): Map<string, number[]> {
 
 /**
  * Reply readings for f16 (plan 27), per person: their Gmail and LinkedIn messages (the reading stored at ingest,
- * replaced by the classifier's when it ran), comments on the student's posts, and texts (read here, lexically; they
- * never leave this browser). Shared filter: their own words only, no machine mail, no groups larger than three.
+ * replaced by the classifier's when it ran), and comments on the student's posts. Shared filter: their own words only, no machine mail, no groups larger than three.
  */
 async function rapportByPerson(
   userId: string,
   touchpoints: Touchpoint[],
-  inUse: ReadonlySet<OptionalSource>,
   only?: string,
 ): Promise<Map<string, TieRapport[]>> {
   const out = new Map<string, TieRapport[]>();
   const settings = await db.settings.get(userId);
   if (settings?.readReplyTone === false) return out;
-  // texts count only while Texts are on (plan 43 §3.2)
-  const textsOn = inUse.has('imessage');
-  const [user, messages, texts] = await Promise.all([
-    db.users.get(userId),
-    (only ? db.messages.where('fromPersonId').equals(only) : db.messages.where('userId').equals(userId))
-      .filter((m) => !!m.fromPersonId && m.direction === 'inbound' && !!m.extraction?.rapport)
-      .toArray(),
-    !textsOn
-      ? []
-      : only
-        ? db.textThreads.where('personId').equals(only).toArray()
-        : db.textThreads.where('userId').equals(userId).toArray(),
-  ]);
+  const messages = await (only
+    ? db.messages.where('fromPersonId').equals(only)
+    : db.messages.where('userId').equals(userId)
+  )
+    .filter((m) => !!m.fromPersonId && m.direction === 'inbound' && !!m.extraction?.rapport)
+    .toArray();
   // only the threads behind these replies, for their size
   const threads = await db.threads.bulkGet([...new Set(messages.map((m) => m.threadId))]);
   const sources = new Map<string, RapportSource[]>();
@@ -202,18 +176,6 @@ async function rapportByPerson(
         channel: 'comment',
         reading: t.rapport,
       });
-  const first = user?.firstName;
-  for (const th of texts)
-    for (const m of th.recent)
-      if (!m.fromMe && m.text.trim())
-        add(th.personId, {
-          at: m.at,
-          inbound: true,
-          automated: false,
-          participants: 2,
-          channel: 'text',
-          reading: replyRapport({ text: m.text, studentFirstName: first }),
-        });
   for (const [pid, rows] of sources) out.set(pid, gatherRapport(rows));
   return out;
 }
@@ -317,7 +279,7 @@ async function tieInputOf(
     db.kv.get(calibrationKey(person.userId)),
   ]);
   const tps = counted(all, inUse);
-  const rapport = (await rapportByPerson(person.userId, tps, inUse, personId)).get(personId);
+  const rapport = (await rapportByPerson(person.userId, tps, personId)).get(personId);
   const mutuals = person.strengthBreakdown?.tieScore?.mutuals ?? [];
   return {
     input: {
@@ -378,7 +340,7 @@ export async function recomputeAllStrengths(userId: string, now = new Date()): P
     }
   }
   const warmth = noteWarmthByPerson(notes);
-  const [rapport, labels] = await Promise.all([rapportByPerson(userId, tps, inUse), labelsFor(userId)]);
+  const [rapport, labels] = await Promise.all([rapportByPerson(userId, tps), labelsFor(userId)]);
   const score = (p: Person, calibration?: TieCalibration) => {
     const mutuals = [...(neighbours.get(p.id) ?? [])]
       .map((id) => byId.get(id))

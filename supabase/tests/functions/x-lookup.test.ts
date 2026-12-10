@@ -1,5 +1,6 @@
 /**
- * Plan 43 §5 end to end on the fake X, with X launched by the owner's switch: the first days on connect (the
+ * Plan 43 §5 end to end on the fake X. Orbit reads LinkedIn and email only, so X is offered nowhere; this file keeps
+ * the dormant X code honest by handing it a config that says X is offered. The first days on connect (the
  * student's own following list read to the end, matching by public proof only), "Check X for Priya" with the price
  * first and the check under it (never charged above the quote, a partial list never stored, nothing shared between
  * students), and sending a DM only on the student's tap.
@@ -14,7 +15,6 @@ import { attachAccount } from '../../functions/_shared/social/links.ts';
 import type { XConfig } from '../../functions/_shared/social/x/config.ts';
 import { heldXList } from '../../functions/_shared/social/x/lists.ts';
 import { storeXTokens } from '../../functions/_shared/social/x/oauth.ts';
-import { forgetOffered } from '../../functions/_shared/sources/states.ts';
 import { sqlVault } from '../../functions/_shared/vault.ts';
 import { makeApiHandler } from '../../functions/orbit-api/api.ts';
 import { socialHandlers } from '../../functions/orbit-worker/handlers/social.ts';
@@ -27,10 +27,6 @@ import { freshDb, type TestDb } from '../helpers/pglite.ts';
 let t: TestDb;
 beforeAll(async () => {
   t = await freshDb();
-  // the owner launched X; ORBIT_EXTRA_SOURCES does not name it (cfg.offered is false)
-  await t.db
-    .sql`insert into orbit_private.source_launch (source, offered, changed_at) values ('x', true, now())`;
-  forgetOffered(t.db);
 });
 afterAll(async () => {
   await t.pg.close();
@@ -47,7 +43,8 @@ const cfg = (over: Partial<XConfig> = {}): XConfig => ({
   studentMonthlyUsd: 15,
   orbitMonthlyUsd: 500,
   listLimit: 600,
-  offered: false,
+  // a launch switch counts for nothing now, so the dormant X code is reached only by a config that says so
+  offered: true,
   ...over,
 });
 
@@ -123,6 +120,7 @@ function apiFor(fake: FakeX, fetchFn: typeof fetch = fake.fetch) {
       sessionSecret: SECRET,
       appUrl: APP,
       x: cfg(),
+      extraSources: ['x'],
     },
     db: t.db,
     fetch: fetchFn,
@@ -157,11 +155,14 @@ const cents = (n: number) => Math.round(n * 1000) / 1000;
 
 /** The first days (sync.x), then matching: the circle, and Jason attached by the link on his X profile. */
 async function firstDays(fake: FakeX, userId: string, fetchFn: typeof fetch = fake.fetch) {
-  await xHandlers({ x: { cfg: cfg(), fetch: fetchFn } })['sync.x']!(job('sync.x', userId), ctx());
+  await xHandlers({ offered: ['x'], x: { cfg: cfg(), fetch: fetchFn } })['sync.x']!(
+    job('sync.x', userId),
+    ctx(),
+  );
   const [m] = await t.db.sql<{ payload: { platform: string; accountIds: string[] } }>`
     select message->'payload' as payload from pgmq.q_orbit_enrich
      where message->>'kind' = 'social.match' and message->>'userId' = ${userId}`;
-  await socialHandlers({ fetch: fetchFn, x: { cfg: cfg() } })['social.match']!(
+  await socialHandlers({ offered: ['x'], fetch: fetchFn, x: { cfg: cfg() } })['social.match']!(
     job('social.match', userId, m!.payload),
     ctx(),
   );
@@ -169,10 +170,9 @@ async function firstDays(fake: FakeX, userId: string, fetchFn: typeof fetch = fa
 }
 
 async function runLookup(fetchFn: typeof fetch, lookupId: string) {
-  await socialHandlers({ fetch: fetchFn, x: { cfg: cfg(), fetch: fetchFn } })['social.lookup']!(
-    job('social.lookup', null, { lookupId }),
-    ctx(),
-  );
+  await socialHandlers({ offered: ['x'], fetch: fetchFn, x: { cfg: cfg(), fetch: fetchFn } })[
+    'social.lookup'
+  ]!(job('social.lookup', null, { lookupId }), ctx());
   const [l] = await t.db.sql<{
     status: string;
     result: Record<string, any> | null;
@@ -182,7 +182,7 @@ async function runLookup(fetchFn: typeof fetch, lookupId: string) {
   return { ...l!, quoted: Number(l!.quoted_usd), cost: Number(l!.cost_usd) };
 }
 
-describe('X, launched by the owner', () => {
+describe('X, offered by an injected config', () => {
   it('reads the student’s own list on connect and attaches accounts by public proof only', async () => {
     const fake = world();
     const s = await connected(fake);

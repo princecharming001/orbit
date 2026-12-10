@@ -174,15 +174,13 @@ function mutualPeople(person: Person, ctx: PointContext): { p: Person; how?: str
     .filter((m) => !seen.has(m.p.firstName) && !!seen.add(m.p.firstName));
 }
 
-const INBOUND: Touchpoint['kind'][] = ['email_in', 'linkedin_in', 'text_in'];
-const OUTBOUND: Touchpoint['kind'][] = ['email_out', 'linkedin_out', 'text_out'];
-const CHANNEL: Partial<Record<Touchpoint['kind'], 'email' | 'LinkedIn' | 'text'>> = {
+const INBOUND: Touchpoint['kind'][] = ['email_in', 'linkedin_in'];
+const OUTBOUND: Touchpoint['kind'][] = ['email_out', 'linkedin_out'];
+const CHANNEL: Partial<Record<Touchpoint['kind'], 'email' | 'LinkedIn'>> = {
   email_in: 'email',
   email_out: 'email',
   linkedin_in: 'LinkedIn',
   linkedin_out: 'LinkedIn',
-  text_in: 'text',
-  text_out: 'text',
 };
 
 /** What else is on record with someone the student knows a little, each as a short phrase. */
@@ -214,12 +212,6 @@ function lightTouches(mine: Pick<Touchpoint, 'kind' | 'occurredAt'>[]): { what: 
     'you commented on their LinkedIn post',
     'you commented on # of their LinkedIn posts',
   );
-  add(
-    ['instagram_in', 'instagram_out'],
-    'you messaged on Instagram once',
-    'you messaged on Instagram on # days',
-  );
-  add(['x_in', 'x_out'], 'you messaged on X once', 'you messaged on X on # days');
   add(['note', 'manual_log'], 'you logged a note about them', 'you logged # notes about them');
   const last = used
     .map((t) => t.occurredAt)

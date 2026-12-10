@@ -52,7 +52,6 @@ import { TieScoreCard } from '../components/people/TieScoreCard';
 import { ownNoteEntries, TimelineNote } from '../components/people/TimelineNote';
 import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
-import { PersonSocialCard, SocialHandles } from '../components/SocialPeople';
 import { StartWarmUpOffer, useStartWarmUp } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
 import { useAutoWarmUp, WarmUpCard } from '../components/WarmUpCard';
@@ -737,8 +736,6 @@ export function PersonPage() {
                   <Linkedin size={13} /> LinkedIn
                 </a>
               )}
-              {/* plan 43 §3.4: their Instagram and X handles, for the sources in use */}
-              <SocialHandles user={user} person={person} />
               <span className="whitespace-nowrap">{lastTouchLabel(person, tps, chat)}</span>
             </div>
             {chat && (chat.stage === 'scheduled' || nextEvent) && (
@@ -1396,8 +1393,6 @@ export function PersonPage() {
             focus={noteParam ? (noteParam === '1' ? true : noteParam) : undefined}
           />
           <TieScoreCard person={person} userId={user.id} />
-          <TextsCard personId={person.id} userId={person.userId} />
-          <PersonSocialCard user={user} person={person} />
           {isServerUser(user.id) && <DossierCard person={person} userId={user.id} />}
           <Card>
             <div className="font-medium mb-2">Summary</div>
@@ -1524,71 +1519,6 @@ function AddFact({ personId, userId }: { personId: string; userId: string }) {
         Add
       </Button>
     </div>
-  );
-}
-
-/**
- * Texts with them, from the Mac's Messages: how much, how lately, and the last few messages (kept in the browser that
- * read them). On another device of a signed-in student, the server's counts and dates only (plan 43 §6). Hidden while
- * Texts are off.
- */
-function TextsCard({ personId, userId }: { personId: string; userId: string }) {
-  const sources = useSources(userId);
-  const t = useLiveQuery(() => db.textThreads.get(personId), [personId]);
-  const days = useLiveQuery(() => db.textDays.where('personId').equals(personId).toArray(), [personId]);
-  if (!sources?.inUse.has('imessage')) return null;
-  if (!t) {
-    if (!days?.length) return null;
-    const total = days.reduce((n, d) => n + d.inCount + d.outCount, 0);
-    const sorted = days.map((d) => d.day).sort();
-    const fmt = (day: string) =>
-      new Date(`${day}T12:00:00`).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-    return (
-      <Card data-testid="person-texts">
-        <div className="flex items-baseline justify-between gap-2">
-          <div className="font-medium">Texts</div>
-          <div className="text-[12.5px] text-ink-3" data-testid="person-texts-counts">
-            {total} on {days.length} {days.length === 1 ? 'day' : 'days'}
-          </div>
-        </div>
-        <p
-          className="mt-2 text-[12.5px] text-ink-3"
-          title="Read on another device, so only counts and dates are here."
-        >
-          Since {fmt(sorted[0]!)}, last {fmt(sorted.at(-1)!)}.
-        </p>
-      </Card>
-    );
-  }
-  return (
-    <Card data-testid="person-texts">
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="font-medium">Texts</div>
-        <div className="text-[12.5px] text-ink-3" data-testid="person-texts-counts">
-          {t.inCount + t.outCount} · last {relDate(t.lastAt)}
-          {t.groups ? ` · ${t.groups} ${t.groups === 1 ? 'group' : 'groups'}` : ''}
-        </div>
-      </div>
-      <ul className="mt-3 space-y-1.5">
-        {t.recent.slice(-3).map((m) => (
-          <li key={m.at} className={cx('flex', m.fromMe ? 'justify-end' : 'justify-start')}>
-            <span
-              className={cx(
-                'max-w-[85%] rounded-[14px] px-3 py-1.5 text-[13px] leading-snug',
-                m.fromMe ? 'bg-accent text-white' : 'bg-canvas-2 text-ink',
-              )}
-              title={new Date(m.at).toLocaleString()}
-            >
-              {m.text}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Card>
   );
 }
 

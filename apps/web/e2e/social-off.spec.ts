@@ -2,11 +2,9 @@ import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
 
 /**
- * The shipped default (plan 43, the owner's instruction): an Orbit account on a server that offers nothing optional.
- * No Instagram, X or Texts row in Settings, no step in setup, nothing on a person's page or in the privacy list, no
- * Launch section in Settings (for anyone: the owner offers a source from the server); and once the owner offers
- * Instagram, it shows up for the same student with nothing rebuilt. A Mac browser, so Texts would show if it were
- * offered.
+ * Orbit reads LinkedIn, Gmail and Google Calendar only. No Instagram, X or Texts row in Settings, no step in setup,
+ * nothing on a person's page, no Launch section in Settings; and a server that still lists Instagram as offered
+ * changes nothing. A Mac browser, so Texts would show if they were ever offered.
  */
 test.use({
   userAgent:
@@ -41,7 +39,7 @@ function seedPerson(api: Awaited<ReturnType<typeof withFakeApi>>, at: string) {
   });
 }
 
-test('nothing offered: setup has no Instagram, X or Texts step', async ({ page }) => {
+test('setup has no Instagram, X or Texts step', async ({ page }) => {
   test.setTimeout(120_000);
   await withFakeApi(page);
   // setup: no Instagram, X or Texts step between LinkedIn and the rest
@@ -62,9 +60,7 @@ test('nothing offered: setup has no Instagram, X or Texts step', async ({ page }
   }
 });
 
-test('nothing offered: no row, privacy line, card or Launch; offering Instagram shows it with no rebuild', async ({
-  page,
-}) => {
+test('no row, card or Launch; a server that lists Instagram as offered changes nothing', async ({ page }) => {
   test.setTimeout(150_000);
   const api = await withFakeApi(page);
   const at = '2026-10-05T12:00:00.000Z';
@@ -87,16 +83,15 @@ test('nothing offered: no row, privacy line, card or Launch; offering Instagram 
   expect(api.routes().filter((r) => /^\/(instagram|x|social)\//.test(r))).toEqual([]);
   await page.screenshot({ path: 'test-results/social-off-person.png' });
 
-  // the owner offers Instagram: the same student sees its row on the next visit, nothing rebuilt
+  // a server that still lists Instagram as offered: nothing shows
   api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
-  await expect(page.getByTestId('settings-instagram')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('settings-instagram-connect')).toHaveText('Connect');
-  await expect(page.getByTestId('settings-x')).toHaveCount(0);
-  await expect(page.getByTestId('settings-texts')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible({ timeout: 20_000 });
+  await noOptional(page);
+  await expect(page.locator('body')).not.toContainText(/Instagram|Texts/);
 });
 
-test('the owner has no Launch section either: its old address opens Profile, and an offer from the server shows', async ({
+test('the owner has no Launch section either: its old address opens Profile, and no source row shows', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -110,8 +105,8 @@ test('the owner has no Launch section either: its old address opens Profile, and
   await expect(page).toHaveURL(/\/settings\/profile$/, { timeout: 20_000 });
   await expect(page.getByTestId('settings-launch')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Launch' })).toHaveCount(0);
-  // the owner offers Instagram on the server (its /admin routes are unchanged): the row shows, nothing rebuilt
   api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
-  await expect(page.getByTestId('settings-instagram')).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible({ timeout: 20_000 });
+  await noOptional(page);
 });

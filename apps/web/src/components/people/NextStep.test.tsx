@@ -159,7 +159,7 @@ describe('the next step, said as a title', () => {
     expect(nextStepTitle('prep_brief', 'Maya')).toBe('Prep for Maya');
     expect(nextStepTitle('confirm_merge', 'Maya')).toBe('Possible duplicate: Maya');
     // a label that is a question loses its mark before the colon
-    expect(nextStepTitle('confirm_social_match', 'Maya')).toBe('Same person: Maya');
+    expect(nextStepTitle('confirm_intro', 'Maya')).toBe('Introduction: Maya');
     // nobody to name: the label alone
     expect(nextStepTitle('schedule_propose')).toBe('Find a time');
   });
