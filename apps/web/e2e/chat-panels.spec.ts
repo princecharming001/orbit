@@ -63,15 +63,18 @@ test.describe('Side panel (laptop)', () => {
   test('people open as tabs: switch between them and close one', async ({ page }) => {
     await home(page);
     const brief = await briefInChat(page);
-    await brief.locator('a[href*="/people/"]').first().click();
-    await expect(panel(page)).toBeVisible();
-    // the title resolves from the database, so wait for a real name before reading it
-    await expect(title(page)).not.toHaveText(/^(Drafts|Profile)$/);
-    const first = await title(page).innerText();
+    // Drafts opens at the side, the chat stays in view; a person opened after it fills the middle (it never sits at the side)
     await brief.getByTestId('brief-more').click();
     await expect(title(page)).toHaveText('Drafts');
+    await brief.locator('a[href*="/people/"]').first().click();
+    // the title resolves from the database, so wait for a real name before reading it
+    await expect(title(page)).not.toHaveText(/^(Drafts|Profile)$/);
+    await expect(panel(page)).toHaveAttribute('data-centred', 'true');
+    const first = await title(page).innerText();
     const tabs = page.getByTestId('panel-tabs');
     await expect(tabs.getByRole('tab')).toHaveCount(2);
+    await tabs.getByRole('tab', { name: 'Drafts' }).click();
+    await expect(title(page)).toHaveText('Drafts');
     await tabs.getByRole('tab', { name: first }).click();
     await expect(title(page)).toHaveText(first);
     await tabs.getByRole('button', { name: `Close ${first}` }).click();
@@ -204,5 +207,21 @@ test.describe('Side panel (phone)', () => {
     await expect(sheet).toBeVisible();
     await page.getByTestId('panel-close').click();
     await expect(sheet).toHaveCount(0);
+  });
+});
+
+test.describe('a person opened from the chat', () => {
+  test('stands in the middle of the screen, full size, with no Shrink', async ({ page }) => {
+    await home(page);
+    await page.goto(`?panel=${encodeURIComponent('/people/p1')}`);
+    await expect(panel(page)).toBeVisible();
+    await expect(panel(page)).toHaveAttribute('data-expanded', 'true');
+    await expect(panel(page)).toHaveAttribute('data-centred', 'true');
+    await expect(page.getByTestId('panel-expand')).toHaveCount(0);
+    await expect(page.getByTestId('panel-resize')).toHaveCount(0);
+    // centred: the panel's middle is the chat area's middle, give or take the sidebar
+    const box = (await panel(page).boundingBox())!;
+    const vp = page.viewportSize()!;
+    expect(box.width).toBeGreaterThan(vp.width * 0.6);
   });
 });
