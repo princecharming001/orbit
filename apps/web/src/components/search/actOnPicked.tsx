@@ -3,12 +3,12 @@
  * Orbit found at a company). A circle on each row picks it, a circle at the top picks everyone shown, Shift picks a
  * range, Escape clears. One button then reads "Act on 3" and opens what can be done with them:
  *
- *   Add to pipeline      a card at To contact for anyone without one; nothing is sent
+ *   Add to To contact    People and a card at To contact for anyone without one (saving someone and putting them on
+ *                        the pipeline are one thing); nothing is sent
  *   Message on LinkedIn  Send to many, where Orbit writes each one (a connection request with a note for someone the
  *                        student is not connected to) and the student reads them before anything goes
  *   Email                the same, by email, for those with an address (or one Orbit can look up)
  *   Warm up              only when Orbit runs warm-ups; each list starts them its own way
- *   Save to People       only when someone picked is new
  *
  * The menu says how many each one takes when that is not everyone ("Email, 4 of 6"). Every item answers at once (a
  * toast, or Send to many opening) and the slow part (saving someone new, looking up an address) goes on behind it,
@@ -48,15 +48,15 @@ export interface Saved {
   people: { id: string; displayName: string; chatId?: string }[];
 }
 
-/** "Saved Maya Chen to People.", "Saved Maya Chen and Leo Grant to People.", "Saved 4 people to People." */
-export function savedWords(people: { displayName?: string }[]): string {
+/** "Added Maya Chen to To contact.", "Added Maya Chen and Leo Grant to To contact.", "Added 4 people to To contact." */
+export function addedWords(people: { displayName?: string }[]): string {
   const n = people.length;
   const names = people.map((p) => p.displayName).filter(Boolean);
   return names.length === n && n === 1
-    ? `Saved ${names[0]} to People.`
+    ? `Added ${names[0]} to To contact.`
     : names.length === n && n === 2
-      ? `Saved ${names[0]} and ${names[1]} to People.`
-      : `Saved ${n} ${n === 1 ? 'person' : 'people'} to People.`;
+      ? `Added ${names[0]} and ${names[1]} to To contact.`
+      : `Added ${n} ${n === 1 ? 'person' : 'people'} to To contact.`;
 }
 
 /**
@@ -129,7 +129,6 @@ export function useActOnPicked<R>({
   save,
   unsave,
   unpick,
-  isBusy,
   lookUpEmail,
   warmUp,
   extra,
@@ -142,15 +141,13 @@ export function useActOnPicked<R>({
   /** an Orbit account: an address the student does not have yet can be looked up before an email */
   server?: boolean;
   /**
-   * Save someone new to People in the background, their rows waiting meanwhile; with a card at To contact when
-   * `pipeline`. Undefined when nothing could be saved; someone missing from `made` could not be.
+   * Save someone new in the background, their rows waiting meanwhile: in People with a card at To contact. Undefined
+   * when nothing could be saved; someone missing from `made` could not be.
    */
-  save: (rows: R[], pipeline: boolean) => Promise<Saved | undefined>;
-  /** Undo a save. A list without one has no Undo on "Saved to People". */
+  save: (rows: R[]) => Promise<Saved | undefined>;
+  /** Undo a save of someone new: they go out of People again. */
   unsave?: (rows: R[], people: Saved['people'], say?: boolean) => Promise<void>;
   unpick: (rows: R[]) => void;
-  /** a save of this row is under way: Save to People leaves it alone */
-  isBusy?: (row: R) => boolean;
   lookUpEmail?: (row: R) => Promise<unknown> | undefined;
   /** start a warm-up for each of these, the list's own way; offered only while Orbit runs warm-ups */
   warmUp?: (rows: R[]) => void;
@@ -222,47 +219,14 @@ export function useActOnPicked<R>({
   });
   const linkedInRows = picked.filter((r) => r.onLinkedIn);
   const emailRows = picked.filter((r) => !!r.email || !!r.canFindEmail);
-  const saveRows = picked.filter((r) => r.isNew);
   // how many of those have an address now, and how many Orbit would look up first
   const withAddress = emailRows.filter((r) => !!r.email).length;
   const toFind = emailRows.length - withAddress;
   const src = (rows: Picked<R>[]) => rows.map((r) => r.src);
 
   /**
-   * Save the new ones picked to People. The toast says so at once (with Undo where the list can take a save back),
-   * and each row waits on its save; a save that fails says so in one line.
-   */
-  const saveToPeople = () => {
-    const rows = saveRows.filter((r) => !isBusy?.(r.src));
-    if (!rows.length) return;
-    unpick(src(rows));
-    const done = save(src(rows), false);
-    toast.push({
-      text: savedWords(rows.map((r) => ({ displayName: r.name }))),
-      tone: 'good',
-      ttl: 8000,
-      ...(unsave
-        ? {
-            action: {
-              label: 'Undo',
-              onClick: () =>
-                void done.then((saved) =>
-                  saved ? unsave(src(rows.filter((r) => saved.made[r.key])), saved.people) : undefined,
-                ),
-            },
-          }
-        : {}),
-    });
-    void done.then((saved) => {
-      const missed = missedOf(rows, saved);
-      if (missed.length)
-        toast.push({ text: `Could not save ${nameOf(missed)}. Try again.`, tone: 'bad', ttl: 9000 });
-    });
-  };
-
-  /**
    * Put everyone picked who is not on the pipeline at To contact. The toast says so at once, with Undo: someone the
-   * student has gets a card here, and someone new is saved (with a card) behind it.
+   * student has gets a card here, and someone new is saved (in People, with a card) behind it.
    */
   const toPipeline = () => {
     if (!user) return;
@@ -280,7 +244,7 @@ export function useActOnPicked<R>({
         const got = await addToPipeline(user, r.personId);
         if (got?.added) chatIds.push(got.chat.id);
       }
-      const saved = await save(src(fresh), true);
+      const saved = await save(src(fresh));
       if (!saved) return { chatIds, saved, failed: true };
       chatIds.push(...saved.people.map((p) => p.chatId).filter((x): x is string => !!x));
       // someone new the save brought no card for gets one here
@@ -296,8 +260,8 @@ export function useActOnPicked<R>({
       .finally(() => queue(rows, false));
     queue(rows, true);
     toast.push({
-      text: `Added ${nameOf(rows)} to your pipeline, under To contact.${
-        already ? ` ${already} ${already === 1 ? 'was' : 'were'} on it already.` : ''
+      text: `Added ${nameOf(rows)} to To contact.${
+        already ? ` ${already} ${already === 1 ? 'was' : 'were'} on your pipeline already.` : ''
       }`,
       tone: 'good',
       ttl: 8000,
@@ -310,7 +274,7 @@ export function useActOnPicked<R>({
           if (unsave && saved?.people.length)
             await unsave(src(fresh.filter((r) => saved.made[r.key])), saved.people, false);
           toast.push({
-            text: back || undone ? 'Taken off your pipeline.' : 'Those cards moved on already, so they stay.',
+            text: back || undone ? 'Taken out of To contact.' : 'Those cards moved on already, so they stay.',
           });
         },
       },
@@ -320,8 +284,8 @@ export function useActOnPicked<R>({
       if (failed)
         toast.push({
           text: missed.length
-            ? `Could not save ${nameOf(missed)}, so they are not on your pipeline. Try again.`
-            : `Could not add ${nameOf(rows)} to your pipeline. Try again.`,
+            ? `Could not add ${nameOf(missed)} to To contact. Try again.`
+            : `Could not add ${nameOf(rows)} to To contact. Try again.`,
           tone: 'bad',
           ttl: 9000,
         });
@@ -341,7 +305,7 @@ export function useActOnPicked<R>({
     const fresh = rows.filter((r) => !r.personId);
     const b = await createBatch(user, people);
     nav(`/send?batch=${b.id}&via=${via}`);
-    const joining = save(src(fresh), true).then(async (saved) => {
+    const joining = save(src(fresh)).then(async (saved) => {
       const missed = missedOf(fresh, saved);
       if (missed.length)
         toast.push({
@@ -366,11 +330,11 @@ export function useActOnPicked<R>({
   const ofN = (k: number) => (k < picked.length ? `${k} of ${picked.length}` : undefined);
   const menu: RowMenuItem[] = [
     {
-      label: 'Add to pipeline',
+      label: 'Add to To contact',
       detail: pipelineRows.length ? ofN(pipelineRows.length) : 'On it',
       disabled: !pipelineRows.length,
       title: pipelineRows.length
-        ? 'Put them at To contact. Nothing is sent'
+        ? 'Add them to People, under To contact. Nothing is sent'
         : 'Everyone picked is on your pipeline already',
       testId: `${ids}-act-pipeline`,
       onSelect: toPipeline,
@@ -414,18 +378,6 @@ export function useActOnPicked<R>({
             title: 'Orbit warms up over two days at most, then sends the connection request',
             testId: `${ids}-act-warmup`,
             onSelect: () => warmUp(src(linkedInRows)),
-          },
-        ]
-      : []),
-    // only when someone picked is new: everyone else is in People already, so there is nothing to save
-    ...(saveRows.length
-      ? [
-          {
-            label: 'Save to People',
-            detail: ofN(saveRows.length),
-            title: 'Save them to People. Nothing is sent',
-            testId: `${ids}-add-picked`,
-            onSelect: saveToPeople,
           },
         ]
       : []),

@@ -401,7 +401,9 @@ describe('Find people: the search is still there after the page was away', () =>
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
     expect($('find-act')?.textContent).toBe('Act on 1');
     await click($('find-act'));
-    expect($('find-add-picked')?.textContent).toBe('Save to People');
+    // one way to add the new one: To contact, never a separate Save to People
+    expect($('find-add-picked')).toBeNull();
+    expect($('find-act-pipeline')?.textContent).toBe('Add to To contact');
   });
 
   it('a search still running when the student left goes on, and its rows are there on return', async () => {
@@ -770,18 +772,19 @@ describe('Find people: adding and emails', () => {
     expect(await asked('advanced', 'filter-keywords-box-input')).toBe('keywords');
   });
 
-  it('Save puts one person in People, says so, and the row then opens their page', async () => {
+  it('Save puts one person in People at To contact, says so, and the row then opens their page', async () => {
     sourcing.addSourced.mockResolvedValue({
       ok: true,
       people: [{ id: 'new1', displayName: 'Maya Chen', chatId: 'c' }],
     });
     await searchFor([own, fresh]);
-    // LinkedIn cannot send here: the button says Save, and saving is all it does
+    // LinkedIn cannot send here: the button says Save, and it adds them to To contact (nothing is sent)
     expect($('find-add')!.textContent!.trim()).toBe('Save');
     expect($('find-add')!.getAttribute('data-action')).toBe('save');
+    expect($('find-add')!.title).toBe('Add them to People, under To contact. Nothing is sent');
     await click($('find-add'));
-    // a save is only a save: the server is told to put nobody on the pipeline
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: false });
+    // a save always carries its card: no flag asks the server for anything less
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
     const row = $$('find-result')[1]!;
     expect($('find-add', row)).toBeNull();
@@ -789,9 +792,9 @@ describe('Find people: adding and emails', () => {
     expect($('find-open', row)!.getAttribute('data-state')).toBe('saved');
     expect($('find-open', row)!.getAttribute('href')).toBe('/people/new1');
     expect($('find-name', row)!.getAttribute('href')).toBe('/people/new1');
-    expect($('toasts')!.textContent).toContain('Saved Maya Chen to People.');
-    // the old words are gone: nothing says "added" or "to contact"
-    expect(document.body.textContent).not.toMatch(/Added|to contact/i);
+    expect($('toasts')!.textContent).toContain('Added Maya Chen to To contact.');
+    // nothing says People and the pipeline are two things
+    expect(document.body.textContent).not.toMatch(/Saved .* to People|Not added|People only/);
   });
 
   const li = (r: ResultRow, slug: string): ResultRow => ({
@@ -1009,7 +1012,7 @@ describe('Find people: adding and emails', () => {
     expect($('find-add', rows[1]!)).toBeNull();
   });
 
-  it('Save to People and Message on LinkedIn from the menu only ever save, even when Connect is on the rows', async () => {
+  it('Add to To contact from the menu only ever saves, even when Connect is on the rows', async () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     sourcing.addSourced.mockResolvedValue({
       ok: true,
@@ -1022,14 +1025,16 @@ describe('Find people: adding and emails', () => {
     expect($$('find-add').map((b) => b.textContent!.trim())).toEqual(['Connect', 'Connect']);
     await click($('find-pick-all'));
     await click($('find-act'));
-    await click($('find-add-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2'], { pipeline: false });
+    await click($('find-act-pipeline'));
+    await until(() => sourcing.addSourced.mock.calls.length > 0, 'the save');
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2']);
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
+    await until(() => $$('find-open').length === 2, 'the saved rows');
     expect($$('find-open').map((a) => a.textContent)).toEqual(['Saved, open', 'Saved, open']);
-    expect($('toasts')!.textContent).toContain('Saved Maya Chen and Leo Grant to People.');
+    expect($('toasts')!.textContent).toContain('Added 2 people to To contact.');
   });
 
-  it('picking everyone new and Save 2 saves them in one go, each row to its own person', async () => {
+  it('picking everyone and Add to To contact saves the new ones in one go, each row to its own person', async () => {
     sourcing.addSourced.mockResolvedValue({
       ok: true,
       people: [
@@ -1042,16 +1047,13 @@ describe('Find people: adding and emails', () => {
     expect($('find-act')).toBeNull();
     await click($('find-pick-all'));
     await click($('find-act'));
-    // the count where it is not everyone: two of the three picked are new
-    expect($('find-add-picked')!.textContent).toBe('Save to People2 of 3');
-    await click($('find-add-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2'], { pipeline: false });
+    // no Save to People beside it: saving is the add to To contact
+    expect($('find-add-picked')).toBeNull();
+    await click($('find-act-pipeline'));
+    await until(() => sourcing.addSourced.mock.calls.length > 0, 'the save');
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1', 'r2']);
     await until(() => $$('find-open').length === 2, 'the saved rows');
     expect($$('find-open').map((a) => a.getAttribute('href'))).toEqual(['/people/n1', '/people/n2']);
-    // the one still picked is in People already: there is nothing to save, so the menu does not offer it
-    await click($('find-act'));
-    expect($('find-add-picked')).toBeNull();
-    expect($('find-act-pipeline')).not.toBeNull();
   });
 
   it('nobody starts picked, whoever they are; any row can be picked and the count says how many', async () => {
@@ -1141,7 +1143,7 @@ describe('Find people: adding and emails', () => {
     await click($('find-write-picked'));
     // on the way to writing to them, each keeps the chat the send page works from
     await until(() => sourcing.addSourced.mock.calls.length > 0, 'the save');
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
     // Send to many opens at once with the people the student has; Maya joins it once she is saved
     expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1']);
     expect($('where')!.textContent).toBe('/send?batch=b7&via=linkedin');
@@ -1172,7 +1174,7 @@ describe('Find people: adding and emails', () => {
     // nobody has an address yet: two can be looked up, and the menu says so
     expect($('find-email-picked')!.textContent).toBe('Email2 to look up');
     await click($('find-email-picked'));
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
     expect(sourcing.findEmail).toHaveBeenCalledWith({ id: 'u1' }, { personId: 'p1' });
     // the lookups never hold the page: it opens with the people the student has, before any address is back
     expect(batch.createBatch).toHaveBeenCalledWith({ id: 'u1', school: 'Berkeley' }, ['p1']);
@@ -1233,10 +1235,9 @@ describe('Find people: adding and emails', () => {
       await click($('find-act'));
       const items = [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent);
       expect(items).toEqual([
-        'Add to pipeline',
+        'Add to To contact',
         'Message on LinkedIn2 of 3',
         'Email3 to look up',
-        'Save to People2 of 3',
         'Export CSV',
       ]);
       // no warm-ups here: Orbit does not run them for this student
@@ -1244,7 +1245,7 @@ describe('Find people: adding and emails', () => {
       for (const t of items) expect(t).not.toMatch(/[—–!]/);
     });
 
-    it('Add to pipeline: someone new is saved with a card, the rest get one, those on it already are skipped and said, and Undo takes it back', async () => {
+    it('Add to To contact: someone new is saved with a card, the rest get one, those on it already are skipped and said, and Undo takes it back', async () => {
       await db.people.bulkPut([person('p1', 'Ana Own'), person('p2', 'Bo Own')] as never);
       await db.chats.put({
         id: 'c_p2',
@@ -1268,29 +1269,27 @@ describe('Find people: adding and emails', () => {
       await click($('find-pick-all'));
       await click($('find-act'));
       // Bo is on the pipeline already
-      await until(() => $('find-act-pipeline')!.textContent === 'Add to pipeline2 of 3', 'the count');
+      await until(() => $('find-act-pipeline')!.textContent === 'Add to To contact2 of 3', 'the count');
       await click($('find-act-pipeline'));
       // the toast answers at once; the saves and cards follow
       await until(() => /Added/.test($('toasts')!.textContent ?? ''), 'the toast');
       await until(async () => (await db.chats.where('personId').equals('p1').count()) > 0, 'the cards');
-      expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
+      expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
       const ana = await db.chats.where('personId').equals('p1').toArray();
       expect(ana.map((c) => c.stage)).toEqual(['identified']);
       expect(await db.chats.where('personId').equals('p2').count()).toBe(1);
       const toast = $('toasts')!;
-      expect(toast.textContent).toContain(
-        'Added 2 people to your pipeline, under To contact. 1 was on it already.',
-      );
+      expect(toast.textContent).toContain('Added 2 people to To contact. 1 was on your pipeline already.');
       await click([...toast.querySelectorAll('button')].find((b) => b.textContent === 'Undo')!);
-      await until(() => /Taken off/.test($('toasts')!.textContent ?? ''), 'the undo');
+      await until(() => /Taken out/.test($('toasts')!.textContent ?? ''), 'the undo');
       expect(await db.chats.where('personId').equals('p1').count()).toBe(0);
       // the card Bo had is left as it was
       expect(await db.chats.where('personId').equals('p2').count()).toBe(1);
-      expect($('toasts')!.textContent).toContain('Taken off your pipeline.');
+      expect($('toasts')!.textContent).toContain('Taken out of To contact.');
       expect(sourcing.connectSourced).not.toHaveBeenCalled();
     });
 
-    it('Add to pipeline with everyone on it already says so and changes nothing', async () => {
+    it('Add to To contact with everyone on the pipeline already says so and changes nothing', async () => {
       await db.people.put(person('p1', 'Ana Own') as never);
       await db.chats.put({
         id: 'c_p1',
@@ -1304,31 +1303,43 @@ describe('Find people: adding and emails', () => {
       await click($$('find-pick')[0]!);
       await click($('find-act'));
       await until(() => ($('find-act-pipeline') as HTMLButtonElement).disabled, 'the card read');
-      expect($('find-act-pipeline')!.textContent).toBe('Add to pipelineOn it');
+      expect($('find-act-pipeline')!.textContent).toBe('Add to To contactOn it');
     });
 
-    it('Save to People says what it did, and Undo takes the save back', async () => {
+    it('Save says it added them to To contact, and Undo takes the person and the card back', async () => {
       await db.people.put(person('n1', 'Maya Chen') as never);
+      await db.chats.put({
+        id: 'c_n1',
+        userId: 'u1',
+        personId: 'n1',
+        stage: 'identified',
+        stageEnteredAt: '2026-11-20T12:00:00.000Z',
+        source: 'recommendation',
+        goalTags: [],
+        outreachChannel: 'linkedin',
+        bumpCount: 0,
+        priority: 2,
+        createdAt: '2026-11-20T12:00:00.000Z',
+        updatedAt: '2026-11-20T12:00:00.000Z',
+      } as never);
       sourcing.addSourced.mockResolvedValue({
         ok: true,
         people: [{ id: 'n1', displayName: 'Maya Chen', chatId: 'c_n1' }],
       });
       await searchFor([own, fresh]);
-      await click($('find-pick-all'));
-      await click($('find-act'));
-      await click($('find-add-picked'));
-      // the toast answers at once; the row opens their page once the save is back
-      expect($('toasts')!.textContent).toContain('Saved Maya Chen to People.');
+      await click($('find-add', $$('find-result')[1]!));
       await until(() => !!$('find-open', $$('find-result')[1]!), 'the saved row');
       expect($('find-open', $$('find-result')[1]!)!.textContent).toBe('Saved, open');
       const toast = $('toasts')!;
-      expect(toast.textContent).toContain('Saved Maya Chen to People.');
+      expect(toast.textContent).toContain('Added Maya Chen to To contact.');
+      expect(toast.textContent).not.toMatch(/Not added|People only/);
       await click([...toast.querySelectorAll('button')].find((b) => b.textContent === 'Undo')!);
-      await until(() => /Not saved/.test($('toasts')!.textContent ?? ''), 'the undo');
-      // the row reads as before, and Maya is out of People again
+      await until(() => /Undone/.test($('toasts')!.textContent ?? ''), 'the undo');
+      // the row reads as before, Maya is out of People again, and her card is gone
       expect($('find-add', $$('find-result')[1]!)).not.toBeNull();
       expect((await db.people.get('n1'))?.hiddenAt).toBeTruthy();
-      expect($('toasts')!.textContent).toContain('Not saved. Maya Chen is out of People.');
+      expect(await db.chats.get('c_n1')).toBeUndefined();
+      expect($('toasts')!.textContent).toContain('Undone. Maya Chen is out of To contact.');
     });
 
     it('Export CSV downloads only the picked, and sends nothing', async () => {
@@ -1407,7 +1418,7 @@ describe('Find people: adding and emails', () => {
     expect(mark.getAttribute('title')).toBe('Write to maya@seedfund.vc');
     expect(document.body.querySelector('a[href^="mailto:"]')).toBeNull();
     // a draft is written to a person: someone new is saved on the way, with no "saved" toast of its own
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { pipeline: true });
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
     expect(mail.emailDraftFor).toHaveBeenCalledTimes(1);
     expect(mail.emailDraftFor.mock.calls[0]!.slice(0, 2)).toEqual([{ id: 'u1', school: 'Berkeley' }, 'p77']);
     expect($('draft-panel')!.dataset.draft).toBe('d1');
@@ -1470,7 +1481,7 @@ describe('Find people: adding and emails', () => {
     await click($('find-email'));
     await until(() => !!$('draft-panel'), 'the draft to open');
     expect(sourcing.findEmail).toHaveBeenCalledTimes(2);
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r2'], { pipeline: true });
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r2']);
     expect(mail.emailDraftFor.mock.calls[0]![1]).toBe('p88');
     expect($('draft-panel')!.dataset.draft).toBe('d3');
   });

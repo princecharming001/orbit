@@ -30,9 +30,9 @@ import { ConnectComposer } from '../ConnectComposer';
 import { DraftPanel } from '../DraftDrawer';
 import {
   ActOnPicked,
+  addedWords,
   pickRange,
   type Saved,
-  savedWords,
   useActOnPicked,
   useEscapeClears,
   writeEmailTo,
@@ -130,12 +130,12 @@ export function carryFindPeople(fromKey: string, userId: string, fallback?: Find
  * The button on someone new says what it does. Connect, when the student's own LinkedIn is connected and active on
  * their Orbit account and the row has a LinkedIn profile: it opens the connection request composer beside the button
  * (ConnectComposer), with the note and the follow-up for when they accept filled in; its one button saves them to
- * People and sends the request, and the row reads "Request sent, open". Otherwise Save: they are saved to People and
- * nothing is sent, and the row reads "Saved, open".
+ * People and sends the request, and the row reads "Request sent, open". Otherwise Save: they are in People at To
+ * contact (saving and putting on the pipeline are one thing), nothing is sent, and the row reads "Saved, open".
  *
- * Picking several shows one button, "Act on 6", with what can be done with them: add them to the pipeline, write to
+ * Picking several shows one button, "Act on 6", with what can be done with them: add them to To contact, write to
  * them on LinkedIn or by email (Send to many, where each message is read before anything goes), warm them up when
- * Orbit runs warm-ups, save the new ones to People (only when someone picked is new), or export them. The menu says how
+ * Orbit runs warm-ups, or export them. The menu says how
  * many each one takes when that is not everyone ("Email, 4 of 6"); nothing is sent from it. Every item answers at once
  * (the toast, or Send to many opening) and the slow part (saving someone new, looking up an address, reading their
  * posts for a warm-up) goes on behind it, with one quiet line if it fails. Unticking a row, or Escape, clears the picks.
@@ -242,16 +242,15 @@ export function FindPeople({
   /**
    * Saves people found outside to the student's People (nothing is sent; each gets a card at To contact). Returns row
    * key -> the person they became, and the people made. `quiet`: a step on the way to something else (Send to many,
-   * the pipeline), so the picks stay and the caller says what happened.
+   * the pick menu), so the picks stay and the caller says what happened.
    */
-  const add = async (rows: ResultRow[], quiet = false, pipeline = quiet): Promise<Saved | undefined> => {
+  const add = async (rows: ResultRow[], quiet = false): Promise<Saved | undefined> => {
     const todo = rows.filter((r) => r.recommendationId && !now().added[r.key]);
     const ids = todo.map((r) => r.recommendationId!);
     if (!ids.length) return { made: {}, people: [] };
     setError(undefined);
-    // Save is only a save: nobody goes on the pipeline for it. On the way to something else (`quiet`: the pipeline,
-    // writing to them, a warm-up) each keeps the chat the send page works from
-    const r = await addSourced({ id: userId }, ids, { pipeline });
+    // a save puts them in People at To contact: the card the send page and the warm-ups work from
+    const r = await addSourced({ id: userId }, ids);
     if (!r.ok) {
       setError(r.message);
       return undefined;
@@ -274,7 +273,7 @@ export function FindPeople({
       .catch(() => undefined);
     if (!quiet)
       toast.push({
-        text: savedWords(r.people),
+        text: addedWords(r.people),
         tone: 'good',
         ttl: 8000,
         action: { label: 'Undo', onClick: () => void unsave(todo, r.people) },
@@ -295,8 +294,8 @@ export function FindPeople({
       toast.push({
         text:
           people.length === 1
-            ? `Not saved. ${people[0]!.displayName} is out of People.`
-            : `Not saved. ${people.length} people are out of People.`,
+            ? `Undone. ${people[0]!.displayName} is out of To contact.`
+            : `Undone. ${people.length} people are out of To contact.`,
       });
   };
 
@@ -516,13 +515,13 @@ export function FindPeople({
   // the saves under way, by row: a second action on someone still being saved waits on that save, never a second one
   const inFlight = useRef(new Map<string, Promise<Saved | undefined>>());
   /** Save someone new in the background, their rows waiting meanwhile. Undefined when the save failed. */
-  const saveLater = async (rows: ResultRow[], pipeline: boolean): Promise<Saved | undefined> => {
+  const saveLater = async (rows: ResultRow[]): Promise<Saved | undefined> => {
     if (!rows.length) return { made: {}, people: [] };
     const fresh = rows.filter((r) => !inFlight.current.has(r.key));
     const waits = [...new Set(rows.map((r) => inFlight.current.get(r.key)).filter((w) => !!w))];
     if (fresh.length) {
       markSaving(fresh, true);
-      const run = add(fresh, true, pipeline)
+      const run = add(fresh, true)
         .catch(() => undefined)
         .finally(() => {
           markSaving(fresh, false);
@@ -568,7 +567,6 @@ export function FindPeople({
     save: saveLater,
     unsave,
     unpick,
-    isBusy: (r) => acting.current.has(r.key),
     lookUpEmail: (r) => (r.personId && r.emailStatus !== 'not found' ? lookUp(r) : undefined),
     warmUp: () => warmUpPicked(),
     extra: [
@@ -597,7 +595,7 @@ export function FindPeople({
     });
     void (async () => {
       const fresh = rows.filter((r) => !personOf(r));
-      const saved = await saveLater(fresh, true);
+      const saved = await saveLater(fresh);
       const ids = rows
         .map((r) => saved?.made[r.key] ?? now().added[r.key] ?? r.personId)
         .filter((x): x is string => !!x);

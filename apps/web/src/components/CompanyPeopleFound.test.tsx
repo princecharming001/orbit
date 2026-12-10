@@ -349,18 +349,19 @@ describe('the people Orbit found at a company', () => {
     expect(toasts()).toContain('LinkedIn did not answer.');
   });
 
-  it('Save to People (pick, then the menu) adds them to People without a pipeline card', async () => {
+  it('Add to To contact (pick, then the menu) saves them with a card, said in one line; no Save to People only', async () => {
     await show(base({ people: [find({})] }));
-    // a row has one button; saving is in the pick menu, as on Find people
+    // a row has one button; adding is in the pick menu, as on Find people
     expect($('company-people-save')).toBeNull();
     await click($('company-people-pick'));
     await click($('company-people-act'));
-    await click($('company-people-add-picked'));
+    expect($('company-people-add-picked')).toBeNull();
+    await click($('company-people-act-pipeline'));
     await until(() => h.add.mock.calls.length > 0, 'the save');
-    expect(h.add).toHaveBeenCalledWith({ id: 'u1' }, expect.objectContaining({ memberId: 'm1' }), {
-      pipeline: false,
-    });
-    expect(toasts()).toContain('Saved Lena Park to People.');
+    // addCompanyFind always puts them in People at To contact: there is no flag to ask for less
+    expect(h.add).toHaveBeenCalledWith({ id: 'u1' }, expect.objectContaining({ memberId: 'm1' }));
+    expect(toasts()).toContain('Added Lena Park to To contact.');
+    expect(toasts()).not.toMatch(/Not added|Saved .* to People/);
   });
 
   it('a mutual LinkedIn names: Through Maya, and Ask Maya opens the intro ask', async () => {
@@ -372,7 +373,8 @@ describe('the people Orbit found at a company', () => {
     expect(ask.textContent).toBe('Ask Maya');
     expect($('company-people-action')).toBeNull();
     await act(async () => ask.click());
-    expect(h.add).toHaveBeenCalledWith({ id: 'u1' }, expect.anything(), { pipeline: false });
+    // asking for the intro adds them, like any add: People, at To contact
+    expect(h.add).toHaveBeenCalledWith({ id: 'u1' }, expect.anything());
     expect(h.ask).toHaveBeenCalledWith('p_maya', 'p_new', 0.5);
   });
 
@@ -390,7 +392,7 @@ describe('the people Orbit found at a company', () => {
       expect.objectContaining({ personId: 'p_lena' }),
       'write',
     );
-    // and picked: there is nothing to save, so the menu does not offer it
+    // and picked: Add to To contact gives them a card, and there is no separate save
     await click($('company-people-pick'));
     await click($('company-people-act'));
     expect($('company-people-add-picked')).toBeNull();
@@ -539,18 +541,13 @@ describe('picking several and acting on them, as on Find people', () => {
     people[2] = { ...people[2]!, personId: 'p_ines' };
     await show(base({ people }));
     await settle();
-    // someone new only: nothing to email, and they can be saved
+    // someone new only: nothing to email, and Add to To contact saves them
     await click($$('company-people-pick')[0]);
     await settle();
     await click($('company-people-act'));
     expect(host.querySelector('[role="menu"]')).not.toBeNull();
     expect($('company-people-act')?.getAttribute('aria-haspopup')).toBe('menu');
-    expect(menuItems()).toEqual([
-      'Add to pipeline',
-      'Message on LinkedIn',
-      'Email|No addresses',
-      'Save to People',
-    ]);
+    expect(menuItems()).toEqual(['Add to To contact', 'Message on LinkedIn', 'Email|No addresses']);
     expect(($('company-people-email-picked') as HTMLButtonElement).disabled).toBe(true);
     // the arrow keys move between the items that can be picked, and Escape closes the menu and keeps the picks
     expect(document.activeElement).toBe($('company-people-act-pipeline'));
@@ -565,16 +562,11 @@ describe('picking several and acting on them, as on Find people', () => {
     });
     expect(host.querySelector('[role="menu"]')).toBeNull();
     expect($('company-people-act')?.textContent).toBe('Act on 1');
-    // with someone in People who has an address: Email takes her, Save takes the one who is new
+    // with someone in People who has an address: Email takes her, Add to To contact takes both
     await click($$('company-people-pick')[2]);
     await settle();
     await click($('company-people-act'));
-    expect(menuItems()).toEqual([
-      'Add to pipeline',
-      'Message on LinkedIn',
-      'Email|1 of 2',
-      'Save to People|1 of 2',
-    ]);
+    expect(menuItems()).toEqual(['Add to To contact', 'Message on LinkedIn', 'Email|1 of 2']);
     // no word of it has a dash or an exclamation mark
     calm(menuItems().join(' '));
   });
@@ -614,9 +606,9 @@ describe('picking several and acting on them, as on Find people', () => {
     expect(h.createBatch).toHaveBeenCalledWith({ id: 'u1' }, ['p_omar']);
     await until(async () => ((await db.batches.get('b1'))?.personIds.length ?? 0) === 3, 'the new ones join');
     expect((await db.batches.get('b1'))!.personIds).toEqual(['p_omar', 'p_m1', 'p_m3']);
-    expect(h.add.mock.calls.map((c) => [(c[1] as CompanyFind).memberId, c[2]])).toEqual([
-      ['m1', { pipeline: true }],
-      ['m3', { pipeline: true }],
+    expect(h.add.mock.calls.map((c) => [(c[1] as CompanyFind).memberId, c.length])).toEqual([
+      ['m1', 2],
+      ['m3', 2],
     ]);
     // nothing was written or started from here: each message is written and read in Send to many
     expect(h.start).not.toHaveBeenCalled();
@@ -634,7 +626,7 @@ describe('picking several and acting on them, as on Find people', () => {
     expect(item.title).toBe('Connect LinkedIn in Settings to send from Orbit');
   });
 
-  it('Save to People for several: each row waits on its own save, one line says it, and a miss is said', async () => {
+  it('Add to To contact for several: each row waits on its own save, one line says it, and a miss is said', async () => {
     const waits = new Map<string, (ok: boolean) => void>();
     h.add.mockImplementation(
       (_u: unknown, f: CompanyFind) =>
@@ -647,20 +639,15 @@ describe('picking several and acting on them, as on Find people', () => {
     await show(base({ people: three() }));
     await click($('company-people-pick-all'));
     await click($('company-people-act'));
-    await click($('company-people-add-picked'));
-    // it answers at once: one line, every picked row saving in place, and the picks are done with
-    expect(toasts()).toContain('Saved 3 people to People.');
+    await click($('company-people-act-pipeline'));
+    // it answers at once: one line, and every picked row saving in place
+    expect(toasts()).toContain('Added 3 people to To contact.');
     expect($$('company-people-starting').map((x) => x.textContent)).toEqual([
       'Saving…',
       'Saving…',
       'Saving…',
     ]);
-    expect($('company-people-act')).toBeNull();
-    expect(h.add.mock.calls.map((c) => c[2])).toEqual([
-      { pipeline: false },
-      { pipeline: false },
-      { pipeline: false },
-    ]);
+    expect(h.add.mock.calls.map((c) => c.length)).toEqual([2, 2, 2]);
     // each row comes back as its own save lands
     await act(async () => waits.get('m2')!(true));
     expect($$('company-people-starting')).toHaveLength(2);
@@ -668,13 +655,13 @@ describe('picking several and acting on them, as on Find people', () => {
       waits.get('m1')!(true);
       waits.get('m3')!(false);
     });
-    await until(() => /Could not save/.test(toasts()), 'the miss');
-    expect(toasts()).toContain('Could not save Ines Roy. Try again.');
+    await until(() => /Could not add/.test(toasts()), 'the miss');
+    expect(toasts()).toContain('Could not add Ines Roy to To contact. Try again.');
     expect($$('company-people-starting')).toHaveLength(0);
     calm(toasts());
   });
 
-  it('Add to pipeline: someone new is saved with a card, someone in People gets one; nothing is sent', async () => {
+  it('Add to To contact: someone new is saved with a card, someone in People gets one; nothing is sent', async () => {
     savesEach();
     h.addToPipeline.mockResolvedValue({ added: true, chat: { id: 'c_omar' } });
     const people = three();
@@ -684,12 +671,9 @@ describe('picking several and acting on them, as on Find people', () => {
     await settle();
     await click($('company-people-act'));
     await click($('company-people-act-pipeline'));
-    expect(toasts()).toContain('Added 3 people to your pipeline, under To contact.');
+    expect(toasts()).toContain('Added 3 people to To contact.');
     await until(() => h.add.mock.calls.length === 2, 'the saves');
-    expect(h.add.mock.calls.map((c) => [(c[1] as CompanyFind).memberId, c[2]])).toEqual([
-      ['m1', { pipeline: true }],
-      ['m3', { pipeline: true }],
-    ]);
+    expect(h.add.mock.calls.map((c) => (c[1] as CompanyFind).memberId)).toEqual(['m1', 'm3']);
     expect(h.addToPipeline).toHaveBeenCalledWith({ id: 'u1' }, 'p_omar');
     expect(h.start).not.toHaveBeenCalled();
   });
