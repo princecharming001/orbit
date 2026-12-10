@@ -451,7 +451,10 @@ describe('LinkedIn connection notes', () => {
         );
         const n = d.bodyShort!;
         expect(n.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
-        expect(n).toMatch(/Would you have (15|20) minutes to talk about [^?]+\?/);
+        // a plain question with a number, or the student's own shape for a fellow alum: "... 15 min sometime?"
+        expect(n).toMatch(
+          /Would you have (15|20) minutes to talk about [^?]+\?|how you made the jump\. (15|20) min sometime\?/,
+        );
         expect(n).not.toMatch(/be possible\?|for a few questions/);
         openings.add(n.split('.')[0]!.replace(/^Hi \w+, /, ''));
       }

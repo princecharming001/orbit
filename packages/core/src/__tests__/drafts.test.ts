@@ -352,9 +352,12 @@ describe('outreach', () => {
   it('LinkedIn note stays within 200 characters and carries the ask; connected person gets a message instead', () => {
     const n = check(base({ channel: 'linkedin' }));
     expect(n.d.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
-    expect(n.d.bodyShort).toMatch(/Hi Priya, Cornell junior here/);
-    expect(n.d.bodyShort).not.toMatch(/fellow|Cornell University/i);
-    expect(n.d.bodyShort).toMatch(/20 minutes/);
+    // the tie and who is writing first, the way a student would type it (docs/research/linkedin-messages.md)
+    expect(n.d.bodyShort).toMatch(
+      /^Hey Priya, I'm a junior at Cornell and saw you went from there to product manager at Figma\./,
+    );
+    expect(n.d.bodyShort).not.toMatch(/fellow|Cornell University|work around/i);
+    expect(n.d.bodyShort).toMatch(/how you made the jump\. 20 min sometime\? Alex$/);
     expect(n.d.subject).toBeUndefined();
     const m = check(
       base({
@@ -524,7 +527,7 @@ describe('outreach', () => {
 });
 
 describe('other kinds', () => {
-  it('bump 1 says buried and offers a pointer; bump 2 is the graceful last word', () => {
+  it('bump 1 restates the ask without saying it got buried; bump 2 is the graceful last word', () => {
     const b1 = generateDraft(
       base({
         kind: 'bump',
@@ -532,7 +535,9 @@ describe('other kinds', () => {
         thread: { firstOutboundAt: '2026-09-29T12:00:00Z', inThread: true },
       }),
     );
-    expect(b1.body).toMatch(/buried|lost/);
+    // never "in case it got buried": it names the note and asks again (docs/research/linkedin-messages.md)
+    expect(b1.body).toMatch(/my note from|Coming back to/);
+    expect(b1.body).not.toMatch(/buried|got lost|just following up/i);
     expect(b1.subject).toBeUndefined();
     expect(wordsIn(b1.body)).toBeLessThanOrEqual(55);
     const b2 = generateDraft(base({ kind: 'bump', bumpNumber: 2 }));

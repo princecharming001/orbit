@@ -14,8 +14,11 @@ import {
   validateComposed,
   wordRange,
 } from '@orbit/core/drafts/compose';
+import { forbidsSchool } from '@orbit/core/drafts/neverDo';
 import { draftPlaybook, type Niche } from '@orbit/core/drafts/niche';
 import { fitConnectionNote, LINKEDIN_NOTE_TARGET } from '@orbit/core/drafts/note';
+import { article, schoolShort } from '@orbit/core/drafts/phrasing';
+import { yearLabel } from '@orbit/core/drafts/sector';
 import {
   COMPOSE_KINDS,
   type ComposeKind,
@@ -498,6 +501,8 @@ export async function prepareCompose(
         ? { intermediary: person.display_name, target: target?.display_name ?? 'them' }
         : undefined,
     gradeMax: playbook.form.gradeMax,
+    channel: req.channel,
+    asNote,
   })}${playbook.lines.map((l, i) => `\n${13 + i}. ${l}`).join('')}`;
 
   // what a message may draw on, for the invented-name check
@@ -917,6 +922,44 @@ function hookPhrase(text: string): string {
   return /^(Your|The|A|An|I)\b/.test(t) && !/^I\b/.test(t) ? t[0]!.toLowerCase() + t.slice(1) : t;
 }
 
+/**
+ * Who the student is, for the template's "I'm Alex, ___": "a sophomore at Berkeley studying economics" while they are
+ * in school, else their role ("analyst at Ramp"). A student's year says more to a stranger than "a student at X".
+ */
+export function studentAbout(user: UserRow, noSchool = false, now = new Date()): string | undefined {
+  const school = !noSchool && user.school ? schoolShort(user.school) || user.school : undefined;
+  const inSchool = !!school && (!user.grad_year || user.grad_year >= now.getFullYear());
+  if (inSchool) {
+    const year = yearLabel(user.grad_year ?? undefined, user.degree ?? undefined, now);
+    const major = user.majors.find((m) => m.trim() && m.trim().split(/\s+/).length <= 3)?.trim();
+    return `${article(year)} ${year} at ${school}${major ? ` studying ${major}` : ''}`;
+  }
+  if (user.current_title && user.current_org) return `${user.current_title} at ${user.current_org}`;
+  return school ? `a student at ${school}` : undefined;
+}
+
+const COMMON_FIRST_WORD =
+  /^(?:Product|Software|Investment|Consulting|Data|Finance|Financial|Marketing|Design|Research|Engineering|Venture|Private|Quant|Quantitative|Policy|Public|Business|Operations|Strategy|Sales|Roles?|Internships?|Jobs?|Tech|Healthcare|Biotech|A|An|The)\b/;
+
+/**
+ * What the student is going for, short enough to read in "trying to get into ___": the first clause of their own
+ * answer ("Product roles at fintech startups. I grew up..." gives "product roles at fintech startups"), or nothing
+ * when it runs long, so a template never pastes a paragraph into a sentence.
+ */
+export function aimPhrase(aim: string | undefined): string | undefined {
+  const first = aim
+    ?.split(/[.!?\n;]|,\s*(?:because|since|and I|so)\b/i)[0]
+    ?.trim()
+    .replace(
+      /^(?:i(?:'m| am) (?:going for|trying to get into|looking for|interested in)|i want(?: to get into)?)\s+/i,
+      '',
+    )
+    .replace(/^(?:get(?:ting)? into|break(?:ing)? into|work(?:ing)? in)\s+/i, '');
+  if (!first || first.split(/\s+/).length > 6) return undefined;
+  // keep an acronym or a name ("PM roles", "Google") as it is; lower a capitalised common word ("Product roles")
+  return COMMON_FIRST_WORD.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first;
+}
+
 function templateMessage(p: {
   req: ComposeRequest;
   user: UserRow;
@@ -945,12 +988,12 @@ function templateMessage(p: {
   const opener = p.research.openers[0];
   const s = user.settings;
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-  const about =
-    user.current_title && user.current_org
-      ? `${user.current_title} at ${user.current_org}`
-      : user.school
-        ? `a student at ${user.school}`
-        : undefined;
+  // the student's own words about what they are going for and what they never want said
+  const own = (s.about && typeof s.about === 'object' ? s.about : {}) as { aim?: unknown; neverDo?: unknown };
+  const noSchool = forbidsSchool(str(own.neverDo));
+  // a school they share is the strongest tie a stranger has, unless the student asked never to mention their school
+  const sharedSchool =
+    person.is_alumni && !noSchool ? (person.school ?? user.school ?? undefined) : undefined;
   const input: ComposeTemplateInput = {
     kind,
     goal: p.goalKind,
@@ -959,8 +1002,9 @@ function templateMessage(p: {
     goalId: p.goalId,
     user: {
       firstName: me,
-      school: user.school ?? undefined,
-      about,
+      school: noSchool ? undefined : (user.school ?? undefined),
+      about: studentAbout(user, noSchool),
+      aim: aimPhrase(str(own.aim)),
       company: BUSINESS_GOALS.has(p.goalKind) ? str(s.company) : undefined,
       pitch: BUSINESS_GOALS.has(p.goalKind)
         ? str(s.pitch)
@@ -982,6 +1026,7 @@ function templateMessage(p: {
       lastName: lastNameOf(person),
       org: personOrg(person),
       title: person.title ?? undefined,
+      sharedSchool,
     },
     niche: p.niche,
     hook: opener ? { text: hookPhrase(opener.text), sourceId: opener.id } : undefined,
@@ -1073,7 +1118,7 @@ function replyTemplate(
           .join('\n')}`;
       } else {
         ask = { kind: 'call', text: 'What times work best for you over the next week or so?' };
-        middle = `Thanks for getting back to me. ${ask.text} I'm happy to work around your schedule.`;
+        middle = `Thanks for getting back to me. ${ask.text} I'm pretty flexible.`;
       }
       break;
     case 'thanks':

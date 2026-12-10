@@ -5299,6 +5299,25 @@ var RECRUITER_TITLE = new RegExp(
   ].join("|"),
   "i"
 );
+function yearLabel(gradYear, degree, now) {
+  const d = (degree ?? "").toUpperCase();
+  const grad = /\b(MBA|MS|MSC|MENG|MA|PHD|JD|MPA|MPP|MFIN)\b/.test(d);
+  if (/\bPHD\b|\bDPHIL\b|DOCTOR/.test(d)) return "PhD student";
+  const twoYear = /^(AA|AS|AAS|AAT|AST|AFA|A\.A\.?|A\.S\.?)$|\bASSOCIATE\b/.test(d.trim());
+  if (!gradYear) return grad ? `${d.includes("MBA") ? "MBA" : "graduate"} student` : "student";
+  const academicYear = now.getMonth() >= 7 ? now.getFullYear() + 1 : now.getFullYear();
+  const left = gradYear - academicYear;
+  if (twoYear) return left >= 1 ? "first-year" : "second-year";
+  if (grad) {
+    const program = d.includes("MBA") ? "MBA" : d.includes("PHD") ? "PhD" : "master's";
+    if (left >= 1) return `first-year ${program} student`;
+    return `second-year ${program} student`;
+  }
+  if (left <= 0) return "senior";
+  if (left === 1) return "junior";
+  if (left === 2) return "sophomore";
+  return "first-year";
+}
 function maxBumpsFor(sector, settingsMax) {
   const cap2 = sector === "finance" || sector === "consulting" ? 2 : 1;
   return Math.max(0, Math.min(settingsMax, cap2));
@@ -9112,6 +9131,7 @@ function brokenNeverRules(body3, neverDo, subject = {}) {
 }
 
 // packages/core/src/drafts/phrasing.ts
+var lowerPhrase = (s) => s.split(" ").map((w) => /^[A-Z&]{2,6}$/.test(w) || /^[A-Z]{2,}\d*$/.test(w) ? w : w.toLowerCase()).join(" ");
 var SCHOOL_SHORT = {
   "massachusetts institute of technology": "MIT",
   "california institute of technology": "Caltech",
@@ -9172,6 +9192,30 @@ var FUNCTION_LABEL = {
   ops: "operations",
   quant: "quant"
 };
+var TITLE_ABBREVIATIONS = [
+  [/\bSr\.?(?=\s|$)/gi, "Senior"],
+  [/\bJr\.?(?=\s|$)/gi, "Junior"],
+  [/\bAssoc\.?(?=\s|$)/gi, "Associate"],
+  [/\bAsst\.?(?=\s|$)/gi, "Assistant"],
+  [/\bMgr\.?(?=\s|$)/gi, "Manager"],
+  [/\bDir\.?(?=\s|$)/gi, "Director"]
+];
+function roleNoun(title) {
+  if (!title) return void 0;
+  let full = title.trim();
+  for (const [re, word] of TITLE_ABBREVIATIONS) full = full.replace(re, word);
+  const rank2 = full.match(
+    /^((?:senior |executive |associate |assistant )?(?:S?VP|EVP|AVP|vice president|director|head))\s*,\s*([^,(]+)/i
+  );
+  if (rank2) full = `${rank2[1]} of ${rank2[2].trim()}`;
+  const t = full.replace(/\s*[,(].*$/, "").replace(/\s+(I{1,3}|IV|V|\d)$/, "").trim();
+  return t ? lowerPhrase(t) : void 0;
+}
+var article = (noun) => {
+  const first = noun.trim().split(/[\s,]+/)[0] ?? "";
+  if (/^[A-Z&]{2,}$/.test(first) || first.includes("&")) return /^[AEFHILMNORSX]/.test(first) ? "an" : "a";
+  return /^[aeiou]/i.test(noun) && !/^(uni|eu|one|use)/i.test(noun) ? "an" : "a";
+};
 var IRREGULAR = {
   is: "are",
   was: "were",
@@ -9182,6 +9226,25 @@ var IRREGULAR = {
   "hasn't": "haven't",
   "doesn't": "don't"
 };
+var ORG_SHORT = [
+  [/^mckinsey\s*(&|and)\s*company$/i, "McKinsey"],
+  [/^(the )?boston consulting group(\s*\(bcg\))?$/i, "BCG"],
+  [/^bain\s*(&|and)\s*company$/i, "Bain"],
+  [/^goldman sachs(\s*(&|and)\s*co\.?)?$/i, "Goldman"],
+  [/^andreessen horowitz$/i, "a16z"],
+  [/^hudson river trading$/i, "HRT"],
+  [/^jpmorgan chase(\s*(&|and)\s*co\.?)?$/i, "J.P. Morgan"]
+];
+function shortOrg(org) {
+  const o = org?.replace(/\s+/g, " ").trim();
+  if (!o) return o;
+  for (const [re, s] of ORG_SHORT) if (re.test(o)) return s;
+  const cut = o.replace(/,?\s+(inc|llc|ltd|plc|corp|corporation|co|pbc|l\.?p)\.?$/i, "").replace(
+    /^(?!bain capital$)(.+?)\s+(venture partners|capital partners|partners|capital|ventures|group)$/i,
+    "$1"
+  );
+  return cut.length >= 3 && /^[A-Z]/.test(cut) && !/\s(of|and|&)$/i.test(cut) ? cut : o;
+}
 for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/drafts/zone.ts
@@ -9418,6 +9481,7 @@ function roleName(topic) {
   const t = topic?.trim().replace(/^the\s+/i, "").replace(/\s+(role|position|opening)$/i, "").trim();
   return t || void 0;
 }
+var ROLE_TOPIC = /\b(engineer|engineering|manager|analyst|intern|internship|associate|designer|scientist|consultant|developer|researcher|PM|SWE|APM|trader|banker|marketer|recruiter)s?\b/i;
 function proofLines(i) {
   const proof = i.user.proof?.trim().replace(/\s+/g, " ");
   return sentences(
@@ -9438,11 +9502,19 @@ function goalMiddle(i) {
     return sentences(proofLines(i), `I would like to help build what your team${org} is working on`);
   const co = i.user.company ?? "our team";
   const topic = i.topic ?? "this";
+  const role = i.topic && ROLE_TOPIC.test(i.topic) ? lowerPhrase(roleName(i.topic) ?? i.topic) : void 0;
+  const shortTopic = i.topic && i.topic.trim().split(/\s+/).length <= 5 ? i.topic.trim() : void 0;
   switch (i.goal) {
     case "recruiting":
-      return `Your team${org} works on ${topic}, which is the work I want to do. It would help to hear how you got there and what a normal week looks like.`;
+      return sentences(
+        role ? `I'm going for ${role} roles` : i.user.aim ? `I'm trying to get into ${i.user.aim}` : shortTopic ? `I want to work on ${shortTopic}` : "I'm figuring out where I want to start my career",
+        `It would help a lot to hear how you got ${i.recipient.org ? `to ${i.recipient.org}` : "there"} and what a normal week looks like`
+      );
     case "advice":
-      return `Right now I am trying to figure out ${topic}. You have been where I am now, so your view would help me a lot.`;
+      return sentences(
+        shortTopic ? `I'm trying to figure out ${shortTopic}` : i.user.aim && `I'm trying to get into ${i.user.aim}`,
+        "You've been where I am, so hearing what worked for you, and what you'd do differently if you were starting out now, would help a lot"
+      );
     // only what the student told Orbit: a pitch or traction they did not give is left out, never made up
     case "fundraising":
       return sentences(
@@ -9494,9 +9566,20 @@ var NICHE_SUBJECTS = {
   },
   research_position: () => "undergraduate interested in your lab"
 };
-function intro(i) {
+function intro(i, withAim = false) {
   const about = i.user.about ? `, ${i.user.about}` : "";
-  return `My name is ${i.user.firstName}${about}.`;
+  const aim = withAim && i.user.aim ? `, trying to get into ${i.user.aim}` : "";
+  return `I'm ${i.user.firstName}${about}${aim}.`;
+}
+function tieLine(i) {
+  const org = i.recipient.org?.trim() ? shortOrg(i.recipient.org.trim()) ?? i.recipient.org.trim() : void 0;
+  const school = i.recipient.sharedSchool?.trim() ? schoolShort(i.recipient.sharedSchool) || i.recipient.sharedSchool.trim() : void 0;
+  if (school && org) return `I saw you went from ${school} to ${org}.`;
+  if (school) return `I saw you went to ${school} too.`;
+  const role = roleNoun(i.recipient.title);
+  const plain4 = role && role.split(/\s+/).length <= 4 && /^[a-z][a-z&'/., -]*$/i.test(role) && !/\b(at|for|student|self|freelanc\w*|founder|owner|ceo)\b/i.test(role) && (!org || !role.toLowerCase().includes(org.toLowerCase()));
+  if (plain4 && org) return `I saw you're ${article(role)} ${role} at ${org}.`;
+  return "";
 }
 function hookLine(i) {
   if (!i.hook) return "";
@@ -9530,18 +9613,31 @@ ${i.user.firstName}`;
     case "first_touch":
     case "warm_first_touch": {
       const warm = i.kind === "warm_first_touch" && via ? `I came across you through ${via}.` : "";
+      const tie = i.hook ? "" : tieLine(i);
+      const jump = !i.hook && !!i.recipient.sharedSchool && !!i.recipient.org && (i.goal === "recruiting" || i.goal === "advice") && ![
+        "ib_coffee_chat",
+        "consulting_coffee_chat",
+        "finance_coffee_chat",
+        "research_position",
+        "startup_job"
+      ].includes(i.niche ?? "");
+      if (jump)
+        outAsk = {
+          kind: "call",
+          text: "Would you have 15 minutes sometime to tell me how you made that jump?"
+        };
       if (i.channel === "linkedin") {
         body3 = [
           hi,
-          [warm, intro(i), i.hook ? `I read ${i.hook.text}.` : "", ask3.text].filter(Boolean).join(" ")
+          [warm, i.hook ? `I read ${i.hook.text}.` : tie, intro(i, true), outAsk.text].filter(Boolean).join(" ")
         ].join("\n");
       } else {
         subject = warm ? `through ${via}` : NICHE_SUBJECTS[i.niche ?? "general"]?.(i) ?? SUBJECTS[i.goal](i);
         body3 = paragraphs(
           hi,
-          [warm, intro(i), hookLine(i)].filter(Boolean).join(" "),
+          [warm, tie, intro(i), hookLine(i)].filter(Boolean).join(" "),
           goalMiddle(i),
-          ask3.text,
+          outAsk.text,
           sign
         );
       }
@@ -9549,11 +9645,11 @@ ${i.user.firstName}`;
     }
     case "intro_request": {
       subject = `an intro to ${target}`;
-      outAsk = { kind: "intro", text: `Would you be willing to introduce us?` };
+      outAsk = { kind: "intro", text: `Would you be open to introducing us?` };
       body3 = paragraphs(
         hi,
-        `I am trying to meet ${target}${targetAt} to talk about ${i.topic ?? "their work"}. It looks like you two know each other, and a word from you would mean a lot.`,
-        `${outAsk.text} There is a short note below that you can send on as it is. If now is not a good time, no worries at all.`,
+        `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? "their work"}. It looks like you two know each other, so a word from you would mean a lot.`,
+        `${outAsk.text} There's a short note below you could forward. It should only take a minute. No worries at all if it's not a good time or you'd rather not.`,
         sign
       );
       break;
@@ -9562,9 +9658,10 @@ ${i.user.firstName}`;
       outAsk = { kind: "none", text: "" };
       const about = i.user.about ? ` is ${i.user.about}` : " would like to meet you";
       body3 = paragraphs(
-        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with ${target}.`,
+        `Hi ${target},`,
+        `${i.user.firstName}${about}. ${i.user.firstName} wants to learn about ${i.topic ?? "your work"} and would value 15 minutes with you.`,
         i.hook ? `${i.user.firstName} read ${i.hook.text.replace(/^your\b/, "the")} and has a few clear questions.` : `${i.user.firstName} has a few clear questions and will keep the call short.`,
-        `If ${target} says yes, ${i.user.firstName} will send times that work.`
+        `If you are open to it, ${i.user.firstName} will send times that work. If now is not a good time, no worries at all.`
       );
       break;
     }
@@ -9573,20 +9670,21 @@ ${i.user.firstName}`;
       outAsk = { kind: "none", text: "" };
       body3 = paragraphs(
         hi,
-        i.topic ? `It has been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, "")}.` : "It has been a while, and I wanted to say hello.",
+        i.topic ? `It's been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, "")}.` : "It's been a while, and I wanted to say hello.",
         i.hook ? `I saw ${i.hook.text}, and it made me think of you.` : "",
-        "No need to reply. I hope things are good on your end.",
+        "No need to reply. Hope things are good on your end.",
         sign
       );
       break;
     }
     case "bump": {
       const role = i.niche === "startup_job" ? roleName(i.topic) : void 0;
-      const about = role ? `I am following up on my note from last week about the ${role} role.` : i.niche === "research_position" ? "I am following up on my note from last week about a place for an undergraduate in your lab." : "I am following up on my note from last week.";
+      const about = role ? `Following up on my note from last week about the ${role} role.` : i.niche === "research_position" ? "Following up on my note from last week about a place for an undergraduate in your lab." : "Following up on my note from last week.";
       const proof = i.niche === "startup_job" || i.niche === "research_position" ? proofLines(i) : "";
+      const smaller = i.niche === "research_position" || i.niche === "startup_job" ? "" : `If a call is hard to fit in, a couple of lines ${i.channel === "linkedin" ? "here" : "by email"} would help just as much.`;
       body3 = paragraphs(
         hi,
-        [about, proof, ask3.text, "If now is not a good time, that is fine."].filter(Boolean).join(" "),
+        [about, proof, ask3.text, smaller, "No worries if now isn't a good time."].filter(Boolean).join(" "),
         sign
       );
       break;
@@ -9596,9 +9694,9 @@ ${i.user.firstName}`;
       outAsk = { kind: "none", text: "" };
       body3 = paragraphs(
         hi,
-        `Thank you for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, "your")} will stay with me.` : ""}`,
-        "I know your time is limited, and I appreciated you sharing some of it with me.",
-        i.topic ? `I am going to act on your advice about ${i.topic}, and I will let you know how it goes.` : "I will let you know how things go, and I hope we can stay in touch.",
+        `Thanks again for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, "your")} was really helpful.` : " I really appreciate you making the time."}`,
+        i.topic ? `I'm going to act on your advice about ${i.topic}, and I'll let you know how it goes.` : "I'll let you know how things go over the next few weeks.",
+        "If it's alright, I'd love to keep you posted as things move along.",
         sign
       );
       break;
@@ -9705,6 +9803,11 @@ function unsupportedDetails(body3, context) {
   const re = /[A-Z][A-Za-z&'.-]*(?:\s+(?:&\s+)?[A-Z][A-Za-z&'.-]*)*/g;
   let m;
   while (m = re.exec(body3)) {
+    const stop2 = m[0].search(/\.\s/);
+    if (stop2 >= 0) {
+      re.lastIndex = m.index + stop2 + 1;
+      m[0] = m[0].slice(0, stop2 + 1);
+    }
     const before = body3.slice(0, m.index);
     if (/[A-Za-z0-9'@./-]$/.test(before)) continue;
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
@@ -12895,7 +12998,7 @@ function recipientText(p2) {
 
 // supabase/functions/_shared/compose/prompts.ts
 import { z as z4 } from "npm:zod@3.25.76/v4";
-var PROMPT_VERSION = "compose-v3.0";
+var PROMPT_VERSION = "compose-v3.1";
 var composeSchema = z4.object({
   subject: z4.string().nullable(),
   body: z4.string(),
@@ -12934,6 +13037,56 @@ function askKindFor(kind, goal, replyWantsCall = false, nicheAsk) {
       return nicheAsk ?? GOAL_ASK[goal];
   }
 }
+var ROBOTIC_PHRASES = [
+  "I hope this finds you well",
+  "I hope you're doing well",
+  "I came across your profile",
+  "I'd love to connect",
+  "reaching out",
+  "pick your brain",
+  "happy to work around your schedule",
+  "at your earliest convenience",
+  "I know you're busy",
+  "just following up",
+  "just checking in",
+  "circling back",
+  "bumping this",
+  "in case it got buried",
+  "touch base",
+  "learn more about your experience",
+  "tell me about your work",
+  "I am writing to",
+  "passionate",
+  "leverage",
+  "delve"
+];
+function kindShape(kind, channel, asNote) {
+  const linkedin = channel === "linkedin";
+  if (asNote)
+    return "Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.";
+  switch (kind) {
+    case "outreach":
+    case "first_touch":
+      return linkedin ? "Shape: a LinkedIn message to someone who has never talked with the user. Open with the specific tie right after their name, say who the user is in one line, ask the one question the user wants answered and for 15 minutes, close with an easy out. No subject, no formal sign-off." : "Shape: a cold email. The subject names the tie or the topic in plain lower-case words. The first line is the tie, then who the user is, why this person and not anyone else, one ask for 15 minutes and an easy out, then the first name.";
+    case "warm_first_touch":
+      return "Shape: the mutual connection from <via> by name in the first sentence, then the tie, who the user is in one line, one specific question and a 15 minute ask, and an easy out.";
+    case "bump":
+      return "Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.";
+    case "intro_request":
+      return "Shape: ask someone the user knows for an introduction. Who the target is and the one reason the user wants to meet them, why this contact is the bridge (only a true tie), an easy way to say no, and that a short note they can forward follows.";
+    case "referral_ask":
+      return "Shape: only after a real conversation. Name the exact role, one line on fit, offer to send the resume, and an easy way to say no.";
+    case "thank_you":
+      return "Shape: a thank-you after a conversation. Name one specific thing they said and what the user will do with it, say the user will send a short update, and ask for nothing.";
+    case "nurture":
+    case "reengage":
+    case "report_back":
+    case "congratulate":
+      return "Shape: a keep-in-touch note. Lead with the real update or the reason to write (what came of their advice, their news), two to four sentences, and no ask unless they offered one.";
+    default:
+      return "";
+  }
+}
 function composeSystem(p2) {
   const lines = [
     `You write one message that ${p2.userFirstName} will send as themselves. It must sound like them, not like a template or a salesperson.`,
@@ -12943,14 +13096,21 @@ function composeSystem(p2) {
     "- Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
     '- No flattery adjectives (amazing, incredible, inspiring), no "I hope this finds you well", no "quick question", no em-dashes, no exclamation marks unless the voice card uses them.',
     `- Plain words, short sentences (reading grade ≤ ${p2.gradeMax ?? 7}).`,
+    '- Voice: a real college student writing to someone who owes them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, short sentences, the way they would write to a TA they like. A numbered rule below can ask for a more formal register (a professor, an investor); follow it.',
+    '- Specific beats general. Name at least one concrete fact about them from <recipient>, <research> or <via> (their role and company, a post, a move from one place to another, the school they share with the user, the mutual) and one about the user from <user_context> (their year, school, what they are going for). A line that could go to anyone ("tell me about your work") is a failure.',
+    `- The ask is one specific question the user actually wants answered (how they made the jump from one place to the other, what they would do in the user's shoes) and a small, bounded time ask, with an easy out ("no worries if not").`,
+    `- Never use these, they read as a template or a bot: ${ROBOTIC_PHRASES.map((x) => `"${x}"`).join(", ")}. Never open with "My name is" or with a bare "Thanks for connecting".`,
+    "- Read it back as them, on a phone. If it sounds written by a tool or could be sent to anyone else, rewrite it.",
     "- Match <voice> for greeting, sign-off, contractions and sentence length, unless a numbered rule below fixes the greeting. Borrow rhythm from <examples>, never their content.",
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit.",
     `- <user_context> may carry the user's own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, so draw on it rather than a generic line.`
   ];
+  const shape2 = kindShape(p2.kind, p2.channel, p2.asNote);
+  if (shape2) lines.push(shape2);
   if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
       "",
-      `Write a third-person blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}: who ${p2.userFirstName} is, the one reason they want to talk to ${p2.blurb.target}, and the small ask. No flattery. Facts only from the inputs.`
+      `Write a blurb of at most 90 words that ${p2.blurb.intermediary} can forward unchanged to ${p2.blurb.target}. Open with "Hi ${p2.blurb.target}," and speak to them as "you" and "your", never about them in the third person. Write about ${p2.userFirstName} in the third person, by name: who ${p2.userFirstName} is, the one reason ${p2.userFirstName} wants to talk to you, and the small ask, with an easy way to say no. No flattery. Facts only from the inputs.`
     );
   if (p2.kind === "reply")
     lines.push(
@@ -13261,7 +13421,9 @@ ${e}`).join("\n\n"),
     askKind,
     kind: req.kind,
     blurb: req.kind === "forwardable_blurb" ? { intermediary: person2.display_name, target: target?.display_name ?? "them" } : void 0,
-    gradeMax: playbook.form.gradeMax
+    gradeMax: playbook.form.gradeMax,
+    channel: req.channel,
+    asNote
   })}${playbook.lines.map((l, i) => `
 ${13 + i}. ${l}`).join("")}`;
   const inputs = [
@@ -13552,6 +13714,26 @@ function hookPhrase(text6) {
   const t = text6.trim().replace(/[.!?]+$/, "").replace(/\s+(stuck with me|caught my eye|resonated with me)$/i, "");
   return /^(Your|The|A|An|I)\b/.test(t) && !/^I\b/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
 }
+function studentAbout(user, noSchool = false, now = /* @__PURE__ */ new Date()) {
+  const school = !noSchool && user.school ? schoolShort(user.school) || user.school : void 0;
+  const inSchool = !!school && (!user.grad_year || user.grad_year >= now.getFullYear());
+  if (inSchool) {
+    const year = yearLabel(user.grad_year ?? void 0, user.degree ?? void 0, now);
+    const major = user.majors.find((m) => m.trim() && m.trim().split(/\s+/).length <= 3)?.trim();
+    return `${article(year)} ${year} at ${school}${major ? ` studying ${major}` : ""}`;
+  }
+  if (user.current_title && user.current_org) return `${user.current_title} at ${user.current_org}`;
+  return school ? `a student at ${school}` : void 0;
+}
+var COMMON_FIRST_WORD = /^(?:Product|Software|Investment|Consulting|Data|Finance|Financial|Marketing|Design|Research|Engineering|Venture|Private|Quant|Quantitative|Policy|Public|Business|Operations|Strategy|Sales|Roles?|Internships?|Jobs?|Tech|Healthcare|Biotech|A|An|The)\b/;
+function aimPhrase(aim) {
+  const first = aim?.split(/[.!?\n;]|,\s*(?:because|since|and I|so)\b/i)[0]?.trim().replace(
+    /^(?:i(?:'m| am) (?:going for|trying to get into|looking for|interested in)|i want(?: to get into)?)\s+/i,
+    ""
+  ).replace(/^(?:get(?:ting)? into|break(?:ing)? into|work(?:ing)? in)\s+/i, "");
+  if (!first || first.split(/\s+/).length > 6) return void 0;
+  return COMMON_FIRST_WORD.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first;
+}
 function templateMessage(p2) {
   const { req, user, person: person2 } = p2;
   const me2 = userFirstName(user);
@@ -13560,7 +13742,9 @@ function templateMessage(p2) {
   const opener = p2.research.openers[0];
   const s = user.settings;
   const str7 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
-  const about = user.current_title && user.current_org ? `${user.current_title} at ${user.current_org}` : user.school ? `a student at ${user.school}` : void 0;
+  const own2 = s.about && typeof s.about === "object" ? s.about : {};
+  const noSchool = forbidsSchool(str7(own2.neverDo));
+  const sharedSchool = person2.is_alumni && !noSchool ? person2.school ?? user.school ?? void 0 : void 0;
   const input = {
     kind,
     goal: p2.goalKind,
@@ -13569,8 +13753,9 @@ function templateMessage(p2) {
     goalId: p2.goalId,
     user: {
       firstName: me2,
-      school: user.school ?? void 0,
-      about,
+      school: noSchool ? void 0 : user.school ?? void 0,
+      about: studentAbout(user, noSchool),
+      aim: aimPhrase(str7(own2.aim)),
       company: BUSINESS_GOALS.has(p2.goalKind) ? str7(s.company) : void 0,
       pitch: BUSINESS_GOALS.has(p2.goalKind) ? str7(s.pitch) : p2.goalKind === "collaboration" ? str7(s.research_topic) : void 0,
       traction: p2.goalKind === "fundraising" ? str7(s.traction) : void 0,
@@ -13584,7 +13769,8 @@ function templateMessage(p2) {
       firstName: firstNameOf(person2),
       lastName: lastNameOf(person2),
       org: personOrg(person2),
-      title: person2.title ?? void 0
+      title: person2.title ?? void 0,
+      sharedSchool
     },
     niche: p2.niche,
     hook: opener ? { text: hookPhrase(opener.text), sourceId: opener.id } : void 0,
@@ -13652,7 +13838,7 @@ ${me2}`;
 ${p2.slots.slice(0, 3).map((x) => `- ${x.label}`).join("\n")}`;
       } else {
         ask3 = { kind: "call", text: "What times work best for you over the next week or so?" };
-        middle = `Thanks for getting back to me. ${ask3.text} I'm happy to work around your schedule.`;
+        middle = `Thanks for getting back to me. ${ask3.text} I'm pretty flexible.`;
       }
       break;
     case "thanks":

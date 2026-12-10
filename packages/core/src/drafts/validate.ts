@@ -160,6 +160,12 @@ export function unsupportedDetails(body: string, context: string): string[] {
   const re = /[A-Z][A-Za-z&'.-]*(?:\s+(?:&\s+)?[A-Z][A-Za-z&'.-]*)*/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(body))) {
+    // a sentence break ends the phrase: "studying CS. Worth a look?" is two sentences, not one name
+    const stop = m[0].search(/\.\s/);
+    if (stop >= 0) {
+      re.lastIndex = m.index + stop + 1;
+      m[0] = m[0].slice(0, stop + 1);
+    }
     const before = body.slice(0, m.index);
     if (/[A-Za-z0-9'@./-]$/.test(before)) continue; // inside a word, URL or email
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);

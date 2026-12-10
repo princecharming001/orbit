@@ -23,6 +23,7 @@
 import type { LinkedInFacts, OutboundMessage, Person, User } from '@orbit/core';
 import {
   fitNote,
+  joinNoteAndFollowUp,
   LINKEDIN_NOTE_TARGET,
   linkedinReach,
   newId,
@@ -32,7 +33,7 @@ import {
 import { audit } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
-import { defaultFollowUp, saveFollowUp } from './afterAccept';
+import { defaultFollowUp, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { connectionNoteDraft } from './brief';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
@@ -176,7 +177,17 @@ export async function connectWords(user: User, who: ConnectWho): Promise<Connect
   const person = await personOf(user, who);
   const first = person ? firstOf(person) : 'there';
   const note = person ? await connectNoteFor(user, person) : plainNote(user, first);
-  return { note, followUp: defaultFollowUp(first, person?.currentOrganizationRaw) };
+  return { note, followUp: await followUpWith(user, person, first, note) };
+}
+
+/**
+ * The follow-up box's words: written knowing the note goes with the request, or, when this month's notes are used
+ * up and the request goes blank, as the whole first message (who the student is, the tie, the ask).
+ */
+async function followUpWith(user: User, person: Person | undefined, first: string, note: string) {
+  if (!person) return defaultFollowUp(first);
+  const outOfNotes = await noteLimitKnown(user.id).catch(() => false);
+  return writeFollowUp(user, person, { note: outOfNotes ? '' : note });
 }
 
 /**
@@ -196,10 +207,8 @@ export async function betterConnectWords(user: User, who: ConnectWho): Promise<C
   if (!person) return undefined;
   const r = await connectionNoteDraft(user, person, { model: true }).catch(() => undefined);
   if (!r || r.generatedBy !== 'llm') return undefined;
-  return {
-    note: fitConnectNote(r.note),
-    followUp: defaultFollowUp(firstOf(person), person.currentOrganizationRaw),
-  };
+  const note = fitConnectNote(r.note);
+  return { note, followUp: await followUpWith(user, person, firstOf(person), note) };
 }
 
 /** Whether Orbit can send a LinkedIn request from here, and the one line why not. */
@@ -466,7 +475,15 @@ export async function sendConnectRequest(
   // LinkedIn refused the note for its limit (remembered by the send): once more with no note, the follow-up kept
   const failed = (await db.outbound.get(draft.id)) ?? draft;
   if (requestTrouble(r.error) === 'note_limit' || requestTrouble(failed.error) === 'note_limit') {
-    const again = await withoutNote(user, person, followUp, now, failed);
+    // the note they were never shown leads the kept message, joined with the follow-up as one (core
+    // joinNoteAndFollowUp), so the first thing they read still says who the student is and why them
+    const again = await withoutNote(
+      user,
+      person,
+      followUp ? joinNoteAndFollowUp(note, followUp) : '',
+      now,
+      failed,
+    );
     if (!again.ok) return { ok: false, personId, error: again.error };
     return {
       ok: true,

@@ -15,7 +15,7 @@ import {
 import { z } from 'zod/v4';
 import { type Claude, makeFence } from '../claude.ts';
 
-export const COMMENT_PROMPT_VERSION = 'comment-write-v1';
+export const COMMENT_PROMPT_VERSION = 'comment-write-v2';
 const POST_CHARS = 1800;
 const STUDENT_CHARS = 2200;
 /** how many of the student's last comments the writer sees, so openers do not repeat */
@@ -48,8 +48,9 @@ export function commentSystem(first: string, ask: CommentAsk, rule: string): str
     `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
     `- names something specific the post says (the team, the problem, the role, the stack) so it would make no sense under any other post;`,
     `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on this post; never invents a project, grade, company, number or year;`,
-    '- may ask one real question about the work;',
-    '- no flattery and no stock phrases: never "great post", "love this", "excited", "passionate", "dream company", "perfect fit", "thanks for sharing", "I would love the opportunity";',
+    '- may ask one real question about the work, the kind the poster would enjoy answering (what the first month looks like, what the team is stuck on), never one the post already answers;',
+    `- sounds like a student typing under a post, not a cover letter: casual, contractions, two or three short sentences. It is often the first thing the poster sees from ${first}, and a later message will point back to it, so it should be worth remembering;`,
+    '- no flattery and no stock phrases: never "great post", "love this", "excited", "passionate", "dream company", "perfect fit", "thanks for sharing", "I would love the opportunity", "this is a great opportunity", and never a bare "interested" as its point;',
     `- never says ${first} applied, was referred, or already messaged anyone;`,
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
     '- matches <voice> for contractions and sentence length; the opener must differ from <recent>.',

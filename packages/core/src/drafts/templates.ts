@@ -1053,7 +1053,7 @@ function askBlock(
   if (formal)
     return pick(
       [
-        `Would you have ${minutes} minutes in the coming weeks to ${talk}? I would be glad to work around your schedule.`,
+        `Would you have ${minutes} minutes in the coming weeks to ${talk}? I completely understand if the timing does not work.`,
         `Would you have ${minutes} minutes in the next few weeks to ${talk}? Whatever time suits you would work for me.`,
       ],
       seed,
@@ -1088,7 +1088,8 @@ function askBlock(
   );
   const soft = pick(
     [
-      'Happy to work around your calendar.',
+      // an easy out, never "happy to work around your schedule" (docs/research/linkedin-messages.md)
+      "No worries if the timing doesn't work.",
       'Completely understand if the next few weeks are busy.',
       'Whatever time suits you works for me.',
       ...(signoffThanks ? [] : ['Thanks either way.']),
@@ -2346,7 +2347,40 @@ export function generateDraft(input: DraftContext): DraftOutput {
         }`;
         const name = ctx.user.firstName;
         const pathTo = o ? `your path to ${o}` : 'your path';
+        // the shape a student would type (docs/research/linkedin-messages.md): the jump they made first, who is
+        // writing and what they are going for, the one question, a small ask. For a fellow alum or a career move,
+        // to someone new, and never in a formal register (a formal student, banking, a senior title).
+        const jumpFrom =
+          !known &&
+          !qq.reacted &&
+          !isFormalStyle(ctx.styleCard) &&
+          sector !== 'finance' &&
+          !isSeniorTitle(ctx.person.title) &&
+          o
+            ? c?.kind === 'alumni' && school
+              ? school
+              : c?.kind === 'transition'
+                ? c.previous
+                : undefined
+            : undefined;
+        const plainRole = roleNoun(ctx.person.title);
+        const roleAt =
+          plainRole && plainRole.split(/\s+/).length <= 3 ? `${lowerPhrase(plainRole)} at ${o}` : o;
+        const aimed = fnLabel !== 'early-career' ? lowerPhrase(fnLabel) : undefined;
+        // a fellow alum: the school is named once ("I'm a junior at Cornell and saw you went from there to ..."); a
+        // career move: the move, then who is writing
+        const jumpLines = (to: string) =>
+          jumpFrom === school
+            ? `Hey ${first}, I'm ${article(yl)} ${yl} at ${school} and saw you went from there to ${to}. ${aimed ? `Trying to get into ${aimed}, would` : 'Would'} love to hear how you made the jump.`
+            : `Hey ${first}, saw you went from ${jumpFrom} to ${to}. I'm ${article(yl)} ${yl}${school ? ` at ${school}` : ''}${aimed ? ` trying to get into ${aimed}` : ''}, would love to hear how you made the jump.`;
+        const jump = jumpFrom
+          ? [
+              `${jumpLines(roleAt!)} ${minutes} min sometime? ${name}`,
+              `${jumpLines(o!)} ${minutes} min sometime? ${name}`,
+            ]
+          : [];
         const candidates = [
+          ...jump,
           // the question a post raised fits in the note more often than not, and a note without it is a bare "can we talk"
           ...(qq.reacted
             ? [
@@ -2354,7 +2388,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
                 `${lead} Curious ${qq.q}. Could we talk for ${minutes} minutes? ${name}`,
               ]
             : []),
-          `${lead} Would you have ${minutes} minutes to talk about ${qq.short}? Happy to work around your schedule. ${name}`,
+          // no stock closer ("happy to work around your schedule"): the name, or a plain thanks
           `${lead} Would you have ${minutes} minutes to talk about ${qq.short}? Thanks, ${name}`,
           `${lead} Would you have ${minutes} minutes to talk about ${qq.reacted ? qq.short : pathTo}? Thanks, ${name}`,
           // who the student is comes first and stays: a long "Why them" line shortens the question, then drops it for
@@ -2378,7 +2412,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
               : `Would you have ${minutes} minutes in the next couple of weeks to ${qq.reacted ? `talk about your ${qq.piece ?? 'post'}` : `tell me ${qq.q}`}? ${pick(
                   [
                     'A few lines here would be just as helpful.',
-                    'Happy to work around your schedule.',
+                    'No worries if not.',
                     'Completely understand if the next few weeks are busy.',
                   ],
                   seed,
@@ -2429,8 +2463,8 @@ export function generateDraft(input: DraftContext): DraftOutput {
       // (never "Mei suggested I write to you, so I wanted to float this back up")
       const refLine = ref
         ? c?.introduced
-          ? `Following up on ${ref}'s introduction in case my note got buried.`
-          : `Following up on the note I sent at ${ref}'s suggestion, in case it got buried.`
+          ? `Following up on ${ref}'s introduction.`
+          : `Following up on the note I sent at ${ref}'s suggestion.`
         : undefined;
       const tc =
         ctx.targetCompany && (!org || normalizeCompany(ctx.targetCompany.name) === normalizeCompany(org))
@@ -2442,12 +2476,12 @@ export function generateDraft(input: DraftContext): DraftOutput {
         // leave you be" (odd to someone who knows the student)
         body = `${G}\n\n${
           formal
-            ? `One last note from me in case this was buried. If you have ${minutes} minutes in the coming weeks${tell}, I would be glad to make the time work, and a few lines ${written} would help just as much.`
+            ? `One last note from me on this. If you have ${minutes} minutes in the coming weeks${tell}, I would be glad to make the time work, and a few lines ${written} would help just as much.`
             : friend
               ? `Bumping this one more time in case it slipped by. If you have ${minutes} minutes at some point${tell}, I'd love that, and a few lines ${written} work just as well.`
               : pick(
                   [
-                    `One last note in case this got buried. If you have ${minutes} minutes at some point${tell}, I'd still be glad to make the time work, and a few lines ${written} would help just as much.`,
+                    `One last note from me on this. If you have ${minutes} minutes at some point${tell}, I'd still be glad to make it work, and a few lines ${written} would help just as much.`,
                     `Resurfacing this one last time. If a ${minutes}-minute call fits at some point this cycle, I'd make it work, and a couple of lines ${written} would be just as helpful.`,
                   ],
                   seed,
@@ -2460,7 +2494,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
         const applied = tc?.applied
           ? ` I've also applied for the ${tc.roleLabel ? `${tc.roleLabel} role` : 'internship'}${o ? ` at ${o}` : ''}, so ${minutes} minutes on what the team looks for would be especially helpful.`
           : ` I'd still love ${minutes} minutes${hear} whenever it's convenient.`;
-        body = `${G}\n\nWelcome back, and I hope the time away was good. Resurfacing ${myNote}${about} in case it got buried while you were out.${applied}\n\n${S}`;
+        body = `${G}\n\nWelcome back, and I hope the time away was good. Resurfacing ${myNote}${about} now that you're back.${applied}\n\n${S}`;
         claims.push({ text: 'first bump after their out-of-office', kind: 'logistics' });
       } else {
         const pointer = senior
@@ -2475,9 +2509,10 @@ export function generateDraft(input: DraftContext): DraftOutput {
                 ? `${refLine} I'd still love ${minutes} minutes${hear} whenever it's convenient.${pointer}`
                 : pick(
                     [
-                      `Floating this back up in case it got buried. I'd still love ${minutes} minutes${hear} whenever it's convenient.${pointer}`,
-                      `Following up on ${myNote}${about} in case it got buried. Even ${minutes} minutes${topic ? '' : hear} whenever it's convenient would help${pointer ? `.${pointer}` : ", and I completely understand if the timing isn't right."}`,
-                      `Following up on ${myNote}${about} in case it got lost. I'd still value ${minutes} minutes${topic ? '' : hear} in the next couple of weeks${pointer ? `.${pointer}` : ", and completely understand if now isn't a good time."}`,
+                      // never "in case it got buried": the ask again, plus the cheapest way to answer it
+                      `Coming back to ${myNote}${about}. I'd still love ${minutes} minutes${hear} whenever it's convenient${pointer ? `.${pointer}` : `, or even a couple of lines ${written}.`}`,
+                      `Following up on ${myNote}${about}. Even ${minutes} minutes${topic ? '' : hear} whenever it's convenient would help${pointer ? `.${pointer}` : ", and no worries if the timing isn't right."}`,
+                      `Following up on ${myNote}${about}. I'd still value ${minutes} minutes${topic ? '' : hear} in the next couple of weeks${pointer ? `.${pointer}` : ", and completely understand if now isn't a good time."}`,
                     ],
                     seed,
                     'bump1',
@@ -3911,8 +3946,17 @@ export interface ComposeTemplateInput {
     proof?: string;
     /** the student's own link (GitHub, portfolio) from their resume, as written there */
     link?: string;
+    /** what the student is going for, short ("product management", "PM internships"): the "trying to get into" clause */
+    aim?: string;
   };
-  recipient: { firstName: string; lastName?: string; org?: string; title?: string };
+  recipient: {
+    firstName: string;
+    lastName?: string;
+    org?: string;
+    title?: string;
+    /** the school they went to when it is the student's school too ("Cornell"): the strongest tie a stranger has */
+    sharedSchool?: string;
+  };
   /** the niche playbook the message follows (plan 30): a lab position or a startup role changes the greeting and ask */
   niche?: Niche;
   /** the opener from research or history, as a noun phrase: "your post on fraud models" */
@@ -3938,9 +3982,11 @@ export function composeInputsText(i: ComposeTemplateInput): string {
     i.user.traction,
     i.user.proof,
     i.user.link,
+    i.user.aim,
     i.recipient.firstName,
     i.recipient.org,
     i.recipient.title,
+    i.recipient.sharedSchool,
     i.hook?.text,
     i.topic,
     i.via?.introducerFirstName,
@@ -4010,6 +4056,10 @@ export function roleName(topic: string | undefined): string | undefined {
   return t || undefined;
 }
 
+/** A topic that names a role rather than a subject: "Product Manager", "SWE intern", "summer analyst". */
+const ROLE_TOPIC =
+  /\b(engineer|engineering|manager|analyst|intern|internship|associate|designer|scientist|consultant|developer|researcher|PM|SWE|APM|trader|banker|marketer|recruiter)s?\b/i;
+
 /** The student's proof in their own words as one sentence, and their link when they have one. */
 function proofLines(i: ComposeTemplateInput): string {
   const proof = i.user.proof?.trim().replace(/\s+/g, ' ');
@@ -4038,11 +4088,28 @@ function goalMiddle(i: ComposeTemplateInput): string {
     return sentences(proofLines(i), `I would like to help build what your team${org} is working on`);
   const co = i.user.company ?? 'our team';
   const topic = i.topic ?? 'this';
+  // a topic that is a role ("Product Manager") is what the student is going for, never "the work your team does"
+  const role = i.topic && ROLE_TOPIC.test(i.topic) ? lowerPhrase(roleName(i.topic) ?? i.topic) : undefined;
+  const shortTopic = i.topic && i.topic.trim().split(/\s+/).length <= 5 ? i.topic.trim() : undefined;
   switch (i.goal) {
     case 'recruiting':
-      return `Your team${org} works on ${topic}, which is the work I want to do. It would help to hear how you got there and what a normal week looks like.`;
+      return sentences(
+        role
+          ? `I'm going for ${role} roles`
+          : i.user.aim
+            ? `I'm trying to get into ${i.user.aim}`
+            : shortTopic
+              ? `I want to work on ${shortTopic}`
+              : "I'm figuring out where I want to start my career",
+        `It would help a lot to hear how you got ${i.recipient.org ? `to ${i.recipient.org}` : 'there'} and what a normal week looks like`,
+      );
     case 'advice':
-      return `Right now I am trying to figure out ${topic}. You have been where I am now, so your view would help me a lot.`;
+      return sentences(
+        shortTopic
+          ? `I'm trying to figure out ${shortTopic}`
+          : i.user.aim && `I'm trying to get into ${i.user.aim}`,
+        "You've been where I am, so hearing what worked for you, and what you'd do differently if you were starting out now, would help a lot",
+      );
     // only what the student told Orbit: a pitch or traction they did not give is left out, never made up
     case 'fundraising':
       return sentences(
@@ -4098,9 +4165,39 @@ const NICHE_SUBJECTS: Partial<Record<Niche, (i: ComposeTemplateInput) => string>
   research_position: () => 'undergraduate interested in your lab',
 };
 
-function intro(i: ComposeTemplateInput): string {
+/**
+ * Who the student is, the way a person says it: "I'm Alex, a junior at Cornell studying CS." (never "My name is",
+ * which reads like a form letter), with what they are going for when the playbook does not say it elsewhere.
+ */
+function intro(i: ComposeTemplateInput, withAim = false): string {
   const about = i.user.about ? `, ${i.user.about}` : '';
-  return `My name is ${i.user.firstName}${about}.`;
+  const aim = withAim && i.user.aim ? `, trying to get into ${i.user.aim}` : '';
+  return `I'm ${i.user.firstName}${about}${aim}.`;
+}
+
+/**
+ * The tie a first message leads with when research gave no hook, from what Orbit holds about them: a school they
+ * share with the student ("I saw you went from Cornell to Stripe."), else their role and company ("I saw you're a
+ * product manager at Stripe."). Empty when it holds neither: nothing is made up.
+ */
+function tieLine(i: ComposeTemplateInput): string {
+  const org = i.recipient.org?.trim()
+    ? (shortOrg(i.recipient.org.trim()) ?? i.recipient.org.trim())
+    : undefined;
+  const school = i.recipient.sharedSchool?.trim()
+    ? schoolShort(i.recipient.sharedSchool) || i.recipient.sharedSchool.trim()
+    : undefined;
+  if (school && org) return `I saw you went from ${school} to ${org}.`;
+  if (school) return `I saw you went to ${school} too.`;
+  const role = roleNoun(i.recipient.title);
+  const plain =
+    role &&
+    role.split(/\s+/).length <= 4 &&
+    /^[a-z][a-z&'/., -]*$/i.test(role) &&
+    !/\b(at|for|student|self|freelanc\w*|founder|owner|ceo)\b/i.test(role) &&
+    (!org || !role.toLowerCase().includes(org.toLowerCase()));
+  if (plain && org) return `I saw you're ${article(role!)} ${role} at ${org}.`;
+  return '';
 }
 
 /**
@@ -4156,10 +4253,33 @@ export function composeFallback(i: ComposeTemplateInput): Omit<ComposedMessage, 
     case 'warm_first_touch': {
       // the route is someone they both know, not someone who said anything: say only that
       const warm = i.kind === 'warm_first_touch' && via ? `I came across you through ${via}.` : '';
+      // the connection comes first (docs/research/linkedin-messages.md): the research hook, else a tie Orbit holds
+      // (a shared school, their role), then who the student is, then one specific ask
+      const tie = i.hook ? '' : tieLine(i);
+      // a shared school's tie makes the ask specific: how they made that jump, not "your path"
+      const jump =
+        !i.hook &&
+        !!i.recipient.sharedSchool &&
+        !!i.recipient.org &&
+        (i.goal === 'recruiting' || i.goal === 'advice') &&
+        ![
+          'ib_coffee_chat',
+          'consulting_coffee_chat',
+          'finance_coffee_chat',
+          'research_position',
+          'startup_job',
+        ].includes(i.niche ?? '');
+      if (jump)
+        outAsk = {
+          kind: 'call',
+          text: 'Would you have 15 minutes sometime to tell me how you made that jump?',
+        };
       if (i.channel === 'linkedin') {
         body = [
           hi,
-          [warm, intro(i), i.hook ? `I read ${i.hook.text}.` : '', ask.text].filter(Boolean).join(' '),
+          [warm, i.hook ? `I read ${i.hook.text}.` : tie, intro(i, true), outAsk.text]
+            .filter(Boolean)
+            .join(' '),
         ].join('\n');
       } else {
         subject = warm
@@ -4167,21 +4287,22 @@ export function composeFallback(i: ComposeTemplateInput): Omit<ComposedMessage, 
           : (NICHE_SUBJECTS[i.niche ?? 'general']?.(i) ?? SUBJECTS[i.goal](i));
         body = paragraphs(
           hi,
-          [warm, intro(i), hookLine(i)].filter(Boolean).join(' '),
+          [warm, tie, intro(i), hookLine(i)].filter(Boolean).join(' '),
           goalMiddle(i),
-          ask.text,
+          outAsk.text,
           sign,
         );
       }
       break;
     }
     case 'intro_request': {
+      // the intro ask makes it a two-minute job (Iskold's forwardable intro): who, why them, and a note to pass on
       subject = `an intro to ${target}`;
-      outAsk = { kind: 'intro', text: `Would you be willing to introduce us?` };
+      outAsk = { kind: 'intro', text: `Would you be open to introducing us?` };
       body = paragraphs(
         hi,
-        `I am trying to meet ${target}${targetAt} to talk about ${i.topic ?? 'their work'}. It looks like you two know each other, and a word from you would mean a lot.`,
-        `${outAsk.text} There is a short note below that you can send on as it is. If now is not a good time, no worries at all.`,
+        `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? 'their work'}. It looks like you two know each other, so a word from you would mean a lot.`,
+        `${outAsk.text} There's a short note below you could forward. It should only take a minute. No worries at all if it's not a good time or you'd rather not.`,
         sign,
       );
       break;
@@ -4205,10 +4326,10 @@ export function composeFallback(i: ComposeTemplateInput): Omit<ComposedMessage, 
       body = paragraphs(
         hi,
         i.topic
-          ? `It has been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, '')}.`
-          : 'It has been a while, and I wanted to say hello.',
+          ? `It's been a while, so I wanted to share some news. ${i.topic.replace(/\.$/, '')}.`
+          : "It's been a while, and I wanted to say hello.",
         i.hook ? `I saw ${i.hook.text}, and it made me think of you.` : '',
-        'No need to reply. I hope things are good on your end.',
+        'No need to reply. Hope things are good on your end.',
         sign,
       );
       break;
@@ -4216,29 +4337,36 @@ export function composeFallback(i: ComposeTemplateInput): Omit<ComposedMessage, 
     case 'bump': {
       // a startup or a lab follow-up names what the first note was about and carries the proof again in one line
       const role = i.niche === 'startup_job' ? roleName(i.topic) : undefined;
+      // one short note that points back, keeps the same ask, offers a smaller one and an easy out; never "just
+      // bumping this" or "in case it got buried" (docs/research/linkedin-messages.md)
       const about = role
-        ? `I am following up on my note from last week about the ${role} role.`
+        ? `Following up on my note from last week about the ${role} role.`
         : i.niche === 'research_position'
-          ? 'I am following up on my note from last week about a place for an undergraduate in your lab.'
-          : 'I am following up on my note from last week.';
+          ? 'Following up on my note from last week about a place for an undergraduate in your lab.'
+          : 'Following up on my note from last week.';
       const proof = i.niche === 'startup_job' || i.niche === 'research_position' ? proofLines(i) : '';
+      const smaller =
+        i.niche === 'research_position' || i.niche === 'startup_job'
+          ? ''
+          : `If a call is hard to fit in, a couple of lines ${i.channel === 'linkedin' ? 'here' : 'by email'} would help just as much.`;
       body = paragraphs(
         hi,
-        [about, proof, ask.text, 'If now is not a good time, that is fine.'].filter(Boolean).join(' '),
+        [about, proof, ask.text, smaller, "No worries if now isn't a good time."].filter(Boolean).join(' '),
         sign,
       );
       break;
     }
     case 'thank_you': {
+      // within a day, specific (what they said, what the student will do), and a door left open for later
       subject = i.channel === 'gmail' ? 'thank you' : null;
       outAsk = { kind: 'none', text: '' };
       body = paragraphs(
         hi,
-        `Thank you for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, 'your')} will stay with me.` : ''}`,
-        'I know your time is limited, and I appreciated you sharing some of it with me.',
+        `Thanks again for taking the time to talk with me.${i.hook ? ` What you said about ${i.hook.text.replace(/^your\b/, 'your')} was really helpful.` : ' I really appreciate you making the time.'}`,
         i.topic
-          ? `I am going to act on your advice about ${i.topic}, and I will let you know how it goes.`
-          : 'I will let you know how things go, and I hope we can stay in touch.',
+          ? `I'm going to act on your advice about ${i.topic}, and I'll let you know how it goes.`
+          : "I'll let you know how things go over the next few weeks.",
+        "If it's alright, I'd love to keep you posted as things move along.",
         sign,
       );
       break;

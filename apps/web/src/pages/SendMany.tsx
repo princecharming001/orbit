@@ -25,6 +25,7 @@ import { previewText } from '../components/previewText';
 import { ScheduleButton, useCanSchedule } from '../components/ScheduleSend';
 import { type BatchRow, db } from '../db/schema';
 import { addressUnconfirmed } from '../engine/addressNote';
+import { followUpFacts } from '../engine/afterAccept';
 import {
   applyTemplate,
   type BatchVia,
@@ -1174,6 +1175,7 @@ function MessageRow({
                 personId={p.id}
                 first={p.firstName || p.displayName}
                 company={p.currentOrganizationRaw}
+                extras={{ note: text, ...followUpFacts(p) }}
                 testId="send-many-follow-up"
               />
             )}

@@ -22,7 +22,13 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { addressNote } from '../engine/addressNote';
-import { approveAfterAccept, defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
+import {
+  approveAfterAccept,
+  defaultFollowUp,
+  followUpFacts,
+  followUpFor,
+  saveFollowUp,
+} from '../engine/afterAccept';
 import { forgetNoteLimit, noteLimitKnown, sendRequestWithoutNote } from '../engine/blankRequest';
 import { regenerateDraft } from '../engine/brief';
 import { requestWithoutNoteFrom } from '../engine/connectRequest';
@@ -2198,7 +2204,11 @@ function AfterAcceptSteps({
       ? kept.text
       : refusedNote && body.trim()
         ? body
-        : defaultFollowUp(first, person?.currentOrganizationRaw));
+        : defaultFollowUp(first, person?.currentOrganizationRaw, {
+            // with the notes used up the request goes blank, so the follow-up is the whole first message
+            note: outOfNotes ? '' : body,
+            ...followUpFacts(person),
+          }));
   // the follow-up is kept from the start, so a note sent without touching step 2 still gets it. Only once the person
   // is read: the default greets them by name, and the press that sends the note approves these exact words
   const named = !!person;

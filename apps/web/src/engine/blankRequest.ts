@@ -24,6 +24,7 @@ import {
   clockWords,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
+  joinNoteAndFollowUp,
   sha256Hex,
 } from '@orbit/core';
 import { audit, notify } from '../db/repo';
@@ -88,13 +89,14 @@ function refusalWords(code: string | undefined, reason: string | undefined): str
 
 /**
  * The note and the follow-up the chat's LinkedIn card kept for after they accept (engine/afterAccept.ts): with no note
- * limit once they accept, both go as one message, so the student is not left with two to send back to back.
+ * limit once they accept, both go as one message, so the student is not left with two to send back to back. Joined
+ * as one (core `joinNoteAndFollowUp`): one greeting with a thank-you, one ask, never two of each.
  */
 async function wordsToKeep(draft: OutboundMessage, body: string): Promise<string> {
   const follow = await followUpFor(draft.personId).catch(() => undefined);
   if (!follow || follow.noteDraftId !== draft.id) return body;
   await saveFollowUp(draft.personId, '', draft.id).catch(() => undefined);
-  return `${body.trim()}\n\n${follow.text}`;
+  return joinNoteAndFollowUp(body, follow.text);
 }
 
 /**

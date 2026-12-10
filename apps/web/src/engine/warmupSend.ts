@@ -30,7 +30,7 @@ import {
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi } from '../integrations/orbitApi';
-import { followUpFor, saveFollowUp } from './afterAccept';
+import { followUpFacts, followUpFor, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown } from './blankRequest';
 import { evaluateImmediateSuggestions } from './brief';
 import { connectNoteFor } from './connectRequest';
@@ -89,11 +89,12 @@ export async function warmUpWords(
   } catch {
     // no note: the request goes blank, and the follow-up carries the words
   }
-  const followUp = followUpWords({
-    first: person.firstName,
-    company: person.currentOrganizationRaw,
-    hook: opts.hook,
+  // a warm-up's follow-up needs a real first name: none is written for someone known only by a display name
+  const followUp = await writeFollowUp(user, person, {
     note,
+    hook: opts.hook,
+    now: opts.now,
+    first: person.firstName,
   });
   return { note, followUp };
 }
@@ -275,7 +276,8 @@ export async function skipWarmUpToRequest(userId: string, chatId: string, now = 
  * change or clear it on the draft. Nothing is kept over words they already wrote, or for someone with no first name.
  */
 export async function keepWarmUpFollowUp(
-  person: Pick<Person, 'id' | 'firstName' | 'currentOrganizationRaw'>,
+  person: Pick<Person, 'id' | 'firstName' | 'currentOrganizationRaw'> &
+    Partial<Pick<Person, 'currentTitle' | 'school' | 'isAlumni'>>,
   chat: Pick<CoffeeChat, 'warmUp'> | undefined,
   note: { id: string; body: string },
 ): Promise<void> {
@@ -286,6 +288,7 @@ export async function keepWarmUpFollowUp(
     company: person.currentOrganizationRaw,
     hook,
     note: note.body,
+    ...followUpFacts(person),
   });
   if (text) await saveFollowUp(person.id, text, note.id);
 }

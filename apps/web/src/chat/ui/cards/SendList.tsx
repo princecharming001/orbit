@@ -20,6 +20,7 @@ import { previewText } from '../../../components/previewText';
 import { DraftScheduledLine, ScheduleButton, useCanSchedule } from '../../../components/ScheduleSend';
 import { useFitHeight } from '../../../components/useFitHeight';
 import { db } from '../../../db/schema';
+import { followUpFacts } from '../../../engine/afterAccept';
 import { batchCanSend } from '../../../engine/batch';
 import { discardDraft, restoreDraft, setDraftText } from '../../../engine/drafts';
 import { whenWords } from '../../../engine/pickTime';
@@ -297,6 +298,7 @@ export function DraftItem({
               personId={person.id}
               first={person.firstName || name.split(/\s+/)[0] || name}
               company={person.currentOrganizationRaw}
+              extras={{ note: text.body, ...followUpFacts(person) }}
               disabled={sending || locked}
               testId="send-list-follow-up"
             />
