@@ -10,6 +10,7 @@ import {
   COMMENT_MAX_WORDS,
   COMMENT_TARGET_WORDS,
   type CommentAsk,
+  type CommentRedraftStyle,
   commentProblems,
   dmProblems,
   invented,
@@ -43,6 +44,18 @@ export interface CommentWords {
   /** why not: no_writer, writer_failed, not_usable, no_fit */
   note?: 'no_writer' | 'writer_failed' | 'not_usable' | 'no_fit';
 }
+
+/** What a one-tap rewrite asks of the writer, on top of every rule above. */
+export const REDRAFT_ASKS: Record<CommentRedraftStyle, string> = {
+  shorter:
+    'This is a rewrite of <current>. Make it shorter: one or two sentences, under 25 words, keeping its one best point.',
+  warmer:
+    'This is a rewrite of <current>. Make it warmer and more personal: still specific to the post, still no flattery or stock phrases, as a friendly student would type it.',
+  question:
+    'This is a rewrite of <current>. End it with one sharp question about the work that the author would enjoy answering, and that the post does not already answer.',
+  fresh:
+    'Write a completely different comment from <current>: a different angle on the post, a different opener, different words.',
+};
 
 /**
  * `insider`: the post is by someone at a company the student wants, about their own work (a launch, their team, an
@@ -123,19 +136,28 @@ export async function writeComment(
     kind?: 'hiring' | 'insider';
     /** the target company an insider works at */
     company?: string | null;
+    /** a one-tap rewrite of `current` (the comment as it stands now) */
+    redraft?: { style: CommentRedraftStyle; current: string };
   },
 ): Promise<CommentWords> {
   if (!claude.configured) return { note: 'no_writer' };
   const fence = makeFence();
   const r = await claude.structured({
     task: 'comment_write',
-    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? 'hiring', o.company ?? undefined),
+    system: [
+      commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? 'hiring', o.company ?? undefined),
+      o.redraft ? REDRAFT_ASKS[o.redraft.style] : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
     user: [
       `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
       `<voice>\n${o.voice}\n</voice>`,
       `<recent>\n${o.recent.slice(0, RECENT_SEEN).join('\n') || '(none yet)'}\n</recent>`,
       fence.wrap('author', [o.authorName, o.authorHeadline ?? ''].filter(Boolean).join(', ')),
       fence.wrap('post', o.postText.replace(/\s+\n/g, '\n').slice(0, POST_CHARS)),
+      // the comment as the student has it now: their own words, so not fenced like the post
+      ...(o.redraft ? [`<current>\n${o.redraft.current.slice(0, 1200) || '(empty)'}\n</current>`] : []),
     ].join('\n'),
     schema,
     userId: o.userId,

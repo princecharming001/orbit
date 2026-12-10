@@ -20,6 +20,8 @@
 import {
   COMMENT_CAPS,
   COMMENT_MAX_CHARS,
+  COMMENT_REDRAFT_STYLES,
+  COMMENT_REDRAFTS_PER_HOUR,
   type CommentsActResponse,
   type CommentsMoreResponse,
   type CommentsSettingsResponse,
@@ -38,7 +40,14 @@ import {
   ownLinkedin,
   saveSettings,
 } from '../../_shared/comments/store.ts';
-import { loadUserRow } from '../../_shared/compose/context.ts';
+import { writeComment } from '../../_shared/comments/write.ts';
+import {
+  buildUserContext,
+  loadUserRow,
+  styleCardOf,
+  userFirstName,
+  voiceText,
+} from '../../_shared/compose/context.ts';
 import { featureOffered } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
@@ -131,7 +140,56 @@ async function act(ctx: Ctx): Promise<Response> {
       values (${userId}::uuid, 'user', 'comments.copied', 'comment_posts', ${id}, ${{ chars: b.text.trim().length }}::jsonb)`;
     return answer();
   }
-  throw badRequest('act is post, dm, skip, restore or copied');
+  if (b.act === 'redraft') {
+    const style = COMMENT_REDRAFT_STYLES.find((x) => x === b.style);
+    if (!style) throw badRequest(`style is ${COMMENT_REDRAFT_STYLES.join(', ')}`);
+    if (b.text !== undefined && (typeof b.text !== 'string' || b.text.length > COMMENT_MAX_CHARS))
+      throw badRequest('text is the comment as it stands');
+    if (!['new', 'ready', 'failed'].includes(row.status)) return answer('That comment has already gone.');
+    // each rewrite is a call to the writer: a student gets a fair number an hour
+    const [used] = await db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.audit_log
+       where user_id = ${userId}::uuid and action = 'comments.redraft'
+         and created_at > ${new Date(now.getTime() - 3_600_000)}::timestamptz`;
+    if ((used?.n ?? 0) >= COMMENT_REDRAFTS_PER_HOUR)
+      return answer(
+        'That is a lot of rewrites for one hour. Edit this one yourself, or try again a bit later.',
+      );
+    await db.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'user', 'comments.redraft', 'comment_posts', ${id}, ${{ style }}::jsonb)`;
+    const user = await loadUserRow(db, userId);
+    const services = ctx.services();
+    const recent = (
+      await db.sql<{ final: string | null }>`
+        select final from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted' and final is not null
+         order by posted_at_ts desc limit 8`
+    ).map((r) => r.final!);
+    const current = (typeof b.text === 'string' ? b.text : (row.draft ?? '')).trim();
+    const w = await writeComment(services.claude, {
+      userId,
+      studentFirstName: userFirstName(user),
+      student: await buildUserContext(db, user),
+      voice: voiceText(styleCardOf(user)),
+      authorName: row.author_name,
+      authorHeadline: row.author_headline,
+      postText: row.body,
+      ask: ((row.signals as { ask?: string }).ask as 'dm' | 'refer' | 'apply' | 'comment' | 'none') ?? 'none',
+      // a fresh version must not open like the current one; the others keep its point and may keep its opener
+      recent: style === 'fresh' && current ? [current, ...recent] : recent,
+      kind: row.kind ?? 'hiring',
+      company: row.author_company,
+      redraft: { style, current },
+    });
+    if (!w.comment)
+      return answer('Orbit could not write another version just now. Edit this one, or try again.');
+    await db.sql`
+      update orbit.comment_posts set draft = ${w.comment}, draft_note = null,
+             dm_draft = coalesce(dm_draft, ${w.dm ?? null})
+       where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed')`;
+    return answer();
+  }
+  throw badRequest('act is post, dm, skip, restore, copied or redraft');
 }
 
 async function settings(ctx: Ctx): Promise<Response> {

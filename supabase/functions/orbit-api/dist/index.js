@@ -22081,6 +22081,10 @@ function cleanFocus(line) {
   return { focus: joinFocus(items), items, bad };
 }
 
+// packages/core/src/comments/types.ts
+var COMMENT_REDRAFT_STYLES = ["shorter", "warmer", "question", "fresh"];
+var COMMENT_REDRAFTS_PER_HOUR = 30;
+
 // packages/core/src/graph/connectors.ts
 var CONNECTOR_RULE_VERSION = 1;
 var ADJACENT_MONTHS = 6;
@@ -29065,6 +29069,10 @@ async function userZone(db2, userId) {
   return validZone(u2?.timezone) ?? DEFAULT_ZONE;
 }
 var dayStart = (now, tz) => zonedTime2(localParts(now, tz).key, 0, 0, tz);
+var matchedOf = (signals) => {
+  const f2 = typeof signals.focus === "string" ? signals.focus.replace(/\s+/g, " ").trim() : "";
+  return f2 ? f2.split(" ").slice(0, 3).join(" ") : void 0;
+};
 function cardOf(r) {
   return {
     id: r.id,
@@ -29094,6 +29102,7 @@ function cardOf(r) {
     ...r.error ? { error: r.error } : {},
     ...r.due_at ? { dueAt: iso(r.due_at) } : {},
     ...r.posted_at_ts ? { postedAtOrbit: iso(r.posted_at_ts) } : {},
+    ...matchedOf(r.signals) ? { matched: matchedOf(r.signals) } : {},
     ...r.dm_draft ? { dmDraft: r.dm_draft } : {},
     ...r.dm_status ? {
       dm: {
@@ -29114,32 +29123,36 @@ var VIEW = {
 var FEED_PAGE = 12;
 var FEED_PAGE_MAX = 30;
 function feedCursor(r) {
-  return `${r.score}~${r.created_key}~${r.id}`;
+  return `${r.day_key}~${r.score}~${r.created_key}~${r.id}`;
 }
 function parseFeedCursor(c) {
-  if (typeof c !== "string" || c.length > 120) return void 0;
-  const [score2, createdAt, id] = c.split("~");
-  if (!score2 || !createdAt || !id) return void 0;
+  if (typeof c !== "string" || c.length > 140) return void 0;
+  const [day3, score2, createdAt, id] = c.split("~");
+  if (!day3 || !score2 || !createdAt || !id) return void 0;
   const n = Number(score2);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day3)) return void 0;
   if (!Number.isInteger(n) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/.test(createdAt))
     return void 0;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return void 0;
-  return { score: n, createdAt, id };
+  return { day: day3, score: n, createdAt, id };
 }
 async function feedRows(db2, userId, o) {
   const limit = Math.max(1, Math.min(FEED_PAGE_MAX, Math.floor(o.limit ?? FEED_PAGE)));
   const at2 = parseFeedCursor(o.cursor);
   const rows = at2 ? await db2.sql`
-        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key
-          from orbit.comment_posts
-         where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null
-           and (score, created_at, id) < (${at2.score}::smallint, ${at2.createdAt}::timestamptz, ${at2.id}::uuid)
-         order by score desc, created_at desc, id desc
+        select * from (
+          select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key,
+                 to_char(coalesce(posted_at, created_at) at time zone 'UTC', 'YYYY-MM-DD') as day_key
+            from orbit.comment_posts
+           where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null) f
+         where (day_key, score, created_at, id) < (${at2.day}::text, ${at2.score}::smallint, ${at2.createdAt}::timestamptz, ${at2.id}::uuid)
+         order by day_key desc, score desc, created_at desc, id desc
          limit ${limit + 1}` : await db2.sql`
-        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key
+        select *, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as created_key,
+               to_char(coalesce(posted_at, created_at) at time zone 'UTC', 'YYYY-MM-DD') as day_key
           from orbit.comment_posts
          where user_id = ${userId}::uuid and status in ('ready','posting','failed') and draft is not null
-         order by score desc, created_at desc, id desc
+         order by day_key desc, score desc, created_at desc, id desc
          limit ${limit + 1}`;
   const page2 = rows.slice(0, limit);
   return { rows: page2, ...rows.length > limit ? { next: feedCursor(page2[page2.length - 1]) } : {} };
@@ -29825,6 +29838,12 @@ var schema = z8.object({
   /** the private message to the author; an older answer without one still gives its comment */
   dm: z8.string().optional()
 });
+var REDRAFT_ASKS = {
+  shorter: "This is a rewrite of <current>. Make it shorter: one or two sentences, under 25 words, keeping its one best point.",
+  warmer: "This is a rewrite of <current>. Make it warmer and more personal: still specific to the post, still no flattery or stock phrases, as a friendly student would type it.",
+  question: "This is a rewrite of <current>. End it with one sharp question about the work that the author would enjoy answering, and that the post does not already answer.",
+  fresh: "Write a completely different comment from <current>: a different angle on the post, a different opener, different words."
+};
 function commentSystem(first, ask3, rule, kind = "hiring", company) {
   if (kind === "insider") return insiderSystem(first, ask3, rule, company);
   const askLine = {
@@ -29877,7 +29896,10 @@ async function writeComment(claude, o) {
   const fence = makeFence();
   const r = await claude.structured({
     task: "comment_write",
-    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
+    system: [
+      commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
+      o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""
+    ].filter(Boolean).join("\n"),
     user: [
       `<student>
 ${o.student.slice(0, STUDENT_CHARS)}
@@ -29889,7 +29911,11 @@ ${o.voice}
 ${o.recent.slice(0, RECENT_SEEN).join("\n") || "(none yet)"}
 </recent>`,
       fence.wrap("author", [o.authorName, o.authorHeadline ?? ""].filter(Boolean).join(", ")),
-      fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))
+      fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS)),
+      // the comment as the student has it now: their own words, so not fenced like the post
+      ...o.redraft ? [`<current>
+${o.redraft.current.slice(0, 1200) || "(empty)"}
+</current>`] : []
     ].join("\n"),
     schema,
     userId: o.userId
@@ -29915,6 +29941,7 @@ function usableDm(raw, known) {
 
 // supabase/functions/_shared/comments/run.ts
 var DAY12 = 864e5;
+var DRAFT_AT_ONCE = 3;
 async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLook, done2) {
   const { db: db2 } = s;
   const now = s.now();
@@ -29934,42 +29961,50 @@ async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLo
     select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
   let lastAt = last?.at ? new Date(last.at) : null;
-  for (const p2 of todo) {
-    const ask3 = p2.signals.ask ?? "none";
-    const w = await writeComment(s.claude, {
-      userId,
-      studentFirstName: userFirstName(user),
-      student,
-      voice,
-      authorName: p2.author_name,
-      authorHeadline: p2.author_headline,
-      postText: p2.body,
-      ask: ask3,
-      recent,
-      kind: p2.kind ?? "hiring",
-      company: p2.author_company
-    });
-    if (w.comment) {
-      let due2 = null;
-      if (auto) {
-        due2 = nextAutoSlot(now, lastAt, s.random);
-        lastAt = due2;
+  for (let i = 0; i < todo.length; i += DRAFT_AT_ONCE) {
+    const batch = todo.slice(i, i + DRAFT_AT_ONCE);
+    const seen = [...recent];
+    const words7 = await Promise.all(
+      batch.map(
+        (p2) => writeComment(s.claude, {
+          userId,
+          studentFirstName: userFirstName(user),
+          student,
+          voice,
+          authorName: p2.author_name,
+          authorHeadline: p2.author_headline,
+          postText: p2.body,
+          ask: p2.signals.ask ?? "none",
+          recent: seen,
+          kind: p2.kind ?? "hiring",
+          company: p2.author_company
+        }).catch(() => ({ note: "writer_failed" }))
+      )
+    );
+    for (const [j, p2] of batch.entries()) {
+      const w = words7[j];
+      if (w.comment) {
+        let due2 = null;
+        if (auto) {
+          due2 = nextAutoSlot(now, lastAt, s.random);
+          lastAt = due2;
+        }
+        await db2.sql`
+          update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due2}::timestamptz,
+                 dm_draft = ${w.dm ?? null}
+           where id = ${p2.id}::uuid and status = 'new'`;
+        recent.unshift(w.comment);
+        drafted++;
+        done2?.push(p2.id);
+      } else if (w.note === "no_fit") {
+        await db2.sql`
+          update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
+           where id = ${p2.id}::uuid and status = 'new'`;
+      } else {
+        await db2.sql`
+          update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
+           where id = ${p2.id}::uuid and status = 'new'`;
       }
-      await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due2}::timestamptz,
-               dm_draft = ${w.dm ?? null}
-         where id = ${p2.id}::uuid and status = 'new'`;
-      recent.unshift(w.comment);
-      drafted++;
-      done2?.push(p2.id);
-    } else if (w.note === "no_fit") {
-      await db2.sql`
-        update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
-         where id = ${p2.id}::uuid and status = 'new'`;
-    } else {
-      await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
-         where id = ${p2.id}::uuid and status = 'new'`;
     }
   }
   return drafted;
@@ -30072,7 +30107,53 @@ async function act(ctx) {
       values (${userId}::uuid, 'user', 'comments.copied', 'comment_posts', ${id}, ${{ chars: b.text.trim().length }}::jsonb)`;
     return answer3();
   }
-  throw badRequest("act is post, dm, skip, restore or copied");
+  if (b.act === "redraft") {
+    const style = COMMENT_REDRAFT_STYLES.find((x) => x === b.style);
+    if (!style) throw badRequest(`style is ${COMMENT_REDRAFT_STYLES.join(", ")}`);
+    if (b.text !== void 0 && (typeof b.text !== "string" || b.text.length > COMMENT_MAX_CHARS))
+      throw badRequest("text is the comment as it stands");
+    if (!["new", "ready", "failed"].includes(row.status)) return answer3("That comment has already gone.");
+    const [used] = await db2.sql`
+      select count(*)::int as n from orbit.audit_log
+       where user_id = ${userId}::uuid and action = 'comments.redraft'
+         and created_at > ${new Date(now.getTime() - 36e5)}::timestamptz`;
+    if ((used?.n ?? 0) >= COMMENT_REDRAFTS_PER_HOUR)
+      return answer3(
+        "That is a lot of rewrites for one hour. Edit this one yourself, or try again a bit later."
+      );
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'user', 'comments.redraft', 'comment_posts', ${id}, ${{ style }}::jsonb)`;
+    const user = await loadUserRow(db2, userId);
+    const services = ctx.services();
+    const recent = (await db2.sql`
+        select final from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted' and final is not null
+         order by posted_at_ts desc limit 8`).map((r) => r.final);
+    const current = (typeof b.text === "string" ? b.text : row.draft ?? "").trim();
+    const w = await writeComment(services.claude, {
+      userId,
+      studentFirstName: userFirstName(user),
+      student: await buildUserContext(db2, user),
+      voice: voiceText(styleCardOf(user)),
+      authorName: row.author_name,
+      authorHeadline: row.author_headline,
+      postText: row.body,
+      ask: row.signals.ask ?? "none",
+      // a fresh version must not open like the current one; the others keep its point and may keep its opener
+      recent: style === "fresh" && current ? [current, ...recent] : recent,
+      kind: row.kind ?? "hiring",
+      company: row.author_company,
+      redraft: { style, current }
+    });
+    if (!w.comment)
+      return answer3("Orbit could not write another version just now. Edit this one, or try again.");
+    await db2.sql`
+      update orbit.comment_posts set draft = ${w.comment}, draft_note = null,
+             dm_draft = coalesce(dm_draft, ${w.dm ?? null})
+       where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed')`;
+    return answer3();
+  }
+  throw badRequest("act is post, dm, skip, restore, copied or redraft");
 }
 async function settings2(ctx) {
   const b = await body(ctx, true);

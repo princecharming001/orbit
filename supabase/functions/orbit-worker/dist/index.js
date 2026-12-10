@@ -38645,6 +38645,12 @@ var schema = z7.object({
   /** the private message to the author; an older answer without one still gives its comment */
   dm: z7.string().optional()
 });
+var REDRAFT_ASKS = {
+  shorter: "This is a rewrite of <current>. Make it shorter: one or two sentences, under 25 words, keeping its one best point.",
+  warmer: "This is a rewrite of <current>. Make it warmer and more personal: still specific to the post, still no flattery or stock phrases, as a friendly student would type it.",
+  question: "This is a rewrite of <current>. End it with one sharp question about the work that the author would enjoy answering, and that the post does not already answer.",
+  fresh: "Write a completely different comment from <current>: a different angle on the post, a different opener, different words."
+};
 function commentSystem(first, ask, rule, kind = "hiring", company) {
   if (kind === "insider") return insiderSystem(first, ask, rule, company);
   const askLine = {
@@ -38697,7 +38703,10 @@ async function writeComment(claude, o) {
   const fence = makeFence();
   const r = await claude.structured({
     task: "comment_write",
-    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
+    system: [
+      commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
+      o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""
+    ].filter(Boolean).join("\n"),
     user: [
       `<student>
 ${o.student.slice(0, STUDENT_CHARS)}
@@ -38709,7 +38718,11 @@ ${o.voice}
 ${o.recent.slice(0, RECENT_SEEN).join("\n") || "(none yet)"}
 </recent>`,
       fence.wrap("author", [o.authorName, o.authorHeadline ?? ""].filter(Boolean).join(", ")),
-      fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))
+      fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS)),
+      // the comment as the student has it now: their own words, so not fenced like the post
+      ...o.redraft ? [`<current>
+${o.redraft.current.slice(0, 1200) || "(empty)"}
+</current>`] : []
     ].join("\n"),
     schema,
     userId: o.userId
@@ -38955,6 +38968,7 @@ function bestCompany(name, items) {
     return n.startsWith(`${k} `) && n.slice(k.length + 1).split(" ").every((w) => SUFFIX.test(w));
   });
 }
+var DRAFT_AT_ONCE = 3;
 async function draftSome(s, userId, user, auto, limit2 = COMMENT_CAPS.draftsPerLook, done2) {
   const { db: db2 } = s;
   const now = s.now();
@@ -38974,42 +38988,50 @@ async function draftSome(s, userId, user, auto, limit2 = COMMENT_CAPS.draftsPerL
     select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
   let lastAt = last?.at ? new Date(last.at) : null;
-  for (const p2 of todo) {
-    const ask = p2.signals.ask ?? "none";
-    const w = await writeComment(s.claude, {
-      userId,
-      studentFirstName: userFirstName(user),
-      student,
-      voice,
-      authorName: p2.author_name,
-      authorHeadline: p2.author_headline,
-      postText: p2.body,
-      ask,
-      recent,
-      kind: p2.kind ?? "hiring",
-      company: p2.author_company
-    });
-    if (w.comment) {
-      let due = null;
-      if (auto) {
-        due = nextAutoSlot(now, lastAt, s.random);
-        lastAt = due;
+  for (let i = 0; i < todo.length; i += DRAFT_AT_ONCE) {
+    const batch = todo.slice(i, i + DRAFT_AT_ONCE);
+    const seen = [...recent];
+    const words9 = await Promise.all(
+      batch.map(
+        (p2) => writeComment(s.claude, {
+          userId,
+          studentFirstName: userFirstName(user),
+          student,
+          voice,
+          authorName: p2.author_name,
+          authorHeadline: p2.author_headline,
+          postText: p2.body,
+          ask: p2.signals.ask ?? "none",
+          recent: seen,
+          kind: p2.kind ?? "hiring",
+          company: p2.author_company
+        }).catch(() => ({ note: "writer_failed" }))
+      )
+    );
+    for (const [j, p2] of batch.entries()) {
+      const w = words9[j];
+      if (w.comment) {
+        let due = null;
+        if (auto) {
+          due = nextAutoSlot(now, lastAt, s.random);
+          lastAt = due;
+        }
+        await db2.sql`
+          update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
+                 dm_draft = ${w.dm ?? null}
+           where id = ${p2.id}::uuid and status = 'new'`;
+        recent.unshift(w.comment);
+        drafted++;
+        done2?.push(p2.id);
+      } else if (w.note === "no_fit") {
+        await db2.sql`
+          update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
+           where id = ${p2.id}::uuid and status = 'new'`;
+      } else {
+        await db2.sql`
+          update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
+           where id = ${p2.id}::uuid and status = 'new'`;
       }
-      await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
-               dm_draft = ${w.dm ?? null}
-         where id = ${p2.id}::uuid and status = 'new'`;
-      recent.unshift(w.comment);
-      drafted++;
-      done2?.push(p2.id);
-    } else if (w.note === "no_fit") {
-      await db2.sql`
-        update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
-         where id = ${p2.id}::uuid and status = 'new'`;
-    } else {
-      await db2.sql`
-        update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
-         where id = ${p2.id}::uuid and status = 'new'`;
     }
   }
   return drafted;
