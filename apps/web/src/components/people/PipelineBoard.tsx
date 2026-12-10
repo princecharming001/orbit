@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { useMessageableOnLinkedIn } from '../../engine/linkedinReach';
 import { detectedLabel } from '../../engine/notNetworking';
+import { isConnectionNote, undoQueued } from '../../engine/send';
 import { runByHandWarmUps } from '../../engine/warmupOneClick';
 import { byHandWarmUps, followUpAfterRequest } from '../../engine/warmupSend';
 import { useSession } from '../../state/session';
@@ -436,7 +437,7 @@ function BoardCard({
       {warm ? (
         // a warm-up card stays calm: one line that says where it stands, and the slim bar. No pill, no days in stage.
         <>
-          <WarmSending chatId={chat.id} />
+          <WarmSending chatId={chat.id} person={person} />
           <WarmUpFace
             chat={chat}
             warmUp={chat.warmUp!}
@@ -448,7 +449,7 @@ function BoardCard({
         </>
       ) : (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-ink-3">
-          <CardWhen chat={chat} meetingAt={meetingAt} onSetTime={() => setTime(chat)} />
+          <CardWhen chat={chat} person={person} meetingAt={meetingAt} onSetTime={() => setTime(chat)} />
           {/* a first message is a button at the card's foot instead */}
           {next && next.kind !== 'new_outreach' && <NextLink s={next} />}
         </div>
@@ -603,8 +604,16 @@ export function NextLink({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
   return <NextStepPill s={s} wrap={wrap} />;
 }
 
-/** "Sending in 8s…" or "Sending…" while an approved message of this chat waits in the outbox; a clock keeps it true. */
-function useSending(chatId: string): string | undefined {
+/**
+ * What a card says while an approved message of this chat waits in the outbox or is on its way: the done state at
+ * once ("Request sent" for a connection request, "Sent" otherwise), never "Sending". The real send finishes a few
+ * seconds (or, when LinkedIn is busy, minutes) later; a refusal puts the draft back and is said where it happened.
+ * `undoId`: the message still waits out its short undo window, so Undo sits beside the line for exactly that long.
+ */
+export function useSending(
+  chatId: string,
+  person: Parameters<typeof isConnectionNote>[1],
+): { text: string; undoId?: string } | undefined {
   const [now, setNow] = useState(() => Date.now());
   const queued = useLiveQuery(
     () =>
@@ -615,19 +624,47 @@ function useSending(chatId: string): string | undefined {
         .first(),
     [chatId],
   );
+  const waits = queued?.status === 'queued' && !!queued.sendAt && Date.parse(queued.sendAt) > now;
   useEffect(() => {
-    if (!queued) return;
-    // a countdown on screen: nothing to redraw while the tab is hidden
+    if (!waits) return;
+    // Undo goes when the window is over: a clock keeps that true (nothing to redraw while the tab is hidden)
     const t = setInterval(() => {
       if (!document.hidden) setNow(Date.now());
     }, 1000);
     return () => clearInterval(t);
-  }, [queued]);
+  }, [waits]);
   if (!queued) return undefined;
-  // `autopilot` on a queued message now only means a planned send (Send to many's times): no countdown for it
+  // `autopilot` on a queued message now only means a planned send (Send to many's times): nothing to say for it
   if (queued.autopilot) return undefined;
-  const left = queued.sendAt ? Math.ceil((new Date(queued.sendAt).getTime() - now) / 1000) : 0;
-  return left > 0 ? `Sending in ${left}s…` : 'Sending…';
+  const text = isConnectionNote(queued, person) ? 'Request sent' : 'Sent';
+  return waits ? { text, undoId: queued.id } : { text };
+}
+
+/** "Request sent", with Undo beside it while the undo window is open (the card is a link: Undo sits above it). */
+function SentLine({ sent, testId }: { sent: { text: string; undoId?: string }; testId: string }) {
+  const { user } = useSession();
+  return (
+    <span className="relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap" data-testid={testId}>
+      <span className="text-accent">{sent.text}</span>
+      {sent.undoId && user && (
+        <>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            className="underline underline-offset-2 hover:text-ink"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void undoQueued(user, sent.undoId!);
+            }}
+            data-testid="chat-card-undo"
+          >
+            Undo
+          </button>
+        </>
+      )}
+    </span>
+  );
 }
 
 /**
@@ -636,21 +673,18 @@ function useSending(chatId: string): string | undefined {
  */
 function CardWhen({
   chat,
+  person,
   meetingAt,
   onSetTime,
 }: {
   chat: CoffeeChat;
+  person: Person;
   meetingAt?: string;
   onSetTime: () => void;
 }) {
-  const sending = useSending(chat.id);
-  // an approved message on its way: the card says so at once, and moves stage the moment it goes out
-  if (sending)
-    return (
-      <span className="whitespace-nowrap text-accent" data-testid="chat-card-sending">
-        {sending}
-      </span>
-    );
+  const sent = useSending(chat.id, person);
+  // an approved message on its way: the card says it is done at once, and moves stage the moment it goes out
+  if (sent) return <SentLine sent={sent} testId="chat-card-sent" />;
   if (chat.stage === 'scheduled')
     return meetingAt ? (
       <span className="relative z-10 inline-flex items-center gap-1" data-testid="chat-card-time">
@@ -690,13 +724,13 @@ function CardWhen({
   return <span className="whitespace-nowrap">{daysLabel(chat.stageEnteredAt)} in stage</span>;
 }
 
-/** "Sending in 8s…" on a warm-up card while a message of the chat is on its way; nothing otherwise. */
-function WarmSending({ chatId }: { chatId: string }) {
-  const sending = useSending(chatId);
-  if (!sending) return null;
+/** "Request sent" on a warm-up card while a message of the chat is on its way; nothing otherwise. */
+function WarmSending({ chatId, person }: { chatId: string; person: Person }) {
+  const sent = useSending(chatId, person);
+  if (!sent) return null;
   return (
-    <div className="mt-2 text-[12px] text-accent" data-testid="chat-card-sending">
-      {sending}
+    <div className="mt-2 text-[12px] text-ink-3">
+      <SentLine sent={sent} testId="chat-card-sent" />
     </div>
   );
 }
