@@ -874,13 +874,13 @@ export function MapPage() {
   }, [userId, reachParam, companyParam]);
   /**
    * Someone found on LinkedIn, picked from the search: the map shows the routes to them. Looking is not adding: they
-   * are kept as a person so the routes can be drawn, and nothing goes on the pipeline until the student presses
-   * Add to pipeline (or writes to them, or asks for an intro) in the panel.
+   * are kept as a person so the routes can be drawn, and they join People (at To contact) only when the student
+   * presses Add to To contact (or writes to them, or asks for an intro) in the panel.
    */
   const chooseLinkedIn = async (f: FoundView) => {
     if (!user) return;
     await working.run(`linkedin:${f.id}`, `Finding routes to ${f.name}…`, async () => {
-      const r = await addLinkedInFound(user, [f.id], new Date(), { pipeline: false });
+      const r = await addLinkedInFound(user, [f.id], new Date(), { lookUp: true });
       if (!r.ok) return void toast.push({ text: r.message, tone: 'neutral' });
       setQuery(f.name);
       setParams({ reach: r.people[0]!.id });
@@ -903,7 +903,9 @@ export function MapPage() {
     const r = await addToPipeline(user, p.id, { reason: 'reach:added' });
     if (r)
       toast.push({
-        text: `Added ${p.firstName || p.displayName} to your pipeline, under To contact.`,
+        text: r.added
+          ? `Added ${p.firstName || p.displayName} to To contact.`
+          : `${p.firstName || p.displayName} is already in People.`,
         tone: 'good',
       });
   };
@@ -1781,7 +1783,7 @@ export function MapPage() {
                       {target.currentTitle ?? target.currentOrganizationRaw}
                     </LogoText>
                   </div>
-                  {/* looking someone up never puts them on the pipeline: this is the one clear way to */}
+                  {/* looking someone up adds no one: this is the one clear way to add them (People, at To contact) */}
                   {targetChat === null ? (
                     <Button
                       size="sm"
@@ -1789,7 +1791,7 @@ export function MapPage() {
                       onClick={() => void addTargetToPipeline(target)}
                       data-testid="reach-add-pipeline"
                     >
-                      Add to pipeline
+                      Add to To contact
                     </Button>
                   ) : targetChat ? (
                     <span className="ml-auto shrink-0 text-[12px] text-ink-3" data-testid="reach-in-pipeline">

@@ -528,7 +528,7 @@ function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; us
             setSuggested(skipped.join(', '));
           }}
         />
-        <p className="mt-1 text-[12px] text-ink-3">Press Enter to save them to Discover.</p>
+        <p className="mt-1 text-[12px] text-ink-3">Press Enter to add them to To contact.</p>
       </div>
       {unsure.length > 0 && (
         <div className="rounded-lg border border-line p-2.5" data-testid="prep-suggested-confirm">
@@ -569,7 +569,7 @@ function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; us
       )}
       {added.length > 0 && (
         <p className="text-ink-3">
-          Saved to Discover as suggested by {person.firstName}: {added.join(', ')}
+          Added to To contact, as suggested by {person.firstName}: {added.join(', ')}
         </p>
       )}
     </div>
