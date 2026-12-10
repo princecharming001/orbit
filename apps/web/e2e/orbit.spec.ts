@@ -1224,12 +1224,17 @@ test.describe('First-run guidance and plain next steps', () => {
         id: string;
         userId: string;
         firstName: string;
+        lastName?: string;
+        displayName: string;
       }>('people');
       const priyas = people.filter((p) => p.firstName === 'Priya').slice(0, 2);
-      // two LinkedIn profiles are never asked about: the second record is one with no profile of its own
+      // two LinkedIn profiles are never asked about: the second record is one with no profile of its own; only the
+      // exact same first and last name is asked about at all
       const tx = idb.transaction(['merges', 'people'], 'readwrite');
       tx.objectStore('people').put({
         ...priyas[1]!,
+        lastName: priyas[0]!.lastName,
+        displayName: priyas[0]!.displayName,
         linkedinUrl: undefined,
         linkedinSlug: undefined,
         linkedinMemberId: undefined,
