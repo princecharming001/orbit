@@ -1032,9 +1032,9 @@ export const sendDraft = defineTool({
     const summary =
       fresh.status === 'approved' && fresh.channel === 'linkedin'
         ? // LinkedIn was busy when the server tried: it tries once more within the minute
-          `LinkedIn is busy. Orbit sends it to ${person.firstName} in about a minute. Say stop to hold it.`
+          `Sent to ${person.firstName}. LinkedIn was busy, so it lands there within a minute. Say stop to hold it.`
         : fresh.status === 'queued' || (fresh.status === 'approved' && soon)
-          ? `Sending to ${person.firstName} in 10 seconds through Gmail. Say undo to stop it; after that it is sent.`
+          ? `Sent to ${person.firstName} through Gmail. Say undo in the next 10 seconds to stop it.`
           : fresh.status === 'approved'
             ? `Scheduled for ${fmtWhen(fresh.sendAt, ctx) ?? 'later'}. Say stop and Orbit holds it.`
             : // 'sending': the page's Send answers at once while LinkedIn's call finishes behind (a refusal is

@@ -618,7 +618,8 @@ export type ApproveResult =
   | { ok: true; status: 'queued'; sendAt: string; afterAccept?: string }
   /** an account's email, approved on the server, which sends it at `sendAt` (plan 29 §B2.1) */
   | { ok: true; status: 'scheduled'; sendAt: string; afterAccept?: string }
-  | { ok: true; status: 'sent' }
+  /** `request`: a connection request answered at once while LinkedIn's call goes on behind ("Request sent") */
+  | { ok: true; status: 'sent'; request?: boolean }
   | { ok: true; status: 'handed_off'; handoffUrl: string; via: HandoffVia; threaded: boolean }
   /**
    * `code`: a limit that only means not now (the day's limit, the wait after an unanswered message). `linkedin`: an
@@ -764,6 +765,23 @@ export function emailWriteError(code: string | undefined, message: string): stri
 }
 
 /**
+ * A connection note LinkedIn refused for its monthly limit, sent behind the page: once more with no note, the
+ * follow-up kept with it (when there is one) to go after they accept. What DraftEditor's own fallback does.
+ */
+async function requestAgainWithoutNote(
+  user: User,
+  msg: Pick<OutboundMessage, 'id' | 'personId'>,
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const [{ followUpFor }, { requestWithoutNoteFrom }] = await Promise.all([
+    import('./afterAccept'),
+    import('./connectRequest'),
+  ]);
+  const follow = await followUpFor(msg.personId).catch(() => undefined);
+  const text = follow && follow.noteDraftId === msg.id ? follow.text : '';
+  return requestWithoutNoteFrom(user, msg.id, text, { fellBack: true });
+}
+
+/**
  * An account's LinkedIn message, sent by the server from the student's own LinkedIn on this tap (`confirm`), at once.
  * A message the student wrote in this browser goes the same way as one the server composed: the approval carries who
  * it is for (`write`), the server keeps it under the draft's own uuid, and this browser's row stays the one the
@@ -781,7 +799,7 @@ async function sendLinkedInOnServer(
    * The page's Send: answered at once as sent once the row is claimed here, while the call to the server goes on
    * behind; a refusal then puts the draft back and is told through lateNotice. `who`: their first name, for that line.
    */
-  background?: { who: string },
+  background?: { who: string; request?: boolean },
 ): Promise<ApproveResult> {
   const sync = await import('./serverSync');
   // made in this browser: the server learns of it now, and its copy comes back onto this same row
@@ -816,13 +834,27 @@ async function sendLinkedInOnServer(
       const m = e instanceof Error ? e.message : '';
       return { ok: false, error: m && m.length < 160 ? m : 'That did not work. Try again.' };
     })
-    .then((r) => {
+    .then(async (r) => {
+      if (!r.ok && background.request && requestTrouble(r.error) === 'note_limit') {
+        // LinkedIn refused the note for its monthly limit (remembered above): the same press sends the request again
+        // with no note, the follow-up kept for after they accept, and says how it ended
+        const again = await requestAgainWithoutNote(user, msg).catch((e: unknown) => ({
+          ok: false as const,
+          error: e instanceof Error ? e.message : 'That did not work. Try again.',
+        }));
+        lateNotice(
+          again.ok
+            ? { text: again.text, tone: 'good' }
+            : { text: `Your request to ${background.who} did not go. ${again.error}`, tone: 'bad' },
+        );
+        return;
+      }
       if (!r.ok) {
         // a LinkedIn link that dropped is said on the draft itself (the page reads the link again), so the toast only
         // says it did not go, with the fix
         const fix = r.linkedin ? LINKEDIN_BLOCKS[r.linkedin].fix : undefined;
         lateNotice({
-          text: `Your message to ${background.who} did not go.${r.linkedin ? '' : ` ${r.error}`}`,
+          text: `Your ${background.request ? 'request' : 'message'} to ${background.who} did not go.${r.linkedin ? '' : ` ${r.error}`}`,
           tone: 'bad',
           ...(fix ? { link: fix } : {}),
         });
@@ -843,7 +875,7 @@ async function sendLinkedInOnServer(
           },
         });
     });
-  return { ok: true, status: 'sent' };
+  return { ok: true, status: 'sent', ...(background.request ? { request: true } : {}) };
 
   async function toServer(): Promise<ApproveResult> {
     if (mine) {
@@ -1246,9 +1278,12 @@ export async function approveAndSend(
       bodyFinal,
       note,
       now,
-      // a connection note waits for its answer: LinkedIn's note limit sends it again with no note on the same press
-      opts.background && !(await connectionNoteFor(msg, person))
-        ? { who: person.firstName || person.displayName.split(/\s+/)[0] || 'them' }
+      // a connection note too: LinkedIn's note limit sends it again with no note behind, on the same press
+      opts.background
+        ? {
+            who: person.firstName || person.displayName.split(/\s+/)[0] || 'them',
+            request: await connectionNoteFor(msg, person),
+          }
         : undefined,
     );
   }

@@ -1475,7 +1475,7 @@ const DUE_LABELS: Record<string, string> = {
   thank_you: 'Thank-you',
   stage_timer: 'Closing out',
   nurture: 'Keep in touch',
-  send_due: 'Sending',
+  send_due: 'Approved to send',
 };
 
 export const listDueTool = defineTool({

@@ -74,7 +74,8 @@ export function approvedText(d: ServerDraft, tz?: string): string {
       })
     : undefined;
   if (d.status === 'sent') return 'Sent.';
-  if (d.status === 'sending') return 'Sending now.';
+  // on its way out: to the student it is sent (a refusal comes back on the draft)
+  if (d.status === 'sending') return 'Sent.';
   if (d.status === 'scheduled' || d.status === 'approved')
     return when
       ? `Approved. It goes out ${when}, and you can still cancel it until then.`

@@ -481,8 +481,9 @@ function usePicked() {
 
 const DRAFT_STATUS: Record<string, string> = {
   draft: 'Draft',
-  queued: 'Sending soon',
-  sending: 'Sending',
+  // to the student a message is sent the moment it is approved (the undo window, or LinkedIn's call finishing behind)
+  queued: 'Sent',
+  sending: 'Sent',
   sent: 'Sent',
   handed_off: 'Waiting for I sent it',
   failed: 'Not sent',

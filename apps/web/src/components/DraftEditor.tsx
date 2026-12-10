@@ -91,7 +91,7 @@ import {
 import { IconButton } from '../ui/IconButton';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { SegmentedControl } from '../ui/SegmentedControl';
-import { copyText, openHandoff, runApproval, sendingLine } from './approve';
+import { copyText, openHandoff, runApproval, sentLine } from './approve';
 import { ConnectFields } from './ConnectComposer';
 import { DraftFiles } from './DraftFiles';
 import { ForwardNote } from './ForwardNote';
@@ -1913,7 +1913,7 @@ export function OutboxStatus({
   if (isScheduled(draft)) return <DraftScheduledLine draft={draft} className={compact ? 'mt-0.5' : 'my-1'} />;
   if (draft.status === 'queued') {
     const secs = Math.max(0, Math.ceil((new Date(draft.sendAt ?? now).getTime() - now) / 1000));
-    line = sendingLine(name, secs);
+    line = sentLine(name, secs);
     actions = (
       <Button
         size="sm"
@@ -1929,7 +1929,8 @@ export function OutboxStatus({
       </Button>
     );
   } else if (draft.status === 'sending') {
-    line = `Sending to ${name}.`;
+    // LinkedIn's or Gmail's call is still finishing behind: to the student it is sent (a refusal comes back on its own)
+    line = `Sent to ${name}.`;
   } else if (handedOff) {
     // on a phone the words say tap, not click
     const coarse = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
@@ -1978,8 +1979,7 @@ export function OutboxStatus({
                 toast.push(
                   r.ok
                     ? {
-                        text:
-                          r.status === 'queued' ? `Sending to ${name} in a few seconds.` : `Sent to ${name}.`,
+                        text: `Sent to ${name}.`,
                         tone: 'good',
                       }
                     : { text: r.error, tone: 'bad' },
