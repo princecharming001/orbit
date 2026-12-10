@@ -148,6 +148,8 @@ export interface JudgeOptions {
   focus?: string;
   /** the companies the student wants (their goals): a post by someone there is worth a comment even when no one is hiring */
   targets?: readonly string[];
+  /** the roles the student wants: a post by someone doing that work ranks higher */
+  roles?: readonly string[];
 }
 
 const drop = (
@@ -319,9 +321,9 @@ export function targetOf(c: CommentCandidate, targets: readonly string[] | undef
 
 /** Someone telling the world they want a job: never a post to comment on, whoever writes it. */
 const OPEN_TO_WORK =
-  /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking) (?:for )?(?:a |an |my )?(?:new )?(?:role|job|position|opportunit|internship)|\bcalling on my network\b|\bplease (?:refer|help me)|\bmy (?:last|final) day\b|\blaid off\b)/i;
+  /(#?open ?to ?work|\blooking (?:for|to connect with people (?:in|who)) [^.]{0,40}internships?\b|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking) (?:for )?(?:a |an |my )?(?:new )?(?:role|job|position|opportunit|internship)|\bcalling on my network\b|\bplease (?:refer|help me)|\bmy (?:last|final) day\b|\blaid off\b)/i;
 const SHIPPED =
-  /\b(launch(?:ed|ing)?|shipp?(?:ed|ing)|releas(?:ed|ing)|introduc(?:ed|ing)|announc(?:ed|ing)|built|building|open[- ]sourc(?:ed|ing)|rolled out|went live|now available|beta)\b/i;
+  /\b((?:we|i|our team|my team|team) (?:just |finally |recently )?(?:launched|shipped|released|built|rolled out|open[- ]sourced)|just (?:launched|shipped|released)|(?:is|are) now (?:live|available)|went live|introducing|excited to (?:launch|announce|introduce)|we(?:'|’)re launching)\b/i;
 const EVENTISH =
   /\b(event|conference|summit|talk|panel|keynote|webinar|meetup|hackathon|workshop|demo day|offsite)\b/i;
 const NEW_ROLE =
@@ -355,12 +357,23 @@ function judgeInsider(c: CommentCandidate, o: JudgeOptions, target: string): Com
   const ask = askOf(text);
   const signals: CommentVerdict['signals'] = { target };
   if (c.author.company) return drop('company_page', ask, signals);
+  if (!c.author.name?.trim()) return drop('no_author', ask, signals);
+  if (!looksEnglish(text)) return drop('not_english', ask, signals);
+  // LinkedIn's company filter is loose: the headline must not put them somewhere else, or call them a student
+  const there = worksAt(c.author.headline, target);
+  if (there === 'elsewhere') return drop('not_there', ask, signals);
   if (text.length < COMMENT_CAPS.minInsiderChars) return drop('short', ask, signals);
   if (OPEN_TO_WORK.test(text)) return drop('candidate', ask, signals);
   if (BAIT.test(text)) return drop('bait', ask, signals);
   const at = c.at ? new Date(c.at) : (postedAtFromActivityId(c.activityId) ?? undefined);
   const ageDays = at ? (o.now.getTime() - at.getTime()) / DAY : undefined;
   let score = 34 + 14;
+  if (there === 'unsure') score -= 8;
+  const fit = roleFit(c.author.headline, o.roles);
+  if (fit === 'same') {
+    score += 8;
+    signals.roleFit = true;
+  } else if (fit === 'far') score -= 8;
   if (SHIPPED.test(text)) {
     score += 6;
     signals.shipped = true;
@@ -415,6 +428,54 @@ function judgeInsider(c: CommentCandidate, o: JudgeOptions, target: string): Com
   };
 }
 
+/** Enough of the commonest English words to read as English: a comment is written in English. */
+export function looksEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-z\u00c0-\u024f']+/g) ?? [];
+  if (words.length < 8) return true;
+  const common = new Set(
+    'the a an and or to of in on for with is are was were it this that we i my our you your at as be have has from by about'.split(
+      ' ',
+    ),
+  );
+  const hits = words.filter((w) => common.has(w)).length;
+  return hits / words.length >= 0.12;
+}
+
+/**
+ * Whether a headline puts its author at the target: `there` when it names the target, `elsewhere` when it names another
+ * company or calls them a student or a job seeker, `unsure` when it names no company (many headlines don't).
+ */
+export function worksAt(headline: string | undefined, target: string): 'there' | 'elsewhere' | 'unsure' {
+  if (!headline?.trim()) return 'unsure';
+  const k = companyKey(target);
+  if (` ${companyKey(headline)} `.includes(` ${k} `)) return 'there';
+  if (
+    /\b(student|undergrad|graduate of|aspiring|seeking|looking for|open to work|intern(?:ship)? at)\b/i.test(
+      headline,
+    )
+  )
+    return 'elsewhere';
+  const named = headlineCompany(headline).company;
+  if (named && companyKey(named) && !companyKey(named).startsWith(k)) return 'elsewhere';
+  return 'unsure';
+}
+
+const FAR_ROLES =
+  /\b(account executive|sales|business development|bdr|sdr|partner(?:ships)?|alliances|channel|copywriter|warehouse|associate|customer success|account manager|marketing)\b/i;
+
+/** How close the author's work is to what the student wants: the same kind, far from it (sales for a PM), or neither. */
+export function roleFit(
+  headline: string | undefined,
+  roles: readonly string[] | undefined,
+): 'same' | 'far' | 'other' {
+  if (!headline) return 'other';
+  const want = roleWord(roles ?? []);
+  const theirs = roleWord([headline]);
+  if (want && theirs === want) return 'same';
+  if (FAR_ROLES.test(headline) && !(want && FAR_ROLES.test(want))) return 'far';
+  return 'other';
+}
+
 /** Drops that an insider's post gets past: it need not hire, be early-career, or skip advice and news. */
 const INSIDER_OK: readonly CommentDrop[] = [
   'no_signal',
@@ -443,6 +504,19 @@ export function judgePost(c: CommentCandidate, o: JudgeOptions): CommentVerdict 
   }
   if (target && h.drop && INSIDER_OK.includes(h.drop)) return judgeInsider(c, o, target);
   return h;
+}
+
+/**
+ * LinkedIn's search sometimes gives a post's opening twice: the cut preview, then the whole text from its start
+ * ("I've joined Stripe as... atI've joined Stripe as..."). This keeps the whole text once.
+ */
+export function cleanPostText(text: string): string {
+  const t = text.trim();
+  const head = t.slice(0, 24);
+  if (head.length < 24) return t;
+  const at = t.indexOf(head, 24);
+  if (at > 0 && t.slice(at).startsWith(t.slice(0, Math.min(at, 200)))) return t.slice(at);
+  return t;
 }
 
 /** Posts whose words are the same under different authors are copied spam: the keys that appear under 2 or more. */

@@ -4,6 +4,7 @@ import { commentProblems, invented, tidyComment } from './checks';
 import {
   activityIdOf,
   askOf,
+  cleanPostText,
   headlineCompany,
   insiderSummary,
   judgePost,
@@ -348,5 +349,43 @@ describe('the searches a look runs', () => {
     expect(schoolWord('Stanford University')).toBe('Stanford');
     expect(schoolWord('Massachusetts Institute of Technology')).toBe('Massachusetts Technology');
     expect(schoolWord('')).toBeUndefined();
+  });
+});
+
+describe('what real searches taught', () => {
+  const targets = ['Stripe'];
+  const long =
+    'Our team just shipped the new payment links dashboard. The hardest call was dropping the old export flow after two weeks of interviews with small sellers.';
+  const by = (headline: string, name = 'Alex Kim', text = long) => post(text, { author: { name, headline } });
+  const j = (c: CommentCandidate) => judgePost(c, { now, targets, roles: ['Product Manager'] });
+
+  it('drops someone the loose company filter let in from elsewhere, and students', () => {
+    expect(j({ ...by('B2B SaaS Copywriter at Inkwell'), viaTarget: 'Stripe' }).drop).toBe('not_there');
+    expect(j({ ...by('BCom Marketing Student at York University'), viaTarget: 'Stripe' }).drop).toBe(
+      'not_there',
+    );
+    expect(j({ ...by('Product Manager at Stripe'), viaTarget: 'Stripe' }).keep).toBe(true);
+  });
+
+  it('drops a post with no author name, and one not in English', () => {
+    expect(j({ ...by('PM at Stripe', ''), viaTarget: 'Stripe' }).drop).toBe('no_author');
+    const fr =
+      "Ce programme m'a énormément apporté. Cela fait déjà quatre ans que je fais partie du programme, quatre années d'apprentissage et de rencontres.";
+    expect(j(by('PM at Stripe', 'Alex Kim', fr)).drop).toBe('not_english');
+  });
+
+  it('ranks someone doing the work the student wants above someone in sales', () => {
+    const pm = j(by('Head of Product at Stripe'));
+    const ae = j(by('Account Executive at Stripe'));
+    expect(pm.keep && ae.keep).toBe(true);
+    expect(pm.score).toBeGreaterThan(ae.score);
+  });
+
+  it('keeps the whole text once when LinkedIn gives the opening twice', () => {
+    const t = "I've joined Stripe as a software engineer, building usable UX. That closes thirteen years at";
+    const full =
+      "I've joined Stripe as a software engineer, building usable UX. That closes thirteen years at Acme.";
+    expect(cleanPostText(t + full)).toBe(full);
+    expect(cleanPostText(full)).toBe(full);
   });
 });

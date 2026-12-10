@@ -39,6 +39,9 @@ export const COMMENT_DROPS = [
   'company_page',
   'no_fit',
   'author_recent',
+  'not_there',
+  'not_english',
+  'no_author',
 ] as const;
 export type CommentDrop = (typeof COMMENT_DROPS)[number];
 
