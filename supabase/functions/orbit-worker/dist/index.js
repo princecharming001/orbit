@@ -43363,11 +43363,13 @@ var SHARE_COLUMNS = [
   "email_hash",
   "school",
   "is_alumni",
-  "closeness"
+  "closeness",
+  "photo_url"
 ];
 async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
   const rows = await db2.sql`
     select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
+           p.photo_url,
            p.linkedin_member_id, p.linkedin_slug, p.primary_email, ts.share_score::int as share_score,
            tl.closeness::int as label
       from orbit.people p
@@ -43414,7 +43416,8 @@ async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
       email_hash: hash,
       school: r.school ?? null,
       is_alumni: !!r.is_alumni,
-      closeness
+      closeness,
+      photo_url: r.photo_url ?? null
     });
   }
   const changed = SHARE_COLUMNS.map((c) => `orbit.friend_shares.${c}`).join(", ");
@@ -43428,10 +43431,11 @@ async function refreshFriendShares(db2, ownerId2, now, src = NO_SOURCES) {
       await tx.query(
         `insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
                                           linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
-                                          updated_at)
+                                          photo_url, updated_at)
          select $1::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
                 r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
-                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, $3::timestamptz
+                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, r ->> 'photo_url',
+                $3::timestamptz
            from jsonb_array_elements($2::jsonb) r
          on conflict (owner_user_id, person_id) do update set
            ${SHARE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at
