@@ -610,16 +610,15 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('find-pick-clear')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('find-act')).toHaveCount(0);
-      // LinkedIn is not connected on this account, so the button says Save and saving is all it does: the row then
-      // opens their page, and nothing says "added" or "to contact"
+      // LinkedIn is not connected on this account, so the button says Save: they are in People at To contact (one
+      // thing), nothing is sent, and the row then opens their page
       await expect(rhea.getByTestId('find-add')).toHaveText('Save');
       await rhea.getByTestId('find-add').click();
       await expect(rhea.getByRole('link', { name: 'Saved, open' })).toBeVisible();
-      await expect(page.getByTestId('toasts')).toContainText('Saved Rhea Kapoor to People.');
+      await expect(page.getByTestId('toasts')).toContainText('Added Rhea Kapoor to To contact.');
+      // no pipeline flag: saving always puts them at To contact
       expect(api.calls.find((c) => c.route === '/source/add')?.body).toEqual({
         recommendationIds: ['rec_a'],
-        // Save is only a save: the server is told to put nobody on the pipeline
-        pipeline: false,
       });
       expect(api.calls.some((c) => c.route === '/source/connect')).toBe(false);
       // an address is looked up only when asked
@@ -749,11 +748,10 @@ test.describe('account mode (mocked orbit-api)', () => {
       api.state.linkedin.connectError = undefined;
       await jonas.getByTestId('find-add').click();
       await expect(jonas.getByRole('link', { name: 'Saved, open' })).toBeVisible();
-      await expect(page.getByTestId('toasts')).toContainText('Saved Jonas Weber to People.');
+      await expect(page.getByTestId('toasts')).toContainText('Added Jonas Weber to To contact.');
       expect(api.calls.filter((c) => c.route === '/source/connect')).toHaveLength(1);
       expect(api.calls.filter((c) => c.route === '/source/add').map((c) => c.body)).toContainEqual({
         recommendationIds: ['rec_c'],
-        pipeline: false,
       });
       // the row opens their page, and the pipeline has the request in Warming up, never "To contact"
       await rhea.getByRole('link', { name: 'Request sent, open' }).click();
@@ -848,39 +846,32 @@ test.describe('account mode (mocked orbit-api)', () => {
       // changed the rule, so one press starts the warm-up Orbit runs for the picked who are on LinkedIn (a profile
       // view, a like, then the connection request)
       await expect(page.getByRole('menuitem')).toHaveText([
-        'Add to pipeline',
+        'Add to To contact',
         'Message on LinkedIn3 of 4',
         'Email1 of 4, 2 to look up',
         'Warm up3 of 4',
-        'Save to People2 of 4',
         'Export CSV',
       ]);
-      // Save to People says what it did, with Undo, and Undo puts the rows back as they were
-      await page.getByTestId('find-add-picked').click();
+      // Add to To contact: everyone at To contact (saving and adding to the pipeline are one thing), the new ones saved
+      // first, and it says so with Undo; Undo puts the rows back as they were
+      await page.getByTestId('find-act-pipeline').click();
       const toasts = page.getByTestId('toasts');
-      // the two new ones, in the order the table lists them
-      await expect(toasts).toContainText(
-        /Saved (Rhea Kapoor and Jonas Weber|Jonas Weber and Rhea Kapoor) to People\./,
-        {
-          timeout: 30_000,
-        },
-      );
+      await expect(toasts).toContainText('Added 4 people to To contact.', { timeout: 30_000 });
+      await expect(toasts).not.toContainText('Not added to your pipeline');
       const rhea = rows.filter({ hasText: 'Rhea Kapoor' });
-      await expect(rhea.getByRole('link', { name: 'Saved, open' })).toBeVisible();
+      await expect(rhea.getByRole('link', { name: 'Saved, open' })).toBeVisible({ timeout: 30_000 });
       await toasts.getByRole('button', { name: 'Undo' }).last().click();
-      await expect(toasts).toContainText('Not saved. 2 people are out of People.');
+      await expect(toasts).toContainText('Taken out of To contact.');
       await expect(rhea.getByTestId('find-add')).toHaveText('Connect');
-      // Add to pipeline: everyone at To contact, the new ones saved first, and it says so with Undo
+      // again, kept this time
       await page.getByTestId('find-pick-all').click();
       await page.getByTestId('find-act').click();
       await page.getByTestId('find-act-pipeline').click();
-      await expect(toasts).toContainText('Added 4 people to your pipeline, under To contact.', {
-        timeout: 30_000,
-      });
+      await expect(toasts).toContainText('Added 4 people to To contact.', { timeout: 30_000 });
       await expect(toasts.getByRole('button', { name: 'Undo' }).last()).toBeVisible();
       // a second time, everyone is on it already: the line is greyed and says so
       await page.getByTestId('find-act').click();
-      await expect(page.getByTestId('find-act-pipeline')).toHaveText('Add to pipelineOn it');
+      await expect(page.getByTestId('find-act-pipeline')).toHaveText('Add to To contactOn it');
       await expect(page.getByTestId('find-act-pipeline')).toBeDisabled();
       // Message on LinkedIn (the menu is still open): Send to many, with the three on LinkedIn, each message to read
       // before anything goes

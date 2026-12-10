@@ -568,7 +568,7 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
       });
     expect(await onPipeline()).toBe(0);
     await page.getByTestId('reach-add-pipeline').click();
-    await expect(page.getByTestId('toasts')).toContainText('Added Kenji to your pipeline, under To contact.');
+    await expect(page.getByTestId('toasts')).toContainText('Added Kenji to To contact.');
     await expect(page.getByTestId('reach-in-pipeline')).toBeVisible();
     expect(await onPipeline()).toBe(1);
     // the picked route opens as a timeline, one row per person: the student's tie under the person they ask, then
@@ -1504,9 +1504,7 @@ test.describe('Setup without Google', () => {
     await page.getByTestId('add-person-email').fill('priya.shah@evercore.com');
     await page.getByTestId('add-person-save').click();
     // adding someone puts them on the Pipeline at To contact, and the student stays on People
-    await expect(page.getByTestId('toasts')).toContainText(
-      'Added Priya Shah to your pipeline, under To contact.',
-    );
+    await expect(page.getByTestId('toasts')).toContainText('Added Priya Shah to To contact.');
     await expect(page).toHaveURL(/\/people(\?|$)/);
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Priya Shah' })).toHaveCount(
@@ -1652,11 +1650,11 @@ async function addByHand(
   await page.getByTestId('add-person-company').fill(company);
   if (how.email) await page.getByTestId('add-person-email').fill(how.email);
   if (how.linkedin) await page.getByTestId('add-person-linkedin').fill(how.linkedin);
-  // the form names both choices; this is the pipeline one
-  await expect(page.getByTestId('add-person-save')).toHaveText('Add to pipeline');
+  // one button: adding someone is adding them to To contact
+  await expect(page.getByTestId('add-person-save')).toHaveText('Add');
   await page.getByTestId('add-person-save').click();
   // added to the Pipeline: the toast says where, with Undo, and their card opens their page
-  await expect(page.getByTestId('toasts')).toContainText(`Added ${name} to your pipeline, under To contact.`);
+  await expect(page.getByTestId('toasts')).toContainText(`Added ${name} to To contact.`);
   await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last()).toBeVisible();
   await page.goto('people?view=list');
   await page.getByRole('link', { name }).first().click();
@@ -2860,7 +2858,7 @@ test.describe('Discover: a feed of new people', () => {
     await goneCard.getByTestId('dismiss-wrong_role').click();
     await expect(cards.filter({ hasText: gone })).toHaveCount(0);
     await expect(page.getByTestId('toasts')).toContainText(/removed \(wrong role\)/i);
-    // saving a new person adds them to the student's people, and only then
+    // saving a new person adds them to the student's people and to To contact, one card
     // the picks above the feed are recomputed after a dismissal and can lift someone out of the feed, so the card to
     // save is read again if the one picked moved away before the click
     let saved = '';
@@ -2869,18 +2867,16 @@ test.describe('Discover: a feed of new people', () => {
       await cards.filter({ hasText: saved }).getByTestId('found-save').click({ timeout: 5_000 });
     }).toPass({ timeout: 60_000 });
     // the save writes them into Orbit while the LinkedIn sync started on connect may still be writing: allow for it
-    await expect(page.getByTestId('toasts')).toContainText(
-      `Saved ${saved.split(' ')[0]} to People. Not added to your pipeline.`,
-      { timeout: 15_000 },
-    );
+    await expect(page.getByTestId('toasts')).toContainText(`Added ${saved.split(' ')[0]} to To contact.`, {
+      timeout: 15_000,
+    });
     await expect(page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last()).toBeVisible();
     await expect(cards.filter({ hasText: saved })).toHaveCount(0);
     await page.goto('people?view=list');
     await expect(page.getByRole('link', { name: saved }).first()).toBeVisible();
-    // saved is only saved: no card for them on the pipeline
+    // saving is adding to the pipeline: one card for them, at To contact
     await page.goto('pipeline');
-    await expect(page.locator('[data-testid^="chat-card-"]').first()).toBeVisible();
-    await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: saved })).toHaveCount(0);
+    await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: saved })).toHaveCount(1);
   });
 
   test('Discover on a phone: one column, picks swipe sideways, nothing wider than the screen', async ({
