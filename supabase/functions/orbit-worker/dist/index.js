@@ -3122,7 +3122,7 @@ function companyKeyAlternatives(id) {
 }
 function companyKeyResolver(names) {
   const all = /* @__PURE__ */ new Set();
-  const plain4 = /* @__PURE__ */ new Set();
+  const plain5 = /* @__PURE__ */ new Set();
   const bySite = /* @__PURE__ */ new Map();
   const ids = /* @__PURE__ */ new Map();
   const identity = (raw) => {
@@ -3136,7 +3136,7 @@ function companyKeyResolver(names) {
     const id = identity(name);
     if (!id.key) continue;
     all.add(id.key);
-    if (!id.domain) plain4.add(id.key);
+    if (!id.domain) plain5.add(id.key);
     if (n && typeof n === "object")
       for (const d of n.domains ?? []) {
         const site = bareDomain(d.toLowerCase());
@@ -3148,7 +3148,7 @@ function companyKeyResolver(names) {
     const listed = id.domain ? bySite.get(id.domain) : void 0;
     if (listed) return listed;
     for (const alt of companyKeyAlternatives(id)) {
-      if (alt === id.unprefixed && plain4.has(id.key)) continue;
+      if (alt === id.unprefixed && plain5.has(id.key)) continue;
       if (all.has(alt)) return alt;
     }
     return id.key;
@@ -3495,7 +3495,7 @@ function inferEdges(input) {
     arr2.push(a);
     byPerson.set(a.personId, arr2);
   }
-  const companyKey2 = companyKeyResolver(
+  const companyKey3 = companyKeyResolver(
     (function* () {
       for (const o of input.organizations.values()) yield { name: o.name, domains: o.domains };
       for (const a of input.affiliations) if (a.kind === "employment") yield a.nameRaw;
@@ -3505,7 +3505,7 @@ function inferEdges(input) {
   const orgName = (id) => id ? input.organizations.get(id)?.name : void 0;
   const employerKey = (a) => {
     const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
-    return companyKey2(org?.name || a.nameRaw) || org?.nameNormalized || "";
+    return companyKey3(org?.name || a.nameRaw) || org?.nameNormalized || "";
   };
   for (const p2 of people) {
     const arr2 = byPerson.get(p2.id) ?? [];
@@ -13799,8 +13799,8 @@ function languageOf(title, text5) {
 }
 function cleanText(raw) {
   if (!raw?.trim()) return void 0;
-  const plain4 = /<\/?[a-z][^>]*>/i.test(raw) ? pageText(raw) : raw;
-  const t = plain4.replace(/\r/g, "").replace(/[ \t\f\v ]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const plain5 = /<\/?[a-z][^>]*>/i.test(raw) ? pageText(raw) : raw;
+  const t = plain5.replace(/\r/g, "").replace(/[ \t\f\v ]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!t) return void 0;
   if (t.length <= TEXT_CAP) return t;
   const cut = t.slice(0, TEXT_CAP);
@@ -21683,8 +21683,8 @@ function tieLine(i) {
   if (school && org) return `I saw you went from ${school} to ${org}.`;
   if (school) return `I saw you went to ${school} too.`;
   const role = roleNoun(i.recipient.title);
-  const plain4 = role && role.split(/\s+/).length <= 4 && /^[a-z][a-z&'/., -]*$/i.test(role) && !/\b(at|for|student|self|freelanc\w*|founder|owner|ceo)\b/i.test(role) && (!org || !role.toLowerCase().includes(org.toLowerCase()));
-  if (plain4 && org) return `I saw you're ${article(role)} ${role} at ${org}.`;
+  const plain5 = role && role.split(/\s+/).length <= 4 && /^[a-z][a-z&'/., -]*$/i.test(role) && !/\b(at|for|student|self|freelanc\w*|founder|owner|ceo)\b/i.test(role) && (!org || !role.toLowerCase().includes(org.toLowerCase()));
+  if (plain5 && org) return `I saw you're ${article(role)} ${role} at ${org}.`;
   return "";
 }
 function hookLine(i) {
@@ -21934,10 +21934,10 @@ function unsupportedDetails(body2, context) {
     if (hit && !p2.anchor.test(context)) out.push(`${p2.what} ("${hit[0]}")`);
   }
   for (const f of body2.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
-    const plain4 = f.replace(/[$,%]/g, "");
-    const interesting = /[%$.]/.test(f) || Number(plain4) >= 100;
-    if (!interesting || /^(19|20)\d\d$/.test(plain4)) continue;
-    if (!ctx.includes(plain4) && !ctx.includes(f.toLowerCase())) out.push(f);
+    const plain5 = f.replace(/[$,%]/g, "");
+    const interesting = /[%$.]/.test(f) || Number(plain5) >= 100;
+    if (!interesting || /^(19|20)\d\d$/.test(plain5)) continue;
+    if (!ctx.includes(plain5) && !ctx.includes(f.toLowerCase())) out.push(f);
   }
   return [...new Set(out)];
 }
@@ -22122,10 +22122,10 @@ var PLAIN_SWAPS = [
 ];
 function plainPhrases(text5) {
   let out = text5;
-  for (const [re, plain4] of PLAIN_SWAPS)
+  for (const [re, plain5] of PLAIN_SWAPS)
     out = out.replace(
       re,
-      (m) => m[0] === m[0].toUpperCase() ? plain4[0].toUpperCase() + plain4.slice(1) : plain4
+      (m) => m[0] === m[0].toUpperCase() ? plain5[0].toUpperCase() + plain5.slice(1) : plain5
     );
   return out;
 }
@@ -36598,7 +36598,7 @@ function censusPeople(items) {
     if (!memberId || !name) continue;
     if (typeof p2.network_distance === "string" && p2.network_distance !== "DISTANCE_1") continue;
     const companies = [];
-    const companyIds = {};
+    const companyIds2 = {};
     for (const x of Array.isArray(p2.current_positions) ? p2.current_positions : []) {
       if (!x || typeof x !== "object" || companies.length >= 3) continue;
       const pos = x;
@@ -36606,7 +36606,7 @@ function censusPeople(items) {
       if (!c) continue;
       companies.push(c);
       const id = pos.company_id == null ? void 0 : txt(String(pos.company_id), 60);
-      if (id && /^\d+$/.test(id)) companyIds[c] = id;
+      if (id && /^\d+$/.test(id)) companyIds2[c] = id;
     }
     out.push({
       memberId,
@@ -36614,7 +36614,7 @@ function censusPeople(items) {
       headline: txt(p2.headline, 220),
       location: txt(p2.location, 160),
       companies,
-      ...Object.keys(companyIds).length ? { companyIds } : {}
+      ...Object.keys(companyIds2).length ? { companyIds: companyIds2 } : {}
     });
   }
   return out;
@@ -37521,8 +37521,10 @@ var COMMENT_CAPS = {
   maxPostComments: 100,
   /** the shortest post text that can be judged */
   minPostChars: 40,
+  /** an insider's post (someone at a target company, nobody hiring) needs a little more to comment on */
+  minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
-  searchesPerLook: 3,
+  searchesPerLook: 4,
   looksPerDay: 3,
   draftsPerLook: 6,
   /** a ready post nobody acted on goes stale after this many days */
@@ -37718,7 +37720,7 @@ function summaryOf(text5, ask) {
   };
   return [hire + ".", tail[ask]].filter(Boolean).join(" ");
 }
-function judgePost(c, o) {
+function judgeHiring(c, o) {
   const text5 = c.text.replace(/\s+/g, " ").trim();
   const ask = askOf(text5);
   const signals = {};
@@ -37796,11 +37798,121 @@ function judgePost(c, o) {
     keep: true,
     score,
     ask,
+    kind: "hiring",
     summary: summaryOf(text5, ask),
     ...company ? { company } : {},
     ...role ? { role } : {},
     signals
   };
+}
+var companyKey2 = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\b(inc|llc|ltd|corp|corporation|co|company|the|group|plc|gmbh)\b/g, " ").replace(/\s+/g, " ").trim();
+function targetOf(c, targets) {
+  if (c.viaTarget) return c.viaTarget;
+  if (!targets?.length || !c.author.headline) return void 0;
+  const head = ` ${companyKey2(c.author.headline)} `;
+  const named = headlineCompany(c.author.headline).company;
+  const namedKey = named ? companyKey2(named) : "";
+  for (const t of targets) {
+    const k = companyKey2(t);
+    if (k.length < 3) continue;
+    if (namedKey && (namedKey === k || namedKey.startsWith(`${k} `))) return t;
+    if (head.includes(` ${k} `)) return t;
+  }
+  return void 0;
+}
+var OPEN_TO_WORK = /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking) (?:for )?(?:a |an |my )?(?:new )?(?:role|job|position|opportunit|internship)|\bcalling on my network\b|\bplease (?:refer|help me)|\bmy (?:last|final) day\b|\blaid off\b)/i;
+var SHIPPED = /\b(launch(?:ed|ing)?|shipp?(?:ed|ing)|releas(?:ed|ing)|introduc(?:ed|ing)|announc(?:ed|ing)|built|building|open[- ]sourc(?:ed|ing)|rolled out|went live|now available|beta)\b/i;
+var EVENTISH = /\b(event|conference|summit|talk|panel|keynote|webinar|meetup|hackathon|workshop|demo day|offsite)\b/i;
+var NEW_ROLE = /\b(joined|joining|new role|new position|started (?:a |my )?(?:new )?(?:role|position|job)|first (?:day|week|month) at|promoted)\b/i;
+var LESSONS = /\b(learned|learnings|lessons?|reflect(?:ing|ion)?|looking back|takeaways?|(?:one|two|three|\d+) years? (?:at|on|in))\b/i;
+function insiderSummary(text5, role, target) {
+  const who = role ? `${role} at ${target}` : `Works at ${target}`;
+  const about = SHIPPED.test(text5) ? "on something their team shipped" : EVENTISH.test(text5) ? "on an event" : NEW_ROLE.test(text5) ? "on starting a new role" : LESSONS.test(text5) ? "on what they've learned" : "on their work";
+  return `${who}, ${about}.`;
+}
+function judgeInsider(c, o, target) {
+  const text5 = c.text.replace(/\s+/g, " ").trim();
+  const ask = askOf(text5);
+  const signals = { target };
+  if (c.author.company) return drop2("company_page", ask, signals);
+  if (text5.length < COMMENT_CAPS.minInsiderChars) return drop2("short", ask, signals);
+  if (OPEN_TO_WORK.test(text5)) return drop2("candidate", ask, signals);
+  if (BAIT.test(text5)) return drop2("bait", ask, signals);
+  const at2 = c.at ? new Date(c.at) : postedAtFromActivityId(c.activityId) ?? void 0;
+  const ageDays = at2 ? (o.now.getTime() - at2.getTime()) / DAY13 : void 0;
+  let score = 34 + 14;
+  if (SHIPPED.test(text5)) {
+    score += 6;
+    signals.shipped = true;
+  }
+  if (TEAM_VOICE.test(text5) || /\b(our team|my team|we)\b/i.test(text5)) {
+    score += 4;
+    signals.teamVoice = true;
+  }
+  if (EARLY2.test(text5)) {
+    score += 6;
+    signals.early = true;
+  }
+  if (text5.includes("?")) score += 2;
+  if (text5.length >= 200 && text5.length <= 1600) score += 4;
+  if (ageDays !== void 0) {
+    if (ageDays < 1) score += 10;
+    else if (ageDays < 3) score += 6;
+    else if (ageDays < 4.5) score += 2;
+    signals.ageDays = Math.round(ageDays * 10) / 10;
+  }
+  const n = c.comments ?? void 0;
+  if (n !== void 0) {
+    if (n <= 3) score += 10;
+    else if (n <= 10) score += 6;
+    else if (n <= 30) score += 2;
+    else score -= 6;
+    signals.comments = n;
+  }
+  if (c.reactions !== void 0 && c.reactions >= 15) score += 3;
+  if (o.focus) {
+    const words9 = o.focus.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4 && !companyKey2(target).includes(w));
+    const hit = words9.filter((w) => text5.toLowerCase().includes(w));
+    if (hit.length) {
+      score += Math.min(8, hit.length * 4);
+      signals.focus = hit.join(" ");
+    }
+  }
+  const { role } = headlineCompany(c.author.headline);
+  score = Math.max(1, Math.min(96, Math.round(score)));
+  return {
+    keep: true,
+    score,
+    ask,
+    kind: "insider",
+    summary: insiderSummary(text5, role, target),
+    company: target,
+    ...role ? { role } : {},
+    signals
+  };
+}
+var INSIDER_OK = [
+  "no_signal",
+  "not_early_career",
+  "advice",
+  "candidate",
+  "stale",
+  "company_page"
+];
+function judgePost(c, o) {
+  const target = targetOf(c, o.targets);
+  const h = judgeHiring(c, o);
+  if (h.keep) {
+    if (!target) return h;
+    return {
+      ...h,
+      score: Math.min(100, h.score + 15),
+      company: target,
+      signals: { ...h.signals, target }
+    };
+  }
+  if (target && h.drop && INSIDER_OK.includes(h.drop)) return judgeInsider(c, o, target);
+  return h;
 }
 function spamKeys(posts) {
   const by = /* @__PURE__ */ new Map();
@@ -37836,6 +37948,55 @@ function searchesFor(look, focus, n = COMMENT_CAPS.searchesPerLook) {
     out.push(COMMENT_SEARCHES[(look * n + i) % COMMENT_SEARCHES.length]);
   return out.slice(0, n);
 }
+function schoolWord(school) {
+  const t = (school ?? "").replace(/\s+/g, " ").trim();
+  if (!t) return void 0;
+  const after = t.includes(",") ? t.split(",").pop().trim() : t;
+  const w = after.replace(/\b(the|university|college|institute|school)\b( of)?/gi, " ").replace(/\s+/g, " ").trim();
+  return w.length >= 3 ? w : after;
+}
+function roleWord(roles) {
+  for (const r of roles) {
+    const t = r.toLowerCase();
+    if (/\b(pm|apm|product)\b/.test(t)) return "product";
+    if (/\b(data|analytics|analyst)\b/.test(t)) return "data";
+    if (/\b(machine learning|ml|ai)\b/.test(t)) return "AI";
+    if (/\b(software|swe|engineer|developer|backend|frontend)\b/.test(t)) return "engineering";
+    if (/\b(design|ux|ui)\b/.test(t)) return "design";
+    if (/\b(research)\b/.test(t)) return "research";
+    if (/\b(marketing|growth)\b/.test(t)) return "marketing";
+    if (/\b(finance|banking|investment)\b/.test(t)) return "finance";
+    if (/\b(consult|strategy)\b/.test(t)) return "strategy";
+  }
+  return void 0;
+}
+var WORK_WORDS = "team OR launched OR shipped OR building OR learned";
+var EARLY_WORDS = 'intern OR interns OR internship OR "new grad" OR "early career"';
+function planSearches(o) {
+  const n = o.n ?? COMMENT_CAPS.searchesPerLook;
+  const out = [];
+  const role = roleWord([...o.roles ?? [], ...(o.focus ?? "").split(",")]);
+  const work = role ? `${role} OR ${WORK_WORDS}` : WORK_WORDS;
+  const cos = o.companies.filter((c) => c.name.trim());
+  const at2 = (i) => cos[(Math.abs(o.look) * 2 + i) % cos.length];
+  const byCompany = (c, words9, label3) => c.id ? { keywords: words9, authorCompany: [c.id], target: c.name, label: label3 } : { keywords: `"${c.name}" ${words9.split(" OR ")[0]}`, label: label3 };
+  if (cos.length) {
+    out.push(byCompany(at2(0), work, "insider"));
+    out.push(byCompany(cos.length > 1 ? at2(1) : at2(0), EARLY_WORDS, "insider_early"));
+  }
+  const school = schoolWord(o.school);
+  if (school && out.length < n)
+    out.push({
+      keywords: 'intern OR internship OR hiring OR "my team"',
+      authorKeywords: school,
+      label: "alumni"
+    });
+  for (const q of searchesFor(o.look, o.focus, n)) {
+    if (out.length >= n) break;
+    out.push({ keywords: q, label: "hiring" });
+  }
+  return out.slice(0, n);
+}
 
 // supabase/functions/_shared/providers/unipileWarmup.ts
 var profileSchema2 = z.looseObject({
@@ -37868,7 +38029,16 @@ var searchAuthorSchema = z.looseObject({
   is_company: z.boolean().nullish(),
   type: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   picture_url: z.string().nullish()
+});
+var attachmentSchema = z.looseObject({
+  type: z.string().nullish(),
+  url: z.string().nullish(),
+  thumbnail: z.string().nullish(),
+  unavailable: z.boolean().nullish(),
+  sticker: z.boolean().nullish(),
+  size: z.looseObject({ width: z.number().nullish(), height: z.number().nullish() }).nullish()
 });
 var count3 = z.union([z.number(), z.string(), z.null()]).nullish();
 var searchedPostSchema = z.looseObject({
@@ -37881,6 +38051,7 @@ var searchedPostSchema = z.looseObject({
   created_at: z.string().nullish(),
   is_repost: z.boolean().nullish(),
   author: searchAuthorSchema.nullish(),
+  attachments: z.array(attachmentSchema).nullish(),
   reaction_counter: count3,
   comment_counter: count3,
   comments_counter: count3,
@@ -37897,6 +38068,35 @@ var num5 = (v) => {
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.round(n) : void 0;
 };
 var photoOf = (u2) => u2 && /^https:\/\//.test(u2) && u2.length <= 1e3 ? u2 : void 0;
+var idsSchema = z.looseObject({
+  items: z.array(
+    z.looseObject({
+      id: z.union([z.string(), z.number()]).nullish(),
+      title: z.string().nullish(),
+      name: z.string().nullish()
+    })
+  ).default([])
+});
+function mediaOf(list3) {
+  const out = [];
+  for (const a of list3 ?? []) {
+    if (a.unavailable || a.sticker) continue;
+    const t = (a.type ?? "").toLowerCase();
+    const video = t === "video" || t === "vid";
+    const image = t === "img" || t === "image" || t === "photo";
+    if (!video && !image) continue;
+    const url = photoOf(video ? a.thumbnail ?? void 0 : a.url ?? void 0);
+    if (!url) continue;
+    out.push({
+      type: video ? "video" : "image",
+      url,
+      ...a.size?.width ? { width: a.size.width } : {},
+      ...a.size?.height ? { height: a.size.height } : {}
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
 var commentsSchema = z.looseObject({
   items: z.array(z.looseObject({ text: z.string().nullish() })).default([])
 });
@@ -38079,7 +38279,13 @@ function createUnipileWarmup(opts) {
             api: "classic",
             category: "posts",
             keywords: o.keywords,
-            sort_by: "date",
+            sort_by: o.sort === "relevance" ? "relevance" : "date",
+            ...o.authorCompany?.length || o.authorKeywords ? {
+              author: {
+                ...o.authorCompany?.length ? { company: o.authorCompany.slice(0, 10) } : {},
+                ...o.authorKeywords ? { keywords: o.authorKeywords } : {}
+              }
+            } : {},
             ...o.within ? {
               date_posted: o.within === "day" ? "past_day" : o.within === "week" ? "past_week" : "past_month"
             } : {}
@@ -38106,19 +38312,35 @@ function createUnipileWarmup(opts) {
           ...reacted !== void 0 ? { reactions: reacted } : num5(it.reaction_counter) !== void 0 ? { reactions: num5(it.reaction_counter) } : {},
           ...num5(it.comment_counter ?? it.comments_counter) !== void 0 ? { comments: num5(it.comment_counter ?? it.comments_counter) } : {},
           isRepost: it.is_repost === true,
+          ...mediaOf(it.attachments).length ? { media: mediaOf(it.attachments) } : {},
           author: {
             ...a?.id !== null && a?.id !== void 0 ? { id: String(a.id) } : {},
             ...name ? { name } : {},
             ...a?.public_identifier ? { slug: a.public_identifier } : {},
             ...a?.headline || a?.description ? { headline: a.headline ?? a.description } : {},
             ...a?.profile_url ? { url: a.profile_url } : {},
-            ...photoOf(a?.profile_picture_url ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.picture_url) } : {},
+            ...photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) } : {},
             ...a?.is_company === true || a?.type === "company" || a?.type === "organization" ? { company: true } : {}
           }
         });
       }
       const next = p2.data.cursor ?? p2.data.next_cursor;
       return { ok: true, value: { posts, ...next ? { cursor: next } : {} } };
+    },
+    async searchIds(accountId, type, keywords) {
+      const no2 = await blocked(accountId);
+      if (no2) return no2;
+      const r = await call(
+        `/api/v1/linkedin/search/parameters${query({ account_id: accountId, type, keywords: keywords.slice(0, 80), limit: 5 })}`,
+        { method: "GET" }
+      );
+      if (!r.ok) return r;
+      const p2 = idsSchema.safeParse(r.body);
+      if (!p2.success) return fail2("invalid", "unexpected search parameters");
+      return {
+        ok: true,
+        value: p2.data.items.filter((x) => x.id !== null && x.id !== void 0 && (x.title ?? x.name)).map((x) => ({ id: String(x.id), name: x.title ?? x.name }))
+      };
     }
   };
 }
@@ -38178,7 +38400,7 @@ async function countCall(db2, accountId, kind) {
     () => void 0
   );
 }
-var MANUAL_FLOOR_MS = 6e4;
+var MANUAL_FLOOR_MS = 13e3;
 var TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
 var failWords = (f) => {
   if (f.kind === "account") return "LinkedIn needs you to sign in again before Orbit can comment.";
@@ -38196,9 +38418,10 @@ async function postComment(s, userId, id, o) {
   if (!row) return { ok: false, problem: "That post is not on your list any more.", final: true };
   if (row.status === "posted") return { ok: true, row };
   if (row.status === "posting") return { ok: false, problem: "That comment is being posted.", row };
-  if (row.status !== "ready" && row.status !== "failed")
+  const queued = row.status === "queued" && o.by === "user";
+  if (row.status !== "ready" && row.status !== "failed" && !queued)
     return { ok: false, problem: "That post is not waiting for a comment.", row, final: true };
-  const text5 = (o.text ?? row.draft ?? "").replace(/\s+/g, " ").trim();
+  const text5 = (o.text ?? (queued ? row.final : null) ?? row.draft ?? "").replace(/\s+/g, " ").trim();
   if (!text5) return { ok: false, problem: "There is no comment to post yet.", row };
   if (text5.length > COMMENT_MAX_CHARS)
     return { ok: false, problem: "That is over LinkedIn's length limit.", row };
@@ -38226,7 +38449,7 @@ async function postComment(s, userId, id, o) {
   const accountId = acct.accountId;
   const born = row.posted_at ? new Date(row.posted_at) : new Date(row.created_at);
   if (now.getTime() - born.getTime() > TOO_OLD_DAYS * 864e5) {
-    await db2.sql`update orbit.comment_posts set status = 'expired', skip_reason = 'old' where id = ${row.id}::uuid and status in ('ready','failed')`;
+    await db2.sql`update orbit.comment_posts set status = 'expired', skip_reason = 'old' where id = ${row.id}::uuid and status in ('ready','failed','queued')`;
     return {
       ok: false,
       problem: "That post is too old for a comment now.",
@@ -38282,7 +38505,7 @@ async function postComment(s, userId, id, o) {
     };
   const claimed = await db2.sql`
     update orbit.comment_posts set status = 'posting', attempts = attempts + 1
-     where id = ${row.id}::uuid and user_id = ${userId}::uuid and status in ('ready','failed')
+     where id = ${row.id}::uuid and user_id = ${userId}::uuid and status in ('ready','failed','queued')
      returning id, attempts, error`;
   if (!claimed[0]) return { ok: false, problem: "That comment is being posted.", row };
   const engage = o.engage ?? commentsClient(s);
@@ -38358,7 +38581,8 @@ var schema = z7.object({
   /** the private message to the author; an older answer without one still gives its comment */
   dm: z7.string().optional()
 });
-function commentSystem(first, ask, rule) {
+function commentSystem(first, ask, rule, kind = "hiring", company) {
+  if (kind === "insider") return insiderSystem(first, ask, rule, company);
   const askLine = {
     dm: `The post asks readers to DM the poster. ${first} will do that separately, so the comment may end by saying ${first} will send a DM, but never says it has been sent.`,
     refer: `The post offers referrals. ${first} will send a message separately, so the comment may say ${first} will send a message, but never says it has been sent.`,
@@ -38384,12 +38608,32 @@ function commentSystem(first, ask, rule) {
     rule
   ].join("\n");
 }
+function insiderSystem(first, ask, rule, company) {
+  const at2 = company ? ` at ${company}` : "";
+  return [
+    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at2}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+    "The comment:",
+    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
+    "- engages with the substance: picks one specific thing the post says (a decision, a number, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one sharp question the author would enjoy answering, never one the post already answers;",
+    "- would make no sense under any other post;",
+    `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
+    `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says ${first} wants to work there: the comment is about their work, and that is what makes it remembered;`,
+    `- sounds like a curious student typing under a post: casual, contractions, two or three short sentences;`,
+    '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
+    "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
+    "- matches <voice> for contractions and sentence length; the opener must differ from <recent>.",
+    ask === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
+    "If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.",
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    rule
+  ].filter(Boolean).join("\n");
+}
 async function writeComment(claude, o) {
   if (!claude.configured) return { note: "no_writer" };
   const fence = makeFence();
   const r = await claude.structured({
     task: "comment_write",
-    system: commentSystem(o.studentFirstName, o.ask, fence.rule),
+    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
     user: [
       `<student>
 ${o.student.slice(0, STUDENT_CHARS)}
@@ -38427,10 +38671,13 @@ function usableDm(raw, known) {
 
 // supabase/functions/_shared/comments/run.ts
 var DAY14 = 864e5;
-var toCandidate = (p2, query2) => {
+var toCandidate = (p2, q) => {
   const activityId = activityIdOf(p2.url) ?? activityIdOf(p2.id);
+  const query2 = `${q.label}: ${q.keywords}${q.target ? ` @ ${q.target}` : ""}${q.authorKeywords ? ` (${q.authorKeywords})` : ""}`;
   return {
     ...p2.author.photo ? { photo: p2.author.photo } : {},
+    ...p2.media?.length ? { media: p2.media } : {},
+    ...q.target && q.authorCompany?.length ? { viaTarget: q.target } : {},
     postId: p2.id,
     ...activityId ? { activityId } : {},
     ...p2.url ? { url: p2.url } : {},
@@ -38439,7 +38686,7 @@ var toCandidate = (p2, query2) => {
     ...p2.reactions !== void 0 ? { reactions: p2.reactions } : {},
     ...p2.comments !== void 0 ? { comments: p2.comments } : {},
     isRepost: p2.isRepost,
-    query: query2,
+    query: query2.slice(0, 300),
     author: {
       ...p2.author.id ? { id: p2.author.id } : {},
       ...p2.author.slug ? { slug: p2.author.slug } : {},
@@ -38479,11 +38726,25 @@ async function runLook(s, userId, o = {}) {
       from orbit.comment_runs where user_id = ${userId}::uuid and searched > 0`;
   if ((today?.n ?? 0) >= COMMENT_CAPS.looksPerDay + (o.manual ? 2 : 0)) return stop("budget");
   const user = await loadUserRow(db2, userId);
-  const searches = searchesFor(today?.week ?? 0, settings.focus);
+  const goal = await studentTargets(db2, userId);
+  const companies = await companyIds(s, accountId, goal.organizations, today?.week ?? 0);
+  const searches = planSearches({
+    look: today?.week ?? 0,
+    companies,
+    school: user.school,
+    roles: goal.roles,
+    focus: settings.focus
+  });
   const found = [];
   let answered = false;
   for (const q of searches) {
-    const r = await engage.searchPosts(accountId, { keywords: q, within: "week", limit: 25 });
+    const r = await engage.searchPosts(accountId, {
+      keywords: q.keywords,
+      ...q.authorCompany ? { authorCompany: q.authorCompany } : {},
+      ...q.authorKeywords ? { authorKeywords: q.authorKeywords } : {},
+      within: "week",
+      limit: 25
+    });
     out.searched++;
     if (!r.ok) {
       await countCall(db2, accountId, "search");
@@ -38520,7 +38781,10 @@ async function runLook(s, userId, o = {}) {
     ...existing.map((e) => ({ text: e.body, authorName: e.author_name }))
   ]);
   const ownName = (user.full_name ?? "").trim();
-  const kept = fresh.filter((c) => !spam.has(textKey(c.text))).map((c) => ({ c, v: judgePost(c, { now, ownName, focus: settings.focus }) })).filter((x) => x.v.keep).sort((a, b) => b.v.score - a.v.score);
+  const kept = fresh.filter((c) => !spam.has(textKey(c.text))).map((c) => ({
+    c,
+    v: judgePost(c, { now, ownName, focus: settings.focus, targets: goal.organizations })
+  })).filter((x) => x.v.keep).sort((a, b) => b.v.score - a.v.score);
   const weekAuthors = await db2.sql`
     select author_id, author_name from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('posted','posting')
@@ -38540,12 +38804,13 @@ async function runLook(s, userId, o = {}) {
     const rows = await db2.sql`
       insert into orbit.comment_posts
         (user_id, post_id, activity_id, url, author_id, author_name, author_headline, author_company, author_url,
-         author_photo, body, posted_at, reactions, comment_count, query, score, signals, summary, status)
+         author_photo, body, posted_at, reactions, comment_count, query, score, signals, summary, status, media, kind)
       values (${userId}::uuid, ${c.postId}, ${c.activityId ?? null}, ${c.url ?? null}, ${c.author.id ?? null},
               ${c.author.name ?? ""}, ${c.author.headline ?? null}, ${company ?? null}, ${c.author.url ?? null},
               ${c.photo ?? null},
               ${c.text}, ${c.at ?? null}::timestamptz, ${c.reactions ?? null}, ${c.comments ?? null}, ${c.query ?? null},
-              ${v.score}, ${{ ...v.signals, ask: v.ask, ...v.role ? { role: v.role } : {} }}::jsonb, ${v.summary}, 'new')
+              ${v.score}, ${{ ...v.signals, ask: v.ask, ...v.role ? { role: v.role } : {} }}::jsonb, ${v.summary}, 'new',
+              ${c.media?.length ? JSON.stringify(c.media) : null}::jsonb, ${v.kind ?? "hiring"})
       on conflict do nothing
       returning id`;
     if (rows[0]) out.kept++;
@@ -38554,14 +38819,80 @@ async function runLook(s, userId, o = {}) {
   await expireOld(db2, userId, now);
   return record();
 }
-async function draftSome(s, userId, user, auto) {
+async function studentTargets(db2, userId) {
+  const rows = await db2.sql`
+    select targets from orbit.goals
+     where user_id = ${userId}::uuid and status = 'active' and deleted_at is null
+     order by priority, created_at limit 5`;
+  const pick2 = (k) => {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const r of rows) {
+      const v = r.targets?.[k];
+      for (const x of Array.isArray(v) ? v : []) {
+        const t = typeof x === "string" ? x.replace(/\s+/g, " ").trim() : "";
+        if (t.length < 2 || seen.has(t.toLowerCase())) continue;
+        seen.add(t.toLowerCase());
+        out.push(t);
+      }
+    }
+    return out.slice(0, 12);
+  };
+  return { organizations: pick2("organizations"), roles: pick2("roles") };
+}
+var ID_LOOKUPS_PER_LOOK = 2;
+async function companyIds(s, accountId, names, look) {
+  if (!names.length) return [];
+  const { db: db2 } = s;
+  const keys = names.map((n) => n.toLowerCase());
+  const kept = await db2.sql`
+    select query, li_id from orbit.linkedin_ids
+     where kind = 'COMPANY' and query = any(${keys}::text[])
+       and fetched_at > ${new Date(s.now().getTime() - 60 * DAY14)}::timestamptz`;
+  const known = new Map(kept.map((k) => [k.query, k.li_id]));
+  const start = Math.abs(look) * 2 % names.length;
+  const order = names.map((_, i) => names[(start + i) % names.length]);
+  let asked = 0;
+  const engage = commentsClient(s);
+  for (const name of order) {
+    const key2 = name.toLowerCase();
+    if (known.has(key2) || asked >= ID_LOOKUPS_PER_LOOK) continue;
+    asked++;
+    const r = await engage.searchIds(accountId, "COMPANY", name);
+    await countCall(db2, accountId, "search");
+    if (!r.ok) {
+      if (r.kind === "account" || r.kind === "rate_limited" || r.kind === "busy" || r.kind === "off") break;
+      continue;
+    }
+    const best = bestCompany(name, r.value);
+    known.set(key2, best?.id ?? null);
+    await db2.sql`
+      insert into orbit.linkedin_ids (kind, query, li_id, name, fetched_at)
+      values ('COMPANY', ${key2}, ${best?.id ?? null}, ${best?.name ?? null}, ${s.now()}::timestamptz)
+      on conflict (kind, query) do update set li_id = excluded.li_id, name = excluded.name, fetched_at = excluded.fetched_at`;
+  }
+  return names.map((name) => {
+    const id = known.get(name.toLowerCase());
+    return id ? { name, id } : { name };
+  });
+}
+var plain2 = (t) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+var SUFFIX = /^(inc|llc|ltd|corp|co|company|labs?|technologies|technology|tech|ai|hq|group|io|app|global)$/;
+function bestCompany(name, items) {
+  const k = plain2(name);
+  return items.find((i) => plain2(i.name) === k) ?? items.find((i) => {
+    const n = plain2(i.name);
+    return n.startsWith(`${k} `) && n.slice(k.length + 1).split(" ").every((w) => SUFFIX.test(w));
+  });
+}
+async function draftSome(s, userId, user, auto, limit2 = COMMENT_CAPS.draftsPerLook, done2) {
   const { db: db2 } = s;
   const now = s.now();
   const todo = await db2.sql`
-    select id, author_name, author_headline, body, signals from orbit.comment_posts
+    select id, author_name, author_headline, body, signals, kind, author_company from orbit.comment_posts
      where user_id = ${userId}::uuid and status = 'new'
        and (posted_at is null or posted_at > ${new Date(now.getTime() - COMMENT_CAPS.maxPostAgeDays * DAY14)}::timestamptz)
-     order by score desc, created_at desc limit ${COMMENT_CAPS.draftsPerLook}`;
+     order by score desc, created_at desc limit ${limit2}`;
   if (!todo.length) return 0;
   const student = await buildUserContext(db2, user);
   const voice = voiceText(styleCardOf(user));
@@ -38584,7 +38915,9 @@ async function draftSome(s, userId, user, auto) {
       authorHeadline: p2.author_headline,
       postText: p2.body,
       ask,
-      recent
+      recent,
+      kind: p2.kind ?? "hiring",
+      company: p2.author_company
     });
     if (w.comment) {
       let due = null;
@@ -38598,6 +38931,7 @@ async function draftSome(s, userId, user, auto) {
          where id = ${p2.id}::uuid and status = 'new'`;
       recent.unshift(w.comment);
       drafted++;
+      done2?.push(p2.id);
     } else if (w.note === "no_fit") {
       await db2.sql`
         update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
@@ -38674,8 +39008,26 @@ function commentsHandlers(config = { env: {} }) {
       if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
         throw new Error("comments.post needs an id");
       const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
-      const r = await postComment(s, job.userId, id, { by: "auto" });
-      if (!r.ok) {
+      const by = job.payload.by === "user" ? "user" : "auto";
+      const r = await postComment(s, job.userId, id, { by });
+      if (!r.ok && by === "user") {
+        const soon = r.retryAt && r.retryAt.getTime() - ctx.now().getTime() < 10 * 6e4;
+        if (soon && r.row?.status === "queued") {
+          const delaySec = Math.max(1, Math.ceil((r.retryAt.getTime() - ctx.now().getTime()) / 1e3));
+          await ctx.queue.enqueue(
+            {
+              kind: "comments.post",
+              userId: job.userId,
+              payload: { id, by: "user" },
+              dedupeKey: `comments.post.user:${id}:${r.retryAt.getTime()}`
+            },
+            { delaySec }
+          );
+        } else
+          await ctx.db.sql`
+            update orbit.comment_posts set status = 'failed', due_at = null, error = ${`held:${r.problem}`.slice(0, 300)}
+             where id = ${id}::uuid and user_id = ${job.userId}::uuid and status = 'queued'`;
+      } else if (!r.ok) {
         if (r.retryAt)
           await ctx.db.sql`
             update orbit.comment_posts set due_at = ${r.retryAt}::timestamptz
@@ -39497,9 +39849,9 @@ async function investigate(deps, input, opts) {
   if (slug) handles.add(slug);
   const objective = `Pages about ${card.fullName}${input.title ? `, ${input.title}` : ""}${card.employers[0] ? ` at ${card.employers[0].name}` : ""}${card.schools[0] ? `, ${card.schools[0].name}` : ""}: what they did, won, led, made or said.`;
   const engines = deps.engines.filter((e) => e.configured);
-  const plain4 = engines.find((e) => e.name === "parallel") ?? engines[0];
+  const plain5 = engines.find((e) => e.name === "parallel") ?? engines[0];
   const operator = engines.find((e) => e.name === "serper") ?? engines[0];
-  if (!plain4 || !operator) {
+  if (!plain5 || !operator) {
     out.notes.push("no search engine is configured for the investigator loop");
     return out;
   }
@@ -39558,8 +39910,8 @@ async function investigate(deps, input, opts) {
     const ops = queries.filter((q) => hasOperator(q) && operator.name === "serper");
     const rest = queries.filter((q) => !ops.includes(q));
     const calls = [];
-    for (let i = 0; i < rest.length; i += plain4.queriesPerCall)
-      calls.push(searchCall(plain4, rest.slice(i, i + plain4.queriesPerCall)));
+    for (let i = 0; i < rest.length; i += plain5.queriesPerCall)
+      calls.push(searchCall(plain5, rest.slice(i, i + plain5.queriesPerCall)));
     for (const q of ops) calls.push(searchCall(operator, [q]));
     return (await Promise.all(calls)).flat();
   };
@@ -44033,7 +44385,7 @@ function cleanTitle(title, org) {
   const t = title.replace(new RegExp(`\\s*(?:[-–—|,@]|\\bat\\b)\\s*${o}\\s*$`, "i"), "").replace(new RegExp(`^${o}\\s*[-–—|:]\\s*`, "i"), "").trim();
   return t || title;
 }
-function plain2(md) {
+function plain3(md) {
   return md.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^#{1,6}\s*/gm, "").replace(/[*_`>]+/g, "").replace(/\s*\.\.\.\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 var NOT_A_HEADLINE = /^(?:about|experience|education|skills|activity|\.\.\.|…)$|^\w{3} \d{4} - |\(current\)\s*$|^department:|united states|\((?:us|uk|gb|ca|in|de|fr|au)\)\s*$/i;
@@ -44047,13 +44399,13 @@ function headlineFrom(text5, name, location) {
   const next = lines[at2 + 1];
   if (!next || next.startsWith("#") || NOT_A_HEADLINE.test(next)) return void 0;
   if (location && norm2(next).startsWith(norm2(location).slice(0, 12))) return void 0;
-  const h = plain2(next);
+  const h = plain3(next);
   return h.length >= 3 && h.length <= 300 ? h : void 0;
 }
 function aboutFrom(text5) {
   if (!text5) return void 0;
   const m = text5.match(/##\s*About\s*\n+([\s\S]*?)(?=\n#{1,6}\s|\n\.\.\.\s*\n|$)/i);
-  const body2 = plain2(m?.[1] ?? "");
+  const body2 = plain3(m?.[1] ?? "");
   return body2.length >= 20 ? body2.slice(0, 400) : void 0;
 }
 function readExaPerson(r) {
@@ -45107,14 +45459,14 @@ async function linkedInCall(ctx, relax, q, opts = {}) {
       location: locationIds.length ? { include: locationIds } : void 0
     };
   } else {
-    const companyIds = classicLikely ? companyIdsMaybe : await ids("COMPANY", q.companies);
+    const companyIds2 = classicLikely ? companyIdsMaybe : await ids("COMPANY", q.companies);
     const pastIds = classicLikely ? pastIdsMaybe : await ids("COMPANY", q.pastCompanies);
     body2 = {
       api: "classic",
       category: "people",
       keywords: q.keywords || void 0,
       network_distance: q.distance,
-      company: companyIds.length ? companyIds : void 0,
+      company: companyIds2.length ? companyIds2 : void 0,
       past_company: pastIds.length ? pastIds : void 0,
       school: schoolIds.length ? schoolIds : void 0,
       location: locationIds.length ? locationIds : void 0
@@ -51222,7 +51574,7 @@ function verifyQuote(text5, quote2, o = {}) {
 }
 
 // supabase/functions/_shared/roles/profile.ts
-function plain3(s, max = 200) {
+function plain4(s, max = 200) {
   return s.replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\s+/g, " ").trim().slice(0, max);
 }
 var profileSchema3 = z11.object({
@@ -51319,9 +51671,9 @@ function postingSections(text5) {
     }
     blocks2[blocks2.length - 1].lines.push({ text: line, bulleted: BULLET.test(line) });
   }
-  const plain4 = blocks2.some((b) => b.kind === "ask");
+  const plain5 = blocks2.some((b) => b.kind === "ask");
   for (const b of blocks2) {
-    const kind = b.kind === "ask2" && !plain4 ? "ask" : b.kind;
+    const kind = b.kind === "ask2" && !plain5 ? "ask" : b.kind;
     if (kind !== "ask" && kind !== "nice" && kind !== "work") continue;
     const marked = b.lines.some((l) => l.bulleted);
     for (const l of b.lines) {
@@ -51636,7 +51988,7 @@ function settleRequirements(text5, raw) {
   const out = [];
   for (const r of raw) {
     const quote2 = verifyQuote(text5, r.quote);
-    const name = plain3(r.name, 80);
+    const name = plain4(r.name, 80);
     if (!quote2 || !name) continue;
     if (r.kind === "skill" && (isSoftSkill(name) || isNotASkill(name))) continue;
     const req = { kind: r.kind, need: r.need, name, quote: quote2 };

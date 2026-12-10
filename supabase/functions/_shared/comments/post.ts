@@ -44,8 +44,13 @@ export async function countCall(db: Db, accountId: string, kind: string): Promis
   );
 }
 
-/** A manual tap never waits for the gap, but two taps in one minute are one burst too many. */
-const MANUAL_FLOOR_MS = 60_000;
+/**
+ * A tap never waits for the auto gap. Taps in a row are sent one after another, each 13 to 17 seconds after the last
+ * (queueComment), so a burst of taps never reaches LinkedIn as a burst; the floor here is the shortest of those.
+ */
+const MANUAL_FLOOR_MS = 13_000;
+/** The spacing between comments the student sent in a row: 13 to 17 seconds, never the same twice. */
+export const SEND_SPACING_MS = { min: 13_000, max: 17_000 } as const;
 /** A post this old is gone from the list and is not commented on any more. */
 const TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
 
@@ -85,10 +90,11 @@ export async function postComment(
   if (!row) return { ok: false, problem: 'That post is not on your list any more.', final: true };
   if (row.status === 'posted') return { ok: true, row };
   if (row.status === 'posting') return { ok: false, problem: 'That comment is being posted.', row };
-  if (row.status !== 'ready' && row.status !== 'failed')
+  const queued = row.status === 'queued' && o.by === 'user';
+  if (row.status !== 'ready' && row.status !== 'failed' && !queued)
     return { ok: false, problem: 'That post is not waiting for a comment.', row, final: true };
 
-  const text = (o.text ?? row.draft ?? '').replace(/\s+/g, ' ').trim();
+  const text = (o.text ?? (queued ? row.final : null) ?? row.draft ?? '').replace(/\s+/g, ' ').trim();
   if (!text) return { ok: false, problem: 'There is no comment to post yet.', row };
   if (text.length > COMMENT_MAX_CHARS)
     return { ok: false, problem: "That is over LinkedIn's length limit.", row };
@@ -126,7 +132,7 @@ export async function postComment(
   // an old post is not worth a comment
   const born = row.posted_at ? new Date(row.posted_at) : new Date(row.created_at);
   if (now.getTime() - born.getTime() > TOO_OLD_DAYS * 86_400_000) {
-    await db.sql`update orbit.comment_posts set status = 'expired', skip_reason = 'old' where id = ${row.id}::uuid and status in ('ready','failed')`;
+    await db.sql`update orbit.comment_posts set status = 'expired', skip_reason = 'old' where id = ${row.id}::uuid and status in ('ready','failed','queued')`;
     return {
       ok: false,
       problem: 'That post is too old for a comment now.',
@@ -187,7 +193,7 @@ export async function postComment(
   // claim the row: one comment at a time on one post
   const claimed = await db.sql<{ id: string; attempts: number; error: string | null }>`
     update orbit.comment_posts set status = 'posting', attempts = attempts + 1
-     where id = ${row.id}::uuid and user_id = ${userId}::uuid and status in ('ready','failed')
+     where id = ${row.id}::uuid and user_id = ${userId}::uuid and status in ('ready','failed','queued')
      returning id, attempts, error`;
   if (!claimed[0]) return { ok: false, problem: 'That comment is being posted.', row };
   const engage = o.engage ?? commentsClient(s);
@@ -256,6 +262,100 @@ export async function postComment(
     row: after,
     final: !r.ambiguous && (claimed[0].attempts ?? 1) >= COMMENT_CAPS.maxAttempts,
   };
+}
+
+export type QueueResult =
+  | { ok: true; row: PostRow; delaySec: number }
+  | { ok: false; problem: string; row?: PostRow };
+
+/**
+ * The student pressed Send: the comment counts as sent from that moment (the card says so), and goes to LinkedIn
+ * right away, or 13 to 17 seconds after the one before it when they send several in a row. Everything that can be
+ * known now is checked now (the words, today's allowance counting what is already on its way, one a week per author,
+ * the account), so a send that would be refused is refused at the tap, in plain words. postComment checks it all again
+ * when its time comes.
+ */
+export async function queueComment(
+  s: Services,
+  userId: string,
+  id: string,
+  raw: string,
+): Promise<QueueResult> {
+  const { db } = s;
+  const now = s.now();
+  const row = await loadRow(db, userId, id);
+  if (!row) return { ok: false, problem: 'That post is not on your list any more.' };
+  if (row.status === 'posted' || row.status === 'posting' || row.status === 'queued')
+    return { ok: true, row, delaySec: 0 };
+  if (row.status !== 'ready' && row.status !== 'failed')
+    return { ok: false, problem: 'That post is not waiting for a comment.', row };
+  const text = raw.replace(/\s+/g, ' ').trim();
+  if (!text) return { ok: false, problem: 'Write a comment first.', row };
+  if (text.length > COMMENT_MAX_CHARS)
+    return { ok: false, problem: "That is over LinkedIn's length limit.", row };
+  if (text.includes('{{')) return { ok: false, problem: 'Take the double braces out of the comment.', row };
+  if (!(await actionOn(db, 'sends'))) return { ok: false, problem: 'Sending is paused for now.', row };
+  const problem = accountProblem(await ownLinkedin(db, userId));
+  if (problem)
+    return {
+      ok: false,
+      problem:
+        problem === 'sign_in'
+          ? 'LinkedIn needs you to sign in again before Orbit can comment.'
+          : 'Connect LinkedIn in Settings first.',
+      row,
+    };
+  const tz = await userZone(db, userId);
+  const settings = await loadSettings(db, userId);
+  const [c] = await db.sql<{ today: number; first: Date | string | null; last: Date | string | null }>`
+    select count(*) filter (where (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz)
+                              or status in ('queued','posting'))::int as today,
+           min(posted_at_ts) filter (where status = 'posted') as first,
+           max(case when status in ('queued','posting') then coalesce(due_at, ${now}::timestamptz) else posted_at_ts end) as last
+      from orbit.comment_posts
+     where user_id = ${userId}::uuid and status in ('posted','queued','posting')`;
+  const allowed = allowedToday({
+    settingsCap: settings.dailyCap,
+    firstPostedAt: c?.first ? new Date(c.first) : null,
+    now,
+  });
+  if ((c?.today ?? 0) >= allowed)
+    return {
+      ok: false,
+      problem: `That's today's ${allowed}. More in a day is what gets accounts restricted, so this one waits for tomorrow.`,
+      row,
+    };
+  const [same] = await db.sql<{ n: number }>`
+    select count(*)::int as n from orbit.comment_posts
+     where user_id = ${userId}::uuid and id <> ${row.id}::uuid
+       and (status in ('queued','posting')
+            or (status = 'posted' and posted_at_ts > ${new Date(now.getTime() - COMMENT_CAPS.perAuthorDays * 86_400_000)}::timestamptz))
+       and ((${row.author_id}::text is not null and author_id = ${row.author_id}::text) or author_name = ${row.author_name})`;
+  if ((same?.n ?? 0) > 0)
+    return {
+      ok: false,
+      problem: 'You already commented on this person this week. One a week keeps it from looking like a bot.',
+      row,
+    };
+  const lastMs = c?.last ? new Date(c.last).getTime() : 0;
+  const spacing = SEND_SPACING_MS.min + Math.round(s.random() * (SEND_SPACING_MS.max - SEND_SPACING_MS.min));
+  const due = new Date(Math.max(now.getTime(), lastMs + spacing));
+  const claimed = await db.sql<{ id: string }>`
+    update orbit.comment_posts set status = 'queued', final = ${text}, due_at = ${due}::timestamptz, error = null
+     where id = ${row.id}::uuid and user_id = ${userId}::uuid and status in ('ready','failed')
+     returning id`;
+  if (!claimed[0]) return { ok: true, row: (await loadRow(db, userId, id))!, delaySec: 0 };
+  const delaySec = Math.max(0, Math.ceil((due.getTime() - now.getTime()) / 1000));
+  await s.queue.enqueue(
+    {
+      kind: 'comments.post',
+      userId,
+      payload: { id, by: 'user' },
+      dedupeKey: `comments.post.user:${id}:${due.getTime()}`,
+    },
+    { delaySec },
+  );
+  return { ok: true, row: (await loadRow(db, userId, id))!, delaySec };
 }
 
 /** When the next auto comment may go, given the last one's time. */

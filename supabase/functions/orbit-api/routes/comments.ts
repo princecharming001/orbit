@@ -3,13 +3,16 @@
  *
  *   /comments/list      {view?: 'feed' | 'ready' | 'posted' | 'skipped', cursor?, limit?} → CommentsListResponse (cards,
  *                       settings, counts, last look; the feed a page at a time with nextCursor)
- *   /comments/act       {id, act: 'post', text} → posts the comment from the student's LinkedIn, under every cap
+ *   /comments/act       {id, act: 'post', text} → sends the comment from the student's LinkedIn: it counts as sent at
+ *                       once (status queued) and goes out right away, or 13 to 17 seconds after the one before it
  *                       {id, act: 'dm', text} → a private message to the post's author (comments/dm.ts); once it went,
  *                       the author has a pipeline card
  *                       {id, act: 'skip'} | {id, act: 'restore'} | {id, act: 'copied', text} → {card, problem?}
  *   /comments/settings  {mode?, paused?, focus?, dailyCap?} → {settings}; turning Auto on gives the ready drafts their
  *                       times. A focus entry that does not read like words is refused (400 bad_focus) in plain words
  *   /comments/look      {} → {started, problem?}: a look now, a few a day
+ *   /comments/more      {} → CommentsMoreResponse: the feed's next few cards, written now from posts already found;
+ *                       when none are left, a look starts (within its daily budget) and `looking` says so
  *
  * Every route answers 404 `not_offered` while the feature is not offered (the owner's Launch switch or ORBIT_FEATURES)
  * to anyone but the owner, who can always try it.
@@ -18,13 +21,14 @@ import {
   COMMENT_CAPS,
   COMMENT_MAX_CHARS,
   type CommentsActResponse,
+  type CommentsMoreResponse,
   type CommentsSettingsResponse,
   cleanFocus,
   focusProblemWords,
 } from '@orbit/core/comments/index';
 import { sendDm, settleQueuedDms } from '../../_shared/comments/dm.ts';
-import { postComment } from '../../_shared/comments/post.ts';
-import { scheduleReady } from '../../_shared/comments/run.ts';
+import { queueComment } from '../../_shared/comments/post.ts';
+import { draftSome, scheduleReady } from '../../_shared/comments/run.ts';
 import {
   accountProblem,
   cardOf,
@@ -34,6 +38,7 @@ import {
   ownLinkedin,
   saveSettings,
 } from '../../_shared/comments/store.ts';
+import { loadUserRow } from '../../_shared/compose/context.ts';
 import { featureOffered } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
@@ -89,7 +94,7 @@ async function act(ctx: Ctx): Promise<Response> {
 
   if (b.act === 'post') {
     if (typeof b.text !== 'string') throw badRequest('text is the comment to post');
-    const r = await postComment(ctx.services(), userId, id, { by: 'user', text: b.text });
+    const r = await queueComment(ctx.services(), userId, id, b.text);
     return r.ok ? answer() : answer(r.problem);
   }
   if (b.act === 'dm') {
@@ -187,7 +192,47 @@ async function look(ctx: Ctx): Promise<Response> {
   return json(200, { started: true });
 }
 
+/** How many found posts /comments/more writes a comment for in one call (each is one call to the writer). */
+const MORE_AT_ONCE = 3;
+
+async function more(ctx: Ctx): Promise<Response> {
+  const userId = ctx.userId!;
+  const { db } = ctx;
+  const s = await loadSettings(db, userId);
+  if (s.paused) return json(200, { cards: [], looking: false } satisfies CommentsMoreResponse);
+  const services = ctx.services();
+  const done: string[] = [];
+  const [fresh] = await db.sql<{ n: number }>`
+    select count(*)::int as n from orbit.comment_posts where user_id = ${userId}::uuid and status = 'new'`;
+  if ((fresh?.n ?? 0) > 0) {
+    const user = await loadUserRow(db, userId);
+    await draftSome(services, userId, user, s.mode === 'auto', MORE_AT_ONCE, done);
+  }
+  const cards = [];
+  for (const id of done) {
+    const r = await loadRow(db, userId, id);
+    if (r?.status === 'ready' && r.draft) cards.push(cardOf(r));
+  }
+  if (cards.length) return json(200, { cards, looking: false } satisfies CommentsMoreResponse);
+  // nothing left to write: find more, unless a look ran a few minutes ago or LinkedIn needs attention
+  const now = ctx.now();
+  const recent = s.lastSourcedAt && now.getTime() - new Date(s.lastSourcedAt).getTime() < 10 * 60_000;
+  const [left] = await db.sql<{ n: number }>`
+    select count(*)::int as n from orbit.comment_posts where user_id = ${userId}::uuid and status = 'new'`;
+  if ((left?.n ?? 0) > 0) return json(200, { cards: [], looking: true } satisfies CommentsMoreResponse);
+  if (recent || accountProblem(await ownLinkedin(db, userId)))
+    return json(200, { cards: [], looking: false } satisfies CommentsMoreResponse);
+  await services.queue.enqueue({
+    kind: 'comments.look',
+    userId,
+    payload: { manual: true },
+    dedupeKey: `comments.look.manual:${userId}:${Math.floor(now.getTime() / 600_000)}`,
+  });
+  return json(200, { cards: [], looking: true } satisfies CommentsMoreResponse);
+}
+
 export const commentsRoutes: Record<string, Route> = {
+  '/comments/more': { method: 'POST', auth: true, run: gated(more) },
   '/comments/list': { method: 'POST', auth: true, run: gated(list) },
   '/comments/act': { method: 'POST', auth: true, run: gated(act) },
   '/comments/settings': { method: 'POST', auth: true, run: gated(settings) },

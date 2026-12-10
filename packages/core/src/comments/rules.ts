@@ -146,6 +146,8 @@ export interface JudgeOptions {
   ownName?: string;
   /** the student's own words for what to look for (adds to the score when a post matches) */
   focus?: string;
+  /** the companies the student wants (their goals): a post by someone there is worth a comment even when no one is hiring */
+  targets?: readonly string[];
 }
 
 const drop = (
@@ -192,7 +194,7 @@ export function summaryOf(text: string, ask: CommentAsk): string {
   return [hire + '.', tail[ask]].filter(Boolean).join(' ');
 }
 
-export function judgePost(c: CommentCandidate, o: JudgeOptions): CommentVerdict {
+function judgeHiring(c: CommentCandidate, o: JudgeOptions): CommentVerdict {
   const text = c.text.replace(/\s+/g, ' ').trim();
   const ask = askOf(text);
   const signals: CommentVerdict['signals'] = {};
@@ -277,11 +279,170 @@ export function judgePost(c: CommentCandidate, o: JudgeOptions): CommentVerdict 
     keep: true,
     score,
     ask,
+    kind: 'hiring',
     summary: summaryOf(text, ask),
     ...(company ? { company } : {}),
     ...(role ? { role } : {}),
     signals,
   };
+}
+
+// ---- someone at a company the student wants ---------------------------------------------------------------------
+
+/** A company name as compared: lower case, no punctuation, no "inc" or "the". */
+const companyKey = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\b(inc|llc|ltd|corp|corporation|co|company|the|group|plc|gmbh)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/**
+ * Which of the student's target companies a post's author works at: the one the search filtered on, else the first
+ * target their headline names ("PM at Stripe", "Recruiter @ Google DeepMind"). A target of two letters never matches.
+ */
+export function targetOf(c: CommentCandidate, targets: readonly string[] | undefined): string | undefined {
+  if (c.viaTarget) return c.viaTarget;
+  if (!targets?.length || !c.author.headline) return undefined;
+  const head = ` ${companyKey(c.author.headline)} `;
+  const named = headlineCompany(c.author.headline).company;
+  const namedKey = named ? companyKey(named) : '';
+  for (const t of targets) {
+    const k = companyKey(t);
+    if (k.length < 3) continue;
+    if (namedKey && (namedKey === k || namedKey.startsWith(`${k} `))) return t;
+    if (head.includes(` ${k} `)) return t;
+  }
+  return undefined;
+}
+
+/** Someone telling the world they want a job: never a post to comment on, whoever writes it. */
+const OPEN_TO_WORK =
+  /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking) (?:for )?(?:a |an |my )?(?:new )?(?:role|job|position|opportunit|internship)|\bcalling on my network\b|\bplease (?:refer|help me)|\bmy (?:last|final) day\b|\blaid off\b)/i;
+const SHIPPED =
+  /\b(launch(?:ed|ing)?|shipp?(?:ed|ing)|releas(?:ed|ing)|introduc(?:ed|ing)|announc(?:ed|ing)|built|building|open[- ]sourc(?:ed|ing)|rolled out|went live|now available|beta)\b/i;
+const EVENTISH =
+  /\b(event|conference|summit|talk|panel|keynote|webinar|meetup|hackathon|workshop|demo day|offsite)\b/i;
+const NEW_ROLE =
+  /\b(joined|joining|new role|new position|started (?:a |my )?(?:new )?(?:role|position|job)|first (?:day|week|month) at|promoted)\b/i;
+const LESSONS =
+  /\b(learned|learnings|lessons?|reflect(?:ing|ion)?|looking back|takeaways?|(?:one|two|three|\d+) years? (?:at|on|in))\b/i;
+
+/** One plain line for an insider's post: who they are and what it is about ("PM at Stripe, on a launch."). */
+export function insiderSummary(text: string, role: string | undefined, target: string): string {
+  const who = role ? `${role} at ${target}` : `Works at ${target}`;
+  const about = SHIPPED.test(text)
+    ? 'on something their team shipped'
+    : EVENTISH.test(text)
+      ? 'on an event'
+      : NEW_ROLE.test(text)
+        ? 'on starting a new role'
+        : LESSONS.test(text)
+          ? "on what they've learned"
+          : 'on their work';
+  return `${who}, ${about}.`;
+}
+
+/**
+ * Plan 46 v2: a post by someone at a company the student wants, about their work (a launch, their team, an event, what
+ * they learned, a new role). Kept even when nobody is hiring: a thoughtful comment there is how a student gets known
+ * before they ask. Dropped for the same reasons as any post (own, repost, old, crowded, bait), for company pages, and
+ * for anyone asking for a job.
+ */
+function judgeInsider(c: CommentCandidate, o: JudgeOptions, target: string): CommentVerdict {
+  const text = c.text.replace(/\s+/g, ' ').trim();
+  const ask = askOf(text);
+  const signals: CommentVerdict['signals'] = { target };
+  if (c.author.company) return drop('company_page', ask, signals);
+  if (text.length < COMMENT_CAPS.minInsiderChars) return drop('short', ask, signals);
+  if (OPEN_TO_WORK.test(text)) return drop('candidate', ask, signals);
+  if (BAIT.test(text)) return drop('bait', ask, signals);
+  const at = c.at ? new Date(c.at) : (postedAtFromActivityId(c.activityId) ?? undefined);
+  const ageDays = at ? (o.now.getTime() - at.getTime()) / DAY : undefined;
+  let score = 34 + 14;
+  if (SHIPPED.test(text)) {
+    score += 6;
+    signals.shipped = true;
+  }
+  if (TEAM_VOICE.test(text) || /\b(our team|my team|we)\b/i.test(text)) {
+    score += 4;
+    signals.teamVoice = true;
+  }
+  if (EARLY.test(text)) {
+    score += 6;
+    signals.early = true;
+  }
+  if (text.includes('?')) score += 2;
+  if (text.length >= 200 && text.length <= 1600) score += 4;
+  if (ageDays !== undefined) {
+    if (ageDays < 1) score += 10;
+    else if (ageDays < 3) score += 6;
+    else if (ageDays < 4.5) score += 2;
+    signals.ageDays = Math.round(ageDays * 10) / 10;
+  }
+  const n = c.comments ?? undefined;
+  if (n !== undefined) {
+    if (n <= 3) score += 10;
+    else if (n <= 10) score += 6;
+    else if (n <= 30) score += 2;
+    else score -= 6;
+    signals.comments = n;
+  }
+  if (c.reactions !== undefined && c.reactions >= 15) score += 3;
+  if (o.focus) {
+    const words = o.focus
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => w.length >= 4 && !companyKey(target).includes(w));
+    const hit = words.filter((w) => text.toLowerCase().includes(w));
+    if (hit.length) {
+      score += Math.min(8, hit.length * 4);
+      signals.focus = hit.join(' ');
+    }
+  }
+  const { role } = headlineCompany(c.author.headline);
+  score = Math.max(1, Math.min(96, Math.round(score)));
+  return {
+    keep: true,
+    score,
+    ask,
+    kind: 'insider',
+    summary: insiderSummary(text, role, target),
+    company: target,
+    ...(role ? { role } : {}),
+    signals,
+  };
+}
+
+/** Drops that an insider's post gets past: it need not hire, be early-career, or skip advice and news. */
+const INSIDER_OK: readonly CommentDrop[] = [
+  'no_signal',
+  'not_early_career',
+  'advice',
+  'candidate',
+  'stale',
+  'company_page',
+];
+
+/**
+ * The verdict on one post. Someone hiring for early-career roles is judged as before (and ranks higher at a target
+ * company); a post that is not that but comes from someone at a target company is judged as an insider's post.
+ */
+export function judgePost(c: CommentCandidate, o: JudgeOptions): CommentVerdict {
+  const target = targetOf(c, o.targets);
+  const h = judgeHiring(c, o);
+  if (h.keep) {
+    if (!target) return h;
+    return {
+      ...h,
+      score: Math.min(100, h.score + 15),
+      company: target,
+      signals: { ...h.signals, target },
+    };
+  }
+  if (target && h.drop && INSIDER_OK.includes(h.drop)) return judgeInsider(c, o, target);
+  return h;
 }
 
 /** Posts whose words are the same under different authors are copied spam: the keys that appear under 2 or more. */
@@ -332,5 +493,94 @@ export function searchesFor(
   if (f) out.push(`hiring intern 2027 ${f}`.slice(0, 120));
   for (let i = 0; out.length < n && i < COMMENT_SEARCHES.length; i++)
     out.push(COMMENT_SEARCHES[(look * n + i) % COMMENT_SEARCHES.length]!);
+  return out.slice(0, n);
+}
+
+// ---- the searches, v2 ---------------------------------------------------------------------------------------------
+
+/**
+ * One search a look runs. `authorCompany` holds LinkedIn company ids and `target` the company they stand for (set only
+ * then: a post that merely names a company is not by someone there).
+ */
+export interface CommentSearch {
+  keywords: string;
+  authorCompany?: string[];
+  authorKeywords?: string;
+  target?: string;
+  /** what the search is for, kept with each post it finds */
+  label: string;
+}
+
+/** "University of California, Berkeley" is Berkeley, "Stanford University" Stanford: the words alumni use. */
+export function schoolWord(school: string | undefined | null): string | undefined {
+  const t = (school ?? '').replace(/\s+/g, ' ').trim();
+  if (!t) return undefined;
+  const after = t.includes(',') ? t.split(',').pop()!.trim() : t;
+  const w = after
+    .replace(/\b(the|university|college|institute|school)\b( of)?/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return w.length >= 3 ? w : after;
+}
+
+/** The word for a role a student named, as people at a company write it in their posts. */
+function roleWord(roles: readonly string[]): string | undefined {
+  for (const r of roles) {
+    const t = r.toLowerCase();
+    if (/\b(pm|apm|product)\b/.test(t)) return 'product';
+    if (/\b(data|analytics|analyst)\b/.test(t)) return 'data';
+    if (/\b(machine learning|ml|ai)\b/.test(t)) return 'AI';
+    if (/\b(software|swe|engineer|developer|backend|frontend)\b/.test(t)) return 'engineering';
+    if (/\b(design|ux|ui)\b/.test(t)) return 'design';
+    if (/\b(research)\b/.test(t)) return 'research';
+    if (/\b(marketing|growth)\b/.test(t)) return 'marketing';
+    if (/\b(finance|banking|investment)\b/.test(t)) return 'finance';
+    if (/\b(consult|strategy)\b/.test(t)) return 'strategy';
+  }
+  return undefined;
+}
+
+const WORK_WORDS = 'team OR launched OR shipped OR building OR learned';
+const EARLY_WORDS = 'intern OR interns OR internship OR "new grad" OR "early career"';
+
+/**
+ * The searches for one look (plan 46 v2). The student's target companies first, one company per search and a new one
+ * each look: what people there say about their work, then whether their teams take interns. Then the student's
+ * school (alumni talking about internships and their teams), then one of the built-in hiring searches with their role.
+ * A company LinkedIn gave no id for is searched by its name in the words instead.
+ */
+export function planSearches(o: {
+  look: number;
+  companies: readonly { name: string; id?: string }[];
+  school?: string | null;
+  roles?: readonly string[];
+  focus?: string;
+  n?: number;
+}): CommentSearch[] {
+  const n = o.n ?? COMMENT_CAPS.searchesPerLook;
+  const out: CommentSearch[] = [];
+  const role = roleWord([...(o.roles ?? []), ...(o.focus ?? '').split(',')]);
+  const work = role ? `${role} OR ${WORK_WORDS}` : WORK_WORDS;
+  const cos = o.companies.filter((c) => c.name.trim());
+  const at = (i: number) => cos[(Math.abs(o.look) * 2 + i) % cos.length]!;
+  const byCompany = (c: { name: string; id?: string }, words: string, label: string): CommentSearch =>
+    c.id
+      ? { keywords: words, authorCompany: [c.id], target: c.name, label }
+      : { keywords: `"${c.name}" ${words.split(' OR ')[0]}`, label };
+  if (cos.length) {
+    out.push(byCompany(at(0), work, 'insider'));
+    out.push(byCompany(cos.length > 1 ? at(1) : at(0), EARLY_WORDS, 'insider_early'));
+  }
+  const school = schoolWord(o.school);
+  if (school && out.length < n)
+    out.push({
+      keywords: 'intern OR internship OR hiring OR "my team"',
+      authorKeywords: school,
+      label: 'alumni',
+    });
+  for (const q of searchesFor(o.look, o.focus, n)) {
+    if (out.length >= n) break;
+    out.push({ keywords: q, label: 'hiring' });
+  }
   return out.slice(0, n);
 }

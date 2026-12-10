@@ -19,7 +19,7 @@ import {
 import { z } from 'zod/v4';
 import { type Claude, makeFence } from '../claude.ts';
 
-export const COMMENT_PROMPT_VERSION = 'comment-write-v2';
+export const COMMENT_PROMPT_VERSION = 'comment-write-v3';
 /** what the writer is asked for: under the hard limit, so a small edit still fits a connection note */
 const DM_TARGET_CHARS = 260;
 const POST_CHARS = 1800;
@@ -44,7 +44,18 @@ export interface CommentWords {
   note?: 'no_writer' | 'writer_failed' | 'not_usable' | 'no_fit';
 }
 
-export function commentSystem(first: string, ask: CommentAsk, rule: string): string {
+/**
+ * `insider`: the post is by someone at a company the student wants, about their own work (a launch, their team, an
+ * event, what they learned), and nobody is hiring in it. The comment engages with the work and never asks for a job.
+ */
+export function commentSystem(
+  first: string,
+  ask: CommentAsk,
+  rule: string,
+  kind: 'hiring' | 'insider' = 'hiring',
+  company?: string,
+): string {
+  if (kind === 'insider') return insiderSystem(first, ask, rule, company);
   const askLine: Record<CommentAsk, string> = {
     dm: `The post asks readers to DM the poster. ${first} will do that separately, so the comment may end by saying ${first} will send a DM, but never says it has been sent.`,
     refer: `The post offers referrals. ${first} will send a message separately, so the comment may say ${first} will send a message, but never says it has been sent.`,
@@ -71,6 +82,29 @@ export function commentSystem(first: string, ask: CommentAsk, rule: string): str
   ].join('\n');
 }
 
+function insiderSystem(first: string, ask: CommentAsk, rule: string, company?: string): string {
+  const at = company ? ` at ${company}` : '';
+  return [
+    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+    'The comment:',
+    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
+    '- engages with the substance: picks one specific thing the post says (a decision, a number, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one sharp question the author would enjoy answering, never one the post already answers;',
+    '- would make no sense under any other post;',
+    `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
+    `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says ${first} wants to work there: the comment is about their work, and that is what makes it remembered;`,
+    `- sounds like a curious student typing under a post: casual, contractions, two or three short sentences;`,
+    '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
+    '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
+    '- matches <voice> for contractions and sentence length; the opener must differ from <recent>.',
+    ask === 'comment' ? 'The post asks readers to comment: answer its question with substance.' : '',
+    'If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.',
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    rule,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export async function writeComment(
   claude: Pick<Claude, 'configured' | 'structured'>,
   o: {
@@ -85,13 +119,17 @@ export async function writeComment(
     ask: CommentAsk;
     /** the student's last comments, newest first */
     recent: string[];
+    /** hiring (the default) or insider: someone at a target company writing about their work */
+    kind?: 'hiring' | 'insider';
+    /** the target company an insider works at */
+    company?: string | null;
   },
 ): Promise<CommentWords> {
   if (!claude.configured) return { note: 'no_writer' };
   const fence = makeFence();
   const r = await claude.structured({
     task: 'comment_write',
-    system: commentSystem(o.studentFirstName, o.ask, fence.rule),
+    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? 'hiring', o.company ?? undefined),
     user: [
       `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
       `<voice>\n${o.voice}\n</voice>`,

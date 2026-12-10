@@ -12886,8 +12886,8 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
      limit ${limit}::int`;
   let rows = await pick2(!!opts.replies);
   if (opts.replies && rows.length < limit) {
-    const more2 = await pick2(false);
-    rows = [...rows, ...more2.filter((m) => !rows.some((r) => r.id === m.id))].slice(0, limit);
+    const more3 = await pick2(false);
+    rows = [...rows, ...more3.filter((m) => !rows.some((r) => r.id === m.id))].slice(0, limit);
   }
   const ids = [...new Set(rows.flatMap((r) => r.to_person_ids ?? []))];
   const names = ids.length ? await s.db.sql`
@@ -21916,8 +21916,10 @@ var COMMENT_CAPS = {
   maxPostComments: 100,
   /** the shortest post text that can be judged */
   minPostChars: 40,
+  /** an insider's post (someone at a target company, nobody hiring) needs a little more to comment on */
+  minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
-  searchesPerLook: 3,
+  searchesPerLook: 4,
   looksPerDay: 3,
   draftsPerLook: 6,
   /** a ready post nobody acted on goes stale after this many days */
@@ -21937,12 +21939,16 @@ function nextGap(random = Math.random) {
 // packages/core/src/comments/checks.ts
 var COMMENT_MIN_WORDS = 8;
 var COMMENT_MAX_WORDS = 70;
+var COMMENT_TARGET_WORDS = 45;
 var COMMENT_MAX_CHARS = 1250;
 var COMMENT_DM_MAX_CHARS = 300;
 var EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F2FF}]/u;
 var PRAISE = /\b(great post|love this|inspiring|insightful|thanks for sharing|thank you for sharing|amazing opportunity|incredible opportunity|fantastic opportunity|exciting opportunity|dream (?:job|company|role)|passionate about|perfect fit|would love the opportunity|i(?:'|’)?d love the opportunity|excited to apply|very interested|highly interested|great initiative|congrats)\b/i;
 var FALSE_CLAIM = /\b(i (?:have |already |just )?(?:applied|sent (?:you )?(?:my|a)|messaged|dm(?:'|’)?d|dmed|emailed|submitted|reached out)|i was referred|my application|i(?:'|’)?ve applied|i(?:'|’)?ve sent)\b/i;
 var PROMISE = /\b(i(?:'|’)?ll|i will|let me)\s+(?:send|dm|message|drop|share|email)\b/i;
+function tidyComment(text6) {
+  return text6.replace(/^["“”'`]+|["“”'`]+$/g, "").replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\.{2,}/g, ".").replace(/\s+/g, " ").trim();
+}
 var commentWords = (s) => s.split(/\s+/).filter(Boolean).length;
 function commentProblems(text6, o = {}) {
   const out = [];
@@ -21963,6 +21969,30 @@ function commentProblems(text6, o = {}) {
   if (FALSE_CLAIM.test(t)) out.push("says the student did something they have not done");
   if (PROMISE.test(t) && o.ask !== "dm" && o.ask !== "refer")
     out.push("promises a message the post did not ask for");
+  return out;
+}
+function invented(comment2, known) {
+  const k = known.toLowerCase();
+  const found = comment2.match(
+    /\b(?:19|20)\d{2}\b|\b\d+(?:\.\d+)?\s?%|\bgpa\s*(?:of\s*)?\d(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:k|m|years?|months?|projects?|interns?hips?|users|stars)\b/gi
+  ) ?? [];
+  return found.filter((f2) => !k.includes(f2.toLowerCase()));
+}
+function tidyDm(text6) {
+  return text6.replace(/^["“”'`]+|["“”'`]+$/g, "").replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\.{2,}/g, ".").replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+}
+function dmProblems(text6) {
+  const out = [];
+  const t = text6.trim();
+  if (commentWords(t) < 6) out.push("too short to say anything");
+  if (t.length > COMMENT_DM_MAX_CHARS) out.push("over the 300 characters a connection note allows");
+  if (/[—–]/.test(t)) out.push("has a dash");
+  if (t.includes("!")) out.push("has an exclamation mark");
+  if (EMOJI.test(t)) out.push("has an emoji");
+  if (/https?:\/\/|www\./i.test(t)) out.push("has a link");
+  if (/\{\{|\[ASK USER/i.test(t)) out.push("has a blank to fill in");
+  if (PRAISE.test(t)) out.push("uses a stock phrase");
+  if (FALSE_CLAIM.test(t)) out.push("says the student did something they have not done");
   return out;
 }
 
@@ -26865,9 +26895,9 @@ function peopleQueries(ask3, filters, relax = {}) {
     return out.slice(0, 3);
   }
   const said = (ask3 ?? "").replace(/\s+/g, " ").trim();
-  const more2 = !!said && (!described || !covers(described, said));
-  if (!(more2 && telling(described) <= 1)) add4(described);
-  if (more2) {
+  const more3 = !!said && (!described || !covers(described, said));
+  if (!(more3 && telling(described) <= 1)) add4(described);
+  if (more3) {
     const place = !relax.place && f2.places?.length && !mentions(said, f2.places[0]) ? ` in ${f2.places[0]}` : "";
     const school = f2.schools?.length && !mentions(said, f2.schools[0]) ? ` who studied at ${f2.schools[0]}` : "";
     add4(`${said}${school}${place}`);
@@ -29048,6 +29078,8 @@ function cardOf(r) {
       ...r.author_headline ? { headline: r.author_headline } : {},
       ...r.author_photo ? { photo: r.author_photo } : {}
     },
+    ...r.media?.length ? { media: r.media } : {},
+    ...r.kind ? { kind: r.kind } : {},
     ask: r.signals.ask ?? "none",
     summary: r.summary ?? "",
     body: r.body,
@@ -29076,7 +29108,7 @@ function cardOf(r) {
 var roleOf = (r) => r.signals.role;
 var VIEW = {
   ready: ["ready", "posting", "failed"],
-  posted: ["posted"],
+  posted: ["posted", "queued"],
   skipped: ["skipped", "expired"]
 };
 var FEED_PAGE = 12;
@@ -29120,7 +29152,8 @@ async function listCards(db2, userId, view2, now, page2 = {}) {
     rows = await db2.sql`
       select * from orbit.comment_posts
        where user_id = ${userId}::uuid and status = any(${VIEW[view2]}::text[])
-       order by case when status = 'posted' then posted_at_ts end desc nulls last,
+       order by case when status = 'queued' then 0 else 1 end,
+                case when status = 'posted' then posted_at_ts end desc nulls last,
                 case when status in ('ready','posting','failed') then score end desc nulls last,
                 created_at desc
        limit 60`;
@@ -29130,8 +29163,10 @@ async function listCards(db2, userId, view2, now, page2 = {}) {
     select count(*) filter (where status in ('ready','posting','failed'))::int as ready,
            count(*) filter (where status in ('ready','posting','failed') and draft is not null)::int as drafted,
            count(*) filter (where status in ('skipped','expired'))::int as skipped,
-           count(*) filter (where status = 'posted')::int as posted,
-           count(*) filter (where status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
+           count(*) filter (where status = 'new')::int as fresh,
+           count(*) filter (where status in ('posted','queued'))::int as posted,
+           count(*) filter (where status = 'queued'
+                              or (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz))::int as today,
            min(posted_at_ts) filter (where status = 'posted') as first
       from orbit.comment_posts where user_id = ${userId}::uuid`;
   const allowed = allowedToday({
@@ -29153,6 +29188,7 @@ async function listCards(db2, userId, view2, now, page2 = {}) {
       focusSet: !!settings5.focusSet
     },
     ...next ? { nextCursor: next } : {},
+    ...view2 === "feed" && !next && (c?.fresh ?? 0) > 0 ? { refilling: true } : {},
     counts: {
       ready: c?.ready ?? 0,
       drafted: c?.drafted ?? 0,
@@ -29378,7 +29414,16 @@ var searchAuthorSchema = z.looseObject({
   is_company: z.boolean().nullish(),
   type: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   picture_url: z.string().nullish()
+});
+var attachmentSchema = z.looseObject({
+  type: z.string().nullish(),
+  url: z.string().nullish(),
+  thumbnail: z.string().nullish(),
+  unavailable: z.boolean().nullish(),
+  sticker: z.boolean().nullish(),
+  size: z.looseObject({ width: z.number().nullish(), height: z.number().nullish() }).nullish()
 });
 var count = z.union([z.number(), z.string(), z.null()]).nullish();
 var searchedPostSchema = z.looseObject({
@@ -29391,6 +29436,7 @@ var searchedPostSchema = z.looseObject({
   created_at: z.string().nullish(),
   is_repost: z.boolean().nullish(),
   author: searchAuthorSchema.nullish(),
+  attachments: z.array(attachmentSchema).nullish(),
   reaction_counter: count,
   comment_counter: count,
   comments_counter: count,
@@ -29407,6 +29453,35 @@ var num3 = (v) => {
   return typeof n === "number" && Number.isFinite(n) && n >= 0 ? Math.round(n) : void 0;
 };
 var photoOf = (u2) => u2 && /^https:\/\//.test(u2) && u2.length <= 1e3 ? u2 : void 0;
+var idsSchema = z.looseObject({
+  items: z.array(
+    z.looseObject({
+      id: z.union([z.string(), z.number()]).nullish(),
+      title: z.string().nullish(),
+      name: z.string().nullish()
+    })
+  ).default([])
+});
+function mediaOf(list12) {
+  const out = [];
+  for (const a of list12 ?? []) {
+    if (a.unavailable || a.sticker) continue;
+    const t = (a.type ?? "").toLowerCase();
+    const video = t === "video" || t === "vid";
+    const image = t === "img" || t === "image" || t === "photo";
+    if (!video && !image) continue;
+    const url = photoOf(video ? a.thumbnail ?? void 0 : a.url ?? void 0);
+    if (!url) continue;
+    out.push({
+      type: video ? "video" : "image",
+      url,
+      ...a.size?.width ? { width: a.size.width } : {},
+      ...a.size?.height ? { height: a.size.height } : {}
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
 var commentsSchema = z.looseObject({
   items: z.array(z.looseObject({ text: z.string().nullish() })).default([])
 });
@@ -29416,11 +29491,11 @@ function createUnipileWarmup(opts) {
   const configured2 = !!opts.apiKey && !!opts.baseUrl;
   const base2 = trimBase(opts.baseUrl ?? "");
   const timeoutMs = opts.timeoutMs ?? 2e4;
-  const fail2 = (kind, message, more2 = {}) => ({
+  const fail2 = (kind, message, more3 = {}) => ({
     ok: false,
     kind,
     message: `unipile: ${message}`,
-    ...more2
+    ...more3
   });
   async function blocked(accountId, target) {
     if (!configured2) return fail2("unconfigured", "no API key or base URL configured");
@@ -29476,19 +29551,19 @@ function createUnipileWarmup(opts) {
     } catch {
       await res.body?.cancel().catch(() => void 0);
     }
-    const more2 = { status: res.status, ...type ? { type } : {} };
-    if (res.status === 401 || res.status === 403) return fail2("account", `${res.status}`, more2);
-    if (res.status === 404) return fail2("not_found", "404", more2);
-    if (res.status === 429) return fail2("rate_limited", "429", more2);
+    const more3 = { status: res.status, ...type ? { type } : {} };
+    if (res.status === 401 || res.status === 403) return fail2("account", `${res.status}`, more3);
+    if (res.status === 404) return fail2("not_found", "404", more3);
+    if (res.status === 429) return fail2("rate_limited", "429", more3);
     if (res.status === 422) {
-      if (type === "errors/invalid_post") return fail2("not_found", "422 invalid post", more2);
+      if (type === "errors/invalid_post") return fail2("not_found", "422 invalid post", more3);
       if (type === "errors/invalid_account" || type === "errors/disconnected_account")
-        return fail2("account", "422", more2);
-      if (type === "errors/limit_exceeded") return fail2("rate_limited", "422 limit exceeded", more2);
-      return fail2("refused", "422", more2);
+        return fail2("account", "422", more3);
+      if (type === "errors/limit_exceeded") return fail2("rate_limited", "422 limit exceeded", more3);
+      return fail2("refused", "422", more3);
     }
-    if (res.status >= 500) return fail2("unavailable", `${res.status}`, { ...more2, ambiguous: sent });
-    return fail2("refused", `${res.status}`, more2);
+    if (res.status >= 500) return fail2("unavailable", `${res.status}`, { ...more3, ambiguous: sent });
+    return fail2("refused", `${res.status}`, more3);
   }
   const id = (s) => encodeURIComponent(s);
   return {
@@ -29589,7 +29664,13 @@ function createUnipileWarmup(opts) {
             api: "classic",
             category: "posts",
             keywords: o.keywords,
-            sort_by: "date",
+            sort_by: o.sort === "relevance" ? "relevance" : "date",
+            ...o.authorCompany?.length || o.authorKeywords ? {
+              author: {
+                ...o.authorCompany?.length ? { company: o.authorCompany.slice(0, 10) } : {},
+                ...o.authorKeywords ? { keywords: o.authorKeywords } : {}
+              }
+            } : {},
             ...o.within ? {
               date_posted: o.within === "day" ? "past_day" : o.within === "week" ? "past_week" : "past_month"
             } : {}
@@ -29616,107 +29697,73 @@ function createUnipileWarmup(opts) {
           ...reacted !== void 0 ? { reactions: reacted } : num3(it.reaction_counter) !== void 0 ? { reactions: num3(it.reaction_counter) } : {},
           ...num3(it.comment_counter ?? it.comments_counter) !== void 0 ? { comments: num3(it.comment_counter ?? it.comments_counter) } : {},
           isRepost: it.is_repost === true,
+          ...mediaOf(it.attachments).length ? { media: mediaOf(it.attachments) } : {},
           author: {
             ...a?.id !== null && a?.id !== void 0 ? { id: String(a.id) } : {},
             ...name ? { name } : {},
             ...a?.public_identifier ? { slug: a.public_identifier } : {},
             ...a?.headline || a?.description ? { headline: a.headline ?? a.description } : {},
             ...a?.profile_url ? { url: a.profile_url } : {},
-            ...photoOf(a?.profile_picture_url ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.picture_url) } : {},
+            ...photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) } : {},
             ...a?.is_company === true || a?.type === "company" || a?.type === "organization" ? { company: true } : {}
           }
         });
       }
       const next = p2.data.cursor ?? p2.data.next_cursor;
       return { ok: true, value: { posts, ...next ? { cursor: next } : {} } };
+    },
+    async searchIds(accountId, type, keywords) {
+      const no2 = await blocked(accountId);
+      if (no2) return no2;
+      const r = await call(
+        `/api/v1/linkedin/search/parameters${query({ account_id: accountId, type, keywords: keywords.slice(0, 80), limit: 5 })}`,
+        { method: "GET" }
+      );
+      if (!r.ok) return r;
+      const p2 = idsSchema.safeParse(r.body);
+      if (!p2.success) return fail2("invalid", "unexpected search parameters");
+      return {
+        ok: true,
+        value: p2.data.items.filter((x) => x.id !== null && x.id !== void 0 && (x.title ?? x.name)).map((x) => ({ id: String(x.id), name: x.title ?? x.name }))
+      };
     }
   };
 }
 
 // supabase/functions/_shared/comments/post.ts
-function commentsClient(s) {
-  return createUnipileWarmup({
-    fetch: s.fetch,
-    apiKey: s.env.unipileKey,
-    baseUrl: s.env.unipileBase,
-    gate: switchGate(s.db, "unipile_reads"),
-    targetTake: s.targetTake
-  });
-}
-async function countCall(db2, accountId, kind) {
-  await db2.sql`select public.orbit_linkedin_calls_add(${accountId}, ${kind}, 'comments', 1, 0, 0)`.catch(
-    () => void 0
-  );
-}
-var MANUAL_FLOOR_MS = 6e4;
+var SEND_SPACING_MS = { min: 13e3, max: 17e3 };
 var TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
-var failWords = (f2) => {
-  if (f2.kind === "account") return "LinkedIn needs you to sign in again before Orbit can comment.";
-  if (f2.kind === "rate_limited") return "LinkedIn asked Orbit to slow down. Try again in a while.";
-  if (f2.kind === "not_found") return "That post is not there any more.";
-  if (f2.kind === "off") return "LinkedIn actions are paused for now.";
-  if (f2.kind === "unconfigured") return "LinkedIn is not set up on this copy of Orbit.";
-  if (f2.kind === "unavailable") return "LinkedIn did not answer. Orbit will check before trying again.";
-  return "LinkedIn would not take that comment.";
-};
-async function postComment(s, userId, id, o) {
+async function queueComment(s, userId, id, raw) {
   const { db: db2 } = s;
   const now = s.now();
   const row = await loadRow(db2, userId, id);
-  if (!row) return { ok: false, problem: "That post is not on your list any more.", final: true };
-  if (row.status === "posted") return { ok: true, row };
-  if (row.status === "posting") return { ok: false, problem: "That comment is being posted.", row };
+  if (!row) return { ok: false, problem: "That post is not on your list any more." };
+  if (row.status === "posted" || row.status === "posting" || row.status === "queued")
+    return { ok: true, row, delaySec: 0 };
   if (row.status !== "ready" && row.status !== "failed")
-    return { ok: false, problem: "That post is not waiting for a comment.", row, final: true };
-  const text6 = (o.text ?? row.draft ?? "").replace(/\s+/g, " ").trim();
-  if (!text6) return { ok: false, problem: "There is no comment to post yet.", row };
+    return { ok: false, problem: "That post is not waiting for a comment.", row };
+  const text6 = raw.replace(/\s+/g, " ").trim();
+  if (!text6) return { ok: false, problem: "Write a comment first.", row };
   if (text6.length > COMMENT_MAX_CHARS)
     return { ok: false, problem: "That is over LinkedIn's length limit.", row };
   if (text6.includes("{{")) return { ok: false, problem: "Take the double braces out of the comment.", row };
-  const ask3 = row.signals.ask ?? "none";
-  if (o.by === "auto") {
-    if (text6 !== (row.draft ?? "") || commentProblems(text6, { ask: ask3 }).length > 0)
-      return { ok: false, problem: "That draft needs the student to read it.", row, final: true };
-  }
-  if (!await actionOn(db2, "sends") || o.by === "auto" && !await actionOn(db2, "auto_sends"))
-    return {
-      ok: false,
-      problem: "Sending is paused for now.",
-      row,
-      retryAt: new Date(now.getTime() + 15 * 6e4)
-    };
-  const acct = await ownLinkedin(db2, userId);
-  const problem = accountProblem(acct);
+  if (!await actionOn(db2, "sends")) return { ok: false, problem: "Sending is paused for now.", row };
+  const problem = accountProblem(await ownLinkedin(db2, userId));
   if (problem)
     return {
       ok: false,
       problem: problem === "sign_in" ? "LinkedIn needs you to sign in again before Orbit can comment." : "Connect LinkedIn in Settings first.",
       row
     };
-  const accountId = acct.accountId;
-  const born = row.posted_at ? new Date(row.posted_at) : new Date(row.created_at);
-  if (now.getTime() - born.getTime() > TOO_OLD_DAYS * 864e5) {
-    await db2.sql`update orbit.comment_posts set status = 'expired', skip_reason = 'old' where id = ${row.id}::uuid and status in ('ready','failed')`;
-    return {
-      ok: false,
-      problem: "That post is too old for a comment now.",
-      row: await loadRow(db2, userId, id),
-      final: true
-    };
-  }
   const tz = await userZone(db2, userId);
   const settings5 = await loadSettings(db2, userId);
-  if (o.by === "auto") {
-    const hour = localParts(now, validZone(tz) ?? tz).hour;
-    if (hour < COMMENT_CAPS.workStartHour || hour >= COMMENT_CAPS.workEndHour) {
-      const next = new Date(now.getTime() + 20 * 6e4);
-      return { ok: false, problem: "Outside working hours.", row, retryAt: next };
-    }
-  }
   const [c] = await db2.sql`
-    select count(*) filter (where posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
-           min(posted_at_ts) as first, max(posted_at_ts) as last
-      from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted'`;
+    select count(*) filter (where (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz)
+                              or status in ('queued','posting'))::int as today,
+           min(posted_at_ts) filter (where status = 'posted') as first,
+           max(case when status in ('queued','posting') then coalesce(due_at, ${now}::timestamptz) else posted_at_ts end) as last
+      from orbit.comment_posts
+     where user_id = ${userId}::uuid and status in ('posted','queued','posting')`;
   const allowed = allowedToday({
     settingsCap: settings5.dailyCap,
     firstPostedAt: c?.first ? new Date(c.first) : null,
@@ -29725,90 +29772,40 @@ async function postComment(s, userId, id, o) {
   if ((c?.today ?? 0) >= allowed)
     return {
       ok: false,
-      problem: `You have reached today's limit of ${allowed} comments. Posting more in a day is what gets accounts restricted. The rest wait for tomorrow.`,
-      row,
-      retryAt: new Date(dayStart(now, tz).getTime() + 26 * 36e5)
+      problem: `That's today's ${allowed}. More in a day is what gets accounts restricted, so this one waits for tomorrow.`,
+      row
     };
-  const lastMs = c?.last ? new Date(c.last).getTime() : 0;
-  const floor = o.by === "auto" ? COMMENT_CAPS.minGapSeconds * 1e3 : MANUAL_FLOOR_MS;
-  if (now.getTime() - lastMs < floor)
-    return {
-      ok: false,
-      problem: "You just posted one. Wait a few minutes between comments.",
-      row,
-      retryAt: new Date(lastMs + nextGap(s.random))
-    };
-  const [recent] = await db2.sql`
+  const [same] = await db2.sql`
     select count(*)::int as n from orbit.comment_posts
-     where user_id = ${userId}::uuid and status = 'posted' and id <> ${row.id}::uuid
-       and posted_at_ts > ${new Date(now.getTime() - COMMENT_CAPS.perAuthorDays * 864e5)}::timestamptz
+     where user_id = ${userId}::uuid and id <> ${row.id}::uuid
+       and (status in ('queued','posting')
+            or (status = 'posted' and posted_at_ts > ${new Date(now.getTime() - COMMENT_CAPS.perAuthorDays * 864e5)}::timestamptz))
        and ((${row.author_id}::text is not null and author_id = ${row.author_id}::text) or author_name = ${row.author_name})`;
-  if ((recent?.n ?? 0) > 0)
+  if ((same?.n ?? 0) > 0)
     return {
       ok: false,
       problem: "You already commented on this person this week. One a week keeps it from looking like a bot.",
-      row,
-      final: o.by === "auto"
+      row
     };
+  const lastMs = c?.last ? new Date(c.last).getTime() : 0;
+  const spacing = SEND_SPACING_MS.min + Math.round(s.random() * (SEND_SPACING_MS.max - SEND_SPACING_MS.min));
+  const due2 = new Date(Math.max(now.getTime(), lastMs + spacing));
   const claimed = await db2.sql`
-    update orbit.comment_posts set status = 'posting', attempts = attempts + 1
+    update orbit.comment_posts set status = 'queued', final = ${text6}, due_at = ${due2}::timestamptz, error = null
      where id = ${row.id}::uuid and user_id = ${userId}::uuid and status in ('ready','failed')
-     returning id, attempts, error`;
-  if (!claimed[0]) return { ok: false, problem: "That comment is being posted.", row };
-  const engage = o.engage ?? commentsClient(s);
-  const finish = async (patch) => {
-    await db2.sql`
-      update orbit.comment_posts
-         set status = ${patch.status}, final = coalesce(${patch.final ?? null}, final),
-             comment_id = coalesce(${patch.commentId ?? null}, comment_id),
-             error = ${patch.error ?? null}, skip_reason = coalesce(${patch.skip ?? null}, skip_reason),
-             posted_at_ts = case when ${patch.status} = 'posted' then ${now}::timestamptz else posted_at_ts end,
-             due_at = ${patch.due ?? null}::timestamptz
-       where id = ${row.id}::uuid and user_id = ${userId}::uuid`;
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, ${o.by === "auto" ? "agent" : "user"}, 'comments.post', 'comment_posts', ${row.id},
-              ${{ status: patch.status, chars: text6.length, edited: text6 !== (row.draft ?? ""), error: patch.error ?? null }}::jsonb)`;
-    return await loadRow(db2, userId, id);
-  };
-  if (row.error === "unsure") {
-    const there = await engage.hasComment(accountId, row.post_id, text6);
-    await countCall(db2, accountId, "comments_read");
-    if (there.ok && there.value) return { ok: true, row: await finish({ status: "posted", final: text6 }) };
-    if (!there.ok && there.kind !== "not_found") {
-      const r2 = await finish({ status: "failed", error: "unsure" });
-      return { ok: false, problem: failWords(there), row: r2 };
-    }
-  }
-  const r = await engage.comment(accountId, row.post_id, text6);
-  await countCall(db2, accountId, "comment");
-  if (r.ok)
-    return {
-      ok: true,
-      row: await finish({
-        status: "posted",
-        final: text6,
-        ...r.value.commentId ? { commentId: r.value.commentId } : {}
-      })
-    };
-  if (r.kind === "not_found") {
-    const gone = await finish({ status: "expired", skip: "post_gone" });
-    return { ok: false, problem: failWords(r), row: gone, final: true };
-  }
-  if (r.kind === "account" || r.kind === "off" || r.kind === "unconfigured" || r.kind === "rate_limited") {
-    const back2 = await finish({ status: "ready" });
-    return { ok: false, problem: failWords(r), row: back2, retryAt: new Date(now.getTime() + 60 * 6e4) };
-  }
-  const after = await finish({
-    status: "failed",
-    error: r.ambiguous ? "unsure" : `refused:${r.type ?? r.status ?? "x"}`.slice(0, 80)
-  });
-  return {
-    ok: false,
-    problem: failWords(r),
-    row: after,
-    final: !r.ambiguous && (claimed[0].attempts ?? 1) >= COMMENT_CAPS.maxAttempts
-  };
+     returning id`;
+  if (!claimed[0]) return { ok: true, row: await loadRow(db2, userId, id), delaySec: 0 };
+  const delaySec = Math.max(0, Math.ceil((due2.getTime() - now.getTime()) / 1e3));
+  await s.queue.enqueue(
+    {
+      kind: "comments.post",
+      userId,
+      payload: { id, by: "user" },
+      dedupeKey: `comments.post.user:${id}:${due2.getTime()}`
+    },
+    { delaySec }
+  );
+  return { ok: true, row: await loadRow(db2, userId, id), delaySec };
 }
 function nextAutoSlot(now, lastAt, random) {
   const earliest = lastAt ? lastAt.getTime() + nextGap(random) : now.getTime() + 6e4;
@@ -29817,6 +29814,10 @@ function nextAutoSlot(now, lastAt, random) {
 
 // supabase/functions/_shared/comments/write.ts
 import { z as z8 } from "npm:zod@3.25.76/v4";
+var DM_TARGET_CHARS = 260;
+var POST_CHARS = 1800;
+var STUDENT_CHARS = 2200;
+var RECENT_SEEN = 8;
 var schema = z8.object({
   /** true when no line the student gave fits this post */
   skip: z8.boolean(),
@@ -29824,8 +29825,155 @@ var schema = z8.object({
   /** the private message to the author; an older answer without one still gives its comment */
   dm: z8.string().optional()
 });
+function commentSystem(first, ask3, rule, kind = "hiring", company) {
+  if (kind === "insider") return insiderSystem(first, ask3, rule, company);
+  const askLine = {
+    dm: `The post asks readers to DM the poster. ${first} will do that separately, so the comment may end by saying ${first} will send a DM, but never says it has been sent.`,
+    refer: `The post offers referrals. ${first} will send a message separately, so the comment may say ${first} will send a message, but never says it has been sent.`,
+    apply: `The post points to an application link. The comment is about the role, never the link, and does not say ${first} has applied.`,
+    comment: `The post asks readers to comment. The comment answers it with substance, not just a word of interest.`,
+    none: "The post asks for nothing in particular."
+  };
+  return [
+    `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
+    "The comment:",
+    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
+    `- names something specific the post says (the team, the problem, the role, the stack) so it would make no sense under any other post;`,
+    `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on this post; never invents a project, grade, company, number or year;`,
+    "- may ask one real question about the work, the kind the poster would enjoy answering (what the first month looks like, what the team is stuck on), never one the post already answers;",
+    `- sounds like a student typing under a post, not a cover letter: casual, contractions, two or three short sentences. It is often the first thing the poster sees from ${first}, and a later message will point back to it, so it should be worth remembering;`,
+    '- no flattery and no stock phrases: never "great post", "love this", "excited", "passionate", "dream company", "perfect fit", "thanks for sharing", "I would love the opportunity", "this is a great opportunity", and never a bare "interested" as its point;',
+    `- never says ${first} applied, was referred, or already messaged anyone;`,
+    "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
+    "- matches <voice> for contractions and sentence length; the opener must differ from <recent>.",
+    askLine[ask3],
+    `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    rule
+  ].join("\n");
+}
+function insiderSystem(first, ask3, rule, company) {
+  const at2 = company ? ` at ${company}` : "";
+  return [
+    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at2}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+    "The comment:",
+    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
+    "- engages with the substance: picks one specific thing the post says (a decision, a number, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one sharp question the author would enjoy answering, never one the post already answers;",
+    "- would make no sense under any other post;",
+    `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
+    `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says ${first} wants to work there: the comment is about their work, and that is what makes it remembered;`,
+    `- sounds like a curious student typing under a post: casual, contractions, two or three short sentences;`,
+    '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
+    "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
+    "- matches <voice> for contractions and sentence length; the opener must differ from <recent>.",
+    ask3 === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
+    "If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.",
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    rule
+  ].filter(Boolean).join("\n");
+}
+async function writeComment(claude, o) {
+  if (!claude.configured) return { note: "no_writer" };
+  const fence = makeFence();
+  const r = await claude.structured({
+    task: "comment_write",
+    system: commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
+    user: [
+      `<student>
+${o.student.slice(0, STUDENT_CHARS)}
+</student>`,
+      `<voice>
+${o.voice}
+</voice>`,
+      `<recent>
+${o.recent.slice(0, RECENT_SEEN).join("\n") || "(none yet)"}
+</recent>`,
+      fence.wrap("author", [o.authorName, o.authorHeadline ?? ""].filter(Boolean).join(", ")),
+      fence.wrap("post", o.postText.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))
+    ].join("\n"),
+    schema,
+    userId: o.userId
+  });
+  if (!r.ok) return { note: "writer_failed" };
+  if (r.data.skip) return { note: "no_fit" };
+  const comment2 = tidyComment(r.data.comment);
+  if (!comment2) return { note: "no_fit" };
+  if (commentProblems(comment2, { ask: o.ask }).length > 0) return { note: "not_usable" };
+  const known = `${o.postText}
+${o.student}`;
+  if (invented(comment2, known).length > 0) return { note: "not_usable" };
+  const dm = usableDm(r.data.dm, known);
+  return { comment: comment2, ...dm ? { dm } : {} };
+}
+function usableDm(raw, known) {
+  const dm = tidyDm(raw ?? "");
+  if (!dm) return void 0;
+  if (dmProblems(dm).length > 0) return void 0;
+  if (invented(dm, known).length > 0) return void 0;
+  return dm;
+}
 
 // supabase/functions/_shared/comments/run.ts
+var DAY12 = 864e5;
+async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLook, done2) {
+  const { db: db2 } = s;
+  const now = s.now();
+  const todo = await db2.sql`
+    select id, author_name, author_headline, body, signals, kind, author_company from orbit.comment_posts
+     where user_id = ${userId}::uuid and status = 'new'
+       and (posted_at is null or posted_at > ${new Date(now.getTime() - COMMENT_CAPS.maxPostAgeDays * DAY12)}::timestamptz)
+     order by score desc, created_at desc limit ${limit}`;
+  if (!todo.length) return 0;
+  const student = await buildUserContext(db2, user);
+  const voice = voiceText(styleCardOf(user));
+  const recent = (await db2.sql`
+      select final from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted' and final is not null
+       order by posted_at_ts desc limit 8`).map((r) => r.final);
+  let drafted = 0;
+  const [last] = await db2.sql`
+    select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
+     where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
+  let lastAt = last?.at ? new Date(last.at) : null;
+  for (const p2 of todo) {
+    const ask3 = p2.signals.ask ?? "none";
+    const w = await writeComment(s.claude, {
+      userId,
+      studentFirstName: userFirstName(user),
+      student,
+      voice,
+      authorName: p2.author_name,
+      authorHeadline: p2.author_headline,
+      postText: p2.body,
+      ask: ask3,
+      recent,
+      kind: p2.kind ?? "hiring",
+      company: p2.author_company
+    });
+    if (w.comment) {
+      let due2 = null;
+      if (auto) {
+        due2 = nextAutoSlot(now, lastAt, s.random);
+        lastAt = due2;
+      }
+      await db2.sql`
+        update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due2}::timestamptz,
+               dm_draft = ${w.dm ?? null}
+         where id = ${p2.id}::uuid and status = 'new'`;
+      recent.unshift(w.comment);
+      drafted++;
+      done2?.push(p2.id);
+    } else if (w.note === "no_fit") {
+      await db2.sql`
+        update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
+         where id = ${p2.id}::uuid and status = 'new'`;
+    } else {
+      await db2.sql`
+        update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? "not_usable"}
+         where id = ${p2.id}::uuid and status = 'new'`;
+    }
+  }
+  return drafted;
+}
 async function scheduleReady(db2, userId, now, random, on) {
   if (!on) {
     await db2.sql`update orbit.comment_posts set due_at = null where user_id = ${userId}::uuid and status = 'ready'`;
@@ -29887,7 +30035,7 @@ async function act(ctx) {
   });
   if (b.act === "post") {
     if (typeof b.text !== "string") throw badRequest("text is the comment to post");
-    const r = await postComment(ctx.services(), userId, id, { by: "user", text: b.text });
+    const r = await queueComment(ctx.services(), userId, id, b.text);
     return r.ok ? answer3() : answer3(r.problem);
   }
   if (b.act === "dm") {
@@ -29974,7 +30122,43 @@ async function look(ctx) {
   });
   return json(200, { started: true });
 }
+var MORE_AT_ONCE = 3;
+async function more(ctx) {
+  const userId = ctx.userId;
+  const { db: db2 } = ctx;
+  const s = await loadSettings(db2, userId);
+  if (s.paused) return json(200, { cards: [], looking: false });
+  const services = ctx.services();
+  const done2 = [];
+  const [fresh] = await db2.sql`
+    select count(*)::int as n from orbit.comment_posts where user_id = ${userId}::uuid and status = 'new'`;
+  if ((fresh?.n ?? 0) > 0) {
+    const user = await loadUserRow(db2, userId);
+    await draftSome(services, userId, user, s.mode === "auto", MORE_AT_ONCE, done2);
+  }
+  const cards = [];
+  for (const id of done2) {
+    const r = await loadRow(db2, userId, id);
+    if (r?.status === "ready" && r.draft) cards.push(cardOf(r));
+  }
+  if (cards.length) return json(200, { cards, looking: false });
+  const now = ctx.now();
+  const recent = s.lastSourcedAt && now.getTime() - new Date(s.lastSourcedAt).getTime() < 10 * 6e4;
+  const [left] = await db2.sql`
+    select count(*)::int as n from orbit.comment_posts where user_id = ${userId}::uuid and status = 'new'`;
+  if ((left?.n ?? 0) > 0) return json(200, { cards: [], looking: true });
+  if (recent || accountProblem(await ownLinkedin(db2, userId)))
+    return json(200, { cards: [], looking: false });
+  await services.queue.enqueue({
+    kind: "comments.look",
+    userId,
+    payload: { manual: true },
+    dedupeKey: `comments.look.manual:${userId}:${Math.floor(now.getTime() / 6e5)}`
+  });
+  return json(200, { cards: [], looking: true });
+}
 var commentsRoutes = {
+  "/comments/more": { method: "POST", auth: true, run: gated(more) },
   "/comments/list": { method: "POST", auth: true, run: gated(list3) },
   "/comments/act": { method: "POST", auth: true, run: gated(act) },
   "/comments/settings": { method: "POST", auth: true, run: gated(settings2) },
@@ -32448,7 +32632,7 @@ var INBOX_MAX_DAYS = 30;
 var INBOX_DEFAULT_LIMIT = 25;
 var INBOX_MAX_LIMIT = 50;
 var PARALLEL_READS = 8;
-var DAY12 = 864e5;
+var DAY13 = 864e5;
 function inboxOptions(b) {
   const days = Math.min(
     INBOX_MAX_DAYS,
@@ -32590,7 +32774,7 @@ async function readLinkedIn(deps2, userId, o) {
     select status, last_synced_at from orbit.integration_accounts
      where user_id = ${userId}::uuid and provider = 'linkedin' and external_account_id is not null`;
   if (acct?.status !== "active") return { items: [], status: "not_connected", syncedAt: null };
-  const since2 = new Date(deps2.now.getTime() - o.days * DAY12);
+  const since2 = new Date(deps2.now.getTime() - o.days * DAY13);
   const like = o.query ? `%${o.query.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
   const hidden = [...deps2.hidden ?? NO_SOURCES.hidden];
   const rows = await deps2.db.sql`
@@ -44066,16 +44250,16 @@ function rankByEstimate(rows, p2, warm, now, idf) {
 }
 function capPerCompany(ranked, size, lift = /* @__PURE__ */ new Set(), per = PER_COMPANY) {
   const taken = /* @__PURE__ */ new Map();
-  const more2 = /* @__PURE__ */ new Map();
+  const more3 = /* @__PURE__ */ new Map();
   const listed = [];
   for (const r of ranked) {
     const key2 = r.row.company_key;
     const n = taken.get(key2) ?? 0;
     if (n >= per && !lift.has(key2)) {
       if (r.estimate.score >= HELD_MIN_FIT) {
-        const h = more2.get(key2) ?? { company: r.row.company_name, more: 0 };
+        const h = more3.get(key2) ?? { company: r.row.company_name, more: 0 };
         h.more++;
-        more2.set(key2, h);
+        more3.set(key2, h);
       }
       continue;
     }
@@ -44086,7 +44270,7 @@ function capPerCompany(ranked, size, lift = /* @__PURE__ */ new Set(), per = PER
   const shown2 = new Set(listed.map((r) => r.row.company_key));
   return {
     listed,
-    held: [...more2.entries()].filter(([k]) => shown2.has(k)).map(([, h]) => h)
+    held: [...more3.entries()].filter(([k]) => shown2.has(k)).map(([, h]) => h)
   };
 }
 async function listMatches(db2, userId, searchId, ranked, evidenceHash) {
@@ -45726,12 +45910,12 @@ async function readWorkdayJob(net, token2, path, o = {}) {
 
 // supabase/functions/_shared/roles/boards.ts
 var BOARD_COLUMNS = "id, service, token, company_key, company_name, company_domain, status, failures, last_size_bytes, rate_limited_at, rate_limited_days";
-var DAY13 = 864e5;
+var DAY14 = 864e5;
 var FAILURES_TO_STOP = 3;
 var RATE_LIMIT_RETRY_MS = 3 * 36e5;
 var RATE_LIMIT_DAYS_TO_STOP = 5;
 var WORKDAY_PAUSE_MIN = 60;
-var UNSEEN_CLOSE_MS = 7 * DAY13;
+var UNSEEN_CLOSE_MS = 7 * DAY14;
 var READ_MS = {
   greenhouse: 4e3,
   lever: 15e3,
@@ -45748,7 +45932,7 @@ function minuteOf(id) {
 }
 var startOfDay = (now) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 function nextReadAt(id, now, days = 1) {
-  return new Date(startOfDay(now).getTime() + days * DAY13 + minuteOf(id) * 6e4);
+  return new Date(startOfDay(now).getTime() + days * DAY14 + minuteOf(id) * 6e4);
 }
 function nameFromToken(token2) {
   const last = token2.replace(/^eu:/, "").split("/").pop() ?? token2;
@@ -45827,7 +46011,7 @@ async function readBoard(db2, net, b, now, o = {}) {
       if (b.service === "workday")
         await setMark(db2, now, "workday_pause_until", minuteOfDay(now) + WORKDAY_PAUSE_MIN);
       await count2(db2, now, "boards_rate_limited");
-      if (firstToday && retryAt.getTime() < today.getTime() + DAY13) {
+      if (firstToday && retryAt.getTime() < today.getTime() + DAY14) {
         await db2.sql`
           update orbit_private.job_boards
              set rate_limited_at = ${now}::timestamptz, last_error = ${error}, next_read_at = ${retryAt}::timestamptz
@@ -45898,9 +46082,9 @@ async function upsertBoard(db2, b) {
 Object.setPrototypeOf(READ_MS, null);
 
 // supabase/functions/_shared/roles/discover.ts
-var DAY14 = 864e5;
-var LOOKUP_RECHECK_MS = 30 * DAY14;
-var LOOKUP_FAILED_RECHECK_MS = 3 * DAY14;
+var DAY15 = 864e5;
+var LOOKUP_RECHECK_MS = 30 * DAY15;
+var LOOKUP_FAILED_RECHECK_MS = 3 * DAY15;
 var PAGES_PER_COMPANY = 4;
 var PAGE_MAX_BYTES = 15e5;
 function siteOf(raw) {
@@ -47226,7 +47410,7 @@ async function startSearch(s, deps2, userId, req = {}) {
   await listMatches(s.db, userId, search5.id, ranked, stored2.evidenceHash);
   return respond2(s, userId, search5, stored2);
 }
-async function more(s, deps2, userId, searchId) {
+async function more2(s, deps2, userId, searchId) {
   rolePlacesReady();
   const [search5] = await s.db.sql`
     select id::text as id, evidence_hash, wants_hash, status, listed, read, sources, error, created_at
@@ -47301,12 +47485,12 @@ async function list9(s, userId, view2 = "matches", o = {}) {
     for (const m of await restOf(s.db, userId, latest2.id, stored2)) if (!have.has(m.id)) matches.push(m);
   }
   const current = !!latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash;
-  let more2;
+  let more3;
   if (view2 === "matches" && o.filter && current) {
     const listed = await listMore(s, userId, stored2, o.filter);
     const have = new Map(matches.map((m, i) => [m.id, i]));
     for (const m of listed) if (!have.has(m.id)) matches.push(m);
-    more2 = listed.map((m) => m.id);
+    more3 = listed.map((m) => m.id);
   }
   return {
     matches,
@@ -47314,7 +47498,7 @@ async function list9(s, userId, view2 = "matches", o = {}) {
     ...coverage ? { coverage } : {},
     profileAt: stored2.updatedAt,
     ...current && latest2?.sources?.held?.length ? { held: latest2.sources.held } : {},
-    ...more2 ? { more: more2 } : {}
+    ...more3 ? { more: more3 } : {}
   };
 }
 var words5 = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -48055,7 +48239,7 @@ async function search3(ctx) {
 }
 async function moreRoute(ctx) {
   const b = await body(ctx);
-  return json(200, await more(ctx.services(), deps(ctx), ctx.userId, uuid(b, "searchId")));
+  return json(200, await more2(ctx.services(), deps(ctx), ctx.userId, uuid(b, "searchId")));
 }
 function filterOf(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void 0;
@@ -51906,8 +52090,8 @@ function activityMarkFresh(mark, now) {
 
 // supabase/functions/_shared/warmup/comment.ts
 import { z as z13 } from "npm:zod@3.25.76/v4";
-var POST_CHARS = 1500;
-var STUDENT_CHARS = 1500;
+var POST_CHARS2 = 1500;
+var STUDENT_CHARS2 = 1500;
 var DRAFT_MAX_WORDS = 45;
 var schema2 = z13.object({
   /** which post, by its number in <posts> (1 is the first) */
@@ -51941,13 +52125,13 @@ async function writeWarmupWords(claude, o) {
   });
   if (!claude.configured) return plain4(first, "no_writer");
   const fence = makeFence();
-  const posts = o.candidates.map((c, i) => fence.wrap(`post ${i + 1}`, c.text.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))).join("\n");
+  const posts = o.candidates.map((c, i) => fence.wrap(`post ${i + 1}`, c.text.replace(/\s+\n/g, "\n").slice(0, POST_CHARS2))).join("\n");
   const r = await claude.structured({
     task: "warmup_comment",
     system: warmupCommentSystem(o.studentFirstName, fence.rule),
     user: [
       `<student>
-${o.student.slice(0, STUDENT_CHARS)}
+${o.student.slice(0, STUDENT_CHARS2)}
 </student>`,
       `<voice>
 ${o.voice}

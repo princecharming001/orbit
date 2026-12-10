@@ -6,6 +6,7 @@ import {
   allowedToday,
   COMMENT_CAPS,
   type CommentCard,
+  type CommentMedia,
   type CommentSettings,
   type CommentStatus,
   type CommentsListResponse,
@@ -47,6 +48,8 @@ export type PostRow = {
   posted_at_ts: Date | string | null;
   created_at: Date | string;
   author_photo: string | null;
+  media: CommentMedia[] | null;
+  kind: 'hiring' | 'insider' | null;
   dm_draft: string | null;
   dm_text: string | null;
   dm_status: 'sent' | 'queued' | 'failed' | null;
@@ -152,6 +155,8 @@ export function cardOf(r: PostRow): CommentCard {
       ...(r.author_headline ? { headline: r.author_headline } : {}),
       ...(r.author_photo ? { photo: r.author_photo } : {}),
     },
+    ...(r.media?.length ? { media: r.media } : {}),
+    ...(r.kind ? { kind: r.kind } : {}),
     ask: ((r.signals as { ask?: string }).ask as CommentCard['ask']) ?? 'none',
     summary: r.summary ?? '',
     body: r.body,
@@ -184,7 +189,7 @@ const roleOf = (r: PostRow): string | undefined => (r.signals as { role?: string
 
 const VIEW: Record<string, CommentStatus[]> = {
   ready: ['ready', 'posting', 'failed'],
-  posted: ['posted'],
+  posted: ['posted', 'queued'],
   skipped: ['skipped', 'expired'],
 };
 
@@ -254,7 +259,8 @@ export async function listCards(
     rows = await db.sql<PostRow>`
       select * from orbit.comment_posts
        where user_id = ${userId}::uuid and status = any(${VIEW[view]!}::text[])
-       order by case when status = 'posted' then posted_at_ts end desc nulls last,
+       order by case when status = 'queued' then 0 else 1 end,
+                case when status = 'posted' then posted_at_ts end desc nulls last,
                 case when status in ('ready','posting','failed') then score end desc nulls last,
                 created_at desc
        limit 60`;
@@ -266,13 +272,16 @@ export async function listCards(
     skipped: number;
     posted: number;
     today: number;
+    fresh: number;
     first: Date | string | null;
   }>`
     select count(*) filter (where status in ('ready','posting','failed'))::int as ready,
            count(*) filter (where status in ('ready','posting','failed') and draft is not null)::int as drafted,
            count(*) filter (where status in ('skipped','expired'))::int as skipped,
-           count(*) filter (where status = 'posted')::int as posted,
-           count(*) filter (where status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
+           count(*) filter (where status = 'new')::int as fresh,
+           count(*) filter (where status in ('posted','queued'))::int as posted,
+           count(*) filter (where status = 'queued'
+                              or (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz))::int as today,
            min(posted_at_ts) filter (where status = 'posted') as first
       from orbit.comment_posts where user_id = ${userId}::uuid`;
   const allowed = allowedToday({
@@ -299,6 +308,7 @@ export async function listCards(
       focusSet: !!settings.focusSet,
     },
     ...(next ? { nextCursor: next } : {}),
+    ...(view === 'feed' && !next && (c?.fresh ?? 0) > 0 ? { refilling: true } : {}),
     counts: {
       ready: c?.ready ?? 0,
       drafted: c?.drafted ?? 0,

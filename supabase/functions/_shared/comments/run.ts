@@ -7,9 +7,11 @@ import {
   activityIdOf,
   COMMENT_CAPS,
   type CommentCandidate,
+  type CommentMedia,
+  type CommentSearch,
   headlineCompany,
   judgePost,
-  searchesFor,
+  planSearches,
   spamKeys,
   textKey,
 } from '@orbit/core/comments/index';
@@ -33,10 +35,15 @@ export interface LookSummary {
 
 const DAY = 86_400_000;
 
-const toCandidate = (p: SearchedPost, query: string): CommentCandidate & { photo?: string } => {
+type Found = CommentCandidate & { photo?: string; media?: CommentMedia[] };
+
+const toCandidate = (p: SearchedPost, q: CommentSearch): Found => {
   const activityId = activityIdOf(p.url) ?? activityIdOf(p.id);
+  const query = `${q.label}: ${q.keywords}${q.target ? ` @ ${q.target}` : ''}${q.authorKeywords ? ` (${q.authorKeywords})` : ''}`;
   return {
     ...(p.author.photo ? { photo: p.author.photo } : {}),
+    ...(p.media?.length ? { media: p.media } : {}),
+    ...(q.target && q.authorCompany?.length ? { viaTarget: q.target } : {}),
     postId: p.id,
     ...(activityId ? { activityId } : {}),
     ...(p.url ? { url: p.url } : {}),
@@ -45,7 +52,7 @@ const toCandidate = (p: SearchedPost, query: string): CommentCandidate & { photo
     ...(p.reactions !== undefined ? { reactions: p.reactions } : {}),
     ...(p.comments !== undefined ? { comments: p.comments } : {}),
     isRepost: p.isRepost,
-    query,
+    query: query.slice(0, 300),
     author: {
       ...(p.author.id ? { id: p.author.id } : {}),
       ...(p.author.slug ? { slug: p.author.slug } : {}),
@@ -93,11 +100,25 @@ export async function runLook(
   if ((today?.n ?? 0) >= COMMENT_CAPS.looksPerDay + (o.manual ? 2 : 0)) return stop('budget');
 
   const user = await loadUserRow(db, userId);
-  const searches = searchesFor(today?.week ?? 0, settings.focus);
-  const found: (CommentCandidate & { photo?: string })[] = [];
+  const goal = await studentTargets(db, userId);
+  const companies = await companyIds(s, accountId, goal.organizations, today?.week ?? 0);
+  const searches = planSearches({
+    look: today?.week ?? 0,
+    companies,
+    school: user.school,
+    roles: goal.roles,
+    focus: settings.focus,
+  });
+  const found: Found[] = [];
   let answered = false;
   for (const q of searches) {
-    const r = await engage.searchPosts(accountId, { keywords: q, within: 'week', limit: 25 });
+    const r = await engage.searchPosts(accountId, {
+      keywords: q.keywords,
+      ...(q.authorCompany ? { authorCompany: q.authorCompany } : {}),
+      ...(q.authorKeywords ? { authorKeywords: q.authorKeywords } : {}),
+      within: 'week',
+      limit: 25,
+    });
     out.searched++;
     if (!r.ok) {
       await countCall(db, accountId, 'search');
@@ -143,7 +164,10 @@ export async function runLook(
   const ownName = (user.full_name ?? '').trim();
   const kept = fresh
     .filter((c) => !spam.has(textKey(c.text)))
-    .map((c) => ({ c, v: judgePost(c, { now, ownName, focus: settings.focus }) }))
+    .map((c) => ({
+      c,
+      v: judgePost(c, { now, ownName, focus: settings.focus, targets: goal.organizations }),
+    }))
     .filter((x) => x.v.keep)
     .sort((a, b) => b.v.score - a.v.score);
 
@@ -168,12 +192,13 @@ export async function runLook(
     const rows = await db.sql<{ id: string }>`
       insert into orbit.comment_posts
         (user_id, post_id, activity_id, url, author_id, author_name, author_headline, author_company, author_url,
-         author_photo, body, posted_at, reactions, comment_count, query, score, signals, summary, status)
+         author_photo, body, posted_at, reactions, comment_count, query, score, signals, summary, status, media, kind)
       values (${userId}::uuid, ${c.postId}, ${c.activityId ?? null}, ${c.url ?? null}, ${c.author.id ?? null},
               ${c.author.name ?? ''}, ${c.author.headline ?? null}, ${company ?? null}, ${c.author.url ?? null},
               ${c.photo ?? null},
               ${c.text}, ${c.at ?? null}::timestamptz, ${c.reactions ?? null}, ${c.comments ?? null}, ${c.query ?? null},
-              ${v.score}, ${{ ...v.signals, ask: v.ask, ...(v.role ? { role: v.role } : {}) }}::jsonb, ${v.summary}, 'new')
+              ${v.score}, ${{ ...v.signals, ask: v.ask, ...(v.role ? { role: v.role } : {}) }}::jsonb, ${v.summary}, 'new',
+              ${c.media?.length ? JSON.stringify(c.media) : null}::jsonb, ${v.kind ?? 'hiring'})
       on conflict do nothing
       returning id`;
     if (rows[0]) out.kept++;
@@ -184,10 +209,127 @@ export async function runLook(
   return record();
 }
 
+/** The companies and roles in the student's active goals, in order, each once. */
+export async function studentTargets(
+  db: Db,
+  userId: string,
+): Promise<{ organizations: string[]; roles: string[] }> {
+  const rows = await db.sql<{ targets: { organizations?: unknown; roles?: unknown } | null }>`
+    select targets from orbit.goals
+     where user_id = ${userId}::uuid and status = 'active' and deleted_at is null
+     order by priority, created_at limit 5`;
+  const pick = (k: 'organizations' | 'roles') => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const r of rows) {
+      const v = r.targets?.[k];
+      for (const x of Array.isArray(v) ? v : []) {
+        const t = typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '';
+        if (t.length < 2 || seen.has(t.toLowerCase())) continue;
+        seen.add(t.toLowerCase());
+        out.push(t);
+      }
+    }
+    return out.slice(0, 12);
+  };
+  return { organizations: pick('organizations'), roles: pick('roles') };
+}
+
+/** How many company names a look may ask LinkedIn about (each name is asked once, then kept). */
+const ID_LOOKUPS_PER_LOOK = 2;
+
+/**
+ * LinkedIn's company id for each target, from Orbit's kept answers, asking LinkedIn for at most a couple of new names a
+ * look (the ones this look's searches use first). A name LinkedIn has no match for is kept with no id, and searched by
+ * its words. Kept answers are asked again after 60 days.
+ */
+export async function companyIds(
+  s: Services,
+  accountId: string,
+  names: readonly string[],
+  look: number,
+): Promise<{ name: string; id?: string }[]> {
+  if (!names.length) return [];
+  const { db } = s;
+  const keys = names.map((n) => n.toLowerCase());
+  const kept = await db.sql<{ query: string; li_id: string | null }>`
+    select query, li_id from orbit.linkedin_ids
+     where kind = 'COMPANY' and query = any(${keys}::text[])
+       and fetched_at > ${new Date(s.now().getTime() - 60 * DAY)}::timestamptz`;
+  const known = new Map(kept.map((k) => [k.query, k.li_id]));
+  // ask first about the names this look searches (see planSearches: two companies a look, rotating)
+  const start = (Math.abs(look) * 2) % names.length;
+  const order = names.map((_, i) => names[(start + i) % names.length]!);
+  let asked = 0;
+  const engage = commentsClient(s);
+  for (const name of order) {
+    const key = name.toLowerCase();
+    if (known.has(key) || asked >= ID_LOOKUPS_PER_LOOK) continue;
+    asked++;
+    const r = await engage.searchIds(accountId, 'COMPANY', name);
+    await countCall(db, accountId, 'search');
+    if (!r.ok) {
+      if (r.kind === 'account' || r.kind === 'rate_limited' || r.kind === 'busy' || r.kind === 'off') break;
+      continue;
+    }
+    const best = bestCompany(name, r.value);
+    known.set(key, best?.id ?? null);
+    await db.sql`
+      insert into orbit.linkedin_ids (kind, query, li_id, name, fetched_at)
+      values ('COMPANY', ${key}, ${best?.id ?? null}, ${best?.name ?? null}, ${s.now()}::timestamptz)
+      on conflict (kind, query) do update set li_id = excluded.li_id, name = excluded.name, fetched_at = excluded.fetched_at`;
+  }
+  return names.map((name) => {
+    const id = known.get(name.toLowerCase());
+    return id ? { name, id } : { name };
+  });
+}
+
+const plain = (t: string) =>
+  t
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const SUFFIX = /^(inc|llc|ltd|corp|co|company|labs?|technologies|technology|tech|ai|hq|group|io|app|global)$/;
+
+/**
+ * LinkedIn's match for a company name: the same name, or the name plus a word like Inc or Labs. Anything else is a
+ * different company ("Triumph" is not "Triumph Motorcycles"), so no id: the name is searched by its words instead.
+ */
+export function bestCompany(
+  name: string,
+  items: readonly { id: string; name: string }[],
+): { id: string; name: string } | undefined {
+  const k = plain(name);
+  return (
+    items.find((i) => plain(i.name) === k) ??
+    items.find((i) => {
+      const n = plain(i.name);
+      return (
+        n.startsWith(`${k} `) &&
+        n
+          .slice(k.length + 1)
+          .split(' ')
+          .every((w) => SUFFIX.test(w))
+      );
+    })
+  );
+}
+
 type UserRowT = Awaited<ReturnType<typeof loadUserRow>>;
 
 /** Writes a comment for the best few posts that have none; in auto mode, gives each ready draft its time. */
-export async function draftSome(s: Services, userId: string, user: UserRowT, auto: boolean): Promise<number> {
+export async function draftSome(
+  s: Services,
+  userId: string,
+  user: UserRowT,
+  auto: boolean,
+  limit: number = COMMENT_CAPS.draftsPerLook,
+  /** the ids that got a usable draft, in order */
+  done?: string[],
+): Promise<number> {
   const { db } = s;
   const now = s.now();
   const todo = await db.sql<{
@@ -196,11 +338,13 @@ export async function draftSome(s: Services, userId: string, user: UserRowT, aut
     author_headline: string | null;
     body: string;
     signals: { ask?: string };
+    kind: 'hiring' | 'insider' | null;
+    author_company: string | null;
   }>`
-    select id, author_name, author_headline, body, signals from orbit.comment_posts
+    select id, author_name, author_headline, body, signals, kind, author_company from orbit.comment_posts
      where user_id = ${userId}::uuid and status = 'new'
        and (posted_at is null or posted_at > ${new Date(now.getTime() - COMMENT_CAPS.maxPostAgeDays * DAY)}::timestamptz)
-     order by score desc, created_at desc limit ${COMMENT_CAPS.draftsPerLook}`;
+     order by score desc, created_at desc limit ${limit}`;
   if (!todo.length) return 0;
   const student = await buildUserContext(db, user);
   const voice = voiceText(styleCardOf(user));
@@ -226,6 +370,8 @@ export async function draftSome(s: Services, userId: string, user: UserRowT, aut
       postText: p.body,
       ask,
       recent,
+      kind: p.kind ?? 'hiring',
+      company: p.author_company,
     });
     if (w.comment) {
       let due: Date | null = null;
@@ -239,6 +385,7 @@ export async function draftSome(s: Services, userId: string, user: UserRowT, aut
          where id = ${p.id}::uuid and status = 'new'`;
       recent.unshift(w.comment);
       drafted++;
+      done?.push(p.id);
     } else if (w.note === 'no_fit') {
       await db.sql`
         update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
