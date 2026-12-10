@@ -4,7 +4,6 @@ import {
   afterAcceptEdited,
   afterAcceptState,
   afterAcceptWaitLine,
-  CHANNEL_LABELS,
   type CoffeeChat,
   composeKindFor,
   composeKinds,
@@ -23,7 +22,17 @@ import {
   withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, History, Linkedin, Mail, NotebookPen, Plus, Trash2, Waypoints } from 'lucide-react';
+import {
+  ChevronDown,
+  History,
+  Linkedin,
+  Mail,
+  NotebookPen,
+  Plus,
+  Telescope,
+  Trash2,
+  Waypoints,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
@@ -112,6 +121,7 @@ import {
   useWorking,
   Working,
 } from '../ui';
+import { SegmentedControl } from '../ui/SegmentedControl';
 
 /**
  * The line under their name: their current position as their own LinkedIn profile states it (the truth about where
@@ -1093,67 +1103,54 @@ export function PersonPage() {
         </div>
       )}
       {composing && draft && (
-        <section className="mb-8" data-testid="person-composer">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <div className="min-w-0">
-              <div className="text-[15px] font-semibold">
-                {MESSAGE_KIND_LABELS[composing]} to{' '}
-                <Link
-                  to={`/people/${person.id}`}
-                  className="underline decoration-line underline-offset-[3px] hover:decoration-ink"
-                >
-                  {person.displayName}
-                </Link>
-                <span className="ml-2 text-[12.5px] font-normal text-ink-3">
-                  {CHANNEL_LABELS[draft.channel]}
-                </span>
-              </div>
-              {composing === 'outreach' && !hasBrief && !tps.some((t) => t.kind !== 'linkedin_connected') && (
-                <Link
-                  to={`/people/${person.id}?tab=facts`}
-                  className="text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink mt-0.5 inline-block"
-                  data-testid="compose-research-first"
-                >
-                  Research them first
-                </Link>
-              )}
-            </div>
-            {/* one kind only: nothing to switch to, so no button that looks like one (it used to restart the draft) */}
-            {composeKinds(chat?.stage, composing, { referral: referralFits }).length > 1 && (
-              <div className="flex flex-wrap gap-4 text-[13px]" role="group" aria-label="Kind of message">
-                {composeKinds(chat?.stage, composing, { referral: referralFits }).map((k) => (
-                  <button
-                    key={k}
-                    disabled={busy || draft.status !== 'draft'}
-                    aria-busy={drafting.busy === `compose:${k}` || undefined}
-                    onClick={() => {
-                      if (k === composing) return;
-                      // the draft being left keeps the student's words (it waits under Waiting on you); an untouched
-                      // one is dropped
-                      if (draft.status === 'draft' && !draft.bodyFinal && !draft.suggestionId)
-                        discardDraft(draft.id, true);
-                      // not `confirmed`: for someone known only from LinkedIn a first message asks about the warm-up
-                      // first (warm up, or message now). A tab click never starts one on its own
-                      compose(k);
-                    }}
-                    aria-pressed={composing === k}
-                    className={cx(
-                      'h-8 border-b-[1.5px] inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-                      composing === k
-                        ? 'border-ink text-ink font-medium'
-                        : 'border-transparent text-ink-3 hover:text-ink',
-                    )}
-                  >
-                    {drafting.busy === `compose:${k}` && <Working />}
-                    {MESSAGE_KIND_LABELS[k]}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        // one card of its own, edge to edge, so it never runs into the tabs under it
+        <section
+          className="mb-8 rounded-[var(--radius-card)] border border-line bg-canvas shadow-[var(--shadow-card)]"
+          aria-label={`${MESSAGE_KIND_LABELS[composing]} to ${person.displayName}`}
+          data-testid="person-composer"
+        >
           <DraftEditor
             draft={draft}
             thread
+            card={{
+              aside: composing === 'outreach' &&
+                !hasBrief &&
+                !tps.some((t) => t.kind !== 'linkedin_connected') && (
+                  <Link
+                    to={`/people/${person.id}?tab=facts`}
+                    className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-[12px] text-ink-2 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 pointer-coarse:h-9"
+                    title={`Read up on ${person.firstName || 'them'} before you write`}
+                    aria-label="Research them first"
+                    data-testid="compose-research-first"
+                  >
+                    <Telescope size={13} aria-hidden />
+                    <span className="max-sm:hidden">Research</span>
+                  </Link>
+                ),
+              // one kind only: nothing to switch to, so no control that looks like one (it used to restart the draft)
+              under: composeKinds(chat?.stage, composing, { referral: referralFits }).length > 1 && (
+                <SegmentedControl
+                  label="Kind of message"
+                  value={composing}
+                  onChange={(k) => {
+                    // the draft being left keeps the student's words (it waits under Waiting on you); an untouched
+                    // one is dropped
+                    if (draft.status === 'draft' && !draft.bodyFinal && !draft.suggestionId)
+                      discardDraft(draft.id, true);
+                    // not `confirmed`: for someone known only from LinkedIn a first message asks about the warm-up
+                    // first (warm up, or message now). A click here never starts one on its own
+                    compose(k);
+                  }}
+                  options={composeKinds(chat?.stage, composing, { referral: referralFits }).map((k) => ({
+                    value: k,
+                    label: MESSAGE_KIND_LABELS[k],
+                    disabled: busy || draft.status !== 'draft',
+                    busy: drafting.busy === `compose:${k}`,
+                    testId: `compose-kind-${k}`,
+                  }))}
+                />
+              ),
+            }}
             onApprove={send}
             onCancel={({ kept }) => {
               // a first message nobody wrote anything in is dropped; one with the student's words waits for them

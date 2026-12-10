@@ -93,7 +93,7 @@ export function ConnectFields({
   followId?: string;
 }) {
   const box = flat
-    ? 'mt-1 resize-y !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0'
+    ? 'mt-1 resize-none !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0'
     : // each box as tall as its words (a whole note reads without scrolling), within bounds
       'mt-1 resize-none !text-[14px] !leading-[1.55] max-sm:!text-[16px] [field-sizing:content] min-h-[5.5rem] max-h-[13rem]';
   const count = note.length;
@@ -130,7 +130,7 @@ export function ConnectFields({
             onChange={(e) => onNote(e.target.value)}
             // a note is at most what a free account takes; the draft card shows the count and cuts it at a sentence
             maxLength={flat ? undefined : LINKEDIN_NOTE_TARGET}
-            rows={flat ? 3 : 4}
+            rows={flat ? 2 : 4}
             autoFocus={autoFocusNote}
             placeholder="No note"
             className={box}
@@ -151,7 +151,7 @@ export function ConnectFields({
           value={followUp}
           onChange={(e) => onFollowUp(e.target.value)}
           onBlur={onFollowBlur}
-          rows={flat ? 3 : 4}
+          rows={flat ? 2 : 4}
           placeholder="No follow up"
           className={box}
           aria-label={`Message when ${first} accepts`}

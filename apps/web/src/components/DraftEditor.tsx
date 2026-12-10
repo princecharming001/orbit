@@ -3,6 +3,7 @@ import {
   afterAcceptApproved,
   afterAcceptEdited,
   afterAcceptState,
+  CHANNEL_LABELS,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   fitConnectionNote,
@@ -17,7 +18,7 @@ import {
   WHY_THEM_GAP,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Copy } from 'lucide-react';
+import { Copy, RotateCcw, X } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -91,7 +92,9 @@ import {
   Textarea,
   useToast,
 } from '../ui';
+import { IconButton } from '../ui/IconButton';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { copyText, handoffToast, openHandoff, runApproval, sendingLine } from './approve';
 import { ConnectFields } from './ConnectComposer';
 import { DraftFiles } from './DraftFiles';
@@ -207,8 +210,15 @@ export function DraftEditor({
   extraActions,
   thread,
   personName,
+  card,
 }: {
   draft: OutboundMessage;
+  /**
+   * The editor as one card of its own (a person's page): a head row says who it goes to and how, with a close mark, so
+   * no To line and no Close button under the message; `aside` sits in the head beside the close mark, `under` just
+   * below it (the kind of message). The page draws the card's edge.
+   */
+  card?: { aside?: ReactNode; under?: ReactNode };
   /** who it goes to, when the caller already knows: the buttons name them from the first frame, before their record loads */
   personName?: string;
   /** what was said before, above the message (where nothing else on screen quotes it: a person's page, the chat) */
@@ -435,6 +445,9 @@ export function DraftEditor({
     !afterAccept && !!linkedinFacts && isConnectionNote(draft, person ?? undefined, linkedinFacts);
   // what Reset goes back to: Orbit's text, and a connection note of Orbit's is never over 200 characters
   const suggested = connectionNote ? fitConnectionNote(draft.bodyDraft) : draft.bodyDraft;
+  // the note's box mounts in place of the message box once the facts are read: it fits to its text then too, or a
+  // long note opened cut off at its first lines
+  useFitHeight(bodyId, [connectionNote]);
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
   // A LinkedIn message shows it as the blue mark on Send instead of a grey line; the words stay for a screen reader.
   // An email shows the Gmail mark and the address ("To lena@ramp.com"): the mark says it is an email, not the words.
@@ -495,7 +508,21 @@ export function DraftEditor({
   const copyBlocked = missingLine || (mentionsFile && !direct && !attached);
   const shownError = error ?? keptSendError(draft, !!way?.inApp);
   if (['queued', 'sending', 'handed_off', 'sent'].includes(draft.status) || isScheduled(draft))
-    return (
+    return card ? (
+      <div>
+        <CardHead
+          draft={draft}
+          person={person ?? undefined}
+          personName={personName}
+          userId={user?.id}
+          aside={card.aside}
+          onClose={() => onCancel?.({ kept: false })}
+        />
+        <div className="px-4 py-4 sm:px-5">
+          <OutboxStatus draft={draft} compact={compact} />
+        </div>
+      </div>
+    ) : (
       <OutboxStatus draft={draft} onClose={onCancel && (() => onCancel({ kept: false }))} compact={compact} />
     );
   const first = person?.firstName || (person?.displayName ?? personName)?.split(/\s+/)[0] || 'them';
@@ -591,6 +618,44 @@ export function DraftEditor({
         You already have a request out to {firstLink}. LinkedIn takes no second one, so this goes about 5
         minutes after they accept.
       </>
+    ) : undefined;
+  // the card's way to say the same for a kept follow-up: one choice, on its own or your tap, instead of a sentence
+  const keptApproved = afterAccept === 'waiting' && afterAcceptApproved({ ...draft, bodyFinal: body });
+  const keptEdited = afterAccept === 'waiting' && afterAcceptEdited({ ...draft, bodyFinal: body });
+  const waitChoice =
+    card && (keptApproved || keptEdited) ? (
+      <div
+        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-line-2 py-2.5"
+        data-testid="draft-request-line"
+      >
+        <span className="text-[12.5px] text-ink-3">When {firstLink} accepts</span>
+        <SegmentedControl
+          label={`When ${first} accepts`}
+          value={keptApproved ? 'auto' : 'tap'}
+          onChange={(v) => {
+            if (v === 'auto') void reapprove();
+          }}
+          options={[
+            {
+              value: 'auto',
+              label: 'On its own',
+              title: `Orbit sends it about 5 minutes after ${first} accepts`,
+              disabled: busy || requesting || offline || !body.trim(),
+              busy: requesting,
+              testId: 'draft-after-accept-reapprove',
+            },
+            {
+              value: 'tap',
+              label: 'I send it',
+              title: keptApproved
+                ? 'Change the words and it waits for your tap'
+                : `You changed it, so it waits for your tap once ${first} accepts`,
+              disabled: keptApproved,
+              testId: 'draft-after-accept-tap',
+            },
+          ]}
+        />
+      </div>
     ) : undefined;
   const pickBlank =
     canRequest && !offerBlank ? (
@@ -1340,184 +1405,240 @@ export function DraftEditor({
       </div>
     );
   }
+  // the count beside the note, in the card only once it nears the limit (a short note needs no number)
+  const nearLimit = body.length > LINKEDIN_NOTE_TARGET - 30;
+  const cardCount =
+    card && connectionNote && nearLimit ? (
+      <span
+        className={cx(
+          'tabular text-[12px]',
+          body.length > LINKEDIN_NOTE_MAX
+            ? 'text-bad'
+            : body.length > LINKEDIN_NOTE_TARGET
+              ? 'text-warn'
+              : 'text-ink-3',
+        )}
+        title={
+          body.length > LINKEDIN_NOTE_MAX
+            ? `LinkedIn takes ${LINKEDIN_NOTE_MAX} characters at most`
+            : `A free LinkedIn account takes ${LINKEDIN_NOTE_TARGET} characters. Premium takes ${LINKEDIN_NOTE_MAX}.`
+        }
+        data-testid="draft-char-count"
+      >
+        {body.length > LINKEDIN_NOTE_MAX
+          ? `${body.length}/${LINKEDIN_NOTE_MAX}. Too long for LinkedIn`
+          : body.length > LINKEDIN_NOTE_TARGET
+            ? `${body.length}/${LINKEDIN_NOTE_TARGET}. Free accounts cut the rest`
+            : `${body.length}/${LINKEDIN_NOTE_TARGET}`}
+      </span>
+    ) : null;
+  // the card's side gutter, for each part of it (the head, the message, the row of buttons, the lines under it)
+  const gutter = card ? 'px-4 sm:px-5' : undefined;
   return (
     <div>
+      {card && (
+        <CardHead
+          draft={draft}
+          person={person ?? undefined}
+          personName={personName}
+          userId={user?.id}
+          aside={card.aside}
+          onClose={cancel}
+        />
+      )}
       {/* a card names its person but not the channel; where the To line is shown, it says it */}
       {!thread && whereNote}
-      {needs.length > 0 && (
-        <div
-          className="mb-3 rounded-lg border border-warn/40 bg-warn/5 p-3 text-[13px]"
-          data-testid="draft-needs-input"
-        >
-          {needs.map((n) => (
-            <div key={n} className="mb-2 last:mb-0">
-              <div className="font-medium">{INPUT_PROMPT[n].label}</div>
-              <div className="text-ink-3 text-[12px] mb-1.5" data-testid={`draft-input-hint-${n}`}>
-                {edited && !hasPlaceholder
-                  ? 'You wrote it into the message yourself, so the send buttons are on. Or type it here and Orbit redrafts around it.'
-                  : INPUT_PROMPT[n].hint}
+      <div className={cx(gutter, card && 'pt-2')}>
+        {card?.under && <div className="mb-2.5">{card.under}</div>}
+        {needs.length > 0 && (
+          <div
+            className="mb-3 rounded-lg border border-warn/40 bg-warn/5 p-3 text-[13px]"
+            data-testid="draft-needs-input"
+          >
+            {needs.map((n) => (
+              <div key={n} className="mb-2 last:mb-0">
+                <div className="font-medium">{INPUT_PROMPT[n].label}</div>
+                <div className="text-ink-3 text-[12px] mb-1.5" data-testid={`draft-input-hint-${n}`}>
+                  {edited && !hasPlaceholder
+                    ? 'You wrote it into the message yourself, so the send buttons are on. Or type it here and Orbit redrafts around it.'
+                    : INPUT_PROMPT[n].hint}
+                </div>
+                <Input
+                  value={inputs[n] ?? ''}
+                  onChange={(e) => setInputs((v) => ({ ...v, [n]: e.target.value }))}
+                  placeholder={INPUT_PROMPT[n].placeholder}
+                  aria-label={INPUT_PROMPT[n].label}
+                  data-testid={`draft-input-${n}`}
+                />
               </div>
-              <Input
-                value={inputs[n] ?? ''}
-                onChange={(e) => setInputs((v) => ({ ...v, [n]: e.target.value }))}
-                placeholder={INPUT_PROMPT[n].placeholder}
-                aria-label={INPUT_PROMPT[n].label}
-                data-testid={`draft-input-${n}`}
-              />
-            </div>
-          ))}
-          {confirmingRedraft ? (
-            <div className="mt-2" role="alertdialog" aria-label="Rewrite your edited message?">
-              <p className="text-[12.5px]" data-testid="draft-redraft-confirm">
-                You have edited this message. Redrafting rewrites all of it, so your edits go. To keep them,
-                write the line into the message yourself instead.
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" onClick={() => setConfirmingRedraft(false)}>
-                  Keep my text
-                </Button>
-                <Button size="sm" onClick={() => regenerate(true)} data-testid="draft-redraft-anyway">
-                  Redraft anyway
-                </Button>
+            ))}
+            {confirmingRedraft ? (
+              <div className="mt-2" role="alertdialog" aria-label="Rewrite your edited message?">
+                <p className="text-[12.5px]" data-testid="draft-redraft-confirm">
+                  You have edited this message. Redrafting rewrites all of it, so your edits go. To keep them,
+                  write the line into the message yourself instead.
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Button size="sm" variant="primary" onClick={() => setConfirmingRedraft(false)}>
+                    Keep my text
+                  </Button>
+                  <Button size="sm" onClick={() => regenerate(true)} data-testid="draft-redraft-anyway">
+                    Redraft anyway
+                  </Button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!canRegenerate || regenerating}
-                onClick={() => regenerate()}
-                data-testid="draft-redraft"
-              >
-                {regenerating ? 'Adding…' : keepsMine ? 'Add to my message' : 'Redraft with this'}
-              </Button>
-              {keepsMine && (
-                <span className="text-[12px] text-ink-3">
-                  It goes where the bracketed line is. The rest of your text stays.
+            ) : (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!canRegenerate || regenerating}
+                  onClick={() => regenerate()}
+                  data-testid="draft-redraft"
+                >
+                  {regenerating ? 'Adding…' : keepsMine ? 'Add to my message' : 'Redraft with this'}
+                </Button>
+                {keepsMine && (
+                  <span className="text-[12px] text-ink-3">
+                    It goes where the bracketed line is. The rest of your text stays.
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {draft.holdUntil && new Date(draft.holdUntil).getTime() > Date.now() && (
+          <div className="text-[12px] text-warn mb-1.5" data-testid="draft-hold">
+            Your last note to {person?.firstName ?? 'them'} went out only a few days ago. Wait until{' '}
+            {new Date(draft.holdUntil).toLocaleDateString('en-US', {
+              weekday: 'long',
+              month: 'short',
+              day: 'numeric',
+              timeZone: user?.timezone,
+            })}{' '}
+            to send this one.
+          </div>
+        )}
+        {/* who it goes to is the card it sits on; only a Bcc is worth a line */}
+        {!isLinkedIn && !!draft.bccEmails?.length && (
+          <div className="text-[12px] text-ink-3 mb-1.5 truncate" data-testid="draft-bcc">
+            Bcc: {draft.bccEmails.join(', ')}
+          </div>
+        )}
+        {/* the letter: who, what about and the words on hairlines, the files under them; the conversation behind it
+          waits under a mark in the To line, shown on hover */}
+        <div className={cx(!card && 'border-y border-line-2')} data-testid="draft-sheet">
+          {/* who it goes to: a line only where the editor stands alone (a card names its person already, and the page's
+            own card says it in its head) */}
+          {thread && !card && (
+            <div className="flex items-center gap-3 border-b border-line-2 py-1.5 text-[14px]">
+              <span className="w-[62px] shrink-0 text-[13px] text-ink-3">To</span>
+              {/* the name in full; a click shows the address to copy, as Gmail does (a subject line says email) */}
+              <span className="min-w-0 flex-1" data-testid="draft-to">
+                <RecipientCard
+                  name={person?.displayName ?? draft.toEmail ?? first}
+                  email={isLinkedIn ? undefined : (draft.toEmail ?? mailAddress(person))}
+                  photo={person?.photoUrl}
+                  personId={person?.id}
+                  linkedinUrl={person?.linkedinUrl}
+                  note={toNote}
+                />
+              </span>
+              {!isLinkedIn && toNote && (
+                <span className="shrink-0 text-[12px] text-ink-3" data-testid="draft-to-note">
+                  {toNote}
                 </span>
               )}
+              {user && <HistoryPeek userId={user.id} personId={draft.personId} firstName={first} />}
             </div>
           )}
-        </div>
-      )}
-      {draft.holdUntil && new Date(draft.holdUntil).getTime() > Date.now() && (
-        <div className="text-[12px] text-warn mb-1.5" data-testid="draft-hold">
-          Your last note to {person?.firstName ?? 'them'} went out only a few days ago. Wait until{' '}
-          {new Date(draft.holdUntil).toLocaleDateString('en-US', {
-            weekday: 'long',
-            month: 'short',
-            day: 'numeric',
-            timeZone: user?.timezone,
-          })}{' '}
-          to send this one.
-        </div>
-      )}
-      {/* who it goes to is the card it sits on; only a Bcc is worth a line */}
-      {!isLinkedIn && !!draft.bccEmails?.length && (
-        <div className="text-[12px] text-ink-3 mb-1.5 truncate" data-testid="draft-bcc">
-          Bcc: {draft.bccEmails.join(', ')}
-        </div>
-      )}
-      {/* the letter: who, what about and the words on hairlines, the files under them; the conversation behind it
-          waits under a mark in the To line, shown on hover */}
-      <div className="border-y border-line-2" data-testid="draft-sheet">
-        {/* who it goes to: a line only where the editor stands alone (a card names its person already) */}
-        {thread && (
-          <div className="flex items-center gap-3 border-b border-line-2 py-1.5 text-[14px]">
-            <span className="w-[62px] shrink-0 text-[13px] text-ink-3">To</span>
-            {/* the name in full; a click shows the address to copy, as Gmail does (a subject line says email) */}
-            <span className="min-w-0 flex-1" data-testid="draft-to">
-              <RecipientCard
-                name={person?.displayName ?? draft.toEmail ?? first}
-                email={isLinkedIn ? undefined : (draft.toEmail ?? mailAddress(person))}
-                photo={person?.photoUrl}
-                personId={person?.id}
-                linkedinUrl={person?.linkedinUrl}
-                note={toNote}
-              />
-            </span>
-            {!isLinkedIn && toNote && (
-              <span className="shrink-0 text-[12px] text-ink-3" data-testid="draft-to-note">
-                {toNote}
+          {!isLinkedIn && envelope.threaded && envelope.subject && (
+            // a reply keeps its thread's subject: shown, not editable
+            <div className="flex items-center gap-3 border-b border-line-2 py-2 text-[14px]">
+              <span className="w-[62px] shrink-0 text-[13px] text-ink-3">Subject</span>
+              <span
+                className="min-w-0 flex-1 truncate font-medium"
+                title={envelope.subject}
+                data-testid="draft-subject-kept"
+              >
+                {envelope.subject}
               </span>
-            )}
-            {user && <HistoryPeek userId={user.id} personId={draft.personId} firstName={first} />}
-          </div>
-        )}
-        {!isLinkedIn && envelope.threaded && envelope.subject && (
-          // a reply keeps its thread's subject: shown, not editable
-          <div className="flex items-center gap-3 border-b border-line-2 py-2 text-[14px]">
-            <span className="w-[62px] shrink-0 text-[13px] text-ink-3">Subject</span>
-            <span
-              className="min-w-0 flex-1 truncate font-medium"
-              title={envelope.subject}
-              data-testid="draft-subject-kept"
-            >
-              {envelope.subject}
-            </span>
-          </div>
-        )}
-        {!isLinkedIn && !envelope.threaded && (
-          <div className="flex items-center gap-3 border-b border-line-2 py-1 text-[14px]">
-            <label htmlFor={`subject-${draft.id}`} className="w-[62px] shrink-0 text-[13px] text-ink-3">
-              Subject
-            </label>
-            <input
-              id={`subject-${draft.id}`}
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              placeholder="Subject"
-              className="min-w-0 flex-1 h-9 bg-transparent font-medium outline-none placeholder:text-ink-3"
+            </div>
+          )}
+          {!isLinkedIn && !envelope.threaded && (
+            <div className="flex items-center gap-3 border-b border-line-2 py-1 text-[14px]">
+              <label htmlFor={`subject-${draft.id}`} className="w-[62px] shrink-0 text-[13px] text-ink-3">
+                Subject
+              </label>
+              <input
+                id={`subject-${draft.id}`}
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                placeholder="Subject"
+                className="min-w-0 flex-1 h-9 bg-transparent font-medium outline-none placeholder:text-ink-3"
+              />
+            </div>
+          )}
+          {isLinkedIn && connectionNote ? (
+            // a connection note: the note and the follow-up for when they accept, as in the connect composer
+            <AfterAcceptSteps
+              draft={draft}
+              person={person ?? undefined}
+              first={first}
+              body={body}
+              setBody={setBody}
+              bodyId={bodyId}
+              sendsNow={
+                direct || (accountLinkedIn && !linkedInBlock)
+                  ? true
+                  : direct === undefined
+                    ? undefined
+                    : false
+              }
+              outOfNotes={noteGreyed}
+              refusedNote={trouble === 'note_limit'}
+              noteAria="Message body"
+              edge={false}
+              noteAside={card ? (cardCount ?? <span />) : undefined}
             />
-          </div>
-        )}
-        {isLinkedIn && connectionNote ? (
-          // a connection note: the note and the follow-up for when they accept, as in the connect composer
-          <AfterAcceptSteps
-            draft={draft}
-            person={person ?? undefined}
-            first={first}
-            body={body}
-            setBody={setBody}
-            bodyId={bodyId}
-            sendsNow={
-              direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
-            }
-            outOfNotes={noteGreyed}
-            refusedNote={trouble === 'note_limit'}
-            noteAria="Message body"
-            edge={false}
-          />
-        ) : (
-          <textarea
-            id={bodyId}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={6}
-            className="block w-full resize-none overflow-hidden bg-transparent py-3.5 text-[14.5px] leading-[1.7] outline-none"
-            aria-label="Message body"
-          />
-        )}
-        <ResearchChip personId={draft.personId} body={body} setBody={setBody} fallback={ownLine} />
-        <ForwardNote draft={draft} introducer={first} />
-        {user && (
-          <DraftFiles
-            draft={draft}
-            userId={user.id}
-            direct={!!direct}
-            mentionsFile={mentionsFile}
-            confirmed={attached}
-            onConfirm={setAttached}
-            part="list"
-            className="pb-2"
-          />
-        )}
+          ) : (
+            <textarea
+              id={bodyId}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              // in the card the box is as tall as the message, from three lines: no empty block under a short one
+              rows={card ? 3 : 6}
+              className={cx(
+                'block w-full resize-none overflow-hidden bg-transparent text-[14.5px] leading-[1.7] outline-none',
+                card ? 'pt-1.5 pb-3' : 'py-3.5',
+              )}
+              aria-label="Message body"
+            />
+          )}
+          <ResearchChip personId={draft.personId} body={body} setBody={setBody} fallback={ownLine} />
+          <ForwardNote draft={draft} introducer={first} />
+          {user && (
+            <DraftFiles
+              draft={draft}
+              userId={user.id}
+              direct={!!direct}
+              mentionsFile={mentionsFile}
+              confirmed={attached}
+              onConfirm={setAttached}
+              part="list"
+              className="pb-2"
+            />
+          )}
+        </div>
+        {waitChoice}
       </div>
       {/* on a phone the row stays at the foot of the screen while a long draft is read, so Send is never below the
           fold (CA-23); it settles back into place when the draft ends */}
       <div
-        className="mt-3 flex items-center gap-3 text-[12px] text-ink-3 flex-wrap max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:bg-canvas max-sm:py-2"
+        className={cx(
+          'flex items-center gap-3 text-[12px] text-ink-3 flex-wrap max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:bg-canvas max-sm:py-2',
+          card ? 'border-t border-line-2 px-4 py-2.5 sm:px-5 rounded-b-[var(--radius-card)]' : 'mt-3',
+        )}
         data-testid="draft-actions"
       >
         {/* Send first, as in Gmail, with the paperclip beside it */}
@@ -1545,7 +1666,7 @@ export function DraftEditor({
             part="actions"
           />
         )}
-        {isLinkedIn && connectionNote && (
+        {isLinkedIn && connectionNote && !card && (
           <span
             className={cx(
               'tabular',
@@ -1565,7 +1686,25 @@ export function DraftEditor({
           </span>
         )}
         {isLinkedIn && pickBlank}
-        {edited && (
+        {edited && card && (
+          <IconButton
+            icon={RotateCcw}
+            size={15}
+            label="Reset to suggested"
+            className="ml-auto"
+            onClick={() => {
+              const mine = body;
+              setBody(suggested);
+              toast.push({
+                text: 'Back to the suggested text.',
+                about: `draft-text:${draft.id}`,
+                action: { label: 'Undo', onClick: () => setBody(mine) },
+                ttl: 8000,
+              });
+            }}
+          />
+        )}
+        {edited && !card && (
           <button
             className="underline underline-offset-2"
             onClick={() => {
@@ -1582,11 +1721,11 @@ export function DraftEditor({
             Reset to suggested
           </button>
         )}
-        {(!thread || onCancel || extraActions) && (
+        {(!thread || (onCancel && !card) || extraActions) && (
           <span className="ml-auto flex items-center gap-2">
             {/* the card's own quiet actions (Dismiss) sit beside Close, never on a row of their own */}
             {extraActions}
-            {onCancel && (
+            {onCancel && !card && (
               <Button variant="ghost" size="sm" onClick={cancel} data-testid="draft-cancel">
                 Close
               </Button>
@@ -1594,90 +1733,162 @@ export function DraftEditor({
           </span>
         )}
       </div>
-      {offline && (
-        <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-offline">
-          {OFFLINE_SEND}
-        </p>
-      )}
-      {requestLine && (
-        <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-request-line">
-          {requestLine}
-        </p>
-      )}
-      {linkedInNotice && (
-        <p className="mt-1.5 text-[12.5px] text-ink-2" data-testid="draft-linkedin-blocked">
-          {linkedInNotice}
-        </p>
-      )}
-      {canEnableSend && (
-        // without send permission the button opens the mail app; one click lets Orbit send it itself
-        <p
-          className="mt-1.5 text-[12px] text-ink-3 flex flex-wrap items-center gap-x-1.5"
-          data-testid="draft-enable-send"
-        >
-          <span>Send it from Orbit instead of your mail app?</span>
-          <button
-            type="button"
-            className="text-accent font-medium hover:underline disabled:opacity-50"
-            disabled={enabling}
-            onClick={async () => {
-              if (!user) return;
-              setEnabling(true);
-              const r = await enableGmailSend(user);
-              setEnabling(false);
-              if (r.ok)
-                toast.push({
-                  text: 'Orbit can send email for you now. Each one still waits a few seconds so you can undo.',
-                  tone: 'good',
-                });
-              else setError(r.message);
-            }}
-            data-testid="draft-enable-send-button"
-          >
-            {enabling ? 'Waiting for Google…' : 'Connect Gmail'}
-          </button>
-        </p>
-      )}
-      {otherAsk && (
-        <p className="mt-1.5 text-[12px] text-warn" data-testid="draft-other-ask">
-          You {otherAsk.status === 'sent' ? 'just sent' : 'also have'} {first} a{' '}
-          {MESSAGE_KIND_LABELS[otherAsk.kind].toLowerCase()}
-          {otherAsk.status === 'sent' ? '' : ' waiting'}. Two favours at once is a lot to ask: send one, and
-          the other a few days after they answer.
-        </p>
-      )}
-      {blocked &&
-        needs.length > 0 &&
-        !notAllowed &&
-        !issues.some((i) => i.blocking || i.code === 'placeholder') && (
-          <p className="mt-1.5 text-[12px] text-warn" data-testid="draft-blocked-hint">
-            Add the missing line above, or replace the text in brackets, to send this.
+      <div className={cx(card && 'px-4 pb-3 empty:hidden sm:px-5')}>
+        {offline && (
+          <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-offline">
+            {OFFLINE_SEND}
           </p>
         )}
-      {((shownError && !blockSaid) ||
-        notAllowed ||
-        issues.some((i) => i.blocking || (blocked && i.code === 'placeholder'))) && (
-        <ul className="mt-2 space-y-1 text-[12.5px]" data-testid="draft-issues">
-          {shownError && !blockSaid && <li className="text-bad">Not sent: {shownError}</li>}
-          {notAllowed && notAllowed !== shownError && (
-            <li className="text-bad">Can't send this yet: {notAllowed}</li>
+        {requestLine && !waitChoice && (
+          <p className="mt-1.5 text-[12.5px] text-ink-2" role="status" data-testid="draft-request-line">
+            {requestLine}
+          </p>
+        )}
+        {linkedInNotice && (
+          <p className="mt-1.5 text-[12.5px] text-ink-2" data-testid="draft-linkedin-blocked">
+            {linkedInNotice}
+          </p>
+        )}
+        {canEnableSend && (
+          // without send permission the button opens the mail app; one click lets Orbit send it itself
+          <p
+            className="mt-1.5 text-[12px] text-ink-3 flex flex-wrap items-center gap-x-1.5"
+            data-testid="draft-enable-send"
+          >
+            <span>Send it from Orbit instead of your mail app?</span>
+            <button
+              type="button"
+              className="text-accent font-medium hover:underline disabled:opacity-50"
+              disabled={enabling}
+              onClick={async () => {
+                if (!user) return;
+                setEnabling(true);
+                const r = await enableGmailSend(user);
+                setEnabling(false);
+                if (r.ok)
+                  toast.push({
+                    text: 'Orbit can send email for you now. Each one still waits a few seconds so you can undo.',
+                    tone: 'good',
+                  });
+                else setError(r.message);
+              }}
+              data-testid="draft-enable-send-button"
+            >
+              {enabling ? 'Waiting for Google…' : 'Connect Gmail'}
+            </button>
+          </p>
+        )}
+        {otherAsk && (
+          <p className="mt-1.5 text-[12px] text-warn" data-testid="draft-other-ask">
+            You {otherAsk.status === 'sent' ? 'just sent' : 'also have'} {first} a{' '}
+            {MESSAGE_KIND_LABELS[otherAsk.kind].toLowerCase()}
+            {otherAsk.status === 'sent' ? '' : ' waiting'}. Two favours at once is a lot to ask: send one, and
+            the other a few days after they answer.
+          </p>
+        )}
+        {blocked &&
+          needs.length > 0 &&
+          !notAllowed &&
+          !issues.some((i) => i.blocking || i.code === 'placeholder') && (
+            <p className="mt-1.5 text-[12px] text-warn" data-testid="draft-blocked-hint">
+              Add the missing line above, or replace the text in brackets, to send this.
+            </p>
           )}
-          {issues
-            .filter((i) => i.blocking || (blocked && i.code === 'placeholder'))
-            .map((i) => (
-              // a placeholder holds the button back while the line is missing, so it reads as a fix, not a suggestion
-              <li
-                key={`${i.code}:${i.text}`}
-                className={i.blocking || (blocked && i.code === 'placeholder') ? 'text-bad' : 'text-warn'}
-              >
-                {i.blocking || (blocked && i.code === 'placeholder')
-                  ? 'Fix before sending: '
-                  : 'Worth a look: '}
-                {i.text}
-              </li>
-            ))}
-        </ul>
-      )}
+        {((shownError && !blockSaid) ||
+          notAllowed ||
+          issues.some((i) => i.blocking || (blocked && i.code === 'placeholder'))) && (
+          <ul className="mt-2 space-y-1 text-[12.5px]" data-testid="draft-issues">
+            {shownError && !blockSaid && <li className="text-bad">Not sent: {shownError}</li>}
+            {notAllowed && notAllowed !== shownError && (
+              <li className="text-bad">Can't send this yet: {notAllowed}</li>
+            )}
+            {issues
+              .filter((i) => i.blocking || (blocked && i.code === 'placeholder'))
+              .map((i) => (
+                // a placeholder holds the button back while the line is missing, so it reads as a fix, not a suggestion
+                <li
+                  key={`${i.code}:${i.text}`}
+                  className={i.blocking || (blocked && i.code === 'placeholder') ? 'text-bad' : 'text-warn'}
+                >
+                  {i.blocking || (blocked && i.code === 'placeholder')
+                    ? 'Fix before sending: '
+                    : 'Worth a look: '}
+                  {i.text}
+                </li>
+              ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The head of the editor as a card (a person's page): their photo, "To" and their name (a click shows the address to
+ * copy), a quiet chip for the channel, what the page adds beside it, the conversation so far on hover, and the close
+ * mark. One row, so the message starts right under it.
+ */
+function CardHead({
+  draft,
+  person,
+  personName,
+  userId,
+  aside,
+  onClose,
+}: {
+  draft: OutboundMessage;
+  person?: Person;
+  personName?: string;
+  userId?: string;
+  aside?: ReactNode;
+  onClose: () => void;
+}) {
+  const isLinkedIn = draft.channel === 'linkedin';
+  const name = person?.displayName ?? personName ?? draft.toEmail ?? 'them';
+  const first = person?.firstName || name.split(/\s+/)[0] || 'them';
+  const email = isLinkedIn ? undefined : (draft.toEmail ?? mailAddress(person));
+  const toNote = isLinkedIn ? undefined : addressNote(person, draft.toEmail);
+  const channel = CHANNEL_LABELS[draft.channel];
+  return (
+    <div
+      className="flex items-center gap-2.5 border-b border-line-2 py-2.5 pl-4 pr-2.5 sm:pl-5 sm:pr-3"
+      data-testid="draft-head"
+    >
+      <Avatar name={name} src={person?.photoUrl} id={person?.id} size={28} />
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="flex min-w-0 items-center text-[14.5px]">
+          <span className="mr-2 shrink-0 text-ink-3">To</span>
+          <span className="min-w-0 font-medium" data-testid="draft-to">
+            <RecipientCard
+              name={name}
+              email={email}
+              photo={person?.photoUrl}
+              personId={person?.id}
+              linkedinUrl={person?.linkedinUrl}
+              note={toNote}
+            />
+          </span>
+        </span>
+        {channel && (
+          <span
+            className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full bg-canvas-2 px-2 text-[11.5px] font-medium text-ink-3"
+            data-testid="draft-head-channel"
+          >
+            <ChannelMark channel={draft.channel} size={12} />
+            <span className="max-sm:hidden" aria-hidden>
+              {channel}
+            </span>
+          </span>
+        )}
+        {toNote && (
+          <span className="min-w-0 truncate text-[12px] text-ink-3 max-sm:hidden" data-testid="draft-to-note">
+            {toNote}
+          </span>
+        )}
+      </div>
+      {aside}
+      {userId && <HistoryPeek userId={userId} personId={draft.personId} firstName={first} />}
+      <IconButton icon={X} label="Close" onClick={onClose} data-testid="draft-cancel" />
     </div>
   );
 }
@@ -2173,6 +2384,7 @@ function AfterAcceptSteps({
   refusedNote,
   noteAria,
   edge = true,
+  noteAside,
 }: {
   draft: OutboundMessage;
   person?: Person;
@@ -2190,6 +2402,8 @@ function AfterAcceptSteps({
   noteAria?: string;
   /** hairlines above and below (a chat card); the full editor's sheet has its own */
   edge?: boolean;
+  /** beside the note's label in place of how it goes (the page's card puts the count there, near the limit) */
+  noteAside?: ReactNode;
 }) {
   // null while it is read, false when none is kept yet
   const kept = useLiveQuery(
@@ -2247,9 +2461,11 @@ function AfterAcceptSteps({
         noteTestId="draft-note"
         followTestId="draft-follow-up"
         noteAside={
-          <span className="text-[12px] text-ink-3" data-testid="draft-note-goes">
-            {noteGoes(sendsNow)}
-          </span>
+          noteAside ?? (
+            <span className="text-[12px] text-ink-3" data-testid="draft-note-goes">
+              {noteGoes(sendsNow)}
+            </span>
+          )
         }
       />
     </div>

@@ -1036,3 +1036,62 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
     transform: translateX(-60%);
   }
 }
+
+/*
+  The deep research card: a night sky in ink, indigo and a little violet, with a teal glow low on one side and a few
+  faint stars. Its own palette, so it reads the same on any page around it; the brighter stars drift in brightness very
+  slowly, and stand still for anyone who asks for less motion.
+*/
+.cosmic-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #f3f1ff;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(142, 124, 255, 0.24), transparent 58%),
+    radial-gradient(90% 70% at 0% 110%, rgba(56, 178, 164, 0.2), transparent 62%),
+    linear-gradient(140deg, #111326 0%, #191a36 42%, #231d42 72%, #142a33 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 1px 2px rgba(17, 19, 38, 0.18),
+    0 8px 24px -12px rgba(35, 29, 66, 0.45);
+}
+.cosmic-card::before,
+.cosmic-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.cosmic-card::before {
+  background-image:
+    radial-gradient(1px 1px at 12% 22%, rgba(255, 255, 255, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 28% 68%, rgba(255, 255, 255, 0.45), transparent 60%),
+    radial-gradient(1.5px 1.5px at 46% 18%, rgba(255, 255, 255, 0.55), transparent 60%),
+    radial-gradient(1px 1px at 63% 52%, rgba(255, 255, 255, 0.4), transparent 60%),
+    radial-gradient(1px 1px at 78% 30%, rgba(255, 255, 255, 0.6), transparent 60%),
+    radial-gradient(1px 1px at 88% 74%, rgba(255, 255, 255, 0.35), transparent 60%),
+    radial-gradient(1px 1px at 36% 88%, rgba(255, 255, 255, 0.3), transparent 60%);
+}
+.cosmic-card::after {
+  background-image:
+    radial-gradient(1.5px 1.5px at 70% 14%, rgba(214, 206, 255, 0.85), transparent 60%),
+    radial-gradient(1px 1px at 20% 46%, rgba(190, 240, 232, 0.7), transparent 60%),
+    radial-gradient(1px 1px at 92% 46%, rgba(255, 255, 255, 0.6), transparent 60%);
+  animation: cosmic-twinkle 7s ease-in-out infinite alternate;
+}
+@keyframes cosmic-twinkle {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cosmic-card::after {
+    animation: none;
+    opacity: 0.8;
+  }
+}

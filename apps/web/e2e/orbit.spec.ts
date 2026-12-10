@@ -2580,9 +2580,12 @@ test.describe('Usability round 6', () => {
     await expect(page.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId('draft-char-count')).toContainText('/ 200 characters');
+    // the person page's composer shows the count beside the note only once it nears the limit
+    await page.getByLabel('Message body').fill('x'.repeat(120));
+    await expect(page.getByTestId('draft-char-count')).toHaveCount(0);
     await page.getByLabel('Message body').fill('x'.repeat(240));
-    await expect(page.getByTestId('draft-char-count')).toContainText(/free account cuts the rest/);
+    await expect(page.getByTestId('draft-char-count')).toContainText('240/200');
+    await expect(page.getByTestId('draft-char-count')).toContainText(/free accounts cut the rest/i);
   });
 
   test('"I sent it" can be undone, putting the message back to waiting', async ({ page }) => {
