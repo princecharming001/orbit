@@ -299,5 +299,43 @@ export function buildSchoolIndex(rows: readonly SchoolRow[]): SchoolIndex {
   };
 }
 
+/**
+ * Well-known schools by the one word students say, for a reader that runs before the full school list has loaded
+ * (the Map's box answers as the student types). The full list (`buildSchoolIndex`) knows every one of these too.
+ */
+const WELL_KNOWN: Record<string, string> = {
+  berkeley: 'University of California, Berkeley',
+  stanford: 'Stanford University',
+  harvard: 'Harvard University',
+  yale: 'Yale University',
+  princeton: 'Princeton University',
+  duke: 'Duke University',
+  cornell: 'Cornell University',
+  northwestern: 'Northwestern University',
+  georgetown: 'Georgetown University',
+  dartmouth: 'Dartmouth College',
+  uchicago: 'University of Chicago',
+  'university of chicago': 'University of Chicago',
+  michigan: 'University of Michigan - Ann Arbor',
+  'university of michigan': 'University of Michigan - Ann Arbor',
+  vanderbilt: 'Vanderbilt University',
+  tufts: 'Tufts University',
+  emory: 'Emory University',
+  'johns hopkins': 'Johns Hopkins University',
+  jhu: 'Johns Hopkins University',
+  purdue: 'Purdue University',
+  brown: 'Brown University',
+  rice: 'Rice University',
+  'notre dame': 'University of Notre Dame',
+  illinois: 'University of Illinois Urbana-Champaign',
+  'university of washington': 'University of Washington',
+};
+
+/** The school a well-known short name surely means ("berkeley", "UCLA", "Georgia Tech"), without the full list. */
+export function knownSchool(text: string): string | undefined {
+  const k = foldSchoolText(text);
+  return OVERRIDES[k] ?? WELL_KNOWN[k];
+}
+
 // own keys only: a word like "constructor" or "toString" in someone's data must not find a built-in
-for (const table of [OVERRIDES]) Object.setPrototypeOf(table, null);
+for (const table of [OVERRIDES, WELL_KNOWN]) Object.setPrototypeOf(table, null);
