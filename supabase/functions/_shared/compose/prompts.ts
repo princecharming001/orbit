@@ -7,7 +7,7 @@
 import type { ComposedMessage, GoalKind, MessageKind } from '@orbit/core/types';
 import { z } from 'zod/v4';
 
-export const PROMPT_VERSION = 'compose-v3.0';
+export const PROMPT_VERSION = 'compose-v3.1';
 
 export const composeSchema = z.object({
   subject: z.string().nullable(),
@@ -70,6 +70,72 @@ export interface SystemParams {
   blurb?: { intermediary: string; target: string };
   /** the highest reading grade the niche allows (7 unless the niche says otherwise) */
   gradeMax?: number;
+  /** where it goes: a LinkedIn message and an email are shaped differently */
+  channel?: string;
+  /** a LinkedIn note that goes with a connection request (at most 200 characters) */
+  asNote?: boolean;
+}
+
+/**
+ * Phrases that make a message read as a template or a bot (docs/research/linkedin-messages.md). The model is told
+ * never to use them; the validator's banned lists catch the worst of them after.
+ */
+export const ROBOTIC_PHRASES = [
+  'I hope this finds you well',
+  "I hope you're doing well",
+  'I came across your profile',
+  "I'd love to connect",
+  'reaching out',
+  'pick your brain',
+  'happy to work around your schedule',
+  'at your earliest convenience',
+  "I know you're busy",
+  'just following up',
+  'just checking in',
+  'circling back',
+  'bumping this',
+  'in case it got buried',
+  'touch base',
+  'learn more about your experience',
+  'tell me about your work',
+  'I am writing to',
+  'passionate',
+  'leverage',
+  'delve',
+];
+
+/**
+ * The shape of each kind of message, from what gets answered (docs/research/linkedin-messages.md): one line, so the
+ * model knows what goes first and what is left out.
+ */
+export function kindShape(kind: MessageKind, channel?: string, asNote?: boolean): string {
+  const linkedin = channel === 'linkedin';
+  if (asNote)
+    return 'Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.';
+  switch (kind) {
+    case 'outreach':
+    case 'first_touch':
+      return linkedin
+        ? 'Shape: a LinkedIn message to someone who has never talked with the user. Open with the specific tie right after their name, say who the user is in one line, ask the one question the user wants answered and for 15 minutes, close with an easy out. No subject, no formal sign-off.'
+        : 'Shape: a cold email. The subject names the tie or the topic in plain lower-case words. The first line is the tie, then who the user is, why this person and not anyone else, one ask for 15 minutes and an easy out, then the first name.';
+    case 'warm_first_touch':
+      return 'Shape: the mutual connection from <via> by name in the first sentence, then the tie, who the user is in one line, one specific question and a 15 minute ask, and an easy out.';
+    case 'bump':
+      return 'Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.';
+    case 'intro_request':
+      return 'Shape: ask someone the user knows for an introduction. Who the target is and the one reason the user wants to meet them, why this contact is the bridge (only a true tie), an easy way to say no, and that a short note they can forward follows.';
+    case 'referral_ask':
+      return 'Shape: only after a real conversation. Name the exact role, one line on fit, offer to send the resume, and an easy way to say no.';
+    case 'thank_you':
+      return 'Shape: a thank-you after a conversation. Name one specific thing they said and what the user will do with it, say the user will send a short update, and ask for nothing.';
+    case 'nurture':
+    case 'reengage':
+    case 'report_back':
+    case 'congratulate':
+      return 'Shape: a keep-in-touch note. Lead with the real update or the reason to write (what came of their advice, their news), two to four sentences, and no ask unless they offered one.';
+    default:
+      return '';
+  }
 }
 
 /** The §7.6 system prompt, with the §7.6 blurb paragraph or the §8.6 reply paragraph when the kind needs it. */
@@ -82,10 +148,17 @@ export function composeSystem(p: SystemParams): string {
     "- Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
     '- No flattery adjectives (amazing, incredible, inspiring), no "I hope this finds you well", no "quick question", no em-dashes, no exclamation marks unless the voice card uses them.',
     `- Plain words, short sentences (reading grade ≤ ${p.gradeMax ?? 7}).`,
+    '- Voice: a real college student writing to someone who owes them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, short sentences, the way they would write to a TA they like. A numbered rule below can ask for a more formal register (a professor, an investor); follow it.',
+    '- Specific beats general. Name at least one concrete fact about them from <recipient>, <research> or <via> (their role and company, a post, a move from one place to another, the school they share with the user, the mutual) and one about the user from <user_context> (their year, school, what they are going for). A line that could go to anyone ("tell me about your work") is a failure.',
+    '- The ask is one specific question the user actually wants answered (how they made the jump from one place to the other, what they would do in the user\'s shoes) and a small, bounded time ask, with an easy out ("no worries if not").',
+    `- Never use these, they read as a template or a bot: ${ROBOTIC_PHRASES.map((x) => `"${x}"`).join(', ')}. Never open with "My name is" or with a bare "Thanks for connecting".`,
+    '- Read it back as them, on a phone. If it sounds written by a tool or could be sent to anyone else, rewrite it.',
     '- Match <voice> for greeting, sign-off, contractions and sentence length, unless a numbered rule below fixes the greeting. Borrow rhythm from <examples>, never their content.',
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit.",
     '- <user_context> may carry the user\'s own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, so draw on it rather than a generic line.',
   ];
+  const shape = kindShape(p.kind, p.channel, p.asNote);
+  if (shape) lines.push(shape);
   if (p.kind === 'forwardable_blurb' && p.blurb)
     lines.push(
       '',

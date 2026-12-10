@@ -22,7 +22,7 @@ import {
   type User,
 } from '@orbit/core';
 import { db } from '../db/schema';
-import { defaultFollowUp, followUpFor, saveFollowUp } from './afterAccept';
+import { defaultFollowUp, followUpFor, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { composeDraft, moveDraftToChannel } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
@@ -191,7 +191,7 @@ export async function prepareConnectionRequest(user: User, personId: string): Pr
   const note = fitNote((draft.bodyFinal ?? draft.bodyDraft).trim(), LINKEDIN_NOTE_TARGET);
   // the follow-up kept with it: their own words if they wrote some for this note, else the default the card shows
   const kept = await followUpFor(personId).catch(() => undefined);
-  const followUp = kept?.text.trim() || defaultFollowUp(first, person.currentOrganizationRaw);
+  const followUp = kept?.text.trim() || (await writeFollowUp(user, person, { note }));
   const noteLimit = await noteLimitKnown(user.id).catch(() => false);
   return { kind: 'ready', request: { draftId: draft.id, fresh, first, note, followUp, noteLimit } };
 }
@@ -252,7 +252,9 @@ async function sendPrepared(
   const note = fitNote(req.note.trim(), LINKEDIN_NOTE_TARGET);
   if (!note) return refuse('Write a note first, or send the request without one.', undefined);
   const person = await db.people.get(personId);
-  const follow = req.followUp.trim() || defaultFollowUp(first, person?.currentOrganizationRaw);
+  const follow =
+    req.followUp.trim() ||
+    (person ? await writeFollowUp(user, person, { note }) : defaultFollowUp(first, undefined, { note }));
   await saveFollowUp(personId, follow, draftId);
 
   if (opts.blank || req.noteLimit) {

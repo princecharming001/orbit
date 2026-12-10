@@ -265,7 +265,9 @@ describe('every connection note the templates write is at most 200 characters', 
       recipientFullName: ctx.person.fullName,
       channel: 'linkedin' as const,
     };
-    const long = `${d.bodyShort} ${'It would mean a lot to hear how you see it. '.repeat(3)}`.trim();
+    // padded just past 200, so it is over the note target and still under LinkedIn's own 300
+    let long = d.bodyShort ?? '';
+    while (long.length <= 200) long += ' It would mean a lot to hear how you see it.';
     expect(long.length).toBeGreaterThan(200);
     expect(long.length).toBeLessThanOrEqual(300);
     expect(

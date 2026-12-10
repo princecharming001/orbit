@@ -159,7 +159,7 @@ describe('a free LinkedIn account out of notes', () => {
     const ui = await mount();
     // the card has the two boxes of every connection request: the note, and the follow-up for when Jane accepts
     const follow = (ui.q('draft-follow-up') as HTMLTextAreaElement).value;
-    expect(follow).toMatch(/^Thanks for connecting, Jane\./);
+    expect(follow).toMatch(/^Hey Jane, thanks for accepting\./);
     await click(ui.button(/^Send request to Jane$/));
     await until(() => !!ui.q('draft-request-line'), 'the request line');
     expect(await noteLimitKnown(user.id)).toBe(true);
@@ -248,7 +248,11 @@ describe('a free LinkedIn account out of notes', () => {
     // the note never went, so it is kept, with the follow-up from the card's second box after it (one message)
     const kept = String((connects()[0]!.body.keep as { body: string }).body);
     expect(connects()[0]!.body).toMatchObject({ personId: PERSON });
-    expect(kept.startsWith(`${NOTE}\n\nThanks for connecting, Jane.`)).toBe(true);
+    // one greeting with the thank-you in it, never the note's greeting and the follow-up's back to back
+    expect(
+      kept.startsWith(`Hi Jane, thanks for connecting. ${NOTE.slice('Hi Jane, '.length).replace(/^i/, 'I')}`),
+    ).toBe(true);
+    expect(kept.match(/\b(?:hi|hey) jane\b/gi)).toHaveLength(1);
     expect(api.state.linkedin.connects).toEqual([PERSON]);
     expect(api.calls.some((c) => c.route === '/drafts/approve')).toBe(false);
     ui.unmount();
@@ -321,7 +325,7 @@ describe('the follow-up after the request', () => {
     // the follow-up kept from the start greets Jane by name, never "them": the press approves these exact words
     await settle();
     const kept = (await db.kv.get(`afteraccept:${PERSON}`))?.value as { text: string } | undefined;
-    expect(kept?.text).toMatch(/^Thanks for connecting, Jane\./);
+    expect(kept?.text).toMatch(/^Hey Jane, thanks for accepting\./);
     ui.unmount();
   });
 

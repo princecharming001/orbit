@@ -28,7 +28,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { defaultFollowUp, followUpFor, saveFollowUp } from '../engine/afterAccept';
+import { defaultFollowUp, type FollowUpExtras, followUpFor, saveFollowUp } from '../engine/afterAccept';
 import {
   betterConnectWords,
   type ConnectResult,
@@ -548,6 +548,7 @@ export function KeptFollowUpBox({
   company,
   disabled,
   testId = 'connect-follow-up',
+  extras,
 }: {
   draftId: string;
   personId: string;
@@ -555,11 +556,14 @@ export function KeptFollowUpBox({
   company?: string;
   disabled?: boolean;
   testId?: string;
+  /** what else the default may use: the note it follows, their title, a shared school (engine/afterAccept.ts) */
+  extras?: FollowUpExtras;
 }) {
   // null while it is read, false when none is kept yet
   const kept = useLiveQuery(async () => (await followUpFor(personId)) ?? (false as const), [personId], null);
   const [text, setText] = useState<string>();
-  const shown = text ?? (kept && kept.noteDraftId === draftId ? kept.text : defaultFollowUp(first, company));
+  const shown =
+    text ?? (kept && kept.noteDraftId === draftId ? kept.text : defaultFollowUp(first, company, extras));
   const once = useRef(false);
   useEffect(() => {
     if (kept === null || once.current) return;

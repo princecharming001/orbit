@@ -10,8 +10,18 @@
  * A note the student sends on LinkedIn themselves approves nothing: once LinkedIn shows them as a connection, Orbit
  * drafts the follow-up and raises a card ("Priya accepted. Your follow up is ready"), and it waits for a tap.
  */
-import type { OutboundMessage, Suggestion, User } from '@orbit/core';
-import { AFTER_ACCEPT_LOCAL_GAP_MS, afterAcceptHash, DRAFT_AFTER_ACCEPT, newId } from '@orbit/core';
+import type { FollowUpFacts, OutboundMessage, Person, Suggestion, User } from '@orbit/core';
+import {
+  AFTER_ACCEPT_LOCAL_GAP_MS,
+  afterAcceptHash,
+  DRAFT_AFTER_ACCEPT,
+  followUpWords,
+  forbidsSchool,
+  functionPhrase,
+  newId,
+  ownWordsOf,
+  yearLabel,
+} from '@orbit/core';
 import { audit } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -26,9 +36,73 @@ export interface AfterAccept {
   savedAt: string;
 }
 
-/** The follow-up the student would send once they accept: their own words, or a short default. */
-export function defaultFollowUp(first: string, company?: string): string {
-  return `Thanks for connecting, ${first}. Would you have 15 minutes in the next couple of weeks to tell me about your work${company ? ` at ${company}` : ''}? Happy to work around your schedule.`;
+/** What else a default follow-up may draw on besides their name and company (core `FollowUpFacts`). */
+export type FollowUpExtras = Omit<FollowUpFacts, 'first' | 'company'>;
+
+/**
+ * The follow-up the student would send once they accept: their own words, or Orbit's default (core `followUpWords`),
+ * built from every fact it is given. With `note`, the note already said who the student is, so the default is a
+ * thank-you and one specific question; without one it is the whole first message.
+ */
+export function defaultFollowUp(first: string, company?: string, more: FollowUpExtras = {}): string {
+  return followUpWords({ first, company, ...more });
+}
+
+/**
+ * What Orbit holds about them and the student that a follow-up can use, without a database read: their title, the
+ * school they share with the student (an alum), and the student's year and school. `aim` is what the student is going
+ * for ("product management"), from their goals (`studentFollowUpFacts`).
+ */
+export function followUpFacts(
+  person: Pick<Person, 'currentTitle' | 'school' | 'isAlumni'> | undefined,
+  user?: Pick<User, 'school' | 'graduationYear' | 'degree'>,
+  opts: { aim?: string; noSchool?: boolean; now?: Date } = {},
+): Pick<FollowUpFacts, 'title' | 'sharedSchool' | 'me'> {
+  const school = opts.noSchool ? undefined : user?.school?.trim() || undefined;
+  const shared = !opts.noSchool && person?.isAlumni ? person.school?.trim() || school : undefined;
+  const year = user?.graduationYear
+    ? yearLabel(user.graduationYear, user.degree, opts.now ?? new Date())
+    : undefined;
+  const me = year || school || opts.aim ? { year, school, aim: opts.aim } : undefined;
+  return {
+    ...(person?.currentTitle ? { title: person.currentTitle } : {}),
+    ...(shared ? { sharedSchool: shared } : {}),
+    ...(me ? { me } : {}),
+  };
+}
+
+/** What the student is going for (their first target function) and whether they asked never to name their school. */
+export async function studentFollowUpFacts(userId: string): Promise<{ aim?: string; noSchool: boolean }> {
+  const goals = await db.goals.get(userId).catch(() => undefined);
+  const fn = goals?.targetFunctions?.[0];
+  const aim = fn ? functionPhrase(fn) : undefined;
+  return { ...(aim ? { aim } : {}), noSchool: forbidsSchool(ownWordsOf(goals).neverDo) };
+}
+
+/**
+ * Orbit's follow-up for someone, written from everything it holds: their name, company, title and shared school, the
+ * student's year, school and aim, the note on the request (none: the follow-up is the whole first message) and what a
+ * warm-up learned (`hook`).
+ */
+export async function writeFollowUp(
+  user: Pick<User, 'id' | 'school' | 'graduationYear' | 'degree'>,
+  person:
+    | Pick<
+        Person,
+        'firstName' | 'displayName' | 'currentOrganizationRaw' | 'currentTitle' | 'school' | 'isAlumni'
+      >
+    | undefined,
+  opts: { note?: string; hook?: string; now?: Date; first?: string } = {},
+): Promise<string> {
+  const first = opts.first ?? (person?.firstName || person?.displayName.split(/\s+/)[0] || '');
+  const own = await studentFollowUpFacts(user.id).catch(() => ({ noSchool: false }) as const);
+  return followUpWords({
+    first,
+    company: person?.currentOrganizationRaw,
+    ...(opts.note ? { note: opts.note } : {}),
+    ...(opts.hook ? { hook: opts.hook } : {}),
+    ...followUpFacts(person, user, { ...own, now: opts.now }),
+  });
 }
 
 export async function followUpFor(personId: string): Promise<AfterAccept | undefined> {

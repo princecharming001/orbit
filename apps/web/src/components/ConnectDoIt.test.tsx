@@ -316,7 +316,7 @@ describe('Do it on a connection request', () => {
       afterAccept: true,
       write: { kind: 'bump', channel: 'linkedin' },
     });
-    expect(kept.body.body as string).toMatch(/^Thanks for connecting, Charlize\./);
+    expect(kept.body.body as string).toMatch(/^Hey Charlize, thanks for accepting\./);
     const waiting = (await db.outbound.where('personId').equals(P).toArray()).find(
       (o) => o.error === DRAFT_AFTER_ACCEPT,
     )!;
@@ -408,7 +408,7 @@ describe('the two boxes in the card', () => {
     expect(note.value.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     expect(note.maxLength).toBe(LINKEDIN_NOTE_TARGET);
     expect(note.disabled).toBe(false);
-    expect(follow.value).toMatch(/^Thanks for connecting, Charlize\./);
+    expect(follow.value).toMatch(/^Hey Charlize, thanks for accepting\./);
     expect(q('connect-note-count')!.textContent).toBe(`${note.value.length}/${LINKEDIN_NOTE_TARGET}`);
     expect(q('connect-send')!.textContent).toBe('Send request');
     for (const id of ['connect-composer']) expect(q(id)!.textContent).not.toMatch(BANNED);

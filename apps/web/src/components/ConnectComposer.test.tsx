@@ -227,10 +227,11 @@ describe('sending', () => {
     // one try with the note, one request with none: never more
     expect(approves().filter((c) => !c.body.afterAccept)).toHaveLength(1);
     expect(connects()).toHaveLength(1);
-    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: 'After you accept.' } });
-    // the kept message is the follow-up alone, waiting for Jane
+    // the note Jane was never shown leads the kept message, with the follow-up after it: one message, waiting for Jane
+    const kept = 'Hi Jane, a note.\n\nAfter you accept.';
+    expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: kept } });
     const waiting = (await db.outbound.toArray()).filter((o) => o.error === DRAFT_AFTER_ACCEPT);
-    expect(waiting.map((o) => o.bodyFinal ?? o.bodyDraft)).toEqual(['After you accept.']);
+    expect(waiting.map((o) => o.bodyFinal ?? o.bodyDraft)).toEqual([kept]);
   });
 
   it('do not contact: nothing goes, and the reason is said', async () => {

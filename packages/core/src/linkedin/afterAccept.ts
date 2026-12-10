@@ -18,6 +18,7 @@
  * person wrote first, the approval is older than AFTER_ACCEPT_APPROVAL_DAYS, or Orbit noticed the accept too late.
  * Any message that follows a connection request waits at least AFTER_ACCEPT_MIN_DELAY_MS after the accept, a tap too.
  */
+import { article, roleNoun, schoolShort, shortOrg } from '../drafts/phrasing';
 import { messageHash } from '../safety/rules';
 import type { OutboundMessage, Person } from '../types';
 
@@ -145,28 +146,182 @@ export function clockWords(at: Date, timeZone?: string): string {
 }
 
 /**
- * The follow-up Orbit writes by default for after they accept: a thank-you and one small ask. `hook` is what a
- * warm-up learned (the post the student engaged with, "onboarding new analysts"): it is named only when the note on
- * the request does not already name it, so the two never say the same thing twice. Empty when there is no first name
- * to write to: an honest follow-up needs someone to address.
+ * What a follow-up for after they accept can be written from. Every field is optional: the message uses each fact it
+ * has and leaves out a sentence it has nothing true for, so it never leaves a gap or makes a fact up.
  */
-export function followUpWords(o: {
+export interface FollowUpFacts {
   first?: string;
   company?: string;
+  /** their job title as LinkedIn has it ("Product Manager II") */
+  title?: string;
+  /**
+   * what a warm-up learned (the post the student engaged with, "onboarding new analysts"): named only when the note
+   * on the request does not already name it, so the two never say the same thing twice
+   */
   hook?: string;
   /** the note that goes with the request, when there is one */
   note?: string;
-}): string {
+  /** the school they went to when it is the student's school too ("Berkeley") */
+  sharedSchool?: string;
+  /** the student: their year ("sophomore"), school ("Berkeley") and what they are going for ("product management") */
+  me?: { year?: string; school?: string; aim?: string };
+}
+
+/** "product manager" from "Product Manager II": a short plain role that reads in "you're a ___ at X", else nothing. */
+function plainRoleOf(title: string | undefined, org: string | undefined): string | undefined {
+  const role = roleNoun(title);
+  if (!role || role.split(/\s+/).length > 4 || !/^[a-z][a-z&'/., -]*$/i.test(role)) return undefined;
+  if (
+    /\b(at|for|with|student|self|freelanc\w*|retired|unemployed|seeking|looking|open to|n\/a|none|founder|owner|ceo)\b/i.test(
+      role,
+    )
+  )
+    return undefined;
+  return org && role.toLowerCase().includes(org.toLowerCase()) ? undefined : role;
+}
+
+/** "a product manager", but "head of analytics": a one-of-a-kind role reads with no article. */
+function aRole(role: string): string {
+  return /^(?:head|director|vp|vice president|chief|general manager)\b/i.test(role)
+    ? role
+    : `${article(role)} ${role}`;
+}
+
+/** What the student is going for, kept short enough to read in "trying to get into ___". */
+function aimOf(aim: string | undefined): string | undefined {
+  const a = aim
+    ?.trim()
+    .replace(/[.!]+$/, '')
+    .replace(/^(?:get(?:ting)? into|break(?:ing)? into|work(?:ing)? in)\s+/i, '');
+  return a && a.split(/\s+/).length <= 5 ? a : undefined;
+}
+
+/**
+ * The follow-up Orbit writes by default for after they accept, in a student's voice: short, casual, and built from
+ * the concrete facts it has (the post a warm-up engaged with, a school they share, their role and company, the
+ * student's year and what they are going for), one specific question, a small time ask and an easy out. It never
+ * opens with a stock line, never asks to "pick your brain", and never says "happy to work around your schedule"
+ * (docs/research/linkedin-messages.md).
+ *
+ * When a note goes with the request, the note already said who the student is and why them, so the follow-up is a
+ * thank-you and the specific question (naming the hook only when the note did not). With no note, the follow-up is
+ * the whole first message: the tie, who the student is, the question and the ask. Empty when there is no first name
+ * to write to: an honest follow-up needs someone to address.
+ */
+export function followUpWords(o: FollowUpFacts): string {
   const first = o.first?.trim();
   if (!first) return '';
   const hook = o.hook
     ?.trim()
     .replace(/^(their|your|the|a)\s+post\s+(about|on)\s+/i, '')
     .replace(/[.\s]+$/, '');
-  const named = !!hook && !!o.note && o.note.toLowerCase().includes(hook.toLowerCase());
-  const about = hook && !named ? ` I read your post about ${hook}.` : '';
-  const at = o.company?.trim() ? ` at ${o.company.trim()}` : '';
-  return `Thanks for connecting, ${first}.${about} Would you have 15 minutes in the next couple of weeks to tell me about your work${at}? Happy to work around your schedule.`;
+  const note = o.note?.trim() ?? '';
+  const noteHas = (x: string | undefined) => !!x && note.toLowerCase().includes(x.toLowerCase());
+  const org = o.company?.trim() ? (shortOrg(o.company.trim()) ?? o.company.trim()) : undefined;
+  const role = plainRoleOf(o.title, org);
+  const school = o.sharedSchool?.trim() ? schoolShort(o.sharedSchool) || o.sharedSchool.trim() : undefined;
+  const aim = aimOf(o.me?.aim);
+  const year = o.me?.year?.trim() || undefined;
+  const mySchool = o.me?.school?.trim() ? schoolShort(o.me.school) || o.me.school.trim() : undefined;
+  const ask = "Any chance you'd have 15 min in the next couple weeks?";
+
+  if (note) {
+    // the note said who and why: thank them, say the one thing it did not, and ask the specific question
+    const about = hook && !noteHas(hook) ? `I read your post about ${hook}.` : '';
+    const how =
+      school && org
+        ? `how you made the jump from ${school} to ${role ? `${role} at ${org}` : org}`
+        : role && org
+          ? `how you ended up as ${aRole(role)} at ${org}`
+          : org
+            ? `how you ended up at ${org}`
+            : hook
+              ? 'how you think about it'
+              : '';
+    const advice = aim ? `what you'd tell someone trying to get into ${aim}` : '';
+    const want = how
+      ? `${how}${advice ? `, and ${advice}` : ''}`
+      : advice || "what you wish you'd known when you were starting out";
+    return [`Hey ${first}, thanks for accepting.`, about, `Would love to hear ${want}.`, ask]
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  // no note went: this is the first thing they read from the student, so it carries the tie and who is writing
+  // the tie opens the message right after the name, the way a student would write it ("Hey Matthew, saw you went
+  // from Berkeley to Stripe."); a stock "thanks for connecting" only stands in when there is nothing true to say
+  const tie = hook
+    ? `I read your post about ${hook}.`
+    : school && org
+      ? `saw you went from ${school} to ${role ? `${role} at ${org}` : org}.`
+      : role && org
+        ? `saw you're ${aRole(role)} at ${org}.`
+        : org
+          ? `saw you're at ${org}.`
+          : '';
+  const who = year ?? (mySchool || aim ? 'student' : undefined);
+  const where = school ? ` at ${school}${org && !hook ? ' now' : ' too'}` : mySchool ? ` at ${mySchool}` : '';
+  const me = who ? `I'm ${article(who)} ${who}${where}${aim ? `, trying to get into ${aim}` : ''}.` : '';
+  const question = hook
+    ? 'Would love to ask you a couple of questions about it.'
+    : school && org
+      ? 'Would love to hear how you made the jump.'
+      : org
+        ? 'Would love to hear how you ended up there and what the work is actually like.'
+        : "Would love to hear what you wish you'd known when you were starting out.";
+  return [
+    tie ? `Hey ${first}, ${tie}` : `Hey ${first}, thanks for connecting.`,
+    me,
+    question,
+    ask,
+    'No worries if not.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Sentences Orbit's default follow-up is made of: dropped when the note it joins already asks for time. */
+const DEFAULT_FOLLOW_SENTENCE =
+  /^(?:would love to (?:hear|ask)|any chance you'?d have|would you have \d+ min|no worries if|i read your post about|saw you(?:'re| went| work)|i'm an? [^.]{0,60}(?:there now|trying to get into|at [^.]+)|happy to work around)/i;
+
+/** The follow-up's own greeting and thank-you: "Hey Jane, thanks for accepting." or "Thanks for connecting, Jane." */
+const THANKED =
+  /^(?:(?:hey|hi|hello)\s+[^,.\n]{1,40},\s*)?thanks?(?: you)? for (?:connecting|accepting)[^.?!\n]*[.!]?\s*/i;
+
+/** A greeting that opens a message: "Hey Jane, " */
+const GREETED = /^(?:hey|hi|hello)\s+[^,.\n]{1,40},\s*/i;
+
+/**
+ * The note and the follow-up as the one message kept for after they accept, when the request went with no note (the
+ * monthly notes ran out, or the student chose it). Two greetings and two asks back to back read like a template, so
+ * the follow-up's own greeting and thank-you become a "thanks for connecting" after the note's greeting, and the
+ * follow-up's default sentences go when the note already asks for time. Words the student wrote into the follow-up
+ * themselves stay, after the note.
+ */
+export function joinNoteAndFollowUp(note: string, follow: string): string {
+  const n = note.trim();
+  const f = follow.trim();
+  if (!f) return n;
+  if (!n) return f;
+  const thanks = THANKED.test(f);
+  let rest = f.replace(THANKED, '').trim();
+  // a follow-up that opens on its own greeting ("Hey Jane, saw you went...") loses it: the note already greeted them
+  const ownGreet = rest.match(GREETED);
+  if (ownGreet) rest = rest.slice(ownGreet[0].length).replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+  if (/\?|\b\d+\s*(?:min|mins|minutes)\b|\b(?:call|chat|coffee)\b/i.test(n))
+    rest = rest
+      .split(/(?<=[.?!])\s+/)
+      .filter((s) => s.trim() && !DEFAULT_FOLLOW_SENTENCE.test(s.trim()))
+      .join(' ')
+      .trim();
+  let head = n;
+  if (thanks && !/thanks? (?:you )?for (?:connecting|accepting)/i.test(n)) {
+    const greet = n.match(/^((?:hey|hi|hello|dear)\s+[^,.\n]{1,40}),\s*/i);
+    head = greet
+      ? `${greet[1]}, thanks for connecting. ${n.slice(greet[0].length).replace(/^\p{Ll}/u, (c) => c.toUpperCase())}`
+      : `Thanks for connecting. ${n}`;
+  }
+  return rest ? `${head}\n\n${rest}` : head;
 }
 
 /** The plan's line for a warm-up's follow-up: when it goes. */
