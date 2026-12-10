@@ -52,7 +52,7 @@ describe('a word that is also a setting is not a settings question', () => {
   });
 
   it('a real settings question still gets its place', () => {
-    expect(said(run('how many emails can I send a day'))).toMatch(/Settings, Limits and schedule/);
+    expect(said(run('how many emails can I send a day'))).toMatch(/Settings, Sending limits/);
     expect(said(run('delete my account'))).toMatch(/Settings, Data and privacy/);
     expect(run('is my gmail connected')).toMatchObject({
       kind: 'tool',

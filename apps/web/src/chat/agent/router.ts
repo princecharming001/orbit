@@ -223,7 +223,7 @@ const SETTINGS_TOPICS: { re: RegExp; bare?: RegExp; section: string; text: strin
   {
     re: /\b(claude|anthropic|api key|openai|chatgpt)\b/i,
     section: 'integrations',
-    text: 'The Claude key and what Claude may do are under Settings, Integrations.',
+    text: "Your own AI key and this month's AI use are under Settings, AI.",
   },
   {
     re: /\b(google|gmail|calendar|connect|sync)\b/i,
@@ -240,7 +240,7 @@ const SETTINGS_TOPICS: { re: RegExp; bare?: RegExp; section: string; text: strin
     re: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|cooldown|quiet days?|bumps?|how many (emails|messages))\b/i,
     bare: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|cooldown|quiet days?)\b|\bhow many (emails|messages|requests) (can|should|may|could) i send\b/i,
     section: 'limits',
-    text: 'Sending limits, cooldowns, quiet days and the daily Claude budget are under Settings, Limits and schedule.',
+    text: 'Sending limits, cooldowns and quiet days are under Settings, Sending limits. Your AI use and limits are under Settings, AI.',
   },
   {
     re: /\b(export|delete|erase|wipe|privacy|my data|everything)\b/i,
@@ -515,8 +515,8 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // one short line on what unlocks it, not the whole mode note (that sits under the composer already)
   const keyLine = /turned off/i.test(ctx.modeNote)
-    ? 'Turn the AI on in Settings, under Integrations.'
-    : /limit|used all|unavailable|until tomorrow/i.test(ctx.modeNote)
+    ? 'Turn the AI on in AI settings.'
+    : /limit|used all|used this month|unavailable|until tomorrow|resting|break/i.test(ctx.modeNote)
       ? 'The AI is paused right now, so that has to wait.'
       : unlockLine(ctx.modeNote);
   const refuse = (why: string): RouterIntent => ({

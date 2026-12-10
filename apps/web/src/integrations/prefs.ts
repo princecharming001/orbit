@@ -1,6 +1,6 @@
 // Browser-local preferences that never leave the device and are never part of the data export:
-// the Anthropic API key, the Google OAuth client id, which features may call Claude, the daily
-// Claude budget and today's usage.
+// the student's own AI key (Anthropic, OpenAI, Gemini or an OpenAI-compatible service), the Google OAuth client id,
+// which features may call the AI, the daily and monthly AI limits and this day's and month's usage.
 //
 // They live in their own IndexedDB database (`orbit-local`), separate from the `orbit` data
 // database, so "Export everything" cannot include them. Reads are synchronous from an in-memory
@@ -47,17 +47,58 @@ export function keyFingerprint(key: string): string {
   return `${key.length}:${h.toString(36)}`;
 }
 
-/** The saved key Anthropic turned down (and has not been replaced since). */
-export function keyRejected(p: LocalPrefs = cache): boolean {
-  return !!p.anthropicApiKey && p.rejectedKey === keyFingerprint(p.anthropicApiKey);
+/** Where a student's own AI key is from. 'compatible' is any service that speaks OpenAI's Chat Completions API. */
+export type AiProvider = 'anthropic' | 'openai' | 'gemini' | 'compatible';
+
+/** The student's own AI key, kept on this device only. */
+export interface OwnAiKey {
+  provider: AiProvider;
+  key: string;
+  /** an OpenAI-compatible service's address, e.g. https://example.com/v1 */
+  baseUrl?: string;
+  /** a model other than the provider's default */
+  model?: string;
 }
 
 /**
- * The student's own key when it can be used: saved, and not one Anthropic turned down. A turned-down key stays saved
+ * The key saved on this device, whichever provider it is from. Builds before AI settings kept only an Anthropic key
+ * (`anthropicApiKey`); it still counts, as a Claude key, until the student saves another one.
+ */
+export function savedAiKey(p: LocalPrefs = cache): OwnAiKey | undefined {
+  if (p.aiKey?.key) return p.aiKey;
+  return p.anthropicApiKey ? { provider: 'anthropic', key: p.anthropicApiKey } : undefined;
+}
+
+/** A key is saved on this device (one its provider turned down included). */
+export function hasSavedKey(p: LocalPrefs = cache): boolean {
+  return !!savedAiKey(p);
+}
+
+/** The fields that remove the saved key, whichever way it was stored. */
+export const NO_KEY: Pick<LocalPrefs, 'aiKey' | 'anthropicApiKey' | 'rejectedKey'> = {
+  aiKey: undefined,
+  anthropicApiKey: undefined,
+  rejectedKey: undefined,
+};
+
+/** The saved key its provider turned down (and has not been replaced since). */
+export function keyRejected(p: LocalPrefs = cache): boolean {
+  const k = savedAiKey(p);
+  return !!k && p.rejectedKey === keyFingerprint(k.key);
+}
+
+/**
+ * The student's own key when it can be used: saved, and not one its provider turned down. A turned-down key stays saved
  * (the student removes or replaces it) but everything works as if there were none, so one bad key never stops the chat.
  */
 export function ownKey(p: LocalPrefs = cache): string | undefined {
-  return p.anthropicApiKey && !keyRejected(p) ? p.anthropicApiKey : undefined;
+  return ownAiKey(p)?.key;
+}
+
+/** The student's own key with its provider, when it can be used (see `ownKey`). */
+export function ownAiKey(p: LocalPrefs = cache): OwnAiKey | undefined {
+  const k = savedAiKey(p);
+  return k && !keyRejected(p) ? k : undefined;
 }
 
 /** Today's Claude limits: the student's own, else the built-in Claude's, else the own-key defaults. */
@@ -85,10 +126,25 @@ export interface LlmErrorRecord {
   at: string;
 }
 
+/** One calendar month of AI use on this device, the student's own key and Orbit's included AI apart. */
+export interface LlmMonthUsage {
+  /** local calendar month, YYYY-MM */
+  month: string;
+  own: { requests: number; tokens: number };
+  shared: { requests: number; tokens: number };
+}
+
 export interface LocalPrefs {
+  /** an Anthropic key saved by a build before AI settings; `savedAiKey` reads it as a Claude key */
   anthropicApiKey?: string;
-  /** `keyFingerprint` of the saved key when Anthropic turned it down: the chat and drafts go on without it */
+  /** the student's own AI key and its provider (AI settings) */
+  aiKey?: OwnAiKey;
+  /** `keyFingerprint` of the saved key when its provider turned it down: the chat and drafts go on without it */
   rejectedKey?: string;
+  /** this month's AI use on this device */
+  llmMonthUsage?: LlmMonthUsage;
+  /** the most tokens a calendar month on the student's own key; unset is no monthly limit */
+  ownKeyMonthlyTokens?: number;
   googleClientId?: string;
   theme?: 'light' | 'dark' | 'system';
   llmFeatures?: Partial<Record<LlmFeature, boolean>>;
@@ -335,6 +391,18 @@ export function llmFeatures(p: LocalPrefs = cache): Record<LlmFeature, boolean> 
 export function localDay(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** This month on this device, YYYY-MM. */
+export function localMonth(d = new Date()): string {
+  return localDay(d).slice(0, 7);
+}
+
+export function monthsLlmUsage(p: LocalPrefs = cache, now = new Date()): LlmMonthUsage {
+  const month = localMonth(now);
+  return p.llmMonthUsage?.month === month
+    ? p.llmMonthUsage
+    : { month, own: { requests: 0, tokens: 0 }, shared: { requests: 0, tokens: 0 } };
 }
 
 export function todaysLlmUsage(p: LocalPrefs = cache, now = new Date()): LlmUsage {

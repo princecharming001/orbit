@@ -110,7 +110,7 @@ describe('a saved key Anthropic turns down (CH-11)', () => {
     // the chat stays on the shared Claude, and still offers the fix
     expect(engine.mode()).toBe('llm');
     expect(engine.modeNote()).toMatchObject({ fixKey: true });
-    expect(engine.modeNote()?.text).toMatch(/using its own Claude/);
+    expect(engine.modeNote()?.text).toMatch(/using its own AI/);
   });
 
   it('goes back to normal once the key is removed or another is saved', async () => {
@@ -200,7 +200,8 @@ describe('a key pasted into the card (CH-11)', () => {
     );
     const r = await saveAndTestKey(NEW_KEY);
     expect(r).toMatchObject({ ok: false, kept: true, rejected: false });
-    expect(readPrefs().anthropicApiKey).toBe(NEW_KEY);
+    expect(ownKey(readPrefs())).toBe(NEW_KEY);
+    expect(readPrefs().aiKey).toEqual({ provider: 'anthropic', key: NEW_KEY });
     expect(keyRejected(readPrefs())).toBe(false);
   });
 });

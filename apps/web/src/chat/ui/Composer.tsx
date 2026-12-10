@@ -445,7 +445,7 @@ export function Composer({
                     to={modeNote.href}
                     className="inline-block mt-1.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
                   >
-                    Turn on AI in Settings
+                    Open AI settings
                   </Link>
                 )}
               </div>

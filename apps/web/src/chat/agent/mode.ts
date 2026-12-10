@@ -1,5 +1,5 @@
 import { describeLlmFailure, llmEnabled, overDailyCap } from '../../integrations/anthropic';
-import { keyRejected, llmFeatures, ownKey, readPrefs } from '../../integrations/prefs';
+import { hasSavedKey, keyRejected, llmFeatures, ownKey, readPrefs } from '../../integrations/prefs';
 import {
   pauseEndsOn,
   sharedClaudeAvailable,
@@ -7,7 +7,8 @@ import {
   sharedClaudeUrl,
 } from '../../integrations/shared-claude';
 
-export const SETTINGS_ROUTE = '/settings/integrations';
+/** AI settings: what Orbit's AI has used, and the student's own key. Every "fix the AI" link in the chat goes here. */
+export const SETTINGS_ROUTE = '/settings/ai';
 
 /**
  * The grey line under the composer when there is no Claude in this copy and Settings has nothing to turn on: what to
@@ -17,7 +18,7 @@ export const PLAIN_NOTE = 'Type a company or a name, or tap a button.';
 
 /** How a refusal ends: what to do next. "Turn it on in Settings" only where Settings can (it cannot with no Claude here). */
 export function unlockLine(modeNote: string): string {
-  return modeNote === PLAIN_NOTE ? PLAIN_NOTE : 'Turn the AI on in Settings, under Integrations.';
+  return modeNote === PLAIN_NOTE ? PLAIN_NOTE : 'Turn the AI on in AI settings.';
 }
 
 /** What the no-key router can and cannot do, in the student's words. Shown as the first bubble and in the footer. */
@@ -53,39 +54,35 @@ export function chatModeNote(): ModeNote | undefined {
   if (keyRejected(p) && llmFeatures(p).chat)
     return {
       text: sharedClaudeAvailable()
-        ? 'The key you saved did not work, so Orbit is using its own Claude for now.'
-        : `The key you saved did not work, so Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Remove it or paste a new one to chat freely.`,
+        ? 'The key you saved did not work, so Orbit is using its own AI for now.'
+        : 'The key you saved did not work. Remove it or paste a new one to keep chatting.',
       href: SETTINGS_ROUTE,
       fixKey: true,
     };
   // no Claude in this copy: Settings says so (components/settings/claudeAvailability) but has nothing to turn on, so the
   // chat says what to type, and offers no way to Settings
-  if (!p.anthropicApiKey && !shared) return { text: PLAIN_NOTE };
+  if (!hasSavedKey(p) && !shared) return { text: PLAIN_NOTE };
   if (!llmFeatures(p).chat)
     return {
-      text: `Chat with Claude is turned off, so Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Turn it on in Settings, Integrations to chat freely.`,
+      text: 'Chat with AI is turned off. Turn it on in AI settings to chat freely.',
       href: SETTINGS_ROUTE,
     };
   const pause = !ownKey(p) ? sharedClaudePause() : undefined;
+  // one short line each: the footer shows its first sentence, with the way to AI settings beside it
   if (pause)
     return {
       text:
         pause.reason === 'unconfigured'
-          ? `Orbit's shared Claude access is unavailable right now, so Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to chat freely; it stays on this device.`
+          ? "Orbit's AI is taking a break. Add your own key to keep chatting."
           : pause.reason === 'budget' && pause.scope === 'month'
-            ? `You've used this month's Claude that Orbit includes for you, so until ${pauseEndsOn(pause.until)} Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`
-            : pause.reason === 'budget'
-              ? `You've used today's Claude that Orbit includes for you, so until tomorrow Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`
-              : `Orbit's shared Claude access has reached today's limit, so until tomorrow Orbit understands a fixed set of commands and the buttons below. ${ROUTER_ABILITIES} Add your own key in Settings, Integrations to keep chatting with Claude; it stays on this device.`,
+            ? `You've used this month's included AI. It's back on ${pauseEndsOn(pause.until)}.`
+            : "Orbit's AI is resting until tomorrow. Add your own key to keep chatting.",
       href: SETTINGS_ROUTE,
     };
   const cap = overDailyCap();
   if (cap) {
     const { title, body } = describeLlmFailure(cap);
-    return {
-      text: `${title}. ${body} Until then Orbit understands a fixed set of commands and the buttons below.`,
-      href: SETTINGS_ROUTE,
-    };
+    return { text: `${title}. ${body}`, href: SETTINGS_ROUTE };
   }
   return undefined;
 }

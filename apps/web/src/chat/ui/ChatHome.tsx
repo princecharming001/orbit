@@ -155,7 +155,7 @@ export function ChatHome() {
               // a tap target a thumb can hit: the line is 18px tall, the link's hit area is not
               className="inline-block py-3.5 -my-3.5 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
             >
-              Open Settings
+              {modeNote.href === '/settings/ai' ? 'AI settings' : 'Open Settings'}
             </Link>
           )}
         </p>

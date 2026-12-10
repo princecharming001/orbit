@@ -4,7 +4,7 @@
  * access this build is set up with, a pause when the included amount is used up, the chat switch), in the same order as
  * the chat's own mode note, so the three places never disagree.
  */
-import { keyRejected, llmFeatures, readPrefs } from '../../integrations/prefs';
+import { hasSavedKey, keyRejected, llmFeatures, readPrefs } from '../../integrations/prefs';
 import { sharedClaudePause, sharedClaudeUrl } from '../../integrations/shared-claude';
 
 export type ClaudeState =
@@ -23,9 +23,9 @@ export type ClaudeState =
 
 export function claudeState(now = new Date()): ClaudeState {
   const p = readPrefs();
-  if (!p.anthropicApiKey && !sharedClaudeUrl()) return 'none';
+  if (!hasSavedKey(p) && !sharedClaudeUrl()) return 'none';
   if (!llmFeatures(p).chat) return 'off';
-  if (p.anthropicApiKey) return keyRejected(p) ? 'rejected' : 'key';
+  if (hasSavedKey(p)) return keyRejected(p) ? 'rejected' : 'key';
   return sharedClaudePause(now) ? 'paused' : 'included';
 }
 

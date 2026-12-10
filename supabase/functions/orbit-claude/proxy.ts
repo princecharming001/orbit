@@ -634,7 +634,7 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
         status: 204,
         headers: {
           ...h,
-          'Access-Control-Allow-Methods': 'POST, OPTIONS',
+          'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
           'Access-Control-Allow-Headers': req.headers.get('access-control-request-headers') ?? '*',
           'Access-Control-Max-Age': '86400',
         },
@@ -647,6 +647,42 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
     if (req.method === 'GET' && path.endsWith('/warm')) {
       await settings();
       return new Response(null, { status: 204, headers: { ...h, 'cache-control': 'no-store' } });
+    }
+    // AI settings: what the caller has used of today's and this month's allowance. Only their own totals, read with the
+    // same subject the charges use; nothing is counted or forwarded
+    if (req.method === 'GET' && path.endsWith('/usage')) {
+      const json = { 'content-type': 'application/json', 'cache-control': 'no-store' };
+      if (!deps.spend) return apiError(503, 'api_error', 'Usage is not available here.', h);
+      const [, , sessionSecret, ownerIdSetting] = await settings();
+      const visitor = (await sha256(`${deps.salt ?? 'orbit'}:${clientIp(req)}`)).slice(0, 32);
+      const who = await subjectOf(req, visitor, sessionSecret, now());
+      const signedIn = who.startsWith('user:');
+      const day = now().toISOString().slice(0, 10);
+      const monthCapped = signedIn && (!ownerIdSetting || who !== `user:${ownerIdSetting}`);
+      try {
+        const [daySpent, monthSpent] = await Promise.all([
+          deps.spend.total(`${who}:${day}`),
+          monthCapped ? deps.spend.total(`${who}:m:${day.slice(0, 7)}`) : Promise.resolve(0),
+        ]);
+        const tomorrow = new Date(`${day}T00:00:00.000Z`);
+        tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+        const round = (n: number) => Math.round(n * 100) / 100;
+        return new Response(
+          JSON.stringify({
+            day: { spentUsd: round(daySpent), capUsd: cap, resetsAt: tomorrow.toISOString() },
+            month: monthCapped
+              ? {
+                  spentUsd: round(monthSpent),
+                  capUsd: monthCap,
+                  resetsAt: nextMonthStart(now()).toISOString(),
+                }
+              : null,
+          }),
+          { status: 200, headers: { ...h, ...json } },
+        );
+      } catch {
+        return apiError(503, 'api_error', 'Usage is not available right now.', h);
+      }
     }
     if (req.method !== 'POST' || !path.endsWith('/v1/messages'))
       return apiError(404, 'not_found_error', 'Only POST /v1/messages is available here.', h);

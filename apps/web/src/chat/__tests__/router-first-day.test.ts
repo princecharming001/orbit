@@ -146,6 +146,6 @@ describe('with no Claude in this copy, nothing says to turn it on (F-4)', () => 
     const r = route('explain my goal', {
       modeNote: 'Chat with Claude is turned off, so Orbit understands a fixed set.',
     });
-    expect(r.text).toContain('Turn the AI on in Settings');
+    expect(r.text).toContain('Turn the AI on in AI settings');
   });
 });

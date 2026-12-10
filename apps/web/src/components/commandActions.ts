@@ -127,6 +127,12 @@ export function paletteActions({
       words: 'sending limits pace week emails day linkedin follow-ups cap how many',
     },
     {
+      id: 'settings-ai',
+      label: 'Settings: AI',
+      to: '/settings/ai',
+      words: 'ai claude openai gemini key usage monthly limit budget provider',
+    },
+    {
       id: 'settings-integrations',
       label: 'Settings: Integrations',
       to: '/settings/integrations',

@@ -13,7 +13,7 @@ export interface SettingSpot {
   /** what the card calls it: "Resume", "Writing style" */
   label: string;
   /** the Settings section it is in (the address is /settings/<section>#<id>) */
-  section: 'profile' | 'goals' | 'limits' | 'integrations' | 'style' | 'voice' | 'privacy';
+  section: 'profile' | 'goals' | 'limits' | 'integrations' | 'ai' | 'style' | 'voice' | 'privacy';
   /** the element to scroll to and light up; none for a section that is the whole answer */
   target?: string;
   /** Integrations: the app's side panel the setting is kept in, opened first so the spot is on the page */
@@ -28,6 +28,7 @@ export const SECTION_NAMES: Record<SettingSpot['section'], string> = {
   goals: 'Goals',
   limits: 'Sending limits',
   integrations: 'Integrations',
+  ai: 'AI',
   style: 'Writing style',
   voice: 'Voice',
   privacy: 'Data & privacy',
@@ -154,6 +155,15 @@ export const SETTINGS: SettingSpot[] = [
     panel: 'claude',
     what: "Orbit's AI: your own key, and whether to show its reasoning.",
     words: /\b(api key|claude key|anthropic|ai settings?|show (its )?reasoning)\b/i,
+  },
+  {
+    id: 'ai-usage',
+    label: 'AI usage and your own key',
+    section: 'ai',
+    target: '[data-testid="ai-usage"]',
+    what: "What Orbit's AI used this month, your own key from any provider, and a monthly limit for it.",
+    words:
+      /\b(ai usage|claude usage|monthly (ai|claude)( usage| limit| budget)?|claude budget|ai budget|openai( key)?|gemini( key)?|ai provider)\b/i,
   },
   // how messages sound
   {

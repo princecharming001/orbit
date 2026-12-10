@@ -346,21 +346,22 @@ test.describe('Chat home', () => {
     page,
   }) => {
     await home(page);
-    await expect(page.getByTestId('router-note')).toContainText('no Claude key is set');
-    await expect(
-      page.getByTestId('router-note').getByRole('link', { name: 'Open Settings' }),
-    ).toHaveAttribute('href', /\/settings\/integrations$/);
+    await expect(page.getByTestId('router-note')).toContainText('no AI key is set');
+    await expect(page.getByTestId('router-note').getByRole('link', { name: 'AI settings' })).toHaveAttribute(
+      'href',
+      /\/settings\/ai$/,
+    );
     await page.getByTestId('composer-mode').click();
     await expect(page.getByTestId('mode-explainer')).toContainText('AI is off');
     await expect(
-      page.getByTestId('mode-explainer').getByRole('link', { name: /Turn on AI in Settings/ }),
+      page.getByTestId('mode-explainer').getByRole('link', { name: /Open AI settings/ }),
     ).toBeVisible();
     await page.keyboard.press('Escape');
     // an error of the no-key kind points at Settings too
     await ask(page, 'fail no key');
     const err = page.getByTestId('turn-error');
     await expect(err).toHaveAttribute('data-kind', 'no_key');
-    await expect(err.getByRole('link', { name: 'Add one in Settings' })).toBeVisible();
+    await expect(err.getByRole('link', { name: 'AI settings' })).toBeVisible();
     for (const [ask2, kind] of [
       ['fail cap', 'cap'],
       ['fail network', 'network'],

@@ -409,11 +409,17 @@ describe('the app on shared access', () => {
     const raw = await client.beta.messages.create(chatParams).catch((e) => e);
     const err = toLlmError(raw);
     expect(err.reason).toBe('shared_limit');
-    expect(describeLlmFailure(err).body).toMatch(/own Anthropic key/);
+    expect(describeLlmFailure(err)).toEqual({
+      title: "Orbit's AI is resting for today",
+      body: "It's back tomorrow. Add your own key to keep going now.",
+    });
     expect(readPrefs().sharedClaudePause?.reason).toBe('global');
     expect(sharedClaudePause()).toBeDefined();
     expect(chatMode()).toBe('router');
-    expect(chatModeNote()?.text).toMatch(/reached today's limit/);
+    expect(chatModeNote()).toEqual({
+      text: "Orbit's AI is resting until tomorrow. Add your own key to keep chatting.",
+      href: '/settings/ai',
+    });
     // the next day it is available again
     const tomorrow = new Date(Date.now() + 26 * 3600_000);
     expect(sharedClaudeAvailable(tomorrow)).toBe(true);
@@ -616,10 +622,10 @@ describe('the $3 per-user daily cap on Orbit’s key', () => {
     expect(upstream).toHaveLength(0);
     const err = toLlmError(raw);
     expect(err.reason).toBe('shared_limit');
-    expect(describeLlmFailure(err).title).toBe("Today's included Claude is used up");
+    expect(describeLlmFailure(err).title).toBe("Orbit's AI is resting for today");
     expect(readPrefs().sharedClaudePause?.reason).toBe('budget');
     expect(chatMode()).toBe('router');
-    expect(chatModeNote()?.text).toMatch(/used today's Claude that Orbit includes/);
+    expect(chatModeNote()?.text).toMatch(/resting until tomorrow/);
     // back the next UTC day: the allowance is per day
     expect(sharedClaudeAvailable(new Date(Date.now() + 2 * 24 * 3600_000))).toBe(true);
   });
@@ -644,10 +650,14 @@ describe('the $3 per-user daily cap on Orbit’s key', () => {
     expect(upstream).toHaveLength(0);
     const err = toLlmError(raw);
     expect(err.reason).toBe('shared_limit');
-    expect(describeLlmFailure(err).title).toBe("This month's included Claude is used up");
+    const back = reset.toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
+    expect(describeLlmFailure(err)).toEqual({
+      title: "You've used this month's included AI",
+      body: `It's back on ${back}. Add your own key to keep going now.`,
+    });
     expect(readPrefs().sharedClaudePause).toMatchObject({ reason: 'budget', scope: 'month' });
     expect(chatMode()).toBe('router');
-    expect(chatModeNote()?.text).toMatch(/used this month's Claude that Orbit includes/);
+    expect(chatModeNote()?.text).toBe(`You've used this month's included AI. It's back on ${back}.`);
     // still paused tomorrow (a day's pause would have ended), back once the month turns
     expect(sharedClaudeAvailable(new Date(Date.now() + 26 * 3600_000))).toBe(
       reset.getTime() < Date.now() + 26 * 3600_000,
@@ -812,6 +822,38 @@ describe('how long the proxy holds a chat request (Enter to first word)', () => 
       new Request(`${BASE}/warm`, { method: 'GET', headers: { origin: 'https://evil.example' } }),
     );
     expect(other.status).toBe(403);
+  });
+
+  it("GET /usage answers the caller's own day (and no month without a sign-in), calling nothing upstream", async () => {
+    const client = 'c'.repeat(32);
+    const day = new Date().toISOString().slice(0, 10);
+    const m = memSpend({ [`client:${client}:${day}`]: 1.234 });
+    const upstream: string[] = [];
+    const handler = makeHandler({
+      apiKey: 'server-key',
+      origins: defaultOrigins,
+      take: async () => ({ allowed: true }),
+      spend: m.spend,
+      capUsd: 3,
+      fetch: (async (url: string) => {
+        upstream.push(url);
+        return new Response('{}');
+      }) as typeof fetch,
+    });
+    const res = await handler(
+      new Request(`${BASE}/usage`, { method: 'GET', headers: { origin: ORIGIN, 'x-orbit-client': client } }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { day: { spentUsd: number; capUsd: number }; month: unknown };
+    expect(body.day).toMatchObject({ spentUsd: 1.23, capUsd: 3 });
+    expect(body.month).toBeNull();
+    expect(upstream).toHaveLength(0);
+    expect(m.adds).toHaveLength(0);
+    // the browser may ask with its headers: the preflight allows GET
+    const pre = await handler(
+      new Request(`${BASE}/usage`, { method: 'OPTIONS', headers: { origin: ORIGIN } }),
+    );
+    expect(pre.headers.get('access-control-allow-methods')).toMatch(/GET/);
   });
 
   it('reads the request counters and the dollar totals at the same time, and the counters still decide', async () => {

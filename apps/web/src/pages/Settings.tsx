@@ -27,6 +27,7 @@ import {
   type LucideIcon,
   PenLine,
   ShieldCheck,
+  Sparkles,
   Target,
   Telescope,
   Upload,
@@ -141,11 +142,19 @@ import { fmtFailureTime } from '../integrations/anthropic';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
 import { googleRows, isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
-import { envGoogleClientId, readPrefs, subscribePrefs, writePrefs } from '../integrations/prefs';
+import {
+  envGoogleClientId,
+  hasSavedKey,
+  NO_KEY,
+  readPrefs,
+  subscribePrefs,
+  writePrefs,
+} from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import {
   Button,
+  ButtonLink,
   cx,
   FunctionPicker,
   Input,
@@ -163,6 +172,7 @@ import {
 } from '../ui';
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
+import { AiSettings } from './settings/AiSettings';
 import { CostsSection } from './settings/Costs';
 import { useAutosave } from './settings/useAutosave';
 import { VoiceSection } from './settings/Voice';
@@ -184,6 +194,7 @@ const BASE_SECTIONS = [
   ['goals', 'Goals'],
   ['limits', 'Sending limits'],
   ['integrations', INTEGRATIONS_LABEL],
+  ['ai', 'AI'],
   ['style', 'Writing style'],
   ['privacy', 'Data & privacy'],
 ] as const;
@@ -193,6 +204,7 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   goals: Target,
   limits: Gauge,
   integrations: Blocks,
+  ai: Sparkles,
   style: PenLine,
   privacy: ShieldCheck,
 };
@@ -223,6 +235,11 @@ const SECTION_ALIASES: Record<string, string> = {
   linkedin: 'integrations',
   google: 'integrations',
   connectors: 'integrations',
+  // what the AI used and the student's own key
+  claude: 'ai',
+  usage: 'ai',
+  'ai-usage': 'ai',
+  'api-key': 'ai',
   // pages that are gone: what Orbit remembers works behind the scenes, and the owner's launch switches moved off
   // Settings; their old addresses open the profile
   memory: 'profile',
@@ -366,6 +383,7 @@ export function SettingsPage() {
             {section === 'goals' && <Goals />}
             {section === 'limits' && <SendingLimits />}
             {section === 'integrations' && <Integrations />}
+            {section === 'ai' && <AiSettings />}
             {section === 'style' && <StyleCoach />}
             {section === 'privacy' && <Privacy />}
             {hidden && <CostsSection />}
@@ -1674,7 +1692,7 @@ function ClaudeCard() {
   const [prefs, setPrefs] = useState(readPrefs);
   // Stay in step with changes made by Claude calls and by Orbit open in another tab.
   useEffect(() => subscribePrefs(setPrefs), []);
-  const keySaved = !!prefs.anthropicApiKey;
+  const keySaved = hasSavedKey(prefs);
   // one true statement about whether Claude works here, the same one the chat home and the landing page give
   const claude = claudeState();
   const on = claude === 'key' || claude === 'included';
@@ -1710,15 +1728,16 @@ function ClaudeCard() {
           </RowStatus>
         }
         actions={
-          keySaved ? (
-            <Button
-              size="sm"
-              onClick={() => setPrefs(writePrefs({ anthropicApiKey: undefined }))}
-              data-testid="ai-remove-key"
-            >
-              {claude === 'rejected' ? 'Remove key' : 'Use built-in'}
-            </Button>
-          ) : undefined
+          <>
+            <ButtonLink size="sm" to="/settings/ai" data-testid="ai-settings-link">
+              AI settings
+            </ButtonLink>
+            {keySaved && (
+              <Button size="sm" onClick={() => setPrefs(writePrefs(NO_KEY))} data-testid="ai-remove-key">
+                {claude === 'rejected' ? 'Remove key' : 'Use built-in'}
+              </Button>
+            )}
+          </>
         }
       >
         <PanelRow

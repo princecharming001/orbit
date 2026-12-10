@@ -48,14 +48,22 @@ import {
   keyFingerprint,
   keyRejected,
   type LlmFeature,
+  type LlmMonthUsage,
+  type LocalPrefs,
   llmFeatures,
+  monthsLlmUsage,
+  type OwnAiKey,
+  ownAiKey,
   ownKey,
   readPrefs,
   refreshPrefs,
+  savedAiKey,
   todaysLlmUsage,
   updatePrefs,
   writePrefs,
 } from './prefs';
+import { ownClientOptions, providerLabel } from './providerFetch';
+import { guessProvider } from './providers';
 import {
   pauseEndsOn,
   pauseSharedClaude,
@@ -70,7 +78,7 @@ export const LIGHT_MODEL = 'claude-haiku-5-5';
 
 /** A key is saved on this device (one Anthropic turned down included). Whether a feature may use it is `llmEnabled(feature)`. */
 export function hasLlm(): boolean {
-  return !!readPrefs().anthropicApiKey;
+  return !!savedAiKey(readPrefs());
 }
 
 /** A key is saved that works as far as Orbit knows, and the student turned this feature on (drafting is on by default, the rest are opt-in). */
@@ -94,12 +102,12 @@ function loadSdk() {
 }
 
 async function client(): Promise<LlmClient | undefined> {
-  const key = ownKey(readPrefs());
-  if (!key) return undefined;
-  if (clientFactory) return clientFactory(key);
+  const own = ownAiKey(readPrefs());
+  if (!own) return undefined;
+  if (clientFactory) return clientFactory(own.key);
   const { default: Anthropic } = await loadSdk();
   return new Anthropic({
-    apiKey: key,
+    ...ownClientOptions(own),
     dangerouslyAllowBrowser: true,
     maxRetries: 2,
     timeout: 120_000,
@@ -232,22 +240,23 @@ export function toLlmError(e: unknown): LlmError {
       detail,
     );
   }
-  if (e instanceof AuthenticationError)
-    return new LlmError('auth', 'Anthropic rejected the API key.', detail);
+  // the student's own key may be from another provider: name the one that answered
+  const { maker } = providerLabel(ownAiKey(readPrefs()));
+  if (e instanceof AuthenticationError) return new LlmError('auth', `${maker} rejected the API key.`, detail);
   if (e instanceof PermissionDeniedError)
     return new LlmError('permission', 'The API key does not have access to this model.', detail);
   if (e instanceof RateLimitError)
-    return new LlmError('rate_limit', 'Anthropic is rate limiting this key.', detail);
+    return new LlmError('rate_limit', `${maker} is rate limiting this key.`, detail);
   if (e instanceof APIConnectionError)
     return new LlmError(
       'network',
-      'Could not reach Anthropic. The connection may be offline, blocked or too slow.',
+      `Could not reach ${maker}. The connection may be offline, blocked or too slow.`,
       detail,
     );
   if (e instanceof APIError)
     return (e.status ?? 0) >= 500
-      ? new LlmError('server', 'Anthropic had a temporary problem on its side.', detail)
-      : new LlmError('other', 'Anthropic could not complete the request.', detail);
+      ? new LlmError('server', `${maker} had a temporary problem on its side.`, detail)
+      : new LlmError('other', `${maker} could not complete the request.`, detail);
   if (isParseFailure(e)) return new LlmError('bad_output', BAD_OUTPUT_MESSAGE, detail);
   return new LlmError('other', 'Something went wrong while asking Claude.', detail);
 }
@@ -258,26 +267,28 @@ export function describeLlmFailure(e: LlmError): {
   body: string;
 } {
   const fallback = 'Orbit is using its own templates and rules until this is fixed.';
+  const own = ownAiKey(readPrefs());
+  const { name, maker } = providerLabel(own);
   switch (e.reason) {
     case 'auth':
       return {
-        title: 'Your Claude key stopped working',
-        body: `Anthropic rejected the API key. ${fallback} Save a working key in Settings, Integrations.`,
+        title: `Your ${name} key stopped working`,
+        body: `${maker} rejected the API key. ${fallback} Save a working key in AI settings.`,
       };
     case 'permission':
       return {
-        title: 'Your Claude key cannot use this model',
-        body: `The API key does not have access to ${MODEL}. ${fallback}`,
+        title: `Your ${name} key cannot use this model`,
+        body: `The API key does not have access to ${own && own.provider !== 'anthropic' ? 'the model Orbit asked for' : MODEL}. ${fallback}`,
       };
     case 'network':
       return {
-        title: 'Could not reach Claude',
-        body: `The request to Anthropic did not go through. Check your connection or any extension that blocks requests. ${fallback}`,
+        title: `Could not reach ${name}`,
+        body: `The request to ${maker} did not go through. Check your connection or any extension that blocks requests. ${fallback}`,
       };
     case 'rate_limit':
       return {
-        title: 'Claude is rate limited',
-        body: 'Anthropic is limiting requests on your key. Orbit is using its own templates for now and will try Claude again later.',
+        title: `${name} is rate limited`,
+        body: `${maker} is limiting requests on your key. Orbit is using its own templates for now and will try again later.`,
       };
     case 'server':
       return {
@@ -294,26 +305,36 @@ export function describeLlmFailure(e: LlmError): {
         title: 'Claude returned an unusable answer',
         body: 'The answer did not match what Orbit asked for, so Orbit used its own template instead.',
       };
+    // short and human: in the chat the title is the card's heading and the body its one line
     case 'cap':
-      return {
-        title: "Claude's daily limit is reached",
-        body: `${e.message} Orbit is using its own templates until tomorrow. You can change the limit in Settings, Integrations.`,
-      };
-    case 'shared_limit':
+      return e.message === MONTHLY_CAP_MESSAGE
+        ? {
+            title: "You've reached this month's limit for your key",
+            body: 'It resets on the 1st. You can raise it in AI settings.',
+          }
+        : {
+            title: "You've reached today's AI limit",
+            body: 'It resets tomorrow. You can change it in AI settings.',
+          };
+    case 'shared_limit': {
+      const back = e.message.match(/comes back on ([A-Z][a-z]+ \d{1,2})/)?.[1];
       if (/this month's Claude that Orbit includes/.test(e.message))
         return {
-          title: "This month's included Claude is used up",
-          body: `${e.message} Until then the chat understands a fixed set of commands, or add your own Anthropic key in Settings, Integrations.`,
+          title: "You've used this month's included AI",
+          body: `It's back${back ? ` on ${back}` : ' next month'}. Add your own key to keep going now.`,
         };
-      if (/Orbit includes/.test(e.message))
+      if (/unavailable right now/.test(e.message))
         return {
-          title: "Today's included Claude is used up",
-          body: `${e.message} It comes back tomorrow. Until then the chat understands a fixed set of commands, or add your own Anthropic key in Settings, Integrations.`,
+          title: "Orbit's AI is taking a break",
+          body: "It'll be back soon. Add your own key to keep going now.",
         };
+      if (/enough of this/.test(e.message))
+        return { title: "Orbit's AI has done enough of this for today", body: "It's back tomorrow." };
       return {
-        title: "Orbit's shared Claude access is paused",
-        body: `${e.message} Until then the chat understands a fixed set of commands. Add your own Anthropic key in Settings, Integrations to keep chatting with Claude.`,
+        title: "Orbit's AI is resting for today",
+        body: "It's back tomorrow. Add your own key to keep going now.",
       };
+    }
     case 'aborted':
       return {
         title: 'Stopped',
@@ -368,9 +389,18 @@ export function recordFailure(e: LlmError): void {
 
 // ---------- daily budget ----------
 
-/** The cap error when today's usage is at or over either daily limit, else undefined. */
+/** The words of the cap error when the monthly limit the student set for their own key is reached. */
+export const MONTHLY_CAP_MESSAGE = "You've reached this month's limit for your key.";
+
+/**
+ * The cap error when today's usage is at or over either daily limit, or (on the student's own key) this month's use is
+ * at the monthly limit they set in AI settings; else undefined.
+ */
 export function overDailyCap(): LlmError | undefined {
   const p = readPrefs();
+  const monthCap = p.ownKeyMonthlyTokens;
+  if (ownKey(p) && monthCap && monthsLlmUsage(p).own.tokens >= monthCap)
+    return new LlmError('cap', MONTHLY_CAP_MESSAGE);
   const usage = todaysLlmUsage(p);
   const { requests: reqCap, tokens: tokCap } = dailyLlmCaps(p);
   if (usage.requests >= reqCap)
@@ -390,7 +420,7 @@ export function reserveRequest(): void {
   // Counted against the stored row, so requests from several open tabs add up to one daily total.
   updatePrefs((cur) => {
     const u = todaysLlmUsage(cur);
-    return { ...cur, llmUsage: { ...u, requests: u.requests + 1 } };
+    return { ...cur, llmUsage: { ...u, requests: u.requests + 1 }, llmMonthUsage: addToMonth(cur, 1, 0) };
   });
 }
 
@@ -422,8 +452,16 @@ export function recordTokens(u: TokenUsage | undefined): void {
         inputTokens: usage.inputTokens + input,
         outputTokens: usage.outputTokens + output,
       },
+      llmMonthUsage: addToMonth(cur, 0, input + output),
     };
   });
+}
+
+/** This month's use with one more request or more tokens, on the student's own key or on Orbit's included AI. */
+function addToMonth(cur: LocalPrefs, requests: number, tokens: number): LlmMonthUsage {
+  const m = monthsLlmUsage(cur);
+  const side = ownKey(cur) ? 'own' : 'shared';
+  return { ...m, [side]: { requests: m[side].requests + requests, tokens: m[side].tokens + tokens } };
 }
 
 // ---------- untrusted content ----------
@@ -1129,15 +1167,17 @@ export async function llmExtractMemories(
   );
 }
 
-export async function testApiKey(): Promise<{ ok: boolean; error?: string }> {
+export async function testApiKey(): Promise<{ ok: boolean; error?: string; reason?: LlmFailureReason }> {
   // testing is asking again: a key that was turned down gets its chance back, and loses it again if it fails
   if (keyRejected(readPrefs())) writePrefs({ rejectedKey: undefined });
   const c = await client();
   if (!c) return { ok: false, error: 'No key saved.' };
+  const own = ownAiKey(readPrefs());
   try {
     await c.messages.create({
       model: LIGHT_MODEL,
-      max_tokens: 1,
+      // a reasoning model may spend a few tokens before it says anything, which is still a working key
+      max_tokens: own && own.provider !== 'anthropic' ? 16 : 1,
       messages: [{ role: 'user', content: 'ok' }],
     });
     writePrefs({ lastLlmError: undefined, rejectedKey: undefined });
@@ -1145,15 +1185,20 @@ export async function testApiKey(): Promise<{ ok: boolean; error?: string }> {
   } catch (e) {
     const err = toLlmError(e);
     recordFailure(err);
-    if (err.reason === 'auth') return { ok: false, error: 'Anthropic rejected this key.' };
-    if (err.reason === 'rate_limit') return { ok: false, error: 'Rate limited. Try again shortly.' };
-    return { ok: false, error: err.message };
+    const { maker } = providerLabel(own);
+    if (err.reason === 'auth') return { ok: false, reason: err.reason, error: `${maker} rejected this key.` };
+    if (err.reason === 'rate_limit')
+      return { ok: false, reason: err.reason, error: 'Rate limited. Try again shortly.' };
+    return { ok: false, reason: err.reason, error: err.message };
   }
 }
 
-/** What a key looks like before anything is sent anywhere: sk-, then letters, digits, dashes and underscores, no spaces. */
+/**
+ * What a key looks like before anything is sent anywhere: Anthropic's and OpenAI's start with sk-, Google's with AIza,
+ * then letters, digits, dashes and underscores, no spaces.
+ */
 export function looksLikeKey(value: string): boolean {
-  return /^sk-[A-Za-z0-9_-]{20,}$/.test(value.trim());
+  return /^(sk-[A-Za-z0-9_-]{20,}|AIza[A-Za-z0-9_-]{20,})$/.test(value.trim());
 }
 
 /**
@@ -1163,14 +1208,27 @@ export function looksLikeKey(value: string): boolean {
  */
 export async function saveAndTestKey(
   value: string,
-): Promise<{ ok: boolean; kept: boolean; rejected: boolean; error?: string }> {
+  /** the provider and its settings; without one, the provider is told from the key's shape (Claude when unsure) */
+  opts: Partial<Omit<OwnAiKey, 'key'>> = {},
+): Promise<{ ok: boolean; kept: boolean; rejected: boolean; error?: string; reason?: LlmFailureReason }> {
   const before = readPrefs();
-  writePrefs({ anthropicApiKey: value.trim(), rejectedKey: undefined });
+  const provider = opts.provider ?? guessProvider(value) ?? 'anthropic';
+  const aiKey: OwnAiKey = {
+    provider,
+    key: value.trim(),
+    ...(opts.baseUrl?.trim() ? { baseUrl: opts.baseUrl.trim() } : {}),
+    ...(opts.model?.trim() ? { model: opts.model.trim() } : {}),
+  };
+  writePrefs({ aiKey, anthropicApiKey: undefined, rejectedKey: undefined });
   const r = await testApiKey();
   if (r.ok) return { ok: true, kept: true, rejected: false };
   if (keyRejected(readPrefs())) {
-    writePrefs({ anthropicApiKey: before.anthropicApiKey, rejectedKey: before.rejectedKey });
-    return { ok: false, kept: false, rejected: true, error: r.error };
+    writePrefs({
+      aiKey: before.aiKey,
+      anthropicApiKey: before.anthropicApiKey,
+      rejectedKey: before.rejectedKey,
+    });
+    return { ok: false, kept: false, rejected: true, error: r.error, reason: r.reason };
   }
-  return { ok: false, kept: true, rejected: false, error: r.error };
+  return { ok: false, kept: true, rejected: false, error: r.error, reason: r.reason };
 }

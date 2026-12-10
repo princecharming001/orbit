@@ -45,6 +45,7 @@ import {
   dailyLlmCaps,
   type LlmFeature,
   llmFeatures,
+  NO_KEY,
   readPrefs,
   updatePrefs,
   writePrefs,
@@ -666,7 +667,8 @@ export const updateLimitsTool = defineTool({
       { ...out, changes: [] },
       out,
       `${said.join(' ') || 'Limits saved.'}${clamped.length ? ' Orbit kept that inside what is allowed.' : ''}`,
-      '/settings/limits',
+      // only the AI's limits changed: they are on AI settings, not the sending limits page
+      given.length ? '/settings/limits' : '/settings/ai',
     );
   },
   toModel,
@@ -676,7 +678,7 @@ export const setClaudeKey = defineTool({
   name: 'set_claude_key',
   kind: 'risky',
   description:
-    "Call this only when the student gives an Anthropic API key to save (Orbit tests it with one tiny request), or asks to remove the saved key. The key stays in this browser, apart from the rest of the data, and is never exported. Never read the key back; get_usage says only whether one is saved. Needs the student's approval.",
+    "Call this only when the student gives an AI API key to save, from Anthropic, OpenAI or Google (Orbit tells which from its shape and tests it with one tiny request), or asks to remove the saved key. The key stays in this browser, apart from the rest of the data, and is never exported. Never read the key back; get_usage says only whether one is saved. Needs the student's approval.",
   input: z.object({
     apiKey: z.string().optional().describe('The key to save and test; leave out to remove the saved key.'),
   }),
@@ -687,7 +689,7 @@ export const setClaudeKey = defineTool({
       text: input.apiKey?.trim()
         ? 'Save this Anthropic API key in this browser and test it with one small request. Anthropic bills your account for what Claude does from then on.'
         : hasLlm()
-          ? 'Remove the saved Anthropic API key. Orbit goes back to writing every draft on its own.'
+          ? 'Remove the saved AI key. Orbit goes back to writing every draft on its own.'
           : 'Remove the key.',
       blockedReason: !input.apiKey?.trim() && !hasLlm() ? 'No key is saved.' : undefined,
     };
@@ -696,14 +698,14 @@ export const setClaudeKey = defineTool({
     const key = input.apiKey?.trim();
     if (!key) {
       if (!hasLlm()) throw new Error('No key is saved.');
-      writePrefs({ anthropicApiKey: undefined, rejectedKey: undefined });
+      writePrefs(NO_KEY);
       const out = { keySaved: false };
       return ok(
         'settings',
         out,
         out,
         'Key removed. Orbit writes every draft on its own again.',
-        '/settings/integrations',
+        '/settings/ai',
       );
     }
     // a key Anthropic turns down is not kept (the one saved before it stays), so a wrong paste never breaks the chat
@@ -714,11 +716,11 @@ export const setClaudeKey = defineTool({
       out,
       out,
       r.ok
-        ? 'Key saved and it works. Claude now drafts messages; the other features are off until turned on.'
+        ? 'Key saved and it works. The AI now drafts messages; the other features are off until turned on.'
         : r.rejected
-          ? 'Anthropic did not accept that key, so it was not saved.'
+          ? 'That key was not accepted, so it was not saved.'
           : `Key saved, but the test failed: ${r.error ?? 'unknown error'}`,
-      '/settings/integrations',
+      '/settings/ai',
     );
   },
   toModel,

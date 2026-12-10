@@ -87,7 +87,7 @@ describe('mode', () => {
     expect(engine.modeNote()?.text).toMatch(/turned off/);
     writePrefs({ llmFeatures: { chat: true }, llmDailyRequestCap: 0 });
     expect(engine.mode()).toBe('router');
-    expect(engine.modeNote()?.text).toMatch(/daily limit/);
+    expect(engine.modeNote()?.text).toMatch(/today's AI limit/);
   });
 });
 
@@ -171,8 +171,8 @@ describe('router mode', () => {
     const events = await send(c.id, 'why has Priya not replied?');
     expect(kinds(events)).toEqual(['text', 'tool_result', 'done']);
     const text = (events[0] as { delta: string }).delta;
-    expect(text).toMatch(/Settings, under Integrations/);
-    expect(result(events)?.envelope.href).toBe('/settings/integrations');
+    expect(text).toMatch(/Turn the AI on in AI settings/);
+    expect(result(events)?.envelope.href).toBe('/settings/ai');
     expect(stub.calls).toHaveLength(0);
   });
 
