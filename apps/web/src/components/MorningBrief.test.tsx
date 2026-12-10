@@ -148,7 +148,7 @@ async function walk(user: User, deck: MorningDeck) {
           await until(() => !!q(dialog, 'morning-composer'), `${s.kind} draft to open in the deck`);
           tally.composed++;
           await click(q(dialog, 'morning-next')!);
-          outcomes[s.id] = 'skipped';
+          outcomes[s.id] = 'ignored';
         } else if (mode === 1 && q(d, 'morning-action-tomorrow')) {
           await click(q(d, 'morning-action-tomorrow')!);
           await until(
@@ -159,7 +159,7 @@ async function walk(user: User, deck: MorningDeck) {
           tally.later++;
         } else {
           await click(q(dialog, 'morning-next')!);
-          outcomes[s.id] = 'skipped';
+          outcomes[s.id] = 'ignored';
         }
         expect(where.path, `${s.kind}: nothing in the deck changes the page`).toBe(start);
         continue;
