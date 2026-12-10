@@ -176,6 +176,12 @@ describe('local mode', () => {
       expect(added.summary).toMatch(/^Saved .+ to People, ready to write to on LinkedIn/);
       const person = (await db.people.toArray()).find((p) => p.id !== 'p_priya')!;
       expect(person.linkedinMemberId).toMatch(/^demo-search-/);
+      // the card shows who they are, not a bare name: their photo (or initials) and their headline under it
+      const row = (
+        added.data as { ui: { items: { text: string; sub?: string; avatar?: { name: string } }[] } }
+      ).ui.items[0]!;
+      expect(row.avatar?.name).toBe(person.displayName);
+      if (person.headline || person.currentTitle) expect(row.sub).toBeTruthy();
       // saved is only saved: they are in People, and nothing went on the pipeline
       expect(added.summary).not.toMatch(/pipeline/);
       expect(await db.chats.count()).toBe(0);
