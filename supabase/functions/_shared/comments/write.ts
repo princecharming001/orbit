@@ -6,12 +6,13 @@
  * or carries a number the post and the student's lines do not contain.
  */
 import {
+  aiTells,
   COMMENT_DM_MAX_CHARS,
-  COMMENT_MAX_WORDS,
-  COMMENT_TARGET_WORDS,
+  COMMENT_DRAFT_MAX_WORDS,
   type CommentAsk,
   type CommentRedraftStyle,
   commentProblems,
+  commentWords,
   dmProblems,
   invented,
   tidyComment,
@@ -20,7 +21,7 @@ import {
 import { z } from 'zod/v4';
 import { type Claude, makeFence } from '../claude.ts';
 
-export const COMMENT_PROMPT_VERSION = 'comment-write-v3';
+export const COMMENT_PROMPT_VERSION = 'comment-write-v4';
 /** what the writer is asked for: under the hard limit, so a small edit still fits a connection note */
 const DM_TARGET_CHARS = 260;
 const POST_CHARS = 1800;
@@ -45,10 +46,24 @@ export interface CommentWords {
   note?: 'no_writer' | 'writer_failed' | 'not_usable' | 'no_fit';
 }
 
+/**
+ * How a comment should sound: short and like a person typed it, which is the whole difference between a comment people
+ * reply to and one they scroll past. The drafts before this were 40 to 46 words, all one shape ("X is the part I'd poke
+ * at. Question?"), and read as written by a model.
+ */
+const SOUND = [
+  '- short: 8 to 30 words, most often 12 to 22. One or two sentences. Shorter beats longer every time;',
+  '- sounds like a real person typing fast under a post: everyday words, contractions, a fragment is fine. Not polished, not a mini essay;',
+  "- reacts to one thing in the post in your own plain words; do not repeat the post's jargon back at the author or summarize it;",
+  '- vary the shape from <recent>: sometimes just a quick opinion or reaction, sometimes a short question, sometimes a small link to something the student did. At most one question, and only when it is a real one; many comments have none;',
+  '- never the phrases that mark a comment as AI-written: "is the part I\'d poke at", "the part that stands out", "caught my eye", "stands out", "I\'m curious", "curious how", "I keep thinking about", "fascinating", "resonates", "game changer", "dive into", "navigate", "landscape", "seamless", "robust", "leverage", "the real question", "not just X but Y", "love how", lists of three, colons, semicolons;',
+  '- shapes that read as human (for the feel only, never copy the words): "Running this on a laptop is wild. What did you have to cut to keep it fast?" / "Equal votes for students is bold. Who covers it when a student-run budget goes over?" / "Did not expect packaging to be the hard part, but real boxes are messy so it makes sense.";',
+];
+
 /** What a one-tap rewrite asks of the writer, on top of every rule above. */
 export const REDRAFT_ASKS: Record<CommentRedraftStyle, string> = {
   shorter:
-    'This is a rewrite of <current>. Make it shorter: one or two sentences, under 25 words, keeping its one best point.',
+    'This is a rewrite of <current>. Make it shorter: one sentence if it can be, under 15 words, keeping its one best point.',
   warmer:
     'This is a rewrite of <current>. Make it warmer and more personal: still specific to the post, still no flattery or stock phrases, as a friendly student would type it.',
   question:
@@ -79,15 +94,15 @@ export function commentSystem(
   return [
     `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
     'The comment:',
-    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
-    `- names something specific the post says (the team, the problem, the role, the stack) so it would make no sense under any other post;`,
+    ...SOUND,
+    `- names something specific the post says (the team, the problem, the role) so it would make no sense under any other post;`,
     `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on this post; never invents a project, grade, company, number or year;`,
-    '- may ask one real question about the work, the kind the poster would enjoy answering (what the first month looks like, what the team is stuck on), never one the post already answers;',
-    `- sounds like a student typing under a post, not a cover letter: casual, contractions, two or three short sentences. It is often the first thing the poster sees from ${first}, and a later message will point back to it, so it should be worth remembering;`,
+    '- a question, when there is one, is about the work and the poster would enjoy answering it, never one the post already answers;',
+    `- it is often the first thing the poster sees from ${first}, so it should sound like a sharp, friendly student, never a cover letter;`,
     '- no flattery and no stock phrases: never "great post", "love this", "excited", "passionate", "dream company", "perfect fit", "thanks for sharing", "I would love the opportunity", "this is a great opportunity", and never a bare "interested" as its point;',
     `- never says ${first} applied, was referred, or already messaged anyone;`,
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
-    '- matches <voice> for contractions and sentence length; the opener must differ from <recent>.',
+    '- matches <voice> for contractions; the opener and the shape must differ from <recent>.',
     askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
     `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
@@ -100,15 +115,14 @@ function insiderSystem(first: string, ask: CommentAsk, rule: string, company?: s
   return [
     `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
     'The comment:',
-    `- ${COMMENT_TARGET_WORDS - 15} to ${COMMENT_TARGET_WORDS + 10} words, at most ${COMMENT_MAX_WORDS};`,
-    '- engages with the substance: picks one specific thing the post says (a decision, a number, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one sharp question the author would enjoy answering, never one the post already answers;',
+    ...SOUND,
+    '- engages with the substance: picks one specific thing the post says (a decision, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one short question the author would enjoy answering, never one the post already answers;',
     '- would make no sense under any other post;',
     `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
     `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says ${first} wants to work there: the comment is about their work, and that is what makes it remembered;`,
-    `- sounds like a curious student typing under a post: casual, contractions, two or three short sentences;`,
     '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
-    '- matches <voice> for contractions and sentence length; the opener must differ from <recent>.',
+    '- matches <voice> for contractions; the opener and the shape must differ from <recent>.',
     ask === 'comment' ? 'The post asks readers to comment: answer its question with substance.' : '',
     'If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.',
     `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
@@ -142,26 +156,48 @@ export async function writeComment(
 ): Promise<CommentWords> {
   if (!claude.configured) return { note: 'no_writer' };
   const fence = makeFence();
-  const r = await claude.structured({
-    task: 'comment_write',
-    system: [
-      commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? 'hiring', o.company ?? undefined),
-      o.redraft ? REDRAFT_ASKS[o.redraft.style] : '',
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    user: [
-      `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
-      `<voice>\n${o.voice}\n</voice>`,
-      `<recent>\n${o.recent.slice(0, RECENT_SEEN).join('\n') || '(none yet)'}\n</recent>`,
-      fence.wrap('author', [o.authorName, o.authorHeadline ?? ''].filter(Boolean).join(', ')),
-      fence.wrap('post', o.postText.replace(/\s+\n/g, '\n').slice(0, POST_CHARS)),
-      // the comment as the student has it now: their own words, so not fenced like the post
-      ...(o.redraft ? [`<current>\n${o.redraft.current.slice(0, 1200) || '(empty)'}\n</current>`] : []),
-    ].join('\n'),
-    schema,
-    userId: o.userId,
-  });
+  const system = [
+    commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? 'hiring', o.company ?? undefined),
+    o.redraft ? REDRAFT_ASKS[o.redraft.style] : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const user = [
+    `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
+    `<voice>\n${o.voice}\n</voice>`,
+    `<recent>\n${o.recent.slice(0, RECENT_SEEN).join('\n') || '(none yet)'}\n</recent>`,
+    fence.wrap('author', [o.authorName, o.authorHeadline ?? ''].filter(Boolean).join(', ')),
+    fence.wrap('post', o.postText.replace(/\s+\n/g, '\n').slice(0, POST_CHARS)),
+    // the comment as the student has it now: their own words, so not fenced like the post
+    ...(o.redraft ? [`<current>\n${o.redraft.current.slice(0, 1200) || '(empty)'}\n</current>`] : []),
+  ].join('\n');
+  const ask = (extra?: string) =>
+    claude.structured({
+      task: 'comment_write',
+      system: extra ? `${system}\n${extra}` : system,
+      user,
+      schema,
+      userId: o.userId,
+    });
+  let r = await ask();
+  // a draft that reads as machine-written (too long, or one of the giveaway phrases) goes back once, saying why
+  if (r.ok && !r.data.skip) {
+    const tells = aiTells(r.data.comment);
+    const long = commentWords(r.data.comment) > COMMENT_DRAFT_MAX_WORDS;
+    if (tells.length || long) {
+      const again = await ask(
+        [
+          `Your last comment read as written by a machine: "${r.data.comment.slice(0, 600)}"`,
+          long ? `It was too long: keep it under ${COMMENT_DRAFT_MAX_WORDS - 10} words.` : '',
+          tells.length ? `It used: ${tells.join(', ')}. Use none of these.` : '',
+          'Write it again, shorter and plainer, the way a person would type it.',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+      if (again.ok && !again.data.skip && again.data.comment.trim()) r = again;
+    }
+  }
   if (!r.ok) return { note: 'writer_failed' };
   if (r.data.skip) return { note: 'no_fit' };
   const comment = tidyComment(r.data.comment);

@@ -1,11 +1,9 @@
 /**
- * Plan 46: one post in the feed, drawn the way LinkedIn draws it in Orbit's colours. Who posted it (photo, the name
- * that opens their LinkedIn with LinkedIn's small logo after it, headline, how long ago), the post's words cut after a
- * few lines with "see more", its pictures or video cover, then the comment Orbit already wrote, sitting in a comment
- * bubble under the post. The comment is the field itself: a click into it edits it, with no instruction text. Send is
- * the one big button, and the card reads as sent the moment it is pressed. Skip is a quiet symbol in the corner.
- * "Message" opens a short private note to the author instead, which goes from the student's own LinkedIn and puts the
- * author in their pipeline once it went.
+ * Plan 46: one post in the feed, laid out like X's reply card. The author's photo on the left and everything else in
+ * one column beside it: name, time and headline, the post's words cut after a few lines with "see more", one quiet line
+ * of why it is worth a comment, then under a thin rule the comment Orbit already wrote, as "Replying to" and the words
+ * themselves. A click into the words edits them. One row under it: ways to rewrite on the left, the word count, Message
+ * and the Send pill on the right. Skip is a quiet × in the corner.
  */
 import {
   COMMENT_DM_MAX_CHARS,
@@ -15,7 +13,7 @@ import {
   type CommentMedia,
   type CommentRedraftStyle,
 } from '@orbit/core';
-import { Check, Clock, ExternalLink, MessageCircle, Play, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { Check, Clock, ExternalLink, Play, RotateCcw, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import {
   ASK_WORDS,
@@ -34,7 +32,7 @@ import {
   whyChips,
   wordCount,
 } from '../../engine/comments';
-import { Avatar, Button, Chip, cx, Kbd, modKeyLabel, Skeleton, Working } from '../../ui';
+import { Avatar, Button, Chip, cx, Skeleton, Working } from '../../ui';
 import { IconButton } from '../../ui/IconButton';
 import { LinkedInName } from '../../ui/LinkedInName';
 import { FitTextarea } from '../FitTextarea';
@@ -47,62 +45,65 @@ export interface Me {
 
 const CARD = 'rounded-[var(--radius-card)] border border-line bg-canvas shadow-[var(--shadow-card)]';
 
-/** Photo, name (it opens their LinkedIn), headline and time (it opens the post), with the ask; Skip at the far right. */
+/**
+ * X's reply card, closely: the photo on the left with everything else in one column beside it, so every line starts
+ * at the same edge. Name and time on the first line, the headline under it, Skip as a quiet × at the far right.
+ */
 function Header({
   card,
   now,
   onSkip,
   busy,
-  why,
 }: {
   card: CommentCard;
   now: Date;
   onSkip?: () => void;
   busy?: boolean;
-  /** show why the post is in the feed */
-  why?: boolean;
 }) {
   const who = whoLine(card.author);
   const ago = agoShort(card.postedAt, now);
   const ask = ASK_WORDS[card.ask];
-  const when = ago === 'Just now' ? ago : `${ago} ago`;
+  const when = ago === 'Just now' ? 'now' : ago;
   return (
-    <div className="flex items-start gap-3">
-      <Avatar name={card.author.name} src={card.author.photo} size={44} lazy />
+    <div className="flex min-w-0 items-start gap-2">
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="flex min-w-0 items-center gap-1.5 text-[14px] leading-5">
           <LinkedInName
             url={card.author.url}
             name={card.author.name}
-            className="text-[14px] font-semibold text-ink"
+            className="min-w-0 truncate font-semibold text-ink"
             testId="comment-author"
           />
+          {ago && (
+            <>
+              <span className="text-ink-3" aria-hidden>
+                ·
+              </span>
+              {card.url ? (
+                <a
+                  href={card.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open the post on LinkedIn"
+                  className="shrink-0 text-ink-3 hover:text-ink hover:underline"
+                  data-testid="comment-time"
+                >
+                  {when}
+                </a>
+              ) : (
+                <span className="shrink-0 text-ink-3" data-testid="comment-time">
+                  {when}
+                </span>
+              )}
+            </>
+          )}
           {ask && (
-            <Chip tone="accent" data-testid="comment-ask">
+            <Chip tone="accent" className="ml-1 shrink-0" data-testid="comment-ask">
               {ask}
             </Chip>
           )}
         </div>
-        {who && <div className="truncate text-[12.5px] leading-snug text-ink-3">{who}</div>}
-        {ago && (
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-3">
-            {card.url ? (
-              <a
-                href={card.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Open the post on LinkedIn"
-                className="hover:text-ink hover:underline"
-                data-testid="comment-time"
-              >
-                {when}
-              </a>
-            ) : (
-              <span data-testid="comment-time">{when}</span>
-            )}
-          </div>
-        )}
-        {why && <Why card={card} now={now} />}
+        {who && <div className="truncate text-[13px] leading-5 text-ink-3">{who}</div>}
       </div>
       {onSkip && (
         <IconButton
@@ -110,7 +111,7 @@ function Header({
           label="Skip this post"
           onClick={onSkip}
           disabled={busy}
-          className="-mr-1.5 -mt-1"
+          className="-mr-2 -mt-1.5 shrink-0"
           data-testid="comment-skip"
         />
       )}
@@ -118,16 +119,30 @@ function Header({
   );
 }
 
-/** Why this post is worth a comment: two to four small chips under the time. */
-function Why({ card, now }: { card: CommentCard; now: Date }) {
+/** Under the post, one quiet line: why it is worth a comment now, then how many reacted. */
+function PostMeta({ card, now }: { card: CommentCard; now: Date }) {
   const chips = whyChips(card, now);
-  if (!chips.length) return null;
+  const parts: React.ReactNode[] = chips.map((c) => (
+    <span
+      key={c.key}
+      className={c.tone === 'good' ? 'text-good' : undefined}
+      data-testid={`comment-why-${c.key}`}
+    >
+      {c.text}
+    </span>
+  ));
+  if (card.reactions !== undefined) parts.push(<span key="reactions">{card.reactions} reactions</span>);
+  if (!parts.length) return null;
   return (
-    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="comment-why">
-      {chips.map((c) => (
-        <Chip key={c.key} tone={c.tone} data-testid={`comment-why-${c.key}`}>
-          {c.text}
-        </Chip>
+    <div
+      className="mt-2.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-ink-3"
+      data-testid={chips.length ? 'comment-why' : undefined}
+    >
+      {parts.map((part, i) => (
+        <span key={(part as { key: string }).key} className="inline-flex items-center gap-1.5">
+          {i > 0 && <span aria-hidden>·</span>}
+          {part}
+        </span>
       ))}
     </div>
   );
@@ -136,11 +151,11 @@ function Why({ card, now }: { card: CommentCard; now: Date }) {
 /** The post's words, cut after a few lines until the student asks for the rest, then its pictures. */
 function PostText({ card }: { card: CommentCard }) {
   const [open, setOpen] = useState(false);
-  const { text, cut } = postPreview(card.body);
+  const { text, cut } = postPreview(card.body, 220, 3);
   return (
     <>
       <div
-        className="mt-3 whitespace-pre-wrap text-[14px] leading-relaxed text-ink"
+        className="mt-1.5 whitespace-pre-wrap text-[14px] leading-[1.55] text-ink"
         data-testid="comment-post-body"
       >
         {open || !cut ? card.body.trim() : text}
@@ -160,12 +175,6 @@ function PostText({ card }: { card: CommentCard }) {
         )}
       </div>
       <PostMedia media={card.media} url={card.url} />
-      {(card.reactions !== undefined || card.comments !== undefined) && (
-        <div className="mt-2.5 flex gap-3 border-b border-line pb-2.5 text-[12px] text-ink-3">
-          {card.reactions !== undefined && <span>{card.reactions} reactions</span>}
-          {card.comments !== undefined && <span>{card.comments} comments</span>}
-        </div>
-      )}
     </>
   );
 }
@@ -274,26 +283,6 @@ function PostMedia({ media, url }: { media?: CommentMedia[]; url?: string }) {
   );
 }
 
-/** A comment as LinkedIn shows one: the writer's name in a soft grey bubble, with no photo beside it. */
-function Bubble({
-  me,
-  children,
-  testId,
-  className,
-}: {
-  me: Me;
-  children: React.ReactNode;
-  testId?: string;
-  className?: string;
-}) {
-  return (
-    <div className={cx('min-w-0 rounded-[0_12px_12px_12px] bg-canvas-2', className)} data-testid={testId}>
-      <div className="px-3 pt-2 text-[12.5px] font-semibold text-ink">{me.name || 'You'}</div>
-      {children}
-    </div>
-  );
-}
-
 /**
  * A post waiting in the feed: the comment ready to send, with one-tap rewrites under it, and a message to the author as
  * the other way in. Once sent, the card folds to who it was for and what was said.
@@ -352,6 +341,18 @@ export function FeedCard({
     }
   };
 
+  // the post: photo on the left, its column on the right (X's layout); the comment sits in the same column under it
+  const post = (onSkipHere?: () => void) => (
+    <div className="flex gap-3">
+      <Avatar name={card.author.name} src={card.author.photo} size={40} lazy />
+      <div className="min-w-0 flex-1">
+        <Header card={card} now={now} onSkip={onSkipHere} busy={!!busy} />
+        <PostText card={card} />
+        {!sent && <PostMeta card={card} now={now} />}
+      </div>
+    </div>
+  );
+
   if (sent)
     return (
       <article
@@ -362,15 +363,14 @@ export function FeedCard({
         onFocusCapture={onSelect}
         onMouseDown={onSelect}
       >
-        <Header card={card} now={now} />
-        <div className="mt-3">
-          <Bubble me={me} testId="comment-final" className="flex-1 pb-2">
-            <p className="whitespace-pre-wrap px-3 text-[14px] leading-relaxed text-ink">
-              {card.final ?? text}
-            </p>
-          </Bubble>
+        {post()}
+        <div className="mt-4 border-t border-line pt-3.5 sm:ml-[52px]" data-testid="comment-final">
+          <div className="text-[12.5px] text-ink-3">{me.name || 'You'}</div>
+          <p className="mt-0.5 whitespace-pre-wrap text-[14.5px] leading-[1.55] text-ink">
+            {card.final ?? text}
+          </p>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] sm:ml-[52px]">
           <span className="inline-flex items-center gap-1.5 text-good" data-testid="comment-posted">
             <Check size={14} aria-hidden /> Commented on LinkedIn
           </span>
@@ -395,7 +395,7 @@ export function FeedCard({
 
   return (
     <article
-      className={cx(CARD, 'p-4 sm:p-5 transition-shadow', selected && 'ring-2 ring-accent/35')}
+      className={cx(CARD, 'p-4 transition-shadow sm:p-5', selected && 'ring-2 ring-accent/35')}
       data-testid="comment-card"
       data-card-id={card.id}
       data-status={card.status}
@@ -403,169 +403,161 @@ export function FeedCard({
       onFocusCapture={onSelect}
       onMouseDown={onSelect}
     >
-      <Header card={card} now={now} onSkip={onSkip} busy={!!busy} why />
-      <PostText card={card} />
+      {post(onSkip)}
 
-      <div className="mt-3">
-        <div className="min-w-0 flex-1">
-          {/* the comment is the field: a click into it edits it; a soft shade on hover says so without words */}
-          <Bubble
-            me={me}
-            testId="comment-draft"
-            className={cx(
-              'cursor-text transition-colors hover:bg-[#efede9] focus-within:bg-[#efede9]',
-              rewriting && 'animate-pulse',
-            )}
+      {/* the reply, as X draws one under the post it answers: a quiet "Replying to", then the words themselves */}
+      <div className="mt-4 border-t border-line pt-3.5 sm:ml-[52px]">
+        <label htmlFor={boxId} className="block text-[12.5px] text-ink-3">
+          Replying to <span className="text-ink-2">{first || 'them'}</span>
+        </label>
+        <div
+          className={cx(
+            '-mx-2 mt-1 cursor-text rounded-[8px] px-2 py-1 transition-colors hover:bg-canvas-2 focus-within:bg-canvas-2',
+            rewriting && 'animate-pulse',
+          )}
+          data-testid="comment-draft"
+        >
+          <FitTextarea
+            id={boxId}
+            value={text}
+            minRows={1}
+            disabled={!!rewriting}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Cmd or Ctrl with Enter sends, as in X's and LinkedIn's own boxes; Escape leaves the box
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (!stop && !busy) onSend(text);
+              } else if (e.key === 'Escape') e.currentTarget.blur();
+            }}
+            placeholder="Write a comment"
+            className="block cursor-text !rounded-none !border-0 !bg-transparent !p-0 !text-[14.5px] !leading-[1.55] !text-ink focus:!ring-0"
+            data-testid="comment-text"
+          />
+        </div>
+        {soft && <p className="mt-1.5 text-[12px] text-warn">{soft}</p>}
+        {failed && <p className="mt-1.5 text-[12px] text-ink-3">{failed}</p>}
+        {card.dm?.status === 'queued' && (
+          <p className="mt-2 text-[13px] text-ink-3" data-testid="comment-dm-queued">
+            LinkedIn was busy. Orbit sends your message in a few minutes.
+          </p>
+        )}
+        {dmSent && (
+          <p
+            className="mt-2 inline-flex items-center gap-1.5 text-[13px] text-good"
+            data-testid="comment-dm-sent"
           >
-            <label htmlFor={boxId} className="sr-only">
-              Your comment
-            </label>
-            <FitTextarea
-              id={boxId}
-              value={text}
-              minRows={1}
-              disabled={!!rewriting}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                // Cmd or Ctrl with Enter sends, as in Supergrow's and LinkedIn's own boxes; Escape leaves the box
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  if (!stop && !busy) onSend(text);
-                } else if (e.key === 'Escape') e.currentTarget.blur();
-              }}
-              placeholder="Write a comment"
-              className="block cursor-text !rounded-none !border-0 !bg-transparent !px-3 !pb-2 !pt-0.5 !text-ink focus:!ring-0"
-              data-testid="comment-text"
-            />
-          </Bubble>
+            <Check size={14} aria-hidden /> Message sent. {first || 'They'} is in your pipeline.
+          </p>
+        )}
+
+        {/* one row, as under X's box: the ways to change it on the left, the count and Send on the right */}
+        <div className="mt-2 flex flex-col gap-3">
           {onRedraft && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="comment-rewrites">
-              <Sparkles size={13} className="mr-0.5 text-ink-3" aria-hidden />
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1" data-testid="comment-rewrites">
               {COMMENT_REDRAFT_STYLES.map((style) => (
                 <button
                   key={style}
                   type="button"
                   onClick={() => void rewrite(style)}
                   disabled={!!rewriting || !!busy}
-                  className={cx(
-                    'inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-canvas px-2.5 text-[12px] text-ink-2 transition-colors',
-                    'hover:border-ink/25 hover:text-ink disabled:cursor-default disabled:opacity-50',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30',
-                  )}
+                  className="inline-flex items-center gap-1 text-[12.5px] text-ink-3 transition-colors hover:text-ink disabled:cursor-default disabled:opacity-50 focus-visible:underline focus-visible:outline-none"
                   data-testid={`comment-rewrite-${style}`}
                 >
                   {rewriting === style && <Working />}
                   {REDRAFT_LABELS[style]}
                 </button>
               ))}
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            {due ? (
+              <span
+                className="mr-auto inline-flex items-center gap-1 text-[12px] text-ink-3"
+                data-testid="comment-due"
+              >
+                <Clock size={13} aria-hidden /> Sends at {due}
+              </span>
+            ) : (
               <span
                 className={cx(
-                  'ml-auto text-[12px] tabular-nums',
-                  // LinkedIn's research: 15 words or more reach further; over 60 reads like a cover letter
-                  words > 0 && words < 15 ? 'text-warn' : 'text-ink-3',
+                  'mr-auto text-[12px] tabular-nums',
+                  // a comment of a few words says nothing; a short one reads as a person's, so only those are amber
+                  words > 0 && words < 8 ? 'text-warn' : 'text-ink-3',
                 )}
                 data-testid="comment-words"
               >
                 {words} words
               </span>
-            </div>
-          )}
-          {soft && <p className="mt-1.5 text-[12px] text-warn">{soft}</p>}
-          {failed && <p className="mt-1.5 text-[12px] text-ink-3">{failed}</p>}
-        </div>
-      </div>
-
-      {card.dm?.status === 'queued' && (
-        <p className="mt-3 text-[13px] text-ink-3" data-testid="comment-dm-queued">
-          LinkedIn was busy. Orbit sends your message in a few minutes.
-        </p>
-      )}
-      {dmSent && (
-        <p
-          className="mt-3 inline-flex items-center gap-1.5 text-[13px] text-good"
-          data-testid="comment-dm-sent"
-        >
-          <Check size={14} aria-hidden /> Message sent. {first || 'They'} is in your pipeline.
-        </p>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!!stop || !!busy || !!rewriting}
-          title={stop}
-          onClick={() => onSend(text)}
-          data-testid="comment-post"
-        >
-          <Send size={14} aria-hidden /> Send
-        </Button>
-        {!dmSent && card.dm?.status !== 'queued' && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setDmOpen((o) => !o)}
-            aria-expanded={dmOpen}
-            data-testid="comment-dm-toggle"
-          >
-            <MessageCircle size={14} aria-hidden /> {first ? `Message ${first}` : 'Message'}
-          </Button>
-        )}
-        {due ? (
-          <span
-            className="ml-auto inline-flex items-center gap-1 text-[12px] text-ink-3"
-            data-testid="comment-due"
-          >
-            <Clock size={13} aria-hidden /> Orbit sends at {due}
-          </span>
-        ) : (
-          selected && (
-            <span className="ml-auto hidden items-center gap-1 text-[12px] text-ink-3 lg:inline-flex">
-              <Kbd>{modKeyLabel()}</Kbd>
-              <Kbd>Enter</Kbd> to send
-            </span>
-          )
-        )}
-      </div>
-
-      {dmOpen && !dmSent && card.dm?.status !== 'queued' && (
-        <div className="mt-3 rounded-[10px] border border-line bg-canvas-2/60 p-3" data-testid="comment-dm">
-          <label htmlFor={dmId} className="mb-1.5 block text-[12px] font-medium text-ink-3">
-            A private message to {first || 'them'}
-          </label>
-          <FitTextarea
-            id={dmId}
-            value={dmText}
-            minRows={3}
-            onChange={(e) => setDmText(e.target.value)}
-            data-testid="comment-dm-text"
-          />
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-3">
-            <span>If you are not connected yet, it goes as the note on a connection request.</span>
-            <span className={cx(dmText.trim().length > COMMENT_DM_MAX_CHARS && 'text-bad')}>
-              {dmText.trim().length}/{COMMENT_DM_MAX_CHARS}
-            </span>
-          </div>
-          {card.dm?.status === 'failed' && card.dm.problem && (
-            <p className="mt-1.5 text-[12px] text-bad" data-testid="comment-dm-problem">
-              {card.dm.problem}
-            </p>
-          )}
-          <div className="mt-2.5 flex justify-end">
+            )}
+            {!dmSent && card.dm?.status !== 'queued' && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="rounded-full"
+                onClick={() => setDmOpen((o) => !o)}
+                aria-expanded={dmOpen}
+                data-testid="comment-dm-toggle"
+              >
+                Message {first || 'them'}
+              </Button>
+            )}
             <Button
               size="sm"
-              variant="secondary"
-              loading={busy === 'dm'}
-              disabled={!!dmStop || (!!busy && busy !== 'dm')}
-              title={dmStop}
-              onClick={() => onDm(dmText)}
-              data-testid="comment-dm-send"
+              variant="primary"
+              className="rounded-full px-4"
+              disabled={!!stop || !!busy || !!rewriting}
+              title={stop}
+              onClick={() => onSend(text)}
+              data-testid="comment-post"
             >
-              Send message
+              Send
             </Button>
           </div>
         </div>
-      )}
+
+        {dmOpen && !dmSent && card.dm?.status !== 'queued' && (
+          <div className="mt-3 rounded-[10px] border border-line p-3" data-testid="comment-dm">
+            <label htmlFor={dmId} className="mb-1.5 block text-[12.5px] text-ink-3">
+              Private message to {first || 'them'}
+            </label>
+            <FitTextarea
+              id={dmId}
+              value={dmText}
+              minRows={3}
+              onChange={(e) => setDmText(e.target.value)}
+              data-testid="comment-dm-text"
+            />
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-3">
+              <span>Not connected yet? It goes as the note on a connection request.</span>
+              <span className="flex items-center gap-2">
+                <span
+                  className={cx('tabular-nums', dmText.trim().length > COMMENT_DM_MAX_CHARS && 'text-bad')}
+                >
+                  {dmText.trim().length}/{COMMENT_DM_MAX_CHARS}
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="rounded-full"
+                  loading={busy === 'dm'}
+                  disabled={!!dmStop || (!!busy && busy !== 'dm')}
+                  title={dmStop}
+                  onClick={() => onDm(dmText)}
+                  data-testid="comment-dm-send"
+                >
+                  Send message
+                </Button>
+              </span>
+            </div>
+            {card.dm?.status === 'failed' && card.dm.problem && (
+              <p className="mt-1.5 text-[12px] text-bad" data-testid="comment-dm-problem">
+                {card.dm.problem}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </article>
   );
 }

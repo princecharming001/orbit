@@ -400,10 +400,23 @@ function CommentsBody({ userId }: { userId: string }) {
   // the keys that move through the feed (Superhuman's and Linear's): J and K, E to edit, S to skip, O to open
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e: KeyboardEvent) => {
-    if (tab !== 'feed' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (tab !== 'feed' || e.defaultPrevented || e.altKey) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
     if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    // Cmd+Enter sends the chosen post's comment as it stands, typing in its box or not (the box sends it itself)
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      const button = selected
+        ? document.querySelector<HTMLButtonElement>(
+            `[data-card-id="${selected}"] [data-testid="comment-post"]`,
+          )
+        : null;
+      if (!button || button.disabled) return;
+      e.preventDefault();
+      button.click();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) return;
     const list = shown.current;
     if (!list.length) return;
     const at = Math.max(
@@ -482,7 +495,7 @@ function CommentsBody({ userId }: { userId: string }) {
   const side =
     wide && !account ? (
       <div className="space-y-4">
-        <TodayCard meta={meta} now={now} />
+        <TodayCard meta={meta} />
         {controls}
         <ShortcutsCard />
       </div>
@@ -492,7 +505,7 @@ function CommentsBody({ userId }: { userId: string }) {
     <Shell wide={wide} side={side}>
       <PageHeader
         title="Comments"
-        subtitle="Posts from people at the companies you want, each with a comment written in your voice."
+        subtitle="Posts from your target companies, with a comment ready."
         actions={lookButton}
       />
 
@@ -509,7 +522,7 @@ function CommentsBody({ userId }: { userId: string }) {
           {settings.paused && <PausedNote onDone={() => void load(true)} />}
           {!wide && (
             <>
-              <TodayCard meta={meta} now={now} compact />
+              <TodayCard meta={meta} compact />
               <div className="mb-5">{controls}</div>
             </>
           )}

@@ -117,7 +117,7 @@ describe('a post in the feed', () => {
     const card = q('comment-card')!;
     expect(card.textContent).toMatch(/Maya Chen/);
     expect(card.textContent).toMatch(/Engineering Manager at Netflix, hiring ML interns/);
-    expect(card.textContent).toMatch(/3h ago/);
+    expect(card.textContent).toMatch(/·3h/);
     expect(text('comment-ask')).toBe('Wants a DM');
     expect(text('comment-post-body')).toMatch(/We're hiring machine learning interns/);
     expect((q('comment-text') as HTMLTextAreaElement).value).toMatch(
@@ -140,7 +140,7 @@ describe('a post in the feed', () => {
     expect(q('comment-open')).toBeNull();
     // the time opens the post
     const time = q('comment-time') as HTMLAnchorElement;
-    expect(time.textContent).toBe('3h ago');
+    expect(time.textContent).toBe('3h');
     expect(time.href).toBe(api.state.comments.cards[0]!.url);
     // three tabs, To send open; no status line, no Pause
     expect([...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual([
@@ -298,7 +298,7 @@ describe('a post in the feed', () => {
     const box = q('comment-text', card) as HTMLTextAreaElement;
     expect(box.tagName).toBe('TEXTAREA');
     expect(q('comment-draft', card)!.className).toMatch(/cursor-text/);
-    expect(document.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Your comment');
+    expect(document.querySelector(`label[for="${box.id}"]`)?.textContent).toBe('Replying to Maya');
     expect(box.value).toMatch(/^Which part of the recommendation pipeline/);
     await type(box, 'The data side or the serving side, which one does the intern own first on your team?');
     await click(q('comment-post', card));
@@ -644,6 +644,21 @@ describe('round 3: rewrites, keys, tabs and reasons', () => {
     // a key typed in the box is a letter, not a shortcut
     await press(q('comment-text', cards()[1]!)!, 's');
     expect(cards()).toHaveLength(3);
+  });
+
+  it('Cmd+Enter sends the selected post from anywhere on the page, not only from inside its box', async () => {
+    api.state.comments.cards = several(3);
+    await mount();
+    await press(document.body, 'j');
+    const first = all('comment-card')[0]!;
+    expect(first.dataset.selected).toBe('true');
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }),
+      );
+    });
+    await settle(20);
+    expect(calls('/comments/act').at(-1)).toMatchObject({ id: first.dataset.cardId, act: 'post' });
   });
 
   it('Sent and Skipped are tabs with counts; a skipped post comes back to the feed', async () => {

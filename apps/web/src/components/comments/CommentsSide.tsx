@@ -9,7 +9,6 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import {
-  checkedWords,
   commentsSettings,
   failureWords,
   focusCheck,
@@ -25,13 +24,11 @@ export type Meta = Omit<CommentsListResponse, 'cards' | 'nextCursor'>;
 const PANEL = 'rounded-[var(--radius-card)] border border-line bg-canvas';
 
 /**
- * Today: the comments that went out of today's allowance as a row of dots, then how many are ready and when Orbit last
- * looked. `compact`: one line, for the top of the feed on a phone.
+ * Today: the comments that went out of today's allowance as a row of dots, then how many are ready. `compact`: one line, for the top of the feed on a phone.
  */
-export function TodayCard({ meta, now, compact }: { meta: Meta; now: Date; compact?: boolean }) {
+export function TodayCard({ meta, compact }: { meta: Meta; compact?: boolean }) {
   const { postedToday, leftToday, drafted } = meta.counts;
   const allowed = postedToday + leftToday;
-  const checked = checkedWords(meta.lastLook?.at, now);
   if (compact)
     return (
       <p
@@ -43,8 +40,6 @@ export function TodayCard({ meta, now, compact }: { meta: Meta; now: Date; compa
         </span>
         <span aria-hidden>·</span>
         <span>{drafted} ready</span>
-        <span aria-hidden>·</span>
-        <span>{checked}</span>
       </p>
     );
   return (
@@ -77,7 +72,6 @@ export function TodayCard({ meta, now, compact }: { meta: Meta; now: Date; compa
           <dd className="tabular-nums text-ink">{meta.counts.posted}</dd>
         </div>
       </dl>
-      <p className="mt-3 border-t border-line pt-3 text-[12px] text-ink-3">{checked}</p>
     </section>
   );
 }
@@ -218,7 +212,7 @@ export function Controls({
       data-testid="comments-controls"
     >
       <div>
-        <label htmlFor={focusId} className="mb-0.5 block text-[12px] font-medium text-ink-3">
+        <label htmlFor={focusId} className="mb-1.5 block text-[12px] font-medium text-ink-3">
           Looking for
         </label>
         <ChipsField
@@ -228,6 +222,7 @@ export function Controls({
           suggest={(q) => focusSuggestions(q, own, focus)}
           check={focusCheck}
           addOnBlur
+          compact
           placeholder="Add a focus, like data science or New York"
           testId="comments-focus"
         />
