@@ -40,7 +40,8 @@ export interface StripItem {
   onDo: () => void;
   /**
    * The whole inside of the tile, when the action is done right here on it (a connection request: a quiet "Warm up
-   * first?", then Sending, then the result). Built with `TileBody`; it lives as long as the tile does.
+   * first?", then the request, then "Request sent" the moment it is pressed). Built with `TileBody`; it lives as long
+   * as the tile does.
    */
   custom?: ReactNode;
   /** the check is working (an intro ask being drafted) */
