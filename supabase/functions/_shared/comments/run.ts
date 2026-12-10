@@ -5,11 +5,11 @@
  */
 import {
   activityIdOf,
-  cleanPostText,
   COMMENT_CAPS,
   type CommentCandidate,
   type CommentMedia,
   type CommentSearch,
+  cleanPostText,
   headlineCompany,
   judgePost,
   planSearches,
