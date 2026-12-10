@@ -88,7 +88,7 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
 
   // PL-7 (changed by the coordinator): the batch used to be left out of the count altogether, which left the badge at
   // 0 beside a banner saying 66 messages were not approved. It is ONE item now, so the badge and the tab show it.
-  it('ninety drafts written for a batch are one item until the student approves them', () => {
+  it('ninety drafts written for a batch are not a row in Drafts and not counted (the owner took batch rows out)', () => {
     const ids = Array.from({ length: 90 }, (_, i) => `b${i}`);
     const w = waitingFrom({
       suggestions: [card('s1', 'a')],
@@ -96,14 +96,14 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       batches: [{ id: 'batch1', name: '90 people, Oct 6', draftIds: ids, createdAt: AT }],
       now: NOW,
     });
-    // a card, a draft the student started, and the batch: 3, not 92
-    expect(w.count).toBe(3);
+    // a card and a draft the student started: 2, never 92
+    expect(w.count).toBe(2);
     expect(w.people).toBe(2);
-    expect(w.batches).toEqual([{ id: 'batch1', name: '90 people, Oct 6', unsent: 90, kept: 0 }]);
-    expect(w.batchUnsent).toBe(90);
+    expect(w.batches).toEqual([]);
+    expect(w.batchUnsent).toBe(0);
   });
 
-  it('six cards and a batch are 7 on the badge and the tab', () => {
+  it('six cards and a batch are 6 on the badge and the tab', () => {
     const ids = Array.from({ length: 40 }, (_, i) => `b${i}`);
     const w = waitingFrom({
       suggestions: Array.from({ length: 6 }, (_, i) => card(`s${i}`, `p${i}`)),
@@ -111,7 +111,7 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       batches: [{ id: 'batch1', name: '40 people, Oct 6', draftIds: ids, createdAt: AT }],
       now: NOW,
     });
-    expect(w.count).toBe(7);
+    expect(w.count).toBe(6);
   });
 
   it('a draft that was there before the batch is counted as what it was, once, and is not a message of the batch', () => {
@@ -137,10 +137,9 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     });
     expect(w.cards.map((s) => s.id)).toEqual(['s1']);
     expect(w.started.map((o) => o.id)).toEqual(['o-mine']);
-    // the batch says four messages, as its page lists them; the borrowed two are still a card and a started draft
-    expect(w.batches).toEqual([{ id: 'batch1', name: '4 people, Oct 6', unsent: 4, kept: 2 }]);
-    // the card, the started draft and the batch
-    expect(w.count).toBe(3);
+    // the borrowed two are still a card and a started draft; the batch itself is not a row
+    expect(w.batches).toEqual([]);
+    expect(w.count).toBe(2);
   });
 
   it('a batch whose only drafts left are ones it borrowed is not waiting', () => {
@@ -193,7 +192,7 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
     expect(w.count).toBe(1);
   });
 
-  it('PL-7: each unapproved batch is one item, and the messages in them are summed apart', () => {
+  it('unapproved batches are not items in Drafts, and their messages are not counted', () => {
     const a = Array.from({ length: 3 }, (_, i) => `a${i}`);
     const b = Array.from({ length: 2 }, (_, i) => `b${i}`);
     const w = waitingFrom({
@@ -205,10 +204,10 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       ],
       now: NOW,
     });
-    // the card, and two batches
-    expect(w.count).toBe(3);
-    expect(w.batchUnsent).toBe(5);
-    expect(w.batches.map((x) => x.unsent)).toEqual([3, 2]);
+    // the card alone
+    expect(w.count).toBe(1);
+    expect(w.batchUnsent).toBe(0);
+    expect(w.batches).toEqual([]);
   });
 
   it('PL-5: a recap brief does not change which cards count as worth sending today', () => {
@@ -237,9 +236,9 @@ describe('what is waiting on you (PP-05, CH-25)', () => {
       draftIds: ['o2'],
       pace: 'steady',
     });
-    // the card, o1 the student started, and the batch with o2
-    expect(await waitingCount(U, NOW)).toBe(3);
-    expect((await readWaiting(U, NOW)).batches).toHaveLength(1);
+    // the card and o1 the student started; the batch with o2 is not counted
+    expect(await waitingCount(U, NOW)).toBe(2);
+    expect((await readWaiting(U, NOW)).batches).toHaveLength(0);
   });
 });
 

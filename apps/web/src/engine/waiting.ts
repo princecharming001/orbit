@@ -67,6 +67,8 @@ export interface WaitingOnYou {
 
 /** A batch younger than this still lists its unsent drafts under To send. */
 const BATCH_DAYS = 30;
+/** Batches are not listed in Drafts or counted on its badge (the owner, Dec 2026): off. */
+const LIST_BATCHES = false;
 
 type PersonKept = Pick<Person, 'hiddenAt' | 'coldPitch'> & Partial<Pick<Person, 'linkedinConnectedOn'>>;
 
@@ -128,7 +130,9 @@ export function waitingFrom(input: {
     const waitingIn = (ids: string[]) => ids.filter((id) => byId.get(id)?.status === 'draft').length;
     // listed only while it has messages of its own; the number is the messages the batch page lists (a draft it
     // borrowed is one of them), so the Drafts line and the page it opens say the same
-    if (waitingIn(ownOf(b)))
+    // a Send to many batch is no longer a row in Drafts ("Messages to 66 people, not approved yet"), and not counted:
+    // its messages stay saved and open from the batch's own page, never ninety rows here
+    if (LIST_BATCHES && waitingIn(ownOf(b)))
       waitingBatches.push({
         id: b.id,
         name: b.name,
