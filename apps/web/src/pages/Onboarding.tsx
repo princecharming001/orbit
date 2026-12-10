@@ -1195,9 +1195,6 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
           {error}
         </p>
       )}
-      <p className="mt-3 text-[12.5px] leading-[1.5] text-ink-3">
-        Only for telling you Orbit is ready. Use a mobile number: Orbit cannot text an extension.
-      </p>
       <ObPrimary type="submit" className="mt-8" disabled={!phone?.valid || busy} data-testid="ob-phone-save">
         {busy ? (
           <>
