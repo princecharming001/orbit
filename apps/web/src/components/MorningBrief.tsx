@@ -32,7 +32,7 @@ import { decideMerge, mergeNames } from '../engine/people';
 import { whyForRecommendation } from '../engine/personPoints';
 import { photoWanted } from '../engine/photoSignals';
 import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
-import { snoozeSuggestion } from '../engine/send';
+import { dismissSuggestion, restoreSuggestion, snoozeSuggestion } from '../engine/send';
 import { decideProposedStage } from '../engine/stages';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
@@ -392,7 +392,7 @@ export function MorningBrief() {
         ? 'Start'
         : 'Next'
       : slide.kind === 'decide' && !result
-        ? 'Skip'
+        ? 'Ignore'
         : 'Next';
   return (
     <DeckLayer
@@ -426,8 +426,9 @@ export function MorningBrief() {
           <X size={16} />
         </button>
       </header>
-      <div className="px-5 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin" key={i}>
-        <div className="fade-up">
+      <div className="px-5 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin flex flex-col" key={i}>
+        {/* the last step stands in the middle of the panel, not at its top */}
+        <div className={cx('fade-up', slide.kind === 'done' && 'flex-1 flex flex-col justify-center')}>
           {slide.kind === 'overview' && <Overview deck={deck} onLeave={leave} />}
           {slide.kind === 'decide' && (
             <Decision
@@ -499,14 +500,29 @@ export function MorningBrief() {
             variant={slide.kind === 'decide' && !result ? 'ghost' : 'primary'}
             className="shrink-0"
             onClick={() => {
-              if (slide.kind === 'decide' && !result) record(slide.s, 'skipped');
+              if (slide.kind === 'decide' && !result) {
+                // Ignore says no to this one (Remind me tomorrow is the way to put it off): it reads as done at once,
+                // the card is dismissed behind, and Undo at the foot puts it back
+                const s = slide.s;
+                const draftWas = s.outboundMessageId
+                  ? db.outbound.get(s.outboundMessageId).then((m) => m?.status)
+                  : Promise.resolve(undefined);
+                const snap = Promise.all([snapshotDecision(user.id, s), draftWas]);
+                const gone = snap.then(() => dismissSuggestion(user.id, s, 'ignored')).catch(() => undefined);
+                record(s, 'ignored', 'Ignored.', async () => {
+                  await gone;
+                  const was = await snap.catch(() => undefined);
+                  if (!was) return;
+                  await undoDecision(user.id, was[0]);
+                  // its draft comes back as it was (dismissing cancelled it)
+                  await restoreSuggestion(s, was[1]);
+                });
+              }
               next();
             }}
             data-testid="morning-next"
             data-primary={slide.kind !== 'decide' || result ? 'true' : undefined}
-            title={
-              slide.kind === 'decide' && !result ? 'Leave it for now; it stays in Drafts (→)' : 'Next (→)'
-            }
+            title={slide.kind === 'decide' && !result ? 'Not this one: it leaves Drafts (→)' : 'Next (→)'}
           >
             {nextLabel}
             <ChevronRight size={14} />
@@ -1403,9 +1419,23 @@ function Done({
   onClose: () => void;
 }) {
   return (
-    <div className="flex flex-col items-center text-center pt-10" data-testid="morning-done">
-      <span className="w-12 h-12 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center">
-        <Check size={22} />
+    <div className="flex flex-col items-center text-center py-6" data-testid="morning-done">
+      {/* the circle pops in and the check draws itself once */}
+      <span
+        className="check-pop w-12 h-12 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center"
+        data-testid="morning-done-check"
+      >
+        <svg viewBox="0 0 24 24" width={22} height={22} fill="none" aria-hidden>
+          <path
+            className="check-draw"
+            d="M5 12.5l4.5 4.5L19 7.5"
+            stroke="currentColor"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pathLength={1}
+          />
+        </svg>
       </span>
       <h2 className="text-[22px] font-normal tracking-[-0.02em] mt-3">You're set for today</h2>
       {summary.lines.length > 0 && (

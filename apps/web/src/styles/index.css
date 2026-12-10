@@ -588,6 +588,45 @@ button.underline:focus-visible {
     transition: none;
   }
 }
+/* a finished step: the circle pops in, then the check draws itself (pathLength=1 on the path) */
+@keyframes check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.check-pop {
+  animation: check-pop 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.check-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: check-draw 0.38s cubic-bezier(0.65, 0, 0.35, 1) 0.28s forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .check-pop {
+    animation: none;
+  }
+  .check-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
 /* a menu or list that opens under a field: grows from its top edge */
 @keyframes pop-in {
   from {
