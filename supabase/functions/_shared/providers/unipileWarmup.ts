@@ -113,10 +113,25 @@ export interface UnipileWarmup {
     accountId: string,
     o: PostSearchOptions,
   ): Promise<WarmupResult<{ posts: SearchedPost[]; cursor?: string }>>;
+  /**
+   * LinkedIn's ids for a company or school name (what the post search filters on), best match first. One call to
+   * `GET /api/v1/linkedin/search/parameters`; Orbit keeps the answer (orbit.linkedin_ids) so a name is asked once.
+   */
+  searchIds(
+    accountId: string,
+    type: 'COMPANY' | 'SCHOOL',
+    keywords: string,
+  ): Promise<WarmupResult<{ id: string; name: string }[]>>;
 }
 
 export interface PostSearchOptions {
   keywords: string;
+  /** only posts whose author works at one of these companies (LinkedIn company ids, from searchIds) */
+  authorCompany?: string[];
+  /** words the author's profile must match (a school, a title) */
+  authorKeywords?: string;
+  /** newest first (the default), or LinkedIn's own relevance */
+  sort?: 'date' | 'relevance';
   /** how far back (LinkedIn's Date posted filter) */
   within?: 'day' | 'week' | 'month';
   limit?: number;
@@ -134,6 +149,8 @@ export interface SearchedPost {
   reactions?: number;
   comments?: number;
   isRepost: boolean;
+  /** the post's pictures and video covers, in order */
+  media?: { type: 'image' | 'video'; url: string; width?: number; height?: number }[];
   author: {
     /** LinkedIn's internal id ("ACo…") when the search says it */
     id?: string;
@@ -192,7 +209,16 @@ const searchAuthorSchema = z.looseObject({
   is_company: z.boolean().nullish(),
   type: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   picture_url: z.string().nullish(),
+});
+const attachmentSchema = z.looseObject({
+  type: z.string().nullish(),
+  url: z.string().nullish(),
+  thumbnail: z.string().nullish(),
+  unavailable: z.boolean().nullish(),
+  sticker: z.boolean().nullish(),
+  size: z.looseObject({ width: z.number().nullish(), height: z.number().nullish() }).nullish(),
 });
 const count = z.union([z.number(), z.string(), z.null()]).nullish();
 const searchedPostSchema = z.looseObject({
@@ -205,6 +231,7 @@ const searchedPostSchema = z.looseObject({
   created_at: z.string().nullish(),
   is_repost: z.boolean().nullish(),
   author: searchAuthorSchema.nullish(),
+  attachments: z.array(attachmentSchema).nullish(),
   reaction_counter: count,
   comment_counter: count,
   comments_counter: count,
@@ -226,6 +253,43 @@ const num = (v: unknown): number | undefined => {
 /** A photo address worth keeping: https only, and not a page-long string. */
 const photoOf = (u: string | null | undefined): string | undefined =>
   u && /^https:\/\//.test(u) && u.length <= 1000 ? u : undefined;
+
+const idsSchema = z.looseObject({
+  items: z
+    .array(
+      z.looseObject({
+        id: z.union([z.string(), z.number()]).nullish(),
+        title: z.string().nullish(),
+        name: z.string().nullish(),
+      }),
+    )
+    .default([]),
+});
+
+/** A post's pictures and video covers worth showing: https, not a sticker, not marked gone. At most four. */
+export function mediaOf(
+  list: z.infer<typeof attachmentSchema>[] | null | undefined,
+): { type: 'image' | 'video'; url: string; width?: number; height?: number }[] {
+  const out: { type: 'image' | 'video'; url: string; width?: number; height?: number }[] = [];
+  for (const a of list ?? []) {
+    if (a.unavailable || a.sticker) continue;
+    const t = (a.type ?? '').toLowerCase();
+    const video = t === 'video' || t === 'vid';
+    const image = t === 'img' || t === 'image' || t === 'photo';
+    if (!video && !image) continue;
+    // a video shows its cover; one without a cover has nothing to show
+    const url = photoOf(video ? (a.thumbnail ?? undefined) : (a.url ?? undefined));
+    if (!url) continue;
+    out.push({
+      type: video ? 'video' : 'image',
+      url,
+      ...(a.size?.width ? { width: a.size.width } : {}),
+      ...(a.size?.height ? { height: a.size.height } : {}),
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
 
 const commentsSchema = z.looseObject({
   items: z.array(z.looseObject({ text: z.string().nullish() })).default([]),
@@ -434,7 +498,15 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
             api: 'classic',
             category: 'posts',
             keywords: o.keywords,
-            sort_by: 'date',
+            sort_by: o.sort === 'relevance' ? 'relevance' : 'date',
+            ...(o.authorCompany?.length || o.authorKeywords
+              ? {
+                  author: {
+                    ...(o.authorCompany?.length ? { company: o.authorCompany.slice(0, 10) } : {}),
+                    ...(o.authorKeywords ? { keywords: o.authorKeywords } : {}),
+                  },
+                }
+              : {}),
             ...(o.within
               ? {
                   date_posted:
@@ -474,14 +546,15 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
             ? { comments: num(it.comment_counter ?? it.comments_counter)! }
             : {}),
           isRepost: it.is_repost === true,
+          ...(mediaOf(it.attachments).length ? { media: mediaOf(it.attachments) } : {}),
           author: {
             ...(a?.id !== null && a?.id !== undefined ? { id: String(a.id) } : {}),
             ...(name ? { name } : {}),
             ...(a?.public_identifier ? { slug: a.public_identifier } : {}),
             ...(a?.headline || a?.description ? { headline: (a.headline ?? a.description)! } : {}),
             ...(a?.profile_url ? { url: a.profile_url } : {}),
-            ...(photoOf(a?.profile_picture_url ?? a?.picture_url)
-              ? { photo: photoOf(a?.profile_picture_url ?? a?.picture_url)! }
+            ...(photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url)
+              ? { photo: photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url)! }
               : {}),
             ...(a?.is_company === true || a?.type === 'company' || a?.type === 'organization'
               ? { company: true }
@@ -491,6 +564,23 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
       }
       const next = p.data.cursor ?? p.data.next_cursor;
       return { ok: true, value: { posts, ...(next ? { cursor: next } : {}) } };
+    },
+    async searchIds(accountId, type, keywords) {
+      const no = await blocked(accountId);
+      if (no) return no;
+      const r = await call(
+        `/api/v1/linkedin/search/parameters${query({ account_id: accountId, type, keywords: keywords.slice(0, 80), limit: 5 })}`,
+        { method: 'GET' },
+      );
+      if (!r.ok) return r;
+      const p = idsSchema.safeParse(r.body);
+      if (!p.success) return fail('invalid', 'unexpected search parameters');
+      return {
+        ok: true,
+        value: p.data.items
+          .filter((x) => x.id !== null && x.id !== undefined && (x.title ?? x.name))
+          .map((x) => ({ id: String(x.id), name: (x.title ?? x.name)! })),
+      };
     },
   };
 }

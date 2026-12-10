@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { allowedToday } from './caps';
+import { allowedToday, COMMENT_CAPS } from './caps';
 import { commentProblems, invented, tidyComment } from './checks';
 import {
   activityIdOf,
   askOf,
   headlineCompany,
+  insiderSummary,
   judgePost,
+  planSearches,
   postedAtFromActivityId,
+  schoolWord,
   searchesFor,
   spamKeys,
+  targetOf,
   textKey,
 } from './rules';
 import type { CommentCandidate } from './types';
@@ -183,7 +187,7 @@ describe('ids and keys', () => {
   it('rotates the searches and puts the focus first', () => {
     const a = searchesFor(0, undefined);
     const b = searchesFor(1, undefined);
-    expect(a).toHaveLength(3);
+    expect(a).toHaveLength(COMMENT_CAPS.searchesPerLook);
     expect(a).not.toEqual(b);
     expect(searchesFor(0, 'robotics')[0]).toContain('robotics');
   });
@@ -237,5 +241,112 @@ describe('the daily allowance', () => {
     expect(allowedToday({ settingsCap: 2, firstPostedAt: null, now })).toBe(2);
     expect(allowedToday({ settingsCap: 5, firstPostedAt: new Date('2026-11-01T00:00:00Z'), now })).toBe(5);
     expect(allowedToday({ settingsCap: 5, firstPostedAt: new Date('2026-12-05T00:00:00Z'), now })).toBe(3);
+  });
+});
+
+describe('someone at a company the student wants', () => {
+  const WORK =
+    'Our team just shipped the new payment links dashboard. The hardest call was dropping the old export flow: two weeks of interviews with small sellers changed our minds about what they reconcile by hand.';
+  const at = (headline: string, o: Partial<CommentCandidate> = {}) =>
+    post(WORK, { author: { name: 'Priya Raman', headline }, ...o });
+  const targets = ['Stripe', 'Google DeepMind'];
+
+  it('knows which target an author works at, from the search or the headline, never from a near name', () => {
+    expect(targetOf(at('Product Manager at Stripe'), targets)).toBe('Stripe');
+    expect(targetOf(at('Research Engineer @ Google DeepMind'), targets)).toBe('Google DeepMind');
+    expect(targetOf(at('Founder at Stripes Coffee'), targets)).toBeUndefined();
+    expect(targetOf(at('Engineer at Acme', { viaTarget: 'Stripe' }), targets)).toBe('Stripe');
+    expect(targetOf(at('Product Manager at Stripe'), undefined)).toBeUndefined();
+  });
+
+  it('keeps a post about their work even when nobody is hiring, as an insider post', () => {
+    const v = judgePost(at('Product Manager at Stripe'), { now, targets });
+    expect(v).toMatchObject({ keep: true, kind: 'insider', company: 'Stripe' });
+    expect(v.summary).toBe('Product Manager at Stripe, on something their team shipped.');
+    // the same post from someone at no target company is not one to comment on
+    expect(judgePost(at('Product Manager at Acme'), { now, targets }).keep).toBe(false);
+  });
+
+  it('drops company pages, short posts, bait and anyone asking for a job', () => {
+    const j = (c: CommentCandidate) => judgePost(c, { now, targets });
+    expect(j(at('Stripe', { author: { name: 'Stripe', headline: 'Stripe', company: true } })).keep).toBe(
+      false,
+    );
+    expect(j(post('Big week for the team.', { author: { name: 'A', headline: 'PM at Stripe' } })).keep).toBe(
+      false,
+    );
+    expect(
+      j(
+        post(
+          "After four great years my last day at the company is Friday. I'm looking for a new role in product, so please refer me if you hear of anything that fits what I have done here.",
+          { author: { name: 'B', headline: 'PM at Stripe' } },
+        ),
+      ).drop,
+    ).toBe('candidate');
+  });
+
+  it('ranks a hiring post at a target company above the same post elsewhere', () => {
+    const hiring =
+      "We're hiring product interns for summer 2027 on my team. DM me with a few lines on what you have built.";
+    const there = judgePost(post(hiring, { author: { name: 'C', headline: 'PM at Stripe' } }), {
+      now,
+      targets,
+    });
+    const elsewhere = judgePost(post(hiring, { author: { name: 'D', headline: 'PM at Acme' } }), {
+      now,
+      targets,
+    });
+    expect(there).toMatchObject({ keep: true, kind: 'hiring', company: 'Stripe' });
+    expect(there.score).toBeGreaterThan(elsewhere.score);
+  });
+
+  it('says what an insider post is about in a few words', () => {
+    expect(insiderSummary('Spoke on a panel at the summit today', 'Engineer', 'Stripe')).toBe(
+      'Engineer at Stripe, on an event.',
+    );
+    expect(insiderSummary('Some thoughts on the week', undefined, 'Stripe')).toBe(
+      'Works at Stripe, on their work.',
+    );
+  });
+});
+
+describe('the searches a look runs', () => {
+  it('searches inside a target company by its id, then whether its teams take interns, then alumni, then hiring', () => {
+    const s = planSearches({
+      look: 0,
+      companies: [{ name: 'Stripe', id: '2135371' }, { name: 'Triumph' }],
+      school: 'University of California, Berkeley',
+      roles: ['Product Manager'],
+    });
+    expect(s).toHaveLength(COMMENT_CAPS.searchesPerLook);
+    expect(s[0]).toMatchObject({ authorCompany: ['2135371'], target: 'Stripe', label: 'insider' });
+    expect(s[0]!.keywords).toMatch(/^product OR /);
+    // a company LinkedIn has no id for is searched by name, and nothing it finds is taken as by someone there
+    expect(s[1]).toMatchObject({ keywords: '"Triumph" intern', label: 'insider_early' });
+    expect(s[1]!.target).toBeUndefined();
+    expect(s[2]).toMatchObject({ authorKeywords: 'Berkeley', label: 'alumni' });
+    expect(s[3]!.label).toBe('hiring');
+  });
+
+  it('turns to the next companies on the next look', () => {
+    const companies = [
+      { name: 'A', id: '1' },
+      { name: 'B', id: '2' },
+      { name: 'C', id: '3' },
+    ];
+    expect(planSearches({ look: 0, companies })[0]!.target).toBe('A');
+    expect(planSearches({ look: 1, companies })[0]!.target).toBe('C');
+  });
+
+  it('with no targets and no school, runs the hiring searches', () => {
+    const s = planSearches({ look: 0, companies: [] });
+    expect(s.map((x) => x.label)).toEqual(Array(COMMENT_CAPS.searchesPerLook).fill('hiring'));
+  });
+
+  it('knows the word alumni use for their school', () => {
+    expect(schoolWord('University of California, Berkeley')).toBe('Berkeley');
+    expect(schoolWord('Stanford University')).toBe('Stanford');
+    expect(schoolWord('Massachusetts Institute of Technology')).toBe('Massachusetts Technology');
+    expect(schoolWord('')).toBeUndefined();
   });
 });

@@ -4,7 +4,9 @@
  *                   the post for each auto draft whose time has come
  *   comments.look   one look for one student: searches, rules, drafts (_shared/comments/run.ts)
  *   comments.post   one auto draft, under every cap (_shared/comments/post.ts). A refusal for "later" moves its time;
- *                   a refusal for good leaves it ready for the student to read and post by hand.
+ *                   a refusal for good leaves it ready for the student to read and post by hand. With {by: 'user'}: a
+ *                   comment the student sent (queued, 13 to 17 seconds after the one before); a refusal leaves it failed
+ *                   with the reason, so the card can say so.
  * A LinkedIn failure never throws, so the queue never retries one on its own schedule.
  */
 import { postComment } from '../../_shared/comments/post.ts';
@@ -31,8 +33,27 @@ export function commentsHandlers(config: AgentConfig = { env: {} }): Record<stri
       if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id))
         throw new Error('comments.post needs an id');
       const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
-      const r = await postComment(s, job.userId, id, { by: 'auto' });
-      if (!r.ok) {
+      const by = job.payload.by === 'user' ? 'user' : 'auto';
+      const r = await postComment(s, job.userId, id, { by });
+      if (!r.ok && by === 'user') {
+        // the student pressed Send: a short wait is waited out; anything else leaves the comment failed, with its words
+        const soon = r.retryAt && r.retryAt.getTime() - ctx.now().getTime() < 10 * 60_000;
+        if (soon && r.row?.status === 'queued') {
+          const delaySec = Math.max(1, Math.ceil((r.retryAt!.getTime() - ctx.now().getTime()) / 1000));
+          await ctx.queue.enqueue(
+            {
+              kind: 'comments.post',
+              userId: job.userId,
+              payload: { id, by: 'user' },
+              dedupeKey: `comments.post.user:${id}:${r.retryAt!.getTime()}`,
+            },
+            { delaySec },
+          );
+        } else
+          await ctx.db.sql`
+            update orbit.comment_posts set status = 'failed', due_at = null, error = ${`held:${r.problem}`.slice(0, 300)}
+             where id = ${id}::uuid and user_id = ${job.userId}::uuid and status = 'queued'`;
+      } else if (!r.ok) {
         if (r.retryAt)
           await ctx.db.sql`
             update orbit.comment_posts set due_at = ${r.retryAt}::timestamptz

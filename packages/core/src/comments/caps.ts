@@ -21,8 +21,10 @@ export const COMMENT_CAPS = {
   maxPostComments: 100,
   /** the shortest post text that can be judged */
   minPostChars: 40,
+  /** an insider's post (someone at a target company, nobody hiring) needs a little more to comment on */
+  minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
-  searchesPerLook: 3,
+  searchesPerLook: 4,
   looksPerDay: 3,
   draftsPerLook: 6,
   /** a ready post nobody acted on goes stale after this many days */

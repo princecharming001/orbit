@@ -57,6 +57,8 @@ export interface CommentCandidate {
   isRepost: boolean;
   /** which search found it */
   query?: string;
+  /** the target company the search was filtered on (LinkedIn's author company filter), when it was */
+  viaTarget?: string;
   author: {
     id?: string;
     slug?: string;
@@ -81,6 +83,8 @@ export interface CommentVerdict {
   company?: string;
   /** the author's role, read from their headline, when it says */
   role?: string;
+  /** someone hiring, or someone at a company the student wants talking about their work */
+  kind?: 'hiring' | 'insider';
   /** every signal that moved the score, for the owner and the tests */
   signals: Record<string, number | string | boolean>;
 }

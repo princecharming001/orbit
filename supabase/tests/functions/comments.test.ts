@@ -91,7 +91,10 @@ interface World {
   /** what the search returns, for every search of a look */
   found: Record<string, unknown>[];
   on: Partial<
-    Record<'search' | 'comment' | 'comments' | 'chats' | 'invite', (c: NetCall) => Response | undefined>
+    Record<
+      'search' | 'ids' | 'comment' | 'comments' | 'chats' | 'invite',
+      (c: NetCall) => Response | undefined
+    >
   >;
   claude: (req: unknown) => unknown;
   comments: { text: string }[];
@@ -104,6 +107,8 @@ function setup(over: { features?: string[]; env?: typeof ALL_KEYS } = {}) {
   const net = fakeNet(ai.answer, (c) => {
     if (!c.url.startsWith(UNIPILE)) return undefined;
     const path = new URL(c.url).pathname;
+    if (c.method === 'GET' && path === '/api/v1/linkedin/search/parameters')
+      return world.on.ids?.(c) ?? jsonRes(200, { object: 'LinkedinSearchParametersList', items: [] });
     if (c.method === 'POST' && path === '/api/v1/linkedin/search')
       return world.on.search?.(c) ?? jsonRes(200, { object: 'LinkedinSearch', items: world.found });
     if (c.method === 'POST' && /^\/api\/v1\/posts\/[^/]+\/comments$/.test(path))
@@ -232,6 +237,85 @@ async function ready(
 }
 
 describe('a look', () => {
+  it('searches inside the companies the student wants: posts by people there about their work are kept and get a comment about the work', async () => {
+    const k = setup();
+    const u = await student();
+    await t.db
+      .sql`update orbit.users set school = 'University of California, Berkeley' where id = ${u.userId}::uuid`;
+    await t.db.sql`
+      insert into orbit.goals (user_id, kind, title, targets)
+      values (${u.userId}::uuid, 'recruiting', 'PM internship', ${{ organizations: ['Stripe'], roles: ['Product Manager'] }}::jsonb)`;
+    const ids: string[] = [];
+    k.world.on.ids = (c) => {
+      ids.push(new URL(c.url).searchParams.get('keywords') ?? '');
+      return jsonRes(200, {
+        object: 'LinkedinSearchParametersList',
+        items: [
+          { object: 'LinkedinSearchParameter', id: '2135371', title: 'Stripe' },
+          { object: 'LinkedinSearchParameter', id: '999', title: 'Stripe Partners Club' },
+        ],
+      });
+    };
+    n++;
+    const insider = {
+      ...hiringPost(),
+      text: 'Our team just shipped the new payment links dashboard. The hardest call was dropping the old export flow: two weeks of interviews with small sellers changed our minds about what they actually reconcile by hand. Curious how others decide what to cut.',
+      author: {
+        id: 'ACoAAStripePm',
+        name: 'Priya Raman',
+        public_identifier: 'priya-raman',
+        headline: 'Product Manager at Stripe',
+        profile_url: 'https://www.linkedin.com/in/priya-raman',
+      },
+      attachments: [
+        {
+          type: 'img',
+          url: 'https://media.licdn.com/dms/image/abc/feedshare.jpg',
+          size: { width: 1200, height: 800 },
+        },
+        { type: 'img', url: 'http://insecure.example/x.jpg' },
+        { type: 'img', url: 'https://media.licdn.com/sticker.png', sticker: true },
+      ],
+    };
+    k.world.on.search = (c) => {
+      const b = c.body as { author?: { company?: string[] } };
+      return jsonRes(200, {
+        object: 'LinkedinSearch',
+        items: b.author?.company?.includes('2135371') ? [insider] : [],
+      });
+    };
+    const prompts: string[] = [];
+    k.world.claude = (req) => {
+      prompts.push(systemText(req as Parameters<typeof systemText>[0]));
+      return { skip: false, comment: COMMENT };
+    };
+    const sum = await runLook(k.services(), u.userId);
+    expect(sum).toMatchObject({ kept: 1, drafted: 1 });
+    expect(ids).toEqual(['Stripe']);
+    const bodies = k.searches().map((c) => c.body as { author?: { company?: string[]; keywords?: string } });
+    expect(bodies.some((b) => b.author?.company?.[0] === '2135371')).toBe(true);
+    expect(bodies.some((b) => b.author?.keywords === 'Berkeley')).toBe(true);
+    const [row] = await t.db.sql<{
+      kind: string;
+      author_company: string;
+      media: unknown;
+      summary: string;
+      status: string;
+    }>`
+      select kind, author_company, media, summary, status from orbit.comment_posts where user_id = ${u.userId}::uuid`;
+    expect(row).toMatchObject({ kind: 'insider', author_company: 'Stripe', status: 'ready' });
+    expect(row!.summary).toMatch(/at Stripe, on something their team shipped/);
+    expect(row!.media).toEqual([
+      { type: 'image', url: 'https://media.licdn.com/dms/image/abc/feedshare.jpg', width: 1200, height: 800 },
+    ]);
+    expect(prompts.some((p) => /never asks for a job/.test(p) && /works at Stripe/.test(p))).toBe(true);
+
+    // the id is kept: the next look does not ask LinkedIn for it again
+    k.clock.now += 5 * HOUR;
+    await runLook(k.services(), u.userId);
+    expect(ids).toEqual(['Stripe']);
+  });
+
   it('searches through the student’s own account, keeps the hiring posts, drops the rest and drafts a comment for each kept one', async () => {
     const k = setup();
     const u = await student();
@@ -243,12 +327,12 @@ describe('a look', () => {
     const old = hiringPost({ parsed_datetime: new Date(MONDAY - 9 * DAY).toISOString() });
     const repost = hiringPost({ is_repost: true });
     const sum = await lookWith(k, u.userId, [good, second, candidate, old, repost]);
-    expect(sum).toMatchObject({ searched: 3, found: 5, kept: 2, drafted: 2 });
+    expect(sum).toMatchObject({ searched: COMMENT_CAPS.searchesPerLook, found: 5, kept: 2, drafted: 2 });
     expect(sum.stopped).toBeUndefined();
 
-    // LinkedIn: three searches, each through this student's account, newest first, past week
+    // LinkedIn: a few searches, each through this student's account, newest first, past week
     const s = k.searches();
-    expect(s).toHaveLength(3);
+    expect(s).toHaveLength(COMMENT_CAPS.searchesPerLook);
     for (const c of s) {
       expect(new URL(c.url).searchParams.get('account_id')).toBe(u.account);
       expect(c.headers['x-api-key']).toBe('unipile-placeholder');
@@ -285,7 +369,7 @@ describe('a look', () => {
     expect(k.sent()).toHaveLength(0);
     const [run] = await t.db.sql<{ searched: number; kept: number; drafted: number }>`
       select searched, kept, drafted from orbit.comment_runs where user_id = ${u.userId}::uuid`;
-    expect(run).toEqual({ searched: 3, kept: 2, drafted: 2 });
+    expect(run).toEqual({ searched: COMMENT_CAPS.searchesPerLook, kept: 2, drafted: 2 });
   });
 
   it('never lists a post twice, under another search or in a later look', async () => {
@@ -399,8 +483,10 @@ describe('a look', () => {
         .sql`insert into orbit.comment_runs (user_id, searched, found, kept, drafted) values (${busy.userId}::uuid, 3, 0, 0, 0)`;
     expect(await lookWith(k, busy.userId, [hiringPost()])).toMatchObject({ stopped: 'budget', searched: 0 });
     // a manual look gets two more
-    expect(await lookWith(k, busy.userId, [hiringPost()], true)).toMatchObject({ searched: 3 });
-    expect(k.searches()).toHaveLength(3);
+    expect(await lookWith(k, busy.userId, [hiringPost()], true)).toMatchObject({
+      searched: COMMENT_CAPS.searchesPerLook,
+    });
+    expect(k.searches()).toHaveLength(COMMENT_CAPS.searchesPerLook);
   });
 
   it('LinkedIn saying slow down stops the look and nothing is kept', async () => {
@@ -486,16 +572,16 @@ describe('posting', () => {
     expect(k.sent()).toHaveLength(3);
   });
 
-  it('two taps inside a minute are one burst too many; a minute apart is fine for a person', async () => {
+  it('two comments inside 13 seconds are one burst too many; 15 seconds apart is fine for a person', async () => {
     const k = setup();
     const u = await student();
     const a = await ready(u.userId);
     const b = await ready(u.userId);
     expect((await postComment(k.services(), u.userId, a, { by: 'user', text: COMMENT })).ok).toBe(true);
-    k.clock.now += 20_000;
+    k.clock.now += 5_000;
     const quick = await postComment(k.services(), u.userId, b, { by: 'user', text: COMMENT });
     expect(quick).toMatchObject({ ok: false });
-    k.clock.now += 2 * MIN;
+    k.clock.now += 10_000;
     expect((await postComment(k.services(), u.userId, b, { by: 'user', text: COMMENT })).ok).toBe(true);
   });
 
@@ -699,7 +785,7 @@ describe('auto mode through the worker', () => {
     const tick = await runTick({ db: t.db, handlers, now: k.now });
     expect(tick.failed).toBe(0);
     expect((await rows(u.userId)).filter((r) => r.status === 'ready')).toHaveLength(2);
-    expect(k.searches()).toHaveLength(3);
+    expect(k.searches()).toHaveLength(COMMENT_CAPS.searchesPerLook);
   });
 });
 
@@ -818,8 +904,16 @@ describe('the routes', () => {
         text: `${COMMENT} Edited.`,
       },
     );
-    expect(posted.body.card).toMatchObject({ status: 'posted', final: `${COMMENT} Edited.` });
+    // it counts as sent at once, and goes out from the worker right away
+    expect(posted.body.card).toMatchObject({ status: 'queued', final: `${COMMENT} Edited.` });
+    expect(k.sent()).toHaveLength(0);
+    const tick = await runTick({ db: t.db, handlers: defaultHandlers(k.config), now: k.now });
+    expect(tick.failed).toBe(0);
     expect(k.sent()).toHaveLength(1);
+    expect((await rows(u.userId)).find((r) => r.id === a)).toMatchObject({
+      status: 'posted',
+      final: `${COMMENT} Edited.`,
+    });
 
     const skipped = await k.call<{ card: { status: string; skipReason?: string } }>(
       '/comments/act',
@@ -1098,7 +1192,50 @@ describe('a message to the author', () => {
       act: 'post',
       text: COMMENT,
     });
-    expect(posted.body.card.status).toBe('posted');
+    expect(posted.body.card.status).toBe('queued');
+  });
+
+  it("comments sent in a row go out 13 to 17 seconds apart, and today's allowance counts the ones on their way", async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const ids = [await ready(u.userId), await ready(u.userId), await ready(u.userId), await ready(u.userId)];
+    const dues: number[] = [];
+    for (const id of ids.slice(0, 3)) {
+      const r = await k.call<{ card: { status: string; dueAt?: string }; problem?: string }>(
+        '/comments/act',
+        u.token,
+        {
+          id,
+          act: 'post',
+          text: COMMENT,
+        },
+      );
+      expect(r.body.problem).toBeUndefined();
+      expect(r.body.card.status).toBe('queued');
+      dues.push(Date.parse(r.body.card.dueAt!));
+    }
+    expect(dues[0]).toBe(k.now().getTime());
+    for (const i of [1, 2]) {
+      const gap = dues[i]! - dues[i - 1]!;
+      expect(gap).toBeGreaterThanOrEqual(13_000);
+      expect(gap).toBeLessThanOrEqual(17_000);
+    }
+    // three is the first two weeks' daily allowance: a fourth waits for tomorrow, said at the tap
+    const fourth = await k.call<{ card: { status: string }; problem?: string }>('/comments/act', u.token, {
+      id: ids[3],
+      act: 'post',
+      text: COMMENT,
+    });
+    expect(fourth.body.card.status).toBe('ready');
+    expect(fourth.body.problem).toMatch(/today/);
+    const l = await k.call<{ counts: { postedToday: number; leftToday: number } }>(
+      '/comments/list',
+      u.token,
+      {
+        view: 'posted',
+      },
+    );
+    expect(l.body.counts).toMatchObject({ postedToday: 3, leftToday: 0 });
   });
 
   it('to someone not connected it goes as the note on a connection request', async () => {
