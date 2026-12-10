@@ -74,7 +74,7 @@ export function commentCard(over: Partial<CommentCard> = {}): CommentCard {
 export function createFakeComments(): FakeComments {
   return {
     cards: [],
-    settings: { mode: 'review', dailyCap: 5, paused: false, focus: '' },
+    settings: { mode: 'review', dailyCap: 30, paused: false, focus: '' },
     arriving: [],
     calls: [],
     more: [],
@@ -127,7 +127,7 @@ export function handleComments(
         skipped: n('skipped'),
         posted: n('posted'),
         postedToday: today,
-        leftToday: Math.max(0, Math.min(s.settings.dailyCap, 3) - today),
+        leftToday: Math.max(0, COMMENT_CAPS.perDay - today),
       },
       ...(nextCursor ? { nextCursor } : {}),
       ...(s.lastLook ? { lastLook: s.lastLook } : {}),
@@ -186,7 +186,7 @@ export function handleComments(
     }
     if (typeof body.dailyCap === 'number') {
       if (!Number.isInteger(body.dailyCap) || body.dailyCap < 1 || body.dailyCap > COMMENT_CAPS.perDay)
-        return { status: 400, body: { error: { code: 'bad_request', message: 'dailyCap is 1 to 5' } } };
+        return { status: 400, body: { error: { code: 'bad_request', message: 'dailyCap is 1 to 30' } } };
       s.settings.dailyCap = body.dailyCap;
     }
     return ok({ settings: s.settings });

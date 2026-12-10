@@ -164,6 +164,7 @@ export function cardOf(r: PostRow): CommentCard {
     ...(r.media?.length ? { media: r.media } : {}),
     ...(r.kind ? { kind: r.kind } : {}),
     ask: ((r.signals as { ask?: string }).ask as CommentCard['ask']) ?? 'none',
+    ...((r.signals as { event?: boolean }).event ? { event: true } : {}),
     summary: r.summary ?? '',
     body: r.body,
     ...(r.posted_at ? { postedAt: iso(r.posted_at)! } : {}),
@@ -301,11 +302,7 @@ export async function listCards(
                               or (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz))::int as today,
            min(posted_at_ts) filter (where status = 'posted') as first
       from orbit.comment_posts where user_id = ${userId}::uuid`;
-  const allowed = allowedToday({
-    settingsCap: settings.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now,
-  });
+  const allowed = allowedToday({ settingsCap: settings.dailyCap });
   const [run] = await db.sql<{
     created_at: Date | string;
     found: number;

@@ -66,6 +66,43 @@ export const ASK_WORDS: Record<CommentAsk, string> = {
   none: '',
 };
 
+/** The kinds of post the feed can be narrowed to, in the order the chips show them. */
+export const FEED_KINDS = [
+  { key: 'all', label: 'All' },
+  { key: 'comment', label: 'Asks for a comment' },
+  { key: 'dm', label: 'Wants a DM' },
+  { key: 'apply', label: 'Apply link' },
+  { key: 'refer', label: 'Can refer' },
+  { key: 'event', label: 'Events' },
+  { key: 'insider', label: 'At your companies' },
+] as const;
+export type FeedKind = (typeof FEED_KINDS)[number]['key'];
+
+/** How recent a post must be to show. */
+export const FEED_TIMES = [
+  { key: 'any', label: 'Any time', hours: 0 },
+  { key: 'day', label: 'Past 24 hours', hours: 24 },
+  { key: 'days3', label: 'Past 3 days', hours: 72 },
+] as const;
+export type FeedTime = (typeof FEED_TIMES)[number]['key'];
+
+/** Whether a post is one of a kind the student picked. */
+export function isKind(card: CommentCard, kind: FeedKind): boolean {
+  if (kind === 'all') return true;
+  if (kind === 'event') return !!card.event;
+  if (kind === 'insider') return card.kind === 'insider';
+  return card.ask === kind;
+}
+
+/** Whether a post is as recent as the student asked (a post with no date always shows). */
+export function isRecent(card: CommentCard, time: FeedTime, now = new Date()): boolean {
+  const hours = FEED_TIMES.find((t) => t.key === time)?.hours ?? 0;
+  if (!hours) return true;
+  const at = Date.parse(card.postedAt ?? '');
+  if (Number.isNaN(at)) return true;
+  return now.getTime() - at <= hours * 3_600_000;
+}
+
 /** "2h", "3d": how long ago, short enough for the corner of a card. */
 export function agoShort(iso: string | undefined, now = new Date()): string {
   const at = Date.parse(iso ?? '');

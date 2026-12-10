@@ -57,6 +57,7 @@ const SOUND = [
   "- reacts to one thing in the post in your own plain words; do not repeat the post's jargon back at the author or summarize it;",
   '- vary the shape from <recent>: sometimes just a quick opinion or reaction, sometimes a short question, sometimes a small link to something the student did. At most one question, and only when it is a real one; many comments have none;',
   '- never the phrases that mark a comment as AI-written: "is the part I\'d poke at", "the part that stands out", "caught my eye", "stands out", "I\'m curious", "curious how", "I keep thinking about", "fascinating", "resonates", "game changer", "dive into", "navigate", "landscape", "seamless", "robust", "leverage", "the real question", "not just X but Y", "love how", lists of three, colons, semicolons;',
+  '- when the post asks readers to comment "interested" or drop their email, never do that and never write an email address: say one real thing about the role or team instead, so the comment stands out from the pile;',
   '- shapes that read as human (for the feel only, never copy the words): "Running this on a laptop is wild. What did you have to cut to keep it fast?" / "Equal votes for students is bold. Who covers it when a student-run budget goes over?" / "Did not expect packaging to be the hard part, but real boxes are messy so it makes sense.";',
 ];
 

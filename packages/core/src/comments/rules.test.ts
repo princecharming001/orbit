@@ -236,12 +236,51 @@ describe('the comment checks', () => {
   });
 });
 
+describe('posts that ask for a comment or an email', () => {
+  it('keeps a recruiter naming a live role with a way to apply, and marks the ask', () => {
+    const v = judge(
+      post(
+        "We're hiring software engineering interns for Summer 2027 on our payments team. Apply here: boards.greenhouse.io/acme/123. Comment interested and I'll reach out to everyone.",
+        { author: { name: 'Ana Ruiz', headline: 'University Recruiter at Acme' } },
+      ),
+    );
+    expect(v.keep).toBe(true);
+    expect(v.ask).toBe('comment');
+    expect(v.signals.commentAsk).toBe(true);
+  });
+  it('drops the same ask with no role or way in, and from someone who does not hire', () => {
+    expect(
+      judge(post('Comment INTERESTED and I will send you the list of companies hiring interns right now!'))
+        .drop,
+    ).toBe('bait');
+    expect(
+      judge(
+        post(
+          "We're hiring interns for Summer 2027. Drop your email below and I'll send details. Apply here: careers.acme.com",
+          { author: { name: 'Jo Park', headline: 'Career coach | Top voice' } },
+        ),
+      ).drop,
+    ).toBe('bait');
+  });
+  it('keeps a recruiter event for students', () => {
+    const v = judge(
+      post(
+        "I'll be at the Cornell career fair on Tuesday talking to students about our 2027 internships. Stop by our booth and say hi.",
+        { author: { name: 'Ana Ruiz', headline: 'Campus Recruiter at Acme' } },
+      ),
+    );
+    expect(v.keep).toBe(true);
+    expect(v.signals.event).toBe(true);
+    expect(v.summary).toMatch(/^Recruiting event/);
+  });
+});
+
 describe('the daily allowance', () => {
-  it('is lower in the first two weeks and never above the student cap', () => {
-    expect(allowedToday({ settingsCap: 5, firstPostedAt: null, now })).toBe(3);
-    expect(allowedToday({ settingsCap: 2, firstPostedAt: null, now })).toBe(2);
-    expect(allowedToday({ settingsCap: 5, firstPostedAt: new Date('2026-11-01T00:00:00Z'), now })).toBe(5);
-    expect(allowedToday({ settingsCap: 5, firstPostedAt: new Date('2026-12-05T00:00:00Z'), now })).toBe(3);
+  it('is 30 by hand, and autopilot stops at the lower of 30 and the student number', () => {
+    expect(allowedToday({ settingsCap: 5 })).toBe(30);
+    expect(allowedToday({ settingsCap: 5, by: 'user' })).toBe(30);
+    expect(allowedToday({ settingsCap: 12, by: 'auto' })).toBe(12);
+    expect(allowedToday({ settingsCap: 99, by: 'auto' })).toBe(30);
   });
 });
 

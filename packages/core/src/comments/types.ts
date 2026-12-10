@@ -134,6 +134,8 @@ export interface CommentCard {
   /** what kind of post it is: someone hiring, or someone at a company the student wants, talking about their work */
   kind?: 'hiring' | 'insider';
   ask: CommentAsk;
+  /** a recruiter's event for students (a fair, an info session, a coffee chat) */
+  event?: boolean;
   summary: string;
   /** the post's own words, shown behind "Read the post" */
   body: string;

@@ -21898,11 +21898,8 @@ var chatFeedbackRoutes = {
 
 // packages/core/src/comments/caps.ts
 var COMMENT_CAPS = {
-  /** comments posted from a student's account in one of their days */
-  perDay: 5,
-  /** ... in the first two weeks after the first one */
-  perDayFirstTwoWeeks: 3,
-  firstWeeksDays: 14,
+  /** comments posted from a student's account in one of their days, sent by hand and by autopilot together */
+  perDay: 30,
   /** any two comments of one student are at least this far apart, and up to `jitterSeconds` more at random */
   minGapSeconds: 8 * 60,
   jitterSeconds: 12 * 60,
@@ -21920,17 +21917,16 @@ var COMMENT_CAPS = {
   minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
   searchesPerLook: 4,
-  looksPerDay: 3,
-  draftsPerLook: 6,
+  looksPerDay: 4,
+  draftsPerLook: 10,
   /** a ready post nobody acted on goes stale after this many days */
   readyDays: 6,
   /** a failed post is tried once more */
   maxAttempts: 2
 };
 function allowedToday(o) {
-  const young = !o.firstPostedAt || o.now.getTime() - o.firstPostedAt.getTime() < COMMENT_CAPS.firstWeeksDays * 864e5;
-  const safe = young ? COMMENT_CAPS.perDayFirstTwoWeeks : COMMENT_CAPS.perDay;
-  return Math.max(0, Math.min(o.settingsCap, safe));
+  if (o.by !== "auto") return COMMENT_CAPS.perDay;
+  return Math.max(0, Math.min(o.settingsCap, COMMENT_CAPS.perDay));
 }
 function nextGap(random = Math.random) {
   return (COMMENT_CAPS.minGapSeconds + Math.floor(random() * COMMENT_CAPS.jitterSeconds)) * 1e3;
@@ -29109,6 +29105,7 @@ function cardOf(r) {
     ...r.media?.length ? { media: r.media } : {},
     ...r.kind ? { kind: r.kind } : {},
     ask: r.signals.ask ?? "none",
+    ...r.signals.event ? { event: true } : {},
     summary: r.summary ?? "",
     body: r.body,
     ...r.posted_at ? { postedAt: iso(r.posted_at) } : {},
@@ -29202,11 +29199,7 @@ async function listCards(db2, userId, view2, now, page2 = {}) {
                               or (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz))::int as today,
            min(posted_at_ts) filter (where status = 'posted') as first
       from orbit.comment_posts where user_id = ${userId}::uuid`;
-  const allowed = allowedToday({
-    settingsCap: settings5.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now
-  });
+  const allowed = allowedToday({ settingsCap: settings5.dailyCap });
   const [run] = await db2.sql`
     select created_at, found, kept, stopped from orbit.comment_runs
      where user_id = ${userId}::uuid order by created_at desc limit 1`;
@@ -29764,7 +29757,7 @@ function createUnipileWarmup(opts) {
 }
 
 // supabase/functions/_shared/comments/post.ts
-var SEND_SPACING_MS = { min: 13e3, max: 17e3 };
+var SEND_SPACING_MS = { min: 3e4, max: 6e4 };
 var TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
 async function queueComment(s, userId, id, raw) {
   const { db: db2 } = s;
@@ -29797,11 +29790,7 @@ async function queueComment(s, userId, id, raw) {
            max(case when status in ('queued','posting') then coalesce(due_at, ${now}::timestamptz) else posted_at_ts end) as last
       from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('posted','queued','posting')`;
-  const allowed = allowedToday({
-    settingsCap: settings5.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now
-  });
+  const allowed = allowedToday({ settingsCap: settings5.dailyCap, by: "user" });
   if ((c?.today ?? 0) >= allowed)
     return {
       ok: false,
@@ -29864,6 +29853,7 @@ var SOUND = [
   "- reacts to one thing in the post in your own plain words; do not repeat the post's jargon back at the author or summarize it;",
   "- vary the shape from <recent>: sometimes just a quick opinion or reaction, sometimes a short question, sometimes a small link to something the student did. At most one question, and only when it is a real one; many comments have none;",
   `- never the phrases that mark a comment as AI-written: "is the part I'd poke at", "the part that stands out", "caught my eye", "stands out", "I'm curious", "curious how", "I keep thinking about", "fascinating", "resonates", "game changer", "dive into", "navigate", "landscape", "seamless", "robust", "leverage", "the real question", "not just X but Y", "love how", lists of three, colons, semicolons;`,
+  '- when the post asks readers to comment "interested" or drop their email, never do that and never write an email address: say one real thing about the role or team instead, so the comment stands out from the pile;',
   '- shapes that read as human (for the feel only, never copy the words): "Running this on a laptop is wild. What did you have to cut to keep it fast?" / "Equal votes for students is bold. Who covers it when a student-run budget goes over?" / "Did not expect packaging to be the hard part, but real boxes are messy so it makes sense.";'
 ];
 var REDRAFT_ASKS = {

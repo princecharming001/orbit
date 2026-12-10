@@ -37503,11 +37503,8 @@ function cadenceUser(config) {
 
 // packages/core/src/comments/caps.ts
 var COMMENT_CAPS = {
-  /** comments posted from a student's account in one of their days */
-  perDay: 5,
-  /** ... in the first two weeks after the first one */
-  perDayFirstTwoWeeks: 3,
-  firstWeeksDays: 14,
+  /** comments posted from a student's account in one of their days, sent by hand and by autopilot together */
+  perDay: 30,
   /** any two comments of one student are at least this far apart, and up to `jitterSeconds` more at random */
   minGapSeconds: 8 * 60,
   jitterSeconds: 12 * 60,
@@ -37525,17 +37522,16 @@ var COMMENT_CAPS = {
   minInsiderChars: 120,
   /** searches in one look, looks in a day, and how many posts a look drafts */
   searchesPerLook: 4,
-  looksPerDay: 3,
-  draftsPerLook: 6,
+  looksPerDay: 4,
+  draftsPerLook: 10,
   /** a ready post nobody acted on goes stale after this many days */
   readyDays: 6,
   /** a failed post is tried once more */
   maxAttempts: 2
 };
 function allowedToday(o) {
-  const young = !o.firstPostedAt || o.now.getTime() - o.firstPostedAt.getTime() < COMMENT_CAPS.firstWeeksDays * 864e5;
-  const safe = young ? COMMENT_CAPS.perDayFirstTwoWeeks : COMMENT_CAPS.perDay;
-  return Math.max(0, Math.min(o.settingsCap, safe));
+  if (o.by !== "auto") return COMMENT_CAPS.perDay;
+  return Math.max(0, Math.min(o.settingsCap, COMMENT_CAPS.perDay));
 }
 function nextGap(random = Math.random) {
   return (COMMENT_CAPS.minGapSeconds + Math.floor(random() * COMMENT_CAPS.jitterSeconds)) * 1e3;
@@ -37657,7 +37653,10 @@ var YEARS_LIVE = /\b(2027|2028)\b/;
 var SEASON_LIVE = /\b(summer|spring|winter|fall|autumn)\s+(?:of\s+)?(2027|2028)\b|\b(2027|2028)\s+(summer|spring|winter|fall)\b|\bclass of (2027|2028)\b|\bcohort 202[78]\b/i;
 var SEASON_DEAD = /\b(summer|spring|fall|autumn|winter)\s+(?:of\s+)?(2024|2025|2026)\b|\bclass of (2024|2025|2026)\b/i;
 var CANDIDATE = /(#?open ?to ?work|\bi(?:'|’)?m (?:currently )?(?:looking|searching|seeking)\b|\bi am (?:currently )?(?:looking|searching|seeking)\b|\bseeking (?:an? )?(?:internship|opportunit|role|position|placement|summer)|\blooking for (?:an? |my )?(?:\w+\s+){0,3}(?:internship|placement|opportunit|role|position|co-?op)\b|\bcalling on my network\b|\bany(?:one)? (?:hiring|know of|have|aware)|\bplease (?:refer|help|share)|\bmy (?:last|first) day\b|\bi (?:just )?(?:got|received|accepted|landed|secured)\b|\bthrilled to (?:announce|share) that i|\bhappy to announce that i)/i;
-var BAIT = /(comment\s*["'“”‘’]?[\w .+-]{1,24}["'“”‘’]?\s*(?:and|&|to)\s*(?:i(?:'|’)?ll|i will|get|receive)\s*(?:send|dm|share|drop)|comment (?:your|ur) (?:email|id|mail)|topmate|waitlist|\bfollow (?:me|my page|this page)\b|\brepost (?:this|to)\b|\blpa\b|\bctc\b|\bpackage of\b|\bfree (?:resume|template|course|pdf|guide)\b|started hiring yesterday|link in (?:my )?bio|join (?:my|our) (?:telegram|whatsapp|discord) (?:group|channel)|t\.me\/|wa\.me\/|chat\.whatsapp\.com)/i;
+var BAIT = /(topmate|waitlist|\bfollow (?:me|my page|this page)\b|\brepost (?:this|to)\b|♻️|\blpa\b|\bctc\b|\bpackage of\b|\bfree (?:resume|template|course|pdf|guide)\b|\b(?:guide|template|pdf|cheat ?sheet|roadmap|notes|interview questions|list of (?:companies|jobs))\b[^.]{0,40}\b(?:comment|drop|dm)\b|\b(?:comment|drop|dm)\b[^.]{0,40}\b(?:guide|template|pdf|cheat ?sheet|roadmap|interview questions|list of (?:companies|jobs))\b|started hiring yesterday|link in (?:my )?bio|join (?:my|our) (?:telegram|whatsapp|discord) (?:group|channel)|t\.me\/|wa\.me\/|chat\.whatsapp\.com|\b(?:faang|maang)\b|top (?:mncs|companies) (?:are )?hiring|urgent(?:ly)? hiring|\bguaranteed\b|100% placement|registration fee|(?:connect|follow) (?:with )?me (?:so|to) (?:i can|receive|get))/i;
+var COMMENT_BAIT = /comment\s*["'“”‘’]?[\w .+-]{1,24}["'“”‘’]?\s*(?:and|&|to)\s*(?:i(?:'|’)?ll|i will|get|receive)\s*(?:send|dm|share|drop|reach out|message)|(?:comment|drop|share|leave|post)\s+(?:your|ur)\s+(?:e-?mail|mail|email id|id|cv|resume)\b|\bcomment\s*["'“”‘’]?interested["'“”‘’]?/i;
+var APPLY_PATH = /(greenhouse\.io|lever\.co|myworkdayjobs\.com|ashbyhq\.com|smartrecruiters\.com|icims\.com|jobvite\.com|workable\.com|\bcareers?\.|\bjobs\.|lnkd\.in|\b(?:req(?:uisition)?|job)\s*(?:id|#|number)\s*[:#]?\s*[a-z0-9-]{4,}|\bapply (?:here|at|via|through|now|below|on)\b|application link|link (?:is )?(?:in|below))/i;
+var EVENT = /\b(career fair|job fair|info(?:rmation)? sessions?|campus (?:visit|tour|event)|coffee chats?|office hours|recruiting event|meet (?:the|our) team|i(?:'|’)?ll be at|we(?:'|’)?ll be at|see you at|stop by (?:our|the) booth|virtual (?:event|session))\b/i;
 var ADVICE = /\b(how to (?:land|get|find|crack|ace|build)|tips? (?:for|to|on)|(?:\d+|three|five|seven|ten) (?:tips|ways|mistakes|lessons|things)|hiring (?:season )?starts? in|my (?:advice|journey|story)|lessons? (?:i|from)|here(?:'|’)?s (?:how|what|why)|stop (?:doing|applying)|unpopular opinion)\b/i;
 var ROLE_WORDS = [
   [
@@ -37707,6 +37706,7 @@ function headlineCompany(headline) {
   const at2 = /(?:\bat\b|@)\s+([A-Z][\w&.\- ]{1,40})/.exec(headline);
   return at2 ? { company: at2[1].trim() } : {};
 }
+var RECRUITER_HEAD = /\b(recruit(?:er|ing|ment)|talent acquisition|talent partner|university (?:relations|recruiting)|campus|early careers?|hiring manager|manager|director|head of|founder|co-?founder|cto|ceo|vp)\b/i;
 var HIRER = /\b(recruit(?:er|ing|ment)|talent|sourcer|campus|university relations|people|hr|human resources|hiring manager|manager|director|head of|lead|vp|vice president|founder|co-?founder|ceo|cto|coo|chief|principal|staff|senior|sr\.?|engineer|scientist|partner|professor)\b/i;
 var drop2 = (why, ask, signals = {}) => ({
   keep: false,
@@ -37718,6 +37718,7 @@ var drop2 = (why, ask, signals = {}) => ({
 });
 function askOf(text5) {
   if (REFER.test(text5)) return "refer";
+  if (COMMENT_BAIT.test(text5)) return "comment";
   if (DM.test(text5)) return "dm";
   if (APPLY.test(text5)) return "apply";
   if (COMMENT_ASK.test(text5)) return "comment";
@@ -37738,6 +37739,8 @@ function summaryOf(text5, ask) {
     comment: "Asks for a comment.",
     none: ""
   };
+  if (!HIRING.test(text5) && EVENT.test(text5))
+    return [`Recruiting event for ${level === "early-career" ? "students" : `${level}s`}.`, tail[ask]].filter(Boolean).join(" ");
   return [hire + ".", tail[ask]].filter(Boolean).join(" ");
 }
 function judgeHiring(c, o) {
@@ -37757,17 +37760,30 @@ function judgeHiring(c, o) {
   if (BAIT.test(text5)) return drop2("bait", ask);
   const hiring = HIRING.test(text5);
   const early = EARLY2.test(text5);
+  const recruiter = !!c.author.headline && RECRUITER_HEAD.test(c.author.headline);
+  const event = !hiring && early && recruiter && EVENT.test(text5);
+  const commentAsk = COMMENT_BAIT.test(text5);
+  if (commentAsk && !(hiring && early && recruiter && (APPLY_PATH.test(text5) || SEASON_LIVE.test(text5))))
+    return drop2("bait", ask);
   if (CANDIDATE.test(text5) && !/\b(we(?:'|’)?re|we are|my team|our team|i(?:'|’)?m hiring)\b/i.test(text5))
     return drop2("candidate", ask);
   if (ADVICE.test(text5) && !hiring) return drop2("advice", ask);
   if (SEASON_DEAD.test(text5) && !SEASON_LIVE.test(text5) && !YEARS_LIVE.test(text5)) return drop2("stale", ask);
-  if (!hiring) return drop2("no_signal", ask);
+  if (!hiring && !event) return drop2("no_signal", ask);
   if (!early) return drop2("not_early_career", ask);
   if (c.author.company && !TEAM_VOICE.test(text5) && !DM.test(text5) && !REFER.test(text5))
     return drop2("company_page", ask);
   let score = 30;
-  signals.hiring = true;
+  if (hiring) signals.hiring = true;
   signals.early = true;
+  if (event) {
+    score += 6;
+    signals.event = true;
+  }
+  if (commentAsk) {
+    score += 6;
+    signals.commentAsk = true;
+  }
   if (SEASON_LIVE.test(text5)) {
     score += 12;
     signals.season = true;
@@ -37872,7 +37888,7 @@ function judgeInsider(c, o, target) {
   if (there === "elsewhere") return drop2("not_there", ask, signals);
   if (text5.length < COMMENT_CAPS.minInsiderChars) return drop2("short", ask, signals);
   if (OPEN_TO_WORK.test(text5)) return drop2("candidate", ask, signals);
-  if (BAIT.test(text5)) return drop2("bait", ask, signals);
+  if (BAIT.test(text5) || COMMENT_BAIT.test(text5)) return drop2("bait", ask, signals);
   const at2 = c.at ? new Date(c.at) : postedAtFromActivityId(c.activityId) ?? void 0;
   const ageDays = at2 ? (o.now.getTime() - at2.getTime()) / DAY13 : void 0;
   let score = 34 + 14;
@@ -38021,7 +38037,9 @@ var COMMENT_SEARCHES = [
   `"university recruiting" 2027 hiring`,
   `"link in comments" internship 2027 hiring`,
   `"fall 2027" internship hiring`,
-  `"now hiring" "early career" 2027`
+  `"now hiring" "early career" 2027`,
+  `"career fair" OR "info session" internship 2027 recruiter`,
+  `"comment" "interested" internship 2027 "apply"`
 ];
 function searchesFor(look, focus, n = COMMENT_CAPS.searchesPerLook) {
   const out = [];
@@ -38484,7 +38502,7 @@ async function countCall(db2, accountId, kind) {
     () => void 0
   );
 }
-var MANUAL_FLOOR_MS = 13e3;
+var MANUAL_FLOOR_MS = 3e4;
 var TOO_OLD_DAYS = COMMENT_CAPS.maxPostAgeDays + 2;
 var failWords = (f) => {
   if (f.kind === "account") return "LinkedIn needs you to sign in again before Orbit can comment.";
@@ -38554,11 +38572,7 @@ async function postComment(s, userId, id, o) {
     select count(*) filter (where posted_at_ts >= ${dayStart(now, tz)}::timestamptz)::int as today,
            min(posted_at_ts) as first, max(posted_at_ts) as last
       from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted'`;
-  const allowed2 = allowedToday({
-    settingsCap: settings.dailyCap,
-    firstPostedAt: c?.first ? new Date(c.first) : null,
-    now
-  });
+  const allowed2 = allowedToday({ settingsCap: settings.dailyCap, by: o.by });
   if ((c?.today ?? 0) >= allowed2)
     return {
       ok: false,
@@ -38671,6 +38685,7 @@ var SOUND = [
   "- reacts to one thing in the post in your own plain words; do not repeat the post's jargon back at the author or summarize it;",
   "- vary the shape from <recent>: sometimes just a quick opinion or reaction, sometimes a short question, sometimes a small link to something the student did. At most one question, and only when it is a real one; many comments have none;",
   `- never the phrases that mark a comment as AI-written: "is the part I'd poke at", "the part that stands out", "caught my eye", "stands out", "I'm curious", "curious how", "I keep thinking about", "fascinating", "resonates", "game changer", "dive into", "navigate", "landscape", "seamless", "robust", "leverage", "the real question", "not just X but Y", "love how", lists of three, colons, semicolons;`,
+  '- when the post asks readers to comment "interested" or drop their email, never do that and never write an email address: say one real thing about the role or team instead, so the comment stands out from the pile;',
   '- shapes that read as human (for the feel only, never copy the words): "Running this on a laptop is wild. What did you have to cut to keep it fast?" / "Equal votes for students is bold. Who covers it when a student-run budget goes over?" / "Did not expect packaging to be the hard part, but real boxes are messy so it makes sense.";'
 ];
 var REDRAFT_ASKS = {

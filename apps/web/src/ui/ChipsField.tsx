@@ -137,7 +137,7 @@ export function ChipsField({
           // Enter adds what was typed; a suggestion is taken only once the student chose it (arrow keys, the pointer)
           highlightFirst={false}
           minChars={0}
-          placeholder={values.length ? (compact ? '+ Add' : 'Add another') : placeholder}
+          placeholder={values.length ? (compact ? '+' : 'Add another') : placeholder}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && draft.trim()) {
               // a suggestion the student chose with the arrows is picked by Suggest itself
@@ -194,7 +194,13 @@ function ChipInputSmall(props: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
       {...props}
-      className="settings-chip-input h-6 w-full bg-transparent text-[13px] outline-none placeholder:text-[#a59f97]"
+      className={cx(
+        'settings-chip-input h-6 w-full bg-transparent text-[13px] outline-none',
+        // after the chips the box shows only a plus, a little larger so it reads as the way to add one
+        props.placeholder === '+'
+          ? 'placeholder:text-[17px] placeholder:text-ink-3'
+          : 'placeholder:text-[#a59f97]',
+      )}
     />
   );
 }

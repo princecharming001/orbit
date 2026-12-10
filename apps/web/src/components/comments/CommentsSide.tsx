@@ -21,10 +21,10 @@ import { ChipsField } from '../../ui/ChipsField';
 
 export type Meta = Omit<CommentsListResponse, 'cards' | 'nextCursor'>;
 
-const PANEL = 'rounded-[var(--radius-card)] border border-line bg-canvas';
+const PANEL = 'rounded-[10px] border border-line bg-canvas shadow-[var(--shadow-card)]';
 
 /**
- * Today: the comments that went out of today's allowance as a row of dots, then how many are ready. `compact`: one line, for the top of the feed on a phone.
+ * Today: the comments that went out of today's 30 as a green bar that fills, then how many are ready. `compact`: one line, for the top of the feed on a phone.
  */
 export function TodayCard({ meta, compact }: { meta: Meta; compact?: boolean }) {
   const { postedToday, leftToday, drafted } = meta.counts;
@@ -52,14 +52,20 @@ export function TodayCard({ meta, compact }: { meta: Meta; compact?: boolean }) 
         <span className="text-[13px] text-ink-3">of {allowed} sent</span>
       </div>
       {allowed > 0 && (
-        <div className="mt-3 flex gap-1" aria-hidden data-testid="comments-today-dots">
-          {Array.from({ length: allowed }, (_, i) => (
-            <span
-              // a dot per comment today allows: filled for each one that went
-              key={i}
-              className={cx('h-1.5 flex-1 rounded-full', i < postedToday ? 'bg-accent' : 'bg-line')}
-            />
-          ))}
+        <div
+          className="mt-3 h-2 overflow-hidden rounded-full bg-line-2"
+          role="progressbar"
+          aria-label="Comments sent today"
+          aria-valuemin={0}
+          aria-valuemax={allowed}
+          aria-valuenow={postedToday}
+          data-testid="comments-today-bar"
+        >
+          <div
+            // a green that deepens as the day fills, so the bar reads as progress, not as a limit
+            className="h-full rounded-full bg-gradient-to-r from-[#7fd8a6] via-[#2fae6b] to-[#0f6b45] transition-[width] duration-500"
+            style={{ width: `${Math.min(100, (postedToday / allowed) * 100)}%` }}
+          />
         </div>
       )}
       <dl className="mt-3.5 space-y-1.5 text-[13px]">
@@ -208,7 +214,7 @@ export function Controls({
 
   return (
     <section
-      className="mb-5 space-y-4 rounded-[var(--radius-card)] border border-line bg-canvas p-4"
+      className="mb-5 space-y-4 rounded-[10px] border border-line bg-canvas p-4 shadow-[var(--shadow-card)]"
       data-testid="comments-controls"
     >
       <div>
@@ -248,10 +254,9 @@ export function Controls({
         >
           <p className="font-medium text-[14px]">Let Orbit send them for you?</p>
           <p className="mt-1 text-ink-2">
-            Orbit would send the comments it wrote, as you, on weekdays between 9 and 5, a few minutes apart,
-            at most {Math.min(settings.dailyCap, COMMENT_CAPS.perDayFirstTwoWeeks)} a day at first. LinkedIn
-            does not allow automated commenting, and it can restrict an account that does it. Tapping Send
-            yourself is safer.
+            Orbit would send the comments it wrote, as you, on weekdays between 9 and 5, several minutes
+            apart, at most {Math.min(settings.dailyCap, COMMENT_CAPS.perDay)} a day. LinkedIn does not allow
+            automated commenting, and it can restrict an account that does it. Tapping Send yourself is safer.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
@@ -314,7 +319,7 @@ function DailyCap({ value, onSaved }: { value: number; onSaved: (s: Meta['settin
         data-testid="comments-cap-input"
       />
       <span
-        className="w-4 shrink-0 text-right text-[13px] font-medium tabular-nums text-ink"
+        className="w-5 shrink-0 text-right text-[13px] font-medium tabular-nums text-ink"
         data-testid="comments-cap-value"
       >
         {cap}

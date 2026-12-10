@@ -555,24 +555,25 @@ describe('posting', () => {
     expect(k.sent()).toHaveLength(0);
   });
 
-  it('three a day in the first two weeks, with a gap, and then the rest wait for tomorrow', async () => {
+  it('thirty a day, by hand from the first day, and then the rest wait for tomorrow', async () => {
     const k = setup();
     const u = await student();
     const ids: string[] = [];
-    for (let i = 0; i < 5; i++) ids.push(await ready(u.userId));
+    for (let i = 0; i < 31; i++) ids.push(await ready(u.userId));
     const results = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 31; i++) {
       results.push(await postComment(k.services(), u.userId, ids[i]!, { by: 'user', text: COMMENT }));
-      k.clock.now += 2 * MIN;
+      k.clock.now += MIN;
     }
-    expect(results.map((r) => r.ok)).toEqual([true, true, true, false]);
-    const fourth = results[3]!;
-    expect(fourth.ok ? '' : fourth.problem).toMatch(/limit of 3 comments/);
-    expect(!fourth.ok && fourth.retryAt && fourth.retryAt.getTime() > k.clock.now).toBe(true);
-    expect(k.sent()).toHaveLength(3);
+    expect(results.slice(0, 30).every((r) => r.ok)).toBe(true);
+    const last = results[30]!;
+    expect(last.ok).toBe(false);
+    expect(last.ok ? '' : last.problem).toMatch(/limit of 30 comments/);
+    expect(!last.ok && last.retryAt && last.retryAt.getTime() > k.clock.now).toBe(true);
+    expect(k.sent()).toHaveLength(30);
   });
 
-  it('two comments inside 13 seconds are one burst too many; 15 seconds apart is fine for a person', async () => {
+  it('two comments inside 30 seconds are one burst too many; 35 seconds apart is fine for a person', async () => {
     const k = setup();
     const u = await student();
     const a = await ready(u.userId);
@@ -581,7 +582,7 @@ describe('posting', () => {
     k.clock.now += 5_000;
     const quick = await postComment(k.services(), u.userId, b, { by: 'user', text: COMMENT });
     expect(quick).toMatchObject({ ok: false });
-    k.clock.now += 10_000;
+    k.clock.now += 30_000;
     expect((await postComment(k.services(), u.userId, b, { by: 'user', text: COMMENT })).ok).toBe(true);
   });
 
@@ -856,7 +857,7 @@ describe('the routes', () => {
     expect(list.status).toBe(200);
     expect(list.body).toMatchObject({
       cards: [],
-      settings: { mode: 'review', dailyCap: 5 },
+      settings: { mode: 'review', dailyCap: 30 },
       counts: { ready: 0 },
     });
   });
@@ -881,7 +882,7 @@ describe('the routes', () => {
     expect(l.body.cards).toHaveLength(2);
     expect(l.body.cards[0]).toMatchObject({ ask: 'dm', draft: COMMENT, author: { company: 'Netflix' } });
     expect(l.body.cards[0]!.body).toMatch(/We're hiring machine learning interns/);
-    expect(l.body.counts).toMatchObject({ ready: 2, postedToday: 0, leftToday: 3 });
+    expect(l.body.counts).toMatchObject({ ready: 2, postedToday: 0, leftToday: 30 });
     expect(l.body.lastLook).toMatchObject({ found: 2, kept: 2 });
     expect(l.body.account).toBeUndefined();
     const none = await student({ account: null });
@@ -1023,14 +1024,14 @@ describe('the routes', () => {
     expect(ok.body.settings.focus).toBe('machine lerning, Zürich, C++');
   });
 
-  it('settings: the daily cap is a whole number from 1 to 5', async () => {
+  it('settings: the daily cap is a whole number from 1 to 30', async () => {
     const k = setup({ features: ['comments'] });
     const u = await student();
     const r = await k.call<{ settings: { dailyCap: number } }>('/comments/settings', u.token, {
       dailyCap: 2,
     });
     expect(r.body.settings.dailyCap).toBe(2);
-    for (const bad of [0, 6, 2.5, '3', null])
+    for (const bad of [0, 31, 2.5, '3', null])
       expect((await k.call('/comments/settings', u.token, { dailyCap: bad })).status, String(bad)).toBe(400);
     const l = await k.call<{ settings: { dailyCap: number } }>('/comments/list', u.token, { view: 'feed' });
     expect(l.body.settings.dailyCap).toBe(2);
@@ -1195,7 +1196,7 @@ describe('a message to the author', () => {
     expect(posted.body.card.status).toBe('queued');
   });
 
-  it("comments sent in a row go out 13 to 17 seconds apart, and today's allowance counts the ones on their way", async () => {
+  it("comments sent in a row go out 30 to 60 seconds apart, and today's 30 counts the ones on their way", async () => {
     const k = setup({ features: ['comments'] });
     const u = await student();
     const ids = [await ready(u.userId), await ready(u.userId), await ready(u.userId), await ready(u.userId)];
@@ -1217,10 +1218,14 @@ describe('a message to the author', () => {
     expect(dues[0]).toBe(k.now().getTime());
     for (const i of [1, 2]) {
       const gap = dues[i]! - dues[i - 1]!;
-      expect(gap).toBeGreaterThanOrEqual(13_000);
-      expect(gap).toBeLessThanOrEqual(17_000);
+      expect(gap).toBeGreaterThanOrEqual(30_000);
+      expect(gap).toBeLessThanOrEqual(60_000);
     }
-    // three is the first two weeks' daily allowance: a fourth waits for tomorrow, said at the tap
+    // 27 more went earlier today: with the three on their way that is the day's 30, so a fourth waits for tomorrow
+    const earlier: string[] = [];
+    for (let i = 0; i < 27; i++) earlier.push(await ready(u.userId, { status: 'posted' }));
+    await t.db
+      .sql`update orbit.comment_posts set posted_at_ts = ${k.now()}::timestamptz where id = any(${earlier}::uuid[])`;
     const fourth = await k.call<{ card: { status: string }; problem?: string }>('/comments/act', u.token, {
       id: ids[3],
       act: 'post',
@@ -1235,7 +1240,7 @@ describe('a message to the author', () => {
         view: 'posted',
       },
     );
-    expect(l.body.counts).toMatchObject({ postedToday: 3, leftToday: 0 });
+    expect(l.body.counts).toMatchObject({ postedToday: 30, leftToday: 0 });
   });
 
   it('to someone not connected it goes as the note on a connection request', async () => {

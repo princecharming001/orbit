@@ -13,6 +13,7 @@
 import type { CommentCard, CommentRedraftStyle, CommentsListResponse } from '@orbit/core';
 import { MessageSquareText, RefreshCw, Search } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { CommentCardsSkeleton, FeedCard, HistoryRow, type Me } from '../components/comments/CommentCards';
 import {
   Controls,
@@ -27,16 +28,23 @@ import {
   commentsList,
   commentsLook,
   commentsMore,
+  FEED_KINDS,
   FEED_LOW,
+  FEED_TIMES,
+  type FeedKind,
+  type FeedTime,
   failureWords,
   firstName,
+  isKind,
+  isRecent,
   isSent,
   stoppedWords,
 } from '../engine/comments';
 import { useFeature } from '../engine/features';
+import { addPersonByHand } from '../engine/people';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { Button, ButtonLink, EmptyState, PageHeader, Tabs, useToast, Working } from '../ui';
+import { Button, ButtonLink, cx, EmptyState, PageHeader, useToast, Working } from '../ui';
 import { IconButton } from '../ui/IconButton';
 
 /** How often the feed is read again while a look is running, and for how long. */
@@ -106,6 +114,10 @@ function CommentsBody({ userId }: { userId: string }) {
   const find = useRef<{ until: number; timer?: ReturnType<typeof setTimeout> }>({ until: 0 });
   const sending = useRef(new Set<string>());
   const [tab, setTab] = useState<'feed' | 'posted' | 'skipped'>('feed');
+  // the feed narrowed to one kind of post and to recent ones
+  const [kind, setKind] = useState<FeedKind>('all');
+  const [time, setTime] = useState<FeedTime>('any');
+  const navigate = useNavigate();
   const [history, setHistory] = useState<{ posted?: CommentCard[]; skipped?: CommentCard[] }>({});
   // the post the keys act on: the one last moved to, clicked or typed in
   const [selected, setSelected] = useState<string>();
@@ -113,6 +125,10 @@ function CommentsBody({ userId }: { userId: string }) {
   const shown = useRef(cards);
   shown.current = cards;
   const now = new Date();
+  const visibleCards = cards.filter((c) => isKind(c, kind) && isRecent(c, time, now));
+  // the posts the keys move through: the ones the filters leave on screen
+  const visible = useRef(visibleCards);
+  visible.current = visibleCards;
   const me: Me = { name: user?.fullName ?? '', photo: user?.avatarUrl };
 
   /** The first page, fresh. `keep` keeps the cards already shown (a look that found more adds to the end). */
@@ -281,9 +297,26 @@ function CommentsBody({ userId }: { userId: string }) {
     }
   };
 
+  /** The author's page in Orbit: found by their LinkedIn, or added to People first. */
+  const openPerson = async (card: CommentCard) => {
+    const r = await addPersonByHand(
+      userId,
+      {
+        name: card.author.name,
+        ...(card.author.url ? { linkedinUrl: card.author.url } : {}),
+        ...(card.author.role ? { title: card.author.role } : {}),
+        ...(card.author.company ? { company: card.author.company } : {}),
+        source: 'linkedin_search',
+      },
+      user?.school,
+    );
+    if (!r) return void toast.push({ text: 'Could not open them in Orbit.', tone: 'bad' });
+    navigate(`/people/${r.person.id}`);
+  };
+
   /** The next post still waiting after `id`, else the one before it: where the keys go once a post is done. */
   const nextAfter = (id: string): string | undefined => {
-    const list = shown.current;
+    const list = visible.current;
     const at = list.findIndex((c) => c.id === id);
     const later = list.slice(at + 1).find((c) => !isSent(c.status) && c.id !== id);
     return later?.id ?? [...list.slice(0, Math.max(0, at))].reverse().find((c) => !isSent(c.status))?.id;
@@ -417,7 +450,7 @@ function CommentsBody({ userId }: { userId: string }) {
       return;
     }
     if (e.metaKey || e.ctrlKey) return;
-    const list = shown.current;
+    const list = visible.current;
     if (!list.length) return;
     const at = Math.max(
       -1,
@@ -526,9 +559,8 @@ function CommentsBody({ userId }: { userId: string }) {
               <div className="mb-5">{controls}</div>
             </>
           )}
-          <div data-testid="comments-tabs">
-            <Tabs
-              variant="line"
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2" data-testid="comments-tabs">
+            <SegmentTabs
               value={tab}
               onChange={setTab}
               items={[
@@ -537,7 +569,23 @@ function CommentsBody({ userId }: { userId: string }) {
                 { value: 'skipped', label: 'Skipped', count: counts.skipped },
               ]}
             />
+            {tab === 'feed' && (
+              <select
+                value={time}
+                onChange={(e) => setTime(e.target.value as FeedTime)}
+                aria-label="How recent"
+                className="h-8 cursor-pointer rounded-full border border-line bg-canvas pl-3 pr-8 text-[13px] text-ink-2 shadow-[0_1px_1px_rgba(0,0,0,0.03)] outline-none hover:border-[#cfccc6] focus-visible:ring-2 focus-visible:ring-ink/20"
+                data-testid="comments-time"
+              >
+                {FEED_TIMES.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
+          {tab === 'feed' && cards.length > 0 && <KindChips cards={cards} value={kind} onChange={setKind} />}
 
           {tab !== 'feed' ? (
             <History
@@ -546,12 +594,13 @@ function CommentsBody({ userId }: { userId: string }) {
               now={now}
               me={me}
               onRestore={(c) => void restore(c, shown.current.length)}
+              onOpenPerson={(c) => void openPerson(c)}
             />
           ) : (
             <>
-              {cards.length ? (
+              {visibleCards.length ? (
                 <ul className="space-y-4" data-testid="comments-list">
-                  {cards.map((c) => (
+                  {visibleCards.map((c) => (
                     <li key={c.id}>
                       <FeedCard
                         card={c}
@@ -564,10 +613,32 @@ function CommentsBody({ userId }: { userId: string }) {
                         onSkip={() => void skip(c)}
                         onDm={(t) => void dm(c, t)}
                         onRedraft={(style, t) => redraft(c, style, t)}
+                        onOpenPerson={() => void openPerson(c)}
                       />
                     </li>
                   ))}
                 </ul>
+              ) : cards.length ? (
+                <div data-testid="comments-filtered-empty">
+                  <EmptyState
+                    icon={Search}
+                    title="No posts like that yet"
+                    body={
+                      cursor ? 'Loading more posts to look through.' : 'Try another filter, or show them all.'
+                    }
+                    action={
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setKind('all');
+                          setTime('any');
+                        }}
+                      >
+                        Show all posts
+                      </Button>
+                    }
+                  />
+                </div>
               ) : looking ? (
                 <div data-testid="comments-looking">
                   <EmptyState
@@ -615,6 +686,102 @@ function CommentsBody({ userId }: { userId: string }) {
         </>
       )}
     </Shell>
+  );
+}
+
+/**
+ * To send, Sent and Skipped as one pill switch (Digg's and Linear's): a grey track with the open one raised in white,
+ * so it reads apart from the white cards under it.
+ */
+function SegmentTabs<T extends string>({
+  value,
+  onChange,
+  items,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  items: { value: T; label: string; count?: number }[];
+}) {
+  return (
+    <div className="inline-flex rounded-full bg-black/[0.055] p-1" role="tablist">
+      {items.map((it) => {
+        const on = value === it.value;
+        return (
+          <button
+            key={it.value}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => onChange(it.value)}
+            className={cx(
+              'h-7 whitespace-nowrap rounded-full px-3.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
+              on
+                ? 'bg-canvas font-medium text-ink shadow-[0_1px_2px_rgba(0,0,0,0.1),0_0_0_1px_rgba(0,0,0,0.03)]'
+                : 'text-ink-2 hover:text-ink',
+            )}
+          >
+            {it.label}
+            {it.count !== undefined && (
+              <span className={cx('ml-1.5 text-[12px] tabular-nums', on ? 'text-ink-3' : 'text-ink-3/80')}>
+                {it.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * The kinds of post, as a row of chips (Record Club's): All in black when nothing is picked, a chip for each kind
+ * the loaded posts have, with how many. A chip with none is left out unless it is the one picked.
+ */
+function KindChips({
+  cards,
+  value,
+  onChange,
+}: {
+  cards: CommentCard[];
+  value: FeedKind;
+  onChange: (k: FeedKind) => void;
+}) {
+  const waiting = cards.filter((c) => !isSent(c.status));
+  const chips = FEED_KINDS.map((k) => ({ ...k, n: waiting.filter((c) => isKind(c, k.key)).length })).filter(
+    (k) => k.key === 'all' || k.key === value || k.n > 0,
+  );
+  if (chips.length <= 1) return null;
+  return (
+    <div
+      className="mb-4 flex flex-wrap gap-1.5"
+      role="group"
+      aria-label="Kind of post"
+      data-testid="comments-kinds"
+    >
+      {chips.map((k) => {
+        const on = value === k.key;
+        return (
+          <button
+            key={k.key}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(on && k.key !== 'all' ? 'all' : k.key)}
+            className={cx(
+              'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
+              on
+                ? 'border-ink bg-ink text-white'
+                : 'border-line bg-canvas text-ink-2 hover:border-[#cfccc6] hover:text-ink',
+            )}
+            data-testid={`comments-kind-${k.key}`}
+          >
+            {k.label}
+            {k.key !== 'all' && (
+              <span className={cx('tabular-nums', on ? 'text-white/70' : 'text-ink-3')}>{k.n}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -674,12 +841,14 @@ function History({
   now,
   me,
   onRestore,
+  onOpenPerson,
 }: {
   view: 'posted' | 'skipped';
   cards?: CommentCard[];
   now: Date;
   me: Me;
   onRestore: (c: CommentCard) => void;
+  onOpenPerson: (c: CommentCard) => void;
 }) {
   if (!cards) return <CommentCardsSkeleton />;
   if (!cards.length)
@@ -698,7 +867,7 @@ function History({
     );
   return (
     <ul
-      className="divide-y divide-line rounded-[var(--radius-card)] border border-line bg-canvas"
+      className="divide-y divide-line overflow-hidden rounded-[12px] border border-line bg-canvas shadow-[0_1px_2px_rgba(0,0,0,0.05)]"
       data-testid={`comments-${view}`}
     >
       {cards.map((c) => (
@@ -708,6 +877,7 @@ function History({
             now={now}
             me={me}
             onRestore={view === 'skipped' ? () => onRestore(c) : undefined}
+            onOpenPerson={() => onOpenPerson(c)}
           />
         </li>
       ))}

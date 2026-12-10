@@ -70,7 +70,7 @@ test('the owner has the tab; the feed shows drafted posts, a comment is edited i
   const width = await page.getByTestId('comments-feed').evaluate((el) => el.getBoundingClientRect().width);
   expect(width).toBeLessThanOrEqual(600);
   await expect(page.getByTestId('comments-side')).toBeVisible();
-  await expect(page.getByTestId('comments-today')).toContainText('of 3 sent');
+  await expect(page.getByTestId('comments-today')).toContainText('of 30 sent');
   await shot(page, 'feed-desktop');
 
   // the comment is the field itself: no "Tap to edit", a click into it edits it
@@ -86,8 +86,8 @@ test('the owner has the tab; the feed shows drafted posts, a comment is edited i
   );
   await shot(page, 'feed-editing');
   await page.getByTestId('comment-post').first().click();
-  // it reads as sent at once; the server queues it and it goes a few seconds later
-  await expect(page.getByTestId('comment-posted')).toBeVisible();
+  // it reads as sending at once; the server queues it and it goes 30 to 60 seconds after the one before
+  await expect(page.getByTestId('comment-sending')).toBeVisible();
   expect(api.state.comments.cards.find((c) => c.status === 'queued')?.final).toMatch(
     /^Does an intern on personalization/,
   );
