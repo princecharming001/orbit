@@ -53,6 +53,7 @@ import {
   keepEmail,
 } from './ondemand';
 import { tidyFilters } from './people';
+import { activeLinkedIn, photoAfterSave } from './photos';
 import {
   type Candidate,
   LOOKUP_CONCURRENCY,
@@ -575,6 +576,8 @@ export async function addSourced(s: Services, userId: string, ids: unknown): Pro
       EMAIL_DEADLINE_MS,
     );
   }
+  /** the student's LinkedIn account id (null: not linked), looked up once for the photo jobs */
+  let linkedin: string | null | undefined;
   for (const rec of recs) {
     const c = rec.candidate;
     const personId =
@@ -634,6 +637,10 @@ export async function addSourced(s: Services, userId: string, ids: unknown): Pro
          where not exists (select 1 from orbit.facts where person_id = ${personId}::uuid and text = ${how} and deleted_at is null)`;
     await db.sql`
       update orbit.recommendations set status = 'added', person_id = ${personId}::uuid where id = ${rec.id}::uuid`;
+    // their photo: the one the search listed when it keeps, else one read of their LinkedIn profile in the background
+    // through the student's own account (photos.ts); nothing is queued without a linked LinkedIn
+    linkedin ??= (await activeLinkedIn(db, userId).catch(() => undefined)) ?? null;
+    await photoAfterSave(db, s.queue, userId, personId, c, now, linkedin);
     // no research is queued here: research on a person starts only when the student asks for it on their page
     // (docs/plan/20, the founder's decision: no automatic or background research)
     const [p] = await db.sql<{ display_name: string; first_name: string | null }>`

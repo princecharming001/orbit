@@ -2012,8 +2012,8 @@ function cleanLinkedInUrl(url) {
   return `https://www.linkedin.com/in/${decodeURIComponent(m[2]).toLowerCase()}`;
 }
 function linkedInSlugOf(url) {
-  const clean4 = cleanLinkedInUrl(url);
-  return clean4 ? clean4.slice(clean4.lastIndexOf("/") + 1) : void 0;
+  const clean5 = cleanLinkedInUrl(url);
+  return clean5 ? clean5.slice(clean5.lastIndexOf("/") + 1) : void 0;
 }
 function pictureOf(i) {
   const o = i;
@@ -2244,6 +2244,10 @@ var KIND_QUEUE = {
   "unipile.reconcile": "orbit_enrich",
   "linkedin.park": "orbit_enrich",
   "claude.batch.poll": "orbit_enrich",
+  // the photo of someone saved from a search or the chat, from one read of their LinkedIn profile on the student's own
+  // account; and the one-time pass queuing it for people saved before (sourcing/photos.ts)
+  "people.photo": "orbit_enrich",
+  "people.photo_backfill": "orbit_enrich",
   // plan 43: accounts offered to matching, and who could introduce the student to a target
   "social.match": "orbit_enrich",
   "social.lookup": "orbit_enrich",
@@ -2785,12 +2789,12 @@ function nameFromParts(firstRaw, lastRaw) {
   const l = (lastRaw ?? "").trim();
   if (!l) return parseName(f);
   if (!f) return parseName(l);
-  const clean4 = (x) => {
+  const clean5 = (x) => {
     const parts = cleanRaw(x).split(",").map((p2) => p2.trim()).filter((p2) => p2 && !isTagPart(p2));
     return cleanTokens(parts[0] ?? "");
   };
-  const ft = clean4(f);
-  const lt = clean4(l);
+  const ft = clean5(f);
+  const lt = clean5(l);
   if (!lt.length) return partsFromTokens(ft);
   if (!ft.length) return partsFromTokens(lt);
   const fixedFirst = fixCase(ft);
@@ -3431,15 +3435,15 @@ var BIG_BUCKETS = /* @__PURE__ */ new Set(["5001-10000", "10001+"]);
 var TINY_COMPANY = 3;
 var INSTITUTION = /\b(?:universit(?:y|ies)|college|school|institute|hospital|health(?:care)?|clinic|medical|government|department|ministry|county|city of|state of|army|navy|air force|marines|bank|police|public schools?)\b/i;
 function plainestName(key2, names) {
-  const count4 = /* @__PURE__ */ new Map();
+  const count5 = /* @__PURE__ */ new Map();
   for (const n of names) {
     const shown2 = companyDisplayName(n);
-    if (shown2) count4.set(shown2, (count4.get(shown2) ?? 0) + 1);
+    if (shown2) count5.set(shown2, (count5.get(shown2) ?? 0) + 1);
   }
-  const shown = [...count4.keys()];
+  const shown = [...count5.keys()];
   const own = shown.filter((n) => normalizeCompany(n) === key2);
   return (own.length ? own : shown).sort(
-    (a, b) => count4.get(b) - count4.get(a) || a.length - b.length || a.localeCompare(b)
+    (a, b) => count5.get(b) - count5.get(a) || a.length - b.length || a.localeCompare(b)
   )[0] ?? "";
 }
 var FULL_PAIRING_MAX = 150;
@@ -3572,10 +3576,10 @@ function inferEdges(input) {
   for (const [pid, affs] of byPerson) {
     for (const a of affs) {
       const org = a.organizationId ? input.organizations.get(a.organizationId) : void 0;
-      const norm3 = a.kind === "employment" ? employerKey(a) : org?.nameNormalized || normalizeCompany(a.nameRaw);
-      if (!norm3) continue;
+      const norm4 = a.kind === "employment" ? employerKey(a) : org?.nameNormalized || normalizeCompany(a.nameRaw);
+      if (!norm4) continue;
       if (a.kind === "employment" && isPlaceholderCompany(org?.name ?? a.nameRaw)) continue;
-      const key2 = `${a.kind}:${norm3}`;
+      const key2 = `${a.kind}:${norm4}`;
       const arr2 = groups.get(key2) ?? [];
       arr2.push({ personId: pid, aff: a });
       groups.set(key2, arr2);
@@ -4478,8 +4482,8 @@ function pairFading(pair, now = /* @__PURE__ */ new Date()) {
     const last = Date.parse(t.lastSeenAt ?? (typeof ev.lastAt === "string" ? ev.lastAt : ""));
     if (!n || n < 3 || !Number.isFinite(first) || !Number.isFinite(last) || last <= first) continue;
     const gap2 = (last - first) / (n - 1);
-    const quiet = now.getTime() - last;
-    if (quiet <= Math.max(90 * DAY2, HOP_WEIGHTS.fadingGaps * gap2)) return false;
+    const quiet2 = now.getTime() - last;
+    if (quiet2 <= Math.max(90 * DAY2, HOP_WEIGHTS.fadingGaps * gap2)) return false;
     fading = true;
   }
   return fading;
@@ -5125,11 +5129,11 @@ function buildPlaceIndex(data) {
   const metroByAlias = /* @__PURE__ */ new Map();
   const metroLabel = /* @__PURE__ */ new Map();
   const metroCountry = /* @__PURE__ */ new Map();
-  for (const [id, label3, aliases, cc] of data.metros) {
+  for (const [id, label3, aliases2, cc] of data.metros) {
     metroLabel.set(id, label3);
     metroCountry.set(id, cc);
     metroByAlias.set(foldPlace(label3), id);
-    for (const a of aliases) if (!metroByAlias.has(a)) metroByAlias.set(a, id);
+    for (const a of aliases2) if (!metroByAlias.has(a)) metroByAlias.set(a, id);
   }
   const countryByName = /* @__PURE__ */ new Map();
   for (const [cc, name] of Object.entries(data.countries)) countryByName.set(name, cc);
@@ -13716,8 +13720,8 @@ function splitPlaces(locations) {
 function countriesOf(placeList, extra) {
   const out = /* @__PURE__ */ new Set();
   for (const p2 of placeList) {
-    const clean4 = p2.replace(/\bremote\b[\s:-]*/i, "").replace(/[()]/g, " ").trim() || p2;
-    const r = places().read(clean4) ?? places().read(clean4.split(",").reverse().join(","));
+    const clean5 = p2.replace(/\bremote\b[\s:-]*/i, "").replace(/[()]/g, " ").trim() || p2;
+    const r = places().read(clean5) ?? places().read(clean5.split(",").reverse().join(","));
     if (r?.country) out.add(r.country);
   }
   if (typeof extra === "string") {
@@ -17419,26 +17423,26 @@ function resolveAnchorDate(a, today, todayDow, sameDayPassed) {
 }
 function extractTimes(text5, reference, opts = {}) {
   const fallbackTz = isValidTimeZone(opts.timeZone) ? opts.timeZone : hostTimeZone();
-  const norm3 = text5.replace(/[–‒]/g, "-").replace(/[—]/g, ", ").replace(/ /g, " ");
-  const messageZone = statedMessageZone(norm3);
-  const toks = tokenize(norm3);
-  const weekAt = weekScopes(norm3, toks);
+  const norm4 = text5.replace(/[–‒]/g, "-").replace(/[—]/g, ", ").replace(/ /g, " ");
+  const messageZone = statedMessageZone(norm4);
+  const toks = tokenize(norm4);
+  const weekAt = weekScopes(norm4, toks);
   const proposals = [];
   const leftovers = [];
   const ctx = {};
-  for (const c of chunks2(norm3, toks)) {
-    const r = interpretChunk(norm3, c, weekAt, ctx);
+  for (const c of chunks2(norm4, toks)) {
+    const r = interpretChunk(norm4, c, weekAt, ctx);
     proposals.push(...r.proposals);
     for (const l of r.leftover) {
       const start = Math.min(l.anchorStart ?? Number.POSITIVE_INFINITY, ...l.times.map((t) => t.start));
       const end = Math.max(l.anchorEnd ?? 0, ...l.times.map((t) => t.stop));
-      leftovers.push({ draft: l, sentence: sentenceIndexAt(norm3, start), start, end });
+      leftovers.push({ draft: l, sentence: sentenceIndexAt(norm4, start), start, end });
     }
   }
   const bySentence = /* @__PURE__ */ new Map();
   for (const l of leftovers) bySentence.set(l.sentence, [...bySentence.get(l.sentence) ?? [], l]);
   const anchorsIn = (n) => (bySentence.get(n) ?? []).filter((g) => g.draft.anchors.length && !g.draft.times.length);
-  const sentenceHasAnchor = (n) => toks.some((t) => ANCHOR_KINDS.has(t.k) && sentenceIndexAt(norm3, t.start) === n);
+  const sentenceHasAnchor = (n) => toks.some((t) => ANCHOR_KINDS.has(t.k) && sentenceIndexAt(norm4, t.start) === n);
   for (const [n, group] of bySentence) {
     const times2 = group.filter((g) => g.draft.times.length && !g.draft.anchors.length);
     if (!times2.length) continue;
@@ -17449,7 +17453,7 @@ function extractTimes(text5, reference, opts = {}) {
     for (const t of times2) {
       const lo = Math.min(a.start, t.start);
       const hi = Math.max(a.end, t.end);
-      const between = norm3.slice(Math.min(a.end, t.end), Math.max(a.start, t.start));
+      const between = norm4.slice(Math.min(a.end, t.end), Math.max(a.start, t.start));
       if (NEGATING.test(between) || between.length > 60) continue;
       for (const [ai, anchor] of a.draft.anchors.entries())
         for (const time2 of t.draft.times)
@@ -17458,7 +17462,7 @@ function extractTimes(text5, reference, opts = {}) {
             time: time2,
             part: t.draft.part ?? a.draft.part,
             zone: t.draft.zone ?? a.draft.zone,
-            raw: norm3.slice(lo, hi).trim(),
+            raw: norm4.slice(lo, hi).trim(),
             anchorSpan: a.draft.anchorSpans[ai],
             timeSpan: { start: time2.start, end: time2.stop }
           });
@@ -17467,16 +17471,16 @@ function extractTimes(text5, reference, opts = {}) {
   const sentenceZones = /* @__PURE__ */ new Map();
   for (const p2 of proposals)
     if (p2.zone) {
-      const n = sentenceIndexAt(norm3, p2.timeSpan.start);
+      const n = sentenceIndexAt(norm4, p2.timeSpan.start);
       sentenceZones.set(n, (sentenceZones.get(n) ?? /* @__PURE__ */ new Set()).add(p2.zone));
     }
   for (const p2 of proposals) {
-    const zones = sentenceZones.get(sentenceIndexAt(norm3, p2.timeSpan.start));
+    const zones = sentenceZones.get(sentenceIndexAt(norm4, p2.timeSpan.start));
     if (!p2.zone && zones?.size === 1) p2.zone = [...zones][0];
   }
   const out = [];
   for (const p2 of proposals) {
-    if (isTaken(norm3, p2)) continue;
+    if (isTaken(norm4, p2)) continue;
     const statedZone = p2.zone ?? messageZone;
     const tz = statedZone ?? fallbackTz;
     const now = zonedParts(reference, tz);
@@ -21081,9 +21085,9 @@ function splitSignature(body2, opts = {}) {
   return info;
 }
 function sameAsName(seg, name) {
-  const norm3 = (x) => x.toLowerCase().replace(/^(dr|prof|mr|ms|mrs|mx)\.?\s+/, "").replace(/,.*$/, "").replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
-  const n = norm3(name);
-  const t = norm3(seg);
+  const norm4 = (x) => x.toLowerCase().replace(/^(dr|prof|mr|ms|mrs|mx)\.?\s+/, "").replace(/,.*$/, "").replace(/[^a-z ]/g, "").replace(/\s+/g, " ").trim();
+  const n = norm4(name);
+  const t = norm4(seg);
   return Boolean(n) && (t === n || n.split(" ").every((w) => t.split(" ").includes(w)));
 }
 function looksLikeName(seg, name) {
@@ -21335,9 +21339,9 @@ var VAGUE = /* @__PURE__ */ new Set([
 ]);
 var escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function hasPhrase(body2, phrase) {
-  const norm3 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm3(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
-  return re.test(norm3(body2));
+  const norm4 = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(norm4(phrase))}($|[^\\p{L}\\p{N}])`, "iu");
+  return re.test(norm4(body2));
 }
 function clauses(text5) {
   return text5.split(
@@ -23371,13 +23375,13 @@ function slotLabel(start, end, tz) {
   return `${day2}, ${hm(start)} to ${hm(end)} ${zoneAbbrev(start, tz)}`;
 }
 function pickSlots(busy, opts) {
-  const count4 = opts.count ?? 3;
+  const count5 = opts.count ?? 3;
   const from = opts.now.getTime() + LEAD_HOURS * 36e5;
   const until = (opts.until ?? addBusinessDays(opts.now, HORIZON_BUSINESS_DAYS, opts.userTz)).getTime();
   const out = [];
   const buffer = BUFFER_MIN * 6e4;
   let key2 = localParts(new Date(from), opts.userTz).key;
-  for (let i = 0; i < 31 && out.length < count4; i++, key2 = addDaysKey(key2, 1)) {
+  for (let i = 0; i < 31 && out.length < count5; i++, key2 = addDaysKey(key2, 1)) {
     const dow = weekdayOfKey(key2);
     if (dow === 0 || dow === 6 || usHolidays(Number(key2.slice(0, 4))).has(key2)) continue;
     const dayStart3 = zonedTime2(key2, DAY_START.hour, DAY_START.minute, opts.userTz).getTime();
@@ -23519,9 +23523,9 @@ async function slotsFor(s, userId, opts = {}) {
     busy = await storedBusy(s.db, userId, timeMin, timeMax);
     source = "stored";
   }
-  const count4 = Math.max(1, Math.min(5, opts.count ?? 3));
+  const count5 = Math.max(1, Math.min(5, opts.count ?? 3));
   return {
-    slots: pickSlots(busy, { now, userTz, labelTz, count: count4, until: timeMax }),
+    slots: pickSlots(busy, { now, userTz, labelTz, count: count5, until: timeMax }),
     windows: freeWindows(busy, { now, userTz, labelTz, until: timeMax }),
     tz: labelTz,
     source
@@ -24920,8 +24924,8 @@ function bioMentions(bio, org) {
   const id = companyIdentity(org);
   const bioTokens = tokensOf2(bio);
   const joined = ` ${bioTokens.join(" ")} `;
-  return [id.key, ...companyKeyAlternatives(id)].some((norm3) => {
-    const words9 = tokensOf2(norm3).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
+  return [id.key, ...companyKeyAlternatives(id)].some((norm4) => {
+    const words9 = tokensOf2(norm4).filter((w) => w.length >= 2 && !GENERIC_ORG_WORDS.has(w));
     if (!words9.length || words9.length === 1 && words9[0].length < 3) return false;
     if (joined.includes(` ${words9.join(" ")} `)) return true;
     const squashed = words9.join("");
@@ -26493,9 +26497,9 @@ function composeSystem(p2) {
   return lines.join("\n");
 }
 function block(tag, text5) {
-  const clean4 = (text5 ?? "").replace(/<\/?[a-z_]+[^>]*>/gi, " ").trim();
-  return `<${tag}>${clean4 ? `
-${clean4}
+  const clean5 = (text5 ?? "").replace(/<\/?[a-z_]+[^>]*>/gi, " ").trim();
+  return `<${tag}>${clean5 ? `
+${clean5}
 ` : ""}</${tag}>`;
 }
 var REPLY_THREAD_MESSAGES = 4;
@@ -27069,9 +27073,9 @@ function templateMessage(p2) {
   const kind = COMPOSE_KINDS.includes(req.kind) ? req.kind : TEMPLATE_KIND[req.kind] ?? "first_touch";
   const opener = p2.research.openers[0];
   const s = user.settings;
-  const str7 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+  const str8 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
   const own = s.about && typeof s.about === "object" ? s.about : {};
-  const noSchool = forbidsSchool(str7(own.neverDo));
+  const noSchool = forbidsSchool(str8(own.neverDo));
   const sharedSchool = person.is_alumni && !noSchool ? person.school ?? user.school ?? void 0 : void 0;
   const input = {
     kind,
@@ -27083,13 +27087,13 @@ function templateMessage(p2) {
       firstName: me,
       school: noSchool ? void 0 : user.school ?? void 0,
       about: studentAbout(user, noSchool),
-      aim: aimPhrase(str7(own.aim)),
-      company: BUSINESS_GOALS.has(p2.goalKind) ? str7(s.company) : void 0,
-      pitch: BUSINESS_GOALS.has(p2.goalKind) ? str7(s.pitch) : p2.goalKind === "collaboration" ? str7(s.research_topic) : void 0,
-      traction: p2.goalKind === "fundraising" ? str7(s.traction) : void 0,
+      aim: aimPhrase(str8(own.aim)),
+      company: BUSINESS_GOALS.has(p2.goalKind) ? str8(s.company) : void 0,
+      pitch: BUSINESS_GOALS.has(p2.goalKind) ? str8(s.pitch) : p2.goalKind === "collaboration" ? str8(s.research_topic) : void 0,
+      traction: p2.goalKind === "fundraising" ? str8(s.traction) : void 0,
       // the proof of work a startup or a lab note leads with, in the student's own words
       ...PROOF_NICHES.has(p2.niche) ? {
-        proof: str7(s.about?.proudOf),
+        proof: str8(s.about?.proudOf),
         link: p2.links?.find((l) => /github\.com/i.test(l)) ?? p2.links?.find((l) => !/linkedin\.com/i.test(l))
       } : {}
     },
@@ -29344,22 +29348,22 @@ function nameOf(i) {
 }
 async function upsertOrganization(db2, userId, name, known) {
   const id = companyIdentity(name);
-  const norm3 = id.key;
-  if (!name || !norm3) return null;
-  const cached2 = known?.get(norm3);
+  const norm4 = id.key;
+  if (!name || !norm4) return null;
+  const cached2 = known?.get(norm4);
   if (cached2) return cached2;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
   const rows = await db2.sql`
     select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm3, ...alts]}::text[]) or ${site}::text = any(domains))
+     where user_id = ${userId}::uuid and (name_norm = any(${[norm4, ...alts]}::text[]) or ${site}::text = any(domains))
      order by created_at, id`;
-  const have = rows.find((r) => r.name_norm === norm3) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
+  const have = rows.find((r) => r.name_norm === norm4) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db2.sql`
-        insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm3})
+        insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm4})
         on conflict (user_id, name_norm) do update set name = orbit.organizations.name
         returning id`;
-  if (row?.id) known?.set(norm3, row.id);
+  if (row?.id) known?.set(norm4, row.id);
   return row?.id ?? null;
 }
 var peopleLockKey = (userId) => `orbit.people:${userId}`;
@@ -29540,13 +29544,13 @@ async function insertIdentities(ctx, personId, i) {
   const slug = slugOf(i);
   if (slug) rows.push(["linkedin_slug", slug, urlOf(i) ?? slug]);
   if (i.unipileAttendeeId) rows.push(["unipile_attendee", i.unipileAttendeeId, i.unipileAttendeeId]);
-  for (const [kind, norm3, raw] of rows) {
-    if (ctx.identities.has(`${kind}:${norm3}`)) continue;
+  for (const [kind, norm4, raw] of rows) {
+    if (ctx.identities.has(`${kind}:${norm4}`)) continue;
     await ctx.db.sql`
       insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, created_at)
-      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm3}, ${raw}, ${src}, ${at2}::timestamptz)
+      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm4}, ${raw}, ${src}, ${at2}::timestamptz)
       on conflict (user_id, kind, value_norm) do nothing`;
-    ctx.identities.add(`${kind}:${norm3}`);
+    ctx.identities.add(`${kind}:${norm4}`);
   }
 }
 var REPLACEABLE_PHOTO = "^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/";
@@ -32163,17 +32167,17 @@ function xSpend(db2, o) {
   const now = o.now ?? (() => /* @__PURE__ */ new Date());
   const caller = o.caller ?? "x";
   let charged = 0;
-  const count4 = (kind, made, refused, cost) => db2.sql`select orbit.social_calls_add('x', ${o.userId}, ${kind}, ${caller}, ${made}::int, 0, ${refused}::int,
+  const count5 = (kind, made, refused, cost) => db2.sql`select orbit.social_calls_add('x', ${o.userId}, ${kind}, ${caller}, ${made}::int, 0, ${refused}::int,
                                          ${cost}::numeric)`;
   async function reserve2(kind, units) {
     const n = Math.max(0, Math.floor(units));
     const cost = xPrice(kind, n);
     if (kind === "search") {
-      await count4(kind, 0, 1, 0);
+      await count5(kind, 0, 1, 0);
       return void 0;
     }
     if (o.ceilingUsd !== void 0 && charged + cost > o.ceilingUsd + 1e-9) {
-      await count4(kind, 0, 1, 0);
+      await count5(kind, 0, 1, 0);
       return void 0;
     }
     const at2 = now();
@@ -32197,7 +32201,7 @@ function xSpend(db2, o) {
       return row.id;
     });
     if (!id) {
-      await count4(kind, 0, 1, 0);
+      await count5(kind, 0, 1, 0);
       return void 0;
     }
     charged = roundUsd(charged + cost);
@@ -32212,7 +32216,7 @@ function xSpend(db2, o) {
         await db2.sql`
           update orbit.usage_ledger set units = ${used}::numeric, cost_usd = ${actual}::numeric
            where id = ${id}::bigint`;
-        await count4(kind, 1, 0, actual);
+        await count5(kind, 1, 0, actual);
       }
     };
   }
@@ -34878,14 +34882,14 @@ ${d.body}`)) {
       return { status: "held", reason: "email_invalid" };
     }
     guessedAddress = address2 === "unconfirmed";
-    const copy = unconfirmed ? await gmailSentCopy(s, userId, {
+    const copy2 = unconfirmed ? await gmailSentCopy(s, userId, {
       to: person.primary_email,
       draftId: d.id,
       since: new Date(createdAt),
       subject: d.subject,
       body: d.body
     }) : null;
-    if (copy === void 0) {
+    if (copy2 === void 0) {
       const first = approvals.filter((a) => a.action === "draft.send_unconfirmed").reduce((t, a) => Math.min(t, new Date(a.created_at).getTime()), now.getTime());
       if (now.getTime() - first >= UNCONFIRMED_WAIT_MS) {
         await settle2("failed", { error: "gmail_unconfirmed" });
@@ -34918,7 +34922,7 @@ ${d.body}`)) {
       date: now,
       attachments: files
     });
-    out = copy ? { ok: true, providerMessageId: copy.id, threadId: copy.threadId } : await gmailSend(
+    out = copy2 ? { ok: true, providerMessageId: copy2.id, threadId: copy2.threadId } : await gmailSend(
       s,
       userId,
       base64url(new TextEncoder().encode(mime)),
@@ -35454,7 +35458,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
     select distinct person_id from orbit.suggestions
      where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`;
   const maxBumps = num3(settings.max_bumps, 2);
-  const quiet = typeof settings.quiet_until === "string" ? settings.quiet_until : void 0;
+  const quiet2 = typeof settings.quiet_until === "string" ? settings.quiet_until : void 0;
   return {
     input: {
       chats,
@@ -35462,7 +35466,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
       messages,
       people,
       goals,
-      settings: { maxBumps, timezone: tz, quietUntil: quiet },
+      settings: { maxBumps, timezone: tz, quietUntil: quiet2 },
       now,
       recentNurtureAt: nurtured
     },
@@ -36854,7 +36858,7 @@ function pageOf(id, raw) {
     return typeof v === "number" && Number.isFinite(v) ? Math.round(v) : void 0;
   };
   const range = raw.employee_count_range;
-  const count4 = typeof raw.employee_count === "number" ? raw.employee_count : Number(ins?.totalCount) || void 0;
+  const count5 = typeof raw.employee_count === "number" ? raw.employee_count : Number(ins?.totalCount) || void 0;
   const founded = /(\d{4})/.exec(String(raw.foundation_date ?? ""))?.[1];
   const loc = Array.isArray(raw.locations) ? raw.locations.find((l) => l.is_headquarter) ?? raw.locations[0] : void 0;
   const industries = (Array.isArray(raw.industry) ? raw.industry : [raw.industry]).map((x) => txt2(x, 80)).filter((x) => !!x).slice(0, 4);
@@ -36866,7 +36870,7 @@ function pageOf(id, raw) {
     industries,
     tagline: txt2(raw.tagline, 300),
     description: txt2(raw.description, COMPANY_ABOUT_CHARS),
-    employeeCount: count4 && count4 > 0 ? Math.round(count4) : void 0,
+    employeeCount: count5 && count5 > 0 ? Math.round(count5) : void 0,
     employeeRange: range?.from ? `${range.from}-${range.to ?? ""}` : void 0,
     growth6m: g(6),
     growth12m: g(12),
@@ -39514,9 +39518,9 @@ function placesOf(raw, phrase, exact) {
   for (let m = re.exec(hay); m; m = re.exec(hay)) out.push(m.index + m[1].length);
   return out;
 }
-function mentionsOrg(raw, aliases) {
+function mentionsOrg(raw, aliases2) {
   const flat = raw.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-  return aliases.some((a) => {
+  return aliases2.some((a) => {
     const n = normOrg(a);
     if (n.length < 2) return false;
     const exact = COMMON_WORD_ORGS.has(n) || n.length <= 3;
@@ -39531,9 +39535,9 @@ function mentionsOrg(raw, aliases) {
   });
 }
 var ORG_TAIL = /[,.]?\s+(inc|inc\.|llc|ltd|ltd\.|corp|corporation|co|gmbh|plc|sa|ag)\.?$/i;
-function mentionsSchool(raw, aliases) {
+function mentionsSchool(raw, aliases2) {
   const t = norm2(raw);
-  return aliases.some((a) => {
+  return aliases2.some((a) => {
     const n = norm2(a);
     if (COMMON_WORD_SCHOOLS.has(n) || n.length <= 4) return hasExact(raw, a);
     return hasPhrase3(t, n);
@@ -40910,13 +40914,13 @@ function dropUncited(d, allowed2) {
 }
 var words6 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function finish2(d, history, noOutsideSources) {
-  const clean4 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
+  const clean5 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
   return {
     ...d,
     who: stripSensitiveSentences(d.who),
-    recently: clean4(d.recently).slice(0, 3),
-    in_common: clean4(d.in_common),
-    openers: clean4(d.openers).filter((o) => words6(o.text) <= 25).slice(0, 3),
+    recently: clean5(d.recently).slice(0, 3),
+    in_common: clean5(d.in_common),
+    openers: clean5(d.openers).filter((o) => words6(o.text) <= 25).slice(0, 3),
     // company context only, each line cited; nothing about the person's own life (guards.ts)
     careful: carefulItems(d.careful).filter((c) => carefulAllowed(c.text) && c.source_ids.length > 0),
     career: (d.career ?? []).slice(0, 12),
@@ -40925,8 +40929,8 @@ function finish2(d, history, noOutsideSources) {
     profiles: (d.profiles ?? []).filter((p2) => /^https?:\/\//i.test(p2.url) && !isBlockedSource(p2.url)).slice(0, 6),
     highlights: (d.highlights ?? []).filter((h) => !sensitiveCategory(`${h.title} ${h.summary ?? ""}`)).filter((h) => !h.url || !/^https?:\/\//i.test(h.url) || !isBlockedSource(h.url)).map((h) => ({ ...h, url: h.url && /^https?:\/\//i.test(h.url) ? h.url : null })).slice(0, 8),
     topics: (d.topics ?? []).filter((t) => !sensitiveCategory(t)).slice(0, 6),
-    company: clean4(d.company ?? []).slice(0, 5),
-    deep_cuts: clean4(d.deep_cuts ?? []).slice(0, 6),
+    company: clean5(d.company ?? []).slice(0, 5),
+    deep_cuts: clean5(d.deep_cuts ?? []).slice(0, 6),
     history: {
       first_contact: d.history.first_contact ?? history.firstContact ?? null,
       last_contact: d.history.last_contact ?? history.lastContact ?? null,
@@ -41913,8 +41917,8 @@ var NOT_AN_EMPLOYER = /* @__PURE__ */ new Set([
   "retired"
 ]);
 var keyOf2 = (s) => {
-  const norm3 = normalizeCompany(s.org);
-  return norm3 && !NOT_AN_EMPLOYER.has(norm3) ? norm3 : "";
+  const norm4 = normalizeCompany(s.org);
+  return norm4 && !NOT_AN_EMPLOYER.has(norm4) ? norm4 : "";
 };
 function coworkerOverlap(student, theirs, now = /* @__PURE__ */ new Date()) {
   const rank2 = { now: 0, overlap: 1, adjacent: 2, undated: 3 };
@@ -41952,9 +41956,9 @@ function contactStints(affiliations, current) {
     ...a.isCurrent ? { current: true } : {}
   }));
   const org = current?.org ?? "";
-  const norm3 = normalizeCompany(org);
+  const norm4 = normalizeCompany(org);
   const named = out.some(
-    (s) => !!current?.orgId && s.orgId === current.orgId || !!norm3 && normalizeCompany(s.org) === norm3
+    (s) => !!current?.orgId && s.orgId === current.orgId || !!norm4 && normalizeCompany(s.org) === norm4
   );
   if ((org || current?.orgId) && !named)
     out.push({ org, ...current?.orgId ? { orgId: current.orgId } : {}, current: true });
@@ -42675,10 +42679,10 @@ function sharedContext(input) {
   let employer;
   let overlapYears;
   for (const u2 of input.userEmployers ?? []) {
-    const norm3 = normalizeCompany(u2.name);
-    if (!norm3) continue;
+    const norm4 = normalizeCompany(u2.name);
+    if (!norm4) continue;
     for (const a of input.affiliations ?? []) {
-      if (a.kind !== "employment" || normalizeCompany(a.nameRaw) !== norm3) continue;
+      if (a.kind !== "employment" || normalizeCompany(a.nameRaw) !== norm4) continue;
       const us = ms2(u2.startDate) ?? Number.NEGATIVE_INFINITY;
       const ue = ms2(u2.endDate) ?? Number.POSITIVE_INFINITY;
       const as = ms2(a.startDate) ?? Number.NEGATIVE_INFINITY;
@@ -44644,6 +44648,83 @@ function jobLine(j) {
   return `${what}${when3}`;
 }
 
+// supabase/functions/_shared/sourcing/photos.ts
+var PHOTO_JOB = "people.photo";
+var PHOTO_BACKFILL_JOB = "people.photo_backfill";
+var BACKFILL_PER_USER = 25;
+var BACKFILL_GAP_SEC = 90;
+var BACKFILL_RETRY_DAYS = 14;
+var photoDedupeKey = (personId) => `${PHOTO_JOB}:${personId}`;
+async function activeLinkedIn(db2, userId) {
+  const [a] = await db2.sql`
+    select external_account_id from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'
+       and external_account_id is not null
+     limit 1`;
+  return a?.external_account_id ?? void 0;
+}
+async function wantsSavedPhoto(db2, userId, personId) {
+  const [p2] = await db2.sql`
+    select true as ok from orbit.people
+     where id = ${personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and merged_into is null
+       and not is_self and (photo_url is null or photo_url = '')
+       and (linkedin_slug is not null or linkedin_member_id is not null)`;
+  return !!p2?.ok;
+}
+async function queueSavedPhoto(db2, queue, userId, personId, opts = {}) {
+  const account2 = opts.linkedin === void 0 ? await activeLinkedIn(db2, userId) : opts.linkedin;
+  if (!account2) return null;
+  if (!await wantsSavedPhoto(db2, userId, personId)) return null;
+  return queue.enqueue(
+    { kind: PHOTO_JOB, userId, payload: { personId }, dedupeKey: photoDedupeKey(personId) },
+    { delaySec: opts.delaySec }
+  );
+}
+async function queueSavedPhotoBackfill(db2, queue, userId, cap = BACKFILL_PER_USER) {
+  const account2 = await activeLinkedIn(db2, userId);
+  if (!account2) return 0;
+  const rows = await db2.sql`
+    select p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+       and p.hidden_at is null and (p.photo_url is null or p.photo_url = '')
+       and (p.linkedin_slug is not null or p.linkedin_member_id is not null)
+       and ('exa' = any(p.sources)
+         or exists (select 1 from orbit.recommendations r
+                     where r.user_id = p.user_id and r.person_id = p.id and r.status = 'added'))
+       and not exists (select 1 from orbit.job_runs j
+                        where j.dedupe_key = ${`${PHOTO_JOB}:`}::text || p.id::text and j.status = 'ok'
+                          and j.finished_at > now() - make_interval(days => ${BACKFILL_RETRY_DAYS}))
+     order by p.created_at desc, p.id
+     limit ${Math.max(0, Math.floor(cap))}`;
+  let queued = 0;
+  for (const r of rows) {
+    const id = await queueSavedPhoto(db2, queue, userId, r.id, {
+      linkedin: account2,
+      delaySec: queued * BACKFILL_GAP_SEC
+    });
+    if (id != null) queued++;
+  }
+  return queued;
+}
+async function queueBackfillForEveryone(db2, queue, day2) {
+  const users = await db2.sql`
+    select distinct a.user_id::text as user_id from orbit.integration_accounts a
+      join orbit.users u on u.id = a.user_id and u.deleted_at is null
+     where a.provider = 'linkedin' and a.status = 'active' and a.external_account_id is not null
+     order by 1`;
+  let n = 0;
+  for (const u2 of users) {
+    const id = await queue.enqueue({
+      kind: PHOTO_BACKFILL_JOB,
+      userId: u2.user_id,
+      payload: {},
+      dedupeKey: `${PHOTO_BACKFILL_JOB}:${u2.user_id}:${day2}`
+    });
+    if (id != null) n++;
+  }
+  return n;
+}
+
 // supabase/functions/_shared/sourcing/prompts.ts
 var FIT_BATCH = 20;
 function fitSystem(userFirstName2, checks = 0) {
@@ -46477,7 +46558,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
   }
   const orgDomains = /* @__PURE__ */ new Map();
   for (const [k, t] of tally) {
-    const best = [...t.domains].sort((a, b) => b[1] - a[1]).find(([d, count4]) => isCompanyDomain(d, t.org, { count: count4 }));
+    const best = [...t.domains].sort((a, b) => b[1] - a[1]).find(([d, count5]) => isCompanyDomain(d, t.org, { count: count5 }));
     if (best) orgDomains.set(k, best[0]);
   }
   const warm = [...gr.people.values()].filter((p2) => p2.score >= WARM_SCORE && !p2.hidden && !p2.doNotContact && really.has(p2.id)).sort((a, b) => b.score - a.score).map((p2) => ({
@@ -48051,11 +48132,11 @@ function gmailHandlers(deps) {
   const embed = deps.embed ?? supabaseEmbed();
   async function firstRun(api, userId, accountId, ctx) {
     const self = await loadSelf(ctx.db, userId);
-    const aliases = await api.sendAs().catch((e) => {
+    const aliases2 = await api.sendAs().catch((e) => {
       if (e instanceof GoogleApiError && e.status === 403) return [];
       throw e;
     });
-    for (const s of aliases) {
+    for (const s of aliases2) {
       if (!s.sendAsEmail || !(s.isPrimary || s.verificationStatus === "accepted")) continue;
       await ctx.db.sql`
         insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
@@ -48633,11 +48714,11 @@ function linkedinHandlers(deps) {
             headline: a.specifics?.occupation,
             isSelf: a.is_self === 1 || a.is_self === true || !!a.provider_id && ownIds.has(a.provider_id)
           }));
-          const count4 = Math.max(
+          const count5 = Math.max(
             attendees.length,
             attendees.some((a) => a.isSelf) ? 0 : attendees.length + 1
           );
-          if (count4 > CHAT_MAX_ATTENDEES) continue;
+          if (count5 > CHAT_MAX_ATTENDEES) continue;
           const msgs = await call(() => unipile.messages(chat.id));
           if (!msgs.ok) {
             if (chatUnreadable(msgs)) {
@@ -48762,6 +48843,586 @@ async function scorePeople2(ctx, userId, personIds, key2) {
     payload: { personIds },
     dedupeKey: `score.person:${userId}:linkedin:${key2}`
   });
+}
+
+// supabase/functions/_shared/providers/linkedinCompanies.ts
+var pickAnswer = (p2) => ({
+  status: "found",
+  companyId: p2.companyId,
+  publicIdentifier: p2.publicIdentifier,
+  name: p2.name,
+  logoUrl: p2.logoUrl,
+  exact: true
+});
+var COMPANY_RETRY_MS = 30 * 864e5;
+var LOGO_MAX_BYTES = 3e5;
+var text3 = (v, max = 120) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
+function isLinkedInImage(url) {
+  try {
+    const u2 = new URL(url);
+    return u2.protocol === "https:" && (u2.hostname === "licdn.com" || u2.hostname.endsWith(".licdn.com"));
+  } catch {
+    return false;
+  }
+}
+var licdn = (v) => {
+  const u2 = text3(v, 1e3);
+  return u2 && isLinkedInImage(u2) ? u2 : void 0;
+};
+var headers2 = (u2) => ({
+  "content-type": "application/json",
+  accept: "application/json",
+  "X-API-KEY": u2.key
+});
+async function unipileError(res) {
+  try {
+    const b = await res.json();
+    return String(b.detail ?? b.title ?? b.message ?? `LinkedIn refused it (${res.status}).`);
+  } catch {
+    return `LinkedIn refused it (${res.status}).`;
+  }
+}
+var THROTTLED = {
+  ok: false,
+  reason: "throttled",
+  message: "LinkedIn asked Orbit to slow down. It carries on later."
+};
+function companyNameKey(name) {
+  return String(name ?? "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(
+    /\b(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\b/g,
+    " "
+  ).replace(/\s+/g, " ").trim();
+}
+function searchName(name) {
+  let n = String(name ?? "").replace(/\s*[([{][^)\]}]*[)\]}]?/g, " ").replace(/\b(?:yc|y combinator)\s*[-']?\s*[wsfx]?\s*'?\d{2,4}\b/gi, " ").replace(/\b(?:yc|y combinator)\b\s*$/i, " ");
+  n = n.split(/\s+[-–—|·•/]\s+|\s*[|·•]\s*|,\s+|\s+@\s+/)[0] ?? n;
+  n = n.replace(/\s+/g, " ").trim();
+  return n.length >= 2 ? n.slice(0, 120) : String(name ?? "").trim();
+}
+function sameCompanyName(theirs, asked) {
+  const wide = (v) => String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(
+    /(^| )(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)(?= |$)/g,
+    " "
+  ).replace(/\s+/g, " ").trim();
+  const want = wide(asked);
+  if (!want) return false;
+  if (wide(theirs) === want) return true;
+  const short2 = /\(([^)]{2,40})\)\s*$/.exec(String(theirs ?? ""))?.[1];
+  return !!short2 && wide(short2) === want;
+}
+var LOOKUP_RULES = 2;
+function rowSettled(r, now) {
+  if (!r) return false;
+  if (r.status === "found" && r.logoUrl) return true;
+  const at2 = Date.parse(r.checkedAt);
+  return (r.rules ?? 1) >= LOOKUP_RULES && now.getTime() - at2 < COMPANY_RETRY_MS;
+}
+var answerOf = (r) => ({
+  status: r.status,
+  companyId: r.companyId,
+  publicIdentifier: r.publicIdentifier,
+  name: r.name,
+  logoUrl: r.logoUrl
+});
+function words8(v) {
+  return String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+}
+var SMALL_WORDS = /* @__PURE__ */ new Set(["of", "the", "and", "at", "for", "in", "de", "la"]);
+function namesCompany(theirs, asked) {
+  if (sameCompanyName(theirs, asked)) return true;
+  const t = String(theirs ?? "");
+  const head = /^(.+?)\s*(?:\s[-–—|:]\s|\()/.exec(t)?.[1];
+  if (head && sameCompanyName(head, asked)) return true;
+  const want = words8(asked).join("");
+  if (want.length < 3 || want.length > 8 || words8(asked).length !== 1) return false;
+  const all = words8(t);
+  const initials = (ws) => ws.map((w) => w[0]).join("");
+  return initials(all) === want || initials(all.filter((w) => !SMALL_WORDS.has(w))) === want;
+}
+var ESTABLISHED_RATIO = 2e3;
+function chooseCompany(items, asked) {
+  const listed = items.filter(
+    (c) => typeof c.id === "string" && /^\d+$/.test(c.id) || typeof c.id === "number" && c.id > 0
+  );
+  const idOf = (c) => Number(c.id);
+  const same = listed.filter((c) => sameCompanyName(c.name, asked) || namesCompany(c.name, asked));
+  const first = listed[0];
+  if (first && namesCompany(first.name, asked)) {
+    const rivals = listed.slice(1).filter((c) => sameCompanyName(c.name, asked) || sameCompanyName(bare2(c.name), asked));
+    if (rivals.every((r) => idOf(r) >= ESTABLISHED_RATIO * idOf(first)))
+      return { id: String(first.id), item: first };
+    return { reason: "ambiguous", sameIds: [first, ...rivals].map((c) => String(c.id)) };
+  }
+  const exact = listed.filter((c) => sameCompanyName(c.name, asked));
+  if (exact.length === 1) return { id: String(exact[0].id), item: exact[0] };
+  if (exact.length > 1) return { reason: "ambiguous", sameIds: exact.map((c) => String(c.id)) };
+  return same.length > 1 ? { reason: "ambiguous", sameIds: same.map((c) => String(c.id)) } : { reason: "not_found", sameIds: [] };
+}
+var bare2 = (v) => String(v ?? "").replace(/\s*\([^)]*\)\s*$/, "");
+async function searchCompanies(u2, accountId, keywords, doFetch) {
+  const q = new URLSearchParams({ account_id: accountId, limit: "10" });
+  const res = await doFetch(`${u2.base}/api/v1/linkedin/search?${q}`, {
+    method: "POST",
+    headers: headers2(u2),
+    body: JSON.stringify({ api: "classic", category: "companies", keywords })
+  });
+  if (res.status === 429) return THROTTLED;
+  if (res.status >= 400 && res.status < 500)
+    return { ok: false, reason: "refused", message: await unipileError(res) };
+  if (!res.ok) throw new Error(`unipile ${res.status}`);
+  return (await res.json()).items ?? [];
+}
+async function companyPage(u2, accountId, identifier, doFetch) {
+  const q = new URLSearchParams({ account_id: accountId });
+  const res = await doFetch(`${u2.base}/api/v1/linkedin/company/${encodeURIComponent(identifier)}?${q}`, {
+    headers: headers2(u2)
+  });
+  if (res.status === 404 || res.status === 422)
+    return { ok: false, reason: "not_found", message: "LinkedIn could not find that company." };
+  if (res.status === 429) return THROTTLED;
+  if (res.status >= 400 && res.status < 500)
+    return { ok: false, reason: "refused", message: await unipileError(res) };
+  if (!res.ok) throw new Error(`unipile ${res.status}`);
+  const c = await res.json();
+  const industry = Array.isArray(c.industry) ? c.industry.find((x) => typeof x === "string") : c.industry;
+  return {
+    ok: true,
+    company: {
+      id: text3(c.id, 60),
+      name: text3(c.name, 160),
+      publicIdentifier: text3(c.public_identifier, 160),
+      logoUrl: licdn(c.logo),
+      website: text3(c.website, 300),
+      industry: text3(industry, 120)
+    }
+  };
+}
+async function keepCompany(cache4, key2, c, doFetch, now) {
+  let kept;
+  if (c.logo && cache4) {
+    try {
+      const res = await doFetch(c.logo);
+      const type = res.headers.get("content-type") ?? "image/jpeg";
+      const bytes = await res.arrayBuffer();
+      if (res.ok && type.startsWith("image/") && bytes.byteLength && bytes.byteLength <= LOGO_MAX_BYTES)
+        kept = await cache4.storeLogo(c.id, bytes, type);
+    } catch {
+    }
+  }
+  const row = {
+    key: key2,
+    status: "found",
+    companyId: c.id,
+    publicIdentifier: c.publicIdentifier,
+    name: c.name,
+    logoUrl: kept,
+    checkedAt: now.toISOString(),
+    rules: LOOKUP_RULES
+  };
+  if (kept || !c.logo) await cache4?.put(row).catch(() => void 0);
+  return { ...answerOf(row), logoUrl: kept ?? c.logo };
+}
+async function copyLogo(cache4, id, url, doFetch) {
+  try {
+    const res = await doFetch(url);
+    const type = res.headers.get("content-type") ?? "image/jpeg";
+    const bytes = await res.arrayBuffer();
+    if (!res.ok || !type.startsWith("image/") || !bytes.byteLength || bytes.byteLength > LOGO_MAX_BYTES)
+      return void 0;
+    return await cache4.storeLogo(id, bytes, type);
+  } catch {
+    return void 0;
+  }
+}
+async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
+  if (!cache4) return 0;
+  const linked = orgs.filter(
+    (o) => o.logoUrl && isLinkedInImage(o.logoUrl) && /^\d+$/.test(o.companyId ?? o.schoolId ?? "")
+  );
+  if (!linked.length) return 0;
+  const keyOf3 = (o) => companyNameKey(o.company ?? o.school ?? "");
+  const keys = [...new Set(linked.map(keyOf3).filter(Boolean))];
+  const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
+  const copies = /* @__PURE__ */ new Map();
+  let kept = 0;
+  await Promise.all(
+    linked.map(async (o) => {
+      const id = o.companyId ?? o.schoolId;
+      const key2 = keyOf3(o);
+      const row = key2 ? rows[key2] : void 0;
+      let url;
+      if (row?.companyId === id && row.logoUrl) url = row.logoUrl;
+      else {
+        let copy2 = copies.get(id);
+        if (!copy2) {
+          copy2 = copyLogo(cache4, id, o.logoUrl, doFetch);
+          copies.set(id, copy2);
+        }
+        url = await copy2;
+        if (!url) return;
+        kept++;
+        if (row?.status === "found" && row.companyId === id && !row.logoUrl)
+          await cache4.put({ ...row, logoUrl: url, checkedAt: now.toISOString() }).catch(() => void 0);
+      }
+      o.logoUrl = url;
+      if (opts.accountId && key2 && cache4.putPick)
+        await cache4.putPick(opts.accountId, {
+          key: key2,
+          companyId: id,
+          publicIdentifier: o.companySlug,
+          name: o.company ?? o.school,
+          logoUrl: url,
+          source: "position"
+        }).catch(() => void 0);
+    })
+  );
+  return kept;
+}
+async function keptLogoFor(id, doFetch, publicBase) {
+  if (!publicBase) return void 0;
+  for (const ext of ["png", "jpg", "webp"]) {
+    const url = `${publicBase.replace(/\/+$/, "")}/${id}.${ext}`;
+    const r = await doFetch(url, { method: "HEAD" }).catch(() => void 0);
+    if (r?.ok) return url;
+  }
+  return void 0;
+}
+async function lookupCompany(u2, o) {
+  const { accountId, key: key2, cache: cache4, doFetch, now, spend } = o;
+  if (!await spend()) return { looked: false, stopped: "limit" };
+  if (o.companyId && /^\d+$/.test(o.companyId)) {
+    const page2 = await companyPage(u2, accountId, o.companyId, doFetch).catch(() => void 0);
+    if (page2 && "company" in page2 && page2.company) {
+      const c2 = page2.company;
+      const logoUrl = c2.logoUrl && cache4 ? await copyLogo(cache4, c2.id ?? o.companyId, c2.logoUrl, doFetch) : void 0;
+      const pick2 = {
+        key: key2,
+        companyId: c2.id ?? o.companyId,
+        publicIdentifier: c2.publicIdentifier,
+        name: c2.name,
+        logoUrl,
+        source: "position"
+      };
+      await cache4?.putPick?.(accountId, pick2).catch(() => void 0);
+      return { looked: true, answer: { ...pickAnswer(pick2), logoUrl: logoUrl ?? c2.logoUrl } };
+    }
+    if (page2 && !("company" in page2) && page2.reason === "throttled")
+      return { looked: true, stopped: "throttled" };
+    if (o.idOnly) return { looked: true };
+    if (!await spend()) return { looked: true, stopped: "limit" };
+  }
+  const name = searchName(o.name);
+  const items = await searchCompanies(u2, accountId, name, doFetch);
+  if (!Array.isArray(items)) {
+    if (items.reason === "throttled") return { looked: true, stopped: "throttled" };
+    return { looked: true };
+  }
+  const chosen = chooseCompany(items, name);
+  if (!("id" in chosen)) {
+    const first = items[0];
+    if (o.recheck?.status === "found" && o.recheck.companyId && first && String(first.id) === o.recheck.companyId) {
+      const row2 = { ...o.recheck, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
+      await cache4?.put(row2).catch(() => void 0);
+      return { looked: true, answer: answerOf(row2) };
+    }
+    const row = { key: key2, status: chosen.reason, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
+    await cache4?.put(row).catch(() => void 0);
+    return { looked: true, answer: answerOf(row) };
+  }
+  let c = {
+    id: chosen.id,
+    name: text3(chosen.item.name, 160),
+    publicIdentifier: text3(chosen.item.public_identifier, 160),
+    logo: licdn(chosen.item.logo)
+  };
+  if (!c.logo && await spend()) {
+    const page2 = await companyPage(u2, accountId, c.id, doFetch).catch(() => void 0);
+    if (page2 && "company" in page2 && page2.company)
+      c = {
+        id: c.id,
+        name: page2.company.name ?? c.name,
+        publicIdentifier: page2.company.publicIdentifier ?? c.publicIdentifier,
+        logo: page2.company.logoUrl
+      };
+  }
+  return { looked: true, answer: await keepCompany(cache4, key2, c, doFetch, now) };
+}
+var logosPublicBase = (url) => `${url.replace(/\/+$/, "")}/storage/v1/object/public/company-logos`;
+function storageLogoWriter(url, serviceKey, doFetch = fetch) {
+  return async (companyId, bytes, contentType) => {
+    const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
+    const path = `${companyId.replace(/[^\w-]/g, "")}.${ext}`;
+    const r = await doFetch(`${url}/storage/v1/object/company-logos/${path}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "content-type": contentType,
+        "x-upsert": "true",
+        "cache-control": "31536000"
+      },
+      body: bytes
+    });
+    return r.ok ? `${url}/storage/v1/object/public/company-logos/${path}` : void 0;
+  };
+}
+
+// supabase/functions/orbit-connectors/people.ts
+var PHOTO_DAYS = 365;
+var NO_PHOTO_DAYS = 30;
+var PHOTO_MAX_BYTES = 6e5;
+async function sha2562(text5) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text5));
+  return Array.from(new Uint8Array(buf), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+var norm3 = (id) => id.trim().toLowerCase();
+var photoKey = async (id) => `ph1:${await sha2562(norm3(id))}`;
+var ownPhotoKey = async (accountId, id) => `pa1:${await sha2562(`${accountId}|${norm3(id)}`)}`;
+function aliases(ids) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const id of ids) {
+    const v = typeof id === "string" ? id.trim() : "";
+    if (!v || seen.has(norm3(v))) continue;
+    seen.add(norm3(v));
+    out.push(v);
+  }
+  return out;
+}
+var quiet = async (p2) => p2.catch(() => void 0);
+var photoOf2 = (v) => {
+  if (!v) return void 0;
+  const url = typeof v.url === "string" && v.url ? v.url : void 0;
+  if (!url && v.none !== true) return void 0;
+  return {
+    url,
+    none: v.none === true || void 0,
+    providerId: typeof v.providerId === "string" ? v.providerId : void 0,
+    publicIdentifier: typeof v.publicIdentifier === "string" ? v.publicIdentifier : void 0,
+    at: String(v.at ?? "")
+  };
+};
+async function getPhoto(store2, accountId, id) {
+  const shared2 = photoOf2(await quiet(photoKey(id).then((k) => store2.get(k))));
+  if (shared2?.url) return shared2;
+  const own = photoOf2(await quiet(ownPhotoKey(accountId, id).then((k) => store2.get(k))));
+  return own?.url ? own : shared2;
+}
+async function copy(write, name, url, doFetch) {
+  try {
+    const res = await doFetch(url);
+    const type = res.headers.get("content-type") ?? "image/jpeg";
+    const bytes = await res.arrayBuffer();
+    if (!res.ok || !type.startsWith("image/") || !bytes.byteLength || bytes.byteLength > PHOTO_MAX_BYTES)
+      return void 0;
+    return await write(name, bytes, type);
+  } catch {
+    return void 0;
+  }
+}
+async function keepReadPhoto(store2, write, who, urls, doFetch, now) {
+  const ids = aliases(who.ids);
+  if (!ids.length) return void 0;
+  const base2 = { providerId: who.providerId, publicIdentifier: who.publicIdentifier, at: now.toISOString() };
+  const links = urls.filter((u2) => !!u2);
+  if (!links.length) {
+    for (const id of ids)
+      await quiet(photoKey(id).then((k) => store2.put(k, clean4({ ...base2, none: true }), NO_PHOTO_DAYS)));
+    return void 0;
+  }
+  if (!write) return void 0;
+  const name = (await sha2562(norm3(who.providerId ?? ids[0]))).slice(0, 40);
+  let kept;
+  for (const u2 of links) {
+    kept = await copy(write, name, u2, doFetch);
+    if (kept) break;
+  }
+  if (!kept) return void 0;
+  for (const id of ids)
+    await quiet(photoKey(id).then((k) => store2.put(k, clean4({ ...base2, url: kept }), PHOTO_DAYS)));
+  return kept;
+}
+var clean4 = (v) => JSON.parse(JSON.stringify(v));
+function storagePhotoWriter(url, serviceKey, doFetch = fetch) {
+  return async (name, bytes, contentType) => {
+    const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
+    const path = `${name.replace(/[^\w-]/g, "")}.${ext}`;
+    const r = await doFetch(`${url}/storage/v1/object/people-photos/${path}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "content-type": contentType,
+        "x-upsert": "true",
+        "cache-control": "31536000"
+      },
+      body: bytes
+    });
+    return r.ok ? `${url}/storage/v1/object/public/people-photos/${path}` : void 0;
+  };
+}
+
+// supabase/functions/orbit-worker/handlers/photos.ts
+var PHOTO_SHARE = 0.3;
+var PHOTO_RETRIES = 3;
+var THROTTLED_RETRY_SEC = 6 * 3600;
+var BACKFILL_MAX = 50;
+function sqlPeopleStore(db2) {
+  return {
+    get: async (key2) => {
+      const [r] = await db2.sql`
+        select public.orbit_linkedin_shared_get(${key2}) as v`;
+      return r?.v ?? void 0;
+    },
+    put: async (key2, value, days = 1) => {
+      await db2.sql`select public.orbit_linkedin_shared_put(${key2}, ${value}::jsonb, ${days}::int)`;
+    }
+  };
+}
+var str7 = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+var licdn2 = (v) => {
+  const u2 = str7(v);
+  return u2 && u2.length <= 1e3 && isLinkedInImage(u2) ? u2 : void 0;
+};
+async function writePhoto(db2, userId, personId, url, memberId) {
+  await db2.sql`
+    update orbit.people
+       set photo_url = case when photo_url is null or photo_url = '' then coalesce(${url ?? null}::text, photo_url)
+                            else photo_url end,
+           linkedin_member_id = coalesce(linkedin_member_id, ${memberId ?? null}::text),
+           updated_at = now()
+     where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+  if (memberId)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${personId}::uuid, 'linkedin_member', ${memberId}, ${memberId}, 'linkedin')
+      on conflict (user_id, kind, value_norm) do nothing`;
+}
+async function count4(db2, accountId, made, saved) {
+  await db2.sql`select public.orbit_linkedin_calls_add(${accountId}, 'profile', 'photo', ${made}::int, ${saved}::int, 0)`.catch(
+    () => void 0
+  );
+}
+function photoHandlers(deps) {
+  const doFetch = deps.fetch ?? fetch;
+  const random = deps.random ?? Math.random;
+  async function later(job, ctx, personId, why, delaySec) {
+    const attempt = Number(job.payload.attempt ?? 0) || 0;
+    if (attempt < PHOTO_RETRIES)
+      await ctx.queue.enqueue(
+        {
+          kind: PHOTO_JOB,
+          userId: job.userId,
+          payload: { personId, attempt: attempt + 1 },
+          dedupeKey: `${photoDedupeKey(personId)}:retry${attempt + 1}`
+        },
+        // a little spread, so several refused at once do not all come back in the same minute
+        { delaySec: Math.max(60, Math.floor(delaySec)) + Math.floor(random() * 300) }
+      );
+    throw new JobSkipped(why);
+  }
+  return {
+    [PHOTO_JOB]: async (job, ctx) => {
+      const userId = job.userId;
+      if (!userId) throw new JobSkipped("no_user");
+      const personId = job.payload.personId;
+      if (!isUuid(personId)) throw new JobSkipped("bad_payload");
+      const db2 = ctx.db;
+      const now = ctx.now();
+      const [p2] = await db2.sql`
+        select id, photo_url, linkedin_slug, linkedin_member_id from orbit.people
+         where id = ${personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and merged_into is null
+           and not is_self`;
+      if (!p2 || p2.photo_url) return;
+      const ids = aliases([p2.linkedin_member_id, p2.linkedin_slug]);
+      const identifier = ids[0];
+      if (!identifier) return;
+      const acct = await loadAccount(db2, userId, "linkedin");
+      if (!acct?.externalAccountId) throw new JobSkipped("not_connected");
+      if (acct.status !== "active") throw new JobSkipped(acct.status);
+      const accountId = acct.externalAccountId;
+      const store2 = sqlPeopleStore(db2);
+      let none = false;
+      for (const id of ids) {
+        const had = await getPhoto(store2, accountId, id);
+        if (had?.url) {
+          await writePhoto(db2, userId, p2.id, had.url, p2.linkedin_member_id ? void 0 : had.providerId);
+          await count4(db2, accountId, 0, 1);
+          return;
+        }
+        if (had?.none) none = true;
+      }
+      if (none) return;
+      const { apiKey, baseUrl } = deps.unipile ?? {};
+      if (!apiKey || !baseUrl) throw new JobSkipped("unconfigured");
+      const on = switchGate(db2, "unipile_reads", deps.clock);
+      if (on && !await on()) throw new JobSkipped("unipile_reads_off");
+      if (deps.linkedinTarget) {
+        const v = await sqlTargetTake(db2, deps.linkedinTarget, { now: ctx.now })(
+          accountId,
+          identifier,
+          "photo"
+        );
+        if (!v.allowed) {
+          const at2 = v.retryAt ? Date.parse(v.retryAt) : Number.NaN;
+          await later(job, ctx, p2.id, "swarm", Number.isFinite(at2) ? (at2 - now.getTime()) / 1e3 : 1200);
+        }
+      }
+      if (!await spendShare(db2, "profile", accountId, now, PHOTO_SHARE)) {
+        const tomorrow = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 1);
+        await later(job, ctx, p2.id, "ledger", (tomorrow - now.getTime()) / 1e3);
+      }
+      const q = new URLSearchParams({ account_id: accountId, notify: "false" });
+      let res;
+      try {
+        res = await doFetch(
+          `${baseUrl.replace(/\/+$/, "")}/api/v1/users/${encodeURIComponent(identifier)}?${q}`,
+          {
+            headers: { "X-API-KEY": apiKey, accept: "application/json" },
+            signal: AbortSignal.timeout(LINKEDIN_TIMEOUT_MS)
+          }
+        );
+      } catch (e) {
+        if (timedOut2(e)) await later(job, ctx, p2.id, "timeout", 600);
+        throw e;
+      }
+      await count4(db2, accountId, 1, 0);
+      if (res.status === 429) await later(job, ctx, p2.id, "throttled", THROTTLED_RETRY_SEC);
+      if (res.status >= 400 && res.status < 500) return;
+      if (!res.ok) throw new Error(`unipile ${res.status}`);
+      const raw = await res.json();
+      const providerId = str7(raw.provider_id);
+      const publicIdentifier = str7(raw.public_identifier);
+      const pictures = [licdn2(raw.profile_picture_url_large), licdn2(raw.profile_picture_url)];
+      const { url, serviceKey } = deps.storage ?? {};
+      const kept = await keepReadPhoto(
+        store2,
+        url && serviceKey ? storagePhotoWriter(url, serviceKey, doFetch) : void 0,
+        {
+          ids: [...ids, providerId, publicIdentifier].filter((x) => !!x),
+          providerId,
+          publicIdentifier
+        },
+        pictures,
+        doFetch,
+        now
+      ).catch(() => void 0);
+      const photo = kept ?? pictures.find((u2) => !!u2);
+      await writePhoto(db2, userId, p2.id, photo, p2.linkedin_member_id ? void 0 : providerId);
+    },
+    [PHOTO_BACKFILL_JOB]: async (job, ctx) => {
+      const day2 = ctx.now().toISOString().slice(0, 10);
+      if (!job.userId) {
+        const users = await queueBackfillForEveryone(ctx.db, ctx.queue, day2);
+        console.log(JSON.stringify({ fn: "orbit-worker", step: "photo_backfill", users }));
+        return;
+      }
+      const asked = Number(job.payload.limit);
+      const cap = Number.isFinite(asked) && asked > 0 ? Math.min(BACKFILL_MAX, Math.floor(asked)) : BACKFILL_PER_USER;
+      const queued = await queueSavedPhotoBackfill(ctx.db, ctx.queue, job.userId, cap);
+      console.log(JSON.stringify({ fn: "orbit-worker", step: "photo_backfill", queued }));
+    }
+  };
 }
 
 // supabase/functions/_shared/roles/discover.ts
@@ -49058,7 +49719,7 @@ var hold = (cache4, key2, value) => {
   cache4.set(key2, value);
   return value;
 };
-function bare2(place) {
+function bare3(place) {
   return place.replace(/\((?:[^)]*)\)/g, " ").replace(/\b(?:remote|hybrid|on-?site|onsite|hq|headquarters|office)\b/gi, " ").replace(/^[\s,;:/-]+|[\s,;:/-]+$/g, "").replace(/\s+/g, " ").trim();
 }
 function placeKeysOf(place, index3 = shared) {
@@ -49066,10 +49727,10 @@ function placeKeysOf(place, index3 = shared) {
   const own = index3 === shared;
   const hit = own ? keyCache2.get(place) : void 0;
   if (hit) return hit;
-  const clean4 = bare2(place) || place;
-  const r = index3.read(clean4) ?? // "Israel, Tel Aviv" (the country first), "United States - Seattle"
-  index3.read(clean4.split(",").reverse().join(",")) ?? index3.read(clean4.replace(/\s+-\s+/g, ", ")) ?? index3.read(
-    clean4.split(/\s+-\s+/).reverse().join(", ")
+  const clean5 = bare3(place) || place;
+  const r = index3.read(clean5) ?? // "Israel, Tel Aviv" (the country first), "United States - Seattle"
+  index3.read(clean5.split(",").reverse().join(",")) ?? index3.read(clean5.replace(/\s+-\s+/g, ", ")) ?? index3.read(
+    clean5.split(/\s+-\s+/).reverse().join(", ")
   );
   const out = [];
   if (r?.metro) out.push(`m:${r.metro}`);
@@ -49088,12 +49749,12 @@ function wantedPlaceKeys(wanted, index3 = shared) {
   const hit = own ? wantCache.get(wanted) : void 0;
   if (hit) return hit;
   let out = [];
-  const t = index3.target(wanted) ?? index3.target(bare2(wanted));
+  const t = index3.target(wanted) ?? index3.target(bare3(wanted));
   if (t?.metro) out = [`m:${t.metro}`];
   else if (t?.region) out = [`r:${t.region}`];
   else if (t?.country) out = [`c:${t.country}`];
   else if (!t) {
-    const r = index3.read(bare2(wanted) || wanted);
+    const r = index3.read(bare3(wanted) || wanted);
     if (r?.metro) out = [`m:${r.metro}`];
     else if (r?.region) out = [`r:${r.region}`];
     else if (r?.country) out = [`c:${r.country}`];
@@ -50379,7 +51040,7 @@ ${job.team ?? ""}`;
   }
   const chosen = new Set([...skills.keys()].filter((k) => k.includes("|")).flatMap((k) => k.split("|")));
   for (const k of chosen) skills.delete(k);
-  const count4 = (k) => Math.max(...k.split("|").map((x) => seen.get(x) ?? 0));
+  const count5 = (k) => Math.max(...k.split("|").map((x) => seen.get(x) ?? 0));
   const work = `${part2.asks}
 ${part2.nice}
 ${part2.does}`;
@@ -50394,7 +51055,7 @@ ${asked}`);
   const years = yearsAsked(asked);
   const f = {
     v: 1,
-    skills: [...skills.entries()].sort((a, b) => b[1] - a[1] || count4(b[0]) - count4(a[0]) || (a[0] < b[0] ? -1 : 1)).slice(0, FEATURE_SKILLS),
+    skills: [...skills.entries()].sort((a, b) => b[1] - a[1] || count5(b[0]) - count5(a[0]) || (a[0] < b[0] ? -1 : 1)).slice(0, FEATURE_SKILLS),
     tokens: [...tokens2.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, FEATURE_TOKENS),
     words: work.split(/\s+/).filter(Boolean).length
   };
@@ -51207,7 +51868,7 @@ async function readText2(net, j, linkedin) {
     bytes: 0
   };
 }
-async function text3(db2, net, jobId, linkedin) {
+async function text4(db2, net, jobId, linkedin) {
   const now = net.now();
   const [j] = await db2.sql`
     select j.id, j.source, j.external_id, j.board_id, j.url, j.title, j.text, j.text_read_at, j.level, j.term, j.meta,
@@ -51250,7 +51911,7 @@ async function linkedinSearch(net, access, q) {
   const got = await linkedinJobSearch(net, access, q);
   return got.ok ? got.value : [];
 }
-var roleSources = { keep, text: text3, linkedinSearch, readUrl };
+var roleSources = { keep, text: text4, linkedinSearch, readUrl };
 
 // supabase/functions/_shared/roles/tick.ts
 var DAY24 = 864e5;
@@ -51344,7 +52005,7 @@ async function fillTexts(db2, net, run) {
   let n = 0;
   for (const r of rows) {
     if (run.deadline - run.clock() < 3e3) break;
-    if (await text3(db2, net, r.id).catch(() => void 0)) n++;
+    if (await text4(db2, net, r.id).catch(() => void 0)) n++;
   }
   return n;
 }
@@ -52831,328 +53492,6 @@ function scoreHandlers(deps) {
   };
 }
 
-// supabase/functions/_shared/providers/linkedinCompanies.ts
-var pickAnswer = (p2) => ({
-  status: "found",
-  companyId: p2.companyId,
-  publicIdentifier: p2.publicIdentifier,
-  name: p2.name,
-  logoUrl: p2.logoUrl,
-  exact: true
-});
-var COMPANY_RETRY_MS = 30 * 864e5;
-var LOGO_MAX_BYTES = 3e5;
-var text4 = (v, max = 120) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
-function isLinkedInImage(url) {
-  try {
-    const u2 = new URL(url);
-    return u2.protocol === "https:" && (u2.hostname === "licdn.com" || u2.hostname.endsWith(".licdn.com"));
-  } catch {
-    return false;
-  }
-}
-var licdn = (v) => {
-  const u2 = text4(v, 1e3);
-  return u2 && isLinkedInImage(u2) ? u2 : void 0;
-};
-var headers2 = (u2) => ({
-  "content-type": "application/json",
-  accept: "application/json",
-  "X-API-KEY": u2.key
-});
-async function unipileError(res) {
-  try {
-    const b = await res.json();
-    return String(b.detail ?? b.title ?? b.message ?? `LinkedIn refused it (${res.status}).`);
-  } catch {
-    return `LinkedIn refused it (${res.status}).`;
-  }
-}
-var THROTTLED = {
-  ok: false,
-  reason: "throttled",
-  message: "LinkedIn asked Orbit to slow down. It carries on later."
-};
-function companyNameKey(name) {
-  return String(name ?? "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(
-    /\b(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\b/g,
-    " "
-  ).replace(/\s+/g, " ").trim();
-}
-function searchName(name) {
-  let n = String(name ?? "").replace(/\s*[([{][^)\]}]*[)\]}]?/g, " ").replace(/\b(?:yc|y combinator)\s*[-']?\s*[wsfx]?\s*'?\d{2,4}\b/gi, " ").replace(/\b(?:yc|y combinator)\b\s*$/i, " ");
-  n = n.split(/\s+[-–—|·•/]\s+|\s*[|·•]\s*|,\s+|\s+@\s+/)[0] ?? n;
-  n = n.replace(/\s+/g, " ").trim();
-  return n.length >= 2 ? n.slice(0, 120) : String(name ?? "").trim();
-}
-function sameCompanyName(theirs, asked) {
-  const wide = (v) => String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(
-    /(^| )(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)(?= |$)/g,
-    " "
-  ).replace(/\s+/g, " ").trim();
-  const want = wide(asked);
-  if (!want) return false;
-  if (wide(theirs) === want) return true;
-  const short2 = /\(([^)]{2,40})\)\s*$/.exec(String(theirs ?? ""))?.[1];
-  return !!short2 && wide(short2) === want;
-}
-var LOOKUP_RULES = 2;
-function rowSettled(r, now) {
-  if (!r) return false;
-  if (r.status === "found" && r.logoUrl) return true;
-  const at2 = Date.parse(r.checkedAt);
-  return (r.rules ?? 1) >= LOOKUP_RULES && now.getTime() - at2 < COMPANY_RETRY_MS;
-}
-var answerOf = (r) => ({
-  status: r.status,
-  companyId: r.companyId,
-  publicIdentifier: r.publicIdentifier,
-  name: r.name,
-  logoUrl: r.logoUrl
-});
-function words8(v) {
-  return String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-}
-var SMALL_WORDS = /* @__PURE__ */ new Set(["of", "the", "and", "at", "for", "in", "de", "la"]);
-function namesCompany(theirs, asked) {
-  if (sameCompanyName(theirs, asked)) return true;
-  const t = String(theirs ?? "");
-  const head = /^(.+?)\s*(?:\s[-–—|:]\s|\()/.exec(t)?.[1];
-  if (head && sameCompanyName(head, asked)) return true;
-  const want = words8(asked).join("");
-  if (want.length < 3 || want.length > 8 || words8(asked).length !== 1) return false;
-  const all = words8(t);
-  const initials = (ws) => ws.map((w) => w[0]).join("");
-  return initials(all) === want || initials(all.filter((w) => !SMALL_WORDS.has(w))) === want;
-}
-var ESTABLISHED_RATIO = 2e3;
-function chooseCompany(items, asked) {
-  const listed = items.filter(
-    (c) => typeof c.id === "string" && /^\d+$/.test(c.id) || typeof c.id === "number" && c.id > 0
-  );
-  const idOf = (c) => Number(c.id);
-  const same = listed.filter((c) => sameCompanyName(c.name, asked) || namesCompany(c.name, asked));
-  const first = listed[0];
-  if (first && namesCompany(first.name, asked)) {
-    const rivals = listed.slice(1).filter((c) => sameCompanyName(c.name, asked) || sameCompanyName(bare3(c.name), asked));
-    if (rivals.every((r) => idOf(r) >= ESTABLISHED_RATIO * idOf(first)))
-      return { id: String(first.id), item: first };
-    return { reason: "ambiguous", sameIds: [first, ...rivals].map((c) => String(c.id)) };
-  }
-  const exact = listed.filter((c) => sameCompanyName(c.name, asked));
-  if (exact.length === 1) return { id: String(exact[0].id), item: exact[0] };
-  if (exact.length > 1) return { reason: "ambiguous", sameIds: exact.map((c) => String(c.id)) };
-  return same.length > 1 ? { reason: "ambiguous", sameIds: same.map((c) => String(c.id)) } : { reason: "not_found", sameIds: [] };
-}
-var bare3 = (v) => String(v ?? "").replace(/\s*\([^)]*\)\s*$/, "");
-async function searchCompanies(u2, accountId, keywords, doFetch) {
-  const q = new URLSearchParams({ account_id: accountId, limit: "10" });
-  const res = await doFetch(`${u2.base}/api/v1/linkedin/search?${q}`, {
-    method: "POST",
-    headers: headers2(u2),
-    body: JSON.stringify({ api: "classic", category: "companies", keywords })
-  });
-  if (res.status === 429) return THROTTLED;
-  if (res.status >= 400 && res.status < 500)
-    return { ok: false, reason: "refused", message: await unipileError(res) };
-  if (!res.ok) throw new Error(`unipile ${res.status}`);
-  return (await res.json()).items ?? [];
-}
-async function companyPage(u2, accountId, identifier, doFetch) {
-  const q = new URLSearchParams({ account_id: accountId });
-  const res = await doFetch(`${u2.base}/api/v1/linkedin/company/${encodeURIComponent(identifier)}?${q}`, {
-    headers: headers2(u2)
-  });
-  if (res.status === 404 || res.status === 422)
-    return { ok: false, reason: "not_found", message: "LinkedIn could not find that company." };
-  if (res.status === 429) return THROTTLED;
-  if (res.status >= 400 && res.status < 500)
-    return { ok: false, reason: "refused", message: await unipileError(res) };
-  if (!res.ok) throw new Error(`unipile ${res.status}`);
-  const c = await res.json();
-  const industry = Array.isArray(c.industry) ? c.industry.find((x) => typeof x === "string") : c.industry;
-  return {
-    ok: true,
-    company: {
-      id: text4(c.id, 60),
-      name: text4(c.name, 160),
-      publicIdentifier: text4(c.public_identifier, 160),
-      logoUrl: licdn(c.logo),
-      website: text4(c.website, 300),
-      industry: text4(industry, 120)
-    }
-  };
-}
-async function keepCompany(cache4, key2, c, doFetch, now) {
-  let kept;
-  if (c.logo && cache4) {
-    try {
-      const res = await doFetch(c.logo);
-      const type = res.headers.get("content-type") ?? "image/jpeg";
-      const bytes = await res.arrayBuffer();
-      if (res.ok && type.startsWith("image/") && bytes.byteLength && bytes.byteLength <= LOGO_MAX_BYTES)
-        kept = await cache4.storeLogo(c.id, bytes, type);
-    } catch {
-    }
-  }
-  const row = {
-    key: key2,
-    status: "found",
-    companyId: c.id,
-    publicIdentifier: c.publicIdentifier,
-    name: c.name,
-    logoUrl: kept,
-    checkedAt: now.toISOString(),
-    rules: LOOKUP_RULES
-  };
-  if (kept || !c.logo) await cache4?.put(row).catch(() => void 0);
-  return { ...answerOf(row), logoUrl: kept ?? c.logo };
-}
-async function copyLogo(cache4, id, url, doFetch) {
-  try {
-    const res = await doFetch(url);
-    const type = res.headers.get("content-type") ?? "image/jpeg";
-    const bytes = await res.arrayBuffer();
-    if (!res.ok || !type.startsWith("image/") || !bytes.byteLength || bytes.byteLength > LOGO_MAX_BYTES)
-      return void 0;
-    return await cache4.storeLogo(id, bytes, type);
-  } catch {
-    return void 0;
-  }
-}
-async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
-  if (!cache4) return 0;
-  const linked = orgs.filter(
-    (o) => o.logoUrl && isLinkedInImage(o.logoUrl) && /^\d+$/.test(o.companyId ?? o.schoolId ?? "")
-  );
-  if (!linked.length) return 0;
-  const keyOf3 = (o) => companyNameKey(o.company ?? o.school ?? "");
-  const keys = [...new Set(linked.map(keyOf3).filter(Boolean))];
-  const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
-  const copies = /* @__PURE__ */ new Map();
-  let kept = 0;
-  await Promise.all(
-    linked.map(async (o) => {
-      const id = o.companyId ?? o.schoolId;
-      const key2 = keyOf3(o);
-      const row = key2 ? rows[key2] : void 0;
-      let url;
-      if (row?.companyId === id && row.logoUrl) url = row.logoUrl;
-      else {
-        let copy = copies.get(id);
-        if (!copy) {
-          copy = copyLogo(cache4, id, o.logoUrl, doFetch);
-          copies.set(id, copy);
-        }
-        url = await copy;
-        if (!url) return;
-        kept++;
-        if (row?.status === "found" && row.companyId === id && !row.logoUrl)
-          await cache4.put({ ...row, logoUrl: url, checkedAt: now.toISOString() }).catch(() => void 0);
-      }
-      o.logoUrl = url;
-      if (opts.accountId && key2 && cache4.putPick)
-        await cache4.putPick(opts.accountId, {
-          key: key2,
-          companyId: id,
-          publicIdentifier: o.companySlug,
-          name: o.company ?? o.school,
-          logoUrl: url,
-          source: "position"
-        }).catch(() => void 0);
-    })
-  );
-  return kept;
-}
-async function keptLogoFor(id, doFetch, publicBase) {
-  if (!publicBase) return void 0;
-  for (const ext of ["png", "jpg", "webp"]) {
-    const url = `${publicBase.replace(/\/+$/, "")}/${id}.${ext}`;
-    const r = await doFetch(url, { method: "HEAD" }).catch(() => void 0);
-    if (r?.ok) return url;
-  }
-  return void 0;
-}
-async function lookupCompany(u2, o) {
-  const { accountId, key: key2, cache: cache4, doFetch, now, spend } = o;
-  if (!await spend()) return { looked: false, stopped: "limit" };
-  if (o.companyId && /^\d+$/.test(o.companyId)) {
-    const page2 = await companyPage(u2, accountId, o.companyId, doFetch).catch(() => void 0);
-    if (page2 && "company" in page2 && page2.company) {
-      const c2 = page2.company;
-      const logoUrl = c2.logoUrl && cache4 ? await copyLogo(cache4, c2.id ?? o.companyId, c2.logoUrl, doFetch) : void 0;
-      const pick2 = {
-        key: key2,
-        companyId: c2.id ?? o.companyId,
-        publicIdentifier: c2.publicIdentifier,
-        name: c2.name,
-        logoUrl,
-        source: "position"
-      };
-      await cache4?.putPick?.(accountId, pick2).catch(() => void 0);
-      return { looked: true, answer: { ...pickAnswer(pick2), logoUrl: logoUrl ?? c2.logoUrl } };
-    }
-    if (page2 && !("company" in page2) && page2.reason === "throttled")
-      return { looked: true, stopped: "throttled" };
-    if (o.idOnly) return { looked: true };
-    if (!await spend()) return { looked: true, stopped: "limit" };
-  }
-  const name = searchName(o.name);
-  const items = await searchCompanies(u2, accountId, name, doFetch);
-  if (!Array.isArray(items)) {
-    if (items.reason === "throttled") return { looked: true, stopped: "throttled" };
-    return { looked: true };
-  }
-  const chosen = chooseCompany(items, name);
-  if (!("id" in chosen)) {
-    const first = items[0];
-    if (o.recheck?.status === "found" && o.recheck.companyId && first && String(first.id) === o.recheck.companyId) {
-      const row2 = { ...o.recheck, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
-      await cache4?.put(row2).catch(() => void 0);
-      return { looked: true, answer: answerOf(row2) };
-    }
-    const row = { key: key2, status: chosen.reason, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
-    await cache4?.put(row).catch(() => void 0);
-    return { looked: true, answer: answerOf(row) };
-  }
-  let c = {
-    id: chosen.id,
-    name: text4(chosen.item.name, 160),
-    publicIdentifier: text4(chosen.item.public_identifier, 160),
-    logo: licdn(chosen.item.logo)
-  };
-  if (!c.logo && await spend()) {
-    const page2 = await companyPage(u2, accountId, c.id, doFetch).catch(() => void 0);
-    if (page2 && "company" in page2 && page2.company)
-      c = {
-        id: c.id,
-        name: page2.company.name ?? c.name,
-        publicIdentifier: page2.company.publicIdentifier ?? c.publicIdentifier,
-        logo: page2.company.logoUrl
-      };
-  }
-  return { looked: true, answer: await keepCompany(cache4, key2, c, doFetch, now) };
-}
-var logosPublicBase = (url) => `${url.replace(/\/+$/, "")}/storage/v1/object/public/company-logos`;
-function storageLogoWriter(url, serviceKey, doFetch = fetch) {
-  return async (companyId, bytes, contentType) => {
-    const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
-    const path = `${companyId.replace(/[^\w-]/g, "")}.${ext}`;
-    const r = await doFetch(`${url}/storage/v1/object/company-logos/${path}`, {
-      method: "POST",
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        "content-type": contentType,
-        "x-upsert": "true",
-        "cache-control": "31536000"
-      },
-      body: bytes
-    });
-    return r.ok ? `${url}/storage/v1/object/public/company-logos/${path}` : void 0;
-  };
-}
-
 // packages/core/src/search/commonWords.ts
 var WORDS = `
 the of and to a in for is on that by this with i you it not or be are from at as your all have new more an was
@@ -54253,9 +54592,9 @@ async function userLogoCandidates(db2, userId) {
   return [...byKey.values()].sort((a, b) => b.n - a.n);
 }
 function positionFor(experience, orgName) {
-  const clean4 = searchName(orgName);
+  const clean5 = searchName(orgName);
   return experience.find(
-    (e) => !!e.companyId && !!e.current && (sameCompanyName(e.company, orgName) || sameCompanyName(e.company, clean4) || namesCompany(e.company, orgName) || namesCompany(e.company, clean4) || namesCompany(orgName, e.company ?? ""))
+    (e) => !!e.companyId && !!e.current && (sameCompanyName(e.company, orgName) || sameCompanyName(e.company, clean5) || namesCompany(e.company, orgName) || namesCompany(e.company, clean5) || namesCompany(orgName, e.company ?? ""))
   );
 }
 async function settle(cache4, accountId, pick2) {
@@ -55538,6 +55877,8 @@ function defaultHandlers(opts = {}) {
     ...searchHandlers(deps),
     ...costHandlers(deps.cost),
     ...unipileHandlers(deps),
+    // photos for people saved from a search or the chat (sourcing/photos.ts)
+    ...photoHandlers(deps),
     ...socialHandlers(deps),
     ...classifyHandlers(deps, agents),
     ...agentHandlers(agents),
@@ -55588,6 +55929,8 @@ var RESERVE_MS = {
   "logos.sweep": 5e4,
   "logos.user": 5e4,
   "claude.batch.poll": 4e4,
+  // one LinkedIn read of up to 15 s and a copy of the picture into storage
+  "people.photo": 3e4,
   // deep research: the investigator loop (up to 55 s) and the brief's writer (about 40 s)
   "enrich.dossier": 1e5,
   // plan 44: four close reads of five roles

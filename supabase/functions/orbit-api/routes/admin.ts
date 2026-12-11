@@ -25,8 +25,14 @@
  *                      (orbit_private.provider_switches through public.orbit_provider_switch_set), in effect
  *                      everywhere within half a minute with no redeploy. Turning `sends` or `auto_sends` back on
  *                      queues every send they were holding (`resumed`). Audit-logged. Anyone else: 403.
+ *   POST /admin/photos/backfill {userId?, limit?} → `{ ok: true, queued }`: the one-time photo pass for people saved
+ *                      from a search or the chat before their photo was looked up on save (_shared/sourcing/photos.ts):
+ *                      one `people.photo_backfill` job for that student, or with no userId for every student with an
+ *                      active LinkedIn link; each queues up to `limit` (default 25, at most 50) photo jobs. Once a day
+ *                      per target (dedupe key). Audit-logged. Anyone else: 403.
  */
 import { OPTIONAL_SOURCES, type OptionalSource } from '@orbit/core/sources';
+import { isUuid } from '../../_shared/crypto.ts';
 import { featuresOffered, forgetFeatures, isFeature, KNOWN_FEATURES } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
@@ -34,6 +40,7 @@ import { resolveSecret } from '../../_shared/secrets.ts';
 import { resumePausedSends } from '../../_shared/sending/send.ts';
 import { forgetOffered } from '../../_shared/sources/states.ts';
 import { queueOwnerSwitch } from '../../_shared/sources/switch.ts';
+import { PHOTO_BACKFILL_JOB } from '../../_shared/sourcing/photos.ts';
 import {
   ACTION_SWITCHES,
   type ActionSwitch,
@@ -260,11 +267,34 @@ async function switchesPut(ctx: Ctx, raw: string): Promise<Response> {
   return json(200, { ok: true, resumed });
 }
 
+async function photosBackfill(ctx: Ctx): Promise<Response> {
+  owner(ctx);
+  const b = await body(ctx, true);
+  if (b.userId !== undefined && b.userId !== null && !isUuid(b.userId))
+    throw badRequest('userId is a user id');
+  if (b.limit !== undefined && (typeof b.limit !== 'number' || !(b.limit > 0)))
+    throw badRequest('limit is a number');
+  const userId = (b.userId as string | null | undefined) ?? null;
+  const day = ctx.now().toISOString().slice(0, 10);
+  const id = await sqlQueue(ctx.db).enqueue({
+    kind: PHOTO_BACKFILL_JOB,
+    userId,
+    payload: typeof b.limit === 'number' ? { limit: Math.floor(b.limit) } : {},
+    dedupeKey: `${PHOTO_BACKFILL_JOB}:${userId ?? 'all'}:${day}:admin`,
+  });
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${ctx.userId!}::uuid, 'user', 'photos.backfill', 'people', ${userId ?? 'all'},
+            ${{ queued: id != null }}::jsonb)`;
+  return json(200, { ok: true, queued: id != null });
+}
+
 export const adminRoutes: Record<string, Route> = {
   '/admin/costs': { method: 'GET|POST', auth: true, run: costs },
   '/admin/sources': { method: 'GET', auth: true, run: sourcesList },
   '/admin/features': { method: 'GET', auth: true, run: featuresList },
   '/admin/switches': { method: 'GET', auth: true, run: switchesList },
+  '/admin/photos/backfill': { method: 'POST', auth: true, run: photosBackfill },
 };
 
 /** PUT /admin/sources/:source, /admin/features/:feature and /admin/switches/:name, matched by pattern. */
