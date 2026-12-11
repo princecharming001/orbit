@@ -170,9 +170,9 @@
             }
           ],
           "names": {
-            "person:Dev Shah": "Dev Shah",
-            "person:Cara Diaz": "Cara Diaz",
             "person:Ana Lopez": "Ana Lopez",
+            "person:Cara Diaz": "Cara Diaz",
+            "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -254,9 +254,9 @@
             }
           ],
           "names": {
-            "person:Dev Shah": "Dev Shah",
-            "person:Cara Diaz": "Cara Diaz",
             "person:Ana Lopez": "Ana Lopez",
+            "person:Cara Diaz": "Cara Diaz",
+            "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
           "nodes": ["user", "person:Ana Lopez", "person:Dev Shah", "person:Cara Diaz"],
@@ -876,6 +876,7 @@
         "linkedin_member_id": "m-ben",
         "linkedin_slug": "ben-slug",
         "person_id": "person:Ben Ortiz",
+        "photo_url": null,
         "school": null,
         "title": "Engineer"
       },
@@ -888,6 +889,7 @@
         "linkedin_member_id": "m-cara",
         "linkedin_slug": "cara-slug",
         "person_id": "person:Cara Diaz",
+        "photo_url": null,
         "school": null,
         "title": "Product Designer"
       }

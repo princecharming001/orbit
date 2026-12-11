@@ -60,6 +60,7 @@ const SHARE_KEYS = [
   'isAlumni',
   'linkedinSlug',
   'personId',
+  'photoUrl',
   'school',
   'title',
 ];
