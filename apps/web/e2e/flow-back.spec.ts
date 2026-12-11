@@ -34,6 +34,21 @@ async function scrollMainTo(page: Page, y: number) {
   await page.waitForTimeout(150);
 }
 
+/** The number of cards with this test id has not changed for 1.5 seconds. */
+async function cardsHeld(page: Page, testId: string) {
+  let last = -1;
+  let since = Date.now();
+  const until = Date.now() + 30_000;
+  while (Date.now() < until) {
+    const n = await page.getByTestId(testId).count();
+    if (n !== last) {
+      last = n;
+      since = Date.now();
+    } else if (Date.now() - since >= 1500) return;
+    await page.waitForTimeout(150);
+  }
+}
+
 /** Click the first person link that is on screen right now (the list is long: the first rows are scrolled away). */
 async function openVisiblePerson(page: Page, selector: string) {
   const links = page.locator(selector);
@@ -92,6 +107,9 @@ test.describe('Back returns to where you were', () => {
     await page.goto('discover');
     // Discover works out its suggestions first, which takes a while on a busy machine
     await expect(page.getByTestId('rec-card').first()).toBeVisible({ timeout: 60_000 });
+    // the feed adds its cards in batches about a second apart: scroll only once the count has held for 1.5s, or the
+    // place set is in a shorter page than the one Back returns to
+    await cardsHeld(page, 'rec-card');
     await scrollMainTo(page, 700);
     await openVisiblePerson(page, 'main a[href*="/people/"]');
     await page.goBack();

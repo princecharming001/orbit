@@ -1,6 +1,6 @@
 import { isColdPitch, normalizeCompany } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Compass, Link2, type LucideIcon, RefreshCw } from 'lucide-react';
+import { Check, Compass, Link2, type LucideIcon, Plus, RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -62,6 +62,7 @@ import {
   Avatar,
   Button,
   ButtonLink,
+  cx,
   EmptyState,
   Input,
   PageHeader,
@@ -292,18 +293,21 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     }
   }, [user, loading]);
 
+  // an Orbit account's LinkedIn is linked on the server (this browser never holds it): the feed loads more from there
+  const linked = !!view?.connected || (!!user && isServerUser(user.id));
   // the first page as soon as LinkedIn is ready, when the feed holds few new people
   const firstLoad = useRef(false);
   useEffect(() => {
-    if (!view?.connected || firstLoad.current) return;
+    if (!linked || !view || firstLoad.current) return;
     firstLoad.current = true;
     if (view.found.length < 12) void loadMore();
-  }, [view?.connected, view?.found.length, loadMore]);
+  }, [linked, view?.found.length, loadMore]);
 
   // the next page when the end of the feed comes into view; a load that found nobody new waits for the button
   const { ref: sentinel, inView } = useInView({ rootMargin: '400px 0px', fallbackInView: false });
   const canAutoLoad =
-    !!view?.connected &&
+    linked &&
+    !!view &&
     !loading &&
     (!outcome || (outcome.status === 'ok' && outcome.added > 0)) &&
     !view.exhausted &&
@@ -717,7 +721,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           </div>
           <div ref={sentinel} className="h-px" aria-hidden />
           <FeedFooter
-            connected={view.connected}
+            connected={view.connected || server}
             loading={loading}
             outcome={outcome}
             exhausted={view.exhausted}
@@ -813,7 +817,7 @@ function FeedFooter({
     testId: string;
     action?: StateAction;
   }) => <StateCard size="page" className="mt-2 !py-8" {...p} />;
-  if (loading) return line('Finding more people…', 'discover-loading');
+  if (loading) return <GhostMore busy testId="discover-loading" />;
   if (!hasQueries || outcome?.status === 'no_queries')
     return end({
       tone: 'empty',
@@ -855,11 +859,55 @@ function FeedFooter({
       testId: 'discover-error',
       action: { label: 'Try again', onClick: onMore, look: 'secondary', testId: 'discover-retry' },
     });
-  return line(
-    outcome?.status === 'ok' && outcome.added === 0 ? 'No one new on that page.' : '',
-    'discover-more',
-    <Button size="sm" onClick={onMore} data-testid="discover-load-more">
-      Load more people
-    </Button>,
+  return (
+    <div data-testid="discover-more">
+      {outcome?.status === 'ok' &&
+        outcome.added === 0 &&
+        line('No one new on that page.', 'discover-none-new')}
+      <GhostMore onClick={onMore} testId="discover-load-more" />
+    </div>
+  );
+}
+
+/**
+ * The end of the feed as one more card to come: a faint outline that drifts around it and "Load more people" in the
+ * middle. Pressed (or reached by scrolling), it breathes with "Finding more people" until the next cards land.
+ */
+function GhostMore({ busy, onClick, testId }: { busy?: boolean; onClick?: () => void; testId: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy}
+      aria-busy={busy}
+      className={cx(
+        'group relative mt-3 flex h-20 w-full items-center justify-center rounded-[var(--radius-card)] text-[13.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/15',
+        busy ? 'ghost-tile cursor-default text-ink-3' : 'text-ink-2 hover:bg-canvas-2 hover:text-ink',
+      )}
+      data-testid={testId}
+    >
+      <svg
+        className="ghost-outline pointer-events-none absolute inset-0 h-full w-full overflow-visible text-line"
+        aria-hidden
+      >
+        <rect
+          x="0.5"
+          y="0.5"
+          rx="12"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1"
+          style={{ width: 'calc(100% - 1px)', height: 'calc(100% - 1px)' }}
+        />
+      </svg>
+      <span className="relative inline-flex items-center gap-2">
+        {busy ? (
+          <RefreshCw size={14} className="animate-spin motion-reduce:animate-none" aria-hidden />
+        ) : (
+          <Plus size={14} className="transition-transform duration-200 group-hover:rotate-90" aria-hidden />
+        )}
+        {busy ? 'Finding more people' : 'Load more people'}
+      </span>
+    </button>
   );
 }

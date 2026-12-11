@@ -10,6 +10,7 @@ import {
   DISCOVER_SEARCHES_PER_DAY,
   type DiscoverView,
   discoverView,
+  loadMoreDiscover,
   type RefreshOutcome,
   readFeedState,
   refreshDiscover,
@@ -113,6 +114,12 @@ describe('Refresh with an Orbit account', () => {
   });
   afterEach(async () => {
     await leaveFakeApi();
+  });
+
+  it('more people at the end of the Drafts strip come from the server, never "Connect LinkedIn" when it is linked there', async () => {
+    const r = await loadMoreDiscover(user, { now: NOW });
+    expect(r.status).not.toBe('not_connected');
+    expect(api.state.linkedin.discoverAsks).toHaveLength(1);
   });
 
   it('the network has nobody new left: the server batch is fetched and replaces the list (the case that used to fail)', async () => {

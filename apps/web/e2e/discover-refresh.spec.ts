@@ -136,6 +136,9 @@ test.describe('Discover Refresh with an Orbit account', () => {
     });
     const start = await names(page);
     expect(start).toEqual(expect.arrayContaining(['Priya Shah', 'Sam Lee']));
+    // an Orbit account then loads its first page from the server on its own; Refresh is counted from after it
+    await expect(page.getByTestId('discover-loading')).toHaveCount(0, { timeout: 30_000 });
+    const n0 = api.state.linkedin.discoverAsks?.length ?? 0;
 
     const firstNote = await refresh(page);
     expect(firstNote).toMatch(/^\d+ new (people|person) for you\.$/);
@@ -144,7 +147,7 @@ test.describe('Discover Refresh with an Orbit account', () => {
     expect(one.length).toBeGreaterThan(0);
     // an entirely new list: nobody from before
     expect(one.filter((n) => start.includes(n))).toEqual([]);
-    expect(api.state.linkedin.discoverAsks).toHaveLength(1);
+    expect(api.state.linkedin.discoverAsks).toHaveLength(n0 + 1);
 
     const secondNote = await refresh(page);
     expect(secondNote).toMatch(/^\d+ new (people|person) for you\.$/);
@@ -152,7 +155,7 @@ test.describe('Discover Refresh with an Orbit account', () => {
     expect(two.length).toBeGreaterThan(0);
     expect(two.filter((n) => one.includes(n))).toEqual([]);
     // the second ask told the server who had been shown
-    const asked = api.state.linkedin.discoverAsks![1]!.exclude as string[];
+    const asked = api.state.linkedin.discoverAsks![n0 + 1]!.exclude as string[];
     expect(asked.length).toBeGreaterThan(0);
     for (const t of [firstNote, secondNote]) expect(t).not.toMatch(/[–—!]/);
   });

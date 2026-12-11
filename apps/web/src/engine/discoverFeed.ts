@@ -311,6 +311,9 @@ export function loadMoreDiscover(
   user: User,
   opts: { fetch?: typeof fetch; now?: Date } = {},
 ): Promise<LoadMoreOutcome> {
+  // an Orbit account's LinkedIn is linked on the server, never in this browser: the server searches for it. Asking
+  // this browser's LinkedIn said "Connect LinkedIn" to everyone signed in, though theirs was connected.
+  if (isServerUser(user.id)) return findMoreOnServer(user, { ...(opts.now ? { now: opts.now } : {}) });
   const running = inflight.get(user.id);
   if (running) return running;
   const p = loadMore(user, opts).finally(() => inflight.delete(user.id));
