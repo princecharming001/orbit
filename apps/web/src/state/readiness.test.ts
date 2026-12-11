@@ -16,7 +16,10 @@ vi.mock('../engine/notify', () => ({
   }),
   readinessFromSync: () => undefined,
 }));
-vi.mock('../engine/serverSync', () => ({ subscribeSyncStatus: () => () => {}, syncStatusNow: () => undefined }));
+vi.mock('../engine/serverSync', () => ({
+  subscribeSyncStatus: () => () => {},
+  syncStatusNow: () => undefined,
+}));
 vi.mock('../integrations/orbitApi', () => ({ isAccountMode: () => true, isSignedIn: () => true }));
 
 const { nextWait, resetReadinessForTests, SLOWEST_MS, watchReadiness, WHILE_SYNCING_MS } = await import(
