@@ -18,10 +18,10 @@ import {
   Inbox,
   Map as MapIcon,
   MessageSquare,
+  Orbit,
   PenLine,
   Search,
   Settings,
-  Sparkles,
   UserPlus,
   Users,
   X,
@@ -49,7 +49,7 @@ import { heldBack } from './automated';
 import { type Box, PROCESS, placeCard, type Side, type TourIcon, type TourStep, tourSteps } from './steps';
 
 const ICONS: Record<TourIcon, typeof Users> = {
-  sparkles: Sparkles,
+  sparkles: Orbit,
   chat: MessageSquare,
   search: Search,
   people: Users,

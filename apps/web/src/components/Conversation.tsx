@@ -7,7 +7,7 @@
  */
 import type { Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { MessagesSquare, Send, Sparkles } from 'lucide-react';
+import { MessagesSquare, Send } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -630,7 +630,6 @@ function SuggestedLine({
       data-testid="conversation-suggested"
     >
       <span className="inline-flex items-center gap-1.5">
-        <Sparkles size={12} aria-hidden className="text-accent" />
         <span>
           Orbit&apos;s draft: <span className="text-ink-2">{label}</span>
         </span>

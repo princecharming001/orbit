@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronRight, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronRight, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Avatar, cx } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
@@ -460,7 +460,7 @@ function Idle() {
   return (
     <div className="h-full flex flex-col justify-center text-center px-4 py-8 fade-up">
       <span className="mx-auto mb-3 w-10 h-10 rounded-full border border-line bg-canvas-2 inline-flex items-center justify-center">
-        <Sparkles size={16} className="text-ink-2" />
+        <Search size={16} className="text-ink-2" />
       </span>
       <p className="text-[15px] text-ink">Who do you want to meet?</p>
       <p className="mt-1 text-[13px] text-ink-3 leading-[1.5]">

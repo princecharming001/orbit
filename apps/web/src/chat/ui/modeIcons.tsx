@@ -3,7 +3,7 @@
  * icons (lucide, ISC). Gravity is a planet on its orbit, Nova a four-point burst, Comet a head with trailing tails
  * (lucide has no comet, so it is drawn here on the same 24 grid, stroke and round ends).
  */
-import { Orbit, Sparkle } from 'lucide-react';
+import { Gem, Orbit } from 'lucide-react';
 import type { ChatMode } from './prefs';
 
 function Comet({ size = 16, className }: { size?: number; className?: string }) {
@@ -39,6 +39,6 @@ export function ModeIcon({
 }) {
   const props = { size, className, 'aria-hidden': true, 'data-testid': `mode-icon-${mode}` } as const;
   if (mode === 'auto') return <Orbit {...props} />;
-  if (mode === 'smart') return <Sparkle {...props} />;
+  if (mode === 'smart') return <Gem {...props} />;
   return <Comet size={size} className={className} />;
 }

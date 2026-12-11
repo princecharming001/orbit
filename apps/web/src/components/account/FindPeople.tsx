@@ -1,5 +1,5 @@
 import type { User } from '@orbit/core';
-import { Search, SearchX, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
+import { ListFilter, Search, SearchX, SlidersHorizontal, Square } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -693,7 +693,7 @@ export function FindPeople({
               aria-label={`Edit criteria, ${form.criteria.length} set`}
               data-testid="find-criteria"
             >
-              <Sparkles size={16} />
+              <ListFilter size={16} />
               <span className="min-w-5 rounded-full bg-canvas-2 px-1.5 text-center text-[12px] tabular-nums text-ink">
                 {form.criteria.length}
               </span>
