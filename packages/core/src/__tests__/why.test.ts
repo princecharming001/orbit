@@ -5,6 +5,8 @@ import {
   dayOf,
   monthOf,
   mutualsLine,
+  schoolShort,
+  shortDay,
   subjectLine,
   WHY_MAX,
   type WhyReason,
@@ -739,5 +741,58 @@ describe('a new person from a search: the same block, from the reasons the score
       'Worth writing to because Victor is a fellow Cornell University alum at Stripe, one of your top target companies, and works at the same company as Maya, whom you know well.',
     );
     wellWritten(why, card.summary);
+  });
+});
+
+describe('short lines for a small tile: only what the tile does not already say', () => {
+  it('says a school the way people do', () => {
+    expect(schoolShort('University of California, Berkeley')).toBe('Berkeley');
+    expect(schoolShort('University of California, Los Angeles')).toBe('UCLA');
+    expect(schoolShort('University of Michigan')).toBe('Michigan');
+    expect(schoolShort('Stanford University')).toBe('Stanford');
+    expect(schoolShort('Massachusetts Institute of Technology')).toBe('MIT');
+    expect(schoolShort('Cornell')).toBe('Cornell');
+    expect(schoolShort('UC Berkeley')).toBe('UC Berkeley');
+  });
+
+  it('a date without the year unless it is over a year back', () => {
+    expect(shortDay('2026-09-03T12:00:00', now)).toBe('Sep 3');
+    expect(shortDay('2025-05-12T15:00:00', now)).toBe('May 12, 2025');
+    expect(shortDay(undefined, now)).toBe('');
+  });
+
+  it('every kind of reason has a few words for the tile, short enough not to be cut off', () => {
+    const cases: Omit<WhySignals, 'now'>[] = [
+      { school: { name: 'University of California, Berkeley', gradYear: 2021, myGradYear: 2027 } },
+      {
+        title: 'Senior Product Manager',
+        company: 'Amazon',
+        since: '2022-05-01',
+        goal: { company: { name: 'Amazon', priority: 2 }, role: { title: 'Product Manager' } },
+      },
+      { title: 'Designer', goal: { company: { name: 'Stripe', priority: 1 } } },
+      {
+        history: {
+          theyWroteAt: '2026-09-03T15:00:00',
+          talk: {
+            fromThem: 1,
+            fromYou: 0,
+            channel: 'email',
+            firstAt: '2026-09-03T15:00:00',
+            lastAt: '2026-09-03T15:00:00',
+          },
+        },
+      },
+    ];
+    for (const c of cases) {
+      const r = whyThem({ ...c, now })[0]!;
+      expect(r.short, r.text).toBeTruthy();
+      expect(r.short!.length, r.short).toBeLessThanOrEqual(40);
+      expect(r.short).not.toMatch(/University of|undefined|—|!/);
+    }
+    expect(whyThem({ ...cases[0]!, now })[0]!.short).toBe("Berkeley alum, '21");
+    expect(whyThem({ ...cases[1]!, now })[0]!.short).toBe('At Amazon since 2022, on your list');
+    expect(whyThem({ ...cases[2]!, now })[0]!.short).toBe('At Stripe, a top target');
+    expect(whyThem({ ...cases[3]!, now })[0]!.short).toBe('Emailed you Sep 3');
   });
 });

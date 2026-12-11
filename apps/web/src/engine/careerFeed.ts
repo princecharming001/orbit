@@ -51,6 +51,10 @@ export function endNote(o: LoadMoreOutcome | { status: 'none' }): string {
 
 /** One short reason for the tile, clipped so a long sentence does not push the tile taller than its neighbours. */
 export function reasonLine(c: DiscoverCard): string | undefined {
+  // the card already shows their name, title and company: the line keeps only what is new, in a few words each
+  // ("Berkeley alum · Amazon, on your list"), so it fits on the card without being cut off
+  const shorts = [...new Set(c.why.map((w) => w.short?.trim()).filter((x): x is string => !!x))].slice(0, 2);
+  if (shorts.length) return clipWords(shorts.join(' · '), 60);
   const t = c.why[0]?.text?.replace(/\s+/g, ' ').trim();
   return t ? clipWords(t, 88) : undefined;
 }

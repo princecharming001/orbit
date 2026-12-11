@@ -45,6 +45,11 @@ export interface WhyReason {
   kind: WhyKind;
   /** the reason as a full sentence, with the specifics the account holds */
   text: string;
+  /**
+   * The same reason in a few words for a small tile, only what is unique to it ("Berkeley alum", "Emailed you Sep 3",
+   * "At Amazon since 2022, on your list"): the tile already shows their name, title and company.
+   */
+  short?: string;
   /** 0..100, what the line is worth against the others on the card */
   strength: number;
   /**
@@ -229,6 +234,51 @@ export function monthOf(iso: string, now: Date): string | undefined {
 }
 
 /** "May 12", or "May 12, 2025" when it was more than eleven months ago. */
+/** "Sep 3", or "Sep 3, 2025" over a year ago: a date for a small tile. */
+export function shortDay(iso: string | undefined, now: Date): string {
+  const d = valid(iso);
+  if (!d) return '';
+  const day = `${MONTHS[d.getMonth()]!.slice(0, 3)} ${d.getDate()}`;
+  return monthsBetween(d, now) > 11 ? `${day}, ${d.getFullYear()}` : day;
+}
+
+/** Well-known short names, where the rule below would not give the one people say. */
+const SCHOOL_SHORT: Record<string, string> = {
+  'massachusetts institute of technology': 'MIT',
+  'california institute of technology': 'Caltech',
+  'carnegie mellon university': 'CMU',
+  'new york university': 'NYU',
+  'university of southern california': 'USC',
+  'university of california, los angeles': 'UCLA',
+  'university of california los angeles': 'UCLA',
+  'georgia institute of technology': 'Georgia Tech',
+  'university of pennsylvania': 'Penn',
+  'university of texas at austin': 'UT Austin',
+  'the university of texas at austin': 'UT Austin',
+  'university of illinois urbana-champaign': 'UIUC',
+  'university of illinois at urbana-champaign': 'UIUC',
+};
+
+/**
+ * A school as people say it: "University of California, Berkeley" is "Berkeley", "University of Michigan" is
+ * "Michigan", "Stanford University" is "Stanford", MIT is MIT.
+ */
+export function schoolShort(name: string): string {
+  const n = name.replace(/\s+/g, ' ').trim();
+  const known = SCHOOL_SHORT[n.toLowerCase()];
+  if (known) return known;
+  // "University of California, Berkeley": the campus after the comma
+  const campus = n.match(/^(?:the )?university of california,?\s+(.+)$/i)?.[1];
+  if (campus) return campus;
+  const bare = n
+    .replace(/^the\s+/i, '')
+    .replace(/^university of\s+/i, '')
+    .replace(/\s+(university|college)$/i, '')
+    .replace(/,.*$/, '')
+    .trim();
+  return bare || n;
+}
+
 export function dayOf(iso: string | undefined, now: Date): string | undefined {
   const d = valid(iso);
   if (!d) return undefined;
@@ -349,9 +399,10 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
     text: string,
     strength: number,
     anchor?: 'goal' | 'tie',
-    extra: Pick<WhyReason, 'clause' | 'people' | 'timely' | 'more'> = {},
+    extra: Pick<WhyReason, 'clause' | 'people' | 'timely' | 'more' | 'short'> = {},
   ) => {
     const r: WhyReason = anchor ? { kind, text, strength, anchor } : { kind, text, strength };
+    if (extra.short) r.short = extra.short;
     if (extra.clause) r.clause = extra.clause;
     if (extra.people?.length) r.people = extra.people;
     if (extra.timely) r.timely = true;
@@ -363,6 +414,11 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
     const d = valid(s.since);
     return d ? ` since ${MONTHS[d.getMonth()]} ${d.getFullYear()}` : '';
   })();
+  const sinceYear = (() => {
+    const d = valid(s.since);
+    return d ? ` since ${d.getFullYear()}` : '';
+  })();
+  const listWord = (priority?: 1 | 2 | 3) => (priority === 1 ? 'a top target' : 'on your list');
 
   // ---- goals: the role and company the student is aiming for ----
   const g = s.goal;
@@ -376,7 +432,10 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       `${g.role.title} at ${g.company.name}${sinceWhen}. ${g.company.name} is ${t.is}, and this is ${roleWant(g.role.function)}.`,
       100,
       'goal',
-      { clause: `is ${withArticle(g.role.title)} at ${g.company.name}, ${t.short}` },
+      {
+        clause: `is ${withArticle(g.role.title)} at ${g.company.name}, ${t.short}`,
+        short: `At ${g.company.name}${sinceYear}, ${listWord(g.company.priority)}`,
+      },
     );
   } else if (g?.company) {
     const t = targetWords(g.company.priority);
@@ -386,7 +445,10 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       `Works at ${g.company.name}${as}${sinceWhen}. ${g.company.name} is ${t.is}.`,
       g.company.priority === 1 ? 90 : 85,
       'goal',
-      { clause: `works at ${g.company.name}, ${t.short}` },
+      {
+        clause: `works at ${g.company.name}, ${t.short}`,
+        short: `At ${g.company.name}${sinceYear}, ${listWord(g.company.priority)}`,
+      },
     );
   } else if (alumInField && g?.role) {
     const field = g.role.function
@@ -397,7 +459,10 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       `Went to ${s.school!.name}, like you, and is now ${withArticle(g.role.title)}${where}${field}.`,
       92,
       'goal',
-      { clause: `is a fellow ${s.school!.name} alum, now ${withArticle(g.role.title)}${where}` },
+      {
+        clause: `is a fellow ${s.school!.name} alum, now ${withArticle(g.role.title)}${where}`,
+        short: `${schoolShort(s.school!.name)} alum, in your field`,
+      },
     );
   } else if (g?.role && g.industry) {
     const ind = industryWord(g.industry);
@@ -406,7 +471,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       `Works as ${withArticle(g.role.title)}${where}, in ${ind}, one of the industries on your list.`,
       84,
       'goal',
-      { clause: `is ${withArticle(g.role.title)}${where}, in ${ind}` },
+      { clause: `is ${withArticle(g.role.title)}${where}, in ${ind}`, short: `In ${ind}, on your list` },
     );
   } else if (g?.role) {
     say(
@@ -416,6 +481,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       undefined,
       {
         clause: `is ${withArticle(g.role.title)}${where}, the kind of role you want`,
+        short: 'In the role you want',
       },
     );
   }
@@ -423,6 +489,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
     const ind = industryWord(g.industry);
     say('industry', `Works in ${ind}${where}, one of the industries on your list.`, 40, undefined, {
       clause: `works in ${ind}, an industry on your list`,
+      short: `In ${ind}`,
     });
   }
 
@@ -440,6 +507,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       'tie',
       {
         clause: `is one introduction away through ${w.name}`,
+        short: `${w.name} can introduce you`,
         people: w.id ? [{ id: w.id, name }] : undefined,
       },
     );
@@ -478,12 +546,16 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
             : `knows ${n} people you know well, including ${listNames(names.slice(0, 2))}`,
       people: mates.slice(0, 3).map((p) => ({ id: p.id, name: p.name })),
       ...(howFirst ? { more: howFirst.trim() } : {}),
+      short:
+        n === 1 ? `Knows ${names[0]}` : n <= 2 ? `Knows ${listNames(names)}` : `Knows ${n} of your people`,
     });
   } else if (s.mutuals?.count)
     say(
       'mutuals',
       `LinkedIn shows ${plural(s.mutuals.count, 'mutual connection')} between you.`,
       35 + Math.min(15, s.mutuals.count),
+      undefined,
+      { short: plural(s.mutuals.count, 'mutual') },
     );
   if (s.colleague) {
     const c = s.colleague;
@@ -495,6 +567,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       'tie',
       {
         clause: `works at the same company as ${c.name.split(/\s+/)[0]}, whom you know well`,
+        short: `${c.name.split(/\s+/)[0]} works there too`,
         people: c.id ? [{ id: c.id, name: c.name }] : undefined,
       },
     );
@@ -525,6 +598,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       const ago = agoOf(h.metAt, s.now);
       say('history', `You met on ${dayOf(h.metAt, s.now)}${more}${ago ? `, ${ago}` : ''}.`, 80, 'tie', {
         clause: `met you in ${monthOf(h.metAt, s.now)}`,
+        short: `You met ${shortDay(h.metAt, s.now)}`,
       });
     } else if (h.repliedAt && monthOf(h.repliedAt, s.now)) {
       const total = (t?.fromThem ?? 0) + (t?.fromYou ?? 0);
@@ -536,6 +610,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       say('history', text, 78, 'tie', {
         clause: `replied to you in ${monthOf(h.repliedAt, s.now)}`,
         timely: recent(h.repliedAt) && unanswered,
+        short: `Replied ${shortDay(h.repliedAt, s.now)}${unanswered ? ', waiting on you' : ''}`,
       });
     } else if (h.theyWroteAt && monthOf(h.theyWroteAt, s.now)) {
       const unanswered = !t || t.lastFrom === 'them';
@@ -546,7 +621,11 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
         `Wrote to you${by} on ${dayOf(h.theyWroteAt, s.now)}${aboutPart}${more}${unanswered ? '; you have not replied yet' : answered ? `; you wrote back on ${answered}` : ''}.`,
         74,
         'tie',
-        { clause: `wrote to you in ${monthOf(h.theyWroteAt, s.now)}`, timely: recent(h.theyWroteAt) },
+        {
+          clause: `wrote to you in ${monthOf(h.theyWroteAt, s.now)}`,
+          timely: recent(h.theyWroteAt),
+          short: `${ch === 'email' ? 'Emailed' : ch === 'LinkedIn' ? 'Messaged' : 'Wrote to'} you ${shortDay(h.theyWroteAt, s.now)}`,
+        },
       );
     } else if (h.wroteAt && monthOf(h.wroteAt, s.now)) {
       const ago = agoOf(h.wroteAt, s.now);
@@ -555,6 +634,8 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
         'history',
         `${youWrote} on ${dayOf(h.wroteAt, s.now)}${aboutPart}${n > 1 ? ` (${plural(n, 'message')} in all)` : ''} and have not heard back${ago ? `; that was ${ago}` : ''}.`,
         55,
+        undefined,
+        { short: `You wrote ${shortDay(h.wroteAt, s.now)}, no reply yet` },
       );
     } else if (h.knownALittle) {
       const what = (h.touches ?? []).filter(Boolean).slice(0, 3);
@@ -566,7 +647,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
           : 'You already know each other a little, from what Orbit has on record.',
         45,
         'tie',
-        { clause: 'already knows you a little' },
+        { clause: 'already knows you a little', short: 'Knows you a little' },
       );
     } else if (h.connectedOn && valid(h.connectedOn)) {
       const d = valid(h.connectedOn)!;
@@ -574,6 +655,8 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
         'history',
         `Connected with you on LinkedIn since ${MONTHS[d.getMonth()]} ${d.getFullYear()}, though you have not written to each other.`,
         30,
+        undefined,
+        { short: `Connected since ${d.getFullYear()}` },
       );
     }
   }
@@ -588,7 +671,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
         `You both work at ${e.name}${e.theirTitle ? `; ${first ?? 'they'} ${first ? 'is' : 'are'} ${withArticle(e.theirTitle)} there` : ''}.`,
         82,
         'goal',
-        { clause: `works at ${e.name} with you` },
+        { clause: `works at ${e.name} with you`, short: `You both work at ${e.name}` },
       );
     else if (e.theirs === 'now')
       say(
@@ -596,7 +679,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
         `Works at ${e.name}${e.theirTitle ? ` as ${withArticle(e.theirTitle)}` : ''}, where you ${mineVerb}${myWhen}.`,
         76,
         'goal',
-        { clause: `works at ${e.name}, where you ${mineVerb}` },
+        { clause: `works at ${e.name}, where you ${mineVerb}`, short: `At ${e.name}, where you ${mineVerb}` },
       );
     else {
       const theirs = [e.theirTitle, e.theirYears].filter(Boolean).join(', ');
@@ -605,7 +688,7 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
         `Also worked at ${e.name}${theirs ? ` (${theirs})` : ''}, where you ${mineVerb}${myWhen}.`,
         72,
         'goal',
-        { clause: `also worked at ${e.name}, where you ${mineVerb}` },
+        { clause: `also worked at ${e.name}, where you ${mineVerb}`, short: `Also worked at ${e.name}` },
       );
     }
   }
@@ -628,10 +711,11 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       : program
         ? `also studied ${program} at ${name}`
         : `also went to ${name}`;
-    if (gradYear && myGradYear) say('school', text, 76, undefined, { clause });
-    else if (program) say('school', text, 75, undefined, { clause });
-    else if (gradYear) say('school', text, 72, undefined, { clause });
-    else if (!alumInField) say('school', text, 70, undefined, { clause });
+    const short = `${schoolShort(name)} alum${gradYear ? `, '${String(gradYear).slice(-2)}` : ''}`;
+    if (gradYear && myGradYear) say('school', text, 76, undefined, { clause, short });
+    else if (program) say('school', text, 75, undefined, { clause, short });
+    else if (gradYear) say('school', text, 72, undefined, { clause, short });
+    else if (!alumInField) say('school', text, 70, undefined, { clause, short });
   }
   if (s.city)
     say(
@@ -642,6 +726,8 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
           ? `Based in ${s.city.name}, where you live now.`
           : `Based in ${s.city.name}, where you are from.`,
       s.city.why === 'target' ? 45 : 35,
+      undefined,
+      { short: `In ${s.city.name}` },
     );
 
   // ---- why now ----
@@ -666,7 +752,15 @@ export function whyThem(s: WhySignals, opts: WhyOptions = {}): WhyReason[] {
       text = `Started ${r.title ? `as ${withArticle(r.title)}` : 'their current role'}${r.company ? ` at ${r.company}` : ''} ${when}.`;
       clause = `started a new role ${when}`;
     }
-    say('role_change', text, 50, undefined, { clause, timely: true });
+    const short =
+      r.promoted && r.title
+        ? `Just promoted`
+        : r.moved && r.company
+          ? r.sameSwitch
+            ? `Made the switch you want`
+            : `New at ${r.company}`
+          : 'New role';
+    say('role_change', text, 50, undefined, { clause, timely: true, short });
   }
 
   const kept = order(out).slice(0, WHY_MAX);
