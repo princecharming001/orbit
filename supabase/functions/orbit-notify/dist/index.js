@@ -468,6 +468,20 @@ ${cta.url}` : spec.text;
   return { subject: spec.subject, html, text };
 }
 
+// supabase/functions/_shared/membership.ts
+var MEMBERSHIP_REQUIRED = "Orbit needs a membership to do this. Become a member to keep going.";
+function isOwnerId(ownerId2, userId) {
+  const owner = ownerId2?.trim().toLowerCase();
+  return !!owner && !!userId && userId.toLowerCase() === owner;
+}
+async function isMember(db2, userId, ownerId2) {
+  if (isOwnerId(ownerId2, userId)) return true;
+  const rows = await db2.sql`
+    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid and revoked_at is null`;
+  return (rows[0]?.n ?? 0) > 0;
+}
+var MEMBER_YES_MS = 5 * 6e4;
+
 // supabase/functions/_shared/session.ts
 import { jwtVerify, SignJWT } from "npm:jose@6.2.12";
 var AUDIENCE = "orbit";
@@ -1462,6 +1476,7 @@ async function sweepOne(deps, db2, userId, now) {
 }
 async function sweep(deps, db2, now) {
   const since = new Date(now.getTime() - WAIT_DAYS * DAY2);
+  const owner = deps.ownerId && /^[0-9a-f-]{36}$/i.test(deps.ownerId.trim()) ? deps.ownerId.trim() : null;
   const users = await db2.sql`
     select u.id from orbit.users u
      where u.deleted_at is null and u.created_at > ${since}
@@ -1470,6 +1485,8 @@ async function sweep(deps, db2, now) {
        and exists (select 1 from orbit.integration_accounts a
                     where a.user_id = u.id and a.status in ('active', 'needs_reauth', 'error')
                       and a.provider in ('google', 'linkedin'))
+       and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
+            or u.id = ${owner}::uuid)
      order by u.created_at desc
      limit ${SWEEP_MAX}`;
   const out = [];
@@ -1506,7 +1523,11 @@ function makeNotifyHandler(deps) {
       if (!deps.sessionSecret) throw new HttpError(503, "unconfigured", "no session secret");
       const cfg = { secret: deps.sessionSecret, now };
       const claims = await verifyBearer(cfg, req.headers.get("authorization"));
-      await checkSession(db2, cfg, claims);
+      const [, member] = await Promise.all([
+        checkSession(db2, cfg, claims),
+        isMember(db2, claims.userId, deps.ownerId)
+      ]);
+      if (!member) throw new HttpError(402, "membership_required", MEMBERSHIP_REQUIRED);
       if (path === "/notify/contact") await saveContact(db2, claims.userId, await readJson(req), now());
       return json(200, await statusOf(deps, db2, claims.userId), h);
     } catch (e) {
@@ -1519,9 +1540,11 @@ function makeNotifyHandler(deps) {
 var env = (name) => Deno.env.get(name) || void 0;
 var dbUrl = env("SUPABASE_DB_URL");
 var db = dbUrl ? connectDb(dbUrl, 3) : void 0;
-var [sessionSecret, cronSecret] = await Promise.all([
+var [sessionSecret, cronSecret, ownerId] = await Promise.all([
   resolveSecret(env, db, "ORBIT_SESSION_SECRET", "orbit_session_secret"),
-  resolveSecret(env, db, "ORBIT_CRON_SECRET", "orbit_cron_secret")
+  resolveSecret(env, db, "ORBIT_CRON_SECRET", "orbit_cron_secret"),
+  // the owner is always a member (a function secret, else the copy in orbit_private.secrets)
+  providerSecret(env, db, "ORBIT_OWNER_ID")
 ]);
 var appUrl = env("ORBIT_APP_URL") ?? "https://tryorbit.today";
 Deno.serve(
@@ -1530,6 +1553,7 @@ Deno.serve(
     origins: originPolicy(appUrl),
     sessionSecret,
     cronSecret,
+    ownerId,
     // read on each use: a key saved in orbit_private.secrets later works without a redeploy
     secret: (name) => providerSecret(env, db, name),
     appUrl,

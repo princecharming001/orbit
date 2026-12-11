@@ -18,7 +18,8 @@ import {
   connectorFailure,
   isUnconfigured,
 } from './connectorOutcome';
-import { UNCONFIGURED_PROXY } from './unipile';
+import { freshAccessToken } from './orbitApi';
+import { memberRefusal, UNCONFIGURED_PROXY } from './unipile';
 
 let override: string | null | undefined;
 
@@ -82,9 +83,10 @@ export function checkVillage(
       return 'unconfigured';
     }
     try {
+      const session = await freshAccessToken();
       const res = await (opts.fetch ?? fetch)(`${base}/paths`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...(session ? { 'x-orbit-session': session } : {}) },
         body: '{}',
       });
       const h: VillageHealth = isUnconfigured(res) ? 'unconfigured' : res.ok ? 'ready' : 'error';
@@ -173,9 +175,11 @@ export async function villageLookup(
   const onAbort = () => ctrl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    // the proxy serves signed-in members only: the student's Orbit session goes with the call
+    const session = await freshAccessToken();
     const res = await doFetch(`${base}/paths`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(session ? { 'x-orbit-session': session } : {}) },
       body: JSON.stringify({
         name: target.name,
         company: target.company,
@@ -187,6 +191,8 @@ export async function villageLookup(
       setHealth('unconfigured');
       return connectorFailure('unconfigured', VILLAGE_NOT_SET_UP, res.status);
     }
+    const member = memberRefusal(res);
+    if (member) return connectorFailure('error', member, res.status);
     if (!res.ok) {
       setHealth('error');
       return connectorFailure('error', `Village did not answer (${res.status}).`, res.status);

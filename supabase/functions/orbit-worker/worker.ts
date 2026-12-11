@@ -9,12 +9,15 @@
  * An attempt is a run that started (a row in orbit.job_runs), not a read: a message read and handed back unrun (no
  * time left, or the tick's heavy job already ran) has lost nothing. Kinds that later phases implement throw
  * NotImplemented, and a handler whose provider is not configured or connected throws JobSkipped: those messages are
- * dropped as `skipped`, never retried. Every run is a row in orbit.job_runs.
+ * dropped as `skipped`, never retried. A student's job is dropped as `skipped` (`not_member`) before it runs when the
+ * student is not a member (_shared/membership.ts), unless its kind is in WITHOUT_MEMBERSHIP. Every run is a row in
+ * orbit.job_runs.
  */
 
 import { isUuid, timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import { HttpError, json, type Logger, silentLogger, unconfigured } from '../_shared/http.ts';
+import { isOwnerId } from '../_shared/membership.ts';
 import { isPaidError } from '../_shared/paid.ts';
 import { KIND_QUEUE, QUEUES, type Queue, type QueueName, sqlQueue } from '../_shared/queue.ts';
 import type { AgentConfig } from '../_shared/services.ts';
@@ -218,7 +221,16 @@ export interface WorkerDeps {
   clock?: () => number;
   now?: () => Date;
   log?: Logger;
+  /** ORBIT_OWNER_ID: the owner is always a member, with or without a membership row */
+  ownerId?: string;
 }
+
+/**
+ * The student-scoped kinds that still run for someone without a membership. Only clean-up that takes data away and
+ * costs nothing: what a friend shares with them recomputed after a friendship ends (/friends/end is free), and a
+ * source switched off (PUT /sources/:source is free). Everything else of a student's is paid work and is skipped.
+ */
+export const WITHOUT_MEMBERSHIP: ReadonlySet<string> = new Set(['friend_shares_refresh', 'sources.switch']);
 
 export interface TickSummary {
   processed: number;
@@ -390,11 +402,22 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
       }
     }
     if (m.userId) {
-      const live =
-        await db.sql`select 1 from orbit.users where id = ${m.userId}::uuid and deleted_at is null`;
-      if (!live.length) {
+      // the student is still here, and a member: someone who has not paid (or whose payment was taken back) gets no
+      // background work, whatever queued it (a cron, an older sign-in). Dropped as skipped, never retried or
+      // dead-lettered; a job queued again once they are a member runs as usual (only 'ok' runs dedupe).
+      const [who] = await db.sql<{ member: boolean }>`
+        select exists (select 1 from orbit.memberships ms
+                        where ms.user_id = u.id and ms.revoked_at is null) as member
+          from orbit.users u where u.id = ${m.userId}::uuid and u.deleted_at is null`;
+      if (!who) {
         await queue.delete(q, msgId);
         await record('skipped', 'user_gone');
+        s.skipped++;
+        return;
+      }
+      if (!who.member && !isOwnerId(deps.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
+        await queue.delete(q, msgId);
+        await record('skipped', 'not_member');
         s.skipped++;
         return;
       }

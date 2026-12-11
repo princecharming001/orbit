@@ -1,3 +1,4 @@
+import { cachedMember, postgrestMember } from '../_shared/membership.ts';
 import {
   defaultOrigins,
   makeHandler,
@@ -11,6 +12,8 @@ import {
 
 const url = Deno.env.get('SUPABASE_URL') ?? '';
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+// the owner's user id: a function secret, else the copy in the secrets table
+const ownerId = Deno.env.get('ORBIT_OWNER_ID') || postgrestSecret(url, serviceKey, 'ORBIT_OWNER_ID');
 const num = (name: string, fallback: number) => {
   const v = Number(Deno.env.get(name));
   return Number.isFinite(v) && v > 0 ? v : fallback;
@@ -34,9 +37,11 @@ Deno.serve(
     // $10 of Claude a calendar month per signed-in student, chat and server work together; set ORBIT_USER_MONTHLY_USD
     monthlyUsd: num('ORBIT_USER_MONTHLY_USD', 10),
     // the owner tests on the live site: no monthly allowance (a function secret, else the copy in the secrets table)
-    ownerId: Deno.env.get('ORBIT_OWNER_ID') || postgrestSecret(url, serviceKey, 'ORBIT_OWNER_ID'),
+    ownerId,
     // the key orbit-api signs sessions with: a function secret, else the copy in Vault (where it lives today)
     sessionSecret: Deno.env.get('ORBIT_SESSION_SECRET') || postgrestSessionSecret(url, serviceKey),
+    // a signed-in student without a membership gets no Claude (public.orbit_is_member; a yes is kept five minutes)
+    member: cachedMember(postgrestMember(url, serviceKey, ownerId)),
     // orbit_private.provider_switches: the anthropic row off pauses the shared access within five minutes
     enabled: postgrestEnabled(url, serviceKey, 'anthropic'),
     usage: postgrestUsage(url, serviceKey),

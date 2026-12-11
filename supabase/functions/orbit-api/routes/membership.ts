@@ -5,17 +5,20 @@
  *   /membership/code   {code} → {member: true}, 400 `bad_code`, or 429 `too_many_tries` after five tries in an hour
  *
  * The owner is always a member. A membership a refund or a dispute took back (revoked_at, set by the Stripe webhook)
- * does not count. orbit-api refuses its paid routes to anyone else (api.ts, FREE_ROUTES).
+ * does not count. orbit-api refuses its paid routes to anyone else (api.ts, FREE_ROUTES), and the other functions and
+ * the worker do the same (_shared/membership.ts). A code accepted starts the first import of the student's mail
+ * (_shared/firstImport.ts), which sign-in no longer starts for someone who is not a member.
  *
  * The code is checked here, never in the browser, and nothing about it is in the source: the codes accepted are the
  * ORBIT_WAIVER_CODE_HASH secret (a function secret, else the Vault entry orbit_waiver_code_hash), one or more
  * "<salt>:<hash>" entries split by commas, where hash is the hex HMAC-SHA256 of the code (trimmed, upper-cased) keyed
  * with the salt. scripts/waiver-code-hash.mjs makes an entry for a new code. With no secret, no code is accepted.
  */
+import { queueFirstImport } from '../../_shared/firstImport.ts';
 import { HttpError, json } from '../../_shared/http.ts';
+import { isMember as memberInDb } from '../../_shared/membership.ts';
 import { resolveSecret } from '../../_shared/secrets.ts';
 import type { Ctx, Route } from '../api.ts';
-import { isOwner } from './admin.ts';
 import { body } from './body.ts';
 
 /** Stripe's page for the $30 membership (Orbit membership, a one-time price). */
@@ -69,11 +72,9 @@ async function codeAccepted(ctx: Ctx, code: string): Promise<boolean> {
   return ok;
 }
 
-export async function isMember(ctx: Pick<Ctx, 'db' | 'env' | 'userId'>, userId: string): Promise<boolean> {
-  if (isOwner(ctx)) return true;
-  const rows = await ctx.db.sql<{ n: number }>`
-    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid and revoked_at is null`;
-  return (rows[0]?.n ?? 0) > 0;
+/** Whether the student is a member (_shared/membership.ts: a membership not taken back, or the owner). */
+export function isMember(ctx: Pick<Ctx, 'db' | 'env'>, userId: string): Promise<boolean> {
+  return memberInDb(ctx.db, userId, ctx.env.ownerId);
 }
 
 async function status(ctx: Ctx): Promise<Response> {
@@ -120,6 +121,8 @@ async function redeem(ctx: Ctx): Promise<Response> {
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
     on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null
       where orbit.memberships.revoked_at is not null`;
+  // the first import of their mail starts now that they are a member, not when they signed in
+  await queueFirstImport(ctx.db, userId).catch(() => false);
   return json(200, { member: true });
 }
 

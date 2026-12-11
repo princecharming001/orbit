@@ -8,6 +8,8 @@
  *                                                 with no account comes back with #error=signups_closed and the
  *                                                 sentence to show in `message`; nothing is stored for them, and
  *                                                 people who already have an account sign in as usual.
+ *                                                 The first import of their mail is queued here only for a member;
+ *                                                 for anyone else it starts when they become one.
  *   POST /auth/session {code}                   → {accessToken, refreshToken, expiresAt, user, isOwner, features}
  *   POST /auth/refresh {refreshToken}           → a rotated pair
  *   POST /auth/logout {refreshToken?}           → revokes this session
@@ -18,6 +20,7 @@ import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
 import { randomToken } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import { featuresShownTo } from '../_shared/features.ts';
+import { queueFirstImport } from '../_shared/firstImport.ts';
 import {
   authUrl,
   exchangeCode,
@@ -27,8 +30,8 @@ import {
   verifyIdToken,
 } from '../_shared/google.ts';
 import { badRequest, json, readJson, redirect, unauthorized } from '../_shared/http.ts';
+import { isMember } from '../_shared/membership.ts';
 import { localhostAllowed } from '../_shared/origins.ts';
-import { sqlQueue } from '../_shared/queue.ts';
 import {
   createLoginCode,
   createSession,
@@ -121,13 +124,10 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
       upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens.refresh_token }),
     );
     if (!userId) return done(back, { error: 'account_deleted' });
-    if (scopes.some((s) => s.endsWith('gmail.readonly')))
-      await sqlQueue(ctx.db).enqueue({
-        kind: 'sync.gmail.backfill',
-        userId,
-        payload: { phase: 'recent' },
-        dedupeKey: `gmail-backfill:${userId}:recent`,
-      });
+    // the first import of their mail starts only for a member; someone who has not paid yet gets it when they do
+    // (a code accepted, a checkout completed: _shared/firstImport.ts)
+    if (scopes.some((s) => s.endsWith('gmail.readonly')) && (await isMember(ctx.db, userId, ctx.env.ownerId)))
+      await queueFirstImport(ctx.db, userId);
     const loginCode = await createLoginCode(ctx.db, userId, ctx.now());
     return done(back, { code: loginCode });
   } catch (e) {

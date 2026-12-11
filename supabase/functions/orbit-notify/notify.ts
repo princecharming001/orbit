@@ -1,6 +1,9 @@
 /**
  * orbit-notify (plan 40): is Orbit ready yet, and telling the student when it is.
  *
+ * The student routes are a member's (402 `membership_required` otherwise, _shared/membership.ts), and the sweep looks
+ * only at members.
+ *
  *   POST /notify/status   (signed in)  readiness worked out here with @orbit/core's readiness(), the student's contact
  *                                      row, and whether email and texting are set up
  *   POST /notify/contact  (signed in)  { phone?, country?, emailOn?, smsOn? }: a number is checked and kept as E.164
@@ -18,6 +21,7 @@ import { timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import { type RenderedEmail, renderEmail } from '../_shared/email/layout.ts';
 import { corsHeaders, errorResponse, HttpError, json, preflight, readJson } from '../_shared/http.ts';
+import { isMember, MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
 import type { QueueName } from '../_shared/queue.ts';
 import { checkSession, type SessionConfig, verifyBearer } from '../_shared/session.ts';
 import { NO_SOURCES } from '../_shared/sources/states.ts';
@@ -27,6 +31,8 @@ export interface NotifyDeps {
   origins: (origin: string) => boolean;
   sessionSecret?: string;
   cronSecret?: string;
+  /** ORBIT_OWNER_ID: the owner is always a member */
+  ownerId?: string;
   /** read when needed, so a key saved later works without a redeploy */
   secret: (name: string) => Promise<string | undefined>;
   appUrl: string;
@@ -484,6 +490,8 @@ export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Da
 
 export async function sweep(deps: NotifyDeps, db: Db, now: Date) {
   const since = new Date(now.getTime() - WAIT_DAYS * DAY);
+  // members only: nobody without a membership is emailed or texted (the owner always is one)
+  const owner = deps.ownerId && /^[0-9a-f-]{36}$/i.test(deps.ownerId.trim()) ? deps.ownerId.trim() : null;
   const users = await db.sql<{ id: string }>`
     select u.id from orbit.users u
      where u.deleted_at is null and u.created_at > ${since}
@@ -492,6 +500,8 @@ export async function sweep(deps: NotifyDeps, db: Db, now: Date) {
        and exists (select 1 from orbit.integration_accounts a
                     where a.user_id = u.id and a.status in ('active', 'needs_reauth', 'error')
                       and a.provider in ('google', 'linkedin'))
+       and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
+            or u.id = ${owner}::uuid)
      order by u.created_at desc
      limit ${SWEEP_MAX}`;
   const out = [];
@@ -533,7 +543,12 @@ export function makeNotifyHandler(deps: NotifyDeps): (req: Request) => Promise<R
       if (!deps.sessionSecret) throw new HttpError(503, 'unconfigured', 'no session secret');
       const cfg: SessionConfig = { secret: deps.sessionSecret, now };
       const claims = await verifyBearer(cfg, req.headers.get('authorization'));
-      await checkSession(db, cfg, claims);
+      const [, member] = await Promise.all([
+        checkSession(db, cfg, claims),
+        isMember(db, claims.userId, deps.ownerId),
+      ]);
+      // readiness and "Orbit is ready" are a member's: the first import starts only once they are one
+      if (!member) throw new HttpError(402, 'membership_required', MEMBERSHIP_REQUIRED);
       if (path === '/notify/contact') await saveContact(db, claims.userId, await readJson(req), now());
       return json(200, await statusOf(deps, db, claims.userId), h);
     } catch (e) {

@@ -1,9 +1,10 @@
 import { linkedBrowserKept, postgrestLinkCreated } from '../_shared/accountToken.ts';
 import { connectDb } from '../_shared/db.ts';
+import { cachedMember, postgrestMember } from '../_shared/membership.ts';
 import { createExa } from '../_shared/providers/exa';
 import { createParallelSearch, createSerperSearch } from '../_shared/providers/webSearch';
 import { postgrestSharedCache } from '../_shared/research/web';
-import { postgrestSecret } from '../orbit-claude/proxy.ts';
+import { postgrestSecret, postgrestSessionSecret } from '../orbit-claude/proxy.ts';
 import { defaultOrigins, makeHandler, postgrestStore, postgrestTake } from './research.ts';
 
 const url = Deno.env.get('SUPABASE_URL') ?? '';
@@ -40,9 +41,16 @@ const engines = [
 ].filter((e) => e.configured);
 
 // without the project's address and service key the function answers "unconfigured" (no signing key)
+// members only: the student's session, checked with the key orbit-api signs it with, and their membership
+const ownerId = await providerSecret('ORBIT_OWNER_ID');
+
 Deno.serve(
   makeHandler({
     origins: defaultOrigins,
+    members: {
+      sessionSecret: Deno.env.get('ORBIT_SESSION_SECRET') || postgrestSessionSecret(url, serviceKey),
+      member: cachedMember(postgrestMember(url, serviceKey, ownerId)),
+    },
     // account tokens are signed by orbit-connectors with the service role key, which never leaves the server
     signingKey: serviceKey || undefined,
     // first-version account tokens open research only for accounts a browser linked (Orbit's record of its sign-ins)

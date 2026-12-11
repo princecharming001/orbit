@@ -42,6 +42,7 @@ import {
 } from '@orbit/core';
 import { draftPlaybookFor } from '../engine/draftKnowledge';
 import { z } from '../zod';
+import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
 import { currentAccessToken } from './orbitApi';
 import {
   dailyLlmCaps,
@@ -209,6 +210,11 @@ export function toLlmError(e: unknown): LlmError {
   if (e instanceof APIUserAbortError) return new LlmError('aborted', 'Stopped.', detail);
   // Orbit's shared access marks its own refusals; a daily limit or a missing server key pauses it on this device
   const shared = e instanceof APIError ? e.headers?.get('x-orbit-limit') : undefined;
+  // a signed-in student without a membership: no Claude, and the app opens the pay step
+  if (shared === 'membership') {
+    announceMembershipRequired();
+    return new LlmError('shared_limit', MEMBERSHIP_REQUIRED_TEXT, detail);
+  }
   // one kind of call (resumes) used its own daily count: the chat carries on
   if (shared === 'call')
     return new LlmError('shared_limit', "Orbit's shared Claude has done enough of this for today.", detail);

@@ -20,6 +20,8 @@ import {
   connectorFailure,
   isUnconfigured,
 } from './connectorOutcome';
+import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
+import { freshAccessToken } from './orbitApi';
 
 let override: string | null | undefined;
 
@@ -100,14 +102,18 @@ async function call<T>(path: string, body: unknown, opts: CallOpts = {}): Promis
   const onAbort = () => ctrl.abort();
   opts.signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    // the proxy serves signed-in members only: the student's Orbit session goes with every call
+    const session = await freshAccessToken();
     const res = await doFetch(`${base}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(session ? { 'x-orbit-session': session } : {}) },
       body: JSON.stringify(body ?? {}),
       signal: ctrl.signal,
     });
     if (isUnconfigured(res))
       return connectorFailure('unconfigured', 'Live LinkedIn is not switched on yet.', res.status);
+    const member = memberRefusal(res);
+    if (member) return connectorFailure('error', member, res.status);
     // Orbit's server refused this browser for the account (not LinkedIn failing): say what puts it right
     if (res.status === 403) return connectorFailure('error', LINKEDIN_NOT_CONFIRMED, res.status);
     if (!res.ok) return connectorFailure('error', `LinkedIn did not answer (${res.status}).`, res.status);
@@ -120,6 +126,19 @@ async function call<T>(path: string, body: unknown, opts: CallOpts = {}): Promis
     clearTimeout(timer);
     opts.signal?.removeEventListener('abort', onAbort);
   }
+}
+
+/**
+ * Why Orbit's server refused for want of a membership (402: the app opens the pay step) or a session (401), else
+ * undefined.
+ */
+export function memberRefusal(res: Response): string | undefined {
+  if (res.status === 402) {
+    announceMembershipRequired();
+    return MEMBERSHIP_REQUIRED_TEXT;
+  }
+  if (res.status === 401) return 'Sign in to Orbit to use this.';
+  return undefined;
 }
 
 /** The same proxy call, for the enrichment routes (integrations/enrichmentProxy.ts). */

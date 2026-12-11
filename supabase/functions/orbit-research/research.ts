@@ -9,9 +9,10 @@
  *   /status   { accountId, token } → this month's allowance and which web search is set up
  *   /remove   { name, linkedinUrl?, email?, company? } → the public "remove me" page: Orbit never researches them again
  *
- * Who may use it: the browser holding the account token orbit-connectors' /connect/status handed out for a connected
- * LinkedIn account (an HMAC of the account id with the service role key, so the token is the server's record of the
- * connection). The allowance is counted per that account: 15 different people a month until raised
+ * Who may use it: a signed-in member (the student's Orbit session in `x-orbit-session`, _shared/membership.ts; 402
+ * `membership_required` without a membership), from the browser holding the account token orbit-connectors'
+ * /connect/status handed out for a connected LinkedIn account (an HMAC of the account id with the service role key, so
+ * the token is the server's record of the connection). The allowance is counted per that account: 15 different people a month until raised
  * (ORBIT_RESEARCH_PER_MONTH), separate from the chat's budget. Asking again about the same person that month (a retry
  * after a timeout, Go deeper) is not counted again. Each call is also held to a dollar cap ($0.30 quick, $0.50 for
  * quick and deeper together), a global daily dollar cap across every student (ORBIT_RESEARCH_USD_PER_DAY, $40), and
@@ -28,6 +29,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { accountTokenOk } from '../_shared/accountToken.ts';
 import { makeClaude } from '../_shared/claude.ts';
 import type { Db } from '../_shared/db.ts';
+import { MEMBERSHIP_REQUIRED, type MemberGate, requestMember } from '../_shared/membership.ts';
 import { clientIp, defaultOrigins } from '../_shared/origins.ts';
 import type { Exa } from '../_shared/providers/exa';
 import type { SearchEngine } from '../_shared/providers/webSearch';
@@ -86,6 +88,12 @@ export interface RunRow {
 
 export interface ResearchDeps {
   origins: (origin: string) => boolean;
+  /**
+   * Members only (_shared/membership.ts): set, /quick, /deeper and /status need the student's Orbit session
+   * (`x-orbit-session`) and a membership, else 401 `signed_out` or 402 `membership_required` before anything is spent.
+   * /remove stays public. Unset (tests, a copy without accounts), nobody is asked.
+   */
+  members?: MemberGate;
   /** verifies account tokens (the service role key in production); without it every research call is refused */
   signingKey?: string;
   /** whether an account was linked through /connect/start (first-version tokens open only those); without it, none */
@@ -439,6 +447,26 @@ export function makeHandler(deps: ResearchDeps): (req: Request) => Promise<Respo
     }
 
     if (path === '/remove') return removeRoute(deps, body, h);
+
+    // a signed-in member only: someone who has not paid gets no research
+    if (deps.members) {
+      const v = await requestMember(req, deps.members, t);
+      if (!v.ok)
+        return json(
+          v.status,
+          {
+            ok: false,
+            reason: v.code,
+            message:
+              v.code === 'membership_required'
+                ? MEMBERSHIP_REQUIRED
+                : v.code === 'signed_out'
+                  ? 'Sign in to Orbit to research people.'
+                  : 'Research is unavailable right now.',
+          },
+          h,
+        );
+    }
 
     const accountId = str(body.accountId, 200) ?? '';
     if (

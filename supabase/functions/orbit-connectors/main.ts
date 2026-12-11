@@ -1,4 +1,6 @@
+import { cachedMember, postgrestMember } from '../_shared/membership.ts';
 import { postgrestPostingCache } from '../_shared/postings.ts';
+import { postgrestSessionSecret } from '../orbit-claude/proxy.ts';
 import {
   defaultOrigins,
   makeHandler,
@@ -69,6 +71,14 @@ const [exaKey, firecrawlKey, apolloKey, pdlKey, anthropicKey] = await Promise.al
   providerSecret('ORBIT_ANTHROPIC_API_KEY'),
 ]);
 
+// members only: the student's Orbit session is checked with the key orbit-api signs it with (a function secret, else
+// Vault), and their membership through public.orbit_is_member; the owner always is one
+const ownerId = await providerSecret('ORBIT_OWNER_ID');
+const members = {
+  sessionSecret: Deno.env.get('ORBIT_SESSION_SECRET') || postgrestSessionSecret(url, serviceKey),
+  member: cachedMember(postgrestMember(url, serviceKey, ownerId)),
+};
+
 const num = (name: string, fallback: number) => {
   const v = Number(Deno.env.get(name));
   return Number.isFinite(v) && v > 0 ? v : fallback;
@@ -88,6 +98,8 @@ Deno.serve(
       ? { externalUserId: villageExternalUser || 'orbit-local', email: villageEmail }
       : undefined,
     origins: defaultOrigins,
+    // every route but /providers and Unipile's /connect/notify is a signed-in member's
+    members,
     // the owner's stop button for every send (Settings, Launch): off, /send sends nothing; read every 30 seconds
     sendsOn: url && serviceKey ? postgrestSwitchOn(url, serviceKey, 'sends') : undefined,
     // per-visitor counters in the shared store orbit-claude uses; in memory when it is not reachable from here

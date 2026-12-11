@@ -8,6 +8,8 @@
  * The sample student never reaches this file (engine/deepResearch.ts answers it with sample briefs).
  */
 import { automationOverride } from './connectorOutcome';
+import { announceMembershipRequired } from './membershipRequired';
+import { freshAccessToken } from './orbitApi';
 
 let override: string | null | undefined;
 
@@ -76,7 +78,10 @@ export type ResearchFailureReason =
   | 'bad_request'
   | 'timeout'
   | 'error'
-  | 'unavailable';
+  | 'unavailable'
+  /** Orbit's server needs the student signed in, and a member */
+  | 'signed_out'
+  | 'membership_required';
 
 export type ResearchOutcome<T> =
   | { ok: true; value: T }
@@ -105,9 +110,12 @@ async function post<T>(
     ctrl.abort();
   }, opts.timeoutMs ?? 20_000);
   try {
+    // research is for signed-in members only: the student's Orbit session goes with every call (not /remove's, which
+    // is public and needs none)
+    const session = path === '/remove' ? undefined : await freshAccessToken();
     const res = await doFetch(`${base}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(session ? { 'x-orbit-session': session } : {}) },
       body: JSON.stringify(body ?? {}),
       signal: ctrl.signal,
     });
@@ -121,6 +129,8 @@ async function post<T>(
       return { ok: false, reason: 'unconfigured', message: 'Deep research is not switched on yet.' };
     if (json.ok === false) {
       const reason = String(json.reason ?? 'error') as ResearchFailureReason;
+      // no membership: the app opens the pay step
+      if (reason === 'membership_required') announceMembershipRequired();
       return {
         ok: false,
         reason,

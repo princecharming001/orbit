@@ -902,6 +902,19 @@ export function currentAccessToken(): string | undefined {
     : undefined;
 }
 
+/**
+ * The access token for a call to one of Orbit's other functions (orbit-connectors, orbit-research), refreshed first
+ * when it is about to expire: they serve signed-in members only (x-orbit-session). Undefined when not signed in or the
+ * refresh did not get through.
+ */
+export async function freshAccessToken(): Promise<string | undefined> {
+  if (!isAccountMode()) return undefined;
+  await loadSession();
+  if (!isSignedIn()) return undefined;
+  if (!fresh(tokens)) await refreshSession();
+  return currentAccessToken();
+}
+
 export function isSignedIn(): boolean {
   return isAccountMode() && !!(tokens.refreshToken || tokens.accessToken);
 }

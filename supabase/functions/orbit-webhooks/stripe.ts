@@ -8,6 +8,7 @@
  * timestamp no more than five minutes off.
  */
 import type { Db } from '../_shared/db.ts';
+import { queueFirstImport } from '../_shared/firstImport.ts';
 
 /** The membership's payment link: the Stripe account sells other things too, and those checkouts are not Orbit's. */
 export const MEMBERSHIP_LINK = 'plink_1UkuMkI5fNe0X1aoNm5dhu6P';
@@ -100,7 +101,10 @@ async function paymentEvent(db: Db, event: StripeEvent): Promise<{ userId: strin
   const rows = await db.sql<{ user_id: string }>`
     update orbit.memberships set revoked_at = null, revoked_reason = null
      where stripe_payment_intent = ${pi} and revoked_reason = 'disputed' returning user_id::text`;
-  return rows[0] ? { userId: rows[0].user_id, result: 'restored' } : { userId: null, result: 'unchanged' };
+  if (!rows[0]) return { userId: null, result: 'unchanged' };
+  // a member again: the first import of their mail, if it never ran (the job does nothing once it is complete)
+  await queueFirstImport(db, rows[0].user_id);
+  return { userId: rows[0].user_id, result: 'restored' };
 }
 
 /**
@@ -140,5 +144,7 @@ export async function stripeEvent(
           stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
           revoked_at = null, revoked_reason = null
       where orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null`;
+  // the first import of their mail starts now that they are a member, not when they signed in
+  await queueFirstImport(db, userId);
   return { userId, result: 'member' };
 }

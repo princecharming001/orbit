@@ -32,13 +32,17 @@
  * - `GET .../warm`: wakes the function and loads its cached settings while the student is still typing, so the first
  *   message does not wait for them; it answers 204 and calls nothing upstream
  *
+ * - a membership: a signed-in student without one (no payment, no code, or one a refund took back) is answered 402
+ *   `x-orbit-limit: membership` (`membership_required`) and nothing is forwarded (`member`, _shared/membership.ts)
+ *
  * Responses, including the SSE stream, pass through unchanged. Kept free of Deno APIs so it runs under Node tests.
  */
 
+import { MEMBERSHIP_REQUIRED, type MemberLookup, verifyOrbitSession } from '../_shared/membership.ts';
 import { clientIp, defaultOrigins } from '../_shared/origins.ts';
 import { costUsd, PRICES, type Usage, WEB_SEARCH_USD } from '../_shared/prices.ts';
 
-export { clientIp, defaultOrigins };
+export { clientIp, defaultOrigins, verifyOrbitSession };
 
 export const UPSTREAM = 'https://api.anthropic.com/v1/messages';
 export const ALLOWED_MODELS = new Set(['claude-opus-5-5']);
@@ -183,6 +187,12 @@ export interface ProxyDeps {
   ownerId?: string | (() => Promise<string | undefined>);
   /** ORBIT_SESSION_SECRET, to recognise a signed-in user's access token (or a lookup for it, cached by the caller) */
   sessionSecret?: string | (() => Promise<string | undefined>);
+  /**
+   * Whether a signed-in user is a member (_shared/membership.ts). Set, a signed-in user without a membership is
+   * answered 402 `x-orbit-limit: membership` and nothing is forwarded; unset (a copy without accounts, tests), no one is
+   * asked
+   */
+  member?: MemberLookup;
   /** whether Orbit's Anthropic access is switched on (orbit_private.provider_switches); absent means on */
   enabled?: () => Promise<boolean>;
   /** records one usage row per answer; absent means nothing is recorded */
@@ -367,65 +377,7 @@ export function buckets(
   return out;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLIENT_ID = /^[A-Za-z0-9_-]{16,64}$/;
-
-function b64urlBytes(s: string): Uint8Array | undefined {
-  try {
-    const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
-    return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-  } catch {
-    return undefined;
-  }
-}
-
-/** The HMAC key the way orbit-api signs with it: base64 of 32+ bytes as bytes, anything else as UTF-8. */
-function sessionKeyBytes(secret: string): Uint8Array {
-  const t = secret.trim();
-  if (/^[A-Za-z0-9+/=_-]+$/.test(t)) {
-    const decoded = b64urlBytes(t.replace(/=+$/, ''));
-    if (decoded && decoded.length >= 32) return decoded;
-  }
-  return new TextEncoder().encode(secret);
-}
-
-/** The user id in a valid Orbit access token (HS256, audience "orbit", not expired), else undefined. */
-export async function verifyOrbitSession(
-  token: string,
-  secret: string,
-  now = new Date(),
-): Promise<string | undefined> {
-  const parts = token.split('.');
-  if (parts.length !== 3 || secret.trim().length < 32) return undefined;
-  const [h, p, sig] = parts as [string, string, string];
-  try {
-    const header = JSON.parse(new TextDecoder().decode(b64urlBytes(h)));
-    if (header?.alg !== 'HS256') return undefined;
-    const key = await crypto.subtle.importKey(
-      'raw',
-      sessionKeyBytes(secret) as BufferSource,
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify'],
-    );
-    const sigBytes = b64urlBytes(sig);
-    if (!sigBytes) return undefined;
-    const ok = await crypto.subtle.verify(
-      'HMAC',
-      key,
-      sigBytes as BufferSource,
-      new TextEncoder().encode(`${h}.${p}`),
-    );
-    if (!ok) return undefined;
-    const claims = JSON.parse(new TextDecoder().decode(b64urlBytes(p)));
-    const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (!aud.includes('orbit')) return undefined;
-    if (typeof claims.exp !== 'number' || claims.exp * 1000 <= now.getTime()) return undefined;
-    return typeof claims.sub === 'string' && UUID.test(claims.sub) ? claims.sub.toLowerCase() : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** Whose spend a request counts toward: the signed-in user, else this browser, else the hashed IP. */
 export async function subjectOf(
@@ -719,6 +671,21 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
     // own as well, in requests and in dollars
     const who = await subjectOf(req, visitor, sessionSecret, now());
     const signedIn = who.startsWith('user:');
+    // a signed-in student who has not paid (or whose payment was taken back) gets no Claude: the app sends them to the
+    // pay step. A lookup that fails refuses too, never lets them through
+    if (signedIn && deps.member) {
+      let member = false;
+      try {
+        member = await deps.member(who.slice('user:'.length));
+      } catch {
+        return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
+      }
+      if (!member)
+        return apiError(402, 'membership_required', MEMBERSHIP_REQUIRED, h, {
+          'x-orbit-limit': 'membership',
+          'x-should-retry': 'false',
+        });
+    }
     // the per-user dollar cap for the day: counted before the call, charged as the answer streams back
     const day = now().toISOString().slice(0, 10);
     const subject = `${who}:${day}`;

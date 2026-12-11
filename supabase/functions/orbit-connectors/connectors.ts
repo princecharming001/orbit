@@ -33,6 +33,10 @@
  * stay for what the student opens, so "who knows them" is never refused because the network was being filled in.
  * /ledger reports the day's use without counting anything. Sends keep their own bucket.
  *
+ * Every route but /providers and /connect/notify is a signed-in member's (`members`, _shared/membership.ts): the browser
+ * sends the student's Orbit session as `x-orbit-session`, and without a membership the answer is 402
+ * `membership_required` before any provider is reached.
+ *
  * A route whose provider key is not set returns 503 with x-orbit-connector: unconfigured, so the app shows the
  * CSV fallback (or its own graph) instead. Pasting the key as a function secret turns it on with no redeploy of
  * the app. The exact upstream request and response mapping lives in the adapter functions, so a live test with real
@@ -55,6 +59,7 @@ import {
   type TargetVerdict,
   targetVerdict,
 } from '../_shared/linkedinTargets.ts';
+import { MEMBERSHIP_REQUIRED, type MemberGate, requestMember } from '../_shared/membership.ts';
 import { clientIp, defaultOrigins } from '../_shared/origins.ts';
 import { type PostingDeps, readPosting } from '../_shared/postings.ts';
 import { EXA_SEARCH_USD } from '../_shared/providers/exa.ts';
@@ -131,6 +136,12 @@ export interface Take {
 }
 
 export interface ConnectorDeps {
+  /**
+   * Members only (_shared/membership.ts): set, every route but /providers and Unipile's /connect/notify needs the
+   * student's Orbit session (`x-orbit-session`) and a membership; without one it answers 401 `signed_out` or 402
+   * `membership_required` and reaches no provider. Unset (tests, a copy without accounts), nobody is asked.
+   */
+  members?: MemberGate;
   /**
    * whether the owner's `sends` stop button is on (orbit_private.provider_switches, _shared/switches.ts): while it
    * is off /send sends nothing and says so. Absent, or a store that cannot answer, means on
@@ -928,6 +939,13 @@ function cors(origin: string | null, allowed: boolean): Record<string, string> {
   };
 }
 
+/** What a request refused for want of a session or a membership says. */
+const MEMBER_WORDS: Record<'signed_out' | 'membership_required' | 'unavailable', string> = {
+  signed_out: 'Sign in to Orbit to use this.',
+  membership_required: MEMBERSHIP_REQUIRED,
+  unavailable: 'unavailable right now',
+};
+
 function json(status: number, body: unknown, headers: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -1080,6 +1098,11 @@ export function makeHandler(deps: ConnectorDeps): (req: Request) => Promise<Resp
     if (!isVillage && !isEnrich && !isPosting && !UNIPILE_ROUTES.has(path))
       return json(404, { error: 'no such route' }, h);
     if (path === '/providers') return json(200, providerStatus(deps), h);
+    // a signed-in member only: someone who has not paid gets no LinkedIn, no lookups and no warm paths
+    if (deps.members) {
+      const v = await requestMember(req, deps.members, now());
+      if (!v.ok) return json(v.status, { error: MEMBER_WORDS[v.code], code: v.code }, h);
+    }
     if (isVillage && (!deps.villageKey || !deps.villageBase || !deps.villageUser?.email))
       return unconfigured(h);
     if (!isVillage && !isEnrich && !isPosting && (!deps.unipileKey || !deps.unipileBase))

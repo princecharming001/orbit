@@ -123,6 +123,117 @@ function connectDb(url2, max = 4) {
   return wrapPostgres(sql, false);
 }
 
+// supabase/functions/_shared/membership.ts
+var MEMBERSHIP_REQUIRED = "Orbit needs a membership to do this. Become a member to keep going.";
+function isOwnerId(ownerId2, userId) {
+  const owner = ownerId2?.trim().toLowerCase();
+  return !!owner && !!userId && userId.toLowerCase() === owner;
+}
+function postgrestMember(url2, serviceKey2, ownerId2, doFetch = fetch) {
+  return async (userId) => {
+    const owner = typeof ownerId2 === "function" ? await ownerId2().catch(() => void 0) : ownerId2;
+    if (isOwnerId(owner, userId)) return true;
+    const r = await doFetch(`${url2}/rest/v1/rpc/orbit_is_member`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        apikey: serviceKey2,
+        Authorization: `Bearer ${serviceKey2}`
+      },
+      body: JSON.stringify({ p_user: userId }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!r.ok) {
+      await r.body?.cancel();
+      throw new Error(`orbit_is_member ${r.status}`);
+    }
+    return await r.json() === true;
+  };
+}
+var MEMBER_YES_MS = 5 * 6e4;
+function cachedMember(lookup, now = Date.now) {
+  const yes = /* @__PURE__ */ new Map();
+  return async (userId) => {
+    const at = yes.get(userId);
+    if (at !== void 0 && now() - at < MEMBER_YES_MS) return true;
+    const ok = await lookup(userId);
+    if (ok) {
+      if (yes.size > 5e3) yes.clear();
+      yes.set(userId, now());
+    } else yes.delete(userId);
+    return ok;
+  };
+}
+var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function b64urlBytes(s) {
+  try {
+    const b64 = s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4);
+    return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  } catch {
+    return void 0;
+  }
+}
+function sessionKeyBytes(secret) {
+  const t = secret.trim();
+  if (/^[A-Za-z0-9+/=_-]+$/.test(t)) {
+    const decoded = b64urlBytes(t.replace(/=+$/, ""));
+    if (decoded && decoded.length >= 32) return decoded;
+  }
+  return new TextEncoder().encode(secret);
+}
+async function verifyOrbitSession(token, secret, now = /* @__PURE__ */ new Date()) {
+  const parts = token.split(".");
+  if (parts.length !== 3 || secret.trim().length < 32) return void 0;
+  const [h, p, sig] = parts;
+  try {
+    const header = JSON.parse(new TextDecoder().decode(b64urlBytes(h)));
+    if (header?.alg !== "HS256") return void 0;
+    const key = await crypto.subtle.importKey(
+      "raw",
+      sessionKeyBytes(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    const sigBytes = b64urlBytes(sig);
+    if (!sigBytes) return void 0;
+    const ok = await crypto.subtle.verify(
+      "HMAC",
+      key,
+      sigBytes,
+      new TextEncoder().encode(`${h}.${p}`)
+    );
+    if (!ok) return void 0;
+    const claims = JSON.parse(new TextDecoder().decode(b64urlBytes(p)));
+    const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    if (!aud.includes("orbit")) return void 0;
+    if (typeof claims.exp !== "number" || claims.exp * 1e3 <= now.getTime()) return void 0;
+    return typeof claims.sub === "string" && UUID.test(claims.sub) ? claims.sub.toLowerCase() : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function requestMember(req, gate, now = /* @__PURE__ */ new Date()) {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+  const token = req.headers.get("x-orbit-session") || bearer;
+  if (!token) return { ok: false, status: 401, code: "signed_out" };
+  let secret;
+  try {
+    secret = typeof gate.sessionSecret === "function" ? await gate.sessionSecret() : gate.sessionSecret;
+  } catch {
+    secret = void 0;
+  }
+  if (!secret) return { ok: false, status: 503, code: "unavailable" };
+  const userId = await verifyOrbitSession(token, secret, now);
+  if (!userId) return { ok: false, status: 401, code: "signed_out" };
+  try {
+    if (!await gate.member(userId)) return { ok: false, status: 402, code: "membership_required" };
+  } catch {
+    return { ok: false, status: 503, code: "unavailable" };
+  }
+  return { ok: true, userId };
+}
+
 // supabase/functions/_shared/providers/request.ts
 function unconfigured(provider, what = "API key") {
   return { ok: false, kind: "unconfigured", provider, message: `${provider}: no ${what} configured` };
@@ -3075,6 +3186,34 @@ var EXPOSE = [
   "anthropic-ratelimit-requests-remaining",
   "anthropic-ratelimit-tokens-remaining"
 ].join(", ");
+async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
+  const r = await doFetch(`${url2}/rest/v1/rpc/${name}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      apikey: serviceKey2,
+      Authorization: `Bearer ${serviceKey2}`
+    },
+    body: JSON.stringify(args)
+  });
+  if (!r.ok) throw new Error(`${name} ${r.status}`);
+  const text = await r.text();
+  return text ? JSON.parse(text) : null;
+}
+function postgrestCached(load, ttlMs = 5 * 6e4, now = Date.now) {
+  let cached;
+  return async () => {
+    if (cached && now() - cached.at < ttlMs) return cached.value;
+    const value = await load();
+    cached = { value, at: now() };
+    return value;
+  };
+}
+function postgrestSessionSecret(url2, serviceKey2, doFetch = fetch) {
+  return postgrestCached(
+    async () => await serviceRpc(url2, serviceKey2, "orbit_session_secret", {}, doFetch) || void 0
+  );
+}
 function postgrestSecret(url2, serviceKey2, name, doFetch = fetch, ttlMs = 5 * 6e4) {
   let cached;
   return async () => {
@@ -5931,6 +6070,19 @@ function makeHandler(deps) {
       );
     }
     if (path === "/remove") return removeRoute(deps, body, h);
+    if (deps.members) {
+      const v = await requestMember(req, deps.members, t);
+      if (!v.ok)
+        return json(
+          v.status,
+          {
+            ok: false,
+            reason: v.code,
+            message: v.code === "membership_required" ? MEMBERSHIP_REQUIRED : v.code === "signed_out" ? "Sign in to Orbit to research people." : "Research is unavailable right now."
+          },
+          h
+        );
+    }
     const accountId = str(body.accountId, 200) ?? "";
     if (!await accountTokenOk(accountId, body.token, deps.signingKey, deps.browserKept ?? (async () => false)))
       return json(
@@ -6330,9 +6482,14 @@ var engines = [
   createParallelSearch({ fetch, apiKey: parallelKey, timeoutMs: 1e4, maxRetries: 1 }),
   createSerperSearch({ fetch, apiKey: serperKey, timeoutMs: 1e4, maxRetries: 1 })
 ].filter((e) => e.configured);
+var ownerId = await providerSecret("ORBIT_OWNER_ID");
 Deno.serve(
   makeHandler({
     origins: defaultOrigins,
+    members: {
+      sessionSecret: Deno.env.get("ORBIT_SESSION_SECRET") || postgrestSessionSecret(url, serviceKey),
+      member: cachedMember(postgrestMember(url, serviceKey, ownerId))
+    },
     // account tokens are signed by orbit-connectors with the service role key, which never leaves the server
     signingKey: serviceKey || void 0,
     // first-version account tokens open research only for accounts a browser linked (Orbit's record of its sign-ins)

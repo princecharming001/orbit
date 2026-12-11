@@ -16387,6 +16387,13 @@ function unipileHandlers(deps) {
   };
 }
 
+// supabase/functions/_shared/membership.ts
+function isOwnerId(ownerId2, userId) {
+  const owner = ownerId2?.trim().toLowerCase();
+  return !!owner && !!userId && userId.toLowerCase() === owner;
+}
+var MEMBER_YES_MS = 5 * 6e4;
+
 // supabase/functions/_shared/paid.ts
 function isPaidError(err) {
   return !!err && typeof err === "object" && err.paid === true;
@@ -56022,6 +56029,7 @@ var DEAD_LETTER_HOOKS = {
 var backoffSec = (attempt) => 30 * 2 ** Math.max(0, attempt - 1);
 var ATTEMPTS_AFTER_SPEND = 1;
 var PAID_ERROR_PREFIX = "[paid] ";
+var WITHOUT_MEMBERSHIP = /* @__PURE__ */ new Set(["friend_shares_refresh", "sources.switch"]);
 function parse(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return void 0;
   const m = message;
@@ -56159,10 +56167,19 @@ async function runTick(deps) {
       }
     }
     if (m.userId) {
-      const live = await db2.sql`select 1 from orbit.users where id = ${m.userId}::uuid and deleted_at is null`;
-      if (!live.length) {
+      const [who] = await db2.sql`
+        select exists (select 1 from orbit.memberships ms
+                        where ms.user_id = u.id and ms.revoked_at is null) as member
+          from orbit.users u where u.id = ${m.userId}::uuid and u.deleted_at is null`;
+      if (!who) {
         await queue.delete(q, msgId);
         await record("skipped", "user_gone");
+        s.skipped++;
+        return;
+      }
+      if (!who.member && !isOwnerId(deps.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
+        await queue.delete(q, msgId);
+        await record("skipped", "not_member");
         s.skipped++;
         return;
       }
@@ -56337,7 +56354,9 @@ Deno.serve(
       db: db2,
       log,
       handlers,
-      budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS
+      budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS,
+      // a student's jobs run only while they are a member; the owner always is
+      ownerId
     }),
     waitUntil: runtime ? (p2) => runtime.waitUntil(p2) : void 0,
     log

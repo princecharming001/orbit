@@ -4120,6 +4120,20 @@ async function sourceIsOn(db2, userId, source2, envList3 = []) {
   return r?.state === "on";
 }
 
+// supabase/functions/_shared/membership.ts
+var MEMBERSHIP_REQUIRED = "Orbit needs a membership to do this. Become a member to keep going.";
+function isOwnerId(ownerId2, userId) {
+  const owner2 = ownerId2?.trim().toLowerCase();
+  return !!owner2 && !!userId && userId.toLowerCase() === owner2;
+}
+async function isMember(db2, userId, ownerId2) {
+  if (isOwnerId(ownerId2, userId)) return true;
+  const rows = await db2.sql`
+    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid and revoked_at is null`;
+  return (rows[0]?.n ?? 0) > 0;
+}
+var MEMBER_YES_MS = 5 * 6e4;
+
 // supabase/functions/_shared/ratelimit.ts
 function sqlTake(db2) {
   return async (bs) => {
@@ -5213,6 +5227,22 @@ async function accountDelete(ctx) {
   );
   await ctx.db.sql`select orbit.delete_user(${ctx.userId}::uuid)`;
   return json(200, { deleted: true, cleanup });
+}
+
+// supabase/functions/_shared/firstImport.ts
+async function queueFirstImport(db2, userId) {
+  const [acct] = await db2.sql`
+    select scopes from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'google' and is_primary and status <> 'revoked'
+     limit 1`;
+  if (!acct?.scopes?.some((s) => s.endsWith("gmail.readonly"))) return false;
+  const id = await sqlQueue(db2).enqueue({
+    kind: "sync.gmail.backfill",
+    userId,
+    payload: { phase: "recent" },
+    dedupeKey: `gmail-backfill:${userId}:recent`
+  });
+  return id !== null;
 }
 
 // packages/core/src/knowledge/index.ts
@@ -20816,13 +20846,8 @@ async function googleCallback(ctx) {
       (tx) => upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens3.refresh_token })
     );
     if (!userId) return done(back2, { error: "account_deleted" });
-    if (scopes.some((s) => s.endsWith("gmail.readonly")))
-      await sqlQueue(ctx.db).enqueue({
-        kind: "sync.gmail.backfill",
-        userId,
-        payload: { phase: "recent" },
-        dedupeKey: `gmail-backfill:${userId}:recent`
-      });
+    if (scopes.some((s) => s.endsWith("gmail.readonly")) && await isMember(ctx.db, userId, ctx.env.ownerId))
+      await queueFirstImport(ctx.db, userId);
     const loginCode = await createLoginCode(ctx.db, userId, ctx.now());
     return done(back2, { code: loginCode });
   } catch (e) {
@@ -33136,15 +33161,12 @@ async function codeAccepted(ctx, code) {
   for (const w of acceptedWaivers(secret2)) if (sameText(await waiverHash(w.salt, code), w.hash)) ok = true;
   return ok;
 }
-async function isMember(ctx, userId) {
-  if (isOwner2(ctx)) return true;
-  const rows = await ctx.db.sql`
-    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid and revoked_at is null`;
-  return (rows[0]?.n ?? 0) > 0;
+function isMember2(ctx, userId) {
+  return isMember(ctx.db, userId, ctx.env.ownerId);
 }
 async function status(ctx) {
   const userId = ctx.userId;
-  const member = await isMember(ctx, userId);
+  const member = await isMember2(ctx, userId);
   const email2 = (await ctx.db.sql`select email from orbit.users where id = ${userId}::uuid`)[0]?.email;
   const url = new URL(PAY_LINK);
   url.searchParams.set("client_reference_id", userId);
@@ -33180,6 +33202,7 @@ async function redeem(ctx) {
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
     on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null
       where orbit.memberships.revoked_at is not null`;
+  await queueFirstImport(ctx.db, userId).catch(() => false);
   return json(200, { member: true });
 }
 var membershipRoutes = {
@@ -53358,7 +53381,6 @@ var FREE_ROUTES = /* @__PURE__ */ new Set([
 function freeRoute(path) {
   return FREE_ROUTES.has(path) || path.startsWith("/sources/");
 }
-var MEMBERSHIP_REQUIRED = "Orbit needs a membership to do this. Become a member to keep going.";
 function missingSecrets(deps2, google) {
   const m = [];
   if (!deps2.db) m.push("SUPABASE_DB_URL");
@@ -53503,7 +53525,7 @@ function makeApiHandler(deps2) {
             ...ipLimit,
             ...userBuckets("api", who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay })
           ]),
-          freeRoute(path) ? true : isMember(ctx, claims.userId)
+          freeRoute(path) ? true : isMember2(ctx, claims.userId)
         ]);
         if (!member) throw new HttpError(402, "membership_required", MEMBERSHIP_REQUIRED);
       } else await limit(ipLimit);

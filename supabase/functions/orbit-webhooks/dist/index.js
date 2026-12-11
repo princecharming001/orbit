@@ -8588,6 +8588,22 @@ async function authorWrote(db2, userId, o) {
   return out;
 }
 
+// supabase/functions/_shared/firstImport.ts
+async function queueFirstImport(db2, userId) {
+  const [acct] = await db2.sql`
+    select scopes from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'google' and is_primary and status <> 'revoked'
+     limit 1`;
+  if (!acct?.scopes?.some((s) => s.endsWith("gmail.readonly"))) return false;
+  const id = await sqlQueue(db2).enqueue({
+    kind: "sync.gmail.backfill",
+    userId,
+    payload: { phase: "recent" },
+    dedupeKey: `gmail-backfill:${userId}:recent`
+  });
+  return id !== null;
+}
+
 // supabase/functions/orbit-webhooks/stripe.ts
 var MEMBERSHIP_LINK = "plink_1UkuMkI5fNe0X1aoNm5dhu6P";
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -8640,7 +8656,9 @@ async function paymentEvent(db2, event) {
   const rows = await db2.sql`
     update orbit.memberships set revoked_at = null, revoked_reason = null
      where stripe_payment_intent = ${pi} and revoked_reason = 'disputed' returning user_id::text`;
-  return rows[0] ? { userId: rows[0].user_id, result: "restored" } : { userId: null, result: "unchanged" };
+  if (!rows[0]) return { userId: null, result: "unchanged" };
+  await queueFirstImport(db2, rows[0].user_id);
+  return { userId: rows[0].user_id, result: "restored" };
 }
 async function stripeEvent(db2, event) {
   if (event.type === "charge.refunded" || event.type === "charge.dispute.created" || event.type === "charge.dispute.closed")
@@ -8663,6 +8681,7 @@ async function stripeEvent(db2, event) {
           stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
           revoked_at = null, revoked_reason = null
       where orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null`;
+  await queueFirstImport(db2, userId);
   return { userId, result: "member" };
 }
 

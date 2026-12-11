@@ -26,6 +26,7 @@ import {
   silentLogger,
   unconfigured,
 } from '../_shared/http.ts';
+import { MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
 import { clientIp } from '../_shared/origins.ts';
 import { ipBuckets, memoryTake, sqlTake, type Take, userBuckets } from '../_shared/ratelimit.ts';
 import type { RoleSources } from '../_shared/roles/contracts.ts';
@@ -294,7 +295,7 @@ export function freeRoute(path: string): boolean {
 }
 
 /** What a paid route says to someone without a membership; the app sends them to the pay step. */
-export const MEMBERSHIP_REQUIRED = 'Orbit needs a membership to do this. Become a member to keep going.';
+export { MEMBERSHIP_REQUIRED };
 
 /** The secrets a route needs that are not set. */
 export function missingSecrets(deps: ApiDeps, google: boolean): string[] {

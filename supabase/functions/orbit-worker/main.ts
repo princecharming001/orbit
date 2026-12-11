@@ -96,6 +96,8 @@ Deno.serve(
         log,
         handlers,
         budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS,
+        // a student's jobs run only while they are a member; the owner always is
+        ownerId,
       }),
     waitUntil: runtime ? (p) => runtime.waitUntil(p) : undefined,
     log,
