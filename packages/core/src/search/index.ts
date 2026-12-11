@@ -7,8 +7,10 @@
 export { foldQuote, verifyQuote } from '../roles/quote';
 export * from './companies';
 export * from './doc';
+export * from './fields';
 export * from './headline';
 export * from './lint';
+export * from './peopleQuery';
 export * from './places';
 export * from './predicates';
 export * from './reading';

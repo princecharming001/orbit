@@ -145,6 +145,7 @@ export function FindPeople({
   storeKey,
   seed,
   embedded,
+  ask: linkedAsk,
 }: {
   userId: string;
   /** where this table keeps its search (the chat gives each card its own); Discover's own by default */
@@ -153,6 +154,11 @@ export function FindPeople({
   seed?: FindSeed;
   /** inside a chat card: the sentence was said in the chat, so there is no search box, only the table and its tools */
   embedded?: boolean;
+  /**
+   * a sentence a link brought ("Find Berkeley math majors" on the Map): it goes in the box and runs once, unless the
+   * table already shows that search
+   */
+  ask?: string;
 }) {
   const { user } = useSession();
   const key = storeKey ?? findKey(userId);
@@ -216,16 +222,28 @@ export function FindPeople({
     change((s) => ({ run: s.run + 1, phase: 'idle', stopped: true }));
   };
 
-  const submit = async (e?: FormEvent) => {
+  const submit = async (e?: FormEvent, said = query) => {
     e?.preventDefault();
-    const ask = query.replace(/\s+/g, ' ').trim();
-    if (!ask || busy) return;
+    const ask = said.replace(/\s+/g, ' ').trim();
+    if (!ask || now().phase !== 'idle') return;
     const mine = now().run + 1;
     change({ run: mine, phase: 'reading', error: undefined, stopped: false });
     const { form: read } = await interpretAsk(ask);
     if (mine !== now().run) return;
     await search(read);
   };
+
+  // a search a link brought runs once; coming back to the tab with the same link shows it as it was
+  const linked = useRef('');
+  useEffect(() => {
+    const ask = linkedAsk?.replace(/\s+/g, ' ').trim() ?? '';
+    if (!ask || linked.current === ask) return;
+    linked.current = ask;
+    const s = now();
+    if (s.query.replace(/\s+/g, ' ').trim() === ask && (s.result || s.phase !== 'idle')) return;
+    change({ query: ask });
+    void submit(undefined, ask);
+  }, [linkedAsk]);
 
   const patch = (rowKey: string, part: Partial<ResultRow>) =>
     change((s) =>

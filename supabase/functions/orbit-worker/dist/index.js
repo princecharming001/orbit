@@ -36848,6 +36848,28 @@ function experienceOf(raw) {
   }
   return out;
 }
+function educationOf(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
+    const e = x;
+    const school = txt2(e.school, 160);
+    if (!school) continue;
+    const row = { school };
+    const degree = txt2(e.degree, 120);
+    if (degree) row.degree = degree;
+    const field = txt2(e.field_of_study, 120);
+    if (field) row.field = field;
+    const start = dateOf(e.start);
+    if (start) row.start = start;
+    const end = dateOf(e.end);
+    if (end) row.end = end;
+    out.push(row);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
 function pageOf(id, raw) {
   const name = txt2(raw.name, 160);
   if (!name) return void 0;
@@ -36899,6 +36921,7 @@ function profilePath(accountId, identifier) {
   const q = new URLSearchParams({ account_id: accountId, notify: "false" });
   q.append("linkedin_sections", "about");
   q.append("linkedin_sections", "experience");
+  q.append("linkedin_sections", "education");
   return `/api/v1/users/${encodeURIComponent(identifier)}?${q}`;
 }
 async function saveCompanyPage(db2, page2, now) {
@@ -36953,23 +36976,26 @@ async function projectFact(db2, page2, reading, now) {
 async function saveProfile(db2, userId, personId, memberId, raw, mode, now) {
   const about = txt2(raw.summary, ABOUT_CHARS) ?? null;
   const experience = experienceOf(raw.work_experience);
+  const education = educationOf(raw.education);
   await db2.sql`
-    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, status, read_by, read_at,
-      reading, reading_at, updated_at)
-    values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, 'ok',
-      ${mode}, ${now.toISOString()}::timestamptz, null, null, now())
+    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
+      read_at, reading, reading_at, updated_at)
+    values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb,
+      ${JSON.stringify(education)}::jsonb, 'ok', ${mode}, ${now.toISOString()}::timestamptz, null, null, now())
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, status = 'ok', read_by = excluded.read_by, read_at = excluded.read_at,
+      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      read_at = excluded.read_at,
       reading = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_reads.reading end,
       reading_at = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                         then null else profile_reads.reading_at end,
       updated_at = now()`;
   await db2.sql`
-    insert into orbit_private.profile_pages (member_id, about, experience, status, read_at)
-    values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, 'ok', ${now.toISOString()}::timestamptz)
-    on conflict (member_id) do update set about = excluded.about, experience = excluded.experience, status = 'ok',
-      read_at = excluded.read_at,
+    insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at)
+    values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, ${JSON.stringify(education)}::jsonb, 'ok',
+      ${now.toISOString()}::timestamptz)
+    on conflict (member_id) do update set about = excluded.about, experience = excluded.experience,
+      education = excluded.education, status = 'ok', read_at = excluded.read_at,
       reading = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_pages.reading end,
       reading_model = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
@@ -36986,20 +37012,22 @@ async function fillSummary(db2, userId, personId, about) {
 }
 async function copySharedProfile(db2, userId, personId, memberId, mode, now) {
   const [page2] = await db2.sql`
-    select about, experience, read_at::text as read_at, reading, reading_model, reading_at::text as reading_at
+    select about, experience, education, read_at::text as read_at, reading, reading_model,
+      reading_at::text as reading_at
       from orbit_private.profile_pages
      where member_id = ${memberId} and status = 'ok'
        and read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${REREAD_DAYS})`;
   if (!page2) return false;
   await db2.sql`
-    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, status, read_by, read_at,
-      reading, reading_model, reading_at, updated_at)
+    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
+      read_at, reading, reading_model, reading_at, updated_at)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${page2.about}, ${JSON.stringify(page2.experience ?? [])}::jsonb,
-      'ok', ${mode}, ${page2.read_at}::timestamptz,
+      ${JSON.stringify(page2.education ?? [])}::jsonb, 'ok', ${mode}, ${page2.read_at}::timestamptz,
       ${page2.reading === null ? null : JSON.stringify(page2.reading)}::jsonb, ${page2.reading_model},
       ${page2.reading_at}::timestamptz, now())
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, status = 'ok', read_by = excluded.read_by, read_at = excluded.read_at,
+      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      read_at = excluded.read_at,
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
   await fillSummary(db2, userId, personId, page2.about);

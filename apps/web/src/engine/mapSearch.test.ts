@@ -9,6 +9,7 @@ import {
   missKind,
   parseMapQuery,
   readingOf,
+  unsureLine,
 } from './mapSearch';
 
 const USER = { id: 'u_map_search', school: 'Cornell University' };
@@ -44,12 +45,13 @@ describe('parseMapQuery', () => {
     const ask = parseMapQuery('software engineer at Stripe');
     expect(ask?.spec.positions?.[0]?.role?.families).toContain('engineering');
     expect(ask?.spec.positions?.[0]?.company?.names).toEqual(['Stripe']);
-    expect(ask?.reading).toBe('engineering at Stripe');
+    expect(ask?.reading).toBe('software engineers at Stripe');
+    expect(ask?.empty).toBe('No software engineers at Stripe in your people yet');
   });
 
   it('reads a school and a company', () => {
     const ask = parseMapQuery('Cornell alumni at Figma');
-    expect(ask?.spec.schools?.[0]?.names).toEqual(['Cornell']);
+    expect(ask?.spec.schools?.[0]?.names).toEqual(['Cornell University']);
     expect(ask?.spec.positions?.[0]?.company?.names).toEqual(['Figma']);
     expect(ask?.reading).toContain('Cornell alumni');
   });
@@ -69,7 +71,7 @@ describe('parseMapQuery', () => {
   it('finds a company named without "at", from the student own companies or well-known ones', () => {
     expect(parseMapQuery('Stripe engineers')?.spec.positions?.[0]?.company?.names).toEqual(['Stripe']);
     expect(parseMapQuery('Acme Robotics designers', ['Acme Robotics'])?.reading).toBe(
-      'design at Acme Robotics',
+      'designers at Acme Robotics',
     );
   });
 
@@ -98,8 +100,58 @@ describe('parseMapQuery', () => {
   it('says how it read a search', () => {
     expect(readingOf(parseMapQuery('founders at Google')!.spec)).toBe('founders at Google');
     expect(parseMapQuery('Cornell alumni at Figma')?.reading).toBe('Cornell alumni at Figma');
-    expect(parseMapQuery('recruiter')?.reading).toBe('recruiting');
+    expect(parseMapQuery('recruiter')?.reading).toBe('recruiters');
+    expect(parseMapQuery('pm at meta in sf')?.reading).toBe('PMs at Meta in SF');
+    expect(parseMapQuery('alumni at Figma')?.reading).toBe('alumni of your school at Figma');
     expect(parseMapQuery('everyone at Stripe')?.reading).toBe('people at Stripe');
+  });
+});
+
+describe('parseMapQuery: a description by school', () => {
+  it('reads "math majors at berkeley" as a field at a school, not a company or a name', () => {
+    const ask = parseMapQuery('math majors at berkeley');
+    expect(ask?.spec.schools).toEqual([{ names: ['University of California, Berkeley'], fields: ['math'] }]);
+    expect(ask?.spec.positions).toBeUndefined();
+    expect(ask?.spec.keywords).toBeUndefined();
+    expect(ask?.reading).toBe('Berkeley math majors');
+    expect(ask?.empty).toBe('No Berkeley math majors in your people yet');
+    expect(ask?.school).toBe('Berkeley');
+  });
+
+  it('reads alumni of a named school at a company as that school, not the student own', () => {
+    const ask = parseMapQuery('berkeley alums at google');
+    expect(ask?.spec.schools?.[0]?.names).toEqual(['University of California, Berkeley']);
+    expect(ask?.spec.positions?.[0]?.company?.names).toEqual(['Google']);
+    expect(ask?.spec.relationship?.alumOfMySchool).toBeUndefined();
+    expect(ask?.reading).toBe('Berkeley alumni at Google');
+  });
+
+  it('reads a field and a year with no school, and a school alone', () => {
+    const cs = parseMapQuery('cs grads 2025');
+    expect(cs?.spec.schools).toEqual([{ names: [], fields: ['cs'], gradFrom: 2025, gradTo: 2025 }]);
+    expect(cs?.reading).toBe('CS grads, class of 2025');
+    expect(parseMapQuery('cs')?.reading).toBe('CS majors');
+    expect(parseMapQuery('stanford')?.reading).toBe('Stanford alumni');
+  });
+
+  it('reads the role in a school description with the rules reader', () => {
+    const ask = parseMapQuery('berkeley cs grads who are engineers at stripe');
+    expect(ask?.spec.schools?.[0]?.fields).toEqual(['cs']);
+    expect(ask?.spec.positions?.[0]?.role?.families).toContain('engineering');
+    expect(ask?.spec.positions?.[0]?.company?.names).toEqual(['Stripe']);
+  });
+
+  it('uses the full school list when it has it', () => {
+    const schools = { lookup: (t: string) => (t === 'lehigh' ? 'Lehigh University' : undefined) };
+    expect(parseMapQuery('econ majors at lehigh', [], { schools })?.spec.schools?.[0]).toEqual({
+      names: ['Lehigh University'],
+      fields: ['econ'],
+    });
+  });
+
+  it('still leaves names to the name search', () => {
+    for (const q of ['Matthew Kwong', 'Ellen B', 'Stripe Smith', 'Brown'])
+      expect(parseMapQuery(q), q).toBeUndefined();
   });
 });
 
@@ -203,6 +255,42 @@ describe('findMapPeople', () => {
   it('lists no one when no one matches', async () => {
     const found = await findMapPeople(USER, parseMapQuery('founders at Airbnb')!);
     expect(found.ids).toEqual([]);
+  });
+
+  it('"math majors at berkeley" lists the Berkeley math majors from every school record, best first', async () => {
+    await db.people.bulkPut([
+      person('s1', 'Ada Math', 'Quant', 'Jane Street'),
+      person('s2', 'Ben Math', 'Student', 'UC Berkeley', { headline: 'Math @ UC Berkeley' }),
+      person('s3', 'Cy Econ', 'Analyst', 'Evercore'),
+      person('s4', 'Dee Stanford', 'Engineer', 'Notion'),
+      person('s5', 'Eve Unknown', 'Student', 'UC Berkeley', { headline: 'Student at UC Berkeley' }),
+    ]);
+    const aff = (id: string, personId: string, school: string, field?: string) => ({
+      id,
+      userId: USER.id,
+      personId,
+      kind: 'education' as const,
+      nameRaw: school,
+      field,
+      isCurrent: false,
+      source: 'linkedin_profile' as const,
+    });
+    await db.affiliations.bulkPut([
+      aff('af1', 's1', 'University of California, Berkeley', 'Applied Mathematics'),
+      aff('af3', 's3', 'UC Berkeley', 'Economics'),
+      aff('af4', 's4', 'Stanford University', 'Mathematics'),
+    ]);
+    const found = await findMapPeople(USER, parseMapQuery('math majors at berkeley')!);
+    expect([...found.ids].sort()).toEqual(['s1', 's2']);
+    // went to Berkeley, major not on file: counted apart, never a match
+    expect(found.unsure).toEqual(['s5']);
+    expect(found.missing).toBe('major');
+    expect(unsureLine(found.unsure!.length, 'Berkeley', found.missing)).toBe(
+      '1 person went to Berkeley, but their major is not on file.',
+    );
+    expect(unsureLine(4, undefined, 'major and class year')).toBe(
+      '4 people have a school on file, but not their major and class year.',
+    );
   });
 
   it('a word no one says about themselves narrows to no one, not to everyone at the company', async () => {

@@ -96,7 +96,9 @@ import {
   type MapAsk,
   missKind,
   parseMapQuery,
+  unsureLine,
 } from '../engine/mapSearch';
+import { schoolIndex } from '../engine/networkSearch/data';
 import { subscribePairNotes } from '../engine/pairNotes';
 import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
@@ -117,8 +119,12 @@ type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
 
 type AnswerBody =
   | { kind: 'miss'; view: MissView }
-  /** a role or alumni search: `ids` is undefined while the network is being read */
-  | { kind: 'ask'; ask: MapAsk; ids?: string[] };
+  /**
+   * a description of people ("math majors at berkeley", "engineer at Stripe"): `ids` is undefined while the network is
+   * being read; `unsure` are people who fit the school but whose major or class year is not on file, listed only when
+   * the student asks (`showUnsure`)
+   */
+  | { kind: 'ask'; ask: MapAsk; ids?: string[]; unsure?: string[]; missing?: string; showUnsure?: boolean };
 type Answer = AnswerBody & { q: string; n: number };
 
 const FILTERS: [Filter, string][] = [
@@ -146,6 +152,8 @@ const shortDay = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 /** On a touch screen every control on the map page is at least 44 px tall, so a thumb lands on it. */
 const TAP = 'pointer-coarse:min-h-11';
+/** The first letter in capitals: "major" is Major. */
+const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 /** The longest the map waits for the day's maintenance before it lays out anyway. */
 const MAINTENANCE_WAIT_MS = 2500;
 /** How long the legend line keeps the news of someone joining or a chat booked. */
@@ -473,10 +481,11 @@ export function MapPage() {
     );
   }, [choices, visible, orgMap]);
   // a role or alumni search lights the people it matched, until one is opened
-  const askIds = useMemo(
-    () => (answer?.kind === 'ask' && answer.ids?.length && !target ? new Set(answer.ids) : undefined),
-    [answer, target],
-  );
+  const askIds = useMemo(() => {
+    if (answer?.kind !== 'ask' || target) return undefined;
+    const ids = answer.showUnsure ? [...(answer.ids ?? []), ...(answer.unsure ?? [])] : answer.ids;
+    return ids?.length ? new Set(ids) : undefined;
+  }, [answer, target]);
   // Target companies: their wedges are tinted, and the panel lists them so one click turns the map to it
   const targetGroups = useMemo(() => {
     if (filter !== 'targets') return undefined;
@@ -642,6 +651,17 @@ export function MapPage() {
     // people Orbit can name: an address handle or an initial is no one to reach
     return rankReachTargets(q, peopleQ.filter(named), orgsQ).slice(0, 6);
   }, [query, peopleQ, orgsQ, webMode, web, byId]);
+  // the full school list, so "math majors at lehigh" knows Lehigh (well-known short names work before it loads)
+  const [schools, setSchools] = useState<Awaited<ReturnType<typeof schoolIndex>>>();
+  useEffect(() => {
+    let live = true;
+    void schoolIndex()
+      .then((s) => live && setSchools(s))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   // the student's own companies, so "Stripe engineers" finds the company without an "at"
   const companyNames = useMemo(() => {
     const names = new Set<string>();
@@ -659,8 +679,8 @@ export function MapPage() {
   const askRow = useMemo(() => {
     const q = query.trim();
     if (webMode || !q || suggestions.some((c) => c.score >= 80)) return undefined;
-    return parseMapQuery(q, companyNames);
-  }, [query, webMode, suggestions, companyNames]);
+    return parseMapQuery(q, companyNames, { schools });
+  }, [query, webMode, suggestions, companyNames, schools]);
   const pickSuggestion = (c: ReachCandidate) => {
     setQuery(c.label);
     clearMiss();
@@ -1007,10 +1027,21 @@ export function MapPage() {
     leaveView();
     if (reachParam !== '1' || params.get('company')) setParams({ reach: '1' });
     say({ kind: 'ask', ask }, q);
-    const found = await findMapPeople(user, ask, new Set(byId.keys())).catch(() => ({ ids: [] as string[] }));
+    const found = await findMapPeople(user, ask, new Set(byId.keys())).catch(() => ({
+      ids: [] as string[],
+      unsure: undefined,
+      missing: undefined,
+    }));
     if (viewReq.current !== req) return;
-    say({ kind: 'ask', ask, ids: found.ids }, q);
+    say({ kind: 'ask', ask, ids: found.ids, unsure: found.unsure, missing: found.missing }, q);
   };
+  /** The people a description could not settle, in a line ("4 people went to Berkeley, but their major is not on file."). */
+  const unsureWords =
+    answer?.kind === 'ask' && answer.unsure?.length
+      ? unsureLine(answer.unsure.length, answer.ask.school, answer.missing)
+      : undefined;
+  /** "Show them": those people listed and lit, apart from the matches. */
+  const showUnsure = () => setAnswer((prev) => (prev?.kind === 'ask' ? { ...prev, showUnsure: true } : prev));
   const runSearch = async (q: string) => {
     if (!userId || !q.trim()) return;
     setPlanFrom(undefined);
@@ -1028,7 +1059,7 @@ export function MapPage() {
     const known = allPeople.filter(named);
     const cands = rankReachTargets(q, known, allOrgs);
     // a name or a company that starts with the words wins; a sentence ("engineer at Stripe") is a search for people
-    const ask = cands.some((c) => c.score >= 80) ? undefined : parseMapQuery(q, companyNames);
+    const ask = cands.some((c) => c.score >= 80) ? undefined : parseMapQuery(q, companyNames, { schools });
     if (ask) return runAsk(q, ask, req);
     if (cands.length && isUnambiguous(cands)) {
       // the box says who was chosen, never the first letters typed
@@ -1069,7 +1100,8 @@ export function MapPage() {
   // so the student does not type them again
   const carried = params.get('q');
   useEffect(() => {
-    if (!userId || !carried) return;
+    // the profile too: a description ("math majors at berkeley") is searched with it, and was dropped without it
+    if (!userId || !user || !carried) return;
     setQuery(carried);
     void runSearch(carried);
     setParams(
@@ -1079,7 +1111,7 @@ export function MapPage() {
       },
       { replace: true },
     );
-  }, [userId, carried]);
+  }, [userId, user, carried]);
   const dropTarget = async (t: TargetCompany) => {
     const gone = await removeTargetCompany(t.id);
     if (!gone) return;
@@ -1216,7 +1248,9 @@ export function MapPage() {
     if (reachMode) {
       if (answer?.kind === 'ask' && !target)
         return answer.ids
-          ? `Showing ${plural(answer.ids.length, 'person', 'people')} who match.`
+          ? answer.showUnsure && answer.unsure?.length
+            ? `Showing ${plural(answer.ids.length + answer.unsure.length, 'person', 'people')} who may match.`
+            : `Showing ${plural(answer.ids.length, 'person', 'people')} who match.`
           : 'Looking through your network.';
       if (job?.state === 'reading') return 'Reading the posting.';
       if (job?.state === 'plan' && jobPlan)
@@ -1720,14 +1754,21 @@ export function MapPage() {
                     Looking through your network…
                   </p>
                 )}
-                {answer.ids?.length === 0 && (
+                {answer.ids?.length === 0 && !answer.showUnsure && (
                   <NoMatch
-                    view={{ kind: 'ask', q: answer.q, reading: answer.ask.reading }}
+                    view={{
+                      kind: 'ask',
+                      q: answer.q,
+                      reading: answer.ask.reading,
+                      empty: answer.ask.empty,
+                      unsure: unsureWords,
+                    }}
                     user={user}
                     tcs={tcs}
                     roles={rolesOn}
                     onGuess={pickGuess}
                     onDropTarget={(t) => void dropTarget(t)}
+                    onShowUnsure={showUnsure}
                   />
                 )}
                 {!!answer.ids?.length && (
@@ -1736,6 +1777,37 @@ export function MapPage() {
                       title="Matches"
                       lead={`Read as ${answer.ask.reading}.`}
                       people={answer.ids.map((id) => byId.get(id)).filter((p): p is Person => !!p)}
+                      note={(p) =>
+                        TIE_BAND_LABELS[p.tieBand ?? tieBand(p.tieScore ?? Math.round(p.strength * 100))]
+                      }
+                      empty=""
+                      onPick={(p) => setParams({ reach: p.id })}
+                    />
+                  </div>
+                )}
+                {/* people who fit the school but whose major or year is not on file: a line, then a list on request */}
+                {!!answer.ids?.length && unsureWords && !answer.showUnsure && (
+                  <p className="text-[13px] text-ink-2" data-testid="map-ask-unsure">
+                    {unsureWords}{' '}
+                    <button
+                      type="button"
+                      onClick={showUnsure}
+                      className={cx(
+                        '-mx-1 inline-flex min-h-7 items-center rounded px-1 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink',
+                        TAP,
+                      )}
+                      data-testid="map-ask-show-unsure"
+                    >
+                      Show them
+                    </button>
+                  </p>
+                )}
+                {answer.showUnsure && !!answer.unsure?.length && (
+                  <div data-testid="map-ask-unsure-list">
+                    <LensList
+                      title={`${answer.missing ? cap(answer.missing) : 'Details'} not on file`}
+                      lead={unsureWords ?? ''}
+                      people={answer.unsure.map((id) => byId.get(id)).filter((p): p is Person => !!p)}
                       note={(p) =>
                         TIE_BAND_LABELS[p.tieBand ?? tieBand(p.tieScore ?? Math.round(p.strength * 100))]
                       }

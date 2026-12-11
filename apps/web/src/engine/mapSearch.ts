@@ -10,7 +10,18 @@
  */
 import type { Organization, Person, User } from '@orbit/core';
 import { hasRealName, normalizeCompany } from '@orbit/core';
-import { lintSpec, type QuerySpec, runSpec, type TitleFamily } from '@orbit/core/search';
+import {
+  lintSpec,
+  noOneLine,
+  type PeopleQuery,
+  type QuerySpec,
+  readPeopleQuery,
+  runSpec,
+  type SchoolIndex,
+  sayPeopleQuery,
+  schoolSpecOf,
+  type TitleFamily,
+} from '@orbit/core/search';
 import { compileSearch } from '../chat/agent/searchCompile';
 import { COMMON_COMPANIES, SENTENCE_COMPANIES } from '../data/companies';
 import { loadWorld } from './networkSearch/docs';
@@ -19,8 +30,12 @@ import { FAMILY_LABELS } from './peopleSearch';
 /** A sentence the Map reads as a search for people. */
 export interface MapAsk {
   spec: QuerySpec;
-  /** how it was read, in a few words: "engineering, at Stripe, Cornell alumni" */
+  /** how it was read, in a few words: "Berkeley math majors", "engineers at Stripe", "Cornell alumni at Figma" */
   reading: string;
+  /** the answer when no one matches, when the reading is a group of people: "No Berkeley math majors in your people yet" */
+  empty?: string;
+  /** the school as said ("Berkeley"), when one was named: "4 went to Berkeley, but their major is not on file" */
+  school?: string;
 }
 
 /** A family as a person would say it ("recruiting", not "recruiting and people"). */
@@ -39,7 +54,7 @@ export function readingOf(spec: QuerySpec): string {
     const role = [p.role?.founder ? 'founders' : '', ...(p.role?.families ?? []).map(FAMILY_WORDS_OF)]
       .filter(Boolean)
       .join(' or ');
-    const at = p.company?.names?.length ? `at ${p.company.names.join(' or ')}` : '';
+    const at = p.company?.names?.length ? `at ${p.company.names.map(tidyCompany).join(' or ')}` : '';
     // a company with no role: "people at Stripe"
     what.push(
       [role || (at && !who.length ? 'people' : ''), at, p.company?.yc ? 'YC' : ''].filter(Boolean).join(' '),
@@ -48,7 +63,10 @@ export function readingOf(spec: QuerySpec): string {
   let out = who.join(', ');
   for (const w of what.filter(Boolean))
     out = out ? (w.startsWith('at ') ? `${out} ${w}` : `${out}, ${w}`) : w;
-  for (const pl of spec.places ?? []) out = [out, `in ${pl.names.join(' or ')}`].filter(Boolean).join(' ');
+  // "in sf" is SF
+  const place = (n: string) => (n.length <= 3 ? n.toUpperCase() : n);
+  for (const pl of spec.places ?? [])
+    out = [out, `in ${pl.names.map(place).join(' or ')}`].filter(Boolean).join(' ');
   // words people must say about themselves: "astronaut at Stripe" reads as "astronaut at Stripe"
   const words = spec.keywords?.terms.map((w) => w.replace(/"/g, '')).join(', ');
   if (words) {
@@ -103,14 +121,8 @@ function unreadWordsBeforeAt(t: string, spec: QuerySpec): string[] {
     .filter((w) => w.length > 1 && !FILLER.has(w) && !/^(alum|alums|alumni|alumnae)$/.test(w));
 }
 
-/**
- * Whether `text` reads as a search for people ("software engineer at Stripe", "Cornell alumni at Figma", "product
- * manager", "recruiter"), and as which. Undefined for a name, a company, a link or anything the rules cannot read.
- * `companies`: the student's own companies, so "Stripe engineers" finds the company without an "at".
- */
-export function parseMapQuery(text: string, companies: readonly string[] = []): MapAsk | undefined {
-  const t = text.trim().replace(/\s+/g, ' ');
-  if (t.length < 3 || /^(https?:\/\/|www\.)/i.test(t)) return undefined;
+/** The rules reader's reading of a sentence with no school in it: a role, a company, a place, alumni. */
+function readRoles(t: string, companies: readonly string[]): QuerySpec | undefined {
   const spec = compileSearch(t, { any: true });
   if (!spec) return undefined;
   const wantsAlumni = /\b(alum|alums|alumni|alumnae)\b/i.test(t);
@@ -128,9 +140,80 @@ export function parseMapQuery(text: string, companies: readonly string[] = []): 
   const unread = unreadWordsBeforeAt(t, spec);
   // quoted: the search engine keeps an unquoted word as a ranking hint when the sentence also names a company
   if (unread.length) spec.keywords = { terms: [`"${unread.join(' ')}"`], need: 'must' };
-  const reading = readingOf(spec);
+  return spec;
+}
+
+/** What the student can pass so the box reads more: the full school list (else well-known short names only). */
+export interface MapReadOpts {
+  schools?: Pick<SchoolIndex, 'lookup'>;
+}
+
+/**
+ * Whether `text` reads as a search for people ("math majors at berkeley", "software engineer at Stripe", "Cornell
+ * alumni at Figma", "cs grads 2025", "recruiter"), and as which. Undefined for a name, a company, a link or anything the
+ * rules cannot read. `companies`: the student's own companies, so "Stripe engineers" finds the company without an "at".
+ *
+ * The school part (school, field of study, degree, class year) is read by core `readPeopleQuery`; the rest of the
+ * sentence (a role, a company, a place) by the chat's rules reader, as before.
+ */
+export function parseMapQuery(
+  text: string,
+  companies: readonly string[] = [],
+  opts: MapReadOpts = {},
+): MapAsk | undefined {
+  const t = text.trim().replace(/\s+/g, ' ');
+  if (t.length < 2 || /^(https?:\/\/|www\.)/i.test(t)) return undefined;
+  const read = readPeopleQuery(t, {
+    schools: opts.schools,
+    companies: [...companies, ...SENTENCE_COMPANIES],
+  });
+  const school = read.kind === 'description' ? schoolSpecOf(read) : undefined;
+  // every word explained: the reading says them back as a group of people ("alumni" alone is the student's own
+  // school's, which the rules reader says better)
+  const whole = read.kind === 'description' && !read.unread.length && !(read.alumni && !read.schools.length);
+  const said = whole ? sayPeopleQuery(read) : '';
+  const schoolSaid = read.schools.length ? read.schools.map((x) => x.said).join(' or ') : undefined;
+  if (school) {
+    const rest = read.rest ? readRoles(read.rest, companies) : undefined;
+    const spec: QuerySpec = { ...rest, ask: t, schools: [school] };
+    // "alumni" beside a named school is that school's alumni, not the student's own
+    if (spec.relationship?.alumOfMySchool) {
+      const { alumOfMySchool: _, ...relationship } = spec.relationship;
+      if (Object.keys(relationship).length) spec.relationship = relationship;
+      else delete spec.relationship;
+    }
+    const eduOnly: PeopleQuery = { ...read, roles: [], companies: [], places: [], past: false };
+    const reading = said || [sayPeopleQuery(eduOnly), rest ? readingOf(rest) : ''].filter(Boolean).join(', ');
+    return {
+      spec,
+      reading,
+      ...(said ? { empty: noOneLine(read) } : {}),
+      ...(schoolSaid ? { school: schoolSaid } : {}),
+    };
+  }
+  if (t.length < 3) return undefined;
+  const spec = readRoles(t, companies);
+  if (!spec) return undefined;
+  const reading = said || readingOf(spec);
   if (!reading) return undefined;
-  return { spec, reading };
+  const empty = said
+    ? noOneLine(read)
+    : spec.relationship?.alumOfMySchool
+      ? `No ${reading} in your people yet`
+      : '';
+  return { spec, reading, ...(empty ? { empty } : {}) };
+}
+
+/**
+ * The people a school search could not settle, in a line: "4 people went to Berkeley, but their major is not on
+ * file." With no school named ("CS grads"), what is on file is a school.
+ */
+export function unsureLine(n: number, school: string | undefined, missing = 'major'): string {
+  const who = n === 1 ? '1 person' : `${n} people`;
+  const are = / and /.test(missing) ? 'are' : 'is';
+  return school
+    ? `${who} went to ${school}, but their ${missing} ${are} not on file.`
+    : `${who} ${n === 1 ? 'has' : 'have'} a school on file, but not their ${missing}.`;
 }
 
 /** The most people one search lists. */
@@ -139,6 +222,13 @@ export const MAP_FOUND_MAX = 60;
 export interface MapFound {
   /** best match first */
   ids: string[];
+  /**
+   * people who fit the school asked but whose major or class year is not on file ("went to Berkeley, major unknown"):
+   * never listed as matches, only counted and offered
+   */
+  unsure?: string[];
+  /** what is not on file for them: "major", "class year", "major and class year" */
+  missing?: string;
 }
 
 /**
@@ -155,10 +245,22 @@ export async function findMapPeople(
   const world = await loadWorld(user);
   world.ctx.noJudge = true;
   const result = runSpec(linted.spec, world.docs, world.ctx, {});
-  const ids = result.rows
-    .filter((r) => (r.band === 'strong' || r.band === 'likely') && (!visible || visible.has(r.id)))
-    .map((r) => r.id);
-  return { ids: ids.slice(0, MAP_FOUND_MAX) };
+  const shown = result.rows.filter((r) => !visible || visible.has(r.id));
+  const ids = shown.filter((r) => r.band === 'strong' || r.band === 'likely').map((r) => r.id);
+  // a school matched and only a detail of it is unknown: every unknown must check is a school's missing detail
+  const unsureRows = shown.filter(
+    (r) =>
+      r.band === 'unchecked' &&
+      r.partial &&
+      r.checks.every(
+        (c) => c.need !== 'must' || c.answer !== 'unknown' || (c.key.startsWith('school:') && c.missing),
+      ),
+  );
+  const missing = unsureRows[0]?.checks.find((c) => c.key.startsWith('school:') && c.missing)?.missing;
+  return {
+    ids: ids.slice(0, MAP_FOUND_MAX),
+    ...(unsureRows.length ? { unsure: unsureRows.map((r) => r.id).slice(0, MAP_FOUND_MAX), missing } : {}),
+  };
 }
 
 /** Edit distance with a swap of two neighbouring letters counted as one change ("Stirpe" is one off "Stripe"). */

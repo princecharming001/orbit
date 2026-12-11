@@ -19,6 +19,7 @@ import {
   stageOf,
 } from './companies';
 import { type DocRole, docText, EVIDENCE_RANK, type EvidenceSource, type PersonDoc } from './doc';
+import { fieldLabel, fieldOnRecord, fieldRecordWords } from './fields';
 import { canonicalBatch } from './headline';
 import type { PlaceIndex, PlaceTarget } from './places';
 import type { SchoolIndex } from './schools';
@@ -153,22 +154,6 @@ export interface CompiledSpec {
   /** words the spec could not resolve, said on the card */
   unresolved: string[];
 }
-
-const FIELD_SYNONYMS: Record<string, string[]> = {
-  cs: ['cs', 'computer science', 'eecs', 'cse', 'computing', 'software engineering', 'mscs', 'cs+'],
-  'computer science': ['cs', 'computer science', 'eecs', 'cse', 'computing'],
-  eecs: ['eecs', 'electrical engineering and computer science', 'ece', 'cs', 'electrical engineering'],
-  ee: ['ee', 'electrical engineering', 'ece', 'eecs'],
-  econ: ['econ', 'economics'],
-  economics: ['econ', 'economics'],
-  math: ['math', 'mathematics', 'applied math', 'statistics', 'stats'],
-  'data science': ['data science', 'ds', 'statistics'],
-  business: ['business', 'haas', 'bba', 'business administration', 'commerce', 'mba', 'm e t', 'met'],
-  mechanical: ['mechanical engineering', 'meche', 'me'],
-  bio: ['bio', 'biology', 'mcb', 'molecular', 'bioengineering', 'neuroscience'],
-  physics: ['physics'],
-  'cognitive science': ['cognitive science', 'cogsci', 'cog sci'],
-};
 
 const DEGREE_RE: Record<string, RegExp> = {
   undergrad: /\b(b\.?s\.?c?|b\.?a\.?|bachelor\w*|undergrad\w*|bba|b\.?tech|b\.?e\.?)\b/i,
@@ -312,10 +297,15 @@ export function compileSpec(spec: QuerySpec, ctx: SearchContext): CompiledSpec {
         unresolved.push(n);
       }
     }
-    const hintWords = [...s.names, ...[...names].flatMap((n) => ctx.schools?.namesOf(n) ?? [])].map((w) =>
-      w.toLowerCase(),
-    );
-    return { spec: s, index, names, hintWords, label: s.names.join(' or ') };
+    const hintWords = [
+      ...s.names,
+      ...[...names].flatMap((n) => ctx.schools?.namesOf(n) ?? []),
+      // no school named: a field in their own words is the clue
+      ...(s.names.length ? [] : (s.fields ?? []).flatMap(fieldRecordWords)),
+    ].map((w) => w.toLowerCase());
+    // no school named ("CS grads", "math majors"): any school they went to, for the field or the year asked
+    const label = s.names.length ? s.names.join(' or ') : (s.fields ?? []).map(fieldLabel).join(' or ');
+    return { spec: s, index, names, hintWords, label: label || 'a school' };
   });
   const places = (spec.places ?? []).map((p, index) => {
     const targets: PlaceTarget[] = [];
@@ -767,20 +757,14 @@ export function checkPosition(doc: PersonDoc, c: CompiledPosition, ctx: SearchCo
 }
 
 function fieldMatches(field: string | undefined, wanted: string[]): Answer {
-  if (!field) return 'unknown';
-  const f = field.toLowerCase();
-  for (const w of wanted) {
-    const syn = FIELD_SYNONYMS[w.toLowerCase()] ?? [w.toLowerCase()];
-    if (syn.some((s) => hasWord(f, s))) return 'yes';
-  }
-  return 'no';
+  return fieldOnRecord(field, wanted);
 }
 
 export function checkSchool(doc: PersonDoc, c: CompiledSchool, text: string): Check {
   const s = c.spec;
   let best: { answer: Answer; evidence: string; source: EvidenceSource; missing?: string } | undefined;
   for (const ds of doc.schools) {
-    if (!c.names.has(ds.name)) continue;
+    if (c.names.size && !c.names.has(ds.name)) continue;
     const parts: Answer[] = ['yes'];
     const miss: string[] = [];
     if (s.fields?.length) {
@@ -836,7 +820,7 @@ export function checkSchool(doc: PersonDoc, c: CompiledSchool, text: string): Ch
     answer === 'unknown' ? (c.hintWords.some((w) => hasWord(text, w)) ? 'hint' : 'none') : undefined;
   return {
     key: `school:${c.index}`,
-    label: `${s.negate ? 'not ' : ''}${c.label}${s.gradFrom ? ` class of ${s.gradFrom}${s.gradTo && s.gradTo !== s.gradFrom ? `-${s.gradTo}` : ''}` : ''}${s.fields?.length ? `, ${s.fields.join('/')}` : ''}`,
+    label: `${s.negate ? 'not ' : ''}${c.label}${s.gradFrom ? ` class of ${s.gradFrom}${s.gradTo && s.gradTo !== s.gradFrom ? `-${s.gradTo}` : ''}` : ''}${s.fields?.length && s.names.length ? `, ${s.fields.map(fieldLabel).join('/')}` : ''}`,
     need: s.need ?? 'must',
     answer: s.negate ? negateAnswer(answer) : answer,
     evidence: best?.evidence,
@@ -1023,4 +1007,4 @@ export function checkAlum(
 }
 
 // own keys only: a word like "constructor" or "toString" in someone's data must not find a built-in
-for (const table of [FIELD_SYNONYMS, DEGREE_RE, KIND_HINTS]) Object.setPrototypeOf(table, null);
+for (const table of [DEGREE_RE, KIND_HINTS]) Object.setPrototypeOf(table, null);

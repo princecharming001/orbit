@@ -12,7 +12,8 @@
  *   POST /search/labels {personId, askHash, ask, verdict}
  *                                 → {ok}: the student said a row is, or is not, a match
  *   GET /search/profiles?since=   → {profiles, at, more, progress} (plan 33): the LinkedIn profiles read for the
- *                                   student's people (About, jobs, the reading), changed after `since`
+ *                                   student's people (About, jobs, schools with majors, the reading), changed after
+ *                                   `since`
  *   POST /search/read {personIds} → {ok, read, reason?}: reads up to six people's profiles (and their companies'
  *                                   pages) now, while the student waits on a search
  */
@@ -174,10 +175,11 @@ async function profiles(ctx: Ctx): Promise<Response> {
     person_id: string;
     about: string | null;
     experience: unknown;
+    education: unknown;
     reading: unknown;
     updated_at: string;
   }>`
-    select person_id, about, experience, reading, updated_at::text as updated_at from orbit.profile_reads
+    select person_id, about, experience, education, reading, updated_at::text as updated_at from orbit.profile_reads
      where user_id = ${ctx.userId!}::uuid and status = 'ok'
        and (${s ?? null}::timestamptz is null or updated_at > ${s ?? null}::timestamptz)
      order by updated_at
@@ -196,6 +198,8 @@ async function profiles(ctx: Ctx): Promise<Response> {
       personId: r.person_id,
       ...(r.about ? { about: r.about } : {}),
       experience: Array.isArray(r.experience) ? r.experience : [],
+      // schools with their majors (reads from before they were kept have none)
+      ...(Array.isArray(r.education) && r.education.length ? { education: r.education } : {}),
       ...(r.reading && typeof r.reading === 'object' ? { reading: r.reading } : {}),
       at: r.updated_at,
     })),
