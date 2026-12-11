@@ -93,7 +93,7 @@ describe('adding people, local mode', () => {
     const asked = await execute('add_person', input, makeCtx(user, { caller: 'llm' }));
     expect(asked.kind).toBe('needs_confirmation');
     expect(asked.summary).toBe(
-      'Add Tom Lee, Analyst at Stripe (tom.lee@example.com) to your People. Nothing happens until you approve it.',
+      'Add Tom Lee, Analyst at Stripe (tom.lee@example.com) to To contact. Nothing happens until you approve it.',
     );
     expect(await othersThan('p_priya')).toHaveLength(0);
     const done = await execute(
@@ -102,8 +102,20 @@ describe('adding people, local mode', () => {
       makeCtx(user, { caller: 'ui', confirmation: asked.confirmationId, toolUseId: nextToolUseId() }),
     );
     expect(done.kind).toBe('person');
-    expect(done.summary).toMatch(/^Added Tom Lee, Analyst at Stripe, to your People\./);
-    expect((await othersThan('p_priya')).map((p) => p.displayName)).toEqual(['Tom Lee']);
+    expect(done.summary).toMatch(/^Added Tom Lee, Analyst at Stripe, to To contact\./);
+    const added = await othersThan('p_priya');
+    expect(added.map((p) => p.displayName)).toEqual(['Tom Lee']);
+    // in People means on the pipeline: exactly one card, at To contact
+    const cards = await db.chats.where('personId').equals(added[0]!.id).toArray();
+    expect(cards.map((c) => c.stage)).toEqual(['identified']);
+    // added again by hand: the record is updated, and still one card
+    const again = await execute(
+      'add_person',
+      input,
+      makeCtx(user, { caller: 'router', toolUseId: nextToolUseId() }),
+    );
+    expect(again.summary).toMatch(/^Tom Lee was already in your People, so their record is updated\./);
+    expect(await db.chats.where('personId').equals(added[0]!.id).count()).toBe(1);
   });
 
   it('add_person with no email or link is allowed: it asks where they met, and the link can come later', async () => {
@@ -152,9 +164,7 @@ describe('adding people, local mode', () => {
     const via = (intent as { input: Record<string, unknown> }).input;
     const asked = await execute('save_suggested_contacts', via, makeCtx(user, { caller: 'router' }));
     expect(asked.kind).toBe('needs_confirmation');
-    expect(asked.summary).toMatch(
-      /^Add Tom Lee at Stripe to your People and Discover, as suggested by Priya\./,
-    );
+    expect(asked.summary).toMatch(/^Add Tom Lee at Stripe to To contact, as suggested by Priya\./);
     expect(await othersThan('p_priya')).toHaveLength(0);
     const done = await execute(
       'save_suggested_contacts',
@@ -162,7 +172,12 @@ describe('adding people, local mode', () => {
       makeCtx(user, { caller: 'ui', confirmation: asked.confirmationId, toolUseId: nextToolUseId() }),
     );
     expect(done.kind).toBe('people');
-    expect((await othersThan('p_priya')).map((p) => p.displayName)).toEqual(['Tom Lee']);
+    expect(done.summary).toMatch(/^Added to To contact, as suggested by Priya: Tom Lee\./);
+    const tom = await othersThan('p_priya');
+    expect(tom.map((p) => p.displayName)).toEqual(['Tom Lee']);
+    // saved means on the pipeline: one card at To contact, with Priya as the one who pointed the student to him
+    const cards = await db.chats.where('personId').equals(tom[0]!.id).toArray();
+    expect(cards.map((c) => [c.stage, c.referrerPersonId])).toEqual([['identified', 'p_priya']]);
   });
 
   it('a token for one add never approves a different set of people', async () => {

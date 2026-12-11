@@ -673,15 +673,10 @@ const rememberSourced = (id: string, line: string) => {
 };
 
 /**
- * What the student is asked to approve: who joins their People, whether they also go on the pipeline, and what
- * follows. Saving is only saving: the card says "and add to your pipeline (To contact)" when, and only when, a
- * pipeline card will be made.
+ * What the student is asked to approve: who joins their People at To contact (one thing: a saved person always has a
+ * card there), and what follows.
  */
-export function addSourcedIntent(
-  recommendationIds: string[],
-  next?: 'routes' | 'drafts',
-  pipeline = false,
-): string {
+export function addSourcedIntent(recommendationIds: string[], next?: 'routes' | 'drafts'): string {
   const names = recommendationIds.map((id) => sourcedNames.get(id));
   const who = names.every(Boolean)
     ? joinNames(names as string[])
@@ -692,7 +687,7 @@ export function addSourcedIntent(
       : next === 'drafts'
         ? ' Then Orbit drafts a message to each for you to review. Nothing is sent.'
         : '';
-  return `Save ${who} to your People${pipeline ? ' and add to your pipeline (To contact)' : ''}.${then}`;
+  return `Add ${who} to To contact.${then}`;
 }
 
 const joinNames = (xs: string[]) =>
@@ -1121,7 +1116,7 @@ export const addSourcedTool = defineTool({
   kind: 'risky',
   runsOnStudentWords: true,
   description:
-    'Call this only when the student\'s own latest message asks to add people from find_people ("add Dana", "add the first two", "add them"; pass their recommendationIds): each is saved to their People, and nothing is sent to them (no message, no LinkedIn connection request). Saving puts nobody on the pipeline: pass pipeline true only when the student\'s own words ask for the pipeline ("add Dana to my pipeline"), and the Approve card then says so. Never call it on your own after a search, a second-degree or mutuals look, research, routes or a draft: end with one short question instead ("Want me to add them?") and wait. The student approves the add before it happens. With next: "routes" it goes straight on to warm routes to each of them in one card; with next: "drafts" it drafts a message to each. Someone added this way is saved to People, not someone the student knows: say "Saved to People", never that they were contacted or connected with, and never that they are on the pipeline unless pipeline was true.',
+    'Call this only when the student\'s own latest message asks to add or save people from find_people ("add Dana", "add the first two", "save them", "add Dana to my pipeline"; pass their recommendationIds): each joins their People with a card at To contact on the pipeline (saving someone, adding them to People and adding them to the pipeline are one thing), and nothing is sent to them (no message, no LinkedIn connection request). Never call it on your own after a search, a second-degree or mutuals look, research, routes or a draft: end with one short question instead ("Want me to add them?") and wait. The student approves the add before it happens. With next: "routes" it goes straight on to warm routes to each of them in one card; with next: "drafts" it drafts a message to each. Someone added this way is not someone the student knows: say "Added to To contact", never that they were contacted or connected with.',
   input: z.object({
     recommendationIds: z
       .array(z.string().min(1))
@@ -1134,44 +1129,37 @@ export const addSourcedTool = defineTool({
       .describe(
         'What to do right after adding them: "routes" finds warm routes to each, "drafts" drafts a message to each.',
       ),
-    pipeline: z
-      .boolean()
-      .optional()
-      .describe(
-        'true only when the student\'s own words ask to put them on the pipeline ("add Dana to my pipeline"): each also gets a card at To contact. Leave out to save them to People only.',
-      ),
   }),
   capabilities: ['source_add', 'source_add_then'],
   progress: 'Adding them',
   async summarizeIntent(input) {
-    return { text: addSourcedIntent(input.recommendationIds, input.next, !!input.pipeline) };
+    return { text: addSourcedIntent(input.recommendationIds, input.next) };
   },
   async execute(input, ctx) {
-    const pipeline = !!input.pipeline;
-    const title = pipeline ? 'Saved to People and added to your pipeline' : 'Saved to People';
-    const where = pipeline ? ' to People and added them to your pipeline, under To contact' : ' to People';
+    // a saved person is in People with a card at To contact: one add, never two
+    const title = 'Added to To contact';
     const fromLinkedIn = input.recommendationIds.every((id) => id.startsWith(LINKEDIN_FOUND_PREFIX));
     if (fromLinkedIn) {
-      const r = await addLinkedInFound(ctx.user, input.recommendationIds, ctx.now, { pipeline, saved: true });
+      const r = await addLinkedInFound(ctx.user, input.recommendationIds, ctx.now);
       if (!r.ok) throw new Error(r.message);
       if (input.next) return andThen(ctx, input.next, r.people);
       return list(
         title,
         await savedRows(r.people),
-        { added: r.people.map((p) => ({ personId: p.id, name: p.displayName, chatId: p.chatId })), pipeline },
-        `Saved ${r.people.map((p) => p.displayName).join(', ')}${where}, ready to write to on LinkedIn.`,
+        { added: r.people.map((p) => ({ personId: p.id, name: p.displayName, chatId: p.chatId })) },
+        `Added ${r.people.map((p) => p.displayName).join(', ')} to To contact, ready to write to on LinkedIn.`,
         r.people.length === 1 ? `/people/${r.people[0]!.id}` : '/people',
       );
     }
     if (!accountReady(ctx)) return needsAccount('Adding people from a search');
-    const r = await addSourced(ctx.user, input.recommendationIds, { pipeline });
+    const r = await addSourced(ctx.user, input.recommendationIds);
     if (!r.ok) throw new Error(r.message);
     if (input.next) return andThen(ctx, input.next, r.people);
     return list(
       title,
       await savedRows(r.people),
-      { added: r.people.map((p) => ({ personId: p.id, name: p.displayName, chatId: p.chatId })), pipeline },
-      `Saved ${r.people.map((p) => p.displayName).join(', ')}${where}. Nothing was sent to them. Deep research starts only when you press it on their page.`,
+      { added: r.people.map((p) => ({ personId: p.id, name: p.displayName, chatId: p.chatId })) },
+      `Added ${r.people.map((p) => p.displayName).join(', ')} to To contact. Nothing was sent to them. Deep research starts only when you press it on their page.`,
       r.people.length === 1 ? `/people/${r.people[0]!.id}` : '/people',
     );
   },
@@ -1188,7 +1176,7 @@ async function andThen(
   people: { id: string; displayName: string }[],
 ): Promise<ResultEnvelope> {
   const ids = people.map((p) => p.id);
-  const added = `Saved ${people.map((p) => p.displayName).join(', ')} to People.`;
+  const added = `Added ${people.map((p) => p.displayName).join(', ')} to To contact.`;
   const env =
     next === 'routes' ? await routesToMany(ctx, ids) : await createDrafts.execute({ personIds: ids }, ctx);
   return { ...env, summary: `${added} ${env.summary}` };

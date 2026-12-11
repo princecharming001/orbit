@@ -461,11 +461,11 @@ export async function canSearchCompanyAgain(user: Pick<User, 'id'>, now = new Da
   return linkedInLookupReady(user);
 }
 
-/** Make a person from the list a person in Orbit: with a "to contact" chat (`pipeline`), or saved to People only. */
+/** Make a person from the list a person in Orbit: in People, with a card at To contact (one thing, never two). */
 export async function addCompanyFind(
   user: Pick<User, 'id' | 'school'>,
   find: CompanyFind,
-  opts: { pipeline: boolean; now?: Date },
+  opts: { now?: Date } = {},
 ): Promise<{ ok: true; personId: string; chatId?: string } | { ok: false; message: string }> {
   if (find.personId) return { ok: true, personId: find.personId };
   const id = rememberFound({
@@ -477,7 +477,7 @@ export async function addCompanyFind(
     distance: find.distance,
     mutualCount: find.mutualCount,
   });
-  const r = await addLinkedInFound(user, [id], opts.now ?? new Date(), { pipeline: opts.pipeline });
+  const r = await addLinkedInFound(user, [id], opts.now ?? new Date());
   if (!r.ok) return r;
   return { ok: true, personId: r.people[0]!.id, chatId: r.people[0]!.chatId };
 }
@@ -499,7 +499,7 @@ export async function startFromCompanyFind(
   step: 'warm_up' | 'write',
   now = new Date(),
 ): Promise<StartOutcome> {
-  const added = await addCompanyFind(user, find, { pipeline: true, now });
+  const added = await addCompanyFind(user, find, { now });
   if (!added.ok) return added;
   const { personId } = added;
   // Orbit runs it: the one-click start (components/StartWarmUp.tsx) takes over, with its own toast and plan

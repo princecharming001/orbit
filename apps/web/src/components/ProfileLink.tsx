@@ -137,8 +137,8 @@ export function ProfileLinkCard({
   const reach = async (f: FoundView) => {
     setOpening(true);
     try {
-      // like a name picked on the Map: kept so the routes can be drawn, nothing goes on the pipeline
-      const r = await addLinkedInFound(user, [f.id], new Date(), { pipeline: false });
+      // like a name picked on the Map: a look-up, kept so the routes can be drawn, not a save
+      const r = await addLinkedInFound(user, [f.id], new Date(), { lookUp: true });
       if (!r.ok) return void toast.push({ text: r.message, tone: 'neutral' });
       nav(`/map?reach=${encodeURIComponent(r.people[0]!.id)}`);
     } finally {

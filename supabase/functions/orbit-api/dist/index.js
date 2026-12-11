@@ -28799,7 +28799,7 @@ function limitsOf(errors) {
   if (errors.some((e) => /^unipile: daily search cap reached/.test(e))) out.push("linkedin");
   return out;
 }
-async function addSourced(s, userId, ids, opts = {}) {
+async function addSourced(s, userId, ids) {
   if (!Array.isArray(ids) || !ids.length || ids.length > 50 || !ids.every((x) => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x)))
     throw new HttpError(400, "bad_request", "recommendationIds must be 1–50 ids");
   const db2 = s.db;
@@ -28852,14 +28852,11 @@ async function addSourced(s, userId, ids, opts = {}) {
       },
       rec.source.split("+")[0] ?? "sourcing"
     );
-    const chatId = opts.pipeline === false ? (await db2.sql`
-              select id from orbit.chats
-               where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
-               order by created_at limit 1`)[0]?.id : await ensureChat(db2, userId, personId, rec.goal_id, now);
-    if (opts.pipeline === false)
-      await db2.sql`
-        update orbit.people set sources = array_append(sources, 'manual'), updated_at = now()
-         where id = ${personId}::uuid and user_id = ${userId}::uuid and not ('manual' = any(sources))`;
+    const [open] = await db2.sql`
+      select id from orbit.chats
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
+       order by created_at limit 1`;
+    const chatId = open?.id ?? await ensureChat(db2, userId, personId, rec.goal_id, now);
     for (const text6 of (c.evidence ?? []).slice(0, 4))
       await db2.sql`
         insert into orbit.facts (user_id, person_id, type, text, source_table, source_id, confidence)
@@ -28887,7 +28884,7 @@ async function addSourced(s, userId, ids, opts = {}) {
     out.push({
       id: personId,
       displayName: p2?.display_name ?? firstNameOf({ display_name: c.name }),
-      ...chatId ? { chatId } : {}
+      chatId
     });
   }
   return { people: out };
@@ -50639,12 +50636,7 @@ async function add3(ctx) {
   const b = await body(ctx);
   if (b.pipeline !== void 0 && typeof b.pipeline !== "boolean")
     throw badRequest("pipeline must be true or false");
-  return json(
-    200,
-    await addSourced(ctx.services(), ctx.userId, b.recommendationIds, {
-      pipeline: b.pipeline
-    })
-  );
+  return json(200, await addSourced(ctx.services(), ctx.userId, b.recommendationIds));
 }
 async function connect(ctx) {
   const b = await body(ctx);

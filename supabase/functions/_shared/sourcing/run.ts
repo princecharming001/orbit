@@ -519,16 +519,11 @@ export function limitsOf(errors: string[]): ('web' | 'linkedin')[] {
 }
 
 /**
- * POST /source/add: one person per recommendation, and one chat at `identified` with the goal unless the student only
- * saved them (`pipeline: false`): saving to People puts nobody on the pipeline. Someone who already has an open chat
- * keeps it, and its id is returned either way.
+ * POST /source/add: one person per recommendation, in People with one chat at `identified` (To contact) with the goal:
+ * saving someone and putting them on the pipeline are one thing. Someone who already has an open chat keeps it where
+ * it is (never a second card), and its id is returned.
  */
-export async function addSourced(
-  s: Services,
-  userId: string,
-  ids: unknown,
-  opts: { pipeline?: boolean } = {},
-): Promise<SourceAddResponse> {
+export async function addSourced(s: Services, userId: string, ids: unknown): Promise<SourceAddResponse> {
   if (
     !Array.isArray(ids) ||
     !ids.length ||
@@ -600,21 +595,12 @@ export async function addSourced(
         },
         rec.source.split('+')[0] ?? 'sourcing',
       ));
-    const chatId =
-      opts.pipeline === false
-        ? (
-            await db.sql<{ id: string }>`
-              select id from orbit.chats
-               where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
-               order by created_at limit 1`
-          )[0]?.id
-        : await ensureChat(db, userId, personId, rec.goal_id, now);
-    // saved with no card: the student's own add all the same, so their People list shows them ('manual' among the
-    // sources, as for someone added by hand)
-    if (opts.pipeline === false)
-      await db.sql`
-        update orbit.people set sources = array_append(sources, 'manual'), updated_at = now()
-         where id = ${personId}::uuid and user_id = ${userId}::uuid and not ('manual' = any(sources))`;
+    // their open chat whatever its goal, else a new one at To contact: one card per person
+    const [open] = await db.sql<{ id: string }>`
+      select id from orbit.chats
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
+       order by created_at limit 1`;
+    const chatId = open?.id ?? (await ensureChat(db, userId, personId, rec.goal_id, now));
     // what the page said about them becomes the person's facts (plan 31), the research a first message is written
     // from; the same line is never written twice
     for (const text of (c.evidence ?? []).slice(0, 4))
@@ -655,7 +641,7 @@ export async function addSourced(
     out.push({
       id: personId,
       displayName: p?.display_name ?? firstNameOf({ display_name: c.name }),
-      ...(chatId ? { chatId } : {}),
+      chatId,
     });
   }
   return { people: out };

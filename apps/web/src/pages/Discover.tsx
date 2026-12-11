@@ -49,6 +49,8 @@ import {
   outreachChannelFor,
   restoreRecommendation,
   saveRecommendation,
+  saveRecommendedPerson,
+  undoSaveRecommendedPerson,
   unsaveRecommendation,
 } from '../engine/recommend';
 import { planFromInput } from '../engine/targetPlan';
@@ -414,9 +416,13 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         });
         return;
       }
-      await saveRecommendation(r.id);
+      // saving someone puts them at To contact, with Undo
+      const got = await saveRecommendedPerson(user, r.id);
       toast.push({
-        text: `Saved ${card.person.firstName}. Saved people stay at the top of Discover until you write to them.`,
+        text: `Added ${card.person.firstName} to To contact.`,
+        tone: 'good',
+        ttl: 8000,
+        action: { label: 'Undo', onClick: () => void undoSaveRecommendedPerson(r.id, got.chatId) },
       });
     },
     onDismiss: async (card, reason, label) => {
@@ -437,7 +443,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           ? `Writing to ${first}…`
           : action === 'warm_up'
             ? `Starting the warm-up with ${first}…`
-            : `Saving ${first} to People…`;
+            : `Adding ${first} to To contact…`;
       void run(actionKey(card.id, action), label, async () => {
         // a warm-up Orbit can run: the person is saved first, then it starts in one click
         const sheet = action === 'warm_up' && !!(await autoWarmUpMode(user));
@@ -460,10 +466,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             ttl: 8000,
             action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${r.personId}`) },
           });
-        // saved is saved: they are in People and nothing went on the pipeline, and the save can be taken back
+        // saved is added: they are in People at To contact, and the save can be taken back
         else
           toast.push({
-            text: `Saved ${first} to People. Not added to your pipeline.`,
+            text: `Added ${first} to To contact.`,
             tone: 'good',
             ttl: 8000,
             action: {
@@ -478,6 +484,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
                   personId: r.personId,
                   created: r.created,
                   marked: r.marked,
+                  chatId: r.chatId,
+                  chatAdded: r.chatAdded,
                 });
               },
             },

@@ -1204,16 +1204,25 @@ export async function restoreFound(userId: string, memberId: string, now = new D
 export type ActOutcome =
   /**
    * `created`: they were not in Orbit before this click (what Undo may take out again). `marked`: this click made them
-   * one of the student's own people, listed in People (Undo takes that back too)
+   * one of the student's own people, listed in People (Undo takes that back too). `chatAdded`: this click opened
+   * their card at To contact (Undo takes it away again; a card they had before stays)
    */
-  | { ok: true; personId: string; chatId?: string; draftId?: string; created: boolean; marked: boolean }
+  | {
+      ok: true;
+      personId: string;
+      chatId?: string;
+      draftId?: string;
+      created: boolean;
+      marked: boolean;
+      chatAdded: boolean;
+    }
   | { ok: false; message: string };
 
 /**
- * The student acted on a new person: only now do they become a person in Orbit. Save stops there: they are in
- * People, with no pipeline card. Write opens a first message, and like every first draft it opens no card until the
- * message is approved and sent (startWarmUpOrOutreach). An intro leaves the person ready for the Map's intro routes.
- * Only Start warm-up, which has steps to track from the first day, puts a card on the pipeline at once.
+ * The student acted on a new person: only now do they become a person in Orbit, and every action puts them in People
+ * with a card at To contact (saving someone and putting them on the pipeline are one thing). Save stops there. Write
+ * opens a first message on that card. An intro leaves the person ready for the Map's intro routes. Start warm-up
+ * moves the card on to Warming up.
  */
 export async function actOnFound(
   user: User,
@@ -1234,10 +1243,10 @@ export async function actOnFound(
     pictureUrl: e.pictureUrl,
     mutualCount: e.mutualCount,
   });
-  // every action here is the student's own choice of this person: People lists them, with or without a card
-  const added = await addLinkedInFound(user, [id], now, { pipeline: action === 'warm_up', saved: true });
+  // every action here is the student's own choice of this person: People lists them, at To contact
+  const added = await addLinkedInFound(user, [id], now);
   if (!added.ok) return { ok: false, message: added.message };
-  const { id: personId, chatId, created, marked } = added.people[0]!;
+  const { id: personId, chatId, created, marked, chatAdded } = added.people[0]!;
   await serial(user.id, async () => {
     const fresh = await readFeedState(user.id, now);
     if (!fresh.acted.some((a) => a.memberId === memberId))
@@ -1246,20 +1255,29 @@ export async function actOnFound(
   });
   if (action === 'write') {
     const r = await startWarmUpOrOutreach(user, personId, 'linkedin', 'recommendation', { skipWarmUp: true });
-    return { ok: true, personId, chatId: r.chat?.id ?? chatId, draftId: r.draft?.id, created, marked };
+    return {
+      ok: true,
+      personId,
+      chatId: r.chat?.id ?? chatId,
+      draftId: r.draft?.id,
+      created,
+      marked,
+      chatAdded,
+    };
   }
   if (action === 'warm_up' && chatId) await startWarmUp(user, personId, chatId, now);
-  return { ok: true, personId, chatId, created, marked };
+  return { ok: true, personId, chatId, created, marked, chatAdded };
 }
 
 /**
- * Undo for Save: they are back among the people Discover suggests, and someone the save brought into Orbit is taken
- * out again (pipelineAdd's `undoAdd`: only a person with nothing of the student's on them is removed).
+ * Undo for Save: they are back among the people Discover suggests, the To contact card the save opened goes, and
+ * someone the save brought into Orbit is taken out again (pipelineAdd's `undoAdd`: only an untouched card, and only a
+ * person with nothing of the student's on them, is removed).
  */
 export async function undoFoundSave(
   user: Pick<User, 'id'>,
   memberId: string,
-  saved: { personId: string; created: boolean; marked?: boolean },
+  saved: { personId: string; created: boolean; marked?: boolean; chatId?: string; chatAdded?: boolean },
   now = new Date(),
 ): Promise<void> {
   await serial(user.id, async () => {
@@ -1268,7 +1286,9 @@ export async function undoFoundSave(
     await saveFeedState(user.id, s);
   });
   const { undoAdd } = await import('./pipelineAdd');
-  await undoAdd(user, { personId: saved.personId, created: saved.created }, now);
+  // only the card this save opened goes: one they had before stays where it is
+  const chatId = saved.chatAdded ? saved.chatId : undefined;
+  await undoAdd(user, { personId: saved.personId, chatId, created: saved.created }, now);
   // someone who was in Orbit before the save stays, as they were: off the People list again if the save put them on
   if (!saved.created && saved.marked) {
     const p = await db.people.get(saved.personId);

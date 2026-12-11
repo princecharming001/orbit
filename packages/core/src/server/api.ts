@@ -289,14 +289,14 @@ export interface SourceEmailResponse {
 export interface SourceAddRequest {
   recommendationIds: string[];
   /**
-   * false: save to People only. The person is kept with what the search found, and no chat is opened, so nothing
-   * goes on the pipeline. Left out or true: also a chat at To contact for the goal (as it always was).
+   * Ignored, kept so an older client's request is still read: a save always puts the person in People with a chat at
+   * To contact (saving someone and putting them on the pipeline are one thing), whatever this says.
    */
   pipeline?: boolean;
 }
 export interface SourceAddResponse {
-  /** `chatId` is left out for someone saved with `pipeline: false` who has no chat */
-  people: { id: string; displayName: string; chatId?: string }[];
+  /** `chatId`: their open chat, the one this save opened at To contact or the one they had already */
+  people: { id: string; displayName: string; chatId: string }[];
 }
 /**
  * POST /source/connect: Connect on someone a people search found. Saves them to People (as /source/add does), then

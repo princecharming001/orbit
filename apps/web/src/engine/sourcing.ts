@@ -119,21 +119,13 @@ export async function pullUntilHere(
 }
 
 /**
- * Save sourced candidates the student picked to People. Nothing is sent and no research starts. With `pipeline: false`
- * that is all: they are in People and nobody is put on the pipeline. Otherwise each also gets a chat at To contact
- * that waits for a first message (a step on the way to writing to them).
+ * Save sourced candidates the student picked: each is in People with a chat at To contact that waits for a first
+ * message (saving someone and putting them on the pipeline are one thing). Nothing is sent and no research starts.
  */
-export async function addSourced(
-  user: Pick<User, 'id'>,
-  recommendationIds: string[],
-  opts: { pipeline?: boolean } = {},
-): Promise<AddOutcome> {
+export async function addSourced(user: Pick<User, 'id'>, recommendationIds: string[]): Promise<AddOutcome> {
   if (!isServerUser(user.id)) return notHere();
   if (!recommendationIds.length) return { ok: false, message: 'Pick someone to save first.' };
-  const r = await callApi('/source/add', {
-    recommendationIds,
-    ...(opts.pipeline === false ? { pipeline: false } : {}),
-  });
+  const r = await callApi('/source/add', { recommendationIds });
   if (!r.ok) return { ok: false, message: r.message };
   // The new people and their chats come down with a pull, and a pull leaves out rows written in the last couple of
   // seconds (they may still be mid-transaction). So pull until they are here: "Saved, open" must open a page.

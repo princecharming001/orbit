@@ -8,6 +8,7 @@ import type {
 } from '@orbit/core';
 import { feedback } from '../db/repo';
 import { db } from '../db/schema';
+import { addToPipeline, removeFromPipeline } from './pipelineAdd';
 
 /** Why a recommendation was not a fit, as Discover offers them. */
 export const RECOMMENDATION_DISMISS_REASONS = {
@@ -24,6 +25,28 @@ export async function saveRecommendation(id: string): Promise<boolean> {
   if (!r) return false;
   await db.recommendations.update(id, { status: 'saved' });
   return true;
+}
+
+/**
+ * Save someone Discover suggested: saving a person is putting them at To contact, so they get a card there (someone
+ * with an open card keeps it where it is) and the suggestion is kept as saved. `chatId` is the card this save opened,
+ * for Undo (undoSaveRecommendedPerson); undefined when they had one already or the suggestion is gone.
+ */
+export async function saveRecommendedPerson(
+  user: { id: string },
+  id: string,
+): Promise<{ saved: boolean; chatId?: string }> {
+  const r = await db.recommendations.get(id);
+  if (!r || r.userId !== user.id) return { saved: false };
+  await saveRecommendation(id);
+  const got = await addToPipeline(user, r.personId, { reason: 'discover:saved' });
+  return { saved: true, chatId: got?.added ? got.chat.id : undefined };
+}
+
+/** Undo for saveRecommendedPerson: the card it opened goes (if nothing happened on it), and the save is taken back. */
+export async function undoSaveRecommendedPerson(id: string, chatId?: string): Promise<void> {
+  if (chatId) await removeFromPipeline([chatId]);
+  await unsaveRecommendation(id);
 }
 
 /** Unsave: back among the others, ranked by its score. */

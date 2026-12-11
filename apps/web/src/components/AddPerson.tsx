@@ -17,10 +17,10 @@ import { ProfileLinkNote, useProfileLink } from './ProfileLink';
 
 /**
  * "Add a person": the way into Orbit that needs no Google and no LinkedIn export. The student types who they want to
- * talk to and picks them (someone already in Orbit, someone on LinkedIn, or typed in by hand). Going on the pipeline
- * is always said on the control that does it: a search row reads "Add to pipeline", and the form typed in by hand
- * has two buttons, "Add to pipeline" (a card at To contact) and "Save to People only" (no card). The student stays
- * where they are, and the toast says where the person went, with Undo.
+ * talk to and picks them (someone already in Orbit, someone on LinkedIn, or typed in by hand). Adding someone is one
+ * thing: they are in People with a card at To contact (someone with a card already keeps it where it is). A search
+ * row reads "Add" and the form typed in by hand has one button, "Add". The student stays where they are, and the
+ * toast says "Added Priya Shah to To contact", with Undo.
  */
 export function AddPersonButton({
   label = 'Add a person',
@@ -239,38 +239,26 @@ export function AddPersonDialog({
   if (!user) return null;
 
   /**
-   * The person is in Orbit: put them where the student chose, and say so. `pipeline` false saves to People only.
-   * `created`: this dialog brought them into Orbit, so Undo takes them out again; someone who was here stays.
+   * The person is in Orbit: in People with a card at To contact, and the toast says so. `created`: this dialog brought
+   * them into Orbit, so Undo takes them out again; someone who was here stays. `chatId`: the card the add already
+   * opened (a LinkedIn pick opens its own). In a note's picker (`onAdded`) someone picked from People is only picked,
+   * and someone new joins People at To contact all the same.
    */
-  const done = async (
-    personId: string,
-    name?: string,
-    how: { pipeline?: boolean; created?: boolean } = {},
-  ) => {
+  const done = async (personId: string, name?: string, how: { created?: boolean; chatId?: string } = {}) => {
     onClose();
+    // a card at To contact; someone already on the pipeline keeps their card where it is
+    const r = how.chatId
+      ? { added: true, chat: { id: how.chatId } }
+      : onAdded && !how.created
+        ? undefined
+        : await addToPipeline(user, personId, { reason: 'add_person' });
     if (onAdded) {
       onAdded(personId);
       return;
     }
     const first = (name ?? 'them').split(/\s+/)[0];
-    if (how.pipeline === false) {
-      toast.push({
-        text: `Saved ${name ?? 'them'} to People. Not added to your pipeline.`,
-        tone: 'good',
-        ttl: 8000,
-        // someone who was already in Orbit has nothing to take back: the toast opens them instead
-        action: how.created
-          ? { label: 'Undo', onClick: () => void undoAdd(user, { personId, created: true }) }
-          : { label: `Open ${first}`, onClick: () => nav(`/people/${personId}`) },
-      });
-      return;
-    }
-    // a card at To contact; someone already on the pipeline keeps their card
-    const r = await addToPipeline(user, personId, { reason: 'add_person' });
     toast.push({
-      text: r?.added
-        ? `Added ${name ?? 'them'} to your pipeline, under To contact.`
-        : `${name ?? 'They'} ${r ? 'is already on your pipeline' : 'is in Orbit'}.`,
+      text: r?.added ? `Added ${name ?? 'them'} to To contact.` : `${name ?? 'They'} is already in People.`,
       tone: 'good',
       ttl: 8000,
       action:
@@ -302,14 +290,14 @@ export function AddPersonDialog({
     }
     setAdding(o.found.id);
     try {
-      // matching a note to someone (`onAdded`) only needs the person: no pipeline card comes with that
-      // picked here, they are the student's own: People lists them whatever the dialog does next
-      const r = await addLinkedInFound(user, [o.found.id], new Date(), { pipeline: false, saved: true });
-      if (!r.ok || !r.people[0]) {
+      // picked here, they are the student's own: in People with a card at To contact
+      const r = await addLinkedInFound(user, [o.found.id], new Date());
+      const p = r.ok ? r.people[0] : undefined;
+      if (!p) {
         toast.push({ text: r.ok ? 'Could not add them just now.' : r.message, tone: 'bad' });
         return;
       }
-      await done(r.people[0].id, r.people[0].displayName, { created: r.people[0].created });
+      await done(p.id, p.displayName, { created: p.created, chatId: p.chatAdded ? p.chatId : undefined });
     } finally {
       setAdding(undefined);
     }
@@ -442,7 +430,7 @@ export function AddPersonDialog({
                             ? 'Pick'
                             : o.kind === 'mine' && onPipeline.has(o.person.id)
                               ? 'Open'
-                              : 'Add to pipeline'}
+                              : 'Add'}
                       </span>
                     )}
                   </button>
@@ -494,7 +482,6 @@ export function AddPersonDialog({
               school={user.school}
               seed={handSeed(q)}
               company={company}
-              pipelineChoice={!onAdded}
               onCancel={onClose}
               onDone={done}
             />
@@ -520,7 +507,6 @@ function ByHand({
   school,
   seed,
   company,
-  pipelineChoice,
   onCancel,
   onDone,
 }: {
@@ -529,10 +515,8 @@ function ByHand({
   /** what the search box held: a name, an address or a profile link, each in its own field */
   seed: HandSeed;
   company?: string;
-  /** false in a note's picker, where adding only picks the person and nothing goes on the pipeline */
-  pipelineChoice: boolean;
   onCancel: () => void;
-  onDone: (personId: string, name: string, how: { pipeline: boolean; created: boolean }) => void;
+  onDone: (personId: string, name: string, how: { created: boolean }) => void;
 }) {
   const [f, setF] = useState({
     name: seed.name,
@@ -553,15 +537,15 @@ function ByHand({
   // a way to reach them: without one, Orbit could draft a message but never send or open it anywhere
   const reachable = !!f.email.trim() || (!!f.linkedinUrl.trim() && !linkMessage);
   const ok = !!f.name.trim() && !nameMessage && !emailBad && !linkMessage && reachable;
-  /** `pipeline`: the button pressed, Add to pipeline (true) or Save to People only (false). */
-  const save = async (pipeline: boolean) => {
+  /** Add: in People, with a card at To contact. */
+  const save = async () => {
     if (!ok) return;
     setBusy(true);
     setError(undefined);
     try {
       const r = await addPersonByHand(userId, f, school);
       if (!r) return setError('Add their name first.');
-      onDone(r.person.id, r.person.displayName, { pipeline, created: r.created });
+      onDone(r.person.id, r.person.displayName, { created: r.created });
     } finally {
       setBusy(false);
     }
@@ -571,7 +555,7 @@ function ByHand({
       className="mt-3 space-y-3 fade-up"
       onSubmit={(e) => {
         e.preventDefault();
-        void save(pipelineChoice);
+        void save();
       }}
     >
       <div>
@@ -662,30 +646,19 @@ function ByHand({
           Add an email or a LinkedIn link so Orbit can reach {f.name.trim().split(/\s+/)[0]}.
         </p>
       )}
-      {/* two clear choices: a card on the pipeline, or only a person in People. Neither is hidden behind the other */}
+      {/* one button: adding someone puts them in People with a card at To contact */}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        {pipelineChoice && (
-          <Button
-            type="button"
-            disabled={!ok || busy}
-            onClick={() => void save(false)}
-            title="Keep them in People. No card is added to your pipeline"
-            data-testid="add-person-save-only"
-          >
-            Save to People only
-          </Button>
-        )}
         <Button
           type="submit"
           variant="primary"
           disabled={!ok || busy}
-          title={pipelineChoice ? 'Adds a card under To contact on your pipeline' : undefined}
+          title="Adds them to People, under To contact. Nothing is sent"
           data-testid="add-person-save"
         >
-          {busy ? 'Adding…' : pipelineChoice ? 'Add to pipeline' : 'Add person'}
+          {busy ? 'Adding…' : 'Add'}
         </Button>
       </div>
     </form>

@@ -2,9 +2,9 @@ import { expect, type Page, test } from '@playwright/test';
 import { loadDemo } from './helpers';
 
 /**
- * Adding to the pipeline is a clear choice, and what Orbit does on its own can be taken back: the manual Add a person
- * form names both choices, each with Undo; a reply read as a no moves the chat to Declined and nothing more, with
- * Undo on the toast and on the person's page.
+ * Adding someone is one clear action, and what Orbit does on its own can be taken back: the manual Add a person
+ * form has one Add button (People and the pipeline at To contact are the same thing), with Undo; a reply read as a no
+ * moves the chat to Declined and nothing more, with Undo on the toast and on the person's page.
  */
 
 type Row = Record<string, unknown>;
@@ -39,55 +39,38 @@ const personNamed = (page: Page, name: string) =>
     return { id: p.id as string, hidden: !!p.hiddenAt, chats: chats.map((c) => c.stage as string) };
   }, name);
 
-test.describe('Add a person is a choice', () => {
-  test('the form has two buttons: Save to People only adds no pipeline card, and Undo takes them out again', async ({
-    page,
-  }) => {
-    await loadDemo(page);
-    await openAddByHand(page);
-    await page.getByTestId('add-person-name').fill('Wren Abara');
-    await page.getByTestId('add-person-email').fill('wren.abara@example.com');
-    // both choices are named; neither says only "Add person"
-    await expect(page.getByTestId('add-person-save')).toHaveText('Add to pipeline');
-    await expect(page.getByTestId('add-person-save-only')).toHaveText('Save to People only');
-    await page.getByTestId('add-person-save-only').click();
-    await expect(page.getByTestId('toasts')).toContainText(
-      'Saved Wren Abara to People. Not added to your pipeline.',
-    );
-    expect(await personNamed(page, 'Wren Abara')).toMatchObject({ chats: [] });
-    await page.goto('pipeline');
-    await expect(page.locator('[data-testid^="chat-card-"]').first()).toBeVisible();
-    await expect(pipelineCard(page, 'Wren Abara')).toHaveCount(0);
-    await page.goto('people?view=list');
-    await expect(page.getByRole('link', { name: 'Wren Abara' }).first()).toBeVisible();
-
-    // again, undone this time: they are gone from People
-    await openAddByHand(page);
-    await page.getByTestId('add-person-name').fill('Ines Calloway');
-    await page.getByTestId('add-person-email').fill('ines.calloway@example.com');
-    await page.getByTestId('add-person-save-only').click();
-    await expect(page.getByTestId('toasts')).toContainText('Saved Ines Calloway to People.');
-    await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
-    await expect.poll(() => personNamed(page, 'Ines Calloway')).toBeNull();
-  });
-
-  test('Add to pipeline opens a card at To contact and says so, and Undo removes the card and the person', async ({
+test.describe('Add a person is one action', () => {
+  test('the form has one Add button: it puts them in People at To contact, and Undo takes them out again', async ({
     page,
   }) => {
     await loadDemo(page);
     await openAddByHand(page);
     await page.getByTestId('add-person-name').fill('Tobias Renner');
     await page.getByTestId('add-person-email').fill('tobias.renner@example.com');
+    // saving someone, adding them to People and adding them to the pipeline are one thing: one button
+    await expect(page.getByTestId('add-person-save')).toHaveText('Add');
+    await expect(page.getByTestId('add-person-save-only')).toHaveCount(0);
     await page.getByTestId('add-person-save').click();
-    await expect(page.getByTestId('toasts')).toContainText(
-      'Added Tobias Renner to your pipeline, under To contact.',
-    );
+    await expect(page.getByTestId('toasts')).toContainText('Added Tobias Renner to To contact.');
+    await expect(page.getByTestId('toasts')).not.toContainText('Not added to your pipeline');
     expect(await personNamed(page, 'Tobias Renner')).toMatchObject({ chats: ['identified'] });
     await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).last().click();
     await expect.poll(() => personNamed(page, 'Tobias Renner')).toBeNull();
     await page.goto('pipeline');
     await expect(page.locator('[data-testid^="chat-card-"]').first()).toBeVisible();
     await expect(pipelineCard(page, 'Tobias Renner')).toHaveCount(0);
+
+    // again, kept this time: in People and on the pipeline, one card
+    await openAddByHand(page);
+    await page.getByTestId('add-person-name').fill('Wren Abara');
+    await page.getByTestId('add-person-email').fill('wren.abara@example.com');
+    await page.getByTestId('add-person-save').click();
+    await expect(page.getByTestId('toasts')).toContainText('Added Wren Abara to To contact.');
+    expect(await personNamed(page, 'Wren Abara')).toMatchObject({ chats: ['identified'] });
+    await page.goto('pipeline');
+    await expect(pipelineCard(page, 'Wren Abara')).toHaveCount(1);
+    await page.goto('people?view=list');
+    await expect(page.getByRole('link', { name: 'Wren Abara' }).first()).toBeVisible();
   });
 });
 

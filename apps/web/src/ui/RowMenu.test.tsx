@@ -37,13 +37,13 @@ describe('RowMenu', () => {
           label="Act on 6"
           testId="act"
           items={[
-            { label: 'Add to pipeline', onSelect: add, testId: 'add' },
+            { label: 'Add to To contact', onSelect: add, testId: 'add' },
             { label: 'Email', detail: '4 of 6', onSelect: vi.fn(), testId: 'email' },
             {
-              label: 'Save to People',
-              detail: 'In People',
+              label: 'Warm up',
+              detail: 'No profiles',
               disabled: true,
-              title: 'Everyone picked is in People already',
+              title: 'Nobody picked is on LinkedIn',
               onSelect: save,
               testId: 'save',
             },
@@ -56,13 +56,13 @@ describe('RowMenu', () => {
     act(() => $('act')!.click());
     expect($('act')!.getAttribute('aria-expanded')).toBe('true');
     expect(items().map((b) => b.textContent)).toEqual([
-      'Add to pipeline',
+      'Add to To contact',
       'Email4 of 6',
-      'Save to PeopleIn People',
+      'Warm upNo profiles',
     ]);
     const greyed = $('save') as HTMLButtonElement;
     expect(greyed.disabled).toBe(true);
-    expect(greyed.title).toBe('Everyone picked is in People already');
+    expect(greyed.title).toBe('Nobody picked is on LinkedIn');
     act(() => greyed.click());
     expect(save).not.toHaveBeenCalled();
     // picking an item runs it and closes the menu

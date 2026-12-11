@@ -7,8 +7,8 @@
  * the same button, and a mail mark that opens Orbit's own email to them over the list.
  *
  * Everything else is the pick menu every list of people has (search/actOnPicked.tsx, the one Find people uses): a
- * circle on each row, one at the top for everyone shown, and "Act on 3" with Add to pipeline, Message on LinkedIn,
- * Email, Warm up and Save to People. Each row answers on its own, at once, and the other rows stay in use meanwhile.
+ * circle on each row, one at the top for everyone shown, and "Act on 3" with Add to To contact, Message on LinkedIn,
+ * Email and Warm up. Each row answers on its own, at once, and the other rows stay in use meanwhile.
  * Nobody joins Orbit until one of those.
  */
 import type { Person, User } from '@orbit/core';
@@ -345,8 +345,8 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
   const askThrough = async (f: CompanyFind) => {
     const via = f.through?.personId;
     if (!via) return;
-    // asking for the intro is the step: only now do they join People (no pipeline card; the ask is in Drafts)
-    const r = await addCompanyFind(user, f, { pipeline: false });
+    // asking for the intro is the step: only now do they join People, at To contact (the ask is in Drafts)
+    const r = await addCompanyFind(user, f);
     if (!r.ok) {
       toast.push({ text: r.message, tone: 'bad' });
       return;
@@ -399,10 +399,10 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
   const server = isServerUser(user.id);
   const [emailStatus, setEmailStatus] = useState<Record<string, 'not found' | 'could not check'>>({});
   /**
-   * Saving the picked who are new, for the pick menu: a few at a time, each row waiting on its own save. Someone who
-   * could not be saved is missing from what it hands back, and the menu says so in one line.
+   * Saving the picked who are new, for the pick menu: a few at a time, each row waiting on its own save, each one
+   * in People at To contact. Someone who could not be saved is missing from what it hands back, and the menu says so.
    */
-  const saveMany = async (finds: CompanyFind[], pipeline: boolean): Promise<Saved | undefined> => {
+  const saveMany = async (finds: CompanyFind[]): Promise<Saved | undefined> => {
     const made: Saved['made'] = {};
     const people: Saved['people'] = [];
     const gate = limiter(3);
@@ -412,7 +412,7 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
           `cfs:${f.memberId}`,
           () =>
             gate(async () => {
-              const r = await addCompanyFind(user, f, { pipeline });
+              const r = await addCompanyFind(user, f);
               if (!r.ok) return;
               made[f.memberId] = r.personId;
               people.push({ id: r.personId, displayName: f.name, chatId: r.chatId });
@@ -500,7 +500,6 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
         for (const f of finds) next.delete(f.memberId);
         return next;
       }),
-    isBusy: (f) => inFlight.current.has(`cfs:${f.memberId}`) || inFlight.current.has(`cf:${f.memberId}`),
     lookUpEmail: (f) => (f.personId ? findEmail(user, { personId: f.personId }) : undefined),
     warmUp: warmUpMany,
   });

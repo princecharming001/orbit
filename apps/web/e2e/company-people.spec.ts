@@ -119,7 +119,7 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect(rows.first()).toBeVisible({ timeout: 30_000 });
   expect((await counts(page)).searches).toBe(looked.searches);
 
-  // Save to People, from the pick menu: in People, no pipeline card
+  // Add to To contact, from the pick menu: in People, with one pipeline card at To contact
   const first = rows.first();
   await first.getByTestId('company-people-pick').click();
   const actOn = page.getByTestId('company-people-act');
@@ -130,11 +130,10 @@ test('a company with no warm path: people there, listed without a click, added o
   // Warm up is in the menu: the owner changed the rule, so Orbit runs warm-ups again once LinkedIn is connected
   // (AUTO_WARMUP_ENABLED in core is on), and one press starts it for the picked
   await expect(page.getByRole('menuitem')).toHaveText([
-    'Add to pipeline',
+    'Add to To contact',
     'Message on LinkedIn',
     'EmailNo addresses',
     'Warm up',
-    'Save to People',
   ]);
   await expect(page.getByTestId('company-people-act-pipeline')).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -143,15 +142,18 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(actOn).toHaveText('Act on 1');
   await actOn.click();
-  await page.getByTestId('company-people-add-picked').click();
-  await expect(page.getByTestId('toasts')).toContainText(/Saved .+ to People\./);
+  await page.getByTestId('company-people-act-pipeline').click();
+  await expect(page.getByTestId('toasts')).toContainText(/Added .+ to To contact\./);
   // the row says so quietly beside the name, and keeps its button: they can still be written to from here
   await expect(first.getByTestId('company-people-open')).toHaveText('In People', { timeout: 60_000 });
   await expect(first.getByTestId('company-people-action')).toHaveText(/^(Warm up|Write)$/);
+  // the pick stays after the add (as it always did for Add to pipeline); Escape clears it
+  await expect(actOn).toHaveText('Act on 1');
+  await page.keyboard.press('Escape');
   await expect(actOn).toHaveCount(0);
   const saved = await counts(page);
   expect(saved.people).toBe(1);
-  expect(saved.chats).toBe(0);
+  expect(saved.chats).toBe(1);
   expect(saved.messages).toBe(0);
 
   // the Map's company view: the same list, from the same kept lookup
@@ -200,8 +202,8 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect.poll(async () => (await counts(page)).messages, { timeout: 60_000 }).toBe(3);
   const after = await counts(page);
   expect(after.people).toBe(3);
-  // the two new ones each got a card on the way (the one saved before is in People as she was)
-  expect(after.chats).toBeGreaterThanOrEqual(2);
+  // a card each: the two new ones got theirs on the way, the one added before keeps hers
+  expect(after.chats).toBeGreaterThanOrEqual(3);
   // three drafts, and none of them approved, on its way or sent
   expect(after.gone).toBe(0);
   expect(after.searches).toBe(looked.searches);

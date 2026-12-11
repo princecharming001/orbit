@@ -18,6 +18,7 @@ import {
   unhidePerson,
   updatePersonDetails,
 } from '../../engine/people';
+import { addToPipeline } from '../../engine/pipelineAdd';
 import { z } from '../../zod';
 import {
   type AnyTool,
@@ -46,7 +47,7 @@ export const addPerson = defineTool({
   kind: 'risky',
   runsOnStudentWords: true,
   description:
-    'Call this only when the student\'s own message asks to add someone to their People by hand ("add Priya Shah, analyst at Evercore, priya@evercore.com"). Never to save someone you found, researched or are drafting to: ask "Want me to add them?" first. The student approves the add before it happens. Needs a name; an email or LinkedIn URL is optional (a message needs one). A record with the same email or profile is updated, not duplicated. Drafts then lists them under the people to write to; use create_draft to start the first message.',
+    'Call this only when the student\'s own message asks to add someone to their People or their pipeline by hand ("add Priya Shah, analyst at Evercore, priya@evercore.com"): they join People with a card at To contact (one thing, never two). Never to save someone you found, researched or are drafting to: ask "Want me to add them?" first. The student approves the add before it happens. Needs a name; an email or LinkedIn URL is optional (a message needs one). A record with the same email or profile is updated, not duplicated. Drafts then lists them under the people to write to; use create_draft to start the first message.',
   input: z.object({
     name: z.string().min(1).describe('Full name.'),
     company: z.string().optional().describe('Where they work.'),
@@ -61,7 +62,7 @@ export const addPerson = defineTool({
     const role = [input.title?.trim(), input.company?.trim()].filter(Boolean).join(' at ');
     const reach = input.email?.trim() || (input.linkedinUrl?.trim() ? 'their LinkedIn' : '');
     return {
-      text: `Add ${input.name.trim()}${role ? `, ${role}` : ''}${reach ? ` (${reach})` : ''} to your People.`,
+      text: `Add ${input.name.trim()}${role ? `, ${role}` : ''}${reach ? ` (${reach})` : ''} to To contact.`,
     };
   },
   async execute(input, ctx) {
@@ -70,11 +71,15 @@ export const addPerson = defineTool({
       throw new Error('That email address does not look right.');
     const r = await addPersonByHand(ctx.user.id, { ...input, email }, ctx.user.school);
     if (!r) throw new Error('A name is needed.');
+    // in People means on the pipeline: a card at To contact, unless they have an open card already (it stays put)
+    const card = await addToPipeline(ctx.user, r.person.id, { reason: 'add_person', now: ctx.now });
     const role = [r.person.currentTitle, r.person.currentOrganizationRaw].filter(Boolean).join(' at ');
     const reach = !!(email || input.linkedinUrl?.trim());
     const said = r.created
-      ? `Added ${r.person.displayName}${role ? `, ${role}` : ''}, to your People.`
-      : `${r.person.displayName} was already in your People, so their record is updated.`;
+      ? `Added ${r.person.displayName}${role ? `, ${role}` : ''}, to To contact.`
+      : card?.added
+        ? `${r.person.displayName} was already in your People: their record is updated, and they are in To contact now.`
+        : `${r.person.displayName} was already in your People, so their record is updated.`;
     const out = { ...personRef(r.person), created: r.created, said };
     // a person added by hand: where they met is the first thing worth saving, so it is the first thing asked
     const next = `Where did you meet ${r.person.firstName}? You can skip this. ${
@@ -326,7 +331,7 @@ export const saveSuggestedContactsTool = defineTool({
   name: 'save_suggested_contacts',
   kind: 'risky',
   description:
-    'Call this when the student says who a person suggested they talk to ("Priya suggested I talk to Tom Lee at Stripe and Maya Wu"). Pass the text: the student approves before anyone is saved; clear names are then saved as people on Discover with a "suggested by" fact and a saved recommendation; names Orbit is unsure of come back under confirm and are saved only when the student says yes (pass them in names). Not a person at all comes back under skipped.',
+    'Call this when the student says who a person suggested they talk to ("Priya suggested I talk to Tom Lee at Stripe and Maya Wu"). Pass the text: the student approves before anyone is saved; clear names are then saved to People at To contact on the pipeline, with a "suggested by" fact; names Orbit is unsure of come back under confirm and are saved only when the student says yes (pass them in names). Not a person at all comes back under skipped.',
   input: z.object({
     personId: z.string().describe('The person who made the suggestions.'),
     text: z
@@ -354,11 +359,11 @@ export const saveSuggestedContactsTool = defineTool({
     const names = [...clear, ...(input.names ?? [])].map(label);
     if (!names.length)
       return {
-        text: `Add the people ${from.firstName} suggested to your People.`,
+        text: `Add the people ${from.firstName} suggested to To contact.`,
         blockedReason: 'Orbit could not read a full name in that. Say each person by first and last name.',
       };
     return {
-      text: `Add ${names.join(', ')} to your People and Discover, as suggested by ${from.firstName}.`,
+      text: `Add ${names.join(', ')} to To contact, as suggested by ${from.firstName}.`,
     };
   },
   async execute(input, ctx) {
@@ -382,14 +387,14 @@ export const saveSuggestedContactsTool = defineTool({
     const out = { from: personRef(from), saved, confirm, skipped };
     const parts = [
       saved.length
-        ? `Saved to Discover as suggested by ${from.firstName}: ${saved.map((s) => s.name).join(', ')}.`
+        ? `Added to To contact, as suggested by ${from.firstName}: ${saved.map((s) => s.name).join(', ')}.`
         : '',
       confirm.length
         ? `Not sure these are people: ${confirm.map((c) => (c.org ? `${c.name} at ${c.org}` : c.name)).join(', ')}. Ask before saving them.`
         : '',
       skipped.length ? `Not saved: ${skipped.join(', ')}. Each needs a full name.` : '',
     ].filter(Boolean);
-    return ok('people', out, out, parts.join(' ') || 'Nothing to save.', '/discover');
+    return ok('people', out, out, parts.join(' ') || 'Nothing to save.', '/people');
   },
   toModel,
 });

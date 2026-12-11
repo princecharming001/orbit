@@ -164,7 +164,7 @@ export type AddFoundOutcome =
       ok: true;
       /**
        * `created`: they were not in Orbit before this add (what an Undo may take away again). `marked`: this add made
-       * them one of the student's own people (`saved`), so People lists them
+       * them one of the student's own people, so People lists them. `chatAdded`: this add opened their card
        */
       people: {
         id: string;
@@ -178,9 +178,10 @@ export type AddFoundOutcome =
   | { ok: false; message: string };
 
 /**
- * Add people a LinkedIn search found: each becomes a person, with a chat at "to contact" unless `pipeline` is false.
- * Their edges (colleagues, classmates) are worked out at once, so the Map has routes to them straight away; their
- * member id is kept, so their LinkedIn mutuals can be looked up too.
+ * Add people a LinkedIn search found: each becomes a person in People with a card at To contact (saving someone and
+ * putting them on the pipeline are one thing). Someone with an open card keeps it where it is. Their edges
+ * (colleagues, classmates) are worked out at once, so the Map has routes to them straight away; their member id is
+ * kept, so their LinkedIn mutuals can be looked up too.
  */
 export async function addLinkedInFound(
   user: Pick<User, 'id' | 'school'>,
@@ -188,15 +189,10 @@ export async function addLinkedInFound(
   now = new Date(),
   opts: {
     /**
-     * false: a look-up only (searching someone on the Map to see the routes to them). They are kept as a person so
-     * routes can be drawn, but nothing goes on the pipeline: adding them there is the student's own, separate choice.
+     * true: a look-up only, not a save (a name searched on the Map to see the routes to them). They are kept as a
+     * person so routes can be drawn, but they are not in People and get no card until the student adds them.
      */
-    pipeline?: boolean;
-    /**
-     * The student's own save (Discover, the chat, a pick): People lists them, though no card opens. A look-up from the
-     * Map is not a save, and leaves them off the list.
-     */
-    saved?: boolean;
+    lookUp?: boolean;
   } = {},
 ): Promise<AddFoundOutcome> {
   const picked = ids.map((id) => found.get(id)).filter((p): p is LinkedInFound => !!p);
@@ -212,9 +208,8 @@ export async function addLinkedInFound(
     );
     if (!r) continue;
     const person = r.person;
-    // a save is the student's own add, like one typed in by hand: People lists someone with 'manual' among their
-    // sources (core's isKnownContact) even with no card on the pipeline
-    const marked = !!opts.saved && !person.sources.includes('manual');
+    // a save is the student's own add, like one typed in by hand: 'manual' among their sources (core's isKnownContact)
+    const marked = !opts.lookUp && !person.sources.includes('manual');
     await db.people.update(person.id, {
       linkedinMemberId: f.memberId,
       photoUrl: freshPhoto(person.photoUrl, f.pictureUrl),
@@ -227,7 +222,7 @@ export async function addLinkedInFound(
       .filter((c) => c.stage !== 'archived')
       .first();
     let chatAdded = false;
-    if (!chat && opts.pipeline !== false) {
+    if (!chat && !opts.lookUp) {
       chatAdded = true;
       const at = now.toISOString();
       chat = {

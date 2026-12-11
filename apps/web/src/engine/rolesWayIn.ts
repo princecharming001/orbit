@@ -327,7 +327,7 @@ export async function findPeopleAt(
 async function joinFind(user: User, f: RoleFind): Promise<string | undefined> {
   const had = await knownFind(user, f);
   if (had) return had;
-  const r = await addCompanyFind(user, f.find, { pipeline: true });
+  const r = await addCompanyFind(user, f.find);
   return r.ok ? r.personId : undefined;
 }
 

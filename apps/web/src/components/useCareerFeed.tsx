@@ -138,7 +138,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
         });
       else
         toast.push({
-          text: `Saved ${first} to People. Not added to your pipeline.`,
+          text: `Added ${first} to To contact.`,
           tone: 'good',
           ttl: 8000,
           action: {
@@ -149,6 +149,8 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
                 personId: r.personId,
                 created: r.created,
                 marked: r.marked,
+                chatId: r.chatId,
+                chatAdded: r.chatAdded,
               });
             },
           },

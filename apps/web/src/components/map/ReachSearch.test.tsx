@@ -228,7 +228,7 @@ describe('the Map search with an Orbit account', () => {
         .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     });
     expect(picked.map((f) => f.memberId)).toEqual(['ACoAAreddysanya0000000000000']);
-    // looking adds nobody: the Map's own Add to pipeline stays the choice
+    // looking adds nobody: the Map's own Add to To contact stays the choice
     expect(await db.people.count()).toBe(0);
     expect(await db.chats.count()).toBe(0);
   });

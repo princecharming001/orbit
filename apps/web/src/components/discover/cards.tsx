@@ -72,7 +72,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
             type="button"
             className="shrink-0 -mr-1 -mt-1 w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
             aria-label={`Save ${first}`}
-            title="Save to People, to write to later. Nothing is added to your pipeline"
+            title="Add them to To contact, to write to later. Nothing is sent"
             disabled={busy}
             aria-busy={loading('save') || undefined}
             onClick={() => h.onAct(card, 'save')}
@@ -168,7 +168,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
           title={
             r.status === 'saved'
               ? 'Saved: stays at the top of Discover. Click to unsave.'
-              : 'Save: keep them at the top of Discover'
+              : 'Save: add them to To contact. Nothing is sent'
           }
           onClick={() => h.onToggleSave(card)}
           data-testid="rec-save"

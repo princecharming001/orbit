@@ -20,7 +20,7 @@ import {
   dismissRecommendation,
   RECOMMENDATION_DISMISS_REASONS,
   restoreRecommendation,
-  saveRecommendation,
+  saveRecommendedPerson,
 } from '../../engine/recommend';
 import { fixResumeFacet, setResumeFacetUsed } from '../../engine/resume';
 import {
@@ -196,7 +196,7 @@ export const manageRecommendation = defineTool({
   name: 'manage_recommendation',
   kind: 'write',
   description:
-    'Call this only when the student asks to save a Discover recommendation for later, dismiss one as not a fit (wrong_role, wrong_company, know_them, not_now), bring a dismissed one back, or refresh the recommendations. Starting a message to a recommended person is create_draft.',
+    'Call this only when the student asks to save a Discover recommendation for later (saving puts them at To contact on the pipeline), dismiss one as not a fit (wrong_role, wrong_company, know_them, not_now), bring a dismissed one back, or refresh the recommendations. Starting a message to a recommended person is create_draft.',
   input: z.object({
     action: z.enum(['save', 'dismiss', 'restore', 'refresh']).describe('What to do.'),
     recommendationId: z
@@ -233,8 +233,9 @@ export const manageRecommendation = defineTool({
     const name = person?.firstName ?? 'them';
     let summary: string;
     if (input.action === 'save') {
-      await saveRecommendation(r.id);
-      summary = `Saved ${name}. Saved people stay at the top of Discover until you write to them.`;
+      // saving someone puts them at To contact (someone with a card keeps it where it is)
+      await saveRecommendedPerson(ctx.user, r.id);
+      summary = `Added ${name} to To contact.`;
     } else if (input.action === 'dismiss') {
       if (!input.reason) throw new Error('Give the reason: wrong_role, wrong_company, know_them or not_now.');
       await dismissRecommendation(ctx.user.id, r.id, input.reason);

@@ -61,16 +61,15 @@ function callNotes(
 }
 
 /**
- * Saves sourced candidates as /source/add does: each becomes a person, with a chat at "to contact" unless they were
- * only saved to People (`pipeline` false), sent down with the next pull. Someone saved before keeps the person they
- * became, and gets their chat the first time one is asked for.
+ * Saves sourced candidates as /source/add does: each becomes a person with a chat at "to contact" (a save always
+ * carries its card; an old `pipeline: false` is ignored), sent down with the next pull. Someone saved before keeps the
+ * person they became and their chat.
  */
 function saveSourced(
   state: FakeState,
   ids: string[],
   /** now, as ISO text */
   at: string,
-  pipeline = true,
 ): { id: string; displayName: string; chatId: string }[] {
   const uuid = () => crypto.randomUUID();
   const fresh: { id: string; displayName: string; chatId: string; from: SourcedCandidate }[] = [];
@@ -85,7 +84,7 @@ function saveSourced(
       state.savedSourced.set(id, p);
       fresh.push({ ...p, from: c });
     }
-    if (pipeline && !p.chatId) {
+    if (!p.chatId) {
       p.chatId = uuid();
       chats.push(p);
     }
@@ -1677,7 +1676,7 @@ export function createFakeOrbitApi(
       }
       case '/source/add': {
         const ids = (body.recommendationIds as string[]) ?? [];
-        return json(200, { people: saveSourced(state, ids, iso(clock), body.pipeline !== false) });
+        return json(200, { people: saveSourced(state, ids, iso(clock)) });
       }
       case '/source/connect': {
         // a person already in People (personId), with the note kept for after they accept (`keep`): the card's

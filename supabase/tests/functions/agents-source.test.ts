@@ -319,7 +319,8 @@ describe('POST /source/search with a school', () => {
         select id, stage from orbit.chats where person_id = ${personId}::uuid and archived_at is null`;
     expect((await chatsOf(pid)).map((c) => c.stage)).toEqual(['identified']);
 
-    // saved to People only (pipeline false): the person and what the page said, and no chat, so no pipeline card
+    // an old client's "save to People only" (pipeline false) is read and ignored: a save is People and To contact,
+    // one thing, so Raj gets his card like anyone saved
     const saved = await call<{ people: { id: string; displayName: string; chatId?: string }[] }>(
       '/source/add',
       token,
@@ -327,24 +328,29 @@ describe('POST /source/search with a school', () => {
     );
     expect(saved.status).toBe(200);
     const rajId = saved.body.people[0]!.id;
-    expect(saved.body.people[0]!.chatId).toBeUndefined();
-    expect(await chatsOf(rajId)).toEqual([]);
-    const [rp] = await t.db.sql<{ primary_email: string | null; sources: string[] }>`
-      select primary_email, sources from orbit.people where id = ${rajId}::uuid`;
+    const rajChats = await chatsOf(rajId);
+    expect(rajChats.map((c) => c.stage)).toEqual(['identified']);
+    expect(saved.body.people[0]!.chatId).toBe(rajChats[0]!.id);
+    const [rp] = await t.db.sql<{ primary_email: string | null }>`
+      select primary_email from orbit.people where id = ${rajId}::uuid`;
     expect(rp!.primary_email).toBe('rpatel@berkeley.edu');
-    // saved is the student's own add: People lists him with no card ('manual', as for someone added by hand)
-    expect(rp!.sources).toContain('manual');
     const rajFacts = await t.db.sql<{ n: number }>`
       select count(*)::int as n from orbit.facts where person_id = ${rajId}::uuid`;
     expect(rajFacts[0]!.n).toBeGreaterThan(0);
-    // adding him to the pipeline later is its own step: the same person, and the chat opens then
-    const carded = await call<{ people: { id: string; chatId?: string }[] }>('/source/add', token, {
+    // saved again: the same person and the same card, never a second
+    const again = await call<{ people: { id: string; chatId?: string }[] }>('/source/add', token, {
       recommendationIds: [raj.id],
     });
-    expect(carded.body.people[0]!.id).toBe(rajId);
-    const rajChats = await chatsOf(rajId);
-    expect(rajChats.map((c) => c.stage)).toEqual(['identified']);
-    expect(carded.body.people[0]!.chatId).toBe(rajChats[0]!.id);
+    expect(again.body.people[0]!.id).toBe(rajId);
+    expect(again.body.people[0]!.chatId).toBe(rajChats[0]!.id);
+    expect((await chatsOf(rajId)).map((c) => c.id)).toEqual([rajChats[0]!.id]);
+    // a card further along stays where it is: a save neither moves it nor opens a second one
+    await t.db.sql`update orbit.chats set stage = 'outreach_sent' where id = ${rajChats[0]!.id}::uuid`;
+    const later = await call<{ people: { id: string; chatId?: string }[] }>('/source/add', token, {
+      recommendationIds: [raj.id],
+    });
+    expect(later.body.people[0]!.chatId).toBe(rajChats[0]!.id);
+    expect((await chatsOf(rajId)).map((c) => c.stage)).toEqual(['outreach_sent']);
     // anything but true or false is refused
     const bad = await call('/source/add', token, { recommendationIds: [raj.id], pipeline: 'no' });
     expect(bad.status).toBe(400);

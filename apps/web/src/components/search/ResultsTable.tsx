@@ -263,7 +263,7 @@ export function compactLayout(
 /**
  * Search results as one sheet: who, their profile, the warm path, title, company, how well they match, and a column
  * for each criterion. Someone the student already has links to their page; someone new has one button, Connect (a
- * LinkedIn connection request, and they are saved to People) or Save (saved to People, nothing sent), and after it
+ * LinkedIn connection request, and they are saved) or Save (in People at To contact, nothing sent), and after it
  * the row says which happened and opens their page.
  */
 export function ResultsTable({
@@ -625,7 +625,7 @@ export function ResultsTable({
                       title={
                         action === 'connect'
                           ? 'Write a note and a follow up, then send a LinkedIn connection request from your account'
-                          : 'Save them to People. Nothing is sent'
+                          : 'Add them to People, under To contact. Nothing is sent'
                       }
                       data-testid="find-add"
                       data-action={action}

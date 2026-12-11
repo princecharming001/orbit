@@ -4,7 +4,7 @@
  * CompanyPeopleFound.test.tsx).
  */
 import { describe, expect, it } from 'vitest';
-import { pickRange, savedWords } from './actOnPicked';
+import { addedWords, pickRange } from './actOnPicked';
 
 const order = ['a', 'b', 'c', 'd', 'e'];
 
@@ -27,16 +27,16 @@ describe('pickRange', () => {
   });
 });
 
-describe('savedWords', () => {
-  it('names one or two people, and counts more', () => {
-    expect(savedWords([{ displayName: 'Maya Chen' }])).toBe('Saved Maya Chen to People.');
-    expect(savedWords([{ displayName: 'Maya Chen' }, { displayName: 'Leo Grant' }])).toBe(
-      'Saved Maya Chen and Leo Grant to People.',
+describe('addedWords', () => {
+  it('names one or two people, and counts more: a save is said as an add to To contact, never People alone', () => {
+    expect(addedWords([{ displayName: 'Maya Chen' }])).toBe('Added Maya Chen to To contact.');
+    expect(addedWords([{ displayName: 'Maya Chen' }, { displayName: 'Leo Grant' }])).toBe(
+      'Added Maya Chen and Leo Grant to To contact.',
     );
-    expect(savedWords([{ displayName: 'A' }, { displayName: 'B' }, { displayName: 'C' }])).toBe(
-      'Saved 3 people to People.',
+    expect(addedWords([{ displayName: 'A' }, { displayName: 'B' }, { displayName: 'C' }])).toBe(
+      'Added 3 people to To contact.',
     );
     // a name missing: counted, never half a sentence
-    expect(savedWords([{}])).toBe('Saved 1 person to People.');
+    expect(addedWords([{}])).toBe('Added 1 person to To contact.');
   });
 });
