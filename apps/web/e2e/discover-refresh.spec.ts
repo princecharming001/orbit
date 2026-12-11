@@ -134,8 +134,11 @@ test.describe('Discover Refresh with an Orbit account', () => {
     await expect(page.getByTestId('rec-card').or(page.getByTestId('suggest-card')).first()).toBeVisible({
       timeout: 30_000,
     });
+    // the server's first page can be drawn before the network people on a slow machine: wait for both of them
+    await expect
+      .poll(() => names(page), { timeout: 30_000 })
+      .toEqual(expect.arrayContaining(['Priya Shah', 'Sam Lee']));
     const start = await names(page);
-    expect(start).toEqual(expect.arrayContaining(['Priya Shah', 'Sam Lee']));
     // an Orbit account then loads its first page from the server on its own; Refresh is counted from after it
     await expect(page.getByTestId('discover-loading')).toHaveCount(0, { timeout: 30_000 });
     const n0 = api.state.linkedin.discoverAsks?.length ?? 0;
