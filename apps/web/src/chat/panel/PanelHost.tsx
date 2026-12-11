@@ -156,7 +156,11 @@ export function PanelHost() {
 
   const path = pathOf(href);
   const isMap = path === '/map';
-  const fills = isMap && panel.expanded;
+  // a person opened from the chat stands in the middle of the screen, full size, never a strip at the side: there is
+  // no Shrink for it (the owner, Dec 2026)
+  const centred = /^\/people\/[^/]+$/.test(path);
+  const expanded = panel.expanded || centred;
+  const fills = isMap && expanded;
   const openAsPage = () => nav(href);
   const startDrag = (e: ReactPointerEvent) => {
     e.preventDefault();
@@ -208,7 +212,7 @@ export function PanelHost() {
           <ArrowUpRight size={17} aria-hidden />
         </IconButton>
       )}
-      {desktop && (
+      {desktop && !centred && (
         <IconButton
           label={panel.expanded ? 'Shrink the panel' : 'Expand the panel'}
           onClick={() => panel.setExpanded(!panel.expanded)}
@@ -235,6 +239,7 @@ export function PanelHost() {
           // height once the panel is expanded, and scrolls with the rest below that
           isMap ? 'px-4 md:px-8 py-6 md:pb-8' : 'px-4 pt-4 pb-10',
           fills && 'h-full flex flex-col',
+          centred && desktop && 'mx-auto w-full max-w-[920px] md:px-8',
         )}
       >
         <PanelRouter key={panelKey(href)} href={href} onNavigate={panel.navigateInside} onGo={panel.go}>
@@ -293,14 +298,15 @@ export function PanelHost() {
       tabIndex={-1}
       aria-label={`Side panel: ${panel.title}`}
       data-testid="panel"
-      data-expanded={panel.expanded}
+      data-expanded={expanded}
+      data-centred={centred ? 'true' : undefined}
       className={cx(
         'panel-in glass glass-strong flex flex-col overflow-hidden focus:outline-none',
-        panel.expanded ? 'absolute inset-2 z-30' : 'shrink-0 my-2 mr-2',
+        expanded ? 'absolute inset-2 z-30' : 'shrink-0 my-2 mr-2',
       )}
-      style={panel.expanded ? undefined : { width }}
+      style={expanded ? undefined : { width }}
     >
-      {!panel.expanded && (
+      {!expanded && (
         <div
           role="separator"
           aria-orientation="vertical"
