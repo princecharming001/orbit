@@ -72,16 +72,17 @@ export function InviteBox({
   const out = useRef(false);
   const [sending, setSending] = useState(false);
   /**
-   * Invite answers at once: "Invite sent to ..." the moment it is pressed, while the email goes out behind. Only an
-   * answer that is not a plain sent invite (they are on Orbit already, asked before, or no email could go and the link
-   * is to pass on) says a second line.
+   * Invite answers at once: "Invite sent to ..." the moment it is pressed, while the email goes out behind. The answer
+   * then takes that toast's place (one toast about this address): "from your Gmail", they are on Orbit already, asked
+   * before, or no email could go and the link is to pass on.
    */
   const send = async () => {
     const to = email.trim();
     if (out.current || !to) return;
     out.current = true;
     setSending(true);
-    toast.push({ text: `Invite sent to ${to}.`, tone: 'good' });
+    const about = `invite:${to.toLowerCase()}`;
+    toast.push({ text: `Invite sent to ${to}.`, tone: 'good', about });
     setEmail('');
     try {
       const r = await onInvite(to);
@@ -89,7 +90,7 @@ export function InviteBox({
       if (!r) return setEmail((now) => now || to);
       // only a link nobody was sent is worth showing: the student has to pass it on themselves
       setLink(r.status === 'link' ? r.link : undefined);
-      if (r.status !== 'sent' || r.already) toast.push(inviteSaid(r, to));
+      toast.push({ ...inviteSaid(r, to), about });
     } finally {
       out.current = false;
       setSending(false);
