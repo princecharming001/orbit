@@ -479,16 +479,15 @@ export function WarmUpTimeline({
       action: { label: 'Undo', onClick: () => void restoreDraft(draftId) },
     });
   };
+  // answered at once: the line says it is on its way the moment it is pressed, and a refusal is told when it comes
   const sendNow = async () => {
+    if (sending) return;
     setSending(true);
     try {
       if (running) {
+        toast.push({ text: `Orbit sends ${first} the request in the next few minutes.`, tone: 'good' });
         const r = await sendWarmUpRequestNow(user, chat.id);
-        toast.push(
-          r.ok
-            ? { text: `Orbit sends ${first} the request in the next few minutes.`, tone: 'good' }
-            : { text: r.message, tone: 'bad' },
-        );
+        if (!r.ok) toast.push({ text: r.message, tone: 'bad' });
       } else await skipWarmUpToRequest(user.id, chat.id);
     } finally {
       setSending(false);
@@ -677,7 +676,6 @@ export function WarmUpTimeline({
           <button
             type="button"
             className={primaryButton}
-            disabled={sending}
             onClick={() => void sendNow()}
             data-testid="warmup-send-now"
           >

@@ -277,7 +277,7 @@ async function sendPrepared(
     return refuse('Orbit could not send this itself just now. Try again in a moment.');
   }
   if (r.status === 'queued' || r.status === 'scheduled') {
-    // waiting out the undo window (or LinkedIn was busy): the card says Sending until it has really gone
+    // waiting out the undo window (or LinkedIn was busy): the card keeps its sent line, with Undo, until it has gone
     opts.onQueued?.(draftId);
     const settled = await untilSent(draftId);
     if (settled.kind === 'undone') return { kind: 'undone' };

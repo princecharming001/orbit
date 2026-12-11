@@ -336,18 +336,23 @@ function CommentsBody({ userId }: { userId: string }) {
     const undo = () => bump({ drafted: 1, posted: -1, postedToday: -1, leftToday: 1 });
     try {
       const r = await commentsAct({ id: card.id, act: 'post', text });
-      if (!alive.current) return;
+      // a refusal is told even after the student left the page (the toast is the app's, not this page's)
       if (!r.ok) {
-        replace(card);
-        undo();
+        if (alive.current) {
+          replace(card);
+          undo();
+        }
         return void toast.push({ text: failureWords(r), tone: 'bad' });
       }
       const back = r.value.card;
       if (r.value.problem) {
-        replace(isSent(back.status) ? card : back);
-        undo();
+        if (alive.current) {
+          replace(isSent(back.status) ? card : back);
+          undo();
+        }
         return void toast.push({ text: r.value.problem, tone: 'bad' });
       }
+      if (!alive.current) return;
       // still on its way out is sent too, as far as the student can tell
       replace(back.status === 'posting' ? { ...back, status: 'queued' } : back);
     } finally {
@@ -385,20 +390,30 @@ function CommentsBody({ userId }: { userId: string }) {
       });
     });
 
-  const dm = (card: CommentCard, text: string) =>
-    run({ id: card.id, what: 'dm' }, async () => {
+  /**
+   * Send message reads as sent the moment it is pressed: the card says so and the call to LinkedIn goes on behind. A
+   * refusal puts the message box back with the reason (and a toast, heard on whatever page the student is on).
+   */
+  const dm = async (card: CommentCard, text: string) => {
+    const key = `dm:${card.id}`;
+    if (sending.current.has(key)) return;
+    sending.current.add(key);
+    const who = firstName(card.author.name) || 'They';
+    replace({ ...card, dm: { status: 'sent', text, at: new Date().toISOString() } });
+    toast.push({ text: `Message sent. ${who} is in your pipeline.`, tone: 'good' });
+    try {
       const r = await commentsAct({ id: card.id, act: 'dm', text });
-      if (!r.ok) return void toast.push({ text: failureWords(r), tone: 'bad' });
-      replace(r.value.card);
-      if (r.value.problem) return void toast.push({ text: r.value.problem, tone: 'bad' });
-      const who = firstName(card.author.name) || 'They';
-      toast.push({
-        text:
-          r.value.card.dm?.status === 'queued'
-            ? 'LinkedIn was busy. Orbit sends it in a few minutes.'
-            : `Message sent. ${who} is in your pipeline.`,
-      });
-    });
+      const problem = !r.ok ? failureWords(r) : r.value.problem;
+      if (problem) {
+        if (alive.current)
+          replace(r.ok ? r.value.card : { ...card, dm: { status: 'failed', text, problem } });
+        return void toast.push({ text: `Your message to ${who} did not go. ${problem}`, tone: 'bad' });
+      }
+      if (alive.current && r.ok) replace(r.value.card);
+    } finally {
+      sending.current.delete(key);
+    }
+  };
 
   /** Another version of the comment, written the way the chip says. Answers the new words, or nothing on a refusal. */
   const redraft = async (card: CommentCard, style: CommentRedraftStyle, text: string) => {

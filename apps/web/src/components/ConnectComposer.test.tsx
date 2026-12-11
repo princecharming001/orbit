@@ -421,9 +421,10 @@ describe('the entry points', () => {
     await until(() => !(ui.q('connect-send') as HTMLButtonElement | null)?.disabled, 'Send request on');
     await until(() => !!(ui.q('connect-note') as HTMLTextAreaElement | null)?.value, 'the note filled in');
     await act(async () => ui.q('connect-send')!.click());
+    // said and closed at once; the request itself goes behind
     await until(() => !!ui.q('toasts')?.textContent?.includes('Request sent to Jane.'), 'the toast');
-    expect(approves().length).toBe(2);
     expect(ui.q('connect-composer')).toBeNull();
+    await until(() => approves().length === 2, 'the request and its follow-up');
     ui.unmount();
   });
 

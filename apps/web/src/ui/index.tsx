@@ -17,8 +17,9 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
+import { onLateNotice } from '../engine/lateNotice';
 import { photoBroken, photoWanted } from '../engine/photoSignals';
 import { linkedInImageExpired } from '../engine/photos';
 import { StateCard } from './StateCard';
@@ -1275,6 +1276,22 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     void pathname;
     setItems((xs) => xs.filter((x) => x.sticky || Date.now() - x.at < 1500));
   }, [pathname]);
+  // a send that answered at once and was refused later says so here, on whatever page the student is on now
+  const navigate = useNavigate();
+  useEffect(
+    () =>
+      onLateNotice((n) =>
+        push({
+          text: n.text,
+          tone: n.tone,
+          ttl: 12_000,
+          sticky: n.tone === 'bad',
+          ...(n.link ? { action: { label: n.link.label, onClick: () => navigate(n.link!.to) } } : {}),
+          ...(n.action ? { action: { label: n.action.label, onClick: n.action.run } } : {}),
+        }),
+      ),
+    [push, navigate],
+  );
   const value = useMemo(() => ({ push, dismiss }), [push, dismiss]);
   const lastAt = useCallback(() => last.current, []);
   return (

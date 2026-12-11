@@ -93,11 +93,12 @@ export function openHandoff(url: string): boolean {
   return true;
 }
 
-/** "Sending to Daniel in 7 seconds." the one way the toast and the line on the page say it. */
-export function sendingLine(name: string, secs: number): string {
-  return secs > 0
-    ? `Sending to ${name} in ${secs} ${secs === 1 ? 'second' : 'seconds'}.`
-    : `Sending to ${name} now.`;
+/**
+ * "Sent to Daniel. 7s to undo." the one way the toast and the line on the page say a send inside its undo window: it
+ * reads as done the moment it is pressed (the message really goes when the window is over), never "Sending".
+ */
+export function sentLine(name: string, secs: number): string {
+  return secs > 0 ? `Sent to ${name}. ${secs}s to undo.` : `Sent to ${name}.`;
 }
 
 export function handoffToast(via: HandoffVia, copied: boolean, _threaded: boolean): string {
@@ -127,6 +128,8 @@ export async function runApproval(
   firstName?: string,
   /** `handoff`: open LinkedIn or the mail app even when Orbit could send it itself */
   via?: 'handoff',
+  /** a connection note LinkedIn refuses for its monthly limit waits for the student's pick (approveAndSend) */
+  more?: { askOnNoteLimit?: boolean },
 ): Promise<string | undefined> {
   const name = firstName ?? 'them';
   // the copy starts inside the click (an await first would lose the browser's permission); a LinkedIn message Orbit
@@ -135,7 +138,16 @@ export async function runApproval(
     draft.channel === 'linkedin'
       ? copyText(draft.kind === 'intro_request' ? withNote(body, draft.forwardNote) : body)
       : Promise.resolve(false);
-  const r = await approveAndSend(user, draft.id, body, subject, new Date(), via ? { via } : {});
+  // the page's Send answers at once: an account's LinkedIn message reads as sent the moment it is pressed, and the
+  // call to LinkedIn goes on behind (a refusal is told later in a toast of its own)
+  const r = await approveAndSend(
+    user,
+    draft.id,
+    body,
+    subject,
+    new Date(),
+    via ? { via } : { background: true, ...(more?.askOnNoteLimit ? { askOnNoteLimit: true } : {}) },
+  );
   const copied = await copying;
   if (!r.ok) {
     // plan 38 §D (pacing, PACING_ENABLED in core): a limit that only means "not today" or "not yet" offers the next
@@ -205,8 +217,8 @@ export async function runApproval(
     // counts down with the line on the page, and stays until the message goes, so Undo is there the whole window
     const until = Date.parse(r.sendAt);
     toast.push({
-      text: sendingLine(name, Math.round(UNDO_WINDOW_MS / 1000)),
-      live: { until, text: (secs) => sendingLine(name, secs) },
+      text: sentLine(name, Math.round(UNDO_WINDOW_MS / 1000)),
+      live: { until, text: (secs) => sentLine(name, secs) },
       about: sendAbout(draft.id),
       ttl: Math.max(1000, until - Date.now()) + 1500,
       action: {
@@ -233,12 +245,12 @@ export async function runApproval(
     const until = Date.parse(r.sendAt);
     toast.push({
       text: busy
-        ? `LinkedIn is busy. Orbit sends it to ${name} in about a minute.`
+        ? `Sent to ${name}. LinkedIn was busy, so it lands there in about a minute.`
         : soon
-          ? sendingLine(name, Math.max(0, Math.ceil((until - Date.now()) / 1000)))
+          ? sentLine(name, Math.max(0, Math.ceil((until - Date.now()) / 1000)))
           : `Scheduled for ${at}.`,
       ...(soon && !busy
-        ? { live: { until, text: (secs: number) => sendingLine(name, secs) }, about: sendAbout(draft.id) }
+        ? { live: { until, text: (secs: number) => sentLine(name, secs) }, about: sendAbout(draft.id) }
         : {}),
       ttl: busy ? 10_000 : soon ? Math.max(1000, until - Date.now()) + 1500 : 10_000,
       action: {
@@ -253,7 +265,12 @@ export async function runApproval(
     if (soon && !busy) announceSent(toast, draft, name, until);
   } else
     toast.push({
-      text: draft.channel === 'linkedin' ? `Sent to ${name} on LinkedIn.` : `Sent to ${name}.`,
+      text:
+        r.status === 'sent' && r.request
+          ? `Request sent to ${name}.`
+          : draft.channel === 'linkedin'
+            ? `Sent to ${name} on LinkedIn.`
+            : `Sent to ${name}.`,
       tone: 'good',
     });
   return undefined;

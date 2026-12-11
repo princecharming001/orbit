@@ -1,6 +1,6 @@
 /**
  * Send to many, one message at a time. Each row has its own Send: that person's message goes now, through the same
- * send and the same checks as the press, and the row answers in place ("Sending...", then "Sent", or the plain reason
+ * send and the same checks as the press, and the row answers in place ("Sent" at once, or later the plain reason
  * in red with Send back). The bar's Send all then sends only the people not sent yet, and the end page counts every
  * message of the batch, whichever press sent it. A row that went is a sent row after leaving the page and coming back.
  * The account's fake server stands in for Gmail: nothing is sent anywhere.
@@ -193,9 +193,11 @@ describe('Send on one row', () => {
     }) as typeof fetch);
     await mount();
     await click(within(rowOf('Ada'), 'send-many-row-send'));
-    await until(() => !!within(rowOf('Ada'), 'send-many-row-sending'), 'Sending on Ada');
-    expect(within(rowOf('Ada'), 'send-many-row-sending')!.textContent).toContain('Sending...');
-    // nothing else on the page waits: no other row says Sending, and the others can be sent too
+    await until(() => !!within(rowOf('Ada'), 'send-many-row-sending'), 'Sent on Ada');
+    // the row reads as sent the moment it is pressed, while LinkedIn's or Gmail's call is still held
+    expect(within(rowOf('Ada'), 'send-many-row-sending')!.textContent).toMatch(/Sent/);
+    expect(document.body.textContent).not.toMatch(/Sending/);
+    // nothing else on the page waits: no other row changed, and the others can be sent too
     expect(within(rowOf('Ben'), 'send-many-row-sending')).toBeNull();
     expect(within(rowOf('Ben'), 'send-many-row-send')!.hasAttribute('disabled')).toBe(false);
     expect(q('send-many-schedule')!.hasAttribute('disabled')).toBe(false);
@@ -218,13 +220,41 @@ describe('Send on one row', () => {
     expect(sendLabel()).toBe('Send');
   });
 
+  it('Send all shows the end page at once, while every send is still held', async () => {
+    const real = api.fetch;
+    const held: (() => void)[] = [];
+    const { setOrbitApiFetchForTests } = await import('../integrations/orbitApi');
+    setOrbitApiFetchForTests(((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.endsWith('/drafts/approve')) return real(input, init);
+      return new Promise<Response>((resolve) => held.push(() => resolve(real(input, init))));
+    }) as typeof fetch);
+    await mount();
+    await click(q('send-many-schedule'));
+    await until(() => !!q('send-many-done'), 'the end page');
+    // nothing has answered yet, and the page already says they went, never "Sending"
+    expect(api.calls.filter((c) => c.route === '/drafts/approve').length).toBeLessThanOrEqual(1);
+    expect(q('send-many-done')!.textContent).toContain('3 emails sent');
+    expect(document.body.textContent).not.toMatch(/Sending/);
+    // the sends finish behind, one after another
+    for (let i = 0; i < 3; i++) {
+      await until(() => held.length > 0, 'a held send');
+      await act(async () => held.shift()!());
+      await settle(5);
+    }
+    await until(() => approvals().length === 3, 'the sends behind');
+    expect(q('send-many-done')!.textContent).toContain('3 emails sent');
+  });
+
   it('the bar then sends only the rest, and the end page counts all of them', async () => {
     await mount();
     await click(within(rowOf('Ada'), 'send-many-row-send'));
     await until(() => !!within(rowOf('Ada'), 'send-many-went'), 'Ada sent');
     await click(q('send-many-schedule'));
     await until(() => !!q('send-many-done'), 'the end page');
-    // three approvals in all, none twice
+    // the end page is up at once; the sends finish behind: three approvals in all, none twice
+    await until(() => approvals().length === 3, 'the sends behind');
+    await settle(10);
     expect(approvals()).toHaveLength(3);
     expect(new Set(approvals().map((a) => (a.body as { draftId: string }).draftId)).size).toBe(3);
     expect(q('send-many-done')!.textContent).toContain('3 emails sent');
@@ -264,6 +294,8 @@ describe('Send on one row', () => {
     await click(q('send-many-schedule'));
     await until(() => !!q('send-many-done'), 'the end page');
     expect(q('send-many-done')!.textContent).toContain('3 emails sent');
+    await until(() => approvals().length === 3, 'the sends behind');
+    await settle(10);
     expect(approvals()).toHaveLength(3);
     // and a batch that is all sent opens on the end page, not on a list of drafts
     unmount();

@@ -736,14 +736,16 @@ test.describe('account mode (mocked orbit-api)', () => {
       await composer.getByTestId('connect-follow-up').fill('');
       await composer.getByTestId('connect-send').click();
       const refusal = "LinkedIn's weekly limit on connection requests is reached. Saved to People instead.";
-      await expect(composer.getByTestId('connect-line')).toHaveText(refusal);
+      // the composer closes at once; the refusal comes back as its own toast, and they are saved instead
+      await expect(composer).toHaveCount(0);
+      await expect(page.getByTestId('toasts')).toContainText(`The request to Lena did not go. ${refusal}`, {
+        timeout: 20_000,
+      });
       await expect(lena.getByRole('link', { name: 'Saved, open' })).toBeVisible();
       expect(api.calls.filter((c) => c.route === '/source/connect').map((c) => c.body)).toEqual([
         { recommendationId: 'rec_b' },
       ]);
       if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/find-connect.png` });
-      await page.keyboard.press('Escape');
-      await expect(composer).toHaveCount(0);
       // Save sends nothing
       api.state.linkedin.connectError = undefined;
       await jonas.getByTestId('find-add').click();

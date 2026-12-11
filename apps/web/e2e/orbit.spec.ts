@@ -3113,7 +3113,7 @@ test.describe('Morning brief', () => {
     await expect(composer.getByRole('textbox', { name: 'Message body' })).toBeVisible();
     // approving is the student's own click; then it waits out the undo window right here
     await composer.getByRole('button', { name: /^Send to / }).click();
-    await expect(composer).toContainText(/Sending to \S+ in \d+ seconds/);
+    await expect(composer).toContainText(/Sent to \S+\. \d+s to undo/);
     await expect(brief.getByTestId('morning-progress').locator('[data-outcome="sent"]')).toHaveCount(1);
     // Undo inside the deck puts the draft back, and the decision is open again
     await composer.getByRole('button', { name: /^undo$/i }).click();
@@ -3121,7 +3121,7 @@ test.describe('Morning brief', () => {
     await expect(brief.getByTestId('morning-progress').locator('[data-outcome="sent"]')).toHaveCount(0);
     // approve again and let it go: the deck moves on with Next, still on the same page
     await composer.getByRole('button', { name: /^Send to / }).click();
-    await expect(composer).toContainText(/Sending to/);
+    await expect(composer).toContainText(/Sent to/);
     await expect(brief.getByTestId('morning-sent-note')).toBeVisible();
     await brief.getByTestId('morning-next').click();
     await expect(

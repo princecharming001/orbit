@@ -25,15 +25,17 @@ export function BookCallCard({ s }: { s: Suggestion }) {
   if (!user) return null;
   const name = (s.payload.personName as string | undefined) ?? 'They';
   const first = name.split(' ')[0];
+  // said at once; the calendar and Google's invite are done behind, and only a refusal says more
   const book = async () => {
+    if (busy) return;
     setBusy(true);
+    toast.push({ text: `Booked. The invite is on its way to ${first}.`, tone: 'good', ttl: 6000 });
     try {
-      const r = await bookOffered(user, s.id);
-      toast.push(
-        r.ok
-          ? { text: `Booked. The invite is on its way to ${first}.`, tone: 'good', ttl: 6000 }
-          : { text: r.message, tone: 'bad', ttl: 8000 },
-      );
+      const r = await bookOffered(user, s.id).catch((e: unknown) => ({
+        ok: false as const,
+        message: e instanceof Error ? e.message : 'Try again.',
+      }));
+      if (!r.ok) toast.push({ text: `Not booked. ${r.message}`, tone: 'bad', ttl: 12_000 });
     } finally {
       setBusy(false);
     }
@@ -72,7 +74,6 @@ export function BookCallCard({ s }: { s: Suggestion }) {
           size="sm"
           variant="primary"
           disabled={busy}
-          loading={busy}
           onClick={() => void book()}
           data-testid="book-call-yes"
         >

@@ -59,11 +59,12 @@ describe('Invite by email', () => {
     });
     expect(onInvite).toHaveBeenCalledTimes(1);
     expect(onInvite).toHaveBeenCalledWith('noah@example.org');
-    // the button waits with it
-    expect((q('friends-invite-send') as HTMLButtonElement).disabled).toBe(true);
+    // it reads as sent at once, while the email is still on its way, and the box is clear for the next one
+    expect(document.body.textContent).toContain('Invite sent to noah@example.org.');
+    expect(document.body.textContent).not.toMatch(/Sending/);
+    expect((q('friends-invite-email') as HTMLInputElement).value).toBe('');
     await act(async () => done({ link: LINK, status: 'sent', via: 'gmail' }));
     expect((q('friends-invite-email') as HTMLInputElement).value).toBe('');
-    expect(document.body.textContent).toContain('Invite sent to noah@example.org from your Gmail.');
     // sent: no link to pass on
     expect(q('friends-invite-link-text')).toBeNull();
     // and the next address can go

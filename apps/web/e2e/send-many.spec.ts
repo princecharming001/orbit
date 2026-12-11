@@ -544,8 +544,10 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('1 email sent, 2 sent on LinkedIn');
     await expect(page.getByTestId('paced-progress')).toHaveCount(0);
-    const approved = api.calls.filter((c) => c.route === '/drafts/approve');
-    expect(approved).toHaveLength(3);
+    // the end page shows at once; the sends go on behind it
+    const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
+    await expect.poll(() => approvals().length, { timeout: 30_000 }).toBe(3);
+    const approved = approvals();
     // each LinkedIn message is the student's own tap, now: confirmed, no time, not paced
     const linkedIn = approved.filter((c) => c.body.confirm === true);
     expect(linkedIn).toHaveLength(2);

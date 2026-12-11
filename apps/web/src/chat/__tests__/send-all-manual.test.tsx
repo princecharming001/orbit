@@ -1,7 +1,7 @@
 /**
  * Sending many from the chat with pacing off (PACING_ENABLED in core, docs/pacing.md): "send them all" answers with
- * the drafts card and "Send all N now" already asking once; the press sends every one, one after another, nothing
- * paced or planned. The clock beside it schedules every email for one time the student picks, all together; LinkedIn
+ * the drafts card and "Send all N now" already asking once; the press shows every row as sent at once and sends them
+ * one after another behind, nothing paced or planned. The clock beside it schedules every email for one time the student picks, all together; LinkedIn
  * messages are never scheduled. Asked in words to schedule with no time, Orbit asks when.
  *
  * The real registry on the demo in fake-indexeddb; the sends go through a fake `sendDraft`, so nothing leaves.
@@ -130,7 +130,7 @@ describe('"send them all" with pacing off', () => {
     expect(env.summary).toBe('3 drafts ready. Nothing goes until you press Send.');
     const sent: string[] = [];
     let release: () => void = () => {};
-    // the first send waits, so the progress line can be read while the press goes
+    // the first send waits: every row already reads as sent while it is held
     const first = new Promise<void>((r) => {
       release = r;
     });
@@ -144,7 +144,9 @@ describe('"send them all" with pacing off', () => {
     expect($('[data-testid="send-list-confirm"]')?.textContent).toContain('Send these 3 messages now?');
     expect(host.textContent).not.toMatch(/[—–!]|pace|spread/i);
     await click('[data-testid="send-list-send-all-yes"]');
-    await until(() => !!$('[data-testid="send-list-send-all"]')?.textContent?.startsWith('Sending 1 of 3'));
+    await until(() => $$('[data-testid="send-list-sent"]').length === 3);
+    for (const line of $$('[data-testid="send-list-sent"]')) expect(line.textContent).toBe('Sent');
+    expect(host.textContent).not.toMatch(/Sending/);
     release();
     await until(() => !!$('[data-testid="send-list-done"]'));
     expect($('[data-testid="send-list-done"]')!.textContent).toBe('Sent 3.');

@@ -64,6 +64,7 @@ import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequ
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
+import { lateNotice } from './lateNotice';
 import { linkedInSendActive, linkedInSendWay, sendLinkedInLive } from './linkedinLive';
 import { linkedinReachFor, messageableAmong, messageableOnLinkedIn } from './linkedinReach';
 import {
@@ -617,7 +618,8 @@ export type ApproveResult =
   | { ok: true; status: 'queued'; sendAt: string; afterAccept?: string }
   /** an account's email, approved on the server, which sends it at `sendAt` (plan 29 §B2.1) */
   | { ok: true; status: 'scheduled'; sendAt: string; afterAccept?: string }
-  | { ok: true; status: 'sent' }
+  /** `request`: a connection request answered at once while LinkedIn's call goes on behind ("Request sent") */
+  | { ok: true; status: 'sent'; request?: boolean }
   | { ok: true; status: 'handed_off'; handoffUrl: string; via: HandoffVia; threaded: boolean }
   /**
    * `code`: a limit that only means not now (the day's limit, the wait after an unanswered message). `linkedin`: an
@@ -763,6 +765,23 @@ export function emailWriteError(code: string | undefined, message: string): stri
 }
 
 /**
+ * A connection note LinkedIn refused for its monthly limit, sent behind the page: once more with no note, the
+ * follow-up kept with it (when there is one) to go after they accept. What DraftEditor's own fallback does.
+ */
+async function requestAgainWithoutNote(
+  user: User,
+  msg: Pick<OutboundMessage, 'id' | 'personId'>,
+): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  const [{ followUpFor }, { requestWithoutNoteFrom }] = await Promise.all([
+    import('./afterAccept'),
+    import('./connectRequest'),
+  ]);
+  const follow = await followUpFor(msg.personId).catch(() => undefined);
+  const text = follow && follow.noteDraftId === msg.id ? follow.text : '';
+  return requestWithoutNoteFrom(user, msg.id, text, { fellBack: true });
+}
+
+/**
  * An account's LinkedIn message, sent by the server from the student's own LinkedIn on this tap (`confirm`), at once.
  * A message the student wrote in this browser goes the same way as one the server composed: the approval carries who
  * it is for (`write`), the server keeps it under the draft's own uuid, and this browser's row stays the one the
@@ -776,10 +795,17 @@ async function sendLinkedInOnServer(
   body: string,
   note: string | undefined,
   now: Date,
+  /**
+   * The page's Send: answered at once as sent once the row is claimed here, while the call to the server goes on
+   * behind; a refusal then puts the draft back and is told through lateNotice. `who`: their first name, for that line.
+   */
+  background?: { who: string; request?: boolean; askOnNoteLimit?: boolean },
 ): Promise<ApproveResult> {
   const sync = await import('./serverSync');
   // made in this browser: the server learns of it now, and its copy comes back onto this same row
   const mine = serverId !== msg.id;
+  // the row here is marked as sending first: always for one made here, and for the server's own when sent behind
+  const claimedHere = mine || !!background;
   const approval = {
     bodyFinal: body,
     bodyFinalHash: await sha256Hex(body),
@@ -787,10 +813,10 @@ async function sendLinkedInOnServer(
   };
   /** this browser's own row, back to what it was (nothing reached LinkedIn) or marked with why it did not go */
   const settle = (changes: Partial<OutboundMessage> & { status: OutboundStatus }) =>
-    mine ? transition(msg.id, ['sending'], changes) : Promise.resolve(undefined);
+    claimedHere ? transition(msg.id, ['sending'], changes) : Promise.resolve(undefined);
   const back = () =>
     settle({ status: msg.status, sendAt: undefined, queuedAt: undefined, approvedAt: msg.approvedAt });
-  if (mine) {
+  if (claimedHere) {
     // claimed first, so a second tap while this one is on its way finds nothing to send
     const claimed = await transition(msg.id, ['draft', 'failed', 'cancelled'], {
       ...approval,
@@ -800,111 +826,173 @@ async function sendLinkedInOnServer(
       error: undefined,
     });
     if (!claimed) return { ok: false, error: alreadyText((await db.outbound.get(msg.id))?.status) };
-    await sync.rememberAlias(serverId, msg.id);
-    // someone added here (by hand, from a search) goes up first, so the server knows who the message is for
-    await sync.pushOutbox().catch(() => undefined);
-  } else await sync.flushQueue().catch(() => undefined);
-  const personId = sync.serverIdOf(msg.personId);
-  const r = await callApi('/drafts/approve', {
-    draftId: serverId,
-    body,
-    confirm: true,
-    ...(personId ? { write: { personId, kind: msg.kind, channel: 'linkedin' as const } } : {}),
-  });
-  if (!r.ok) {
-    await back();
-    // `not_found`: a server that does not keep the student's own drafts yet, or a draft it no longer has
-    const block: LinkedInBlock | undefined =
-      r.code === 'not_found' ? 'unavailable' : r.code === 'person_not_found' ? 'not_saved' : undefined;
-    const error =
-      r.code === 'do_not_contact'
-        ? linkedinSendError('do_not_contact')
-        : block
-          ? LINKEDIN_BLOCKS[block].text
-          : r.message;
-    return { ok: false, error, ...(block ? { linkedin: block } : {}) };
   }
-  const d = r.value.draft;
-  if (!mine) await sync.keepServerDraft(d, user.id);
-  await audit(user.id, 'message.approved', {
-    objectTable: 'outbound',
-    objectId: msg.id,
-    metadata: { channel: msg.channel, kind: msg.kind, sendAt: d.sendAt, server: true },
-  });
-  if (d.status === 'sent') {
-    if (mine) {
-      try {
-        await finalizeSent(user, { ...msg, ...approval }, { via: 'orbit_server' }, now);
-      } catch (e) {
-        // it went out: recorded as sent whatever the bookkeeping after it managed
-        await db.outbound
-          .update(msg.id, { status: 'sent', sentAt: now.toISOString(), sendAt: undefined })
-          .catch(() => undefined);
-        await notify(
-          user.id,
-          'system',
-          'Sent',
-          chatBehind(e)
-            ? 'Orbit sent it on LinkedIn but could not update the chat. Check its stage.'
-            : 'Orbit sent it on LinkedIn and updated the chat, but could not save all of it to their history. Check their page.',
-        ).catch(() => undefined);
+  if (!background) return toServer();
+  void toServer()
+    .catch(async (e: unknown): Promise<ApproveResult> => {
+      await back();
+      const m = e instanceof Error ? e.message : '';
+      return { ok: false, error: m && m.length < 160 ? m : 'That did not work. Try again.' };
+    })
+    .then(async (r) => {
+      if (
+        !r.ok &&
+        background.request &&
+        !background.askOnNoteLimit &&
+        requestTrouble(r.error) === 'note_limit'
+      ) {
+        // LinkedIn refused the note for its monthly limit (remembered above): the same press sends the request again
+        // with no note, the follow-up kept for after they accept, and says how it ended
+        const again = await requestAgainWithoutNote(user, msg).catch((e: unknown) => ({
+          ok: false as const,
+          error: e instanceof Error ? e.message : 'That did not work. Try again.',
+        }));
+        lateNotice(
+          again.ok
+            ? { text: again.text, tone: 'good' }
+            : { text: `Your request to ${background.who} did not go. ${again.error}`, tone: 'bad' },
+        );
+        return;
       }
+      if (!r.ok) {
+        // a LinkedIn link that dropped is said on the draft itself (the page reads the link again), so the toast only
+        // says it did not go, with the fix
+        const fix = r.linkedin ? LINKEDIN_BLOCKS[r.linkedin].fix : undefined;
+        lateNotice({
+          text: `Your ${background.request ? 'request' : 'message'} to ${background.who} did not go.${r.linkedin ? '' : ` ${r.error}`}`,
+          tone: 'bad',
+          ...(fix ? { link: fix } : {}),
+        });
+      } else if (r.status === 'scheduled' && r.afterAccept)
+        // they accepted moments ago: it waits until 5 minutes after the accept, says when, and can be held back
+        lateNotice({
+          text: `${r.afterAccept}.`,
+          tone: 'good',
+          action: {
+            label: 'Cancel',
+            run: () => {
+              void undoQueued(user, msg.id).then((undone) =>
+                lateNotice({
+                  text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.',
+                }),
+              );
+            },
+          },
+        });
+    });
+  return { ok: true, status: 'sent', ...(background.request ? { request: true } : {}) };
+
+  async function toServer(): Promise<ApproveResult> {
+    if (mine) {
+      await sync.rememberAlias(serverId, msg.id);
+      // someone added here (by hand, from a search) goes up first, so the server knows who the message is for
+      await sync.pushOutbox().catch(() => undefined);
+    } else await sync.flushQueue().catch(() => undefined);
+    const personId = sync.serverIdOf(msg.personId);
+    const r = await callApi('/drafts/approve', {
+      draftId: serverId,
+      body,
+      confirm: true,
+      ...(personId ? { write: { personId, kind: msg.kind, channel: 'linkedin' as const } } : {}),
+    });
+    if (!r.ok) {
+      await back();
+      // `not_found`: a server that does not keep the student's own drafts yet, or a draft it no longer has
+      const block: LinkedInBlock | undefined =
+        r.code === 'not_found' ? 'unavailable' : r.code === 'person_not_found' ? 'not_saved' : undefined;
+      const error =
+        r.code === 'do_not_contact'
+          ? linkedinSendError('do_not_contact')
+          : block
+            ? LINKEDIN_BLOCKS[block].text
+            : r.message;
+      return { ok: false, error, ...(block ? { linkedin: block } : {}) };
     }
-    // an intro ask goes alone, and the note to forward waits as a second message for its own tap
-    if (note) await queueNoteMessage(user, msg, note, now);
-    // a note went with a request: this month's notes are not used up after all (a new month, or Premium), and the
-    // follow-up kept with it is approved by this same tap to go once they accept
-    const to = await db.people.get(msg.personId);
-    if (to && (await connectionNoteFor(msg, to))) {
-      await forgetNoteLimit(user.id);
-      await keepFollowUpAfterRequest(user, { ...msg, approvedAt: now.toISOString() }, now).catch(
-        () => undefined,
-      );
+    const d = r.value.draft;
+    if (!mine) await sync.keepServerDraft(d, user.id);
+    await audit(user.id, 'message.approved', {
+      objectTable: 'outbound',
+      objectId: msg.id,
+      metadata: { channel: msg.channel, kind: msg.kind, sendAt: d.sendAt, server: true },
+    });
+    if (d.status === 'sent') {
+      if (mine) {
+        try {
+          await finalizeSent(user, { ...msg, ...approval }, { via: 'orbit_server' }, now);
+        } catch (e) {
+          // it went out: recorded as sent whatever the bookkeeping after it managed
+          await db.outbound
+            .update(msg.id, { status: 'sent', sentAt: now.toISOString(), sendAt: undefined })
+            .catch(() => undefined);
+          await notify(
+            user.id,
+            'system',
+            'Sent',
+            chatBehind(e)
+              ? 'Orbit sent it on LinkedIn but could not update the chat. Check its stage.'
+              : 'Orbit sent it on LinkedIn and updated the chat, but could not save all of it to their history. Check their page.',
+          ).catch(() => undefined);
+        }
+      }
+      // an intro ask goes alone, and the note to forward waits as a second message for its own tap
+      if (note) await queueNoteMessage(user, msg, note, now);
+      // a note went with a request: this month's notes are not used up after all (a new month, or Premium), and the
+      // follow-up kept with it is approved by this same tap to go once they accept
+      const to = await db.people.get(msg.personId);
+      if (to && (await connectionNoteFor(msg, to))) {
+        await forgetNoteLimit(user.id);
+        await keepFollowUpAfterRequest(user, { ...msg, approvedAt: now.toISOString() }, now).catch(
+          () => undefined,
+        );
+      }
+      return { ok: true, status: 'sent' };
     }
-    return { ok: true, status: 'sent' };
+    // LinkedIn was busy and the server tries once more in a minute, inside the window this tap covers; or they
+    // accepted the request this follows less than 5 minutes ago, and it goes 5 minutes after the accept
+    if (d.status === 'approved' || d.status === 'scheduled' || d.status === 'sending') {
+      const sendAt = d.sendAt ?? new Date(now.getTime() + 60_000).toISOString();
+      await settle({ status: 'approved', sendAt });
+      const to = await db.people.get(msg.personId);
+      const waits =
+        !!d.acceptedAt &&
+        Date.parse(sendAt) - now.getTime() > 30_000 &&
+        Date.parse(sendAt) <= afterAcceptEarliest(d.acceptedAt).getTime() + 1000;
+      return {
+        ok: true,
+        status: 'scheduled',
+        sendAt,
+        ...(waits
+          ? {
+              afterAccept: afterAcceptTapLine(
+                to?.firstName || to?.displayName || 'they',
+                new Date(sendAt),
+                user.timezone || undefined,
+              ),
+            }
+          : {}),
+      };
+    }
+    // it did not go: the reason in words, on the draft too, which stays to be sent again
+    const code = d.error ?? d.cancelReason;
+    if (code === NOT_CONNECTED_CODE) {
+      // the link dropped since this browser last looked: the kept status is brought up to date, and the answer names
+      // what the server now says (paused, signed out), with the fix. LinkedIn was never asked, so the student's own
+      // draft is a plain draft again, with nothing on it to go stale once LinkedIn is linked.
+      await back();
+      const fresh = await sync.refreshSyncStatus().catch(() => undefined);
+      const block = blockForStatus(sync.linkedinStatus(fresh)?.status) ?? 'not_connected';
+      return { ok: false, error: LINKEDIN_BLOCKS[block].text, linkedin: block };
+    }
+    const error = linkedinSendError(code, body.length);
+    // this month's notes are used up: the card offers the request with no note, and so does the next note
+    if (requestTrouble(code) === 'note_limit') await rememberNoteLimit(user.id, now);
+    if (mine) await settle({ status: 'failed', sendAt: undefined, error });
+    else {
+      if (claimedHere) await back();
+      await db.outbound.update(msg.id, { error });
+    }
+    return { ok: false, error };
   }
-  // LinkedIn was busy and the server tries once more in a minute, inside the window this tap covers; or they
-  // accepted the request this follows less than 5 minutes ago, and it goes 5 minutes after the accept
-  if (d.status === 'approved' || d.status === 'scheduled' || d.status === 'sending') {
-    const sendAt = d.sendAt ?? new Date(now.getTime() + 60_000).toISOString();
-    await settle({ status: 'approved', sendAt });
-    const to = await db.people.get(msg.personId);
-    const waits =
-      !!d.acceptedAt &&
-      Date.parse(sendAt) - now.getTime() > 30_000 &&
-      Date.parse(sendAt) <= afterAcceptEarliest(d.acceptedAt).getTime() + 1000;
-    return {
-      ok: true,
-      status: 'scheduled',
-      sendAt,
-      ...(waits
-        ? {
-            afterAccept: afterAcceptTapLine(
-              to?.firstName || to?.displayName || 'they',
-              new Date(sendAt),
-              user.timezone || undefined,
-            ),
-          }
-        : {}),
-    };
-  }
-  // it did not go: the reason in words, on the draft too, which stays to be sent again
-  const code = d.error ?? d.cancelReason;
-  if (code === NOT_CONNECTED_CODE) {
-    // the link dropped since this browser last looked: the kept status is brought up to date, and the answer names
-    // what the server now says (paused, signed out), with the fix. LinkedIn was never asked, so the student's own
-    // draft is a plain draft again, with nothing on it to go stale once LinkedIn is linked.
-    await back();
-    const fresh = await sync.refreshSyncStatus().catch(() => undefined);
-    const block = blockForStatus(sync.linkedinStatus(fresh)?.status) ?? 'not_connected';
-    return { ok: false, error: LINKEDIN_BLOCKS[block].text, linkedin: block };
-  }
-  const error = linkedinSendError(code, body.length);
-  // this month's notes are used up: the card offers the request with no note, and so does the next note
-  if (requestTrouble(code) === 'note_limit') await rememberNoteLimit(user.id, now);
-  if (mine) await settle({ status: 'failed', sendAt: undefined, error });
-  else await db.outbound.update(msg.id, { error });
-  return { ok: false, error };
 }
 
 /**
@@ -1075,6 +1163,16 @@ export async function approveAndSend(
   opts: {
     undoWindowMs?: number;
     via?: 'copy' | 'handoff';
+    /**
+     * The page's own Send: an account's LinkedIn message is answered as sent the moment it is claimed here, and the
+     * call to the server goes on behind (a refusal is told later through lateNotice). Off for the engine's own sends.
+     */
+    background?: boolean;
+    /**
+     * With `background`: a connection note LinkedIn refuses for its monthly limit is not sent again with no note on its
+     * own; the draft keeps why, for the student to pick (the conversation's own choice, "Send a request without a note").
+     */
+    askOnNoteLimit?: boolean;
     /** a planned send: at this time instead, checked as if it went out then (its day's limits, cooldowns) */
     scheduleAt?: Date;
     /**
@@ -1183,7 +1281,23 @@ export async function approveAndSend(
         error: (!way.inApp && way.text) || LINKEDIN_BLOCKS.unavailable.text,
         linkedin: (!way.inApp && way.reason) || 'unavailable',
       };
-    return sendLinkedInOnServer(user, msg, way.serverId, bodyFinal, note, now);
+    return sendLinkedInOnServer(
+      user,
+      msg,
+      way.serverId,
+      bodyFinal,
+      note,
+      now,
+      // a connection note too: LinkedIn's note limit sends it again with no note behind, on the same press, unless the
+      // page asks the student instead (askOnNoteLimit)
+      opts.background
+        ? {
+            who: person.firstName || person.displayName.split(/\s+/)[0] || 'them',
+            request: await connectionNoteFor(msg, person),
+            askOnNoteLimit: opts.askOnNoteLimit,
+          }
+        : undefined,
+    );
   }
   // a text is never sent by the server (it answers 409 handoff_only): Messages opens, and the student says it went
   if (!opts.via && msg.channel === 'gmail') {

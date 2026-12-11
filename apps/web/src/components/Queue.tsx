@@ -11,7 +11,7 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { afterAcceptScheduledLine, draftKindLabel, PACING_ENABLED, sendsAfterAccept } from '@orbit/core';
 import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
@@ -40,6 +40,8 @@ export function Queue({
   const [reading, setReading] = useState<string>();
   const [cap, setCap] = useState(15);
   const [liCap, setLiCap] = useState(10);
+  // the rows whose Send now was pressed: a second press on one sends nothing more
+  const pressed = useRef(new Set<string>());
   useEffect(() => {
     if (!PACING_ENABLED) return;
     void dailyEmailCap(user.id).then(setCap);
@@ -85,6 +87,26 @@ export function Queue({
     } finally {
       setBusy(undefined);
     }
+  };
+  /**
+   * Send now answers at once: the toast says it went the moment it is pressed, while the send itself (the server, or
+   * LinkedIn and Gmail from here) goes on behind; only a refusal says anything more.
+   */
+  const sendSoon = (o: OutboundMessage, name: string) => {
+    if (pressed.current.has(o.id)) return;
+    pressed.current.add(o.id);
+    toast.push({ text: `Sent to ${name}.`, tone: 'good' });
+    void sendNow(user, o)
+      .catch(() => false)
+      .then((ok) => {
+        pressed.current.delete(o.id);
+        if (!ok)
+          toast.push({
+            text: `Your message to ${name} did not go. Try again in a moment.`,
+            tone: 'bad',
+            ttl: 12_000,
+          });
+      });
   };
   const cancelAll = () =>
     act(
@@ -204,14 +226,7 @@ export function Queue({
                         size="sm"
                         variant="ghost"
                         className={TAP}
-                        loading={busy === `now:${o.id}`}
-                        onClick={() =>
-                          void act(
-                            `now:${o.id}`,
-                            () => sendNow(user, o),
-                            `Sending to ${p?.firstName ?? 'them'} now.`,
-                          )
-                        }
+                        onClick={() => sendSoon(o, p?.firstName ?? 'them')}
                         aria-label={`Send to ${p?.firstName ?? 'them'} now`}
                         title="Send now"
                         data-testid="scheduled-send-now"

@@ -278,7 +278,7 @@ export type ConnectResult =
   | { ok: false; error: string; personId?: string };
 
 /** "Request sent to Jane. Your follow up goes about 5 minutes after she accepts." */
-function sentWords(first: string, followUp: boolean, fellBack: boolean): string {
+export function sentWords(first: string, followUp: boolean, fellBack: boolean): string {
   const lead = fellBack
     ? `You are out of connection notes on LinkedIn, so the request to ${first} went without one.`
     : `Request sent to ${first}.`;
@@ -395,6 +395,39 @@ async function withoutNote(
     return { ok: false, error: r.error };
   }
   return { ok: true, sent: !/still waiting|did not confirm/.test(r.text) };
+}
+
+/** The requests being sent right now, so a second press on the same person while the first is on its way sends nothing. */
+const sendingTo = new Set<string>();
+const whoKey = (who: ConnectWho) =>
+  'recommendationId' in who ? `rec:${who.recommendationId}` : `person:${who.personId}`;
+
+/**
+ * Send request as the student sees it: done at once. The line for the toast comes back straight away (the words a
+ * sent request gets), the real send (saving a search row, LinkedIn's call, the note limit's retry) carries on behind,
+ * and `done` hears how it really ended, so a refusal can still be told. Undefined when this person's request is
+ * already on its way.
+ */
+export function sendConnectRequestSoon(
+  user: User,
+  who: ConnectWho,
+  words: ConnectWords,
+  shown: { first: string; outOfNotes: boolean },
+  done: (r: ConnectResult) => void,
+): { text: string } | undefined {
+  const key = whoKey(who);
+  if (sendingTo.has(key)) return undefined;
+  sendingTo.add(key);
+  void sendConnectRequest(user, who, words)
+    .catch((e: unknown): ConnectResult => {
+      const m = e instanceof Error ? e.message : '';
+      return { ok: false, error: m && m.length < 160 ? m : 'That did not work. Try again.' };
+    })
+    .then((r) => {
+      sendingTo.delete(key);
+      done(r);
+    });
+  return { text: sentWords(shown.first, !!words.followUp.trim(), shown.outOfNotes) };
 }
 
 /**

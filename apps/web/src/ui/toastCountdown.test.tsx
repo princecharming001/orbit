@@ -1,12 +1,12 @@
 /**
- * "Sending to Daniel in 10 seconds." counts down like the line on the page, and its Undo stays for the whole window
+ * "Sent to Daniel. 10s to undo." counts down like the line on the page, and its Undo stays for the whole window
  * (audit PP-21).
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { sendingLine } from '../components/approve';
+import { sentLine } from '../components/approve';
 import { ToastProvider, useToast } from './index';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -29,8 +29,8 @@ function Raise({ windowMs }: { windowMs: number }) {
       onClick={() => {
         const until = Date.now() + windowMs;
         toast.push({
-          text: sendingLine('Daniel', Math.round(windowMs / 1000)),
-          live: { until, text: (secs) => sendingLine('Daniel', secs) },
+          text: sentLine('Daniel', Math.round(windowMs / 1000)),
+          live: { until, text: (secs) => sentLine('Daniel', secs) },
           ttl: windowMs + 1500,
           action: { label: 'Undo', onClick: () => undefined },
         });
@@ -59,21 +59,21 @@ describe('a toast with a countdown (PP-21)', () => {
       ),
     );
     await act(async () => document.querySelector<HTMLElement>('[data-testid="raise"]')!.click());
-    expect(toasts().textContent).toContain('Sending to Daniel in 10 seconds.');
+    expect(toasts().textContent).toContain('Sent to Daniel. 10s to undo.');
 
     await advance(3_100);
-    expect(toasts().textContent).toContain('Sending to Daniel in 7 seconds.');
+    expect(toasts().textContent).toContain('Sent to Daniel. 7s to undo.');
 
     // where the old toast had already gone (8 seconds), the Undo is still there
     await advance(5_000);
-    expect(toasts().textContent).toContain('Sending to Daniel in 2 seconds.');
+    expect(toasts().textContent).toContain('Sent to Daniel. 2s to undo.');
     expect([...toasts().querySelectorAll('button')].some((b) => b.textContent === 'Undo')).toBe(true);
 
     await advance(1_000);
-    expect(toasts().textContent).toContain('Sending to Daniel in 1 second.');
+    expect(toasts().textContent).toContain('Sent to Daniel. 1s to undo.');
 
     await advance(3_000);
-    expect(toasts().textContent).not.toContain('Sending to Daniel');
+    expect(toasts().textContent).not.toContain('to undo');
   });
 
   it('PL-25: the seconds are drawn for the eye only; a screen reader hears the sentence once', async () => {
@@ -92,17 +92,17 @@ describe('a toast with a countdown (PP-21)', () => {
     await act(async () => document.querySelector<HTMLElement>('[data-testid="raise"]')!.click());
     const heard = () => toasts().querySelector('.sr-only')!.textContent;
     const drawn = () => toasts().querySelector('p [aria-hidden="true"]')!.textContent;
-    expect(heard()).toBe('Sending to Daniel in 10 seconds.');
-    expect(drawn()).toBe('Sending to Daniel in 10 seconds.');
+    expect(heard()).toBe('Sent to Daniel. 10s to undo.');
+    expect(drawn()).toBe('Sent to Daniel. 10s to undo.');
     await advance(4_100);
-    expect(drawn()).toBe('Sending to Daniel in 6 seconds.');
+    expect(drawn()).toBe('Sent to Daniel. 6s to undo.');
     // what is announced did not change with the count
-    expect(heard()).toBe('Sending to Daniel in 10 seconds.');
+    expect(heard()).toBe('Sent to Daniel. 10s to undo.');
   });
 
   it('the one wording for the toast and the page', () => {
-    expect(sendingLine('Daniel', 10)).toBe('Sending to Daniel in 10 seconds.');
-    expect(sendingLine('Daniel', 1)).toBe('Sending to Daniel in 1 second.');
-    expect(sendingLine('Daniel', 0)).toBe('Sending to Daniel now.');
+    expect(sentLine('Daniel', 10)).toBe('Sent to Daniel. 10s to undo.');
+    expect(sentLine('Daniel', 1)).toBe('Sent to Daniel. 1s to undo.');
+    expect(sentLine('Daniel', 0)).toBe('Sent to Daniel.');
   });
 });

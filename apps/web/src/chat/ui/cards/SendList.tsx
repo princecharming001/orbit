@@ -10,7 +10,7 @@
 import type { OutboundMessage } from '@orbit/core';
 import { MESSAGE_KIND_LABELS, PACING_ENABLED } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronDown, Loader2, X } from 'lucide-react';
+import { Check, ChevronDown, X } from 'lucide-react';
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { InPanel } from '../../../components/BackLink';
@@ -179,8 +179,9 @@ export function DraftItem({
   const toast = useToast();
   const canSchedule = useCanSchedule(draft);
   const name = person?.displayName ?? draft.toEmail ?? 'Someone';
-  const open = OPEN.has(draft.status) && draft.status !== 'cancelled';
   const sending = send?.state === 'sending';
+  // pressed: the row reads as sent at once (the editor folds away), while the send finishes behind
+  const open = OPEN.has(draft.status) && draft.status !== 'cancelled' && !sending;
   // where it goes is the mark beside the name and on Send; the line says what kind of message it is
   const how = [asNote ? 'Connection note' : undefined, MESSAGE_KIND_LABELS[draft.kind]]
     .filter(Boolean)
@@ -350,7 +351,7 @@ export function DraftItem({
           </div>
         </div>
       ) : (
-        <SentLine draft={draft} />
+        <SentLine draft={draft} pressed={sending} asNote={!!asNote} />
       )}
     </li>
   );
@@ -379,19 +380,37 @@ function RemovedRow({ draft, onUndo }: { draft: OutboundMessage; onUndo: () => v
   );
 }
 
-/** What happened to a draft once Send was pressed: sent, on its way (with Undo), or waiting to be sent by hand. */
-function SentLine({ draft }: { draft: OutboundMessage }) {
+/**
+ * What happened to a draft once Send was pressed: sent (the moment it is pressed, while the send finishes behind), on
+ * its way inside the undo window (with Undo), or waiting to be sent by hand. Never "Sending".
+ */
+function SentLine({
+  draft,
+  pressed,
+  asNote,
+}: {
+  draft: OutboundMessage;
+  /** Send was pressed here and the send is still on its way */
+  pressed?: boolean;
+  /** a connection request: "Request sent" */
+  asNote?: boolean;
+}) {
   if (draft.status === 'cancelled') return <p className="mt-1.5 text-[12.5px] text-ink-3">Discarded</p>;
   // waiting for a time the student picked: the line says when, with Change and Cancel
   if (isScheduled(draft)) return <DraftScheduledLine draft={draft} className="mt-1.5" />;
-  if (draft.status === 'sent' || draft.status === 'sending' || draft.status === 'approved')
+  if (
+    (pressed && draft.status !== 'queued') ||
+    draft.status === 'sent' ||
+    draft.status === 'sending' ||
+    draft.status === 'approved'
+  )
     return (
       <p
         className="mt-1.5 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-good"
         data-testid="send-list-sent"
       >
         <Check size={13} strokeWidth={3} aria-hidden />
-        {draft.status === 'sent' ? 'Sent' : 'Sending'}
+        {asNote ? 'Request sent' : 'Sent'}
       </p>
     );
   return (
@@ -439,7 +458,13 @@ export function useDraftSender(origin: string, actions: CardActions) {
       setBusy(false);
     }
   };
-  return { states, busy, sendOne, run };
+  /** rows a Send all press is about to send: each reads as sent at once, before its own turn comes */
+  const pressed = (ids: string[]) =>
+    setStates((cur) => ({
+      ...cur,
+      ...Object.fromEntries(ids.map((id) => [id, { state: 'sending' as const }])),
+    }));
+  return { states, busy, sendOne, run, pressed };
 }
 
 /** From this many drafts on, a list in the thread shows each as one row that opens in place (two still read in full). */
@@ -447,7 +472,7 @@ export const FOLD_FROM = 3;
 
 /**
  * The drafts create_drafts wrote, each to read and change in place with its own Send, and one "Send all N now" that
- * sends each through its own approval, one after another, on that press ("Sending 3 of 10"). The clock beside it
+ * sends each through its own approval, one after another, on that press (each row says Sent at once). The clock beside it
  * schedules every email for one time the student picks, all together. With pacing on (PACING_ENABLED in core,
  * docs/pacing.md) "Send all" plans the emails at Send to many's pace for one Schedule press instead (SendAll.tsx).
  * Nothing moves to another page; what is not sent stays in Drafts.
@@ -475,8 +500,6 @@ export function SendList({
   const [done, setDone] = useState<{ sent: number; failed: number; byHand: number }>();
   // "Send all" asks once before it sends several messages with one press (CA-21); asked in words, it is open at once
   const [confirming, setConfirming] = useState(!PACING_ENABLED && !!askedAll);
-  // "Sending 3 of 10" while the press goes
-  const [progress, setProgress] = useState<{ n: number; total: number }>();
   // the clock beside Send all: how many emails it scheduled, for when, and how many stayed (LinkedIn)
   const [planned, setPlanned] = useState<{ at: Date; ok: number; stayed: number }>();
   const toast = useToast();
@@ -515,8 +538,9 @@ export function SendList({
       let failed = 0;
       let byHand = 0;
       // one after another, at once: no spacing, no schedule. A limit that stops one says so on that draft.
-      for (const [i, d] of sendable.entries()) {
-        setProgress({ n: i + 1, total: sendable.length });
+      // every row reads as sent the moment Yes is pressed; the sends then go one after another behind
+      sender.pressed(sendable.map((d) => d.id));
+      for (const d of sendable) {
         if (!(await sender.sendOne(d, textFor(d)))) failed++;
         // a send Orbit could not make itself opened the mail app (or LinkedIn) for the student to send it there
         else if ((await db.outbound.get(d.id))?.status === 'handed_off') byHand++;
@@ -548,13 +572,12 @@ export function SendList({
     await restoreDraft(id);
     setRemoved((r) => r.filter((x) => x !== id));
   };
-  const sendingNow = Object.values(sender.states).some((x) => x.state === 'sending');
   return (
     <div data-testid="send-list">
       {(!PACING_ENABLED || !user || canSchedule === false) &&
         (sendable.length > 1 || sender.busy || done || planned) && (
           <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            {(sendable.length > 1 || sender.busy) && !confirming && (
+            {sendable.length > 1 && !sender.busy && !confirming && (
               <Button
                 variant="primary"
                 size="md"
@@ -563,12 +586,7 @@ export function SendList({
                 className="max-sm:min-h-11"
                 data-testid="send-list-send-all"
               >
-                {sender.busy && sendingNow && <Loader2 size={14} className="animate-spin" aria-hidden />}
-                {sender.busy
-                  ? progress
-                    ? `Sending ${progress.n} of ${progress.total}`
-                    : 'Sending'
-                  : `Send all ${sendable.length} now`}
+                {`Send all ${sendable.length} now`}
               </Button>
             )}
             {!PACING_ENABLED &&

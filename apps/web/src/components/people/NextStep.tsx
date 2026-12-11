@@ -231,7 +231,7 @@ export function NextStepPanel() {
   }, [resolved, wasOpen, lastToastAt]);
 
   // A message approved here is on its way while its card still waits out the undo window. The toast (with Undo) and
-  // the board's own "Sending in 8s" line carry on from there, so the panel gets out of the way at once. A message
+  // the board's own "Sent · Undo" line carry on from there, so the panel gets out of the way at once. A message
   // handed to LinkedIn or the mail app stays: its card still asks whether it went.
   const seen = useRef<{ id: string; onItsWay: boolean } | undefined>(undefined);
   useEffect(() => {

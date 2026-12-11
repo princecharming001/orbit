@@ -432,9 +432,11 @@ export function FeedCard({
               <Check size={14} aria-hidden /> Commented on LinkedIn
             </span>
           ) : (
-            // sent from the student's side; Orbit spaces sends out so LinkedIn sees one at a time
-            <span className="inline-flex items-center gap-1.5 text-ink-2" data-testid="comment-sending">
-              <Working /> Sending{due ? ` at ${due}` : ''}
+            // sent from the student's side; Orbit spaces sends out so LinkedIn sees one at a time, which is said
+            // quietly after the done state (never "Sending")
+            <span className="inline-flex items-center gap-1.5 text-good" data-testid="comment-sending">
+              <Check size={14} aria-hidden /> Sent
+              <span className="text-ink-3">· shows on LinkedIn {due ? `at ${due}` : 'in a moment'}</span>
             </span>
           )}
           {card.url && (
@@ -520,7 +522,7 @@ export function FeedCard({
         {failed && <p className="mt-1.5 text-[12px] text-ink-3">{failed}</p>}
         {card.dm?.status === 'queued' && (
           <p className="mt-2 text-[13px] text-ink-3" data-testid="comment-dm-queued">
-            LinkedIn was busy. Orbit sends your message in a few minutes.
+            Message sent. LinkedIn was busy, so it lands there in a few minutes.
           </p>
         )}
         {dmSent && (
@@ -602,8 +604,7 @@ export function FeedCard({
                   size="sm"
                   variant="secondary"
                   className="rounded-full"
-                  loading={busy === 'dm'}
-                  disabled={!!dmStop || (!!busy && busy !== 'dm')}
+                  disabled={!!dmStop || !!busy}
                   title={dmStop}
                   onClick={() => onDm(dmText)}
                   data-testid="comment-dm-send"

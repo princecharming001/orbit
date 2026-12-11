@@ -90,15 +90,17 @@ test.describe('LinkedIn messages on an Orbit account are sent in the app', () =>
     await conv.getByTestId('conversation-send').click();
     await expect(conv.getByTestId('conversation-input')).toHaveValue('', { timeout: 20_000 });
     await expect(conv.getByTestId('conversation-error')).toHaveCount(0);
-    // one approval: the tap, the words, and who they are for (the draft was made in this browser)
-    const approved = api.calls.filter((c) => c.route === '/drafts/approve');
-    expect(approved).toHaveLength(1);
+    // one approval: the tap, the words, and who they are for (the draft was made in this browser). The box empties at
+    // once; the send goes on behind it
+    const approvals = () => api.calls.filter((c) => c.route === '/drafts/approve');
+    await expect.poll(() => approvals().length, { timeout: 20_000 }).toBe(1);
+    const approved = approvals();
     expect(approved[0]!.body).toMatchObject({
       body: TEXT,
       confirm: true,
       write: { personId: KELLY, kind: 'reply', channel: 'linkedin' },
     });
-    expect([...api.state.drafts.values()].map((d) => d.status)).toEqual(['sent']);
+    await expect.poll(() => [...api.state.drafts.values()].map((d) => d.status)).toEqual(['sent']);
     await expect(page.getByText('Sent to Kelly on LinkedIn.')).toBeVisible();
     // nothing to paste anywhere, no "I sent it" to press, and no LinkedIn tab
     await expect(page.getByText(/Paste it into LinkedIn/)).toHaveCount(0);
@@ -277,8 +279,11 @@ test.describe('a free LinkedIn account out of notes', () => {
       timeout: 20_000,
     });
     // one request, with the note kept for after: no message, no second request, no LinkedIn tab
+    // the toast shows on the press; the request itself finishes behind it
+    await expect
+      .poll(() => api.calls.filter((c) => c.route === '/source/connect').length, { timeout: 20_000 })
+      .toBe(1);
     const connects = api.calls.filter((c) => c.route === '/source/connect');
-    expect(connects).toHaveLength(1);
     expect(connects[0]!.body).toMatchObject({ personId: JANE, keep: { body: NOTE } });
     expect(api.state.linkedin.connects).toEqual([JANE]);
     expect(await opens(page)).toEqual([]);
