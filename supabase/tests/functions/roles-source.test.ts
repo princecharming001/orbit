@@ -1174,3 +1174,32 @@ describe('discoverSome', () => {
     expect(s).toMatchObject({ looked: 1, stoppedBy: 'cap' });
   });
 });
+
+describe('the places merge has an index (audit S1: 28% of database time in seq scans)', () => {
+  it("looks a role's repeats up through jobs_dupe_of_idx, not by reading the whole table", async () => {
+    // the subquery of keepListings' places merge (_shared/roles/intake.ts), as Postgres plans it without a seq scan
+    // to fall back on: an index that cannot serve `id = p.id or dupe_of = p.id` would leave only a seq scan
+    // a table with some roles, one in ten a repeat of another, so the planner has numbers to plan with
+    await t.pg.exec(`
+      insert into orbit_private.jobs (source, external_id, company_key, company_name, title, title_key, url)
+      select 'greenhouse', 'r' || i, 'acme', 'Acme', 'Engineer', 'engineer', 'https://x/' || i
+        from generate_series(1, 3000) i;
+      update orbit_private.jobs d set dupe_of = (select id from orbit_private.jobs order by id limit 1)
+       where d.external_id like '%0' and d.external_id <> (select external_id from orbit_private.jobs order by id limit 1);
+      analyze orbit_private.jobs;`);
+    await t.pg.exec('set enable_seqscan = off');
+    try {
+      const plan = await t.pg.query<{ 'QUERY PLAN': string }>(`
+        explain select p.id, array(
+                 select x from orbit_private.jobs d, unnest(d.places) x
+                  where (d.id = p.id or d.dupe_of = p.id) and d.closed_at is null)
+          from orbit_private.jobs p where p.id = any(array[gen_random_uuid()])`);
+      const text = plan.rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(text).toContain('jobs_dupe_of_idx');
+      expect(text).toContain('BitmapOr');
+      expect(text).not.toMatch(/Seq Scan on jobs d\b/);
+    } finally {
+      await t.pg.exec('reset enable_seqscan');
+    }
+  });
+});

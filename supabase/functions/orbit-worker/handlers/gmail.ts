@@ -11,6 +11,11 @@
  *   job that dies mid-page is simply run again from the same pageToken. The first job also saves the starting
  *   historyId, attaches the send-as aliases to the self person, registers the Gmail watch (when GMAIL_PUBSUB_TOPIC is
  *   set) and queues the first calendar and contacts syncs. The end of the backfill queues score.user.
+ *   Google's "too many requests" (a 429, or a 403 rateLimitExceeded / userRateLimitExceeded) after the client's own
+ *   retries does not fail the job: the same page is queued again 2, 4, 8 ... minutes later (at most an hour apart, up
+ *   to RATE_LIMIT_RETRIES times), with nothing lost. A backfill job set aside anyway (dead-lettered) marks the account
+ *   sync_state.gmail.backfillStopped, so readiness says the import stopped and the student can start it again
+ *   (POST /google/sync {mode: 'backfill'}); the next page stored clears it.
  *
  * sync.gmail.incremental {historyId?, reason?, renewWatch?}
  *   history.list from the stored historyId (messageAdded), then the backfill's per-message path; more than 250 new
@@ -28,9 +33,10 @@
 
 import { normalizeEmail } from '@orbit/core/text/normalize';
 import { isUuid } from '../../_shared/crypto.ts';
+import type { Db } from '../../_shared/db.ts';
 import { type GmailApi, gmailApi } from '../../_shared/gmail.ts';
 import { NeedsReauth } from '../../_shared/google.ts';
-import { GoogleApiError } from '../../_shared/googleApi.ts';
+import { GoogleApiError, isRateLimited } from '../../_shared/googleApi.ts';
 import {
   FILL_BATCH,
   FILL_JOB,
@@ -50,6 +56,42 @@ export const PAGE_SIZE = 250;
 export const DEEP_CAP = 50_000;
 export const CHAIN_DELAY_SEC = 5;
 export const RECOVERY_DAYS = 30;
+/**
+ * A backfill page Google refused for its rate limit is queued again this many times, the waits doubling from
+ * RATE_LIMIT_BASE_SEC up to RATE_LIMIT_MAX_SEC (2, 4, 8, 16, 32, 60, 60, 60 minutes: about four and a half hours in
+ * all). After that the job fails as any other, and the worker's own retries and dead letter follow.
+ */
+export const RATE_LIMIT_RETRIES = 8;
+export const RATE_LIMIT_BASE_SEC = 120;
+export const RATE_LIMIT_MAX_SEC = 3600;
+export const rateLimitDelaySec = (tries: number) =>
+  Math.min(RATE_LIMIT_MAX_SEC, RATE_LIMIT_BASE_SEC * 2 ** Math.max(0, tries));
+
+/** sync_state.gmail.backfillStopped: the backfill's job was set aside and nothing will run it again by itself. */
+export interface BackfillStopped {
+  /** when (ISO) */
+  at: string;
+  /** the worker's error, shortened */
+  error: string;
+}
+
+/**
+ * The worker's dead-letter hook for sync.gmail.backfill: marks the job's account (the primary when it names none) as
+ * stopped. Never throws: the dead letter is already written.
+ */
+export async function markBackfillStopped(
+  db: Db,
+  job: Pick<Job, 'userId' | 'payload'>,
+  error: string,
+  now: Date,
+) {
+  if (!job.userId) return;
+  const accountId = isUuid(job.payload.accountId) ? (job.payload.accountId as string) : undefined;
+  const stopped: BackfillStopped = { at: now.toISOString(), error: error.slice(0, 200) };
+  await patchSyncState(db, job.userId, 'google', 'gmail', { backfillStopped: stopped }, { accountId }).catch(
+    () => undefined,
+  );
+}
 const HISTORY_PAGES_MAX = 20;
 const DAY = 86_400_000;
 
@@ -168,7 +210,28 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     }
   }
 
+  /** One backfill page; Google's rate limit queues the same page again later instead of failing the job. */
   async function backfill(job: Job, ctx: JobContext) {
+    try {
+      await backfillPage(job, ctx);
+    } catch (e) {
+      const tries = Number(job.payload.rateLimited ?? 0) || 0;
+      if (!isRateLimited(e) || tries >= RATE_LIMIT_RETRIES || !job.userId) throw e;
+      // the place is saved only after a page is stored, so the next job reads this page again from the same token
+      const acct = typeof job.payload.accountId === 'string' ? job.payload.accountId : 'primary';
+      await ctx.queue.enqueue(
+        {
+          kind: 'sync.gmail.backfill',
+          userId: job.userId,
+          payload: { ...job.payload, rateLimited: tries + 1 },
+          dedupeKey: `gmail-backfill:${job.userId}:${acct}:rate:${tries + 1}:${job.msgId}`,
+        },
+        { delaySec: rateLimitDelaySec(tries) },
+      );
+    }
+  }
+
+  async function backfillPage(job: Job, ctx: JobContext) {
     const { userId, acct } = await account(job, ctx);
     const api = gmailApi(google(ctx.db), userId, acct.id);
     await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
@@ -239,7 +302,8 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       userId,
       'google',
       'gmail',
-      { backfill: next },
+      // a page stored: the import is moving again, whatever stopped it before
+      { backfill: next, backfillStopped: null },
       { lastSyncedAt: now, lastError: null, accountId: acct.id },
     );
     if (next.phase !== 'complete')

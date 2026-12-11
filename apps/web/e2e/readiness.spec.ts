@@ -99,4 +99,29 @@ test.describe('where setup stands (plan 40, fake orbit-api)', () => {
     await expect(chip).toContainText('Needs you');
     await expect(page.getByTestId('readiness-banner')).toContainText('Google needs you to sign in again');
   });
+
+  test('an import that stopped says so and can be started again, instead of "still finishing" forever', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const api = await withFakeApi(page);
+    // the recent mail is in; the older mail's job was set aside (dead-lettered) part way
+    api.state.notify.pending = 0;
+    api.state.status.google.backfill = { phase: 'deep', done: 4750, total: 251, stopped: true };
+    await signUp(page);
+    await page.getByRole('button', { name: /open orbit/i }).click();
+    await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
+    const chip = page.getByTestId('readiness-chip');
+    await expect(chip).toHaveAttribute('data-state', 'problem');
+    await expect(page.getByTestId('readiness-banner')).toContainText('Reading your older email stopped');
+    await chip.click();
+    const panel = page.getByTestId('readiness-panel');
+    await expect(panel.getByTestId('ready-step-email_older')).toHaveAttribute('data-state', 'problem');
+    await expect(panel.getByTestId('ready-stopped')).toBeVisible();
+    // not sent to Integrations for something a click here fixes
+    await expect(panel.getByRole('link', { name: /fix it in integrations/i })).toHaveCount(0);
+    await panel.getByTestId('ready-retry').click();
+    await expect(chip).toHaveAttribute('data-state', 'usable', { timeout: 15_000 });
+    await expect(panel.getByTestId('ready-step-email_older')).toHaveAttribute('data-state', 'working');
+  });
 });

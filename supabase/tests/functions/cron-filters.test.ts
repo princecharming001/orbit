@@ -377,3 +377,52 @@ describe('orbit.retention_purge (plan 34 D3)', () => {
     expect(audit.map((a) => a.action)).toEqual(['cost.digest', 'health.snapshot']);
   });
 });
+
+describe('orbit.enqueue_roles_tick (audit C1: only while someone uses roles)', () => {
+  const tick = async (at: string) => {
+    await clearQueues(t);
+    await t.db.sql`select orbit.enqueue_roles_tick(${at}::timestamptz)`;
+    return (await queued('orbit_score', 'roles.tick')).length;
+  };
+  beforeEach(async () => {
+    await t.pg.exec('delete from orbit.role_searches; delete from orbit_private.feature_launch;');
+  });
+
+  it('queues nothing while roles is not launched and nobody searched roles in the last 14 days', async () => {
+    const u = await makeUser(t.db);
+    expect(await tick('2027-01-05T12:00:00Z')).toBe(0);
+    // a search 15 days ago is not using it now
+    await t.db.sql`insert into orbit.role_searches (user_id, evidence_hash, wants_hash, created_at)
+                   values (${u}::uuid, 'e', 'w', '2026-12-21T12:00:00Z')`;
+    expect(await tick('2027-01-05T12:00:00Z')).toBe(0);
+  });
+
+  it('the owner trying it (a search in the last 14 days): every 30 minutes, on the :00 and :30 ticks', async () => {
+    const owner = await makeUser(t.db);
+    await t.db.sql`insert into orbit.role_searches (user_id, evidence_hash, wants_hash, created_at)
+                   values (${owner}::uuid, 'e', 'w', '2027-01-01T09:00:00Z')`;
+    expect(await tick('2027-01-05T12:00:30Z')).toBe(1);
+    expect(await tick('2027-01-05T12:10:00Z')).toBe(0);
+    expect(await tick('2027-01-05T12:20:00Z')).toBe(0);
+    expect(await tick('2027-01-05T12:30:05Z')).toBe(1);
+    // a deleted account's searches do not count
+    await t.db.sql`update orbit.users set deleted_at = now() where id = ${owner}::uuid`;
+    expect(await tick('2027-01-05T13:00:00Z')).toBe(0);
+  });
+
+  it('launched to everyone: every 10-minute tick, as before', async () => {
+    await t.db.sql`insert into orbit_private.feature_launch (feature, offered) values ('roles', true)`;
+    expect(await tick('2027-01-05T12:10:00Z')).toBe(1);
+    expect(await tick('2027-01-05T12:20:00Z')).toBe(1);
+    await t.db.sql`update orbit_private.feature_launch set offered = false where feature = 'roles'`;
+    expect(await tick('2027-01-05T12:40:00Z')).toBe(0);
+  });
+
+  it('the cron still calls it with no argument', async () => {
+    const [job] = await t.db.sql<{
+      command: string;
+    }>`select command from cron.job where jobname = 'orbit-roles'`;
+    expect(job?.command).toBe('select orbit.enqueue_roles_tick()');
+    await t.db.sql`select orbit.enqueue_roles_tick()`;
+  });
+});

@@ -14413,7 +14413,11 @@ async function reason(res) {
     return "error";
   }
 }
-var RATE_REASONS = /* @__PURE__ */ new Set(["rateLimitExceeded", "userRateLimitExceeded", "RESOURCE_EXHAUSTED"]);
+var RATE_REASONS = /* @__PURE__ */ new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "RESOURCE_EXHAUSTED"
+]);
 function googleClient(deps2) {
   const doFetch = deps2.fetch ?? fetch;
   const clock = deps2.clock ?? Date.now;
@@ -21381,6 +21385,20 @@ async function syncOneGoogle(ctx, acct, mode) {
   const q = sqlQueue(ctx.db);
   if (mode === "backfill") {
     const phase = acct.sync_state?.gmail?.backfill;
+    if (acct.sync_state?.gmail?.backfillStopped && phase?.phase !== "complete") {
+      const id3 = await q.enqueue({
+        kind: "sync.gmail.backfill",
+        userId,
+        payload: { ...phase?.phase === "deep" ? { phase: "deep" } : { phase: "recent" }, accountId },
+        dedupeKey: `gmail-backfill:${userId}:${accountId}:resume:${slot(ctx.now())}`
+      });
+      if (id3 === null) return false;
+      await ctx.db.sql`
+        update orbit.integration_accounts
+           set sync_state = jsonb_set(sync_state, '{gmail}', (sync_state -> 'gmail') - 'backfillStopped')
+         where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
+      return true;
+    }
     if (phase?.phase && phase.phase !== "complete") return false;
     const id2 = await q.enqueue({
       kind: "sync.gmail.backfill",
@@ -51291,12 +51309,14 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
       backfill: bf ? {
         phase: bf.phase ?? null,
         done: Number(bf.done ?? 0),
-        total: bf.total == null ? null : Number(bf.total)
+        total: bf.total == null ? null : Number(bf.total),
+        // the import's job was set aside and nothing runs it again by itself (orbit-worker's dead-letter hook)
+        ...a.sync_state?.gmail?.backfillStopped && bf.phase !== "complete" ? { stopped: true } : {}
       } : null
     };
   });
   const setup2 = users[0]?.onboarded === false || integrations.some(
-    (i) => i.importing === true || i.provider === "google" && i.status === "active" && (i.backfill?.phase === "recent" || i.backfill?.phase === "deep")
+    (i) => i.importing === true || i.provider === "google" && i.status === "active" && !i.backfill?.stopped && (i.backfill?.phase === "recent" || i.backfill?.phase === "deep")
   );
   let mark = marks[0];
   let counts2 = mark?.fresh ? mark.counts ?? {} : void 0;

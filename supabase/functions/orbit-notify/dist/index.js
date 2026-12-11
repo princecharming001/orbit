@@ -239,18 +239,23 @@ function readiness(i) {
     const done = g.done ?? 0;
     const counted = phase === "deep" && !!g.total && done < g.total;
     const messages = i.counts?.messages ?? 0;
+    const stopped = !broken && !!g.stopped && phase !== "complete";
+    const stoppedRecent = stopped && !recentDone;
+    const stoppedOlder = stopped && phase === "deep";
     steps.push({
       key: "email_recent",
       label: "Recent email",
-      state: broken ? "problem" : recentDone ? "done" : "working",
-      detail: broken ? "Google needs you to sign in again" : recentDone ? "The last 90 days" : messages ? `${fmt(messages)} messages so far` : "The last 90 days"
+      state: broken || stoppedRecent ? "problem" : recentDone ? "done" : "working",
+      detail: broken ? "Google needs you to sign in again" : stoppedRecent ? "Reading your email stopped" : recentDone ? "The last 90 days" : messages ? `${fmt(messages)} messages so far` : "The last 90 days",
+      ...stoppedRecent ? { retry: "gmail" } : {}
     });
     steps.push({
       key: "email_older",
       label: "Older email",
-      state: broken ? "problem" : phase === "complete" ? "done" : phase === "deep" ? "working" : "waiting",
-      detail: phase === "deep" ? counted ? `${fmt(done)} of ${fmt(g.total)}` : done ? `${fmt(done)} so far` : void 0 : void 0,
-      share: counted ? done / g.total : void 0
+      state: broken || stoppedOlder ? "problem" : phase === "complete" ? "done" : phase === "deep" ? "working" : "waiting",
+      detail: stoppedOlder ? "Reading your older email stopped" : phase === "deep" ? counted ? `${fmt(done)} of ${fmt(g.total)}` : done ? `${fmt(done)} so far` : void 0 : void 0,
+      share: counted && !stoppedOlder ? done / g.total : void 0,
+      ...stoppedOlder ? { retry: "gmail" } : {}
     });
   }
   if (steps.length) {
@@ -1135,6 +1140,8 @@ var NO_SOURCES = {
 var WAIT_DAYS = 7;
 var LATE_HOURS = 12;
 var SWEEP_MAX = 200;
+var CHECK_MIN_MS = 2 * 6e4;
+var CHECK_MAX_MS = 60 * 6e4;
 var DAY2 = 864e5;
 var IMPORT_QUEUES = [
   "orbit_sync",
@@ -1143,11 +1150,17 @@ var IMPORT_QUEUES = [
   "orbit_enrich"
 ];
 var PHASE_RANK = { recent: 0, deep: 1, complete: 2 };
+function backfillStopped(gmail) {
+  const bf = gmail?.backfill;
+  return !!gmail?.backfillStopped && bf?.phase !== "complete";
+}
 function worstGoogle(rows) {
   const live = rows.filter((r) => r.status !== "revoked");
   const pool = live.length ? live : rows;
   const broken = pool.find((r) => r.status === "needs_reauth") ?? pool.find((r) => r.status === "error");
   if (broken) return broken;
+  const stopped = pool.find((r) => backfillStopped(r.sync_state?.gmail));
+  if (stopped) return stopped;
   const rank = (r) => {
     const bf = r.sync_state?.gmail?.backfill;
     const phase = typeof bf?.phase === "string" ? bf.phase : r.status === "active" ? "recent" : null;
@@ -1190,7 +1203,8 @@ async function readinessInput(db2, userId) {
       status: g.status,
       phase: str(bf?.phase) ?? (g.status === "active" ? "recent" : null),
       done: Number(bf?.done ?? 0),
-      total: bf?.total == null ? null : Number(bf.total)
+      total: bf?.total == null ? null : Number(bf.total),
+      stopped: backfillStopped(g.sync_state?.gmail)
     } : void 0,
     linkedin: li ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) } : void 0,
     pending: pending[0]?.n ?? 0,
@@ -1367,9 +1381,36 @@ async function sendSms(deps, to, body2) {
   await res.body?.cancel().catch(() => void 0);
   return res.ok ? { ok: true } : { ok: false, error: `twilio ${res.status}` };
 }
+function checkKey(input, r) {
+  return JSON.stringify([
+    r.state,
+    r.steps.map((s) => `${s.key}:${s.state}`),
+    input.google ? [input.google.status, input.google.phase ?? null, input.google.done ?? 0] : null,
+    input.google?.stopped ? 1 : 0,
+    input.linkedin ? [input.linkedin.status, input.linkedin.stage ?? null, !!input.linkedin.syncedAt] : null,
+    input.pending
+  ]);
+}
+function nextCheckAt(stillSince, now) {
+  const still = now.getTime() - stillSince.getTime();
+  return new Date(now.getTime() + Math.min(CHECK_MAX_MS, Math.max(CHECK_MIN_MS, still)));
+}
+async function noteCheck(db2, userId, key, now) {
+  const [prev] = await db2.sql`
+    select check_key, check_since from orbit.user_notify where user_id = ${userId}::uuid`;
+  const same = !!prev && prev.check_key === key && !!prev.check_since;
+  const since = same ? new Date(prev.check_since) : now;
+  const next = same ? nextCheckAt(since, now) : null;
+  await db2.sql`
+    insert into orbit.user_notify (user_id, check_key, check_since, next_check_at)
+    values (${userId}::uuid, ${key}, ${since}, ${next})
+    on conflict (user_id) do update set check_key = excluded.check_key, check_since = excluded.check_since,
+      next_check_at = excluded.next_check_at`;
+}
 async function sweepOne(deps, db2, userId, now) {
   const input = await readinessInput(db2, userId);
   const r = readiness(input);
+  await noteCheck(db2, userId, checkKey(input, r), now);
   if (r.state !== "ready") return { userId, state: r.state, sent: [] };
   const [row] = await db2.sql`
     insert into orbit.user_notify (user_id, ready_at) values (${userId}::uuid, ${now})
@@ -1424,7 +1465,8 @@ async function sweep(deps, db2, now) {
   const users = await db2.sql`
     select u.id from orbit.users u
      where u.deleted_at is null and u.created_at > ${since}
-       and not exists (select 1 from orbit.user_notify n where n.user_id = u.id and n.notified_at is not null)
+       and not exists (select 1 from orbit.user_notify n
+                        where n.user_id = u.id and (n.notified_at is not null or n.next_check_at > ${now}))
        and exists (select 1 from orbit.integration_accounts a
                     where a.user_id = u.id and a.status in ('active', 'needs_reauth', 'error')
                       and a.provider in ('google', 'linkedin'))

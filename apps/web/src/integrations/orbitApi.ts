@@ -217,7 +217,8 @@ export interface SyncIntegration {
   lastSyncedAt: string | null;
   lastError: string | null;
   watchExpiresAt: string | null;
-  backfill: { phase: string | null; done: number; total: number | null } | null;
+  /** `stopped`: the import's job was set aside and nothing runs it again until the student tries again */
+  backfill: { phase: string | null; done: number; total: number | null; stopped?: boolean } | null;
   /** LinkedIn only: its first full pass is still bringing connections in */
   importing?: boolean;
 }
@@ -247,6 +248,9 @@ export function worstGoogle(rows: readonly SyncIntegration[] | undefined): SyncI
   const broken =
     pool.find((i) => i.status === GOOGLE_BROKEN[0]) ?? pool.find((i) => i.status === GOOGLE_BROKEN[1]);
   if (broken) return broken;
+  // then an import that stopped: it will not finish by itself
+  const stopped = pool.find((i) => i.backfill?.stopped && i.backfill.phase !== 'complete');
+  if (stopped) return stopped;
   // an account with no mail permission has no mail to wait for
   const rank = (i: SyncIntegration) =>
     (i.scopes ?? []).some((x) => x.endsWith('gmail.readonly'))

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  CHECK_MAX_MS,
   checkPhone,
   LATE_HOURS,
   makeNotifyHandler,
@@ -289,6 +290,43 @@ describe('orbit-notify: "Orbit is ready", once', () => {
     );
     expect(sms.length).toBeLessThanOrEqual(160);
     expect(`${m.text}${plain.text}${sms}`).not.toMatch(/[—–!]/);
+  });
+});
+
+describe('orbit-notify: the sweep backs off an import that is not moving (audit S4)', () => {
+  const MIN = 60_000;
+  const at = (m: number) => new Date(NOW.getTime() + m * MIN);
+  const mark = async (userId: string) =>
+    (
+      await t.db.sql<{ check_since: Date | null; next_check_at: Date | null }>`
+        select check_since, next_check_at from orbit.user_notify where user_id = ${userId}::uuid`
+    )[0];
+
+  it('looks at a stalled student 2, 4, 8 ... minutes apart, at most hourly, and every sweep again once it moves', async () => {
+    const w = world();
+    const u = await signedInUser(t);
+    // the 2026-12-08 case: the older mail stopped part way, nothing queued
+    await importAt(u.userId, { gmail: 'deep', linkedin: 'done', jobs: 0 });
+    const sweep = async (m: number) => {
+      w.setNow(at(m));
+      await w.call('/notify/sweep', {}, { 'x-orbit-cron': CRON });
+      return mark(u.userId);
+    };
+    // first look: noted, due again on the next sweep
+    expect(await sweep(0)).toMatchObject({ check_since: NOW, next_check_at: null });
+    // the same 2 minutes later: backed off
+    expect((await sweep(2))?.next_check_at).toEqual(at(4));
+    // not due yet: not looked at (the mark is unchanged)
+    expect((await sweep(3))?.next_check_at).toEqual(at(4));
+    expect((await sweep(4))?.next_check_at).toEqual(at(8));
+    expect((await sweep(8))?.next_check_at).toEqual(at(16));
+    // hours later it is looked at once an hour
+    expect((await sweep(300))?.next_check_at).toEqual(at(300 + CHECK_MAX_MS / MIN));
+    // the import moves (a job queued for it): due on every sweep again
+    await importAt(u.userId, { jobs: 1 });
+    expect(await sweep(360)).toMatchObject({ check_since: at(360), next_check_at: null });
+    // the cron's own check reads the same marks and runs (it calls out only with the functions URL saved)
+    await t.db.sql`select orbit.cron_call_notify()`;
   });
 });
 
