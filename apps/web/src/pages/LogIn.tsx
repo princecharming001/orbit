@@ -9,8 +9,9 @@ import { Laptop } from 'lucide-react';
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/Logo';
-import { savedProfiles } from '../engine/account';
-import { DEMO_USER_ID } from '../engine/demo';
+// the small files, not engine/account or engine/demo: those load the whole brief engine, which Log in never uses
+import { DEMO_USER_ID } from '../engine/demoUser';
+import { savedProfiles } from '../engine/savedProfiles';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, Spinner, StateCard } from '../ui';
