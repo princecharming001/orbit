@@ -1,6 +1,9 @@
 /**
  * Stripe: a paid membership. Stripe calls /stripe when a checkout on the membership payment link completes; the
- * student's id rides in `client_reference_id` (the app puts it on the link). The signature is checked the way Stripe
+ * student's id rides in `client_reference_id` (the app puts it on the link). A payment refunded in full
+ * (`charge.refunded`) or disputed (`charge.dispute.created`) takes the membership back; a dispute closed as won
+ * (`charge.dispute.closed`, status `won`) gives it back. Those events name the payment (its PaymentIntent), which the
+ * completed checkout stored with the membership. The signature is checked the way Stripe
  * documents it: HMAC-SHA256 of "<t>.<raw body>" with the endpoint's secret, compared with each v1 value, and a
  * timestamp no more than five minutes off.
  */
@@ -52,15 +55,68 @@ interface CheckoutSession {
   client_reference_id?: string | null;
   payment_link?: string | null;
   payment_status?: string;
+  payment_intent?: string | null;
   amount_total?: number | null;
   metadata?: Record<string, string>;
 }
 
-/** A completed checkout makes its student a member. Anything else is acknowledged and left alone. */
+/** The parts of a Charge (charge.refunded) and a Dispute (charge.dispute.*) read here. */
+interface ChargeOrDispute {
+  id?: string;
+  object?: string;
+  payment_intent?: string | null;
+  /** a Charge: refunded in full */
+  refunded?: boolean;
+  /** a Dispute: needs_response, under_review, won, lost, ... */
+  status?: string;
+}
+
+type StripeEvent = { type?: string; data?: { object?: CheckoutSession & ChargeOrDispute } };
+
+/**
+ * A refund or a dispute: the membership that payment bought is taken back (or, for a dispute won, given back). A
+ * payment no membership names is something else the account sold, and is left alone.
+ */
+async function paymentEvent(db: Db, event: StripeEvent): Promise<{ userId: string | null; result: string }> {
+  const o = event.data?.object ?? {};
+  const pi = typeof o.payment_intent === 'string' && o.payment_intent ? o.payment_intent : null;
+  if (!pi) return { userId: null, result: 'not_orbit' };
+  if (event.type === 'charge.refunded') {
+    // a part refunded is a goodwill gesture; only the whole payment back ends the membership
+    if (o.refunded !== true) return { userId: null, result: 'partial_refund' };
+    const rows = await db.sql<{ user_id: string }>`
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'refunded'
+       where stripe_payment_intent = ${pi} returning user_id::text`;
+    return rows[0] ? { userId: rows[0].user_id, result: 'revoked' } : { userId: null, result: 'not_orbit' };
+  }
+  if (event.type === 'charge.dispute.created') {
+    const rows = await db.sql<{ user_id: string }>`
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'disputed'
+       where stripe_payment_intent = ${pi} returning user_id::text`;
+    return rows[0] ? { userId: rows[0].user_id, result: 'revoked' } : { userId: null, result: 'not_orbit' };
+  }
+  // charge.dispute.closed: won gives back what the dispute took (never what a refund took); lost keeps it gone
+  if (o.status !== 'won') return { userId: null, result: 'dispute_closed' };
+  const rows = await db.sql<{ user_id: string }>`
+    update orbit.memberships set revoked_at = null, revoked_reason = null
+     where stripe_payment_intent = ${pi} and revoked_reason = 'disputed' returning user_id::text`;
+  return rows[0] ? { userId: rows[0].user_id, result: 'restored' } : { userId: null, result: 'unchanged' };
+}
+
+/**
+ * A completed checkout makes its student a member; a refund or a dispute on that payment takes it back (above).
+ * Anything else is acknowledged and left alone.
+ */
 export async function stripeEvent(
   db: Db,
-  event: { type?: string; data?: { object?: CheckoutSession } },
+  event: StripeEvent,
 ): Promise<{ userId: string | null; result: string }> {
+  if (
+    event.type === 'charge.refunded' ||
+    event.type === 'charge.dispute.created' ||
+    event.type === 'charge.dispute.closed'
+  )
+    return paymentEvent(db, event);
   if (
     event.type !== 'checkout.session.completed' &&
     event.type !== 'checkout.session.async_payment_succeeded'
@@ -75,11 +131,14 @@ export async function stripeEvent(
     return { userId, result: 'unpaid' };
   const known = await db.sql<{ id: string }>`select id from orbit.users where id = ${userId}::uuid`;
   if (!known.length) return { userId: null, result: 'unknown_user' };
+  // a membership a refund or a dispute took back is bought again by a new payment
   await db.sql`
-    insert into orbit.memberships (user_id, status, stripe_session, amount_cents)
-    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.amount_total ?? null})
+    insert into orbit.memberships (user_id, status, stripe_session, stripe_payment_intent, amount_cents)
+    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null})
     on conflict (user_id) do update
-      set status = 'paid', stripe_session = excluded.stripe_session, amount_cents = excluded.amount_cents
-      where orbit.memberships.status <> 'paid'`;
+      set status = 'paid', stripe_session = excluded.stripe_session,
+          stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
+          revoked_at = null, revoked_reason = null
+      where orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null`;
   return { userId, result: 'member' };
 }

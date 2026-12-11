@@ -8646,8 +8646,8 @@ function namedEntity(name) {
 function decodeEntities(s) {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (all, code) => {
     if (code[0] === "#") {
-      const hex = code[1] === "x" || code[1] === "X";
-      const n = hex ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
+      const hex2 = code[1] === "x" || code[1] === "X";
+      const n = hex2 ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
       if (n === 160) return " ";
       return Number.isFinite(n) && n > 0 && n < 1114112 ? String.fromCodePoint(n) : all;
     }
@@ -33079,16 +33079,44 @@ var inboxRoutes = {
 
 // supabase/functions/orbit-api/routes/membership.ts
 var PAY_LINK = "https://buy.stripe.com/dRmbJ1dMbeve9RHg2gbII0b";
-var CODE_HASHES = /* @__PURE__ */ new Set(["78d07f0debe182ff0f56323699576a3a3cd209317b0738d058d5f4172ca0dee2"]);
-async function codeHash(code) {
-  const bytes = new TextEncoder().encode(code.trim().toUpperCase());
-  const d = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+var WAIVER_SECRET = "ORBIT_WAIVER_CODE_HASH";
+var WAIVER_VAULT = "orbit_waiver_code_hash";
+var WAIVER_TRIES_PER_HOUR = 5;
+var hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function waiverHash(salt2, code) {
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(salt2),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return hex(await crypto.subtle.sign("HMAC", key2, new TextEncoder().encode(code.trim().toUpperCase())));
+}
+function acceptedWaivers(secret2) {
+  return (secret2 ?? "").split(",").map((e) => e.trim().split(":")).filter((p2) => p2.length === 2 && !!p2[0] && /^[0-9a-f]{64}$/i.test(p2[1] ?? "")).map(([salt2, hash]) => ({ salt: salt2, hash: hash.toLowerCase() }));
+}
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+async function codeAccepted(ctx, code) {
+  const secret2 = await resolveSecret(
+    (name) => name === WAIVER_SECRET ? ctx.env.waiverCodeHash : void 0,
+    ctx.db,
+    WAIVER_SECRET,
+    WAIVER_VAULT
+  );
+  let ok = false;
+  for (const w of acceptedWaivers(secret2)) if (sameText(await waiverHash(w.salt, code), w.hash)) ok = true;
+  return ok;
 }
 async function isMember(ctx, userId) {
   if (isOwner2(ctx)) return true;
   const rows = await ctx.db.sql`
-    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid`;
+    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid and revoked_at is null`;
   return (rows[0]?.n ?? 0) > 0;
 }
 async function status(ctx) {
@@ -33100,16 +33128,35 @@ async function status(ctx) {
   if (email2) url.searchParams.set("prefilled_email", email2);
   return json(200, { member, payUrl: url.toString() });
 }
+function triesBucket(ctx) {
+  const hour = ctx.now().toISOString().slice(0, 13);
+  const end2 = /* @__PURE__ */ new Date(`${hour}:00:00Z`);
+  end2.setUTCHours(end2.getUTCHours() + 1);
+  return {
+    key: `waiver:hour:${hour}:u:${ctx.who ?? ctx.userId}`,
+    limit: WAIVER_TRIES_PER_HOUR,
+    expires: end2.toISOString()
+  };
+}
 async function redeem(ctx) {
   const userId = ctx.userId;
   const b = await body(ctx);
   const code = typeof b.code === "string" ? b.code : "";
   const bad = new HttpError(400, "bad_code", "That code did not work.");
   if (!code.trim() || code.length > 64) throw bad;
-  if (!CODE_HASHES.has(await codeHash(code))) throw bad;
+  let verdict;
+  try {
+    verdict = await ctx.take([triesBucket(ctx)]);
+  } catch {
+    throw new HttpError(503, "unavailable", "unavailable right now");
+  }
+  if (!verdict.allowed)
+    throw new HttpError(429, "too_many_tries", "Too many tries at a code. Wait an hour, then try again.");
+  if (!await codeAccepted(ctx, code)) throw bad;
   await ctx.db.sql`
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
-    on conflict (user_id) do nothing`;
+    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null
+      where orbit.memberships.revoked_at is not null`;
   return json(200, { member: true });
 }
 var membershipRoutes = {
@@ -53253,6 +53300,40 @@ var ROUTES = {
   ...membershipRoutes,
   ...warmupRoutes
 };
+var FREE_ROUTES = /* @__PURE__ */ new Set([
+  "/auth/logout",
+  "/auth/me",
+  "/sync/status",
+  "/sync/pull",
+  "/sync/push",
+  "/account/export",
+  "/account/delete",
+  "/membership",
+  "/membership/code",
+  "/settings/profile",
+  "/settings/pause",
+  "/goals/list",
+  "/goals/upsert",
+  "/goals/archive",
+  "/sources",
+  "/linkedin/status",
+  "/zoom/status",
+  "/zoom/disconnect",
+  "/meet/status",
+  "/meet/disconnect",
+  "/instagram/status",
+  "/instagram/disconnect",
+  "/x/status",
+  "/x/disconnect",
+  "/google/accounts/disconnect",
+  "/memory/list",
+  "/memory/forget",
+  "/friends/end"
+]);
+function freeRoute(path) {
+  return FREE_ROUTES.has(path) || path.startsWith("/sources/");
+}
+var MEMBERSHIP_REQUIRED = "Orbit needs a membership to do this. Become a member to keep going.";
 function missingSecrets(deps2, google) {
   const m = [];
   if (!deps2.db) m.push("SUPABASE_DB_URL");
@@ -53391,13 +53472,15 @@ function makeApiHandler(deps2) {
         ctx.sessionId = claims.sessionId;
         const who = (await sha256Hex(`${salt2}:${claims.userId}`)).slice(0, 32);
         ctx.who = who;
-        await Promise.all([
+        const [, , member] = await Promise.all([
           checkSession(db2, ctx.session, claims),
           limit([
             ...ipLimit,
             ...userBuckets("api", who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay })
-          ])
+          ]),
+          freeRoute(path) ? true : isMember(ctx, claims.userId)
         ]);
+        if (!member) throw new HttpError(402, "membership_required", MEMBERSHIP_REQUIRED);
       } else await limit(ipLimit);
       const out = await r.run(ctx);
       const headers2 = new Headers(out.headers);
@@ -53481,6 +53564,8 @@ Deno.serve(
       functionsUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : void 0,
       connectorsSigningKey: env("SUPABASE_SERVICE_ROLE_KEY"),
       ownerId,
+      // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes
+      waiverCodeHash: env("ORBIT_WAIVER_CODE_HASH"),
       x: xConfigFromEnv(env),
       // Zoom's app keys; when unset here they are read from orbit_private.secrets on use
       zoom: {

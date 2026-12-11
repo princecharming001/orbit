@@ -2,7 +2,8 @@
  * orbit-api: account mode's HTTP surface (§11.2, §12.1, §17 P1). Orbit's own Google sign-in and sessions, the
  * sync endpoints the SPA fills its Dexie cache from, and account export/deletion. All JSON; CORS for Orbit's
  * origins; rate limits per IP and per signed-in user. Every route except /auth/google/*, /auth/session,
- * /auth/refresh and /client-error needs an Orbit access token. Missing secrets → 503 with
+ * /auth/refresh and /client-error needs an Orbit access token, and every one of those outside FREE_ROUTES a
+ * membership (402 `membership_required` without one). Missing secrets → 503 with
  * `x-orbit-connector: unconfigured`. POST /client-error (clientError.ts) takes a browser's crash report without a
  * session, tightly limited per IP, always answers 204, and becomes one `kind: 'client_error'` log line.
  * Kept free of Deno APIs: main.ts wires the environment.
@@ -57,7 +58,7 @@ import { GOOGLE_ACCOUNT_ROUTES } from './routes/googleAccounts.ts';
 import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { INTEGRATION_ROUTES } from './routes/integrations.ts';
-import { membershipRoutes } from './routes/membership.ts';
+import { isMember, membershipRoutes } from './routes/membership.ts';
 import { memoryRoutes } from './routes/memory.ts';
 import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
@@ -109,6 +110,11 @@ export interface ApiEnv {
   extraSources?: OptionalSource[];
   /** ORBIT_FEATURES (plan 44 §9.4), read once at cold start: features offered whatever the owner's switch says */
   features?: string[];
+  /**
+   * ORBIT_WAIVER_CODE_HASH: the codes that waive the membership fee, as "<salt>:<hmac>" entries (routes/membership.ts).
+   * Unset here, the Vault entry orbit_waiver_code_hash is read; with neither, no code is accepted.
+   */
+  waiverCodeHash?: string;
 }
 
 export interface ApiLimits {
@@ -243,6 +249,52 @@ const ROUTES: Record<string, Route> = {
   ...membershipRoutes,
   ...warmupRoutes,
 };
+
+/**
+ * What a signed-in student without a membership may still do (trust T1): sign in and out, set up (About you and
+ * goals come before the pay step), keep their own data in sync, pay or use a code, change the settings around paying,
+ * see and switch off what is connected, and export or delete their account. Every other signed-in route is a paid
+ * feature and answers 402 `membership_required` until they are a member (routes/membership.ts isMember: a paid,
+ * code or grandfathered membership not taken back, or the owner). A new route is paid unless it is listed here.
+ */
+export const FREE_ROUTES: ReadonlySet<string> = new Set([
+  '/auth/logout',
+  '/auth/me',
+  '/sync/status',
+  '/sync/pull',
+  '/sync/push',
+  '/account/export',
+  '/account/delete',
+  '/membership',
+  '/membership/code',
+  '/settings/profile',
+  '/settings/pause',
+  '/goals/list',
+  '/goals/upsert',
+  '/goals/archive',
+  '/sources',
+  '/linkedin/status',
+  '/zoom/status',
+  '/zoom/disconnect',
+  '/meet/status',
+  '/meet/disconnect',
+  '/instagram/status',
+  '/instagram/disconnect',
+  '/x/status',
+  '/x/disconnect',
+  '/google/accounts/disconnect',
+  '/memory/list',
+  '/memory/forget',
+  '/friends/end',
+]);
+
+/** Whether a signed-in route is free (FREE_ROUTES, and PUT /sources/:source, which switches a source off). */
+export function freeRoute(path: string): boolean {
+  return FREE_ROUTES.has(path) || path.startsWith('/sources/');
+}
+
+/** What a paid route says to someone without a membership; the app sends them to the pay step. */
+export const MEMBERSHIP_REQUIRED = 'Orbit needs a membership to do this. Become a member to keep going.';
 
 /** The secrets a route needs that are not set. */
 export function missingSecrets(deps: ApiDeps, google: boolean): string[] {
@@ -412,14 +464,17 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         ctx.sessionId = claims.sessionId;
         const who = (await sha256Hex(`${salt}:${claims.userId}`)).slice(0, 32);
         ctx.who = who;
-        // then the session check and one write for every rate limit go out together: one round trip, not three
-        await Promise.all([
+        // then the session check, one write for every rate limit and, for a paid route, the membership go out
+        // together: one round trip, not four
+        const [, , member] = await Promise.all([
           checkSession(db, ctx.session, claims),
           limit([
             ...ipLimit,
             ...userBuckets('api', who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay }),
           ]),
+          freeRoute(path) ? true : isMember(ctx, claims.userId),
         ]);
+        if (!member) throw new HttpError(402, 'membership_required', MEMBERSHIP_REQUIRED);
       } else await limit(ipLimit);
       const out = await r.run(ctx);
       // route handlers return bare responses; add CORS and the request id to each

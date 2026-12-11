@@ -8619,7 +8619,32 @@ async function stripeSigned(raw, header, secret, now) {
   const want = await hmacHex(secret, `${t}.${raw}`);
   return sigs.some((s) => sameText(s, want));
 }
+async function paymentEvent(db2, event) {
+  const o = event.data?.object ?? {};
+  const pi = typeof o.payment_intent === "string" && o.payment_intent ? o.payment_intent : null;
+  if (!pi) return { userId: null, result: "not_orbit" };
+  if (event.type === "charge.refunded") {
+    if (o.refunded !== true) return { userId: null, result: "partial_refund" };
+    const rows2 = await db2.sql`
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'refunded'
+       where stripe_payment_intent = ${pi} returning user_id::text`;
+    return rows2[0] ? { userId: rows2[0].user_id, result: "revoked" } : { userId: null, result: "not_orbit" };
+  }
+  if (event.type === "charge.dispute.created") {
+    const rows2 = await db2.sql`
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'disputed'
+       where stripe_payment_intent = ${pi} returning user_id::text`;
+    return rows2[0] ? { userId: rows2[0].user_id, result: "revoked" } : { userId: null, result: "not_orbit" };
+  }
+  if (o.status !== "won") return { userId: null, result: "dispute_closed" };
+  const rows = await db2.sql`
+    update orbit.memberships set revoked_at = null, revoked_reason = null
+     where stripe_payment_intent = ${pi} and revoked_reason = 'disputed' returning user_id::text`;
+  return rows[0] ? { userId: rows[0].user_id, result: "restored" } : { userId: null, result: "unchanged" };
+}
 async function stripeEvent(db2, event) {
+  if (event.type === "charge.refunded" || event.type === "charge.dispute.created" || event.type === "charge.dispute.closed")
+    return paymentEvent(db2, event);
   if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded")
     return { userId: null, result: "ignored" };
   const s = event.data?.object ?? {};
@@ -8631,11 +8656,13 @@ async function stripeEvent(db2, event) {
   const known = await db2.sql`select id from orbit.users where id = ${userId}::uuid`;
   if (!known.length) return { userId: null, result: "unknown_user" };
   await db2.sql`
-    insert into orbit.memberships (user_id, status, stripe_session, amount_cents)
-    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.amount_total ?? null})
+    insert into orbit.memberships (user_id, status, stripe_session, stripe_payment_intent, amount_cents)
+    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null})
     on conflict (user_id) do update
-      set status = 'paid', stripe_session = excluded.stripe_session, amount_cents = excluded.amount_cents
-      where orbit.memberships.status <> 'paid'`;
+      set status = 'paid', stripe_session = excluded.stripe_session,
+          stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
+          revoked_at = null, revoked_reason = null
+      where orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null`;
   return { userId, result: "member" };
 }
 

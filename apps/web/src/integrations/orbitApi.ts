@@ -159,6 +159,7 @@ import type {
   ZoomStatusResponse,
 } from '@orbit/core';
 import { noteNetworkFailure, noteNetworkSuccess } from '../state/useOnline';
+import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
 import { readLocalRow, writeLocalRow } from './prefs';
 
 // ---- the account the server knows ----------------------------------------------------------------------------------
@@ -789,6 +790,14 @@ async function interpret<T>(res: Response): Promise<ApiResult<T>> {
         : 'Orbit is getting a lot of requests. Try again in a minute.',
       { status: 429, code },
     );
+  // a paid feature, and no membership: said plainly, and the app sends the student to the pay step
+  if (res.status === 402 && code === 'membership_required') {
+    announceMembershipRequired();
+    return failure('error', plainServerMessage(body?.error?.message) ?? MEMBERSHIP_REQUIRED_TEXT, {
+      status: 402,
+      code,
+    });
+  }
   const said = plainServerMessage(body?.error?.message);
   // a failure that is the server's own fault (or one Orbit has no words for) carries the request's reference, so
   // whoever the student writes to can find it in the logs

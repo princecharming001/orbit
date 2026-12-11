@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { ChatEngineOverride } from './chat/engineOverride';
 import type { ChatEngine } from './chat/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { MembershipRedirect } from './components/MembershipRedirect';
 import { StorageNotice } from './components/StorageNotice';
 import { LegacyRedirect } from './legacyRoutes';
 import {
@@ -127,6 +128,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
         <ChatEngineOverride engine={chatEngine}>
           <ToastProvider>
             <AccountSyncWhenSignedIn />
+            {/* a paid feature refused for want of a membership (402) opens the pay step */}
+            <MembershipRedirect />
             {/* the tab's title follows the page ("People, Orbit") */}
             <RouteTitle />
             {/* the browser ran out of space, or another tab changed the database: said plainly, with Reload */}

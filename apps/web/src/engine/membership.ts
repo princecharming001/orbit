@@ -19,5 +19,7 @@ export async function redeemMembershipCode(
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const r = await callApi('/membership/code', { code: code.trim() });
   if (r.ok) return { ok: true };
+  if (r.status === 429 && r.code === 'too_many_tries')
+    return { ok: false, message: 'Too many tries at a code. Wait an hour, then try again.' };
   return { ok: false, message: r.status === 400 ? 'That code did not work.' : r.message };
 }

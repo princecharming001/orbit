@@ -201,7 +201,8 @@ export function Onboarding() {
   else if (step === STEP.you) body = <StepYou onNext={() => go(after(STEP.you))} />;
   else if (step === STEP.goals)
     body = <StepGoals onNext={() => go(after(STEP.goals))} onBack={() => back(before(STEP.goals))} />;
-  else if (step === STEP.pay) body = <StepPay onNext={() => go(after(STEP.pay))} />;
+  // set up already (sent here by a paid feature the server refused): once a member, back to Orbit
+  else if (step === STEP.pay) body = <StepPay onNext={() => (done ? nav('/') : go(after(STEP.pay)))} />;
   else if (step === STEP.linkedin)
     body = <StepLinkedIn signedIn={signedIn} onNext={() => go(after(STEP.linkedin))} />;
   else if (step === STEP.phone)
