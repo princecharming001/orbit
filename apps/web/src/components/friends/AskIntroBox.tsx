@@ -11,7 +11,7 @@
 import type { Friend, FriendShare, User } from '@orbit/core';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CLOSENESS_WORDS, closenessPhrase, friendShares } from '../../engine/friends';
-import { Button, Input, Textarea } from '../../ui';
+import { Avatar, Button, Input, Textarea } from '../../ui';
 import { useFitHeight } from '../useFitHeight';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -20,6 +20,15 @@ export const ASK_NOTE_MAX = 600;
 export const ASK_MATCHES = 6;
 /** How long the box waits after a keystroke before it asks the server. */
 export const ASK_SEARCH_WAIT_MS = 180;
+
+/** The one line under a shared person's name: their title and company, or their school when that is all there is. */
+export function shareTagline(s: Pick<FriendShare, 'title' | 'company' | 'school'>): string {
+  const title = s.title?.trim();
+  const company = s.company?.trim();
+  if (title && company)
+    return title.toLowerCase().includes(company.toLowerCase()) ? title : `${title} at ${company}`;
+  return title || company || s.school?.trim() || '';
+}
 
 export function AskIntroBox({
   user,
@@ -118,20 +127,26 @@ export function AskIntroBox({
               {first} knows best
             </div>
           )}
-          <ul className="text-[13px] divide-y divide-line-2" data-testid="friend-ask-matches">
+          <ul className="-mx-1" data-testid="friend-ask-matches">
             {list.map((s) => (
               <li key={s.personId}>
                 <button
                   type="button"
-                  className={`w-full text-left py-1.5 flex items-baseline gap-2 hover:underline ${TAP}`}
+                  className={`w-full text-left px-1 py-1.5 rounded-lg flex items-center gap-2.5 hover:bg-canvas-2 ${TAP}`}
                   onClick={() => pick(s)}
+                  data-testid="friend-ask-match"
                 >
-                  <span className="min-w-0 flex-1 truncate">
-                    {s.displayName}
-                    <span className="text-ink-3">
-                      {s.title ? ` · ${s.title}` : ''}
-                      {s.company ? ` · ${s.company}` : ''}
-                    </span>
+                  <Avatar name={s.displayName} src={s.photoUrl ?? undefined} size={32} lazy />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[13.5px] font-medium truncate">{s.displayName}</span>
+                    {shareTagline(s) && (
+                      <span
+                        className="block text-[12px] text-ink-3 truncate"
+                        data-testid="friend-ask-tagline"
+                      >
+                        {shareTagline(s)}
+                      </span>
+                    )}
                   </span>
                   <span className="shrink-0 text-[12px] text-ink-3">{CLOSENESS_WORDS[s.closeness]}</span>
                 </button>
@@ -146,12 +161,14 @@ export function AskIntroBox({
         </p>
       )}
       {picked && (
-        <p className="text-[12.5px] text-ink-3" data-testid="friend-ask-picked">
-          {picked.displayName}
-          {picked.title ? `, ${picked.title}` : ''}
-          {picked.company ? ` at ${picked.company}` : ''}. {first}{' '}
-          {closenessPhrase(picked.closeness, picked.displayName.split(' ')[0] ?? 'them')}.
-        </p>
+        <div className="flex items-center gap-2.5" data-testid="friend-ask-picked">
+          <Avatar name={picked.displayName} src={picked.photoUrl ?? undefined} size={32} />
+          <p className="min-w-0 text-[12.5px] text-ink-3">
+            <span className="text-ink font-medium">{picked.displayName}</span>
+            {shareTagline(picked) ? `, ${shareTagline(picked)}` : ''}. {first}{' '}
+            {closenessPhrase(picked.closeness, picked.displayName.split(' ')[0] ?? 'them')}.
+          </p>
+        </div>
       )}
       <Textarea
         id={noteId}

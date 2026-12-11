@@ -37,6 +37,8 @@ export type ShareRow = {
   school: string | null;
   is_alumni: boolean;
   closeness: number;
+  /** the public profile photo link, for the intro box's rows */
+  photo_url?: string | null;
   updated_at?: Date | string;
 };
 
@@ -52,6 +54,7 @@ export function publicShare(r: ShareRow): FriendShare {
     school: r.school,
     isAlumni: r.is_alumni,
     closeness: Math.max(1, Math.min(3, Number(r.closeness))) as FriendCloseness,
+    photoUrl: r.photo_url ?? null,
   };
 }
 
@@ -114,6 +117,7 @@ const SHARE_COLUMNS = [
   'school',
   'is_alumni',
   'closeness',
+  'photo_url',
 ] as const;
 
 /**
@@ -149,8 +153,10 @@ export async function refreshFriendShares(
     primary_email: string | null;
     share_score: number | null;
     label: number | null;
+    photo_url: string | null;
   }>`
     select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
+           p.photo_url,
            p.linkedin_member_id, p.linkedin_slug, p.primary_email, ts.share_score::int as share_score,
            tl.closeness::int as label
       from orbit.people p
@@ -203,6 +209,7 @@ export async function refreshFriendShares(
       school: r.school ?? null,
       is_alumni: !!r.is_alumni,
       closeness,
+      photo_url: r.photo_url ?? null,
     });
   }
   const changed = SHARE_COLUMNS.map((c) => `orbit.friend_shares.${c}`).join(', ');
@@ -216,10 +223,11 @@ export async function refreshFriendShares(
       await tx.query(
         `insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
                                           linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
-                                          updated_at)
+                                          photo_url, updated_at)
          select $1::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
                 r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
-                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, $3::timestamptz
+                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, r ->> 'photo_url',
+                $3::timestamptz
            from jsonb_array_elements($2::jsonb) r
          on conflict (owner_user_id, person_id) do update set
            ${SHARE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(', ')}, updated_at = excluded.updated_at
@@ -290,7 +298,7 @@ export async function sharingFriends(db: Db, viewerId: string): Promise<SharingF
 
 const SHARE_SELECT = `s.owner_user_id, s.person_id, s.display_name, s.title, s.company, s.company_domain,
        s.linkedin_member_id, s.linkedin_slug, s.email_hash, s.school, s.is_alumni, s.closeness::int as closeness,
-       s.updated_at`;
+       s.photo_url, s.updated_at`;
 
 /**
  * The rows one friend lets the viewer see (the friend's own mode applied), every one of them. Checks nothing: call

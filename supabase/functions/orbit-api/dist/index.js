@@ -23208,7 +23208,8 @@ function publicShare(r) {
     linkedinSlug: r.linkedin_slug,
     school: r.school,
     isAlumni: r.is_alumni,
-    closeness: Math.max(1, Math.min(3, Number(r.closeness)))
+    closeness: Math.max(1, Math.min(3, Number(r.closeness))),
+    photoUrl: r.photo_url ?? null
   };
 }
 function underMode(rows, mode, domains) {
@@ -23245,7 +23246,7 @@ async function sharingFriends(db2, viewerId) {
 }
 var SHARE_SELECT = `s.owner_user_id, s.person_id, s.display_name, s.title, s.company, s.company_domain,
        s.linkedin_member_id, s.linkedin_slug, s.email_hash, s.school, s.is_alumni, s.closeness::int as closeness,
-       s.updated_at`;
+       s.photo_url, s.updated_at`;
 async function modeIds(db2, friend) {
   if (friend.mode === "all") return null;
   if (friend.mode === "none") return [];

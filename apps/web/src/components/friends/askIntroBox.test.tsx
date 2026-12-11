@@ -15,7 +15,7 @@ import { flushQueue } from '../../engine/serverSync';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import { ANA_USER_ID, type FakeOrbitApi, withFriend } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox } from './AskIntroBox';
+import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox, shareTagline } from './AskIntroBox';
 import { FriendRow, friendLine, shareModeChoices } from './FriendRow';
 import { FriendSharePreview, previewSummary } from './SharePreview';
 
@@ -110,7 +110,22 @@ describe('the ask box', () => {
     expect(rows[0]!.textContent).toMatch(/close$/);
     expect(rows[0]!.textContent).toContain('Dan Lee');
     expect(rows[0]!.textContent).toContain('Stripe');
+    // every row is a face, a name and a one line tagline
+    for (const r of rows) {
+      expect(r.querySelector('[data-testid="friend-ask-match"] > span:first-child')).not.toBeNull();
+      expect(r.querySelector('.font-medium')?.textContent?.length).toBeGreaterThan(0);
+    }
+    expect(rows[0]!.querySelector('[data-testid="friend-ask-tagline"]')?.textContent).toMatch(/Stripe/);
     expect(q('friend-ask-box')!.textContent).not.toMatch(DASH_OR_BANG);
+  });
+
+  it('writes a short tagline: title at company, never the company twice', () => {
+    expect(shareTagline({ title: 'Engineer', company: 'Stripe', school: null })).toBe('Engineer at Stripe');
+    expect(shareTagline({ title: 'Engineer at Stripe', company: 'Stripe', school: null })).toBe(
+      'Engineer at Stripe',
+    );
+    expect(shareTagline({ title: null, company: null, school: 'UC Berkeley' })).toBe('UC Berkeley');
+    expect(shareTagline({ title: null, company: null, school: null })).toBe('');
   });
 
   it('finds someone past the first page of a large network, by name, on the server', async () => {

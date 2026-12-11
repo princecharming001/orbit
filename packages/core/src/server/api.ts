@@ -921,6 +921,8 @@ export interface FriendShare {
   /** the person went to the owner's school */
   isAlumni: boolean;
   closeness: FriendCloseness;
+  /** the person's public profile photo link, when Orbit has one */
+  photoUrl?: string | null;
 }
 
 /**
