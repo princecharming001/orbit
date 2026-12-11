@@ -43,8 +43,8 @@ afterEach(async () => {
   host?.remove();
 });
 
-const $ = (sel: string) => host.querySelector<HTMLElement>(sel);
-const $$ = (sel: string) => [...host.querySelectorAll<HTMLElement>(sel)];
+const $ = (sel: string) => document.body.querySelector<HTMLElement>(sel);
+const $$ = (sel: string) => [...document.body.querySelectorAll<HTMLElement>(sel)];
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 40)));
 async function until(ok: () => boolean | Promise<boolean>, ms = 8000) {
   const end = Date.now() + ms;

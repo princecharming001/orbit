@@ -817,7 +817,8 @@ export function decisionActions(
 // ---------- the last slide ----------
 
 /** How a decision ended in the deck: a message approved, decided, put off until tomorrow, or skipped for now. */
-export type MorningOutcome = 'sent' | 'done' | 'later' | 'skipped';
+/** `ignored`: the student said no to it (the card is dismissed); `skipped` is kept for decks saved before Ignore */
+export type MorningOutcome = 'sent' | 'done' | 'later' | 'skipped' | 'ignored';
 
 export interface MorningSummary {
   sent: number;
@@ -843,7 +844,8 @@ export function morningSummary(
   const done = count('done');
   const later = count('later');
   const skipped = count('skipped');
-  const untouched = deck.decisions.length - sent - done - later - skipped;
+  const ignored = count('ignored');
+  const untouched = deck.decisions.length - sent - done - later - skipped - ignored;
   // drafts with no card (one the student started, one waiting for "I sent it") wait in Drafts too, and the badge counts them
   const noCard = deck.draftsWithoutCard ?? 0;
   const waitingInDrafts = skipped + untouched + deck.moreInDrafts + noCard;
@@ -862,6 +864,7 @@ export function morningSummary(
     done ? `${done} decided` : '',
     later ? `${later} for tomorrow` : '',
     skipped ? `${skipped} skipped` : '',
+    ignored ? `${ignored} ignored` : '',
   ].filter(Boolean);
   const rest = waitingInDrafts
     ? `${what} ${sent + done + later + skipped ? 'more ' : ''}wait${waitingInDrafts === 1 ? 's' : ''} in Drafts whenever you are ready.`

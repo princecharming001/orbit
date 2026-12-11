@@ -7,7 +7,8 @@
 import type { OutboundMessage } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Clock } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   dateValue,
   fromFields,
@@ -28,27 +29,58 @@ import { Button, cx, useToast } from '../ui';
 export type OnPick = (at: Date) => Promise<string | undefined>;
 
 const FIELD =
-  'h-9 min-w-0 rounded-[6px] border border-line bg-canvas px-2 text-[13px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 pointer-coarse:h-11';
+  'h-9 min-w-0 w-full rounded-[6px] border border-line bg-canvas px-2 text-[13px] text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 pointer-coarse:h-11';
 
-/** The popover, opened from any trigger: the picks, the fields and one Schedule button. */
+/**
+ * The popover, opened from any trigger: the picks, the fields and one Schedule button. It is drawn at the top of the
+ * page (a portal) and placed beside its trigger, so a panel, a card or a dialog that clips its own edges never cuts it
+ * off; it opens below the trigger, or above it when there is no room, and always stays on the screen.
+ */
 function Picker({
   onPick,
   onClose,
   initial,
-  up,
   align,
-  shift,
+  anchor,
+  layer,
   testId,
 }: {
   onPick: OnPick;
   onClose: () => void;
   initial?: Date;
-  up: boolean;
   align: 'left' | 'right';
-  /** px from the button's left edge, when neither side has room */
-  shift?: number;
+  /** the trigger it opens beside */
+  anchor: RefObject<HTMLElement | null>;
+  /** the popover itself, so a click inside it is not a click outside */
+  layer: RefObject<HTMLDivElement | null>;
   testId: string;
 }) {
+  const [pos, setPos] = useState<{ top: number; left: number }>();
+  useLayoutEffect(() => {
+    const place = () => {
+      const a = anchor.current?.getBoundingClientRect();
+      const box = layer.current;
+      if (!a || !box) return;
+      const w = box.offsetWidth || PICKER_W;
+      const h = box.offsetHeight;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const below = a.bottom + GAP;
+      const above = a.top - GAP - h;
+      const top =
+        below + h <= vh - EDGE || above < EDGE ? Math.min(below, Math.max(EDGE, vh - EDGE - h)) : above;
+      const want = align === 'right' ? a.right - w : a.left;
+      const left = Math.max(EDGE, Math.min(want, vw - EDGE - w));
+      setPos({ top, left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [anchor, layer, align]);
   const now = new Date();
   const start = initial && initial.getTime() > now.getTime() ? initial : tomorrowMorning(now);
   const [date, setDate] = useState(dateValue(start));
@@ -69,16 +101,15 @@ function Picker({
       setBusy(false);
     }
   };
-  return (
+  return createPortal(
     <div
+      ref={layer}
       role="dialog"
       aria-label="Schedule send"
-      className={cx(
-        'absolute z-30 w-[17rem] max-w-[calc(100vw-32px)] rounded-[10px] border border-line bg-canvas p-1.5 text-left shadow-[0_8px_28px_rgba(0,0,0,0.12)]',
-        up ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
-        shift === undefined && (align === 'right' ? 'right-0' : 'left-0'),
-      )}
-      style={shift === undefined ? undefined : { left: shift }}
+      data-floating-layer=""
+      className="fixed z-[65] w-[19rem] max-w-[calc(100vw-16px)] rounded-[10px] border border-line bg-canvas p-1.5 text-left shadow-[0_8px_28px_rgba(0,0,0,0.12)]"
+      // hidden for the one frame before it knows where its trigger is, so it never flashes in the corner
+      style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: 'hidden' }}
       data-testid={testId}
     >
       <ul>
@@ -107,14 +138,15 @@ function Picker({
         <label htmlFor={dateId} className="sr-only">
           Date
         </label>
-        <div className="flex gap-1.5">
+        {/* the time field has room for "08:00 AM" and its clock, the date for "12/11/2026" and its calendar */}
+        <div className="grid grid-cols-[minmax(0,1.25fr)_minmax(7.5rem,1fr)] gap-1.5">
           <input
             id={dateId}
             type="date"
             value={date}
             min={dateValue(now)}
             onChange={(e) => setDate(e.target.value)}
-            className={cx(FIELD, 'flex-[1.4]')}
+            className={FIELD}
             data-testid="schedule-date"
           />
           <input
@@ -122,7 +154,7 @@ function Picker({
             aria-label="Time"
             value={time}
             onChange={(e) => setTime(e.target.value)}
-            className={cx(FIELD, 'flex-1')}
+            className={FIELD}
             data-testid="schedule-time"
           />
         </div>
@@ -142,51 +174,34 @@ function Picker({
           Schedule
         </Button>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
-/** Open and close on the trigger, close on Escape or a click outside, open upward when there is no room below. */
-/** The picker's width (w-[17rem]), for keeping it inside the page. */
-const PICKER_W = 272;
+/** The picker's width (w-[19rem]), its gap to the trigger, and the least room it keeps from the screen's edge. */
+const PICKER_W = 304;
+const GAP = 6;
+const EDGE = 8;
 
+/** Open and close on the trigger; close on Escape (the popover only, never the panel it was opened in) or a click outside. */
 function usePopover(align: 'left' | 'right' = 'left') {
   const [open, setOpen] = useState(false);
-  const [up, setUp] = useState(false);
-  const [side, setSide] = useState(align);
-  // on a narrow screen where neither side has room: how far left of the button the picker starts, to stay on screen
-  const [shift, setShift] = useState<number>();
   const box = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    if (!open) {
-      setUp(false);
-      setSide(align);
-      setShift(undefined);
-      return;
-    }
-    const b = box.current?.getBoundingClientRect();
-    if (!b) return;
-    if (window.innerHeight - b.bottom < 250 && b.top > 260) setUp(true);
-    // opens toward the side with room, inside the page's own column (never under the sidebar or off the screen)
-    const area = box.current?.closest('main')?.getBoundingClientRect();
-    const left = area?.left ?? 0;
-    const right = area?.right ?? window.innerWidth;
-    const fitsLeft = b.left + PICKER_W <= right - 8;
-    const fitsRight = b.right - PICKER_W >= left + 8;
-    if (align === 'right' && !fitsRight && fitsLeft) setSide('left');
-    if (align === 'left' && !fitsLeft && fitsRight) setSide('right');
-    if (!fitsLeft && !fitsRight) {
-      setSide('left');
-      setShift(Math.max(left + 8, Math.min(b.left, right - 8 - PICKER_W)) - b.left);
-    }
-  }, [open, align]);
+  const layer = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (box.current?.contains(t) || layer.current?.contains(t)) return;
+      setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      // the drawer or dialog around the trigger listens on window: Escape closes this popover and stops there
+      e.stopPropagation();
+      setOpen(false);
+      box.current?.querySelector<HTMLElement>('button')?.focus();
     };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key);
@@ -195,7 +210,7 @@ function usePopover(align: 'left' | 'right' = 'left') {
       document.removeEventListener('keydown', key);
     };
   }, [open]);
-  return { open, setOpen, up, side, shift, box };
+  return { open, setOpen, side: align, box, layer };
 }
 
 /**
@@ -252,9 +267,9 @@ export function ScheduleButton({
           onPick={onPick}
           onClose={() => p.setOpen(false)}
           initial={initial}
-          up={p.up}
           align={p.side}
-          shift={p.shift}
+          anchor={p.box}
+          layer={p.layer}
           testId={`${testId}-picker`}
         />
       )}
@@ -310,9 +325,9 @@ export function ScheduledLine({
                 onPick={onChange}
                 onClose={() => p.setOpen(false)}
                 initial={when}
-                up={p.up}
                 align={p.side}
-                shift={p.shift}
+                anchor={p.box}
+                layer={p.layer}
                 testId="scheduled-change-picker"
               />
             )}

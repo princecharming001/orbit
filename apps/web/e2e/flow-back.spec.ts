@@ -72,6 +72,7 @@ test.describe('Back returns to where you were', () => {
     await loadDemo(page);
     await page.goto('people?view=list&f=alumni');
     await expect(page.getByTestId('people-row').first()).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('people-search-open').click();
     await page.getByLabel('Search people').fill('a');
     await scrollMainTo(page, 600);
     await openVisiblePerson(page, '[data-testid="people-row"] a[href*="/people/"]');

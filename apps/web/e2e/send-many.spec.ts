@@ -220,14 +220,9 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     await expect(page.getByTestId('toasts')).toContainText('Discarded');
     await page.getByTestId('toasts').getByRole('button', { name: 'Undo' }).click();
     await expect(page.getByTestId('send-many')).toBeVisible();
-    // in Drafts the batch is one line with the same count, and its own Discard
+    // Drafts lists no batch rows: a batch waits on its own page, never as a line in Drafts
     await page.goto('inbox');
-    const line = page.getByTestId('drafts-batch');
-    await expect(line).toHaveCount(1);
-    await expect(line).toContainText(`to ${count} ${count === 1 ? 'person' : 'people'}`);
-    await line.getByTestId('drafts-batch-discard').click();
-    await expect(line).toHaveCount(0);
-    await expect(page.getByTestId('toasts')).toContainText('Undo');
+    await expect(page.getByTestId('drafts-batch')).toHaveCount(0);
   });
 
   test("the student's own message, filled in per person", async ({ page }) => {

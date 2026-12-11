@@ -616,8 +616,8 @@ function CallList({
   };
   return (
     <div data-testid="chats-list">
-      {section('Coming up', list.upcoming, 'No calls coming up.', 'chats-list-upcoming', false)}
-      {section('Earlier', list.past, 'No earlier calls.', 'chats-list-past', true, earlier)}
+      {section('Coming up', list.upcoming, '...', 'chats-list-upcoming', false)}
+      {section('Earlier', list.past, '...', 'chats-list-past', true, earlier)}
     </div>
   );
 }

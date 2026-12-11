@@ -383,10 +383,11 @@ export function LinkedInMark({ url, name, testId }: { url: string; name: string;
       aria-label={`${name} on LinkedIn`}
       title="Open on LinkedIn"
       onClick={(e) => e.stopPropagation()}
-      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[#0a66c2] text-[9px] font-bold leading-none text-white hover:opacity-85"
+      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] hover:opacity-85"
       data-testid={testId}
     >
-      in
+      {/* a drawn logo, not the letters "in" in a font: letters sit on a baseline and look off-centre in the square */}
+      <LinkedInGlyph size={16} />
     </a>
   );
 }
@@ -432,14 +433,13 @@ export function ChannelMark({
 
 /** The LinkedIn square as a picture, with no letters in the page's text: it can sit inside a button named by its words. */
 export function LinkedInGlyph({ size = 14 }: { size?: number }) {
+  // LinkedIn's own "in" (the letters sit evenly inside the square, as on their logo)
   return (
-    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden className="shrink-0">
-      <rect width="16" height="16" rx="3" fill="#0a66c2" />
-      <circle cx="4.7" cy="4.5" r="1.25" fill="#fff" />
-      <rect x="3.6" y="6.4" width="2.2" height="6.1" fill="#fff" />
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0">
+      <rect width="24" height="24" rx="4.5" fill="#0a66c2" />
       <path
         fill="#fff"
-        d="M7.4 6.4h2.1v.85c.35-.6 1.1-1.05 2.05-1.05 1.6 0 2.3 1 2.3 2.8v3.5h-2.2V9.3c0-.8-.3-1.3-1-1.3-.75 0-1.15.55-1.15 1.35v3.15H7.4z"
+        d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.064 2.064 0 1 1 0-4.128 2.064 2.064 0 0 1 0 4.128zm1.782 13.019H3.555V9h3.564v11.452z"
       />
     </svg>
   );
@@ -862,6 +862,9 @@ export function useDialog(open: boolean, onClose: () => void) {
         return;
       }
       if (e.key !== 'Tab' || !node) return;
+      // a popover the panel opened is drawn at the top of the page (so the panel's edges never clip it): Tab moves
+      // inside it as usual
+      if ((document.activeElement as HTMLElement | null)?.closest?.('[data-floating-layer]')) return;
       const list = items();
       if (!list.length) return e.preventDefault();
       const first = list[0]!;
