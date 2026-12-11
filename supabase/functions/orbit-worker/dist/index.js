@@ -2348,6 +2348,14 @@ function sqlVault(db2) {
 // supabase/functions/_shared/services.ts
 var RESEND_URL = "https://api.resend.com/emails";
 var DEFAULT_MAIL_FROM = "Orbit <orbit@tryorbit.today>";
+async function resendReason(res) {
+  const json2 = await res.json().catch(() => null);
+  const message = typeof json2?.message === "string" ? json2.message : "";
+  if (!message) return "";
+  const name = typeof json2?.name === "string" && json2.name ? `${json2.name}: ` : "";
+  const said = `${name}${message}`.replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g, "<address>").replace(/\s+/g, " ");
+  return `: ${said.slice(0, 200)}`;
+}
 function makeMailer(env2, doFetch) {
   const key2 = env2.resendKey;
   if (!key2) return { configured: false, send: async () => ({ ok: false, error: "unconfigured" }) };
@@ -2365,10 +2373,7 @@ function makeMailer(env2, doFetch) {
           ...m.html ? { html: m.html } : {}
         })
       });
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => void 0);
-        return { ok: false, error: `resend ${res.status}` };
-      }
+      if (!res.ok) return { ok: false, error: `resend ${res.status}${await resendReason(res)}` };
       const json2 = await res.json().catch(() => ({}));
       return { ok: true, id: typeof json2.id === "string" ? json2.id : null };
     }

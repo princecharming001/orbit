@@ -117,6 +117,22 @@ export interface Mailer {
 export const RESEND_URL = 'https://api.resend.com/emails';
 export const DEFAULT_MAIL_FROM = 'Orbit <orbit@tryorbit.today>';
 
+/**
+ * Why Resend refused, from its JSON answer (`{ name, message }`), as ": <name>: <message>": a bare status hid the cause
+ * of every failed digest for a month. Addresses in it are blanked (the note lands in logs and the audit log); at most
+ * 200 characters; nothing when the answer has no message.
+ */
+async function resendReason(res: Response): Promise<string> {
+  const json = (await res.json().catch(() => null)) as { name?: unknown; message?: unknown } | null;
+  const message = typeof json?.message === 'string' ? json.message : '';
+  if (!message) return '';
+  const name = typeof json?.name === 'string' && json.name ? `${json.name}: ` : '';
+  const said = `${name}${message}`
+    .replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g, '<address>')
+    .replace(/\s+/g, ' ');
+  return `: ${said.slice(0, 200)}`;
+}
+
 /** Resend when RESEND_API_KEY is set; otherwise a mailer that says so and sends nothing. */
 export function makeMailer(env: AgentEnv, doFetch: typeof fetch): Mailer {
   const key = env.resendKey;
@@ -135,10 +151,7 @@ export function makeMailer(env: AgentEnv, doFetch: typeof fetch): Mailer {
           ...(m.html ? { html: m.html } : {}),
         }),
       });
-      if (!res.ok) {
-        await res.body?.cancel().catch(() => undefined);
-        return { ok: false, error: `resend ${res.status}` };
-      }
+      if (!res.ok) return { ok: false, error: `resend ${res.status}${await resendReason(res)}` };
       const json = (await res.json().catch(() => ({}))) as { id?: string };
       return { ok: true, id: typeof json.id === 'string' ? json.id : null };
     },
