@@ -104,13 +104,30 @@ test.describe('Map search', () => {
     await expect.poll(() => found.getByTestId('map-lens-row').count()).toBeGreaterThanOrEqual(1);
   });
 
-  test('a role that no one has says so in the panel, with how it was read', async ({ page }) => {
+  test('a role that no one has says so in the panel, in the words it was read as', async ({ page }) => {
     await loadDemo(page);
     await openMap(page);
     await search(page, 'lawyer at Stripe');
-    await expect(noMatch(page)).toContainText('No one you know matches');
-    await expect(noMatch(page)).toContainText('Read as legal at Stripe');
+    await expect(noMatch(page)).toContainText('No lawyers at Stripe in your people yet');
     await expect(page.getByTestId('reach-form')).toHaveClass(/shake-x/);
+  });
+
+  test('a description of people is read as one, not as a name or a company', async ({ page }) => {
+    await loadDemo(page);
+    await openMap(page);
+    await search(page, 'math majors at berkeley');
+    // the demo has no Berkeley math major on file: the card says so in the words it read, not "No one you know matches"
+    await expect(noMatch(page)).toContainText('No Berkeley math majors in your people yet');
+    await expect(noMatch(page)).not.toContainText('No one you know matches');
+    await expect(noMatch(page)).not.toContainText(/do not know anyone at/i);
+    // the Berkeley people whose major is not on file may still be math majors: one tap lists them
+    await expect(page.getByTestId('map-no-match-unsure')).toContainText(
+      'went to Berkeley, but their major is not on file',
+    );
+    await page.getByTestId('map-no-match-show-unsure').click();
+    await expect
+      .poll(() => page.getByTestId('map-ask-unsure-list').getByTestId('map-lens-row').count())
+      .toBeGreaterThan(0);
   });
 
   test('a word that names no role narrows to no one, not to everyone at the company', async ({ page }) => {
