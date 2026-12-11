@@ -252,7 +252,7 @@ test.describe('Orbit demo flow', () => {
     const field = page.getByTestId('prep-suggested');
     await field.fill('Priya Shah at Stripe, will park, career services');
     await field.press('Enter');
-    await expect(page.getByText(/saved to discover as suggested by .*: Priya Shah$/i)).toBeVisible();
+    await expect(page.getByText(/added to to contact, as suggested by .*: Priya Shah$/i)).toBeVisible();
     const unsure = page.getByTestId('prep-suggested-confirm');
     await expect(unsure.getByTestId('prep-confirm-row')).toHaveText([/Will Park/]);
     await expect(field).toHaveValue('career services');
@@ -260,7 +260,7 @@ test.describe('Orbit demo flow', () => {
     await unsure.getByTestId('prep-confirm-save').click();
     await expect(unsure).toBeHidden();
     await expect(
-      page.getByText(/saved to discover as suggested by .*: Priya Shah, Will Park$/i),
+      page.getByText(/added to to contact, as suggested by .*: Priya Shah, Will Park$/i),
     ).toBeVisible();
     await field.fill('mark chen');
     await field.press('Enter');
@@ -268,7 +268,7 @@ test.describe('Orbit demo flow', () => {
     await unsure.getByTestId('prep-confirm-skip').click();
     await expect(unsure).toBeHidden();
     await expect(
-      page.getByText(/saved to discover as suggested by .*: Priya Shah, Will Park$/i),
+      page.getByText(/added to to contact, as suggested by .*: Priya Shah, Will Park$/i),
     ).toBeVisible();
   });
 
