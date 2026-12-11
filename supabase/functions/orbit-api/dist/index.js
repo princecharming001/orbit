@@ -2457,6 +2457,10 @@ var KIND_QUEUE = {
   "unipile.reconcile": "orbit_enrich",
   "linkedin.park": "orbit_enrich",
   "claude.batch.poll": "orbit_enrich",
+  // the photo of someone saved from a search or the chat, from one read of their LinkedIn profile on the student's own
+  // account; and the one-time pass queuing it for people saved before (sourcing/photos.ts)
+  "people.photo": "orbit_enrich",
+  "people.photo_backfill": "orbit_enrich",
   // plan 43: accounts offered to matching, and who could introduce the student to a target
   "social.match": "orbit_enrich",
   "social.lookup": "orbit_enrich",
@@ -20240,6 +20244,62 @@ async function instagramRequestNote(db2, userId, personId) {
   return "They do not follow you on Instagram, so this lands in their message requests.";
 }
 
+// supabase/functions/_shared/sourcing/photos.ts
+var PHOTO_JOB = "people.photo";
+var PHOTO_BACKFILL_JOB = "people.photo_backfill";
+var photoDedupeKey = (personId) => `${PHOTO_JOB}:${personId}`;
+function searchPhotoOf(c, now) {
+  if (!c.photoUrl || !c.sources?.includes("unipile")) return void 0;
+  try {
+    const u2 = new URL(c.photoUrl);
+    if (u2.protocol !== "https:" || u2.hostname !== "media.licdn.com") return void 0;
+    const e = Number(u2.searchParams.get("e"));
+    if (!Number.isFinite(e) || e * 1e3 < now.getTime() + 864e5) return void 0;
+    return c.photoUrl;
+  } catch {
+    return void 0;
+  }
+}
+async function photoAfterSave(db2, queue, userId, personId, candidate, now, linkedin) {
+  try {
+    const listed = searchPhotoOf(candidate, now);
+    if (listed) {
+      const set = await db2.sql`
+        update orbit.people set photo_url = ${listed}, updated_at = now()
+         where id = ${personId}::uuid and user_id = ${userId}::uuid and (photo_url is null or photo_url = '')
+        returning id`;
+      if (set.length) return;
+    }
+    await queueSavedPhoto(db2, queue, userId, personId, { linkedin });
+  } catch {
+  }
+}
+async function activeLinkedIn(db2, userId) {
+  const [a] = await db2.sql`
+    select external_account_id from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'
+       and external_account_id is not null
+     limit 1`;
+  return a?.external_account_id ?? void 0;
+}
+async function wantsSavedPhoto(db2, userId, personId) {
+  const [p2] = await db2.sql`
+    select true as ok from orbit.people
+     where id = ${personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and merged_into is null
+       and not is_self and (photo_url is null or photo_url = '')
+       and (linkedin_slug is not null or linkedin_member_id is not null)`;
+  return !!p2?.ok;
+}
+async function queueSavedPhoto(db2, queue, userId, personId, opts = {}) {
+  const account = opts.linkedin === void 0 ? await activeLinkedIn(db2, userId) : opts.linkedin;
+  if (!account) return null;
+  if (!await wantsSavedPhoto(db2, userId, personId)) return null;
+  return queue.enqueue(
+    { kind: PHOTO_JOB, userId, payload: { personId }, dedupeKey: photoDedupeKey(personId) },
+    { delaySec: opts.delaySec }
+  );
+}
+
 // supabase/functions/orbit-api/routes/body.ts
 var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function body(ctx, optional = false) {
@@ -20444,11 +20504,33 @@ async function switchesPut(ctx, raw) {
   const resumed = b.on && (name === "sends" || name === "auto_sends") ? await resumePausedSends(ctx.db, sqlQueue(ctx.db), ctx.now()) : 0;
   return json(200, { ok: true, resumed });
 }
+async function photosBackfill(ctx) {
+  owner(ctx);
+  const b = await body(ctx, true);
+  if (b.userId !== void 0 && b.userId !== null && !isUuid(b.userId))
+    throw badRequest("userId is a user id");
+  if (b.limit !== void 0 && (typeof b.limit !== "number" || !(b.limit > 0)))
+    throw badRequest("limit is a number");
+  const userId = b.userId ?? null;
+  const day3 = ctx.now().toISOString().slice(0, 10);
+  const id = await sqlQueue(ctx.db).enqueue({
+    kind: PHOTO_BACKFILL_JOB,
+    userId,
+    payload: typeof b.limit === "number" ? { limit: Math.floor(b.limit) } : {},
+    dedupeKey: `${PHOTO_BACKFILL_JOB}:${userId ?? "all"}:${day3}:admin`
+  });
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${ctx.userId}::uuid, 'user', 'photos.backfill', 'people', ${userId ?? "all"},
+            ${{ queued: id != null }}::jsonb)`;
+  return json(200, { ok: true, queued: id != null });
+}
 var adminRoutes = {
   "/admin/costs": { method: "GET|POST", auth: true, run: costs },
   "/admin/sources": { method: "GET", auth: true, run: sourcesList },
   "/admin/features": { method: "GET", auth: true, run: featuresList },
-  "/admin/switches": { method: "GET", auth: true, run: switchesList }
+  "/admin/switches": { method: "GET", auth: true, run: switchesList },
+  "/admin/photos/backfill": { method: "POST", auth: true, run: photosBackfill }
 };
 function adminPatternRoute(path) {
   const m = /^\/admin\/sources\/([a-z]{1,20})$/i.exec(path);
@@ -28834,6 +28916,7 @@ async function addSourced(s, userId, ids, opts = {}) {
       EMAIL_DEADLINE_MS
     );
   }
+  let linkedin;
   for (const rec of recs) {
     const c = rec.candidate;
     const personId = rec.person_id ?? await knownPersonFor(db2, userId, c) ?? await createPerson(
@@ -28881,6 +28964,8 @@ async function addSourced(s, userId, ids, opts = {}) {
          where not exists (select 1 from orbit.facts where person_id = ${personId}::uuid and text = ${how} and deleted_at is null)`;
     await db2.sql`
       update orbit.recommendations set status = 'added', person_id = ${personId}::uuid where id = ${rec.id}::uuid`;
+    linkedin ??= await activeLinkedIn(db2, userId).catch(() => void 0) ?? null;
+    await photoAfterSave(db2, s.queue, userId, personId, c, now, linkedin);
     const [p2] = await db2.sql`
       select display_name, first_name from orbit.people where id = ${personId}::uuid`;
     out.push({

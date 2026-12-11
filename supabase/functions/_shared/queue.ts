@@ -64,6 +64,10 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'unipile.reconcile': 'orbit_enrich',
   'linkedin.park': 'orbit_enrich',
   'claude.batch.poll': 'orbit_enrich',
+  // the photo of someone saved from a search or the chat, from one read of their LinkedIn profile on the student's own
+  // account; and the one-time pass queuing it for people saved before (sourcing/photos.ts)
+  'people.photo': 'orbit_enrich',
+  'people.photo_backfill': 'orbit_enrich',
   // plan 43: accounts offered to matching, and who could introduce the student to a target
   'social.match': 'orbit_enrich',
   'social.lookup': 'orbit_enrich',

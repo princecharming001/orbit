@@ -27,6 +27,7 @@ import { type HandlerDeps, JobSkipped } from './handlers/deps.ts';
 import { friendHandlers } from './handlers/friends.ts';
 import { gmailHandlers } from './handlers/gmail.ts';
 import { linkedinHandlers } from './handlers/linkedin.ts';
+import { photoHandlers } from './handlers/photos.ts';
 import { rolesHandlers } from './handlers/roles.ts';
 import { rolesTopupHandlers } from './handlers/rolesTopup.ts';
 import { scoreHandlers } from './handlers/score.ts';
@@ -94,6 +95,8 @@ export function defaultHandlers(
     ...searchHandlers(deps),
     ...costHandlers(deps.cost),
     ...unipileHandlers(deps),
+    // photos for people saved from a search or the chat (sourcing/photos.ts)
+    ...photoHandlers(deps),
     ...socialHandlers(deps),
     ...classifyHandlers(deps, agents),
     ...agentHandlers(agents),
@@ -167,6 +170,8 @@ export const RESERVE_MS: Readonly<Record<string, number>> = {
   'logos.sweep': 50_000,
   'logos.user': 50_000,
   'claude.batch.poll': 40_000,
+  // one LinkedIn read of up to 15 s and a copy of the picture into storage
+  'people.photo': 30_000,
   // deep research: the investigator loop (up to 55 s) and the brief's writer (about 40 s)
   'enrich.dossier': 100_000,
   // plan 44: four close reads of five roles
