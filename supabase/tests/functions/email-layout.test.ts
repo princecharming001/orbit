@@ -536,4 +536,47 @@ describe('Orbit’s own mailer hands Resend both parts', () => {
       text: 't',
     });
   });
+
+  it('says why Resend refused, with addresses blanked, and stays short', async () => {
+    const answer = (status: number, body: unknown) =>
+      makeMailer(
+        { resendKey: 'test-key-placeholder' } as never,
+        (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch,
+      );
+    expect(
+      await answer(403, {
+        statusCode: 403,
+        name: 'validation_error',
+        message: 'You can only send testing emails to your own email address (me@example.com).',
+      }).send({ to: 'me@example.com', subject: 's', text: 't' }),
+    ).toEqual({
+      ok: false,
+      error:
+        'resend 403: validation_error: You can only send testing emails to your own email address (<address>).',
+    });
+    expect(
+      await answer(403, {
+        name: 'validation_error',
+        message: 'The tryorbit.today domain is not verified.',
+      }).send({
+        to: 'me@example.com',
+        subject: 's',
+        text: 't',
+      }),
+    ).toEqual({
+      ok: false,
+      error: 'resend 403: validation_error: The tryorbit.today domain is not verified.',
+    });
+    // no message, or not JSON at all: the bare status, as before
+    expect(await answer(500, {}).send({ to: 'me@example.com', subject: 's', text: 't' })).toEqual({
+      ok: false,
+      error: 'resend 500',
+    });
+    const long = await answer(422, { name: 'x', message: 'y'.repeat(500) }).send({
+      to: 'a@b.co',
+      subject: 's',
+      text: 't',
+    });
+    expect(long.ok === false && long.error.length).toBeLessThanOrEqual('resend 422: '.length + 200);
+  });
 });
