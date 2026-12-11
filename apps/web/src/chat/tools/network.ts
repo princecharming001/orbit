@@ -112,6 +112,23 @@ function list<M>(
   return ok('list', { title, items, ...(said ? { said } : {}) }, forModel, summary, href);
 }
 
+/** People just saved, as rows a person can recognise: their photo, name, and LinkedIn headline (or job) under it. */
+async function savedRows(people: { id: string; displayName: string }[]): Promise<Item[]> {
+  const rows = await db.people.bulkGet(people.map((p) => p.id));
+  return people.map((p, i) => {
+    const r = rows[i];
+    const sub = r
+      ? taglineOf({ headline: r.headline, title: r.currentTitle, company: r.currentOrganizationRaw })
+      : undefined;
+    return {
+      text: p.displayName,
+      href: `/people/${p.id}`,
+      avatar: { name: p.displayName, ...(r?.photoUrl ? { src: r.photoUrl } : {}) },
+      ...(sub ? { sub } : {}),
+    };
+  });
+}
+
 /**
  * What an account-only tool says without an account: a friendly line, never an error. The card always has something
  * to press: Sign in with Google where an account can be made, else `instead` (what works without one), when given.
@@ -1140,7 +1157,7 @@ export const addSourcedTool = defineTool({
       if (input.next) return andThen(ctx, input.next, r.people);
       return list(
         title,
-        r.people.map((p) => ({ text: p.displayName, href: `/people/${p.id}` })),
+        await savedRows(r.people),
         { added: r.people.map((p) => ({ personId: p.id, name: p.displayName, chatId: p.chatId })), pipeline },
         `Saved ${r.people.map((p) => p.displayName).join(', ')}${where}, ready to write to on LinkedIn.`,
         r.people.length === 1 ? `/people/${r.people[0]!.id}` : '/people',
@@ -1152,7 +1169,7 @@ export const addSourcedTool = defineTool({
     if (input.next) return andThen(ctx, input.next, r.people);
     return list(
       title,
-      r.people.map((p) => ({ text: p.displayName, href: `/people/${p.id}` })),
+      await savedRows(r.people),
       { added: r.people.map((p) => ({ personId: p.id, name: p.displayName, chatId: p.chatId })), pipeline },
       `Saved ${r.people.map((p) => p.displayName).join(', ')}${where}. Nothing was sent to them. Deep research starts only when you press it on their page.`,
       r.people.length === 1 ? `/people/${r.people[0]!.id}` : '/people',
