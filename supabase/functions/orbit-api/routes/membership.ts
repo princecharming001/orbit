@@ -2,11 +2,18 @@
  * Membership: $30 once on Stripe's page, or a code that waives it. Both POST.
  *
  *   /membership        {} → {member, payUrl}: payUrl carries the student's id, so Stripe's webhook knows who paid
- *   /membership/code   {code} → {member: true} or 400 `bad_code`
+ *   /membership/code   {code} → {member: true}, 400 `bad_code`, or 429 `too_many_tries` after five tries in an hour
  *
- * The owner is always a member. The code is checked here, never in the browser: only its SHA-256 is in the code.
+ * The owner is always a member. A membership a refund or a dispute took back (revoked_at, set by the Stripe webhook)
+ * does not count. orbit-api refuses its paid routes to anyone else (api.ts, FREE_ROUTES).
+ *
+ * The code is checked here, never in the browser, and nothing about it is in the source: the codes accepted are the
+ * ORBIT_WAIVER_CODE_HASH secret (a function secret, else the Vault entry orbit_waiver_code_hash), one or more
+ * "<salt>:<hash>" entries split by commas, where hash is the hex HMAC-SHA256 of the code (trimmed, upper-cased) keyed
+ * with the salt. scripts/waiver-code-hash.mjs makes an entry for a new code. With no secret, no code is accepted.
  */
 import { HttpError, json } from '../../_shared/http.ts';
+import { resolveSecret } from '../../_shared/secrets.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
 import { body } from './body.ts';
@@ -14,19 +21,58 @@ import { body } from './body.ts';
 /** Stripe's page for the $30 membership (Orbit membership, a one-time price). */
 export const PAY_LINK = 'https://buy.stripe.com/dRmbJ1dMbeve9RHg2gbII0b';
 
-/** SHA-256 of the codes that waive the fee, upper-cased and trimmed first. */
-const CODE_HASHES = new Set(['78d07f0debe182ff0f56323699576a3a3cd209317b0738d058d5f4172ca0dee2']);
+/** Where the accepted codes are kept: the function secret's name, and the Vault entry's. */
+export const WAIVER_SECRET = 'ORBIT_WAIVER_CODE_HASH';
+const WAIVER_VAULT = 'orbit_waiver_code_hash';
+/** Tries at a code per student per hour, right or wrong (a right one ends it). */
+export const WAIVER_TRIES_PER_HOUR = 5;
 
-export async function codeHash(code: string): Promise<string> {
-  const bytes = new TextEncoder().encode(code.trim().toUpperCase());
-  const d = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+
+/** The hex HMAC-SHA256 of a code, trimmed and upper-cased, keyed with `salt`. */
+export async function waiverHash(salt: string, code: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(salt),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(code.trim().toUpperCase())));
 }
 
-export async function isMember(ctx: Ctx, userId: string): Promise<boolean> {
+/** The "<salt>:<hash>" entries in the secret; anything else in it is ignored. */
+export function acceptedWaivers(secret: string | undefined): { salt: string; hash: string }[] {
+  return (secret ?? '')
+    .split(',')
+    .map((e) => e.trim().split(':'))
+    .filter((p): p is [string, string] => p.length === 2 && !!p[0] && /^[0-9a-f]{64}$/i.test(p[1] ?? ''))
+    .map(([salt, hash]) => ({ salt, hash: hash.toLowerCase() }));
+}
+
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function codeAccepted(ctx: Ctx, code: string): Promise<boolean> {
+  const secret = await resolveSecret(
+    (name) => (name === WAIVER_SECRET ? ctx.env.waiverCodeHash : undefined),
+    ctx.db,
+    WAIVER_SECRET,
+    WAIVER_VAULT,
+  );
+  let ok = false;
+  for (const w of acceptedWaivers(secret)) if (sameText(await waiverHash(w.salt, code), w.hash)) ok = true;
+  return ok;
+}
+
+export async function isMember(ctx: Pick<Ctx, 'db' | 'env' | 'userId'>, userId: string): Promise<boolean> {
   if (isOwner(ctx)) return true;
   const rows = await ctx.db.sql<{ n: number }>`
-    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid`;
+    select count(*)::int as n from orbit.memberships where user_id = ${userId}::uuid and revoked_at is null`;
   return (rows[0]?.n ?? 0) > 0;
 }
 
@@ -42,16 +88,38 @@ async function status(ctx: Ctx): Promise<Response> {
   return json(200, { member, payUrl: url.toString() });
 }
 
+/** The hour's counter of tries at a code, for this student. */
+function triesBucket(ctx: Ctx) {
+  const hour = ctx.now().toISOString().slice(0, 13);
+  const end = new Date(`${hour}:00:00Z`);
+  end.setUTCHours(end.getUTCHours() + 1);
+  return {
+    key: `waiver:hour:${hour}:u:${ctx.who ?? ctx.userId}`,
+    limit: WAIVER_TRIES_PER_HOUR,
+    expires: end.toISOString(),
+  };
+}
+
 async function redeem(ctx: Ctx): Promise<Response> {
   const userId = ctx.userId!;
   const b = await body(ctx);
   const code = typeof b.code === 'string' ? b.code : '';
   const bad = new HttpError(400, 'bad_code', 'That code did not work.');
   if (!code.trim() || code.length > 64) throw bad;
-  if (!CODE_HASHES.has(await codeHash(code))) throw bad;
+  let verdict: { allowed: boolean };
+  try {
+    verdict = await ctx.take([triesBucket(ctx)]);
+  } catch {
+    throw new HttpError(503, 'unavailable', 'unavailable right now');
+  }
+  if (!verdict.allowed)
+    throw new HttpError(429, 'too_many_tries', 'Too many tries at a code. Wait an hour, then try again.');
+  if (!(await codeAccepted(ctx, code))) throw bad;
+  // a membership a refund took back comes back with a code; one that is already good stays as it is
   await ctx.db.sql`
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
-    on conflict (user_id) do nothing`;
+    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null
+      where orbit.memberships.revoked_at is not null`;
   return json(200, { member: true });
 }
 

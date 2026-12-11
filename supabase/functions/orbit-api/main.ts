@@ -61,6 +61,8 @@ Deno.serve(
       functionsUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : undefined,
       connectorsSigningKey: env('SUPABASE_SERVICE_ROLE_KEY'),
       ownerId,
+      // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes
+      waiverCodeHash: env('ORBIT_WAIVER_CODE_HASH'),
       x: xConfigFromEnv(env),
       // Zoom's app keys; when unset here they are read from orbit_private.secrets on use
       zoom: {

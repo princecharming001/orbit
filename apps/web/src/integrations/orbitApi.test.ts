@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeOrbitApi, FAKE_API_BASE, type FakeOrbitApi } from '../test/fakeOrbitApi';
+import { onMembershipRequired } from './membershipRequired';
 import {
   accountUser,
   callApi,
@@ -173,6 +174,35 @@ describe('calls with the session', () => {
     expect(r.ok ? '' : r.message).toBe('No such goal.');
     const fail = await callApi('/account/delete', { confirm: 'nope' as 'DELETE' });
     expect(fail.ok ? '' : fail.message).not.toMatch(/[{}_]/);
+  });
+
+  it('a paid feature refused for want of a membership (402) says so plainly and asks for the pay step', async () => {
+    const real = api.fetch;
+    setOrbitApiFetchForTests(async (input, init) => {
+      if (String(input).endsWith('/drafts/compose'))
+        return new Response(
+          JSON.stringify({
+            error: {
+              code: 'membership_required',
+              message: 'Orbit needs a membership to do this. Become a member to keep going.',
+            },
+          }),
+          { status: 402, headers: { 'content-type': 'application/json' } },
+        );
+      return real(input, init);
+    });
+    const heard = vi.fn();
+    const stop = onMembershipRequired(heard);
+    const r = await callApi('/drafts/compose', { personId: 'p1' } as never);
+    stop();
+    expect(r).toMatchObject({ ok: false, reason: 'error', status: 402, code: 'membership_required' });
+    expect(r.ok ? '' : r.message).toBe('Orbit needs a membership to do this. Become a member to keep going.');
+    expect(heard).toHaveBeenCalledTimes(1);
+    // the session is kept: this is not a sign-in problem
+    expect(isSignedIn()).toBe(true);
+    // a free route still answers, and says nothing about membership
+    expect((await callApi('/goals/list', {})).ok).toBe(true);
+    expect(heard).toHaveBeenCalledTimes(1);
   });
 
   it('says the server cannot be reached when the network fails', async () => {

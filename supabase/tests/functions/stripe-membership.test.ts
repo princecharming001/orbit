@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { codeHash } from '../../functions/orbit-api/routes/membership.ts';
+import { memoryTake } from '../../functions/_shared/ratelimit.ts';
+import { type ApiEnv, makeApiHandler } from '../../functions/orbit-api/api.ts';
+import { acceptedWaivers, waiverHash } from '../../functions/orbit-api/routes/membership.ts';
 import { MEMBERSHIP_LINK, stripeSigned } from '../../functions/orbit-webhooks/stripe.ts';
 import { makeWebhookHandler } from '../../functions/orbit-webhooks/webhooks.ts';
+import { BASE as API_BASE, SECRET as API_SECRET, APP, signedInUser } from '../helpers/agents.ts';
 import { freshDb, makeUser, type TestDb } from '../helpers/pglite.ts';
 
 const BASE = 'https://ref.supabase.co/functions/v1/orbit-webhooks';
@@ -106,10 +109,196 @@ describe('a membership paid on Stripe', () => {
     expect(await stripeSigned(`${raw} `, await sign(raw), SECRET, NOW)).toBe(false);
     expect(await stripeSigned(raw, null, SECRET, NOW)).toBe(false);
   });
+});
 
-  it('knows the waiver code only by its hash, in any case and spacing', async () => {
-    expect(await codeHash(' eggnog99 ')).toBe(
-      '78d07f0debe182ff0f56323699576a3a3cd209317b0738d058d5f4172ca0dee2',
+// ---- refunds and disputes (trust T4) ------------------------------------------------------------------------------
+
+const paymentEvent = (type: string, object: Record<string, unknown>) =>
+  JSON.stringify({ type, data: { object } });
+const revoked = async (userId: string) =>
+  (
+    await t.db.sql<{ revoked: boolean; reason: string | null }>`
+    select revoked_at is not null as revoked, revoked_reason as reason from orbit.memberships
+     where user_id = ${userId}::uuid`
+  )[0];
+
+/** A student who paid on the membership link, with the payment's PaymentIntent. */
+async function payer(): Promise<{ userId: string; pi: string }> {
+  const userId = await makeUser(t.db);
+  await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+  const pi = `pi_test_${Math.random().toString(36).slice(2)}`;
+  const raw = event(userId, { payment_intent: pi });
+  expect(await (await call(raw, await sign(raw))).json()).toMatchObject({ result: 'member' });
+  return { userId, pi };
+}
+const send = async (raw: string) => (await call(raw, await sign(raw))).json();
+
+describe('a refund or a dispute takes the membership back', () => {
+  it('a payment refunded in full revokes it; a part refunded does not', async () => {
+    const { userId, pi } = await payer();
+    expect(
+      await send(paymentEvent('charge.refunded', { id: 'ch_1', payment_intent: pi, refunded: false })),
+    ).toMatchObject({ result: 'partial_refund' });
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+    expect(
+      await send(paymentEvent('charge.refunded', { id: 'ch_1', payment_intent: pi, refunded: true })),
+    ).toMatchObject({ result: 'revoked' });
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'refunded' });
+    // a dispute won later never gives back what a refund took
+    await send(paymentEvent('charge.dispute.closed', { id: 'dp_x', payment_intent: pi, status: 'won' }));
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'refunded' });
+  });
+
+  it('a dispute revokes it, and a dispute won gives it back', async () => {
+    const { userId, pi } = await payer();
+    expect(
+      await send(
+        paymentEvent('charge.dispute.created', { id: 'dp_1', payment_intent: pi, status: 'needs_response' }),
+      ),
+    ).toMatchObject({ result: 'revoked' });
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'disputed' });
+    expect(
+      await send(paymentEvent('charge.dispute.closed', { id: 'dp_1', payment_intent: pi, status: 'won' })),
+    ).toMatchObject({ result: 'restored' });
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+  });
+
+  it('a dispute lost keeps it gone, and paying again brings it back', async () => {
+    const { userId, pi } = await payer();
+    await send(paymentEvent('charge.dispute.created', { id: 'dp_2', payment_intent: pi }));
+    expect(
+      await send(paymentEvent('charge.dispute.closed', { id: 'dp_2', payment_intent: pi, status: 'lost' })),
+    ).toMatchObject({ result: 'dispute_closed' });
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'disputed' });
+    const again = event(userId, { payment_intent: `${pi}_again` });
+    expect(await send(again)).toMatchObject({ result: 'member' });
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+  });
+
+  it('leaves alone payments no membership names, and refuses unsigned refunds', async () => {
+    const { userId, pi } = await payer();
+    expect(
+      await send(
+        paymentEvent('charge.refunded', { id: 'ch_o', payment_intent: 'pi_something_else', refunded: true }),
+      ),
+    ).toMatchObject({ result: 'not_orbit' });
+    expect(await send(paymentEvent('charge.refunded', { id: 'ch_n', refunded: true }))).toMatchObject({
+      result: 'not_orbit',
+    });
+    const raw = paymentEvent('charge.refunded', { id: 'ch_1', payment_intent: pi, refunded: true });
+    expect((await call(raw)).status).toBe(401);
+    expect((await call(raw, await sign(raw, undefined, 'whsec_other'))).status).toBe(401);
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+  });
+});
+
+// ---- membership on the server (trust T1) and the waiver code (trust T5) -------------------------------------------
+
+/** orbit-api over the test database, with `env` added to its environment. */
+function apiWith(env: Partial<ApiEnv>) {
+  const handler = makeApiHandler({
+    env: { sessionSecret: API_SECRET, appUrl: APP, ...env },
+    db: t.db,
+    take: memoryTake(),
+  });
+  return async <T = Record<string, unknown>>(path: string, token: string, body: unknown = {}) => {
+    const r = await handler(
+      new Request(`${API_BASE}${path}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
     );
+    return { status: r.status, body: (await r.json()) as T };
+  };
+}
+
+/** A made-up code for these tests only; the real one is never in the repository. */
+const FAKE_CODE = 'test-waiver-not-real';
+const FAKE_SALT = 'salt-for-tests';
+
+describe('orbit-api refuses paid features to a non-member', () => {
+  let call_: ReturnType<typeof apiWith>;
+  beforeAll(async () => {
+    // the made-up code's salted hash, injected in place of the ORBIT_WAIVER_CODE_HASH secret
+    call_ = apiWith({ waiverCodeHash: `${FAKE_SALT}:${await waiverHash(FAKE_SALT, FAKE_CODE)}` });
+  });
+
+  it('a grandfathered member gets through to a paid route', async () => {
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    await t.db.sql`insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'grandfathered')`;
+    expect((await call_('/inbox/list', token)).status).toBe(200);
+    expect((await call_('/membership', token)).body).toMatchObject({ member: true });
+  });
+
+  it('a non-member is refused with 402, and the free routes still answer', async () => {
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    const r = await call_<{ error: { code: string; message: string } }>('/inbox/list', token);
+    expect(r.status).toBe(402);
+    expect(r.body.error.code).toBe('membership_required');
+    expect(r.body.error.message).toMatch(/^Orbit needs a membership to do this\./);
+    expect(r.body.error.message).not.toContain('—');
+    expect((await call_('/drafts/compose', token)).status).toBe(402);
+    expect((await call_('/goals/list', token)).status).toBe(200);
+    const status = await call_<{ member: boolean; payUrl: string }>('/membership', token);
+    expect(status.status).toBe(200);
+    expect(status.body.member).toBe(false);
+    expect(status.body.payUrl).toContain(`client_reference_id=${userId}`);
+  });
+
+  it('a membership a refund took back does not count', async () => {
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`update orbit.memberships set revoked_at = now(), revoked_reason = 'refunded'
+                    where user_id = ${userId}::uuid`;
+    expect((await call_('/inbox/list', token)).status).toBe(402);
+  });
+
+  it('the waiver code (from the secret) makes a member; a wrong one does not', async () => {
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    expect((await call_('/membership/code', token, { code: 'nope' })).status).toBe(400);
+    expect((await call_('/inbox/list', token)).status).toBe(402);
+    const ok = await call_('/membership/code', token, { code: `  ${FAKE_CODE.toUpperCase()} ` });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ member: true });
+    expect((await membership(userId))?.status).toBe('code');
+    expect((await call_('/inbox/list', token)).status).toBe(200);
+  });
+
+  it('stops after five tries in an hour, with a plain message', async () => {
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    for (let i = 0; i < 5; i++)
+      expect((await call_('/membership/code', token, { code: `wrong-${i}` })).status).toBe(400);
+    // the sixth is refused even when it is right
+    const r = await call_<{ error: { code: string; message: string } }>('/membership/code', token, {
+      code: FAKE_CODE,
+    });
+    expect(r.status).toBe(429);
+    expect(r.body.error.code).toBe('too_many_tries');
+    expect(r.body.error.message).toMatch(/wait an hour/i);
+    expect(await membership(userId)).toBeUndefined();
+  });
+
+  it('accepts no code at all when the secret is missing', async () => {
+    const bare = apiWith({});
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    expect((await bare('/membership/code', token, { code: FAKE_CODE })).status).toBe(400);
+    expect(await membership(userId)).toBeUndefined();
+  });
+
+  it('reads salted entries, several split by commas, and ignores anything else', async () => {
+    const h = await waiverHash(FAKE_SALT, FAKE_CODE);
+    expect(h).toMatch(/^[0-9a-f]{64}$/);
+    // salted: the same code under another salt is another hash
+    expect(await waiverHash('other-salt', FAKE_CODE)).not.toBe(h);
+    expect(await waiverHash(FAKE_SALT, ` ${FAKE_CODE.toUpperCase()}`)).toBe(h);
+    expect(acceptedWaivers(` ${FAKE_SALT}:${h.toUpperCase()} , junk, :${h}, s2:abc`)).toEqual([
+      { salt: FAKE_SALT, hash: h },
+    ]);
+    expect(acceptedWaivers(undefined)).toEqual([]);
   });
 });

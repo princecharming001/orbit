@@ -32,11 +32,34 @@ export interface TestDb {
   db: Db;
 }
 
-/** Stubs + every migration in order (or only those named). */
-export async function freshDb(files: string[] = migrationFiles()): Promise<TestDb> {
+/**
+ * Test-only: every user made after the migrations is a member (as every live account is, grandfathered), so a test of
+ * a paid route need not buy one first. A test about membership deletes the row (stripe-membership.test.ts). The
+ * trigger's function lives in its own schema, outside the checks on orbit's functions (sql/migration.test.ts).
+ */
+const MEMBERS_BY_DEFAULT = `
+do $$ begin
+  if to_regclass('orbit.memberships') is not null then
+    create schema if not exists orbit_test;
+    create or replace function orbit_test.member_by_default() returns trigger language plpgsql as $f$
+    begin
+      insert into orbit.memberships (user_id, status) values (new.id, 'grandfathered') on conflict (user_id) do nothing;
+      return new;
+    end $f$;
+    create trigger test_member_by_default after insert on orbit.users
+      for each row execute function orbit_test.member_by_default();
+  end if;
+end $$;`;
+
+/** Stubs + every migration in order (or only those named), with new users members unless `members` is false. */
+export async function freshDb(
+  files: string[] = migrationFiles(),
+  opts: { members?: boolean } = {},
+): Promise<TestDb> {
   const pg = await PGlite.create({ extensions: { vector } });
   await pg.exec(STUBS);
   for (const f of files) await pg.exec(migrationSql(f));
+  if (opts.members !== false) await pg.exec(MEMBERS_BY_DEFAULT);
   return { pg, db: pgliteDb(pg) };
 }
 
