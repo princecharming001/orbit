@@ -8,7 +8,9 @@ import type { Guess } from '../../engine/mapSearch';
 const h = vi.hoisted(() => ({
   add: vi.fn(async () => ({ added: ['Airbnb'], duplicates: [] })),
   ready: true,
+  server: false,
 }));
+vi.mock('../../integrations/orbitApi', () => ({ isServerUser: () => h.server }));
 vi.mock('../../engine/targets', () => ({ addTargetCompanies: h.add }));
 vi.mock('../../engine/linkedinSearch', () => ({ linkedInLookupReady: async () => h.ready }));
 vi.mock('../CompanyPeopleFound', async () => {
@@ -37,6 +39,7 @@ describe('the Map no-match card', () => {
   let guessed: Guess[];
   let dropped: TargetCompany[];
 
+  let shown: number;
   const show = async (
     view: Parameters<typeof NoMatch>[0]['view'],
     o: { roles?: boolean; tcs?: TargetCompany[] } = {},
@@ -51,6 +54,7 @@ describe('the Map no-match card', () => {
             roles={o.roles ?? false}
             onGuess={(g) => guessed.push(g)}
             onDropTarget={(t) => dropped.push(t)}
+            onShowUnsure={() => shown++}
           />
         </MemoryRouter>,
       ),
@@ -63,8 +67,10 @@ describe('the Map no-match card', () => {
   beforeEach(() => {
     guessed = [];
     dropped = [];
+    shown = 0;
     h.add.mockClear();
     h.ready = true;
+    h.server = false;
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
@@ -148,6 +154,54 @@ describe('the Map no-match card', () => {
     await show({ kind: 'company', q: 'Maya Chn', guesses: gs });
     expect(host.querySelectorAll('[data-testid="map-guess"]')).toHaveLength(2);
     expect(text()).not.toContain('You do not know anyone');
+  });
+
+  it('a description that matched no one says what it looked for, in a few words', async () => {
+    h.server = true;
+    await show({
+      kind: 'ask',
+      q: 'math majors at berkeley',
+      reading: 'Berkeley math majors',
+      empty: 'No Berkeley math majors in your people yet',
+    });
+    expect(host.querySelectorAll('[data-testid="map-no-match"]')).toHaveLength(1);
+    expect(text()).toContain('No Berkeley math majors in your people yet');
+    // not a name, not a company: no "No one named", no "anyone at Berkeley", no hint about names
+    expect(text()).not.toContain('No one named');
+    expect(text()).not.toContain('anyone at');
+    expect(text()).not.toContain(SEARCH_HINT);
+    // the way to find new people, with the same sentence
+    const find = q('map-no-match-find') as HTMLAnchorElement;
+    expect(find.textContent).toBe(' Find Berkeley math majors');
+    expect(find.getAttribute('href')).toBe('/discover?tab=find&q=math%20majors%20at%20berkeley');
+    expect(text()).not.toMatch(/[—–!]/);
+  });
+
+  it('says who it could not settle, and lists them on request', async () => {
+    await show({
+      kind: 'ask',
+      q: 'math majors at berkeley',
+      reading: 'Berkeley math majors',
+      empty: 'No Berkeley math majors in your people yet',
+      unsure: '4 people went to Berkeley, but their major is not on file.',
+    });
+    expect(q('map-no-match-unsure')?.textContent).toContain(
+      '4 people went to Berkeley, but their major is not on file.',
+    );
+    await act(async () => (q('map-no-match-show-unsure') as HTMLButtonElement).click());
+    expect(shown).toBe(1);
+  });
+
+  it('without an Orbit account, finding new people starts with connecting LinkedIn', async () => {
+    h.ready = false;
+    await show({
+      kind: 'ask',
+      q: 'math majors at berkeley',
+      reading: 'Berkeley math majors',
+      empty: 'No Berkeley math majors in your people yet',
+    });
+    expect(q('map-no-match-find')).toBeNull();
+    expect(q('map-no-match-connect')?.textContent).toContain('Connect LinkedIn');
   });
 
   it('a role search that matched no one says how it was read', async () => {

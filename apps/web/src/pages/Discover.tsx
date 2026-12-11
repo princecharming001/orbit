@@ -100,7 +100,8 @@ export function Discover() {
     <div>
       <PageHeader title="Discover" />
       {tabs}
-      <FindPeople userId={userId} />
+      {/* the Map's "Find Berkeley math majors" brings its sentence along */}
+      <FindPeople userId={userId} ask={params.get('q') ?? undefined} />
     </div>
   );
 }

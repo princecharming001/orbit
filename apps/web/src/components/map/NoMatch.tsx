@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { linkedInLookupReady } from '../../engine/linkedinSearch';
 import { type Guess, tidyCompany } from '../../engine/mapSearch';
 import { addTargetCompanies } from '../../engine/targets';
+import { isServerUser } from '../../integrations/orbitApi';
 import { Button, ButtonLink, cx } from '../../ui';
 import { CompanyPeopleFound } from '../CompanyPeopleFound';
 
@@ -15,8 +16,16 @@ export const SEARCH_HINT = 'A name, a company, or a role like “engineer at Str
 export type MissView =
   | { kind: 'company'; q: string; guesses: Guess[] }
   | { kind: 'person'; q: string; guesses: Guess[] }
-  /** a role or alumni search that matched no one */
-  | { kind: 'ask'; q: string; reading: string };
+  /** a description of people ("math majors at berkeley", "engineer at Stripe") that matched no one */
+  | {
+      kind: 'ask';
+      q: string;
+      reading: string;
+      /** said as a group of people: "No Berkeley math majors in your people yet" */
+      empty?: string;
+      /** the people it could not settle: "4 people went to Berkeley, but their major is not on file." */
+      unsure?: string;
+    };
 
 /** The card's frame: a small mark, a title, the words under it, and what can be done below. */
 function Box({
@@ -66,6 +75,7 @@ export function NoMatch({
   roles,
   onGuess,
   onDropTarget,
+  onShowUnsure,
 }: {
   view: MissView;
   user: Pick<User, 'id'>;
@@ -74,6 +84,8 @@ export function NoMatch({
   roles: boolean;
   onGuess: (g: Guess) => void;
   onDropTarget: (t: TargetCompany) => void;
+  /** lists the people a description could not settle (`view.unsure`) */
+  onShowUnsure?: () => void;
 }) {
   const guesses = view.kind === 'ask' ? [] : view.guesses;
   if (guesses.length) {
@@ -106,14 +118,53 @@ export function NoMatch({
       </Box>
     );
   }
-  if (view.kind === 'ask')
+  if (view.kind === 'ask') {
+    // Find people (Discover) reads the same sentence and searches past the student's own people; it needs an account
+    const find = isServerUser(user.id);
     return (
-      <Box icon={<Search size={14} aria-hidden />} title={`No one you know matches “${view.q}”`}>
-        <p className="mt-1 text-[13px] text-ink-2">
-          Read as {view.reading}. {SEARCH_HINT}
-        </p>
+      <Box
+        icon={<Search size={14} aria-hidden />}
+        title={view.empty ?? `No one you know matches “${view.q}”`}
+        actions={
+          find && (
+            <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="map-no-match-actions">
+              <ButtonLink
+                to={`/discover?tab=find&q=${encodeURIComponent(view.q)}`}
+                size="sm"
+                variant="primary"
+                className="pointer-coarse:min-h-11"
+                data-testid="map-no-match-find"
+              >
+                <Search size={12} aria-hidden /> Find {view.empty ? view.reading : 'people like this'}
+              </ButtonLink>
+            </div>
+          )
+        }
+        more={!find && <ConnectLinkedIn user={user} className="mt-2" />}
+      >
+        {view.empty ? null : (
+          <p className="mt-1 text-[13px] text-ink-2">
+            Read as {view.reading}. {SEARCH_HINT}
+          </p>
+        )}
+        {view.unsure && (
+          <p className="mt-1 text-[13px] text-ink-2" data-testid="map-no-match-unsure">
+            {view.unsure}{' '}
+            {onShowUnsure && (
+              <button
+                type="button"
+                onClick={onShowUnsure}
+                className="-mx-1 inline-flex min-h-7 items-center rounded px-1 font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink pointer-coarse:min-h-11"
+                data-testid="map-no-match-show-unsure"
+              >
+                Show them
+              </button>
+            )}
+          </p>
+        )}
       </Box>
     );
+  }
   if (view.kind === 'person')
     return (
       <Box icon={<Search size={14} aria-hidden />} title={`No one named “${view.q}” in your network yet`}>
