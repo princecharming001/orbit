@@ -10,10 +10,10 @@ import {
   DISCOVER_SEARCHES_PER_DAY,
   type DiscoverView,
   discoverView,
+  loadMoreDiscover,
   type RefreshOutcome,
   readFeedState,
   refreshDiscover,
-  loadMoreDiscover,
   refreshLine,
   shownOf,
 } from './discoverFeed';
