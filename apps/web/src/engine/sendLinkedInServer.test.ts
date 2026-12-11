@@ -219,4 +219,37 @@ describe('the page sends LinkedIn behind', () => {
     expect(notices[0]!.tone).toBe('good');
     expect(api.calls.some((c) => c.route === '/source/connect')).toBe(true);
   });
+
+  it("asked to (the conversation), LinkedIn's note limit sends nothing else; the draft keeps why, for the student", async () => {
+    // someone the server holds (a uuid), not a connection yet: the message goes as a connection note
+    const P2 = '8c7b6a5e-4f3a-4b2c-9d1e-0f9a8b7c6d5e';
+    const D2 = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
+    const soham = (await db.people.get('p_soham'))!;
+    await db.people.put({ ...soham, id: P2, linkedinConnectedOn: undefined });
+    api.state.pages.push({ changes: { people: [{ ...soham, id: P2, linkedinConnectedOn: undefined }] } });
+    const draft = { ...api.state.drafts.get(DRAFT_ID)!, id: D2, personId: P2, kind: 'outreach' as const };
+    api.state.drafts.set(D2, { ...draft });
+    await writeFromServer('drafts', [{ ...draft }], user.id);
+    api.state.linkedin.sendError = 'linkedin_note_limit';
+    const r = await approveAndSend(
+      user,
+      D2,
+      'Hi Soham, a student at school. Could I ask two questions?',
+      undefined,
+      new Date(),
+      { background: true, askOnNoteLimit: true },
+    );
+    expect(r).toMatchObject({ ok: true, status: 'sent', request: true });
+    for (let i = 0; i < 100 && !notices.length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ tone: 'bad' });
+    expect(notices[0]!.text).toMatch(/^Your request to Soham did not go\. LinkedIn did not take the note\./);
+    // the draft says why (its card offers the request with no note); no request went without the student
+    for (let i = 0; i < 100 && (await db.outbound.get(D2))?.status === 'sending'; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const row = await db.outbound.get(D2);
+    expect(row?.status).not.toBe('sent');
+    expect(row?.error).toMatch(/^LinkedIn did not take the note\./);
+    expect(api.calls.some((c) => c.route === '/source/connect')).toBe(false);
+  });
 });

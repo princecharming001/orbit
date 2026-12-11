@@ -799,7 +799,7 @@ async function sendLinkedInOnServer(
    * The page's Send: answered at once as sent once the row is claimed here, while the call to the server goes on
    * behind; a refusal then puts the draft back and is told through lateNotice. `who`: their first name, for that line.
    */
-  background?: { who: string; request?: boolean },
+  background?: { who: string; request?: boolean; askOnNoteLimit?: boolean },
 ): Promise<ApproveResult> {
   const sync = await import('./serverSync');
   // made in this browser: the server learns of it now, and its copy comes back onto this same row
@@ -835,7 +835,12 @@ async function sendLinkedInOnServer(
       return { ok: false, error: m && m.length < 160 ? m : 'That did not work. Try again.' };
     })
     .then(async (r) => {
-      if (!r.ok && background.request && requestTrouble(r.error) === 'note_limit') {
+      if (
+        !r.ok &&
+        background.request &&
+        !background.askOnNoteLimit &&
+        requestTrouble(r.error) === 'note_limit'
+      ) {
         // LinkedIn refused the note for its monthly limit (remembered above): the same press sends the request again
         // with no note, the follow-up kept for after they accept, and says how it ended
         const again = await requestAgainWithoutNote(user, msg).catch((e: unknown) => ({
@@ -1163,6 +1168,11 @@ export async function approveAndSend(
      * call to the server goes on behind (a refusal is told later through lateNotice). Off for the engine's own sends.
      */
     background?: boolean;
+    /**
+     * With `background`: a connection note LinkedIn refuses for its monthly limit is not sent again with no note on its
+     * own; the draft keeps why, for the student to pick (the conversation's own choice, "Send a request without a note").
+     */
+    askOnNoteLimit?: boolean;
     /** a planned send: at this time instead, checked as if it went out then (its day's limits, cooldowns) */
     scheduleAt?: Date;
     /**
@@ -1278,11 +1288,13 @@ export async function approveAndSend(
       bodyFinal,
       note,
       now,
-      // a connection note too: LinkedIn's note limit sends it again with no note behind, on the same press
+      // a connection note too: LinkedIn's note limit sends it again with no note behind, on the same press, unless the
+      // page asks the student instead (askOnNoteLimit)
       opts.background
         ? {
             who: person.firstName || person.displayName.split(/\s+/)[0] || 'them',
             request: await connectionNoteFor(msg, person),
+            askOnNoteLimit: opts.askOnNoteLimit,
           }
         : undefined,
     );

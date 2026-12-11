@@ -186,6 +186,23 @@ export function Conversation({ person }: { person: Person }) {
   // not a copy), where the fix is, and pasting it into LinkedIn as the other way. Nothing opens until that is pressed.
   const [unsent, setUnsent] = useState<{ draftId: string; fix?: LinkedInFix }>();
   const end = useRef<HTMLDivElement>(null);
+  // a LinkedIn send reads as sent at once and goes on behind (engine/send): if LinkedIn refuses it while this
+  // conversation is open, the refusal shows here in place, the words back in the box, with the same ways on as a send
+  // that failed at once (a request with no note, the fix, pasting it)
+  const [behind, setBehind] = useState<string>();
+  const behindRow = useLiveQuery(() => (behind ? db.outbound.get(behind) : undefined), [behind]);
+  useEffect(() => {
+    if (!behindRow || !user) return;
+    if (behindRow.status === 'sent' || behindRow.status === 'cancelled') return setBehind(undefined);
+    if (!behindRow.error || !['failed', 'draft'].includes(behindRow.status)) return;
+    const id = behindRow.id;
+    setBehind(undefined);
+    setError(behindRow.error);
+    setBody((b) => (b.trim() ? b : (behindRow.bodyFinal ?? behindRow.bodyDraft)));
+    void linkedInSendWay(user, person, id).then((way) =>
+      setUnsent({ draftId: id, fix: way.inApp ? undefined : way.fix }),
+    );
+  }, [behindRow, user?.id]);
   // the newest message in view when the conversation opens or grows
   useEffect(() => {
     if (shown.length) end.current?.scrollIntoView?.({ block: 'nearest' });
@@ -239,9 +256,13 @@ export function Conversation({ person }: { person: Person }) {
       }
       const err = at
         ? await scheduleOne(user, draft.id, text, draft.subject, at).then((r) => (r.ok ? undefined : r.error))
-        : await runApproval(user, draft, text, draft.subject, toast, person.firstName);
+        : // LinkedIn's note limit is said here, with "Send a request without a note" as the student's own pick
+          await runApproval(user, draft, text, draft.subject, toast, person.firstName, undefined, {
+            askOnNoteLimit: true,
+          });
       if (!err) {
         if (at) toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
+        else if (draft.channel === 'linkedin' && isServerUser(user.id)) setBehind(draft.id);
         setUnsent(undefined);
         setBody('');
         return;

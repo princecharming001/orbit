@@ -128,6 +128,8 @@ export async function runApproval(
   firstName?: string,
   /** `handoff`: open LinkedIn or the mail app even when Orbit could send it itself */
   via?: 'handoff',
+  /** a connection note LinkedIn refuses for its monthly limit waits for the student's pick (approveAndSend) */
+  more?: { askOnNoteLimit?: boolean },
 ): Promise<string | undefined> {
   const name = firstName ?? 'them';
   // the copy starts inside the click (an await first would lose the browser's permission); a LinkedIn message Orbit
@@ -144,7 +146,7 @@ export async function runApproval(
     body,
     subject,
     new Date(),
-    via ? { via } : { background: true },
+    via ? { via } : { background: true, ...(more?.askOnNoteLimit ? { askOnNoteLimit: true } : {}) },
   );
   const copied = await copying;
   if (!r.ok) {
