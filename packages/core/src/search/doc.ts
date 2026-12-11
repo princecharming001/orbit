@@ -3,7 +3,7 @@
  * work, schools and place, each value with where it came from. Relationship data and company facts are not in it;
  * they are joined at query time, so nightly rescoring does not rebuild documents.
  */
-import type { ProfileExperienceWire, ProfileReadingWire } from '../server/api';
+import type { ProfileEducationWire, ProfileExperienceWire, ProfileReadingWire } from '../server/api';
 import type { Affiliation, Person } from '../types';
 import { orgKey } from './companies';
 import { readHeadline, type SchoolLookup } from './headline';
@@ -65,6 +65,8 @@ export interface DocRole {
 export interface DocProfile {
   about?: string;
   experience: readonly ProfileExperienceWire[];
+  /** their schools with degree and major, as LinkedIn lists them (reads before these were kept have none) */
+  education?: readonly ProfileEducationWire[];
   reading?: ProfileReadingWire;
 }
 
@@ -268,6 +270,25 @@ export function buildPersonDoc(
       evidence: `LinkedIn: ${[e.title, e.company].filter(Boolean).join(' at ')}`,
     });
   }
+  // the schools on their LinkedIn profile, with the major: a school Orbit already has gains what it lacked
+  for (const e of profile?.education ?? []) {
+    const name = deps.isSchool?.(e.school) ?? e.school;
+    const same = schools.find((x) => x.name === name);
+    if (same) {
+      same.field ??= e.field;
+      same.degree ??= e.degree;
+      same.gradYear ??= yearOf(e.end);
+      continue;
+    }
+    schools.push({
+      name,
+      gradYear: yearOf(e.end),
+      field: e.field,
+      degree: e.degree,
+      source: 'profile',
+      evidence: `LinkedIn: ${[e.degree, e.field, e.school].filter(Boolean).join(', ')}`,
+    });
+  }
   // "I angel invest in pre-seed founders": an investing role in their own words
   const angel = profile?.reading?.signals?.find((x) => x.value === 'angel_investing');
   if (angel)
@@ -426,7 +447,7 @@ export function buildPersonDoc(
         text.org,
         text.location,
         roles.length,
-        schools.map((s) => s.name),
+        schools.map((s) => `${s.name}|${s.field ?? ''}`),
         facets.length,
         // a new About or reading changes what the judge reads, so it is asked again
         text.summary.length,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildFactsIndex } from '../search/companies';
 import { buildPersonDoc, type DocPerson } from '../search/doc';
 import { lintSpec } from '../search/lint';
 import { readPeopleQuery, schoolSpecOf } from '../search/peopleQuery';
@@ -13,6 +14,7 @@ const schools = buildSchoolIndex([
   { name: 'Stanford University', aliases: [], kind: 1, domain: 'stanford.edu' },
 ]);
 const ctx: SearchContext = {
+  facts: buildFactsIndex([]),
   schools,
   rel: () => undefined,
   channels: {
@@ -75,6 +77,18 @@ const people = [
     edu('Stanford University', 'Computer Science', '2026-06', 'MS'),
     edu('UC Berkeley', 'Mathematics and Computer Science', '2024-05', 'BS'),
   ]),
+  // read from their LinkedIn profile by the server: the major is on the profile's education, not in Orbit's records
+  buildPersonDoc(
+    { id: 'Ivy', displayName: 'Ivy', tags: [], headline: 'Incoming SWE @ Stripe' },
+    [],
+    { isSchool: (t) => schools.lookup(t) },
+    [],
+    undefined,
+    {
+      experience: [{ title: 'Intern', company: 'Stripe', current: true }],
+      education: [{ school: 'UC Berkeley', degree: 'BA', field: 'Mathematics', end: '2027-05' }],
+    },
+  ),
   // CS, class of 2025, no Berkeley
   doc('Hal', {}, [edu('Stanford University', 'Computer Science', '2025-06', 'BS')]),
 ];
@@ -95,6 +109,7 @@ describe('filtering the student own people by a description', () => {
     expect(band('Ada')).toBe('strong');
     expect(band('Ben')).toBe('strong');
     expect(band('Gus')).toBe('strong');
+    expect(band('Ivy')).toBe('strong');
     // another major, another school, or Berkeley only as an employer: not a match
     expect(band('Cy')).toBe('hidden');
     expect(band('Dee')).toBe('hidden');
@@ -105,10 +120,10 @@ describe('filtering the student own people by a description', () => {
     // the sure matches come first
     expect(
       rows
-        .slice(0, 3)
+        .slice(0, 4)
         .map((r) => r.id)
         .sort(),
-    ).toEqual(['Ada', 'Ben', 'Gus']);
+    ).toEqual(['Ada', 'Ben', 'Gus', 'Ivy']);
   });
 
   it('a field with no school looks at any school', () => {
@@ -121,8 +136,14 @@ describe('filtering the student own people by a description', () => {
 
   it('a school alone lists everyone who went there', () => {
     const { band } = search('berkeley');
-    for (const id of ['Ada', 'Ben', 'Cy', 'Eve', 'Gus']) expect(band(id), id).toBe('strong');
+    for (const id of ['Ada', 'Ben', 'Cy', 'Eve', 'Gus', 'Ivy']) expect(band(id), id).toBe('strong');
     expect(band('Dee')).toBe('hidden');
+  });
+
+  it('a class year reads the profile education too', () => {
+    const { band } = search('berkeley class of 2027');
+    expect(band('Ivy')).toBe('strong');
+    expect(band('Ada')).toBe('hidden');
   });
 
   it('a degree narrows to it', () => {

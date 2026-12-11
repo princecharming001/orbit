@@ -2,7 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Claude } from '../../functions/_shared/claude.ts';
 import { censusPeople } from '../../functions/_shared/search/census.ts';
 import { loadCompanyFacts } from '../../functions/_shared/search/companyFacts.ts';
-import { dateOf, experienceOf, pageOf, runReadingStep } from '../../functions/_shared/search/reading.ts';
+import {
+  dateOf,
+  educationOf,
+  experienceOf,
+  pageOf,
+  runReadingStep,
+} from '../../functions/_shared/search/reading.ts';
 import { addPerson, api, fakeNet, instant, jsonRes, signedInUser, UNIPILE } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
@@ -61,6 +67,30 @@ describe('shapes', () => {
         end: '2024-12',
       },
     ]);
+    // schools with the major ("field of study"), for a search by major; a row with no school is dropped
+    expect(
+      educationOf([
+        {
+          school: 'University of California, Berkeley',
+          degree: 'BA',
+          field_of_study: 'Mathematics',
+          start: '8/1/2021',
+          end: '5/1/2025',
+        },
+        { school: 'Lowell High School' },
+        { degree: 'MS' },
+      ]),
+    ).toEqual([
+      {
+        school: 'University of California, Berkeley',
+        degree: 'BA',
+        field: 'Mathematics',
+        start: '2021-08',
+        end: '2025-05',
+      },
+      { school: 'Lowell High School' },
+    ]);
+    expect(educationOf(undefined)).toEqual([]);
     expect(pageOf('1406226', RAMP_PAGE)).toMatchObject({
       name: 'Ramp',
       employeeCount: 2900,
@@ -161,6 +191,9 @@ describe('a reading step', () => {
           summary:
             "Building Lumen: AI agents for insurance claims. We're hiring engineers, and we just closed our seed round with a team of 9.",
           work_experience: [{ position: 'Founder', company: 'Lumen', company_id: '555', start: '1/1/2025' }],
+          education: [
+            { school: 'UC Berkeley', degree: 'BA', field_of_study: 'Applied Mathematics', end: '5/1/2024' },
+          ],
         });
       if (c.url.startsWith(`${UNIPILE}/api/v1/users/ACoBen`))
         return jsonRes(200, {
@@ -181,10 +214,12 @@ describe('a reading step', () => {
     };
     const step = await runReadingStep(t.db, deps, userId, 'acc-r', NOW);
     expect(step).toMatchObject({ companies: 1, profiles: 2 });
-    // profiles ask for About and experience without telling the person
+    // profiles ask for About, experience and schools without telling the person
     const profileCall = net.calls.find((c) => c.url.includes('/users/ACoAna'))!;
     expect(profileCall.url).toContain('notify=false');
-    expect(profileCall.url).toContain('linkedin_sections=about&linkedin_sections=experience');
+    expect(profileCall.url).toContain(
+      'linkedin_sections=about&linkedin_sections=experience&linkedin_sections=education',
+    );
 
     const people = await t.db.sql<{ id: string; summary: string | null }>`
       select id, summary from orbit.people where id = any(${[ana, ben]}::uuid[])`;
@@ -193,9 +228,16 @@ describe('a reading step', () => {
     // an About someone else wrote is never replaced
     expect(summary[ben]).toBe('Written by the student');
 
-    const [read] = await t.db.sql<{ reading: Record<string, unknown>; experience: unknown[] }>`
-      select reading, experience from orbit.profile_reads where person_id = ${ana}::uuid`;
+    const [read] = await t.db.sql<{
+      reading: Record<string, unknown>;
+      experience: unknown[];
+      education: unknown[];
+    }>`
+      select reading, experience, education from orbit.profile_reads where person_id = ${ana}::uuid`;
     expect(read!.experience).toHaveLength(1);
+    expect(read!.education).toEqual([
+      { school: 'UC Berkeley', degree: 'BA', field: 'Applied Mathematics', end: '2024-05' },
+    ]);
     expect(read!.reading).toMatchObject({
       stage: { value: 'seed', quote: 'we just closed our seed round', company: 'Lumen' },
       teamSize: { value: 9, quote: 'a team of 9' },
@@ -226,10 +268,16 @@ describe('a reading step', () => {
     // the browser's pull
     const call = api(t, fakeNet());
     const got = await call<{
-      profiles: { personId: string; reading?: unknown }[];
+      profiles: { personId: string; reading?: unknown; education?: unknown[] }[];
       progress: { read: number };
     }>('/search/profiles', token);
     expect(got.body.profiles.map((p) => p.personId).sort()).toEqual([ana, ben].sort());
+    // the major goes to the browser with the profile; Ben's profile listed no school
+    const byId = Object.fromEntries(got.body.profiles.map((p) => [p.personId, p]));
+    expect(byId[ana]!.education).toEqual([
+      { school: 'UC Berkeley', degree: 'BA', field: 'Applied Mathematics', end: '2024-05' },
+    ]);
+    expect(byId[ben]!.education).toBeUndefined();
     expect(got.body.progress.read).toBe(2);
   });
 
@@ -259,9 +307,14 @@ describe('a reading step', () => {
     expect(net.calls.filter((c) => c.url.includes('/api/v1/users/'))).toHaveLength(0);
     // no model call for her either: the same text, the same reading
     expect(calls.filter((u) => u.includes('Building Lumen'))).toHaveLength(0);
-    const [mine] = await t.db.sql<{ reading: Record<string, unknown>; about: string }>`
-      select reading, about from orbit.profile_reads where user_id = ${userId}::uuid and person_id = ${ana2}::uuid`;
+    const [mine] = await t.db.sql<{ reading: Record<string, unknown>; about: string; education: unknown[] }>`
+      select reading, about, education from orbit.profile_reads
+       where user_id = ${userId}::uuid and person_id = ${ana2}::uuid`;
     expect(mine!.about).toContain('Building Lumen');
+    // the schools come along with the shared read
+    expect(mine!.education).toEqual([
+      { school: 'UC Berkeley', degree: 'BA', field: 'Applied Mathematics', end: '2024-05' },
+    ]);
     expect(mine!.reading).toMatchObject({ stage: { value: 'seed' }, teamSize: { value: 9 } });
     const [p] = await t.db.sql<{
       summary: string | null;

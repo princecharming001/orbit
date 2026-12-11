@@ -31,7 +31,7 @@ import {
   settlePersonReading,
   withPatterns,
 } from '@orbit/core/search/reading';
-import type { ProfileExperienceWire, ProfileReadingWire } from '@orbit/core/server/api';
+import type { ProfileEducationWire, ProfileExperienceWire, ProfileReadingWire } from '@orbit/core/server/api';
 import { z } from 'zod/v4';
 import type { Claude, ClaudeResult } from '../claude.ts';
 import type { Db } from '../db.ts';
@@ -201,6 +201,33 @@ export function experienceOf(raw: unknown): ProfileExperienceWire[] {
   return out;
 }
 
+/**
+ * A profile's schools, as LinkedIn lists them, with the degree and the major ("field of study"): a search for "math
+ * majors at Berkeley" reads the major here. At most eight; a school with no name is dropped.
+ */
+export function educationOf(raw: unknown): ProfileEducationWire[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProfileEducationWire[] = [];
+  for (const x of raw) {
+    if (!x || typeof x !== 'object') continue;
+    const e = x as Record<string, unknown>;
+    const school = txt(e.school, 160);
+    if (!school) continue;
+    const row: ProfileEducationWire = { school };
+    const degree = txt(e.degree, 120);
+    if (degree) row.degree = degree;
+    const field = txt(e.field_of_study, 120);
+    if (field) row.field = field;
+    const start = dateOf(e.start);
+    if (start) row.start = start;
+    const end = dateOf(e.end);
+    if (end) row.end = end;
+    out.push(row);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 export interface CompanyPage {
   linkedinId: string;
   publicIdentifier?: string;
@@ -294,6 +321,8 @@ function profilePath(accountId: string, identifier: string): string {
   // one parameter per section (a comma-joined list is refused)
   q.append('linkedin_sections', 'about');
   q.append('linkedin_sections', 'experience');
+  // schools with their majors, for a search by school and field of study
+  q.append('linkedin_sections', 'education');
   return `/api/v1/users/${encodeURIComponent(identifier)}?${q}`;
 }
 
@@ -368,13 +397,16 @@ export async function saveProfile(
 ): Promise<void> {
   const about = txt(raw.summary, ABOUT_CHARS) ?? null;
   const experience = experienceOf(raw.work_experience);
+  // schools are not part of what the reading step reads, so a change to them keeps the reading
+  const education = educationOf(raw.education);
   await db.sql`
-    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, status, read_by, read_at,
-      reading, reading_at, updated_at)
-    values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, 'ok',
-      ${mode}, ${now.toISOString()}::timestamptz, null, null, now())
+    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
+      read_at, reading, reading_at, updated_at)
+    values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb,
+      ${JSON.stringify(education)}::jsonb, 'ok', ${mode}, ${now.toISOString()}::timestamptz, null, null, now())
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, status = 'ok', read_by = excluded.read_by, read_at = excluded.read_at,
+      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      read_at = excluded.read_at,
       reading = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_reads.reading end,
       reading_at = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
@@ -382,10 +414,11 @@ export async function saveProfile(
       updated_at = now()`;
   // the public text once for every student who has this person (plan 34 B1); a changed text drops the old reading
   await db.sql`
-    insert into orbit_private.profile_pages (member_id, about, experience, status, read_at)
-    values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, 'ok', ${now.toISOString()}::timestamptz)
-    on conflict (member_id) do update set about = excluded.about, experience = excluded.experience, status = 'ok',
-      read_at = excluded.read_at,
+    insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at)
+    values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, ${JSON.stringify(education)}::jsonb, 'ok',
+      ${now.toISOString()}::timestamptz)
+    on conflict (member_id) do update set about = excluded.about, experience = excluded.experience,
+      education = excluded.education, status = 'ok', read_at = excluded.read_at,
       reading = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_pages.reading end,
       reading_model = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
@@ -418,25 +451,28 @@ export async function copySharedProfile(
   const [page] = await db.sql<{
     about: string | null;
     experience: ProfileExperienceWire[];
+    education: ProfileEducationWire[] | null;
     read_at: string;
     reading: ProfileReadingWire | null;
     reading_model: string | null;
     reading_at: string | null;
   }>`
-    select about, experience, read_at::text as read_at, reading, reading_model, reading_at::text as reading_at
+    select about, experience, education, read_at::text as read_at, reading, reading_model,
+      reading_at::text as reading_at
       from orbit_private.profile_pages
      where member_id = ${memberId} and status = 'ok'
        and read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${REREAD_DAYS})`;
   if (!page) return false;
   await db.sql`
-    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, status, read_by, read_at,
-      reading, reading_model, reading_at, updated_at)
+    insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
+      read_at, reading, reading_model, reading_at, updated_at)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${page.about}, ${JSON.stringify(page.experience ?? [])}::jsonb,
-      'ok', ${mode}, ${page.read_at}::timestamptz,
+      ${JSON.stringify(page.education ?? [])}::jsonb, 'ok', ${mode}, ${page.read_at}::timestamptz,
       ${page.reading === null ? null : JSON.stringify(page.reading)}::jsonb, ${page.reading_model},
       ${page.reading_at}::timestamptz, now())
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, status = 'ok', read_by = excluded.read_by, read_at = excluded.read_at,
+      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      read_at = excluded.read_at,
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
   await fillSummary(db, userId, personId, page.about);

@@ -1512,11 +1512,23 @@ export interface ProfileReadingWire {
   signals?: ReadFactWire<ReadingSignal>[];
 }
 
+/** One school on a LinkedIn profile, as LinkedIn lists it: the major ("field of study") is what a search by major reads. */
+export interface ProfileEducationWire {
+  school: string;
+  degree?: string;
+  field?: string;
+  /** ISO dates (YYYY-MM or YYYY-MM-DD) when LinkedIn gives them */
+  start?: string;
+  end?: string;
+}
+
 /** A person's LinkedIn profile as Orbit read it: their About, their jobs, and what the reading made of them. */
 export interface ProfileReadWire {
   personId: string;
   about?: string;
   experience: ProfileExperienceWire[];
+  /** their schools, with degree and major (read since plan "search by major"; older reads have none) */
+  education?: ProfileEducationWire[];
   reading?: ProfileReadingWire;
   at: string;
 }
