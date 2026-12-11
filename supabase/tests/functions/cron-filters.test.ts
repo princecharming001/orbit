@@ -425,4 +425,11 @@ describe('orbit.enqueue_roles_tick (audit C1: only while someone uses roles)', (
     expect(job?.command).toBe('select orbit.enqueue_roles_tick()');
     await t.db.sql`select orbit.enqueue_roles_tick()`;
   });
+
+  it('is shelved: the cron job is kept but paused, so nothing queues roles work', async () => {
+    const [job] = await t.db.sql<{
+      active: boolean;
+    }>`select active from cron.job where jobname = 'orbit-roles'`;
+    expect(job?.active).toBe(false);
+  });
 });

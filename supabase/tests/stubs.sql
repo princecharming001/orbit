@@ -145,6 +145,15 @@ begin
 end
 $$;
 
+create function cron.alter_job(job_id bigint, schedule text default null, command text default null,
+  database text default null, username text default null, active boolean default null) returns void language plpgsql as $$
+begin
+  update cron.job j set schedule = coalesce(alter_job.schedule, j.schedule), command = coalesce(alter_job.command, j.command),
+    active = coalesce(alter_job.active, j.active) where j.jobid = job_id;
+  if not found then raise exception 'could not find valid entry for job %', job_id; end if;
+end
+$$;
+
 -- ---- pg_net -------------------------------------------------------------------------------------------------------
 
 create schema if not exists net;
