@@ -720,7 +720,7 @@ function SearchToggle({ value, onChange }: { value: string; onChange: (v: string
     >
       <button
         type="button"
-        aria-label="Search people"
+        aria-label="Open search"
         aria-expanded={shown}
         tabIndex={shown ? -1 : 0}
         onClick={() => {

@@ -3226,7 +3226,7 @@ test.describe('Morning brief', () => {
     await expect(done).toBeVisible();
     if (decided) await expect(done.getByTestId('morning-summary')).toContainText(`${decided} decided`);
     if (later) await expect(done.getByTestId('morning-summary')).toContainText(`${later} for tomorrow`);
-    if (skipped) await expect(done.getByTestId('morning-summary')).toContainText(`${skipped} skipped`);
+    if (skipped) await expect(done.getByTestId('morning-summary')).toContainText(`${skipped} ignored`);
     expect(page.url()).toBe(url);
   });
 
@@ -3236,7 +3236,9 @@ test.describe('Morning brief', () => {
     test.setTimeout(180_000);
     const brief = await demoWithMorning(page);
     await brief.getByTestId('morning-next').click();
-    await brief.getByTestId('morning-next').click();
+    // the arrow moves on without deciding: Ignore (the foot button) would dismiss the first card for good
+    await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 1 of/);
+    await page.keyboard.press('ArrowRight');
     await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
     await page.keyboard.press('Escape');
     await expect(brief).toBeHidden();

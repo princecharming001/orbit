@@ -79,7 +79,7 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
 
   // PL-7 (changed by the coordinator): the batch is one item on the badge now, so the line says it as a batch too; it
   // used to be left out, and the line said one message while the Drafts banner said two were not approved
-  it('says a batch nobody approved yet as one batch, the way the badge counts it', async () => {
+  it('leaves a batch nobody approved yet out of the count, as Drafts leaves it out of the list', async () => {
     await db.people.bulkAdd([person('a'), person('b'), person('c')]);
     await db.suggestions.add(card('s1', 'a'));
     await db.outbound.bulkAdd([draft('o1', 'b'), draft('o2', 'c')]);
@@ -93,11 +93,11 @@ describe('the home line and the Drafts badge agree (CH-25)', () => {
       pace: 'steady',
     });
     const status = await readHomeStatus(U, NOW);
-    // the card and the batch of two
-    expect(await waitingCount(U, NOW)).toBe(2);
-    expect(status.waiting).toBe(2);
-    expect(status.batches).toBe(1);
-    expect(homeStatusLine(status)).toBe('One message and one batch are waiting for you in Drafts.');
+    // only the card: Drafts no longer lists batch rows, so the badge and the line count the card alone
+    expect(await waitingCount(U, NOW)).toBe(1);
+    expect(status.waiting).toBe(1);
+    expect(status.batches).toBe(0);
+    expect(homeStatusLine(status)).toBe('One message is waiting for you in Drafts.');
   });
 
   it('only batches waiting reads as batches', () => {

@@ -210,7 +210,8 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     await expect(card.getByTestId('send-list-confirm')).toHaveCount(0);
     // the clock beside it: every email at one time the student picks, together
     await card.getByTestId('send-list-schedule-all').click();
-    const picker = card.getByTestId('send-list-schedule-all-picker');
+    // the picker opens on the page's floating layer, outside the card, so nothing clips it
+    const picker = page.getByTestId('send-list-schedule-all-picker');
     await expect(picker.getByTestId('schedule-pick-tomorrow')).toBeVisible();
     await shot(page, 'drafts-schedule-picker');
     await picker.getByTestId('schedule-pick-tomorrow').click();
