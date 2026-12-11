@@ -26,6 +26,7 @@ import {
   Gauge,
   Link2,
   type LucideIcon,
+  OctagonX,
   PenLine,
   ShieldCheck,
   Target,
@@ -172,6 +173,7 @@ import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
 import { AiSettings } from './settings/AiSettings';
 import { CostsSection } from './settings/Costs';
+import { LaunchSection, useIsOwner } from './settings/Launch';
 import { useAutosave } from './settings/useAutosave';
 import { VoiceSection } from './settings/Voice';
 
@@ -205,11 +207,21 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   ai: Cpu,
   style: PenLine,
   privacy: ShieldCheck,
+  launch: OctagonX,
 };
 
-function sections(): readonly (readonly [string, string])[] {
+/**
+ * The owner's stop buttons (sending, automatic sends, warm-ups, sign-ups) and feature switches, in the menu for the
+ * owner's account only. Its address keeps the older name, `launch`; the runbook sends the owner here in an emergency.
+ */
+const LAUNCH_SECTION = ['launch', 'Stop buttons'] as const;
+
+function sections(owner = false): readonly (readonly [string, string])[] {
   if (!isAccountMode()) return BASE_SECTIONS;
-  return BASE_SECTIONS.map(([k, l]) => (k === 'privacy' ? ([k, 'Account'] as const) : ([k, l] as const)));
+  return [
+    ...BASE_SECTIONS.map(([k, l]) => (k === 'privacy' ? ([k, 'Account'] as const) : ([k, l] as const))),
+    ...(owner ? [LAUNCH_SECTION] : []),
+  ];
 }
 
 const SECTION_ALIASES: Record<string, string> = {
@@ -238,10 +250,9 @@ const SECTION_ALIASES: Record<string, string> = {
   usage: 'ai',
   'ai-usage': 'ai',
   'api-key': 'ai',
-  // pages that are gone: what Orbit remembers works behind the scenes, and the owner's launch switches moved off
-  // Settings; their old addresses open the profile
+  // a page that is gone: what Orbit remembers works behind the scenes; its old address opens the profile. (Anyone
+  // but the owner who opens `launch` lands on the profile too.)
   memory: 'profile',
-  launch: 'profile',
 };
 
 /** An old address that named one setting opens at it: the warm-ups open in LinkedIn's panel. */
@@ -302,7 +313,8 @@ export function SettingsPage() {
   const { search, hash } = useLocation();
   // a link to a setting in a section that was folded into another lands on it all the same
   useSettingFocus(SECTION_ALIASES[section] ?? section);
-  const SECTIONS = sections();
+  const owner = useIsOwner();
+  const SECTIONS = sections(owner);
   // back from Zoom's sign-in (/settings?zoom=connected): the row that says how it went is under Integrations
   if (section !== 'integrations' && /[?&]zoom=/.test(search))
     return <Navigate to={`/settings/integrations${search}`} replace />;
@@ -383,6 +395,7 @@ export function SettingsPage() {
             {section === 'ai' && <AiSettings />}
             {section === 'style' && <StyleCoach />}
             {section === 'privacy' && <Privacy />}
+            {section === 'launch' && <LaunchSection />}
             {hidden && <CostsSection />}
           </div>
         </div>

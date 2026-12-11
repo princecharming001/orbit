@@ -5,13 +5,14 @@ The Supabase project is shared with other products. Only ever touch things whose
 
 ## 1. Stop buttons (no deploy needed)
 
-Sign in as the owner, open Settings, then Launch. Under "Stop buttons" there are four switches. All are on by
-default. Turning one off asks you to confirm. It holds everywhere within 30 seconds.
+Sign in as the owner, open Settings, then Stop buttons (or go to /settings/launch). Under "Stop for everyone" there
+are three switches: Sending, LinkedIn warm-ups and New sign-ups. All are on by default. Turning one off asks you to
+confirm. It holds everywhere within 30 seconds.
 
 | Switch | What turning it off does | What happens to work in flight |
 |---|---|---|
 | Sending | Nothing is sent for any student, by tap or on Orbit's own. Connect in a people search sends no request. | Approved emails stay approved and go out when you turn it back on. A LinkedIn, Instagram or X message goes back to the student's drafts with a note to send it again. |
-| Automatic sends | Orbit sends nothing on its own (autopilot first messages, automatic replies, follow-ups it approved). Students can still send by tap. | What Orbit had approved waits and goes out when you turn it back on. New replies wait as drafts for the student. |
+| Automatic sends (not shown on the page: Orbit never sends on its own; the server still has the switch) | Orbit sends nothing on its own (autopilot first messages, automatic replies, follow-ups it approved). Students can still send by tap. | What Orbit had approved waits and goes out when you turn it back on. New replies wait as drafts for the student. |
 | LinkedIn warm-ups | No automated profile view, like or comment runs. | Each warm-up keeps its place and carries on when you turn it back on. |
 | New sign-ups | Nobody new can create an account. They see "Orbit is not taking new sign-ups right now." | Students who already have an account sign in as usual. |
 

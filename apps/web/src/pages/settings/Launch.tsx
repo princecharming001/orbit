@@ -1,8 +1,9 @@
 /**
- * Settings, Launch: the owner's switches. Shown only to the owner's account (`isOwner`); every group asks the server
- * and is left out when it answers 404 or 403.
+ * Settings, Stop buttons (its address is still /settings/launch): the owner's switches. Shown only to the owner's
+ * account (`isOwner`); every group asks the server and is left out when it answers 404 or 403.
  *
- * The features the owner can switch on for every student (`FeatureRows`), then the stop buttons (`StopRows`):
+ * The stop buttons first, since the owner comes here in an emergency (`StopRows`), then the features the owner can
+ * switch on for every student (`FeatureRows`). The stop buttons:
  * sending, the automated LinkedIn warm-ups and new sign-ups. Each is on unless the owner turns it off, which asks first
  * and holds everywhere within half a minute, with nothing rebuilt. Orbit offers no optional source (Instagram, X and
  * texts are not read), so there are no source switches here.
@@ -21,7 +22,7 @@ import {
 } from '../../integrations/orbitApi';
 import { Button, Modal, Switch, useToast } from '../../ui';
 
-/** The Launch section is in the menu for the owner's account only. */
+/** The Stop buttons section is in the menu for the owner's account only. */
 export function isOwnerAccount(): boolean {
   return accountUser()?.isOwner === true;
 }
@@ -48,11 +49,11 @@ export function LaunchSection() {
   return (
     <div className="pb-10" data-testid="settings-launch">
       <SettingsHeader
-        title="Launch"
-        description="Turn a feature on for every student, or stop what Orbit does for everyone. Nothing is rebuilt: students see the change the next time Orbit asks."
+        title="Stop buttons"
+        description="Stop what Orbit does for everyone, or turn a feature on for every student. Nothing is rebuilt: students see the change the next time Orbit asks."
       />
-      <FeatureRows />
       <StopRows />
+      <FeatureRows />
     </div>
   );
 }
@@ -241,7 +242,7 @@ function StopRows() {
   };
   return (
     <div className="mt-6" data-testid="launch-stops">
-      <RowGroup title="Stop buttons">
+      <RowGroup title="Stop for everyone">
         {rows.map((s) => (
           <IntegrationRow
             key={s.name}

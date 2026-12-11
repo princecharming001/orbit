@@ -179,8 +179,8 @@ export interface AccountUser {
   onboarding: Record<string, unknown>;
   createdAt: string;
   /**
-   * Plan 43: this account is the owner's (ORBIT_OWNER_ID), who switches the optional sources on for every student from
-   * Settings, Launch. The server says so beside the user (`isOwner` on /auth/session and /auth/me), and the browser
+   * Plan 43: this account is the owner's (ORBIT_OWNER_ID), who has the stop buttons and feature switches in Settings,
+   * Stop buttons. The server says so beside the user (`isOwner` on /auth/session and /auth/me), and the browser
    * keeps it here. Missing reads as not the owner.
    */
   isOwner?: boolean;
@@ -1103,7 +1103,7 @@ export async function completeSignIn(hash: string): Promise<SignInOutcome> {
 
 /**
  * Ask the server again whether this is the owner's account (GET /auth/me), and keep the answer with the session, so
- * the Launch section appears (or goes) without signing in again.
+ * the Stop buttons section appears (or goes) without signing in again.
  */
 export async function refreshOwner(): Promise<boolean> {
   if (!isSignedIn()) return false;

@@ -1,5 +1,5 @@
 /**
- * Plan 44 §9.4: features the owner switches on for every student from Settings, Launch, with no redeploy. The server
+ * Plan 44 §9.4: features the owner switches on for every student from Settings, Stop buttons, with no redeploy. The server
  * says which are on beside the user (`features` on /auth/session and /auth/me); the browser reads one answer,
  * `featureOn`, everywhere a feature shows (the side bar, the route, the command palette, the chat tool and its card).
  *
