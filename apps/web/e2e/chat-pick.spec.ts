@@ -49,13 +49,13 @@ test.describe('Picking people on a card', () => {
     for (const name of names) await expect(card).toContainText(name.split(' ')[0]!);
     // each person offers the one step to take
     await expect(rows.first().getByTestId('routes-primary')).toBeVisible();
-    // save is not add: they are in People, and finding routes put nobody on the pipeline
+    // adding is one thing: they are in People, each with one card at To contact
     await page.goto('people?view=list');
     for (const name of names) await expect(page.getByRole('link', { name }).first()).toBeVisible();
     await page.goto('people?view=board');
     await expect(page.locator('[data-testid^="chat-card-"]').first()).toBeVisible();
     for (const name of names)
-      await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: name })).toHaveCount(0);
+      await expect(page.locator('[data-testid^="chat-card-"]').filter({ hasText: name })).toHaveCount(1);
   });
 
   test('a people card: pick both, Find warm routes answers with one card', async ({ page }) => {

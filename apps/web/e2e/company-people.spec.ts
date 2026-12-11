@@ -147,6 +147,9 @@ test('a company with no warm path: people there, listed without a click, added o
   // the row says so quietly beside the name, and keeps its button: they can still be written to from here
   await expect(first.getByTestId('company-people-open')).toHaveText('In People', { timeout: 60_000 });
   await expect(first.getByTestId('company-people-action')).toHaveText(/^(Warm up|Write)$/);
+  // the pick stays after the add (as it always did for Add to pipeline); Escape clears it
+  await expect(actOn).toHaveText('Act on 1');
+  await page.keyboard.press('Escape');
   await expect(actOn).toHaveCount(0);
   const saved = await counts(page);
   expect(saved.people).toBe(1);

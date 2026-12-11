@@ -863,8 +863,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       await toasts.getByRole('button', { name: 'Undo' }).last().click();
       await expect(toasts).toContainText('Taken out of To contact.');
       await expect(rhea.getByTestId('find-add')).toHaveText('Connect');
-      // again, kept this time
-      await page.getByTestId('find-pick-all').click();
+      // again, kept this time: the picks stay through the add and its Undo
+      await expect(page.getByTestId('find-act')).toHaveText('Act on 4');
       await page.getByTestId('find-act').click();
       await page.getByTestId('find-act-pipeline').click();
       await expect(toasts).toContainText('Added 4 people to To contact.', { timeout: 30_000 });

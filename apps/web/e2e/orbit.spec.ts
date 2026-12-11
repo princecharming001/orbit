@@ -2302,7 +2302,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await page.getByTestId('add-person-company').fill('McKinsey');
     await page.getByTestId('add-person-email').fill('rachel.kim@mckinsey.com');
     await page.getByTestId('add-person-save').click();
-    await expect(page.getByTestId('toasts')).toContainText('Added Rachel Kim to your pipeline');
+    await expect(page.getByTestId('toasts')).toContainText('Added Rachel Kim to To contact.');
     await page.goto('people?view=list');
     await page.getByRole('link', { name: 'Rachel Kim' }).first().click();
     await expect(page).toHaveURL(/\/people\//);
