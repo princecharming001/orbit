@@ -11,7 +11,7 @@
  * launched.
  */
 import type { CommentCard, CommentRedraftStyle, CommentsListResponse } from '@orbit/core';
-import { MessageSquareText, RefreshCw, Search } from 'lucide-react';
+import { Check, MessageSquareText, RefreshCw, Search, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CommentCardsSkeleton, FeedCard, HistoryRow, type Me } from '../components/comments/CommentCards';
@@ -569,23 +569,10 @@ function CommentsBody({ userId }: { userId: string }) {
                 { value: 'skipped', label: 'Skipped', count: counts.skipped },
               ]}
             />
-            {tab === 'feed' && (
-              <select
-                value={time}
-                onChange={(e) => setTime(e.target.value as FeedTime)}
-                aria-label="How recent"
-                className="h-8 cursor-pointer rounded-full border border-line bg-canvas pl-3 pr-8 text-[13px] text-ink-2 shadow-[0_1px_1px_rgba(0,0,0,0.03)] outline-none hover:border-[#cfccc6] focus-visible:ring-2 focus-visible:ring-ink/20"
-                data-testid="comments-time"
-              >
-                {FEED_TIMES.map((t) => (
-                  <option key={t.key} value={t.key}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
+            {tab === 'feed' && cards.length > 0 && (
+              <FeedFilter cards={cards} kind={kind} time={time} onKind={setKind} onTime={setTime} />
             )}
           </div>
-          {tab === 'feed' && cards.length > 0 && <KindChips cards={cards} value={kind} onChange={setKind} />}
 
           {tab !== 'feed' ? (
             <History
@@ -734,53 +721,151 @@ function SegmentTabs<T extends string>({
 }
 
 /**
- * The kinds of post, as a row of chips (Record Club's): All in black when nothing is picked, a chip for each kind
- * the loaded posts have, with how many. A chip with none is left out unless it is the one picked.
+ * One quiet Filter button beside the tabs (an advanced search, not a row of chips): it opens a small menu with the
+ * kind of post (each with how many) and how recent. Closed, it says what is on, so a narrowed feed never surprises.
  */
-function KindChips({
+function FeedFilter({
   cards,
-  value,
-  onChange,
+  kind,
+  time,
+  onKind,
+  onTime,
 }: {
   cards: CommentCard[];
-  value: FeedKind;
-  onChange: (k: FeedKind) => void;
+  kind: FeedKind;
+  time: FeedTime;
+  onKind: (k: FeedKind) => void;
+  onTime: (t: FeedTime) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', esc, true);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', esc, true);
+    };
+  }, [open]);
   const waiting = cards.filter((c) => !isSent(c.status));
-  const chips = FEED_KINDS.map((k) => ({ ...k, n: waiting.filter((c) => isKind(c, k.key)).length })).filter(
-    (k) => k.key === 'all' || k.key === value || k.n > 0,
+  const kinds = FEED_KINDS.map((k) => ({ ...k, n: waiting.filter((c) => isKind(c, k.key)).length })).filter(
+    (k) => k.key === 'all' || k.key === kind || k.n > 0,
   );
-  if (chips.length <= 1) return null;
+  const on = (kind !== 'all' ? 1 : 0) + (time !== 'any' ? 1 : 0);
+  const label = [
+    kind !== 'all' ? FEED_KINDS.find((k) => k.key === kind)?.label : '',
+    time !== 'any' ? FEED_TIMES.find((t) => t.key === time)?.label : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <div
-      className="mb-4 flex flex-wrap gap-1.5"
-      role="group"
-      aria-label="Kind of post"
-      data-testid="comments-kinds"
-    >
-      {chips.map((k) => {
-        const on = value === k.key;
-        return (
-          <button
-            key={k.key}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChange(on && k.key !== 'all' ? 'all' : k.key)}
-            className={cx(
-              'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
-              on
-                ? 'border-ink bg-ink text-white'
-                : 'border-line bg-canvas text-ink-2 hover:border-[#cfccc6] hover:text-ink',
-            )}
-            data-testid={`comments-kind-${k.key}`}
+    <div ref={box} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((o) => !o)}
+        className={cx(
+          'inline-flex h-8 max-w-[260px] items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+          on
+            ? 'border-ink bg-ink text-white'
+            : 'border-line bg-canvas text-ink-2 shadow-[0_1px_1px_rgba(0,0,0,0.03)] hover:border-[#cfccc6] hover:text-ink',
+        )}
+        data-testid="comments-filter"
+      >
+        <SlidersHorizontal size={14} aria-hidden className="shrink-0" />
+        <span className="truncate">{label || 'Filter'}</span>
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Filter posts"
+          className="pop-in absolute right-0 top-10 z-20 w-[272px] rounded-[12px] border border-line bg-canvas p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.10),0_2px_6px_rgba(0,0,0,0.05)]"
+          data-testid="comments-filter-menu"
+        >
+          <p className="px-2.5 pb-1 pt-1.5 text-[12px] text-ink-3">Kind of post</p>
+          <div role="radiogroup" aria-label="Kind of post" data-testid="comments-kinds">
+            {kinds.map((k) => {
+              const picked = kind === k.key;
+              return (
+                <button
+                  key={k.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={picked}
+                  onClick={() => onKind(k.key)}
+                  className={cx(
+                    'flex h-8 w-full items-center gap-2 rounded-[8px] px-2.5 text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                    picked ? 'bg-canvas-2 text-ink' : 'text-ink-2 hover:bg-canvas-2 hover:text-ink',
+                  )}
+                  data-testid={`comments-kind-${k.key}`}
+                >
+                  <span className="flex-1 truncate">{k.label}</span>
+                  {k.key !== 'all' && <span className="tabular-nums text-ink-3">{k.n}</span>}
+                  <Check
+                    size={14}
+                    aria-hidden
+                    className={cx('shrink-0', picked ? 'text-ink' : 'invisible')}
+                  />
+                </button>
+              );
+            })}
+          </div>
+          <div className="mx-2.5 my-1.5 border-t border-line-2" />
+          <p className="px-2.5 pb-1.5 text-[12px] text-ink-3">Posted</p>
+          <div
+            role="radiogroup"
+            aria-label="How recent"
+            className="mx-1 mb-1 grid grid-cols-3 gap-0.5 rounded-full bg-black/[0.055] p-0.5"
+            data-testid="comments-time"
           >
-            {k.label}
-            {k.key !== 'all' && (
-              <span className={cx('tabular-nums', on ? 'text-white/70' : 'text-ink-3')}>{k.n}</span>
-            )}
-          </button>
-        );
-      })}
+            {FEED_TIMES.map((t) => {
+              const picked = time === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={picked}
+                  onClick={() => onTime(t.key)}
+                  className={cx(
+                    'h-7 rounded-full text-[12px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                    picked
+                      ? 'bg-canvas text-ink shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                      : 'text-ink-2 hover:text-ink',
+                  )}
+                  data-testid={`comments-time-${t.key}`}
+                >
+                  {t.short}
+                </button>
+              );
+            })}
+          </div>
+          {on > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onKind('all');
+                onTime('any');
+              }}
+              className="mt-0.5 h-8 w-full rounded-[8px] px-2.5 text-left text-[13px] text-ink-3 hover:bg-canvas-2 hover:text-ink"
+              data-testid="comments-filter-clear"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

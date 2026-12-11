@@ -98,8 +98,8 @@ function AuthorName({
 }
 
 /**
- * X's reply card, closely: the photo on the left with everything else in one column beside it, so every line starts
- * at the same edge. Name and time on the first line, the headline under it, Skip as a quiet × at the far right.
+ * The row beside the photo: name and time on the first line, the headline under it, Skip as a quiet × at the far
+ * right. The post itself runs under it, across the whole card.
  */
 function Header({
   card,
@@ -161,7 +161,7 @@ function Header({
           label="Skip this post"
           onClick={onSkip}
           disabled={busy}
-          className="-mr-2 -mt-1.5 shrink-0"
+          className="-mr-2 shrink-0"
           data-testid="comment-skip"
         />
       )}
@@ -205,7 +205,7 @@ function PostText({ card }: { card: CommentCard }) {
   return (
     <>
       <div
-        className="mt-1.5 whitespace-pre-wrap text-[14px] leading-[1.55] text-ink"
+        className="mt-3 whitespace-pre-wrap text-[14px] leading-[1.55] text-ink"
         data-testid="comment-post-body"
       >
         {open || !cut ? card.body.trim() : text}
@@ -394,15 +394,18 @@ export function FeedCard({
     }
   };
 
-  // the post: photo on the left, its column on the right (X's layout); the comment sits in the same column under it
+  // the post as LinkedIn draws it: photo and name in one row, then the post, its media and the comment across the
+  // whole card, with no indent down the left
   const post = (onSkipHere?: () => void) => (
-    <div className="flex gap-3">
-      <Avatar name={card.author.name} src={card.author.photo} size={40} lazy />
-      <div className="min-w-0 flex-1">
-        <Header card={card} now={now} onSkip={onSkipHere} onOpenPerson={onOpenPerson} busy={!!busy} />
-        <PostText card={card} />
-        {!sent && <PostMeta card={card} now={now} />}
+    <div>
+      <div className="flex items-center gap-3">
+        <Avatar name={card.author.name} src={card.author.photo} size={40} lazy />
+        <div className="min-w-0 flex-1">
+          <Header card={card} now={now} onSkip={onSkipHere} onOpenPerson={onOpenPerson} busy={!!busy} />
+        </div>
       </div>
+      <PostText card={card} />
+      {!sent && <PostMeta card={card} now={now} />}
     </div>
   );
 
@@ -417,13 +420,13 @@ export function FeedCard({
         onMouseDown={onSelect}
       >
         {post()}
-        <div className="mt-4 rounded-[10px] bg-canvas-2 px-3.5 py-3 sm:ml-[52px]" data-testid="comment-final">
+        <div className="mt-4 rounded-[10px] bg-canvas-2 px-3.5 py-3" data-testid="comment-final">
           <div className="text-[12.5px] font-medium text-ink-2">{me.name || 'You'}</div>
           <p className="mt-0.5 whitespace-pre-wrap text-[14.5px] leading-[1.55] text-ink">
             {card.final ?? text}
           </p>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] sm:ml-[52px]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
           {card.status === 'posted' ? (
             <span className="inline-flex items-center gap-1.5 text-good" data-testid="comment-posted">
               <Check size={14} aria-hidden /> Commented on LinkedIn
@@ -466,7 +469,7 @@ export function FeedCard({
       {post(onSkip)}
 
       {/* the reply in its own tinted box, as Nextdoor and LinkedIn set a comment apart from the post it answers */}
-      <div className="mt-4 sm:ml-[52px]">
+      <div className="mt-4">
         <div
           className={cx(
             'rounded-[10px] border border-transparent bg-canvas-2 px-3.5 pb-2.5 pt-2.5 transition-colors focus-within:border-line focus-within:bg-canvas',

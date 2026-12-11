@@ -650,7 +650,7 @@ describe('round 3: rewrites, keys, tabs and reasons', () => {
     expect(cards()).toHaveLength(3);
   });
 
-  it('chips narrow the feed to one kind of post, and the time filter to recent ones', async () => {
+  it('the Filter menu narrows the feed to one kind of post, and to recent ones, and says what is on', async () => {
     const hour = 3_600_000;
     api.state.comments.cards = [
       commentCard({ ask: 'comment', postedAt: new Date(Date.now() - 2 * hour).toISOString() }),
@@ -660,6 +660,10 @@ describe('round 3: rewrites, keys, tabs and reasons', () => {
     ];
     await mount();
     expect(all('comment-card')).toHaveLength(4);
+    // one quiet button, no row of chips, until it is opened
+    expect(q('comments-kind-comment')).toBeNull();
+    expect(text('comments-filter')).toBe('Filter');
+    await click(q('comments-filter'));
     expect(text('comments-kind-comment')).toBe('Asks for a comment1');
     // no post can refer: no chip for it
     expect(q('comments-kind-refer')).toBeNull();
@@ -669,13 +673,11 @@ describe('round 3: rewrites, keys, tabs and reasons', () => {
     await click(q('comments-kind-event'));
     expect(all('comment-card')).toHaveLength(1);
     expect(q('comment-ask')!.textContent).toBe('Recruiting event');
+    expect(text('comments-filter')).toBe('Events');
     await click(q('comments-kind-all'));
-    const time = q('comments-time') as HTMLSelectElement;
-    await act(async () => {
-      time.value = 'day';
-      time.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await click(q('comments-time-day'));
     expect(all('comment-card')).toHaveLength(2);
+    expect(text('comments-filter')).toBe('Past 24 hours');
     await click(q('comments-kind-dm'));
     expect(q('comments-filtered-empty')).toBeTruthy();
     await click(q('comments-filtered-empty')!.querySelector('button'));

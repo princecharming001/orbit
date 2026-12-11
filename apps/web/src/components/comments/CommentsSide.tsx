@@ -53,7 +53,7 @@ export function TodayCard({ meta, compact }: { meta: Meta; compact?: boolean }) 
       </div>
       {allowed > 0 && (
         <div
-          className="mt-3 h-2 overflow-hidden rounded-full bg-line-2"
+          className="relative mt-3 h-[3px] rounded-full bg-line-2"
           role="progressbar"
           aria-label="Comments sent today"
           aria-valuemin={0}
@@ -61,11 +61,16 @@ export function TodayCard({ meta, compact }: { meta: Meta; compact?: boolean }) 
           aria-valuenow={postedToday}
           data-testid="comments-today-bar"
         >
-          <div
-            // a green that deepens as the day fills, so the bar reads as progress, not as a limit
-            className="h-full rounded-full bg-gradient-to-r from-[#7fd8a6] via-[#2fae6b] to-[#0f6b45] transition-[width] duration-500"
-            style={{ width: `${Math.min(100, (postedToday / allowed) * 100)}%` }}
-          />
+          {postedToday > 0 && (
+            // Orbit's comet: a tail fading into its green, with a small dark head where the day has got to
+            <div
+              className="absolute inset-y-0 left-0 min-w-[10px] transition-[width] duration-500"
+              style={{ width: `${Math.min(100, (postedToday / allowed) * 100)}%` }}
+            >
+              <span className="absolute inset-y-0 left-0 right-[3px] rounded-full bg-[linear-gradient(90deg,transparent,var(--color-good))]" />
+              <span className="absolute -top-[1px] right-0 h-[5px] w-[6px] rounded-full bg-ink" />
+            </div>
+          )}
         </div>
       )}
       <dl className="mt-3.5 space-y-1.5 text-[13px]">

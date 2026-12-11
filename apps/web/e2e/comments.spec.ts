@@ -72,6 +72,13 @@ test('the owner has the tab; the feed shows drafted posts, a comment is edited i
   await expect(page.getByTestId('comments-side')).toBeVisible();
   await expect(page.getByTestId('comments-today')).toContainText('of 30 sent');
   await shot(page, 'feed-desktop');
+  // the kinds of post and how recent sit behind one Filter button, not in a row of chips
+  await page.getByTestId('comments-filter').click();
+  await expect(page.getByTestId('comments-filter-menu')).toBeVisible();
+  await page.waitForTimeout(300);
+  await shot(page, 'filter-open');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('comments-filter-menu')).toHaveCount(0);
 
   // the comment is the field itself: no "Tap to edit", a click into it edits it
   await expect(page.getByText('Tap to edit')).toHaveCount(0);
