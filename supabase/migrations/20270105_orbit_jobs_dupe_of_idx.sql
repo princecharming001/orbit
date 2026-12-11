@@ -1,0 +1,17 @@
+-- Audit S1 / C2: an index on orbit_private.jobs.dupe_of.
+--
+-- The places merge in _shared/roles/intake.ts (keepListings) runs, for each role shown with repeats,
+--   select ... from orbit_private.jobs d where (d.id = p.id or d.dupe_of = p.id) and d.closed_at is null
+-- twice (places and countries). With no index on dupe_of the `or` cannot use the primary key, so each subquery read
+-- the whole table (204k rows, 530 MB): 28% of all recorded database time and 83% of all disk reads in one statement.
+-- With this index the `or` is a BitmapOr of the primary key and this index, a few rows per role.
+--
+-- Partial on `dupe_of is not null`: only repeats (about 16% of rows) carry one, and every lookup by dupe_of is an
+-- equality, which implies it. It is not limited to open roles on purpose: it also covers the foreign key
+-- jobs_dupe_of_fkey (`on delete set null`, which looks rows up by dupe_of with no closed_at filter when roles.tick's
+-- upkeep deletes old closed roles) and the orphan repair in roles/boards.ts (`join ... on p.id = d.dupe_of`).
+-- The closed_at filter is applied to the few rows each lookup finds.
+--
+-- Not `concurrently` (migrations run in a transaction): building it locks writes to the jobs table for a few seconds,
+-- which only the roles tick does.
+create index if not exists jobs_dupe_of_idx on orbit_private.jobs (dupe_of) where dupe_of is not null;
