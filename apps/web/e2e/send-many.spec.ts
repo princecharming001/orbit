@@ -362,7 +362,11 @@ test.describe('Send to many, on an account (plan 38)', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 emails sent');
     // the batch is named for who it went to
     await expect(page.getByTestId('send-many-done')).toContainText('Recruiters,');
-    // each one composed on the server, then approved there to go now: no time of Orbit's, nothing paced
+    // each one composed on the server, then approved there to go now: no time of Orbit's, nothing paced. The end page
+    // shows at once; the sends go on behind it
+    await expect
+      .poll(() => api.calls.filter((c) => c.route === '/drafts/approve').length, { timeout: 30_000 })
+      .toBe(3);
     const composed = api.calls.filter((c) => c.route === '/drafts/compose');
     expect(composed.map((c) => c.body.personId).sort()).toEqual([...ids].sort());
     const approved = api.calls.filter((c) => c.route === '/drafts/approve');
@@ -423,7 +427,8 @@ test.describe('Send to many, on an account (plan 38)', () => {
     await page.getByTestId('send-many-schedule').click();
     await expect(page.getByTestId('send-many-done')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('3 emails sent');
-    expect(approvals()).toHaveLength(3);
+    // the end page shows at once; the last two sends go on behind it
+    await expect.poll(() => approvals().length, { timeout: 30_000 }).toBe(3);
     expect(new Set(approvals().map((c) => c.body.draftId)).size).toBe(3);
   });
 
