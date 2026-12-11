@@ -81,6 +81,40 @@ describe('readiness: is Orbit ready yet', () => {
     );
   });
 
+  it('an import that stopped says so, with a way to try again, instead of "still finishing" forever', () => {
+    // the 2026-12-08 case: the recent mail in, the older mail stopped part way
+    const older = readiness({
+      google: { status: 'active', phase: 'deep', done: 4750, total: 251, stopped: true },
+      pending: 0,
+      counts: { people: 900, messages: 4800 },
+    });
+    expect(older.state).toBe('problem');
+    expect(older.headline).toBe('Reading your older email stopped');
+    expect(older.steps.find((s) => s.key === 'email_recent')!.state).toBe('done');
+    expect(older.steps.find((s) => s.key === 'email_older')).toMatchObject({
+      state: 'problem',
+      retry: 'gmail',
+      share: undefined,
+    });
+    // stopped in the recent pass
+    const recent = readiness({ google: { status: 'active', phase: 'recent', stopped: true }, pending: 0 });
+    expect(recent.steps.find((s) => s.key === 'email_recent')).toMatchObject({
+      state: 'problem',
+      retry: 'gmail',
+    });
+    expect(recent.steps.find((s) => s.key === 'email_older')!.state).toBe('waiting');
+    // a finished import is never "stopped", and signing in again comes first
+    expect(
+      readiness({ google: { status: 'active', phase: 'complete', stopped: true }, pending: 0 }).state,
+    ).toBe('ready');
+    const reauth = readiness({
+      google: { status: 'needs_reauth', phase: 'deep', stopped: true },
+      pending: 0,
+    });
+    expect(reauth.headline).toBe('Google needs you to sign in again');
+    expect(reauth.steps.some((s) => s.retry)).toBe(false);
+  });
+
   it('never an em dash or an exclamation mark in what it says', () => {
     const all = [
       readiness({ pending: 0 }),
@@ -90,6 +124,7 @@ describe('readiness: is Orbit ready yet', () => {
         pending: 4,
       }),
       readiness({ google: { status: 'active', phase: 'complete' }, pending: 0, counts: { ties: 5 } }),
+      readiness({ google: { status: 'active', phase: 'deep', stopped: true }, pending: 0 }),
     ];
     for (const r of all) expect(JSON.stringify(r)).not.toMatch(/[—–!]/);
   });

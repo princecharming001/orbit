@@ -6,7 +6,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NeedsReauth } from '../../functions/_shared/google.ts';
 import { googleClient, QuotaPacer } from '../../functions/_shared/googleApi.ts';
-import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
+import { readinessInput } from '../../functions/orbit-notify/notify.ts';
+import { RATE_LIMIT_RETRIES } from '../../functions/orbit-worker/handlers/gmail.ts';
+import { defaultHandlers, MAX_READS } from '../../functions/orbit-worker/worker.ts';
 import { type Call, FakeGoogle, virtualTime } from '../helpers/fakeApis.ts';
 import { clearQueues, connectedUser, drain, fakeTokens, jobRuns } from '../helpers/ingest.ts';
 import { ago, bulkMailbox, fixtureMailbox, MAYA, NOW } from '../helpers/mailFixtures.ts';
@@ -317,6 +319,97 @@ describe('chained backfill of 1,200 messages', () => {
     const [a] = await t.db.sql<{ s: { gmail: { backfill: { phase: string; done: number } } } }>`
       select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'google'`;
     expect(a!.s.gmail.backfill.phase).toBe('complete');
+  }, 240_000);
+});
+
+describe("Google's rate limit during the backfill (the 2026-12-08 dead letter)", () => {
+  const rateLimited = () =>
+    new Response(JSON.stringify({ error: { code: 403, errors: [{ reason: 'userRateLimitExceeded' }] } }), {
+      status: 403,
+    });
+  const isList = (c: Call) => /\/users\/me\/messages\?/.test(c.url);
+  const gmailState = async (u: string) =>
+    (
+      await t.db.sql<{ s: { gmail: { backfill: { phase: string }; backfillStopped?: unknown } } }>`
+        select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'google'`
+    )[0]!.s.gmail;
+  const queuedBackfills = () =>
+    t.db.sql<{ payload: Record<string, unknown>; delayed: boolean }>`
+      select message->'payload' as payload, vt > now() + interval '60 seconds' as delayed from pgmq.q_orbit_sync
+       where message->>'kind' = 'sync.gmail.backfill'`;
+
+  it('a page Google refuses for its rate limit is queued again later, not failed, and nothing is lost', async () => {
+    const u = await connectedUser(t.db);
+    const env = setup();
+    env.google.add(...bulkMailbox(600));
+    // the second page's list call is refused 8 times: two whole jobs (each tries 1 + 3 times inside the client)
+    let refused = 0;
+    env.google.intercept = (c) => {
+      const lists = env.google.calls.filter(isList);
+      if (isList(c) && lists.length >= 2 && refused < 8) {
+        refused++;
+        return rateLimited();
+      }
+      return undefined;
+    };
+    await startBackfill(u);
+    // one job at a time, to see what is queued after the refused one
+    const seen: { payload: Record<string, unknown>; delayed: boolean }[][] = [];
+    await drain(t, env.handlers, env.time.now, {
+      maxTicks: 60,
+      onTick: async () => {
+        seen.push(await queuedBackfills());
+      },
+    });
+    expect(refused).toBe(8);
+    const runs = (await jobRuns(t.db, u)).filter((r) => r.kind === 'sync.gmail.backfill');
+    // no failed run, no dead letter: the refused jobs ended by queueing the same page again
+    expect(runs.filter((r) => r.status === 'error')).toHaveLength(0);
+    expect(await t.db.sql`select 1 from orbit.dead_letters`).toHaveLength(0);
+    // queued again with a wait (2 minutes, then 4), counting the tries
+    const again = seen.flat().filter((m) => m.payload.rateLimited);
+    expect(again.map((m) => m.payload.rateLimited)).toEqual(expect.arrayContaining([1, 2]));
+    expect(again.every((m) => m.delayed)).toBe(true);
+    const [{ n }] = (await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.messages where user_id = ${u}::uuid`) as [{ n: number }];
+    expect(n).toBe(600);
+    expect((await gmailState(u)).backfill.phase).toBe('complete');
+  }, 240_000);
+
+  it('a backfill set aside anyway says it stopped (not "still finishing"), and a page stored later clears it', async () => {
+    const u = await connectedUser(t.db);
+    const env = setup();
+    env.google.add(...bulkMailbox(300));
+    let refusing = true;
+    env.google.intercept = (c) => {
+      const lists = env.google.calls.filter(isList);
+      return refusing && isList(c) && lists.length >= 2 ? rateLimited() : undefined;
+    };
+    await startBackfill(u);
+    await drain(t, env.handlers, env.time.now, { maxTicks: 80 });
+    const runs = (await jobRuns(t.db, u)).filter((r) => r.kind === 'sync.gmail.backfill');
+    // the reschedules ran out, then the worker's own retries, then the dead letter
+    expect(runs.filter((r) => r.status === 'error')).toHaveLength(MAX_READS + 1);
+    expect(runs.filter((r) => r.status === 'ok').length).toBe(1 + RATE_LIMIT_RETRIES);
+    expect(await t.db.sql`select 1 from orbit.dead_letters`).toHaveLength(1);
+    expect((await gmailState(u)).backfillStopped).toMatchObject({ error: expect.stringContaining('403') });
+    // readiness (orbit-notify, the app, the email) says it stopped
+    const input = await readinessInput(t.db, u);
+    expect(input.google).toMatchObject({ phase: 'deep', stopped: true });
+
+    // Google answers again and the import is started again (the student's "Try again", or the owner): it goes on
+    refusing = false;
+    await t.db.sql`select orbit.enqueue('orbit_sync', ${{
+      kind: 'sync.gmail.backfill',
+      userId: u,
+      payload: { phase: 'deep' },
+      dedupeKey: `gmail-backfill:${u}:again`,
+    }}::jsonb, 0)`;
+    await drain(t, env.handlers, env.time.now, { maxTicks: 20 });
+    const after = await gmailState(u);
+    expect(after.backfill.phase).toBe('complete');
+    expect(after.backfillStopped ?? null).toBeNull();
+    expect((await readinessInput(t.db, u)).google?.stopped).toBe(false);
   }, 240_000);
 });
 

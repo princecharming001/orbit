@@ -6,9 +6,48 @@
 import type { Readiness, ReadyStep } from '@orbit/core';
 import { progressLabel } from '@orbit/core';
 import { AlertCircle, Check } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { NotifyStatus } from '../../engine/notify';
+import { callApi } from '../../integrations/orbitApi';
+import { kickReadiness } from '../../state/readiness';
 import { cx } from '../../ui';
+
+/**
+ * "Try again" for an import that stopped (its job was set aside after failing again and again): the server goes on
+ * from where it stopped, and the checklist is asked again at once.
+ */
+function RetryImport() {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string>();
+  const retry = async () => {
+    setBusy(true);
+    setNote(undefined);
+    const r = await callApi('/google/sync', { mode: 'backfill' }).catch(() => undefined);
+    if (!r?.ok) setNote('That did not go through. Try again in a minute.');
+    else if (!r.value.queued && r.value.reason !== 'already_running')
+      setNote('Google needs you to sign in again first.');
+    await kickReadiness().catch(() => undefined);
+    setBusy(false);
+  };
+  return (
+    <div className="mt-3">
+      <p className="text-[12.5px] leading-[1.5] text-ink-2" data-testid="ready-stopped">
+        The import stopped partway and will not go on by itself. What came in so far is kept.
+      </p>
+      <button
+        type="button"
+        onClick={() => void retry()}
+        disabled={busy}
+        className="mt-2 inline-block text-[12.5px] font-medium text-ink-2 underline decoration-line underline-offset-2 hover:text-ink disabled:opacity-60"
+        data-testid="ready-retry"
+      >
+        {busy ? 'Starting again' : 'Try again'}
+      </button>
+      {note && <p className="mt-1 text-[12.5px] text-warn">{note}</p>}
+    </div>
+  );
+}
 
 /** A ring that fills with the progress: the chip's mark, and the working step's. */
 export function ProgressRing({
@@ -185,7 +224,8 @@ export function ReadyChecklist({
           </li>
         ))}
       </ul>
-      {readiness.state === 'problem' && (
+      {readiness.steps.some((s) => s.retry) && <RetryImport />}
+      {readiness.state === 'problem' && readiness.steps.some((s) => s.state === 'problem' && !s.retry) && (
         <Link
           to="/settings/integrations"
           className="mt-3 inline-block text-[12.5px] font-medium text-ink-2 underline decoration-line underline-offset-2 hover:text-ink"

@@ -109,6 +109,49 @@ describe('/google/sync', () => {
     expect((await handler(post('/google/sync', token, { mode: 'everything' }))).status).toBe(400);
   });
 
+  it('an import that stopped goes on from where it stopped, and /sync/status says it stopped until then', async () => {
+    const { handler } = api();
+    const { userId, token } = await signedIn(['https://www.googleapis.com/auth/gmail.readonly']);
+    await t.db.sql`delete from pgmq.q_orbit_sync`;
+    await t.db.sql`update orbit.integration_accounts
+      set sync_state = '{"gmail":{"backfill":{"phase":"deep","pageToken":"p7","done":4750,"total":251},
+                                  "backfillStopped":{"at":"2026-12-08T12:18:45Z","error":"google 403 rateLimitExceeded"}}}'::jsonb
+      where user_id = ${userId}::uuid and provider = 'google'`;
+    await t.db.sql`update orbit.users set onboarding = jsonb_build_object('completed_at', now()::text)
+                    where id = ${userId}::uuid`;
+    const status = async () =>
+      (await (await handler(post('/sync/status', token))).json()) as {
+        setup: boolean;
+        integrations: { provider: string; backfill: { stopped?: boolean } | null }[];
+      };
+    const before = await status();
+    expect(before.integrations.find((i) => i.provider === 'google')!.backfill).toMatchObject({
+      stopped: true,
+    });
+    // a stopped import is not setup still running: the app stops watching it every 3 seconds
+    expect(before.setup).toBe(false);
+    expect(await (await handler(post('/google/sync', token, { mode: 'backfill' }))).json()).toEqual({
+      queued: true,
+    });
+    const jobs = (await queued(userId)).filter((j) => j.kind === 'sync.gmail.backfill');
+    // no restart: the saved page token is where it goes on from
+    expect(jobs).toEqual([
+      { kind: 'sync.gmail.backfill', payload: { phase: 'deep', accountId: expect.any(String) } },
+    ]);
+    const [a] = await t.db.sql<{ s: { gmail: Record<string, unknown> } }>`
+      select sync_state as s from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+    expect(a!.s.gmail.backfillStopped).toBeUndefined();
+    expect(a!.s.gmail.backfill).toMatchObject({ phase: 'deep', pageToken: 'p7' });
+    expect(
+      (await status()).integrations.find((i) => i.provider === 'google')!.backfill?.stopped,
+    ).toBeUndefined();
+    // and once it runs again, a second click is not a second job
+    expect(await (await handler(post('/google/sync', token, { mode: 'backfill' }))).json()).toEqual({
+      queued: false,
+      reason: 'already_running',
+    });
+  });
+
   it('says not_connected without Gmail access', async () => {
     const { handler } = api();
     const { token } = await signedIn(['openid']);

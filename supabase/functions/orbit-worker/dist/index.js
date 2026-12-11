@@ -16036,7 +16036,14 @@ async function reason(res) {
     return "error";
   }
 }
-var RATE_REASONS = /* @__PURE__ */ new Set(["rateLimitExceeded", "userRateLimitExceeded", "RESOURCE_EXHAUSTED"]);
+var RATE_REASONS = /* @__PURE__ */ new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "RESOURCE_EXHAUSTED"
+]);
+function isRateLimited(e) {
+  return e instanceof GoogleApiError && (e.status === 429 || e.status === 403 && RATE_REASONS.has(e.reason));
+}
 function googleClient(deps) {
   const doFetch = deps.fetch ?? fetch;
   const clock = deps.clock ?? Date.now;
@@ -48125,6 +48132,18 @@ var PAGE_SIZE = 250;
 var DEEP_CAP = 5e4;
 var CHAIN_DELAY_SEC = 5;
 var RECOVERY_DAYS = 30;
+var RATE_LIMIT_RETRIES = 8;
+var RATE_LIMIT_BASE_SEC = 120;
+var RATE_LIMIT_MAX_SEC = 3600;
+var rateLimitDelaySec = (tries) => Math.min(RATE_LIMIT_MAX_SEC, RATE_LIMIT_BASE_SEC * 2 ** Math.max(0, tries));
+async function markBackfillStopped(db2, job, error, now) {
+  if (!job.userId) return;
+  const accountId = isUuid(job.payload.accountId) ? job.payload.accountId : void 0;
+  const stopped = { at: now.toISOString(), error: error.slice(0, 200) };
+  await patchSyncState(db2, job.userId, "google", "gmail", { backfillStopped: stopped }, { accountId }).catch(
+    () => void 0
+  );
+}
 var HISTORY_PAGES_MAX = 20;
 var DAY20 = 864e5;
 var FILL_STALE_MS = 60 * 6e4;
@@ -48204,6 +48223,24 @@ function gmailHandlers(deps) {
     }
   }
   async function backfill(job, ctx) {
+    try {
+      await backfillPage(job, ctx);
+    } catch (e) {
+      const tries = Number(job.payload.rateLimited ?? 0) || 0;
+      if (!isRateLimited(e) || tries >= RATE_LIMIT_RETRIES || !job.userId) throw e;
+      const acct = typeof job.payload.accountId === "string" ? job.payload.accountId : "primary";
+      await ctx.queue.enqueue(
+        {
+          kind: "sync.gmail.backfill",
+          userId: job.userId,
+          payload: { ...job.payload, rateLimited: tries + 1 },
+          dedupeKey: `gmail-backfill:${job.userId}:${acct}:rate:${tries + 1}:${job.msgId}`
+        },
+        { delaySec: rateLimitDelaySec(tries) }
+      );
+    }
+  }
+  async function backfillPage(job, ctx) {
     const { userId, acct } = await account(job, ctx);
     const api = gmailApi(google(ctx.db), userId, acct.id);
     await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
@@ -48272,7 +48309,8 @@ function gmailHandlers(deps) {
       userId,
       "google",
       "gmail",
-      { backfill: next },
+      // a page stored: the import is moving again, whatever stopped it before
+      { backfill: next, backfillStopped: null },
       { lastSyncedAt: now, lastError: null, accountId: acct.id }
     );
     if (next.phase !== "complete")
@@ -55973,6 +56011,9 @@ var RESERVE_MS = {
   "warmup.step": 45e3
 };
 var DEFAULT_RESERVE_MS = 8e3;
+var DEAD_LETTER_HOOKS = {
+  "sync.gmail.backfill": markBackfillStopped
+};
 var backoffSec = (attempt) => 30 * 2 ** Math.max(0, attempt - 1);
 var ATTEMPTS_AFTER_SPEND = 1;
 var PAID_ERROR_PREFIX = "[paid] ";
@@ -56070,6 +56111,9 @@ async function runTick(deps) {
     await db2.sql`insert into orbit.dead_letters (queue, msg_id, message, error)
       values (${q}, ${msgId}::bigint, ${JSON.stringify(message ?? null)}::jsonb, ${error})`;
     s.deadLettered++;
+    const m = parse(message);
+    const hook = m ? DEAD_LETTER_HOOKS[m.kind] : void 0;
+    if (m && hook) await hook(db2, m, error, now()).catch(() => void 0);
   }
   async function finish3(runId, status, started, error) {
     await db2.sql`update orbit.job_runs set status = ${status}, error = ${error ?? null},

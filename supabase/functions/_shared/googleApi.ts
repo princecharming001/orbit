@@ -146,7 +146,18 @@ async function reason(res: Response): Promise<string> {
   }
 }
 
-const RATE_REASONS = new Set(['rateLimitExceeded', 'userRateLimitExceeded', 'RESOURCE_EXHAUSTED']);
+export const RATE_REASONS: ReadonlySet<string> = new Set([
+  'rateLimitExceeded',
+  'userRateLimitExceeded',
+  'RESOURCE_EXHAUSTED',
+]);
+
+/** Google said "too many requests" (a 429, or a 403 for a rate limit) after the client's own retries. */
+export function isRateLimited(e: unknown): e is GoogleApiError {
+  return (
+    e instanceof GoogleApiError && (e.status === 429 || (e.status === 403 && RATE_REASONS.has(e.reason)))
+  );
+}
 
 export function googleClient(deps: GoogleClientDeps): GoogleClient {
   const doFetch = deps.fetch ?? fetch;

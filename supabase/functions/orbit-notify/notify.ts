@@ -7,7 +7,8 @@
  *   POST /notify/sweep    (pg_cron, x-orbit-cron)  everyone who signed up in the last 7 days and has not been told:
  *                                      when every step of their first import is done, "Orbit is ready" goes out by
  *                                      email (Resend) and by text (Twilio, only with a number and once its keys are
- *                                      saved), once
+ *                                      saved), once. A student whose readiness has not moved is looked at again
+ *                                      only after as long as it has stood still (2 minutes to 1 hour, next_check_at)
  *
  * Its own function, so the API and the worker are not redeployed for it. It reads the same rows /sync/status reads.
  * No message text, address or number is ever logged.
@@ -40,6 +41,13 @@ export const WAIT_DAYS = 7;
 export const LATE_HOURS = 12;
 /** the most students one sweep looks at */
 export const SWEEP_MAX = 200;
+/**
+ * A student whose readiness has not moved is looked at again after as long as it has stood still, between these two
+ * (2, 4, 8 ... minutes, then hourly): a running import is looked at on every sweep, one that stopped about once an
+ * hour, instead of every 2 minutes for a week (audit S4). Anything that moves brings them back to every sweep.
+ */
+export const CHECK_MIN_MS = 2 * 60_000;
+export const CHECK_MAX_MS = 60 * 60_000;
 
 const DAY = 86_400_000;
 
@@ -69,15 +77,27 @@ type AccountRow = {
 const PHASE_RANK: Record<string, number> = { recent: 0, deep: 1, complete: 2 };
 
 /**
+ * The account's Gmail import stopped: its backfill job was set aside (sync_state.gmail.backfillStopped, written by the
+ * worker's dead-letter hook) and the import is not complete.
+ */
+export function backfillStopped(gmail: Record<string, unknown> | undefined): boolean {
+  const bf = gmail?.backfill as { phase?: unknown } | undefined;
+  return !!gmail?.backfillStopped && bf?.phase !== 'complete';
+}
+
+/**
  * A student with several Google accounts is ready when every one is: the one in the worst state stands for them all (an
- * account that needs signing in again first, then the one furthest from done). A revoked account counts for nothing,
- * unless it is all there is.
+ * account that needs signing in again first, then one whose import stopped, then the one furthest from done). A
+ * revoked account counts for nothing, unless it is all there is.
  */
 export function worstGoogle(rows: AccountRow[]): AccountRow | undefined {
   const live = rows.filter((r) => r.status !== 'revoked');
   const pool = live.length ? live : rows;
   const broken = pool.find((r) => r.status === 'needs_reauth') ?? pool.find((r) => r.status === 'error');
   if (broken) return broken;
+  // then an import that stopped: it will not finish by itself
+  const stopped = pool.find((r) => backfillStopped(r.sync_state?.gmail));
+  if (stopped) return stopped;
   const rank = (r: AccountRow) => {
     const bf = r.sync_state?.gmail?.backfill as { phase?: unknown } | undefined;
     const phase = typeof bf?.phase === 'string' ? bf.phase : r.status === 'active' ? 'recent' : null;
@@ -125,6 +145,7 @@ export async function readinessInput(db: Db, userId: string): Promise<ReadinessI
           phase: str(bf?.phase) ?? (g.status === 'active' ? 'recent' : null),
           done: Number(bf?.done ?? 0),
           total: bf?.total == null ? null : Number(bf.total),
+          stopped: backfillStopped(g.sync_state?.gmail),
         }
       : undefined,
     linkedin: li ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) } : undefined,
@@ -369,9 +390,47 @@ async function sendSms(deps: NotifyDeps, to: string, body: string) {
  * reached more than LATE_HOURS ago is noted without a message (a key saved days later must not mail old news). A
  * send that fails is retried on the next sweep; one that is not set up (no key) is not.
  */
+/**
+ * What readiness looks like, for telling whether anything moved since the last sweep: the state, each step's state,
+ * Gmail's phase and count, LinkedIn's stage and the jobs still queued. Counts of people and messages are left out: the
+ * 10-minute mail poll moves them without the import moving.
+ */
+export function checkKey(input: ReadinessInput, r: ReturnType<typeof readiness>): string {
+  return JSON.stringify([
+    r.state,
+    r.steps.map((s) => `${s.key}:${s.state}`),
+    input.google ? [input.google.status, input.google.phase ?? null, input.google.done ?? 0] : null,
+    input.google?.stopped ? 1 : 0,
+    input.linkedin ? [input.linkedin.status, input.linkedin.stage ?? null, !!input.linkedin.syncedAt] : null,
+    input.pending,
+  ]);
+}
+
+/** When to look at a student again: at once when something moved, else after as long as it has stood still. */
+export function nextCheckAt(stillSince: Date, now: Date): Date {
+  const still = now.getTime() - stillSince.getTime();
+  return new Date(now.getTime() + Math.min(CHECK_MAX_MS, Math.max(CHECK_MIN_MS, still)));
+}
+
+/** Notes what readiness looked like on this look and when the sweep (and the cron) should look again. */
+async function noteCheck(db: Db, userId: string, key: string, now: Date): Promise<void> {
+  const [prev] = await db.sql<{ check_key: string | null; check_since: Date | string | null }>`
+    select check_key, check_since from orbit.user_notify where user_id = ${userId}::uuid`;
+  const same = !!prev && prev.check_key === key && !!prev.check_since;
+  const since = same ? new Date(prev.check_since!) : now;
+  // moved: due again on the next sweep; still: backed off
+  const next = same ? nextCheckAt(since, now) : null;
+  await db.sql`
+    insert into orbit.user_notify (user_id, check_key, check_since, next_check_at)
+    values (${userId}::uuid, ${key}, ${since}, ${next})
+    on conflict (user_id) do update set check_key = excluded.check_key, check_since = excluded.check_since,
+      next_check_at = excluded.next_check_at`;
+}
+
 export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Date) {
   const input = await readinessInput(db, userId);
   const r = readiness(input);
+  await noteCheck(db, userId, checkKey(input, r), now);
   if (r.state !== 'ready') return { userId, state: r.state, sent: [] as string[] };
   const [row] = await db.sql<ContactRow & { ready_at: Date | null }>`
     insert into orbit.user_notify (user_id, ready_at) values (${userId}::uuid, ${now})
@@ -428,7 +487,8 @@ export async function sweep(deps: NotifyDeps, db: Db, now: Date) {
   const users = await db.sql<{ id: string }>`
     select u.id from orbit.users u
      where u.deleted_at is null and u.created_at > ${since}
-       and not exists (select 1 from orbit.user_notify n where n.user_id = u.id and n.notified_at is not null)
+       and not exists (select 1 from orbit.user_notify n
+                        where n.user_id = u.id and (n.notified_at is not null or n.next_check_at > ${now}))
        and exists (select 1 from orbit.integration_accounts a
                     where a.user_id = u.id and a.status in ('active', 'needs_reauth', 'error')
                       and a.provider in ('google', 'linkedin'))

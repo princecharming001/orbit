@@ -46,6 +46,7 @@ export function readinessFromSync(s: SyncStatus | undefined): Readiness | undefi
           phase: g.backfill?.phase ?? (g.status === 'active' ? 'recent' : null),
           done: g.backfill?.done,
           total: g.backfill?.total,
+          stopped: !!g.backfill?.stopped,
         }
       : undefined,
     linkedin: li

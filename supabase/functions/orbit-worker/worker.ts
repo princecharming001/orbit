@@ -25,7 +25,7 @@ import { contactsHandlers } from './handlers/contacts.ts';
 import { costHandlers } from './handlers/cost.ts';
 import { type HandlerDeps, JobSkipped } from './handlers/deps.ts';
 import { friendHandlers } from './handlers/friends.ts';
-import { gmailHandlers } from './handlers/gmail.ts';
+import { gmailHandlers, markBackfillStopped } from './handlers/gmail.ts';
 import { linkedinHandlers } from './handlers/linkedin.ts';
 import { photoHandlers } from './handlers/photos.ts';
 import { rolesHandlers } from './handlers/roles.ts';
@@ -187,6 +187,16 @@ export const RESERVE_MS: Readonly<Record<string, number>> = {
 };
 export const DEFAULT_RESERVE_MS = 8_000;
 
+/**
+ * What a kind's dead letter leaves behind besides the row in orbit.dead_letters: a Gmail backfill marks its account
+ * stopped, so readiness says so (and offers to try again) instead of "still finishing" forever.
+ */
+export const DEAD_LETTER_HOOKS: Readonly<
+  Record<string, (db: Db, job: Pick<Job, 'userId' | 'payload'>, error: string, now: Date) => Promise<void>>
+> = {
+  'sync.gmail.backfill': markBackfillStopped,
+};
+
 export const backoffSec = (attempt: number) => 30 * 2 ** Math.max(0, attempt - 1);
 
 /**
@@ -331,6 +341,9 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
     await db.sql`insert into orbit.dead_letters (queue, msg_id, message, error)
       values (${q}, ${msgId}::bigint, ${JSON.stringify(message ?? null)}::jsonb, ${error})`;
     s.deadLettered++;
+    const m = parse(message);
+    const hook = m ? DEAD_LETTER_HOOKS[m.kind] : undefined;
+    if (m && hook) await hook(db, m, error, now()).catch(() => undefined);
   }
 
   async function finish(runId: number, status: 'ok' | 'error' | 'skipped', started: number, error?: string) {

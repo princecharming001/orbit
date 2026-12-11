@@ -13,7 +13,8 @@
  * - `usable`: the people and the recent mail are in (the student can start), older mail or the network map is still
  *   going;
  * - `ready`: every step is done;
- * - `problem`: a source needs the student (sign in again); the other steps still count.
+ * - `problem`: a source needs the student (sign in again, or try an import again that stopped); the other steps
+ *   still count.
  */
 
 export type StepState = 'waiting' | 'working' | 'done' | 'problem';
@@ -31,6 +32,11 @@ export interface ReadyStep {
    * it never holds up "ready"
    */
   optional?: boolean;
+  /**
+   * the step's import stopped and will not go on by itself (Gmail's backfill was set aside after failing again and
+   * again): the student can start it again, from where it stopped (POST /google/sync {mode: 'backfill'})
+   */
+  retry?: 'gmail';
 }
 
 export type ReadyState = 'nothing' | 'syncing' | 'usable' | 'ready' | 'problem';
@@ -52,6 +58,8 @@ export interface ReadinessInput {
     phase?: string | null;
     done?: number;
     total?: number | null;
+    /** the import stopped (its job was set aside after failing again and again) and is not running */
+    stopped?: boolean;
   };
   linkedin?: {
     status: string;
@@ -106,31 +114,47 @@ export function readiness(i: ReadinessInput): Readiness {
     const done = g.done ?? 0;
     const counted = phase === 'deep' && !!g.total && done < g.total;
     const messages = i.counts?.messages ?? 0;
+    // an import that stopped says so on the step it stopped in, instead of "working" forever
+    const stopped = !broken && !!g.stopped && phase !== 'complete';
+    const stoppedRecent = stopped && !recentDone;
+    const stoppedOlder = stopped && phase === 'deep';
     steps.push({
       key: 'email_recent',
       label: 'Recent email',
-      state: broken ? 'problem' : recentDone ? 'done' : 'working',
+      state: broken || stoppedRecent ? 'problem' : recentDone ? 'done' : 'working',
       detail: broken
         ? 'Google needs you to sign in again'
-        : recentDone
-          ? 'The last 90 days'
-          : messages
-            ? `${fmt(messages)} messages so far`
-            : 'The last 90 days',
+        : stoppedRecent
+          ? 'Reading your email stopped'
+          : recentDone
+            ? 'The last 90 days'
+            : messages
+              ? `${fmt(messages)} messages so far`
+              : 'The last 90 days',
+      ...(stoppedRecent ? { retry: 'gmail' as const } : {}),
     });
     steps.push({
       key: 'email_older',
       label: 'Older email',
-      state: broken ? 'problem' : phase === 'complete' ? 'done' : phase === 'deep' ? 'working' : 'waiting',
-      detail:
-        phase === 'deep'
+      state:
+        broken || stoppedOlder
+          ? 'problem'
+          : phase === 'complete'
+            ? 'done'
+            : phase === 'deep'
+              ? 'working'
+              : 'waiting',
+      detail: stoppedOlder
+        ? 'Reading your older email stopped'
+        : phase === 'deep'
           ? counted
             ? `${fmt(done)} of ${fmt(g.total!)}`
             : done
               ? `${fmt(done)} so far`
               : undefined
           : undefined,
-      share: counted ? done / g.total! : undefined,
+      share: counted && !stoppedOlder ? done / g.total! : undefined,
+      ...(stoppedOlder ? { retry: 'gmail' as const } : {}),
     });
   }
 

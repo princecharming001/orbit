@@ -117,6 +117,8 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
             phase: bf.phase ?? null,
             done: Number(bf.done ?? 0),
             total: bf.total == null ? null : Number(bf.total),
+            // the import's job was set aside and nothing runs it again by itself (orbit-worker's dead-letter hook)
+            ...(a.sync_state?.gmail?.backfillStopped && bf.phase !== 'complete' ? { stopped: true } : {}),
           }
         : null,
     };
@@ -128,6 +130,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
         i.importing === true ||
         (i.provider === 'google' &&
           i.status === 'active' &&
+          !i.backfill?.stopped &&
           (i.backfill?.phase === 'recent' || i.backfill?.phase === 'deep')),
     );
   let mark = marks[0];

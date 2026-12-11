@@ -1,7 +1,8 @@
 /**
  * Integration routes (§12.3, contract in packages/core/src/server/api.ts):
  *
- *   POST /google/sync {mode: 'backfill' | 'incremental'}  → QueuedResponse
+ *   POST /google/sync {mode: 'backfill' | 'incremental'}  → QueuedResponse (a backfill that stopped, its job set
+ *                                                           aside, goes on from where it stopped: "Try again")
  *   POST /linkedin/connect/start                          → {url}: Unipile hosted auth for this user (name = user id,
  *                                                           notify_url = orbit-webhooks/unipile/account?token=…)
  *   POST /linkedin/status                                 → LinkedinStatusResponse ('parked': the link was removed
@@ -57,6 +58,22 @@ async function syncOneGoogle(
   const q = sqlQueue(ctx.db);
   if (mode === 'backfill') {
     const phase = acct.sync_state?.gmail?.backfill as { phase?: string } | undefined;
+    // an import that stopped (its job was set aside) goes on from where it stopped: the saved page token
+    if (acct.sync_state?.gmail?.backfillStopped && phase?.phase !== 'complete') {
+      const id = await q.enqueue({
+        kind: 'sync.gmail.backfill',
+        userId,
+        payload: { ...(phase?.phase === 'deep' ? { phase: 'deep' } : { phase: 'recent' }), accountId },
+        dedupeKey: `gmail-backfill:${userId}:${accountId}:resume:${slot(ctx.now())}`,
+      });
+      if (id === null) return false;
+      // readiness says "working" again at once; the next page stored clears it for good
+      await ctx.db.sql`
+        update orbit.integration_accounts
+           set sync_state = jsonb_set(sync_state, '{gmail}', (sync_state -> 'gmail') - 'backfillStopped')
+         where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
+      return true;
+    }
     if (phase?.phase && phase.phase !== 'complete') return false;
     const id = await q.enqueue({
       kind: 'sync.gmail.backfill',

@@ -171,7 +171,7 @@ export interface FakeState {
     counts: Record<string, number>;
     google: {
       status: string;
-      backfill: { phase: string | null; done: number; total: number | null } | null;
+      backfill: { phase: string | null; done: number; total: number | null; stopped?: boolean } | null;
       /** what /sync/status reports as granted; the send scope lets the server send the account's email */
       scopes?: string[];
     };
@@ -1377,6 +1377,7 @@ export function createFakeOrbitApi(
               phase: g.backfill?.phase ?? 'recent',
               done: g.backfill?.done,
               total: g.backfill?.total,
+              stopped: !!g.backfill?.stopped,
             },
             linkedin:
               state.linkedin.status === 'active'
@@ -1461,8 +1462,12 @@ export function createFakeOrbitApi(
         if (body.confirm !== 'DELETE') return error(400, 'bad_request', "send {confirm: 'DELETE'}");
         state.deleted = true;
         return json(200, { deleted: true, cleanup: {} });
-      case '/google/sync':
+      case '/google/sync': {
+        // "Try again" on an import that stopped: it goes on from where it stopped (orbit-api routes/integrations.ts)
+        const bf = state.status.google.backfill;
+        if (body.mode === 'backfill' && bf?.stopped) state.status.google.backfill = { ...bf, stopped: false };
         return json(200, { queued: true });
+      }
       // adding a Google account: the consent screen's address (the test reads what was asked in `calls`)
       case '/google/accounts/add/start':
         return json(200, { url: 'https://accounts.google.test/o/oauth2/v2/auth?prompt=select_account' });
