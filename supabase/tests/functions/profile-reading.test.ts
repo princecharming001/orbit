@@ -141,12 +141,15 @@ function fakeClaude(calls: string[]): Claude {
           costUsd: 0,
           usage: {},
         };
+      // the profiles of one step share a read time, so their order in the request is not fixed: answer for the block
+      // that holds Ana's About, whichever number it has
+      const ana = /<person id="(P\d+)">\n[^<]*Building Lumen/.exec(req.user)?.[1] ?? 'P1';
       return {
         ok: true,
         data: {
           people: [
             {
-              person: 'P1',
+              person: ana,
               facts: [
                 { kind: 'stage', value: 'seed', company: 'Lumen', quote: 'we just closed our seed round' },
                 { kind: 'team_size', value: '9', company: 'Lumen', quote: 'a team of 9' },
