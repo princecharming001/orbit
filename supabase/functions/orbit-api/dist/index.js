@@ -18248,6 +18248,7 @@ for (const table of [PATTERNS]) Object.setPrototypeOf(table, null);
 // supabase/functions/_shared/sourcing/lookup.ts
 var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
 var CREDIT_USD = { enrow: 0.017, icypeas: 0.019, reoon: 12e-4 };
+var mayShowLinkedInEmail = (c) => c.networkDistance === 1 || c.networkDistance === void 0;
 async function take(d, provider, operation, units, usdPerUnit = 0) {
   const b = d.budget;
   if (!b) return { settle: async () => void 0 };
@@ -18270,8 +18271,12 @@ function emailLookup(d) {
     const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
     const domain = d.domainOf?.(c);
     const li = { failed: false };
-    const mine = await fromLinkedIn(d, c, slug, li);
+    const mine = d.linkedinAsked ? void 0 : await fromLinkedIn(d, c, slug, li);
     if (mine) return mine;
+    if (li.failed) {
+      if (note2) note2.unchecked = true;
+      return void 0;
+    }
     const miss = (failed) => {
       if (note2 && (failed || li.failed)) note2.unchecked = true;
       return void 0;
@@ -18300,7 +18305,7 @@ function linkedInEmail(d) {
   };
 }
 async function fromLinkedIn(d, c, slug, t) {
-  if (c.networkDistance !== 1 || !d.unipile?.configured || !d.unipileAccountId) return void 0;
+  if (!mayShowLinkedInEmail(c) || !d.unipile?.configured || !d.unipileAccountId) return void 0;
   const id = c.memberId ?? slug;
   if (!id) return void 0;
   const fail2 = () => {
@@ -18533,7 +18538,7 @@ function emailToolsFor(s, userId, unipileAccountId) {
     cached: cachedTemplate(cache4),
     template: domainTemplate(deps2),
     verify: emailVerifier(deps2),
-    lookup: (domainOf) => emailLookup({ ...deps2, domainOf }),
+    lookup: (domainOf, o = {}) => emailLookup({ ...deps2, domainOf, ...o }),
     linkedin: linkedInEmail(deps2),
     mx: dnsMx(s.fetch)
   };
@@ -18598,10 +18603,15 @@ async function findEmailFor(s, userId, c, opts = {}) {
     note2.unchecked = true;
     return void 0;
   };
-  const connection = !opts.freeOnly && c.networkDistance === 1;
-  if (connection) {
-    const mine = await tools.linkedin(c, note2).catch(failed);
+  const askLinkedIn = !opts.freeOnly && mayShowLinkedInEmail(c);
+  if (askLinkedIn) {
+    const li = {};
+    const mine = await tools.linkedin(c, li).catch(() => {
+      li.unchecked = true;
+      return void 0;
+    });
     if (mine && mine.email !== avoid) return { email: mine.email, confidence: "verified" };
+    if (li.unchecked) return failed();
   }
   const domains = opts.domains ?? await domainsFor(s.db, userId, c);
   const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
@@ -18618,7 +18628,7 @@ async function findEmailFor(s, userId, c, opts = {}) {
     }
   }
   if (opts.freeOnly) return void 0;
-  const looked = await tools.lookup(() => domains[0])(connection ? { ...c, networkDistance: void 0 } : c, note2).catch(failed);
+  const looked = await tools.lookup(() => domains[0], { linkedinAsked: askLinkedIn })(c, note2).catch(failed);
   if (looked && looked.email !== avoid)
     return { email: looked.email, confidence: looked.status === "verified" ? "verified" : "guess" };
   if (!n || !tools.template) return void 0;

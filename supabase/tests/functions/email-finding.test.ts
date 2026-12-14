@@ -352,8 +352,12 @@ describe('9. a connection’s own LinkedIn address comes before anything built',
     const net = fakeNet((c) => {
       if (!c.url.startsWith(`${UNIPILE}/api/v1/users/`)) return undefined;
       views.push(c.url);
+      // only a connection's profile shows a contact email
+      if (!c.url.includes('gia-moreno'))
+        return jsonRes(200, { provider_id: 'ACoAAB2', network_distance: 'SECOND_DEGREE' });
       return jsonRes(200, {
         provider_id: 'ACoAAB1',
+        network_distance: 'FIRST_DEGREE',
         contact_info: { emails: ['hello@hooli.example', 'gia@giamoreno.example'] },
       });
     });
@@ -379,7 +383,7 @@ describe('9. a connection’s own LinkedIn address comes before anything built',
     });
     expect(views).toHaveLength(1);
 
-    // not a connection: the profile is never viewed, and the pattern answers
+    // no connection date, so Orbit does not know: LinkedIn is asked first, shows nothing, and the pattern answers
     const ned = await addPerson(t, userId, {
       name: 'Ned Vale',
       org: 'Hooli',
@@ -389,7 +393,65 @@ describe('9. a connection’s own LinkedIn address comes before anything built',
       email: 'ned.vale@hooli.example',
       emailConfidence: 'pattern',
     });
-    expect(views).toHaveLength(1);
+    expect(views).toHaveLength(2);
+  });
+
+  it('a connection Orbit has no date for: the address on their LinkedIn, and no paid source is asked', async () => {
+    const paid: string[] = [];
+    const net = fakeNet((c) => {
+      if (c.url.startsWith(`${UNIPILE}/api/v1/users/`))
+        return jsonRes(200, {
+          provider_id: 'ACoAAB3',
+          network_distance: 'FIRST_DEGREE',
+          contact_info: { emails: ['rae@raeholt.example'] },
+        });
+      paid.push(c.url);
+      return jsonRes(200, { data: { email: 'r.holt@globex.example', score: 95 } });
+    });
+    const { userId } = await signedInUser(t);
+    await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+      values (${userId}::uuid, 'linkedin', 'acc-li', 'active')`;
+    const s = services(net, {
+      unipileKey: 'unipile-placeholder',
+      unipileBase: UNIPILE,
+      hunterKey: 'hunter-placeholder',
+    });
+    const rae = await addPerson(t, userId, {
+      name: 'Rae Holt',
+      org: 'Globex',
+      linkedinUrl: 'https://www.linkedin.com/in/rae-holt',
+    });
+    expect(await lookupPersonEmail(s, userId, rae)).toEqual({
+      email: 'rae@raeholt.example',
+      emailConfidence: 'verified',
+      emailStatus: 'found',
+    });
+    expect(paid).toHaveLength(0);
+  });
+
+  it('LinkedIn could not be asked: no paid source stands in, and the student can ask again', async () => {
+    const paid: string[] = [];
+    const net = fakeNet((c) => {
+      if (c.url.startsWith(`${UNIPILE}/api/v1/users/`)) return jsonRes(500, { error: 'down' });
+      paid.push(c.url);
+      return jsonRes(200, { data: { email: 'sam.ito@globex.example', score: 95 } });
+    });
+    const { userId } = await signedInUser(t);
+    await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+      values (${userId}::uuid, 'linkedin', 'acc-li', 'active')`;
+    const s = services(net, {
+      unipileKey: 'unipile-placeholder',
+      unipileBase: UNIPILE,
+      hunterKey: 'hunter-placeholder',
+    });
+    const sam = await addPerson(t, userId, {
+      name: 'Sam Ito',
+      org: 'Globex',
+      linkedinUrl: 'https://www.linkedin.com/in/sam-ito',
+    });
+    await t.db.sql`update orbit.people set linkedin_connected_on = now() where id = ${sam}::uuid`;
+    expect(await lookupPersonEmail(s, userId, sam)).toEqual({ emailStatus: 'could not check' });
+    expect(paid).toHaveLength(0);
   });
 });
 

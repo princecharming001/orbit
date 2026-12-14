@@ -1,7 +1,11 @@
 /**
  * An address for someone found outside the student's inbox, from the first source that has one:
  *   linkedin  a 1st-degree connection's contact email, the one they chose to show (Unipile profile, contact_info);
- *             tested on 20 real connections, 17 showed one
+ *             tested on 20 real connections, 17 showed one. Asked of a connection and of anyone whose degree Orbit
+ *             does not know (the profile read tells: only a connection's shows an email), never of a known 2nd or
+ *             3rd. LinkedIn is the default: when it could not be asked (a cap, a timeout, an error), no paid source is
+ *             asked either, and the caller is told the person could not be checked, so a credit is never spent on
+ *             an address LinkedIn would have shown for free
  *   finder    the cheaper finder whose key is set (plan 35 E6): Enrow (ENROW_API_KEY) first, else Icypeas
  *             (ICYPEAS_API_KEY); by name and company domain, with the LinkedIn URL when there is one
  *   hunter    Hunter's Email Finder by LinkedIn handle, else by name and company domain (1 credit when found), the
@@ -67,7 +71,17 @@ export interface LookupDeps {
   cache: SharedCache;
   /** the domain a candidate's org is known by, for a match by name when they have no LinkedIn URL */
   domainOf?: (c: Candidate) => string | undefined;
+  /** the caller asked LinkedIn already (ondemand.ts): the lookup goes straight to the paid sources */
+  linkedinAsked?: boolean;
 }
+
+/**
+ * Whether LinkedIn may show this person's contact email to the student: a 1st-degree connection, or someone whose
+ * degree Orbit does not know (a saved person with no connection date, a search result from the web). A known 2nd or
+ * 3rd never shows one, so their profile is not viewed for it.
+ */
+export const mayShowLinkedInEmail = (c: Candidate): boolean =>
+  c.networkDistance === 1 || c.networkDistance === undefined;
 
 type Cached = LookedUp | { none: true };
 
@@ -116,8 +130,13 @@ export function emailLookup(d: LookupDeps): EmailLookup {
     const domain = d.domainOf?.(c);
     // a 1st-degree connection's own contact email is shown to their connections only: never cached for anyone else
     const li: Trace = { failed: false };
-    const mine = await fromLinkedIn(d, c, slug, li);
+    const mine = d.linkedinAsked ? undefined : await fromLinkedIn(d, c, slug, li);
     if (mine) return mine;
+    // LinkedIn is the default: when it could not be asked, no credit is spent until it can be
+    if (li.failed) {
+      if (note) note.unchecked = true;
+      return undefined;
+    }
     const miss = (failed: boolean) => {
       if (note && (failed || li.failed)) note.unchecked = true;
       return undefined;
@@ -167,14 +186,14 @@ export function linkedInEmail(d: LookupDeps): EmailLookup {
   };
 }
 
-/** A 1st-degree connection's contact email, as LinkedIn shows it to the student. */
+/** A 1st-degree connection's contact email, as LinkedIn shows it to the student (none for anyone else). */
 async function fromLinkedIn(
   d: LookupDeps,
   c: Candidate,
   slug: string | undefined,
   t: Trace,
 ): Promise<LookedUp | undefined> {
-  if (c.networkDistance !== 1 || !d.unipile?.configured || !d.unipileAccountId) return undefined;
+  if (!mayShowLinkedInEmail(c) || !d.unipile?.configured || !d.unipileAccountId) return undefined;
   const id = c.memberId ?? slug;
   if (!id) return undefined;
   const fail = () => {

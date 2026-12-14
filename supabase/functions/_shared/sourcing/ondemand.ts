@@ -35,7 +35,14 @@ import {
   ownSiteDomain,
   PATTERNS,
 } from './email';
-import { cachedTemplate, domainTemplate, emailLookup, emailVerifier, linkedInEmail } from './lookup';
+import {
+  cachedTemplate,
+  domainTemplate,
+  emailLookup,
+  emailVerifier,
+  linkedInEmail,
+  mayShowLinkedInEmail,
+} from './lookup';
 import type { Candidate } from './search';
 import { orgsOf, siteDomain, workDomain } from './warmth';
 
@@ -78,7 +85,8 @@ export function emailToolsFor(s: Services, userId: string, unipileAccountId?: st
     cached: cachedTemplate(cache),
     template: domainTemplate(deps),
     verify: emailVerifier(deps),
-    lookup: (domainOf: (c: Candidate) => string | undefined) => emailLookup({ ...deps, domainOf }),
+    lookup: (domainOf: (c: Candidate) => string | undefined, o: { linkedinAsked?: boolean } = {}) =>
+      emailLookup({ ...deps, domainOf, ...o }),
     linkedin: linkedInEmail(deps),
     mx: dnsMx(s.fetch),
   };
@@ -152,7 +160,9 @@ async function knownAt(db: Db, userId: string, domains: string[]): Promise<Known
 
 /**
  * An address for one candidate, best and cheapest first: one they already have; unless `freeOnly`, a 1st-degree
- * connection's own contact email on LinkedIn (the address they chose to show beats anything built); the pattern the
+ * connection's own contact email on LinkedIn (the address they chose to show beats anything built), asked too of
+ * anyone whose degree Orbit does not know, and when LinkedIn could not be asked nothing else is (LinkedIn is the
+ * default: `note.unchecked`, so the student can ask again rather than get a built or paid address); the pattern the
  * student's mail teaches or a cached company pattern (free); then, unless `freeOnly`, the paid lookup and Hunter's
  * domain search. Undefined when nothing was found; `note.unchecked` is then set when a source could not be asked,
  * so the caller can say "could not check" instead of "not found". `avoid` is an address already known to be wrong
@@ -179,10 +189,16 @@ export async function findEmailFor(
     note.unchecked = true;
     return undefined;
   };
-  const connection = !opts.freeOnly && c.networkDistance === 1;
-  if (connection) {
-    const mine = await tools.linkedin(c, note).catch(failed);
+  const askLinkedIn = !opts.freeOnly && mayShowLinkedInEmail(c);
+  if (askLinkedIn) {
+    const li: LookupNote = {};
+    const mine = await tools.linkedin(c, li).catch(() => {
+      li.unchecked = true;
+      return undefined;
+    });
     if (mine && mine.email !== avoid) return { email: mine.email, confidence: 'verified' };
+    // LinkedIn could not be asked (a cap, a timeout): nothing built or paid for stands in for what it may show
+    if (li.unchecked) return failed();
   }
   const domains = opts.domains ?? (await domainsFor(s.db, userId, c));
   const n = c.lastNameObfuscated ? undefined : nameParts(c.name, c.firstName, c.lastName);
@@ -201,7 +217,7 @@ export async function findEmailFor(
   if (opts.freeOnly) return undefined;
   // LinkedIn was asked above: the lookup goes straight to the paid sources instead of viewing the profile again
   const looked = await tools
-    .lookup(() => domains[0])(connection ? { ...c, networkDistance: undefined } : c, note)
+    .lookup(() => domains[0], { linkedinAsked: askLinkedIn })(c, note)
     .catch(failed);
   if (looked && looked.email !== avoid)
     return { email: looked.email, confidence: looked.status === 'verified' ? 'verified' : 'guess' };

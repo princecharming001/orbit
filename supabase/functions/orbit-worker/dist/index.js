@@ -33840,6 +33840,7 @@ for (const table of [PATTERNS]) Object.setPrototypeOf(table, null);
 // supabase/functions/_shared/sourcing/lookup.ts
 var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
 var CREDIT_USD = { enrow: 0.017, icypeas: 0.019, reoon: 12e-4 };
+var mayShowLinkedInEmail = (c) => c.networkDistance === 1 || c.networkDistance === void 0;
 async function take2(d, provider, operation, units, usdPerUnit = 0) {
   const b = d.budget;
   if (!b) return { settle: async () => void 0 };
@@ -33862,8 +33863,12 @@ function emailLookup(d) {
     const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
     const domain = d.domainOf?.(c);
     const li = { failed: false };
-    const mine = await fromLinkedIn(d, c, slug, li);
+    const mine = d.linkedinAsked ? void 0 : await fromLinkedIn(d, c, slug, li);
     if (mine) return mine;
+    if (li.failed) {
+      if (note2) note2.unchecked = true;
+      return void 0;
+    }
     const miss = (failed) => {
       if (note2 && (failed || li.failed)) note2.unchecked = true;
       return void 0;
@@ -33892,7 +33897,7 @@ function linkedInEmail(d) {
   };
 }
 async function fromLinkedIn(d, c, slug, t) {
-  if (c.networkDistance !== 1 || !d.unipile?.configured || !d.unipileAccountId) return void 0;
+  if (!mayShowLinkedInEmail(c) || !d.unipile?.configured || !d.unipileAccountId) return void 0;
   const id = c.memberId ?? slug;
   if (!id) return void 0;
   const fail2 = () => {
@@ -34124,7 +34129,7 @@ function emailToolsFor(s, userId, unipileAccountId) {
     cached: cachedTemplate(cache4),
     template: domainTemplate(deps),
     verify: emailVerifier(deps),
-    lookup: (domainOf) => emailLookup({ ...deps, domainOf }),
+    lookup: (domainOf, o = {}) => emailLookup({ ...deps, domainOf, ...o }),
     linkedin: linkedInEmail(deps),
     mx: dnsMx(s.fetch)
   };
