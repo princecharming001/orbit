@@ -122,6 +122,10 @@ import type {
   RolesScoreResponse,
   RolesSearchRequest,
   RolesSearchResponse,
+  SchoolGroupMembersResponse,
+  SchoolGroupRequest,
+  SchoolGroupResponse,
+  SchoolGroupsResponse,
   ScoreExplainRequest,
   ScoreExplainResponse,
   ScoreLabelRequest,
@@ -527,6 +531,11 @@ export interface ApiRoutes {
   '/friends/search': [{ q: string }, FriendsSearchResponse];
   '/friends/request': [{ userId: string }, FriendsRequestResponse];
   '/friends/link': [{ reset?: boolean }, FriendsLinkResponse];
+  // school groups
+  '/friends/groups': [Record<string, never>, SchoolGroupsResponse];
+  '/friends/groups/join': [SchoolGroupRequest, SchoolGroupResponse];
+  '/friends/groups/leave': [SchoolGroupRequest, SchoolGroupResponse];
+  '/friends/groups/members': [SchoolGroupRequest, SchoolGroupMembersResponse];
   // plan 40: where the first import stands, and how to tell the student it is done (orbit-notify)
   '/notify/status': [Record<string, never>, NotifyStatus];
   '/notify/contact': [NotifyContactRequest, NotifyStatus];

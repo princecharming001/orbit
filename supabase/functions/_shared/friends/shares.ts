@@ -14,6 +14,7 @@
 import { shareCloseness, TIE_LABEL_MIDPOINTS } from '@orbit/core/scoring/tieScore';
 import type { FriendCloseness, FriendShare, FriendShareMode } from '@orbit/core/server/api';
 import { normalizeCompany, normalizeEmail } from '@orbit/core/text/normalize';
+import { type SchoolGroupSlug, schoolGroup } from '@orbit/core/text/schoolGroups';
 import { sha256Hex } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import { NO_SOURCES, type SourcesInUse } from '../sources/states.ts';
@@ -248,50 +249,89 @@ export function shareRefreshKey(ownerId: string, now: Date, why = 'change'): str
   return `friends:refresh:${ownerId}:${why}:${now.getTime()}`;
 }
 
-/** Whether the owner has an active friend, the only case where their projection is read. */
+/**
+ * Whether anyone may read the owner's projection: an active friend, or a school group they are in (its other members
+ * read it too). The only cases where the projection is worth rebuilding.
+ */
 export async function hasActiveFriend(db: Db, ownerId: string): Promise<boolean> {
   const [r] = await db.sql<{ ok: boolean }>`
     select exists (select 1 from orbit.friendships f
-                    where f.status = 'active' and (f.a = ${ownerId}::uuid or f.b = ${ownerId}::uuid)) as ok`;
+                    where f.status = 'active' and (f.a = ${ownerId}::uuid or f.b = ${ownerId}::uuid))
+        or exists (select 1 from orbit.group_members g
+                    where g.user_id = ${ownerId}::uuid and g.status = 'member') as ok`;
   return !!r?.ok;
 }
 
-/** A friend who shares with the viewer, with what they share. */
+/** Someone whose people the viewer may read: a friend who shares, or a classmate in a school group they both joined. */
 export interface SharingFriend {
-  friendshipId: string;
+  /** the friendship between the two; null for a classmate who is not a friend */
+  friendshipId: string | null;
   userId: string;
   name: string;
   firstName: string;
   mode: FriendShareMode;
   domains: string[];
+  /**
+   * The school group the viewer and they are both in, when there is one. A member shares everyone they share with
+   * the group, so a friend who is also a classmate reads as `mode: 'all'` whatever their friendship says.
+   */
+  group?: { slug: SchoolGroupSlug; short: string };
 }
 
-/** The viewer's active friends whose side shares something: the only people whose projection the viewer may read. */
+/** What stands in a sentence after the name: "Ana (friend)", "Dev (Berkeley)". A friend is a friend first. */
+export function sharingLabel(f: Pick<SharingFriend, 'friendshipId' | 'group'>): string {
+  return f.friendshipId || !f.group ? 'friend' : f.group.short;
+}
+
+/**
+ * Everyone whose projection the viewer may read: their active friends whose side shares something, and the other
+ * members of the school groups the viewer is in. The one place this is decided for every read of a route, a page or
+ * a count; orbit.friend_visible says the same for one pair.
+ */
 export async function sharingFriends(db: Db, viewerId: string): Promise<SharingFriend[]> {
   const rows = await db.sql<{
-    friendship_id: string;
+    friendship_id: string | null;
     user_id: string;
     full_name: string | null;
     first_name: string | null;
     email: string;
-    mode: FriendShareMode;
-    company_domains: string[];
+    mode: FriendShareMode | null;
+    company_domains: string[] | null;
+    group_slug: string | null;
   }>`
-    select f.id as friendship_id, u.id as user_id, u.full_name, u.first_name, u.email, s.mode, s.company_domains
-      from orbit.friendships f
-      join orbit.users u on u.id = case when f.a = ${viewerId}::uuid then f.b else f.a end
-      join orbit.friend_share_settings s on s.friendship_id = f.id and s.owner_user_id = u.id
-     where f.status = 'active' and (f.a = ${viewerId}::uuid or f.b = ${viewerId}::uuid)
-       and s.mode <> 'none' and u.deleted_at is null`;
+    with f as (
+      select f.id as friendship_id, case when f.a = ${viewerId}::uuid then f.b else f.a end as other
+        from orbit.friendships f
+       where f.status = 'active' and (f.a = ${viewerId}::uuid or f.b = ${viewerId}::uuid)),
+    g as (
+      select b.user_id as other, min(b.group_slug) as group_slug
+        from orbit.group_members a
+        join orbit.group_members b on b.group_slug = a.group_slug and b.user_id <> a.user_id and b.status = 'member'
+       where a.user_id = ${viewerId}::uuid and a.status = 'member'
+         -- two students with a block between them never read each other, group or no group
+         and not exists (select 1 from orbit.friendships x
+                          where x.status = 'blocked' and ((x.a = a.user_id and x.b = b.user_id)
+                                                       or (x.a = b.user_id and x.b = a.user_id)))
+       group by b.user_id)
+    select f.friendship_id, u.id as user_id, u.full_name, u.first_name, u.email, s.mode, s.company_domains,
+           g.group_slug
+      from (select other from f union select other from g) o
+      join orbit.users u on u.id = o.other and u.deleted_at is null
+      left join f on f.other = u.id
+      left join orbit.friend_share_settings s on s.friendship_id = f.friendship_id and s.owner_user_id = u.id
+      left join g on g.other = u.id
+     where g.other is not null or coalesce(s.mode, 'none') <> 'none'`;
   return rows.map((r) => {
     const name = r.full_name?.trim() || r.first_name?.trim() || r.email.split('@')[0]!;
+    const group = schoolGroup(r.group_slug);
     return {
       friendshipId: r.friendship_id,
       userId: r.user_id,
       name,
       firstName: r.first_name?.trim() || name.split(/\s+/)[0]!,
-      mode: r.mode,
-      domains: r.company_domains ?? [],
+      mode: group ? 'all' : (r.mode ?? 'none'),
+      domains: group ? [] : (r.company_domains ?? []),
+      ...(group ? { group: { slug: group.slug, short: group.short } } : {}),
     };
   });
 }

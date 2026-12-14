@@ -61,6 +61,19 @@ export function forgetFriendPaths(stillFriends?: ReadonlySet<string>): number {
     const first = c.path.nodes[1];
     if (!first?.startsWith('friend:')) continue;
     if (stillFriends?.has(first.slice('friend:'.length))) continue;
+    // a classmate from a school group is not on the friends list: their routes go when the student leaves the group
+    if (stillFriends && c.path.hops[0]?.via?.group) continue;
+    found.delete(id);
+    n++;
+  }
+  return n;
+}
+
+/** Forget every kept route that runs through a classmate from one school group: the student left it. */
+export function forgetGroupPaths(group: string): number {
+  let n = 0;
+  for (const [id, c] of found) {
+    if (c.path.hops[0]?.via?.group !== group) continue;
     found.delete(id);
     n++;
   }

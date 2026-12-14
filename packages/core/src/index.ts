@@ -100,6 +100,7 @@ export * from './text/jaro';
 export * from './text/normalize';
 export * from './text/personName';
 export * from './text/school';
+export * from './text/schoolGroups';
 export * from './types';
 export * from './util/ids';
 export * from './util/strictSchema';

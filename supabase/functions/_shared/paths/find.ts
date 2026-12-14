@@ -53,6 +53,7 @@ import {
   sharesAtCompany,
   sharesByKeys,
   sharingFriends,
+  sharingLabel,
 } from '../friends/shares.ts';
 import { HttpError } from '../http.ts';
 import { cleanLinkedInUrl, linkedInSlugOf } from '../providers/unipileResearch';
@@ -731,9 +732,17 @@ export function friendAddsRoute(ownScore: number | undefined, closeness: number)
   return closeness > shareCloseness(ownScore);
 }
 
+/** The chance a friend on Orbit is asked and says yes: a friend is asked, not a stranger. */
+export const FRIEND_ASK_P = 0.9;
+/**
+ * The same for a classmate from a school group who is not a friend: they joined to help classmates, but the two may
+ * never have met, so a friend's route to the same person ranks first.
+ */
+export const CLASSMATE_ASK_P = 0.6;
+
 /**
  * Put the friend layer into the student's graph: each friend is a node `friend:<userId>` tied to the student at p 0.9
- * (a friend is asked, not a stranger), and each share that reaches a target becomes a hop friend → person with p from
+ * (0.6 for a classmate who is not a friend), and each share that reaches a target becomes a hop friend → person with p from
  * the closeness word (1: 0.35, 2: 0.6, 3: 0.85). A share the student does not have themselves stands as a
  * `friend_person:<id>` node, so a company lookup can list it as a way in; `rankWarmPaths` treats it as any hop. A
  * share of someone the student knows at least as well themselves is left out (`friendAddsRoute`), and so is one of
@@ -752,7 +761,7 @@ export function applyFriendLayer(g: UserGraph, shares: FriendShareNode[]): void 
         name: x.friend.firstName,
         displayName: x.friend.name,
         score: 100,
-        pAsk: 0.9,
+        pAsk: x.friend.friendshipId || !x.friend.group ? FRIEND_ASK_P : CLASSMATE_ASK_P,
         isAlumni: false,
         doNotContact: false,
       });
@@ -809,7 +818,14 @@ export function decorateFriendPath<P extends WarmPath>(p: P, layer: FriendLayer,
   const last = p.nodes[p.nodes.length - 1]!;
   const share = layer.shares.find((x) => x.friend.userId === friend.userId && shareNode(x) === last);
   const closeness = (share?.share.closeness ?? 1) as 1 | 2 | 3;
-  const via = { kind: 'friend' as const, userId: friend.userId, name: friend.name };
+  // a classmate from a school group who is not a friend says which group: "Dev (Berkeley) knows Dan well"
+  const label = sharingLabel(friend);
+  const via = {
+    kind: 'friend' as const,
+    userId: friend.userId,
+    name: friend.name,
+    ...(label !== 'friend' ? { group: label } : {}),
+  };
   const phrase = closenessPhrase(closeness, targetFirst);
   const at = share?.share.company ? ` at ${share.share.company}` : '';
   return {
@@ -821,7 +837,7 @@ export function decorateFriendPath<P extends WarmPath>(p: P, layer: FriendLayer,
           ? { ...h, via: share ? { ...via, personId: share.share.person_id } : via, phrase }
           : h,
     ),
-    reasonText: `${friend.firstName} (friend) ${phrase}${at}.`,
+    reasonText: `${friend.firstName} (${label}) ${phrase}${at}.`,
   };
 }
 

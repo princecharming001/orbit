@@ -1940,7 +1940,7 @@ function createUnipileResearch(opts) {
     configured: configured2,
     async profile(accountId, identifier, o = {}) {
       if (!configured2) return notConfigured();
-      const refused = await busy(accountId, identifier, "profile");
+      const refused = o.own ? void 0 : await busy(accountId, identifier, "profile");
       if (refused) return refused;
       return readProfile2(accountId, identifier, o);
     },
@@ -12858,8 +12858,8 @@ function resumeLinks(text6) {
 function facetLines(parsed) {
   if (!parsed) return [];
   const out = [];
-  const list12 = (v) => Array.isArray(v) ? v : [];
-  for (const f2 of list12(parsed.facets)) {
+  const list13 = (v) => Array.isArray(v) ? v : [];
+  for (const f2 of list13(parsed.facets)) {
     const o = f2;
     if (o.excluded === true) continue;
     const t = [o.title ?? o.role, o.org ?? o.organization ?? o.organizationName, o.text].filter(
@@ -12867,17 +12867,17 @@ function facetLines(parsed) {
     );
     if (t.length) out.push(t.join(", "));
   }
-  for (const e of list12(parsed.experiences ?? parsed.experience)) {
+  for (const e of list13(parsed.experiences ?? parsed.experience)) {
     const o = e;
     const t = [o.title, o.org ?? o.company].filter((x) => typeof x === "string");
     if (t.length) out.push(t.join(" at "));
   }
-  for (const e of list12(parsed.education)) {
+  for (const e of list13(parsed.education)) {
     const o = e;
     const t = [o.degree, o.school].filter((x) => typeof x === "string");
     if (t.length) out.push(t.join(", "));
   }
-  const skills = list12(parsed.skills).filter((x) => typeof x === "string");
+  const skills = list13(parsed.skills).filter((x) => typeof x === "string");
   if (skills.length) out.push(`Skills: ${skills.slice(0, 12).join(", ")}`);
   return out.slice(0, 12);
 }
@@ -14919,8 +14919,8 @@ async function attachAccount(db2, userId, a) {
   if (link2?.person_id === a.personId) return { status: "exists", linkId: link2.id };
   if (link2) return { status: "linked_elsewhere", personId: link2.person_id };
   const own2 = (await accountPeople(db2, userId, a.platform, a.accountId, a.personId)).map((id) => ({ id }));
-  const leave = a.ownPerson === "leave";
-  if (!leave) {
+  const leave2 = a.ownPerson === "leave";
+  if (!leave2) {
     for (const o of own2)
       if (await hasUnstamped(db2, userId, o.id, a.accountId))
         return { status: "conflict", accountPersonId: o.id, personId: a.personId };
@@ -14938,7 +14938,7 @@ async function attachAccount(db2, userId, a) {
            and not exists (select 1 from orbit.social_match_asks x where x.user_id = ${userId}::uuid
                              and x.platform = orbit.social_match_asks.platform
                              and x.account_id = orbit.social_match_asks.account_id and x.person_id = ${a.personId}::uuid)`;
-      if (leave) continue;
+      if (leave2) continue;
       await tx.sql`delete from orbit.people where id = ${o.id}::uuid and user_id = ${userId}::uuid`;
       folded = o.id;
     }
@@ -16230,7 +16230,7 @@ function createInstagramAdapter(o) {
   };
   return {
     platform: "instagram",
-    pageSize: (list12) => INSTAGRAM_PAGE[list12],
+    pageSize: (list13) => INSTAGRAM_PAGE[list13],
     async me() {
       return profileRead(await call("profile", `/api/v1/users/me${q({ account_id: o.accountId })}`));
     },
@@ -16242,10 +16242,10 @@ function createInstagramAdapter(o) {
         )
       );
     },
-    async listPage(accountId, list12, cursor) {
+    async listPage(accountId, list13, cursor) {
       const r = await call(
         "list",
-        `/api/v1/users/${list12}${q({ account_id: o.accountId, user_id: accountId, cursor, limit: INSTAGRAM_PAGE[list12] })}`
+        `/api/v1/users/${list13}${q({ account_id: o.accountId, user_id: accountId, cursor, limit: INSTAGRAM_PAGE[list13] })}`
       );
       const items = Array.isArray(r.items) ? r.items : [];
       const accounts = items.map(accountFromItem).filter((a) => !!a);
@@ -16539,10 +16539,10 @@ function createXAdapter(o) {
       if (!data?.id) throw gone(ref, body3);
       return { value: profileRead(data), used: 1 };
     }),
-    listPage: (accountId, list12, cursor, maxResults = X_LIST_PAGE) => {
+    listPage: (accountId, list13, cursor, maxResults = X_LIST_PAGE) => {
       const n = Math.max(1, Math.min(X_LIST_PAGE, Math.floor(maxResults)));
       return priced("list", n, async () => {
-        const { body: body3 } = await call("GET", `/2/users/${encodeURIComponent(accountId)}/${list12}`, {
+        const { body: body3 } = await call("GET", `/2/users/${encodeURIComponent(accountId)}/${list13}`, {
           max_results: n,
           pagination_token: cursor,
           "user.fields": X_USER_FIELDS
@@ -16602,15 +16602,15 @@ async function isXSuppressed(db2, accountId) {
     select count(*)::int as n from orbit.social_suppressed where platform = 'x' and account_id = ${accountId}`;
   return (r?.n ?? 0) > 0;
 }
-async function heldXList(db2, accountId, list12, userId, now = /* @__PURE__ */ new Date()) {
+async function heldXList(db2, accountId, list13, userId, now = /* @__PURE__ */ new Date()) {
   const [read2] = await db2.sql`
     select owner_user_id from orbit.social_list_reads
-     where platform = 'x' and account_id = ${accountId} and list = ${list12} and ended
+     where platform = 'x' and account_id = ${accountId} and list = ${list13} and ended
        and expires_at > ${now}::timestamptz
        and (owner_user_id is null or owner_user_id = ${userId}::uuid)
      order by owner_user_id nulls last limit 1`;
   if (!read2) return void 0;
-  const rows = list12 === "followers" ? await db2.sql`
+  const rows = list13 === "followers" ? await db2.sql`
           select follower_id as id from orbit.social_follows
            where platform = 'x' and followed_id = ${accountId} and expires_at > ${now}::timestamptz
              and owner_user_id is not distinct from ${read2.owner_user_id}::uuid` : await db2.sql`
@@ -16795,11 +16795,11 @@ async function quoteXCheck(db2, userId, targetRef, deps2) {
   };
   if (held2.following && held2.followers)
     return { quoteUsd: 0, list: null, size: 0, reason: "held", targetAccountId: t.id };
-  const list12 = sizes.following <= sizes.followers ? "following" : "followers";
-  const other = list12 === "following" ? "followers" : "following";
-  const size = sizes[list12];
+  const list13 = sizes.following <= sizes.followers ? "following" : "followers";
+  const other = list13 === "following" ? "followers" : "following";
+  const size = sizes[list13];
   if (size > limit) return { quoteUsd: 0, list: null, size, reason: "too_big", targetAccountId: t.id };
-  const listUsd = held2[list12] ? 0 : xPrice("list", xListUnits(size));
+  const listUsd = held2[list13] ? 0 : xPrice("list", xListUnits(size));
   let confirmUsd = 0;
   const circle = await xCircle(db2, userId, client.meId);
   if (circle.length && !held2[other]) {
@@ -16810,9 +16810,9 @@ async function quoteXCheck(db2, userId, targetRef, deps2) {
        where platform = 'x' and account_id = any(${circle}::text[])`;
     const counts2 = new Map(known.map((k) => [k.account_id, k]));
     for (const id of circle) {
-      if (await heldXList(db2, id, list12, userId, now())) continue;
+      if (await heldXList(db2, id, list13, userId, now())) continue;
       const k = counts2.get(id);
-      const n = list12 === "following" ? k?.following : k?.followers;
+      const n = list13 === "following" ? k?.following : k?.followers;
       const s = typeof n === "number" ? n : limit;
       if (s > limit) continue;
       viaCircle = roundUsd(viaCircle + xPrice("list", xListUnits(s)));
@@ -16821,7 +16821,7 @@ async function quoteXCheck(db2, userId, targetRef, deps2) {
   }
   return {
     quoteUsd: roundUsd(listUsd + confirmUsd),
-    list: list12,
+    list: list13,
     size,
     targetAccountId: t.id,
     confirmUsd
@@ -17865,11 +17865,11 @@ function connectionsByOrg(connections) {
     for (const o of orgNames(w.org)) {
       const k = orgBase(o);
       if (k.length < 2) continue;
-      const list12 = by.get(k);
-      if (list12) list12.push(w);
+      const list13 = by.get(k);
+      if (list13) list13.push(w);
       else by.set(k, [w]);
     }
-  for (const list12 of by.values()) list12.sort((a, b) => b.score - a.score);
+  for (const list13 of by.values()) list13.sort((a, b) => b.score - a.score);
   return by;
 }
 function schoolNames(school) {
@@ -18797,7 +18797,7 @@ function parseIncomingFiles(v) {
   });
 }
 async function setDraftFiles(db2, userId, draftId, files) {
-  const list12 = [];
+  const list13 = [];
   for (const f2 of files) {
     const bytes = decodeBase64(f2.data);
     if (!bytes.length) throw new HttpError(400, "bad_request", `${f2.name} is empty`);
@@ -18807,23 +18807,23 @@ async function setDraftFiles(db2, userId, draftId, files) {
       values (${userId}::uuid, ${f2.kind ?? "file"}, ${f2.name}, ${f2.mimeType}, ${bytes.length},
               decode(${f2.data.replace(/\s+/g, "")}, 'base64'))
       returning id`;
-    list12.push({ id: r.id, name: f2.name, mimeType: f2.mimeType, size: bytes.length });
+    list13.push({ id: r.id, name: f2.name, mimeType: f2.mimeType, size: bytes.length });
   }
   await db2.sql`
-    update orbit.drafts set attachments = ${JSON.stringify(list12)}::jsonb
+    update orbit.drafts set attachments = ${JSON.stringify(list13)}::jsonb
      where id = ${draftId}::uuid and user_id = ${userId}::uuid`;
-  return list12;
+  return list13;
 }
 async function draftFiles(db2, userId, attachments) {
-  const list12 = Array.isArray(attachments) ? attachments : [];
-  if (!list12.length) return [];
-  const ids = list12.map((a) => a.id).filter((x) => typeof x === "string");
+  const list13 = Array.isArray(attachments) ? attachments : [];
+  if (!list13.length) return [];
+  const ids = list13.map((a) => a.id).filter((x) => typeof x === "string");
   const rows = await db2.sql`
     select id, name, mime_type, encode(bytes, 'base64') as b64 from orbit.user_files
      where user_id = ${userId}::uuid and id = any(${ids}::uuid[])`;
   const byId = new Map(rows.map((r) => [r.id, r]));
   const out = [];
-  for (const a of list12) {
+  for (const a of list13) {
     const r = byId.get(a.id);
     if (!r) return void 0;
     out.push({ name: r.name, mimeType: r.mime_type, bytes: decodeBase64(r.b64) });
@@ -19018,15 +19018,15 @@ async function gmailSentCopy(s, userId, p2) {
     const token2 = await s.tokens.accessToken(userId);
     const headers2 = { authorization: `Bearer ${token2}` };
     const q = `in:sent to:${p2.to} after:${Math.floor(p2.since.getTime() / 1e3) - 60}`;
-    const list12 = await s.fetch(`${GMAIL_MESSAGES_URL}?maxResults=20&q=${encodeURIComponent(q)}`, {
+    const list13 = await s.fetch(`${GMAIL_MESSAGES_URL}?maxResults=20&q=${encodeURIComponent(q)}`, {
       headers: headers2,
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS)
     });
-    if (!list12.ok) {
-      await list12.body?.cancel();
+    if (!list13.ok) {
+      await list13.body?.cancel();
       return void 0;
     }
-    const j = await list12.json();
+    const j = await list13.json();
     for (const m of j.messages ?? []) {
       const res = await s.fetch(
         `${GMAIL_MESSAGES_URL}/${encodeURIComponent(m.id)}?format=metadata&metadataHeaders=X-Orbit-Draft-Id&metadataHeaders=Subject`,
@@ -22461,8 +22461,8 @@ function hopsToTarget(g, target, maxHops) {
   const back2 = /* @__PURE__ */ new Map();
   for (const [u2, nbrs] of g.adj)
     for (const v of nbrs.keys()) {
-      const list12 = back2.get(v);
-      if (list12) list12.push(u2);
+      const list13 = back2.get(v);
+      if (list13) list13.push(u2);
       else back2.set(v, [u2]);
     }
   const out = /* @__PURE__ */ new Map([[target, 0]]);
@@ -22546,9 +22546,9 @@ function personalizedPageRank(adj, source2, opts = {}) {
       nodes.add(v);
     }
     if (total <= 0) continue;
-    const list12 = [];
-    for (const [v, w] of nbrs) if (w > 0 && Number.isFinite(w)) list12.push({ to: v, p: w / total });
-    out.set(u2, list12);
+    const list13 = [];
+    for (const [v, w] of nbrs) if (w > 0 && Number.isFinite(w)) list13.push({ to: v, p: w / total });
+    out.set(u2, list13);
   }
   let rank2 = /* @__PURE__ */ new Map([[source2, 1]]);
   for (let it = 0; it < iterations; it++) {
@@ -22556,12 +22556,12 @@ function personalizedPageRank(adj, source2, opts = {}) {
     let restart = alpha;
     for (const [u2, r] of rank2) {
       if (r === 0) continue;
-      const list12 = out.get(u2);
-      if (!list12) {
+      const list13 = out.get(u2);
+      if (!list13) {
         restart += (1 - alpha) * r;
         continue;
       }
-      for (const { to, p: p2 } of list12) next.set(to, (next.get(to) ?? 0) + (1 - alpha) * r * p2);
+      for (const { to, p: p2 } of list13) next.set(to, (next.get(to) ?? 0) + (1 - alpha) * r * p2);
     }
     next.set(source2, (next.get(source2) ?? 0) + restart);
     rank2 = next;
@@ -23334,6 +23334,66 @@ function responsePrior(p2, user) {
 }
 for (const table of [FUNCTION_HINT]) Object.setPrototypeOf(table, null);
 
+// packages/core/src/text/school.ts
+var SUB_SCHOOL = /\b(school of [a-z ]+|college of [a-z ]+|business school|law school|graduate school(?: of [a-z ]+)?|medical school|[a-z]+ school of [a-z ]+)\b/;
+function fold2(s) {
+  return stripDiacritics(s).toLowerCase().replace(/&/g, " and ").replace(/[’'`.]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function schoolKey(raw) {
+  let k = fold2(raw ?? "");
+  if (!k) return "";
+  k = k.replace(/^the /, "");
+  k = k.replace(/^university of california (?:at )?/, "uc ");
+  k = k.replace(/ at /g, " ");
+  return k.trim();
+}
+function universityPart(raw) {
+  const text6 = (raw ?? "").trim();
+  if (!text6) return "";
+  const parts = text6.split(/\s+[-–—|]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return text6;
+  const kept = parts.filter((p2) => !SUB_SCHOOL.test(fold2(p2)) || /universit|college$|institute/i.test(p2));
+  if (/^(the )?university of california$/i.test(parts[0])) return text6;
+  return kept.length && kept.length < parts.length ? kept.join(", ") : text6;
+}
+
+// packages/core/src/text/schoolGroups.ts
+var SCHOOL_GROUPS = [
+  { slug: "berkeley", name: "UC Berkeley", short: "Berkeley", emailDomains: ["berkeley.edu"] },
+  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] }
+];
+var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
+function schoolGroup(slug) {
+  return SCHOOL_GROUPS.find((g) => g.slug === slug);
+}
+function emailInSchoolGroup(email2, group) {
+  const at2 = (email2 ?? "").trim().toLowerCase().split("@");
+  if (at2.length !== 2 || !at2[0] || !at2[1]) return false;
+  const domain = at2[1];
+  return group.emailDomains.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+var NOT_ENROLLED = /\b(high school|extension|continuing studies|continuing education|online|summer|pre collegiate|precollegiate|bootcamp|boot camp)\b/;
+var BERKELEY = [
+  /^uc berkeley\b/,
+  /\buniversity of california berkeley\b/,
+  /^berkeley$/,
+  /^cal$/,
+  /^berkeley (haas|law|engineering|school of|college of)\b/,
+  /^haas school of business\b/,
+  /^(walter a )?haas school of business\b/
+];
+var BERKELEY_OTHER = /^berkeley college(?! of\b)|\bberkeley city college\b|\bberklee\b/;
+function schoolGroupFor(name) {
+  const keys = [schoolKey(name), schoolKey(universityPart(name))].filter(Boolean);
+  if (!keys.length) return void 0;
+  if (keys.some((k) => NOT_ENROLLED.test(k))) return void 0;
+  if (keys.some((k) => !BERKELEY_OTHER.test(k) && BERKELEY.some((re) => re.test(k))))
+    return schoolGroup("berkeley");
+  if (keys.some((k) => /^stanford\b/.test(k) || /\bstanford university\b/.test(k)))
+    return schoolGroup("stanford");
+  return void 0;
+}
+
 // supabase/functions/_shared/friends/shares.ts
 function emailHash(email2) {
   return sha256Hex(`orbit-friend:${normalizeEmail(email2)}`);
@@ -23364,23 +23424,44 @@ function underMode(rows, mode, domains) {
 function shareRefreshKey(ownerId2, now, why = "change") {
   return `friends:refresh:${ownerId2}:${why}:${now.getTime()}`;
 }
+function sharingLabel(f2) {
+  return f2.friendshipId || !f2.group ? "friend" : f2.group.short;
+}
 async function sharingFriends(db2, viewerId) {
   const rows = await db2.sql`
-    select f.id as friendship_id, u.id as user_id, u.full_name, u.first_name, u.email, s.mode, s.company_domains
-      from orbit.friendships f
-      join orbit.users u on u.id = case when f.a = ${viewerId}::uuid then f.b else f.a end
-      join orbit.friend_share_settings s on s.friendship_id = f.id and s.owner_user_id = u.id
-     where f.status = 'active' and (f.a = ${viewerId}::uuid or f.b = ${viewerId}::uuid)
-       and s.mode <> 'none' and u.deleted_at is null`;
+    with f as (
+      select f.id as friendship_id, case when f.a = ${viewerId}::uuid then f.b else f.a end as other
+        from orbit.friendships f
+       where f.status = 'active' and (f.a = ${viewerId}::uuid or f.b = ${viewerId}::uuid)),
+    g as (
+      select b.user_id as other, min(b.group_slug) as group_slug
+        from orbit.group_members a
+        join orbit.group_members b on b.group_slug = a.group_slug and b.user_id <> a.user_id and b.status = 'member'
+       where a.user_id = ${viewerId}::uuid and a.status = 'member'
+         -- two students with a block between them never read each other, group or no group
+         and not exists (select 1 from orbit.friendships x
+                          where x.status = 'blocked' and ((x.a = a.user_id and x.b = b.user_id)
+                                                       or (x.a = b.user_id and x.b = a.user_id)))
+       group by b.user_id)
+    select f.friendship_id, u.id as user_id, u.full_name, u.first_name, u.email, s.mode, s.company_domains,
+           g.group_slug
+      from (select other from f union select other from g) o
+      join orbit.users u on u.id = o.other and u.deleted_at is null
+      left join f on f.other = u.id
+      left join orbit.friend_share_settings s on s.friendship_id = f.friendship_id and s.owner_user_id = u.id
+      left join g on g.other = u.id
+     where g.other is not null or coalesce(s.mode, 'none') <> 'none'`;
   return rows.map((r) => {
     const name = r.full_name?.trim() || r.first_name?.trim() || r.email.split("@")[0];
+    const group = schoolGroup(r.group_slug);
     return {
       friendshipId: r.friendship_id,
       userId: r.user_id,
       name,
       firstName: r.first_name?.trim() || name.split(/\s+/)[0],
-      mode: r.mode,
-      domains: r.company_domains ?? []
+      mode: group ? "all" : r.mode ?? "none",
+      domains: group ? [] : r.company_domains ?? [],
+      ...group ? { group: { slug: group.slug, short: group.short } } : {}
     };
   });
 }
@@ -23572,7 +23653,7 @@ async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
   const out = /* @__PURE__ */ new Map();
   if (!shares2.length) return out;
   const uniq = (xs) => [...new Set(xs.filter((x) => !!x))];
-  const members = uniq(shares2.map((s) => s.linkedin_member_id));
+  const members2 = uniq(shares2.map((s) => s.linkedin_member_id));
   const slugs = uniq(shares2.map((s) => s.linkedin_slug?.toLowerCase()));
   const names = uniq(shares2.map((s) => s.company ? s.display_name.trim().toLowerCase() : null));
   const off = [...hidden];
@@ -23581,12 +23662,12 @@ async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
       from orbit.people p left join orbit.organizations o on o.id = p.org_id
      where p.user_id = ${viewerId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
        and orbit.person_in_use(p.sources, p.source_account, ${off}::text[])
-       and (p.linkedin_member_id = any(${members}::text[]) or lower(p.linkedin_slug) = any(${slugs}::text[])
+       and (p.linkedin_member_id = any(${members2}::text[]) or lower(p.linkedin_slug) = any(${slugs}::text[])
             or lower(btrim(p.display_name)) = any(${names}::text[]))`;
-  const identities = members.length || slugs.length ? await db2.sql`
+  const identities = members2.length || slugs.length ? await db2.sql`
           select i.person_id, i.kind, i.value_norm from orbit.person_identities i
            where i.user_id = ${viewerId}::uuid
-             and ((i.kind = 'linkedin_member' and i.value_norm = any(${members}::text[]))
+             and ((i.kind = 'linkedin_member' and i.value_norm = any(${members2}::text[]))
                or (i.kind = 'linkedin_slug' and lower(i.value_norm) = any(${slugs}::text[])))
              and not exists (select 1 from orbit.people q where q.id = i.person_id
                               and (q.is_self or not orbit.person_in_use(q.sources, q.source_account, ${off}::text[])))` : [];
@@ -23645,7 +23726,7 @@ function samePeople(shares2) {
     parent.set(x, r);
     return r;
   };
-  const join = (a, b) => {
+  const join2 = (a, b) => {
     const [x, y] = [find2(a), find2(b)];
     if (x === y) return;
     if (x < y) parent.set(y, x);
@@ -23661,7 +23742,7 @@ function samePeople(shares2) {
     ].filter((k) => !!k);
     for (const k of keys) {
       const first = seen.get(k);
-      if (first) join(first, s.person_id);
+      if (first) join2(first, s.person_id);
       else seen.set(k, s.person_id);
     }
   }
@@ -23839,10 +23920,10 @@ var NOT_INVESTING = [
 var VC_KIND = /^(?:(?:pre ?seed|seed|early|late|growth)(?:[\s-]stage)?|deep ?tech|ai|fintech|health\w*|bio\w*|climate|consumer|enterprise|b2b|saas|crypto|web3|software|hardware|impact|tech|corporate|solo|emerging)$/;
 var OTHER_JOB_TAIL = /\b(consult\w*|lawyer|attorney|recruit\w*|engineer\w*|student|writer|journalist|reporter|advis\w*|research\w*)\b/;
 function readInvesting(title, org, otherJob = false) {
-  const fold5 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
-  const whole = fold5(title);
+  const fold6 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
+  const whole = fold6(title);
   if (!whole.trim()) return void 0;
-  const o = fold5(org ?? "");
+  const o = fold6(org ?? "");
   let t = whole;
   for (const re of NOT_INVESTING) t = t.replace(re, " ");
   t = ` ${t.replace(/\s+/g, " ").trim()} `;
@@ -24266,14 +24347,14 @@ var ABOUT_CHARS = 2e3;
 var JOB_CHARS = 500;
 var COMPANY_ABOUT_CHARS = 1500;
 var COMPANY_ABOUT_KEEP = 600;
-var fold2 = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
+var fold3 = (s) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s+/g, " ").trim();
 function quoteIn(text6, quote) {
   const q = (quote ?? "").trim().replace(/^["'“”]+|["'“”]+$/g, "");
   if (q.replace(/\W/g, "").length < 3 || q.length > 220) return void 0;
-  return fold2(text6).includes(fold2(q)) ? q : void 0;
+  return fold3(text6).includes(fold3(q)) ? q : void 0;
 }
 function stageFromWords(s) {
-  const t = fold2(s ?? "");
+  const t = fold3(s ?? "");
   if (!t) return void 0;
   if (STAGES.includes(t.replace(/[\s-]+/g, "_")))
     return t.replace(/[\s-]+/g, "_");
@@ -24341,7 +24422,7 @@ function settlePersonReading(raw, text6) {
   for (const f2 of raw.focus ?? []) {
     const v = clean2(f2.value, 60);
     const q = quoteIn(text6, f2.quote);
-    if (v && q && v.split(" ").length <= 8 && !focus.some((x) => fold2(x.value) === fold2(v)))
+    if (v && q && v.split(" ").length <= 8 && !focus.some((x) => fold3(x.value) === fold3(v)))
       focus.push({ value: v, quote: q });
     if (focus.length >= 4) break;
   }
@@ -24529,14 +24610,14 @@ var REREAD_DAYS = 180;
 var COMPANY_REREAD_DAYS = 90;
 var READ_BATCH = 8;
 function profileOrgs(raw) {
-  const list12 = (v) => (Array.isArray(v) ? v : []).filter((x) => !!x && typeof x === "object");
+  const list13 = (v) => (Array.isArray(v) ? v : []).filter((x) => !!x && typeof x === "object");
   return [
-    ...list12(raw.work_experience).map((x) => ({
+    ...list13(raw.work_experience).map((x) => ({
       company: txt2(x.company, 160),
       companyId: x.company_id == null ? void 0 : txt2(String(x.company_id), 60),
       logoUrl: txt2(x.company_picture_url, 1e3)
     })),
-    ...list12(raw.education).map((x) => ({
+    ...list13(raw.education).map((x) => ({
       school: txt2(x.school, 160),
       schoolId: x.school_id == null ? void 0 : txt2(String(x.school_id), 60),
       logoUrl: txt2(x.school_picture_url, 1e3)
@@ -25839,6 +25920,8 @@ function friendAddsRoute(ownScore, closeness) {
   if (ownScore === void 0 || ownScore < DIRECT_TIE_SCORE) return true;
   return closeness > shareCloseness(ownScore);
 }
+var FRIEND_ASK_P = 0.9;
+var CLASSMATE_ASK_P = 0.6;
 function applyFriendLayer(g, shares2) {
   if (!shares2.length) return;
   for (const x of shares2) {
@@ -25852,7 +25935,7 @@ function applyFriendLayer(g, shares2) {
         name: x.friend.firstName,
         displayName: x.friend.name,
         score: 100,
-        pAsk: 0.9,
+        pAsk: x.friend.friendshipId || !x.friend.group ? FRIEND_ASK_P : CLASSMATE_ASK_P,
         isAlumni: false,
         doNotContact: false
       });
@@ -25901,7 +25984,13 @@ function decorateFriendPath(p2, layer, targetFirst) {
   const last = p2.nodes[p2.nodes.length - 1];
   const share = layer.shares.find((x) => x.friend.userId === friend.userId && shareNode(x) === last);
   const closeness = share?.share.closeness ?? 1;
-  const via = { kind: "friend", userId: friend.userId, name: friend.name };
+  const label4 = sharingLabel(friend);
+  const via = {
+    kind: "friend",
+    userId: friend.userId,
+    name: friend.name,
+    ...label4 !== "friend" ? { group: label4 } : {}
+  };
   const phrase = closenessPhrase(closeness, targetFirst);
   const at2 = share?.share.company ? ` at ${share.share.company}` : "";
   return {
@@ -25909,7 +25998,7 @@ function decorateFriendPath(p2, layer, targetFirst) {
     hops: p2.hops.map(
       (h, i) => i === 0 ? { ...h, via } : i === 1 ? { ...h, via: share ? { ...via, personId: share.share.person_id } : via, phrase } : h
     ),
-    reasonText: `${friend.firstName} (friend) ${phrase}${at2}.`
+    reasonText: `${friend.firstName} (${label4}) ${phrase}${at2}.`
   };
 }
 async function friendsAsPeople(db2, userId, friends) {
@@ -28757,7 +28846,7 @@ async function runSourcing(s, userId, req) {
   const knownBatch = async (todo) => {
     if (!todo.length) return;
     const slugs = uniq(todo.map((c) => slugOf(c)?.toLowerCase()));
-    const members = uniq(todo.map((c) => c.memberId));
+    const members2 = uniq(todo.map((c) => c.memberId));
     const emails = uniq(todo.map((c) => c.email ? normalizeEmail(c.email) : void 0));
     const names = uniq(todo.map((c) => c.name.trim().toLowerCase()));
     const rows = await db2.sql`
@@ -28769,12 +28858,12 @@ async function runSourcing(s, userId, req) {
         from orbit.people p
        where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
          and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
-         and (lower(p.linkedin_slug) = any(${slugs}::text[]) or p.linkedin_member_id = any(${members}::text[])
+         and (lower(p.linkedin_slug) = any(${slugs}::text[]) or p.linkedin_member_id = any(${members2}::text[])
            or lower(p.primary_email) = any(${emails}::text[]) or lower(p.display_name) = any(${names}::text[])
            or exists (select 1 from orbit.person_identities i where i.person_id = p.id
                        and ((i.kind = 'email' and i.value_norm = any(${emails}::text[]))
                          or (i.kind in ('linkedin_slug', 'linkedin_member')
-                             and i.value_norm = any(${[...slugs, ...members]}::text[])))))
+                             and i.value_norm = any(${[...slugs, ...members2]}::text[])))))
        order by p.merged_into is null desc, p.id`;
     const idx = indexKnown(rows);
     const gr = rows.length ? await g() : void 0;
@@ -29657,9 +29746,9 @@ var idsSchema = z.looseObject({
     })
   ).default([])
 });
-function mediaOf(list12) {
+function mediaOf(list13) {
   const out = [];
-  for (const a of list12 ?? []) {
+  for (const a of list13 ?? []) {
     if (a.unavailable || a.sticker) continue;
     const t = (a.type ?? "").toLowerCase();
     const video = t === "video" || t === "vid";
@@ -30524,12 +30613,12 @@ async function refresh2(ctx) {
   const now = ctx.now();
   const shownBefore = new Date(now.getTime() - SHOWN_FOR_DAYS * 864e5);
   const dayAgo = new Date(now.getTime() - 864e5);
-  const knownOf = async (members, slugs) => {
-    if (!members.length && !slugs.length) return /* @__PURE__ */ new Set();
+  const knownOf = async (members2, slugs) => {
+    if (!members2.length && !slugs.length) return /* @__PURE__ */ new Set();
     const rows = await db2.sql`
       select linkedin_member_id as m, lower(linkedin_slug) as s from orbit.people
        where user_id = ${userId}::uuid and deleted_at is null
-         and (linkedin_member_id = any(${members}::text[]) or lower(linkedin_slug) = any(${slugs}::text[]))`;
+         and (linkedin_member_id = any(${members2}::text[]) or lower(linkedin_slug) = any(${slugs}::text[]))`;
     const out = /* @__PURE__ */ new Set();
     for (const r of rows) {
       if (r.m) out.add(`m:${r.m}`);
@@ -31205,12 +31294,14 @@ async function settleCard(db2, userId, dedupeKey, status4, now) {
 // supabase/functions/orbit-api/routes/friends.ts
 var INVITES_PER_DAY = 20;
 var ASKS_PER_DAY_PER_FRIEND = 10;
+var ASKS_PER_DAY_PER_CLASSMATE = 3;
+var ASKS_PER_DAY_TO_CLASSMATES = 10;
 var INVITE_DAYS = 14;
 var SHARES_PAGE = 50;
 var PREVIEW_PAGE_MAX = 200;
 var MODES = ["all", "companies", "none"];
 var DAY_MS4 = 864e5;
-var forbidden = () => new HttpError(403, "forbidden", "not a friend who shares with you");
+var forbidden = () => new HttpError(403, "forbidden", "not a friend or a classmate who shares with you");
 function modeOf(b, required = true) {
   const m = b.mode;
   if (m === void 0 && !required) return void 0;
@@ -31309,11 +31400,15 @@ async function friendViews(db2, me2, rows, targets, known) {
     select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
      where friendship_id = any(${rows.map((f2) => f2.id)}::uuid[])`;
   const setting = (friendshipId, owner2) => settings5.find((x) => x.friendship_id === friendshipId && x.owner_user_id === owner2);
+  const classmates = new Set(
+    (await sharingFriends(db2, me2)).filter((x) => x.group && x.friendshipId).map((x) => x.userId)
+  );
   const friends = [];
   for (const f2 of rows) {
     const other = users.get(otherOf(f2));
     if (!other) continue;
     const theirs = setting(f2.id, other.id);
+    const classmate = classmates.has(other.id);
     friends.push({
       row: f2,
       other,
@@ -31321,8 +31416,8 @@ async function friendViews(db2, me2, rows, targets, known) {
       userId: other.id,
       name: nameOf(other),
       firstName: firstOf(other),
-      mode: theirs?.mode ?? "none",
-      domains: theirs?.company_domains ?? []
+      mode: classmate ? "all" : theirs?.mode ?? "none",
+      domains: classmate ? [] : theirs?.company_domains ?? []
     });
   }
   const counts2 = await shareCounts(db2, friends, targets);
@@ -31333,10 +31428,10 @@ async function friendViews(db2, me2, rows, targets, known) {
   const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
   return friends.map((friend) => {
     const c = counts2.get(friend.userId) ?? { visible: 0, close: 0, at: /* @__PURE__ */ new Map() };
-    const mine = setting(friend.friendshipId, me2);
+    const mine = setting(friend.row.id, me2);
     const importing = importRunning(accounts.filter((a) => a.user_id === friend.userId));
     return {
-      friendshipId: friend.friendshipId,
+      friendshipId: friend.row.id,
       userId: friend.userId,
       name: friend.name,
       school: friend.other.school,
@@ -31876,7 +31971,8 @@ async function askViews(db2, rows) {
     const t = target.get(r.target_person_id);
     return {
       id: r.id,
-      friendshipId: r.friendship_id,
+      friendshipId: r.friendship_id ?? "",
+      ...!r.friendship_id && schoolGroup(r.group_slug) ? { group: schoolGroup(r.group_slug).short } : {},
       askerUserId: r.asker_user_id,
       askerName: name(r.asker_user_id),
       friendUserId: r.friend_user_id,
@@ -31896,7 +31992,7 @@ async function askViews(db2, rows) {
 async function askView(db2, r) {
   return (await askViews(db2, [r]))[0];
 }
-var ASK_COLUMNS = "id, friendship_id, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id";
+var ASK_COLUMNS = "id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id";
 async function listAsks(ctx) {
   const db2 = ctx.db;
   const me2 = ctx.userId;
@@ -31924,25 +32020,53 @@ async function ask(ctx) {
   const note2 = text3(b, "note", 1200);
   const friend = await friendFor(db2, me2, friendUserId);
   const target = (await sharesPage(db2, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
-  if (!target) throw new HttpError(404, "not_found", "that person is not one your friend shares");
+  if (!target) throw new HttpError(404, "not_found", "that person is not one they share with you");
+  const since2 = new Date(now.getTime() - DAY_MS4);
   const [today] = await db2.sql`
     select count(*)::int as n from orbit.friend_intro_asks
-     where friendship_id = ${friend.friendshipId}::uuid and asker_user_id = ${me2}::uuid
-       and created_at > ${new Date(now.getTime() - DAY_MS4)}::timestamptz`;
-  if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
-    throw new HttpError(429, "rate_limited", `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
+     where asker_user_id = ${me2}::uuid and friend_user_id = ${friendUserId}::uuid
+       and created_at > ${since2}::timestamptz`;
+  if (friend.friendshipId) {
+    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
+      throw new HttpError(429, "rate_limited", `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
+  } else {
+    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_CLASSMATE)
+      throw new HttpError(
+        429,
+        "rate_limited",
+        `You asked ${friend.firstName} ${ASKS_PER_DAY_PER_CLASSMATE} times today. Ask again tomorrow, or add them as a friend.`
+      );
+    const [all] = await db2.sql`
+      select count(*)::int as n from orbit.friend_intro_asks
+       where asker_user_id = ${me2}::uuid and friendship_id is null and created_at > ${since2}::timestamptz`;
+    if ((all?.n ?? 0) >= ASKS_PER_DAY_TO_CLASSMATES)
+      throw new HttpError(
+        429,
+        "rate_limited",
+        `That is ${ASKS_PER_DAY_TO_CLASSMATES} asks to classmates today. Ask again tomorrow.`
+      );
+  }
   const [open] = await db2.sql`
     select id from orbit.friend_intro_asks
-     where friendship_id = ${friend.friendshipId}::uuid and asker_user_id = ${me2}::uuid
+     where asker_user_id = ${me2}::uuid and friend_user_id = ${friendUserId}::uuid
        and target_person_id = ${targetPersonId}::uuid and status = 'asked'`;
   if (open)
     throw new HttpError(409, "already_asked", "you already asked for this intro; it is waiting on them");
   const match = (await matchShares(db2, me2, [target])).get(target.person_id) ?? null;
   const [row] = await db2.query(
-    `insert into orbit.friend_intro_asks (friendship_id, asker_user_id, friend_user_id, target_person_id, asker_person_id,
-                                          note, status, created_at)
-     values ($1, $2, $3, $4, $5, $6, 'asked', $7) returning ${ASK_COLUMNS}`,
-    [friend.friendshipId, me2, friendUserId, targetPersonId, match, note2, now]
+    `insert into orbit.friend_intro_asks (friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id,
+                                          asker_person_id, note, status, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, 'asked', $8) returning ${ASK_COLUMNS}`,
+    [
+      friend.friendshipId,
+      friend.friendshipId ? null : friend.group?.slug ?? null,
+      me2,
+      friendUserId,
+      targetPersonId,
+      match,
+      note2,
+      now
+    ]
   );
   await logAudit(ctx, "friends.ask", "friend_intro_asks", row.id, { friendUserId });
   await settleCard(db2, me2, `friend_ask:${friendUserId}:${targetPersonId}`, "done", now);
@@ -32504,6 +32628,244 @@ var goalRoutes = {
   "/goals/upsert": { method: "POST", auth: true, run: goalsUpsert },
   "/goals/archive": { method: "POST", auth: true, run: goalsArchive },
   "/goals/infer": { method: "POST", auth: true, run: goalsInfer }
+};
+
+// supabase/functions/orbit-api/routes/groups.ts
+var GROUP_FACES = 5;
+var GROUP_MEMBERS_MAX = 200;
+var LINKEDIN_RECHECK_MS = 10 * 6e4;
+function defOf(b) {
+  const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
+  if (!def) throw badRequest("slug is berkeley or stanford");
+  return def;
+}
+var NOT_BLOCKED = `not exists (select 1 from orbit.friendships x
+                      where x.status = 'blocked' and ((x.a = u.id and x.b = $1::uuid) or (x.b = u.id and x.a = $1::uuid)))`;
+async function accountEmails(db2, userId) {
+  const rows = await db2.sql`
+    select email from orbit.users where id = ${userId}::uuid and deleted_at is null
+    union
+    select email from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+  return rows.map((r) => r.email ?? "").filter(Boolean);
+}
+async function linkedinAccount2(db2, userId) {
+  const [a] = await db2.sql`
+    select external_account_id from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'
+       and external_account_id is not null
+     order by created_at limit 1`;
+  return a?.external_account_id ?? void 0;
+}
+async function linkedinLists(ctx, accountId, def) {
+  const unipile = ctx.services().unipile;
+  if (!unipile.configured) return "unchecked";
+  const [self] = await ctx.db.sql`
+    select linkedin_member_id, linkedin_slug from orbit.people
+     where user_id = ${ctx.userId}::uuid and is_self and deleted_at is null
+     order by updated_at desc limit 1`;
+  let id = self?.linkedin_member_id ?? self?.linkedin_slug ?? void 0;
+  if (!id) {
+    const me2 = await unipile.me(accountId);
+    const v = me2.ok ? me2.value : {};
+    id = typeof v.provider_id === "string" && v.provider_id || typeof v.public_identifier === "string" && v.public_identifier || void 0;
+  }
+  if (!id) return "unchecked";
+  const r = await unipile.profile(accountId, id, { sections: ["education"], own: true });
+  if (!r.ok) return "unchecked";
+  const schools = (r.value.education ?? []).map((e) => e.school ?? "");
+  if (schools.some((s) => schoolGroupFor(s)?.slug === def.slug)) return "yes";
+  if (r.value.throttled_sections?.some((s) => /education/i.test(s))) return "unchecked";
+  return "no";
+}
+async function groupViews(db2, me2) {
+  const [mine, sizes, people, emails, li, [user]] = await Promise.all([
+    db2.sql`
+      select group_slug, status, verified_by, checked_at from orbit.group_members where user_id = ${me2}::uuid`,
+    db2.sql`
+      select g.group_slug, count(*)::int as n from orbit.group_members g
+        join orbit.users u on u.id = g.user_id and u.deleted_at is null
+       where g.status = 'member' group by g.group_slug`,
+    // what joining lets the student search: the other members' shared people, counted on the projection's own key
+    db2.sql`
+      select g.group_slug, count(*)::int as n from orbit.group_members g
+        join orbit.friend_shares s on s.owner_user_id = g.user_id
+       where g.status = 'member' and g.user_id <> ${me2}::uuid group by g.group_slug`,
+    accountEmails(db2, me2),
+    linkedinAccount2(db2, me2),
+    db2.sql`select school from orbit.users where id = ${me2}::uuid`
+  ]);
+  const profileGroup = schoolGroupFor(user?.school)?.slug;
+  const views = [];
+  for (const def of SCHOOL_GROUPS) {
+    const row = mine.find((r) => r.group_slug === def.slug);
+    const joined = row?.status === "member";
+    const byEmail = emails.some((e) => emailInSchoolGroup(e, def));
+    const yours = joined || byEmail || profileGroup === def.slug;
+    const faces = yours ? await db2.query(
+      `select u.id, u.email, u.full_name, u.first_name, u.avatar_url from orbit.group_members g
+             join orbit.users u on u.id = g.user_id and u.deleted_at is null
+            where g.group_slug = $2 and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED}
+            order by (u.avatar_url is null), g.joined_at limit ${GROUP_FACES}`,
+      [me2, def.slug]
+    ) : [];
+    views.push({
+      slug: def.slug,
+      name: def.name,
+      short: def.short,
+      joined,
+      ...joined && row?.verified_by ? { verifiedBy: row.verified_by } : {},
+      members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
+      people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
+      faces: faces.map((f2) => ({ userId: f2.id, name: nameOf(f2), avatarUrl: f2.avatar_url })),
+      proof: byEmail ? "email" : li ? "linkedin" : "none",
+      yours
+    });
+  }
+  const rank2 = (g) => g.joined ? 0 : g.yours ? 1 : 2;
+  return views.sort((a, b) => rank2(a) - rank2(b));
+}
+async function groupView(db2, me2, def) {
+  return (await groupViews(db2, me2)).find((g) => g.slug === def.slug);
+}
+async function list6(ctx) {
+  const out = { groups: await groupViews(ctx.db, ctx.userId) };
+  return json(200, out);
+}
+var refusal = (code, message, status4 = 403) => new HttpError(status4, code, message);
+async function join(ctx) {
+  const def = defOf(await body(ctx));
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const [row] = await db2.sql`
+    select group_slug, status, verified_by, checked_at from orbit.group_members
+     where group_slug = ${def.slug} and user_id = ${me2}::uuid`;
+  if (row?.status === "member") {
+    const same = { group: await groupView(db2, me2, def) };
+    return json(200, same);
+  }
+  const domain = def.emailDomains[0];
+  const notListed = () => refusal(
+    "not_listed",
+    `Your LinkedIn does not list ${def.name} under Education. Add it there, or connect your ${domain} Google account in Settings, then join.`
+  );
+  let by;
+  if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
+  else {
+    const account = await linkedinAccount2(db2, me2);
+    if (!account)
+      throw refusal(
+        "needs_proof",
+        `This group is for ${def.name} students and alumni. Connect LinkedIn, or your ${domain} Google account, in Settings, then join.`
+      );
+    if (row?.status === "refused" && now.getTime() - new Date(row.checked_at).getTime() < LINKEDIN_RECHECK_MS)
+      throw notListed();
+    const listed = await linkedinLists(ctx, account, def);
+    if (listed === "unchecked")
+      throw refusal(
+        "unchecked",
+        `Orbit could not read your LinkedIn just now. Try again in a minute, or connect your ${domain} Google account in Settings.`,
+        503
+      );
+    if (listed === "no") {
+      await db2.sql`
+        insert into orbit.group_members (group_slug, user_id, status, checked_at)
+        values (${def.slug}, ${me2}::uuid, 'refused', ${now}::timestamptz)
+        on conflict (group_slug, user_id) do update set status = 'refused', verified_by = null,
+          checked_at = excluded.checked_at`;
+      throw notListed();
+    }
+    by = "linkedin";
+  }
+  await db2.sql`
+    insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at, checked_at)
+    values (${def.slug}, ${me2}::uuid, 'member', ${by}, ${now}::timestamptz, ${now}::timestamptz)
+    on conflict (group_slug, user_id) do update set status = 'member', verified_by = excluded.verified_by,
+      joined_at = excluded.joined_at, left_at = null, checked_at = excluded.checked_at`;
+  await ctx.services().queue.enqueue({
+    kind: "friend_shares_refresh",
+    userId: me2,
+    payload: {},
+    dedupeKey: shareRefreshKey(me2, now, `group:${def.slug}`)
+  }).catch(() => void 0);
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${me2}::uuid, 'user', 'groups.join', 'group_members', ${def.slug}, ${{ by }}::jsonb)`;
+  const out = { group: await groupView(db2, me2, def) };
+  return json(200, out);
+}
+async function leave(ctx) {
+  const def = defOf(await body(ctx));
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const left = await db2.begin(async (tx) => {
+    const r = await tx.sql`
+      update orbit.group_members set status = 'left', left_at = ${now}::timestamptz
+       where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member' returning user_id`;
+    if (r.length)
+      await tx.sql`
+        update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
+         where group_slug = ${def.slug} and friendship_id is null and status = 'asked'
+           and (asker_user_id = ${me2}::uuid or friend_user_id = ${me2}::uuid)`;
+    return r.length > 0;
+  });
+  if (left)
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${me2}::uuid, 'user', 'groups.leave', 'group_members', ${def.slug}, '{}'::jsonb)`;
+  const out = { group: await groupView(db2, me2, def) };
+  return json(200, out);
+}
+async function members(ctx) {
+  const def = defOf(await body(ctx));
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const [mine] = await db2.sql`
+    select true as ok from orbit.group_members
+     where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member'`;
+  if (!mine) throw refusal("not_a_member", `Join ${def.name} to see who is in it.`);
+  const rows = await db2.query(
+    `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
+            (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
+            exists (select 1 from orbit.friendships f
+                     where f.status = 'active' and ((f.a = u.id and f.b = $1::uuid)
+                                                 or (f.b = u.id and f.a = $1::uuid))) as is_friend,
+            (count(*) over ())::int as total
+       from orbit.group_members g
+       join orbit.users u on u.id = g.user_id and u.deleted_at is null
+      where g.group_slug = $2 and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED}
+      order by shares desc, u.full_name nulls last, u.id
+      limit ${GROUP_MEMBERS_MAX}`,
+    [me2, def.slug]
+  );
+  const links = await friendLinks(
+    db2,
+    me2,
+    rows.map((r) => r.id)
+  );
+  const out = {
+    slug: def.slug,
+    members: rows.map(
+      (r) => ({
+        userId: r.id,
+        name: nameOf(r),
+        avatarUrl: r.avatar_url,
+        gradYear: r.grad_year,
+        shares: r.shares,
+        isFriend: r.is_friend,
+        ...links.get(r.id) ?? {}
+      })
+    ),
+    total: rows[0]?.total ?? 0
+  };
+  return json(200, out);
+}
+var groupRoutes = {
+  "/friends/groups": { method: "GET|POST", auth: true, run: list6 },
+  "/friends/groups/join": { method: "POST", auth: true, run: join },
+  "/friends/groups/leave": { method: "POST", auth: true, run: leave },
+  "/friends/groups/members": { method: "POST", auth: true, run: members }
 };
 
 // supabase/functions/_shared/warmup/shape.ts
@@ -33114,7 +33476,7 @@ async function listInbox(deps2, userId, body3) {
 }
 
 // supabase/functions/orbit-api/routes/inbox.ts
-async function list6(ctx) {
+async function list7(ctx) {
   const b = await body(ctx, true);
   const userId = ctx.userId;
   const [g] = await ctx.db.sql`
@@ -33132,7 +33494,7 @@ async function list6(ctx) {
   return json(200, out);
 }
 var inboxRoutes = {
-  "/inbox/list": { method: "POST", auth: true, run: list6 }
+  "/inbox/list": { method: "POST", auth: true, run: list7 }
 };
 
 // supabase/functions/orbit-api/routes/membership.ts
@@ -33254,7 +33616,7 @@ async function add2(ctx) {
   );
   return json(200, r);
 }
-async function list7(ctx) {
+async function list8(ctx) {
   const b = await body(ctx, true);
   return json(200, { memories: await listMemories(ctx.db, ctx.userId, optUuid(b, "personId")) });
 }
@@ -33318,7 +33680,7 @@ async function extract(ctx) {
 var memoryRoutes = {
   "/memory/search": { method: "POST", auth: true, run: search2 },
   "/memory/add": { method: "POST", auth: true, run: add2 },
-  "/memory/list": { method: "POST", auth: true, run: list7 },
+  "/memory/list": { method: "POST", auth: true, run: list8 },
   "/memory/forget": { method: "POST", auth: true, run: forget },
   "/memory/extract": { method: "POST", auth: true, run: extract }
 };
@@ -34014,7 +34376,7 @@ async function answerReply(s, userId, req) {
 }
 
 // supabase/functions/orbit-api/routes/replies.ts
-async function list8(ctx) {
+async function list9(ctx) {
   const src = await sourcesFor(ctx.db, ctx.userId, ctx.offered);
   return json(200, { replies: await listReplies(ctx.db, ctx.userId, ctx.now(), src) });
 }
@@ -34033,7 +34395,7 @@ async function answer(ctx) {
   return json(200, { draft: toServerDraft(r.draft) });
 }
 var replyRoutes = {
-  "/replies/list": { method: "POST", auth: true, run: list8 },
+  "/replies/list": { method: "POST", auth: true, run: list9 },
   "/replies/draft": { method: "POST", auth: true, run: draft },
   "/replies/answer": { method: "POST", auth: true, run: answer }
 };
@@ -34500,17 +34862,17 @@ var TABLE2 = {
   autocad: ["AutoCAD"],
   labview: ["LabVIEW"]
 };
-var fold3 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+var fold4 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 var ALIAS = /* @__PURE__ */ new Map();
 for (const [key2, names] of Object.entries(TABLE2)) {
-  ALIAS.set(fold3(key2), key2);
-  for (const n of names) ALIAS.set(fold3(n), key2);
+  ALIAS.set(fold4(key2), key2);
+  for (const n of names) ALIAS.set(fold4(n), key2);
 }
 function knownSkillSpellings() {
   return Object.entries(TABLE2);
 }
 function canonicalSkill(name) {
-  const f2 = fold3(name).replace(/[.,;:]+$/, "");
+  const f2 = fold4(name).replace(/[.,;:]+$/, "");
   return ALIAS.get(f2) ?? ALIAS.get(f2.replace(/\.js$/, "")) ?? f2;
 }
 function knownSkill(name) {
@@ -35151,9 +35513,9 @@ function buildPlaceIndex(data) {
   const cities = /* @__PURE__ */ new Map();
   for (const row of data.cities) {
     const [name, region, cc, metro] = row.split("|");
-    let list12 = cities.get(name);
-    if (!list12) cities.set(name, list12 = []);
-    list12.push({ region, cc, metro });
+    let list13 = cities.get(name);
+    if (!list13) cities.set(name, list13 = []);
+    list13.push({ region, cc, metro });
   }
   const countryOf = (t) => countryByName.get(t);
   function read2(location) {
@@ -36051,7 +36413,7 @@ var MORE2 = {
   hindi: ["Hindi"],
   arabic: ["Arabic"]
 };
-var fold4 = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
+var fold5 = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
 var EVERYDAY = /* @__PURE__ */ new Set(["C", "R", "Go", "Spring", "Sheets"]);
 var CAPITAL = new Set(
   [
@@ -36091,7 +36453,7 @@ function build() {
     for (const sp of spellings) {
       const s = sp.trim();
       if (!s) continue;
-      const f2 = fold4(s);
+      const f2 = fold5(s);
       if (/^[A-Za-z]{1,2}$/.test(s)) {
         if (!keyOf2.has(`=${s}`)) keyOf2.set(`=${s}`, key2);
         continue;
@@ -36113,7 +36475,7 @@ var vocab = () => vocabulary ??= build();
 function skillKey(name) {
   const key2 = canonicalSkill(name);
   const v = vocab();
-  return v.keyOf.get(fold4(name)) ?? v.keyOf.get(`=${name.trim()}`) ?? v.keyOf.get(key2) ?? key2;
+  return v.keyOf.get(fold5(name)) ?? v.keyOf.get(`=${name.trim()}`) ?? v.keyOf.get(key2) ?? key2;
 }
 function skillKeyName(key2) {
   return vocab().shown.get(key2) ?? key2;
@@ -45030,8 +45392,8 @@ async function intake(l, o) {
   if (!lang && languageOf(title, text6) === "other") return void 0;
   const placeList = splitPlaces(l.locations ?? []);
   const meta2 = l.meta ?? {};
-  const list12 = metaStr(meta2, "list");
-  const level = roleLevel(title) ?? l.level ?? (text6 ? roleLevel(title, text6) : void 0) ?? (list12 === "newgrad" ? "entry" : void 0);
+  const list13 = metaStr(meta2, "list");
+  const level = roleLevel(title) ?? l.level ?? (text6 ? roleLevel(title, text6) : void 0) ?? (list13 === "newgrad" ? "entry" : void 0);
   const employment = employmentOf(
     title,
     text6,
@@ -47051,11 +47413,11 @@ function requirementsOfText(text6) {
 }
 function requirementsOfSections(s) {
   const out = [];
-  for (const [list12, need] of [
+  for (const [list13, need] of [
     [s.ask, "must"],
     [s.nice, "nice"]
   ])
-    for (const line of list12) for (const r of requirementsOfLine(line, need)) out.push(r);
+    for (const line of list13) for (const r of requirementsOfLine(line, need)) out.push(r);
   const seen = /* @__PURE__ */ new Set();
   return out.filter((r) => {
     const k = `${r.kind}|${r.name.toLowerCase()}`;
@@ -47795,7 +48157,7 @@ async function more2(s, deps2, userId, searchId) {
   });
   return out.unread.length ? { ...res, done: true } : res;
 }
-async function list9(s, userId, view2 = "matches", o = {}) {
+async function list10(s, userId, view2 = "matches", o = {}) {
   rolePlacesReady();
   const stored2 = await confirmedProfile(s.db, userId);
   const latest2 = await latestSearch(s.db, userId);
@@ -48598,7 +48960,7 @@ async function listRoute(ctx) {
   const filter = view2 === "matches" ? filterOf(b.filter) : void 0;
   return json(
     200,
-    await list9(ctx.services(), ctx.userId, view2, { rest: b.rest === true, ...filter ? { filter } : {} })
+    await list10(ctx.services(), ctx.userId, view2, { rest: b.rest === true, ...filter ? { filter } : {} })
   );
 }
 async function score(ctx) {
@@ -50787,7 +51149,7 @@ async function afterRequest(s, userId, chatId, now) {
 }
 
 // supabase/functions/orbit-api/routes/source.ts
-var list10 = (v, key2) => {
+var list11 = (v, key2) => {
   if (v === void 0) return void 0;
   if (!Array.isArray(v) || v.length > 25 || !v.every((x) => typeof x === "string" && x.length <= 200))
     throw badRequest(`filters.${key2} must be a list of short strings`);
@@ -50833,14 +51195,14 @@ async function search4(ctx) {
     query: typeof b.query === "string" ? b.query : void 0,
     homeCity: typeof b.homeCity === "string" && b.homeCity.length <= 80 ? b.homeCity : void 0,
     filters: {
-      organizations: list10(f2.organizations, "organizations"),
-      titles: list10(f2.titles, "titles"),
-      locations: list10(f2.locations, "locations"),
-      schools: list10(f2.schools, "schools"),
-      seniority: list10(f2.seniority, "seniority"),
-      keywords: list10(f2.keywords, "keywords"),
-      currentOrganizations: list10(f2.currentOrganizations, "currentOrganizations"),
-      everOrganizations: list10(f2.everOrganizations, "everOrganizations"),
+      organizations: list11(f2.organizations, "organizations"),
+      titles: list11(f2.titles, "titles"),
+      locations: list11(f2.locations, "locations"),
+      schools: list11(f2.schools, "schools"),
+      seniority: list11(f2.seniority, "seniority"),
+      keywords: list11(f2.keywords, "keywords"),
+      currentOrganizations: list11(f2.currentOrganizations, "currentOrganizations"),
+      everOrganizations: list11(f2.everOrganizations, "everOrganizations"),
       needs: needsOf(f2.needs)
     },
     limit: typeof b.limit === "number" ? b.limit : void 0,
@@ -50904,7 +51266,7 @@ var sourceRoutes = {
 };
 
 // supabase/functions/orbit-api/routes/sources.ts
-async function list11(ctx) {
+async function list12(ctx) {
   const offered3 = await offeredNow(ctx.db, ctx.offered);
   const rows = offered3.length ? await ctx.db.sql`
         select source, state, off_since, share_follows from orbit.source_states
@@ -50946,7 +51308,7 @@ async function put(ctx, raw) {
   return json(200, { ok: true, state: r.state });
 }
 var sourcesRoutes = {
-  "/sources": { method: "GET", auth: true, run: list11 }
+  "/sources": { method: "GET", auth: true, run: list12 }
 };
 function sourcesPatternRoute(path) {
   const m = /^\/sources\/([a-z]{1,20})$/i.exec(path);
@@ -52146,13 +52508,13 @@ async function upload(ctx) {
       throw new HttpError(404, "not_found", "a personId is not one of your people");
     const merged2 = /* @__PURE__ */ new Map();
     for (const r of rows) merged2.set(`${r.person}|${r.day}`, r);
-    const list12 = [...merged2.values()];
-    if (list12.length)
+    const list13 = [...merged2.values()];
+    if (list13.length)
       await tx.sql`
         insert into orbit.text_days (user_id, person_id, day, in_count, out_count, group_size, words)
         select ${userId}::uuid, (r ->> 'person')::uuid, (r ->> 'day')::date, (r ->> 'in')::int, (r ->> 'out')::int,
                (r ->> 'group')::int, (r ->> 'words')::boolean
-          from jsonb_array_elements(${JSON.stringify(list12)}::jsonb) r
+          from jsonb_array_elements(${JSON.stringify(list13)}::jsonb) r
         on conflict (user_id, person_id, day) do update set
           in_count = excluded.in_count, out_count = excluded.out_count, group_size = excluded.group_size,
           words = excluded.words
@@ -52161,8 +52523,8 @@ async function upload(ctx) {
     await tx.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'user', 'texts.days', 'text_days', 'imessage',
-              ${{ days: list12.length, people: people.length, created }}::jsonb)`;
-    return { byRef, created, list: list12 };
+              ${{ days: list13.length, people: people.length, created }}::jsonb)`;
+    return { byRef, created, list: list13 };
   });
   const touched = [...new Set(out.list.map((r) => r.person))];
   if (touched.length)
@@ -53341,6 +53703,7 @@ var ROUTES = {
   ...cadenceRoutes,
   ...friendRoutes,
   ...friendDiscoverRoutes,
+  ...groupRoutes,
   ...voiceRoutes,
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,
