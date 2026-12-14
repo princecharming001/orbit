@@ -56,6 +56,7 @@ import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
 import { goalRoutes } from './routes/goals.ts';
 import { GOOGLE_ACCOUNT_ROUTES } from './routes/googleAccounts.ts';
+import { groupRoutes } from './routes/groups.ts';
 import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
 import { INTEGRATION_ROUTES } from './routes/integrations.ts';
@@ -233,6 +234,7 @@ const ROUTES: Record<string, Route> = {
   ...cadenceRoutes,
   ...friendRoutes,
   ...friendDiscoverRoutes,
+  ...groupRoutes,
   ...voiceRoutes,
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,

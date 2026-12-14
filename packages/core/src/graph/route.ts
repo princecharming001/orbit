@@ -201,7 +201,7 @@ export interface WarmHop {
    * the friend's closeness word was built from (LinkedIn, or what the friend said themselves), and `personId`, the
    * friend's own row for the person reached: what an ask to the friend names.
    */
-  via?: { kind: 'friend'; userId: string; name: string; personId?: string };
+  via?: { kind: 'friend'; userId: string; name: string; personId?: string; group?: string };
   /** every hop after the first: how well the two know each other (plan 21 §3.7) */
   band?: HopBand;
   /** the pair's evidence has gone quiet (no new sign in eight times its usual gap) */

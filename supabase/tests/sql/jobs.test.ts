@@ -331,6 +331,8 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.action_dismissals (user_id, person_id, action_key, kind) values ('${u}', '${p2}', 'first:${p2}', 'email');
       insert into orbit.chat_feedback (user_id, conversation_id, turn_id, rating, context)
         values ('${u}', 'conv_1', 'toolu_1', -1, '{"question":"who do I know at Stripe"}');
+      insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at)
+        values ('berkeley', '${u}', 'member', 'email', now());
     `);
     // what is kept outside the tables with a user_id column (launch audit item 11): the chat's spend and usage under
     // `user:<uuid>`, the sign-in link of the student's own Unipile account, the friend tables, the launch switches,

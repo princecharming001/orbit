@@ -13,6 +13,7 @@ import type { CloseToEntry } from '../graph/closeTo';
 import type { WarmPath } from '../graph/route';
 import type { OwnWords } from '../ownWords';
 import type { TieBand } from '../scoring/tieScore';
+import type { SchoolGroupSlug } from '../text/schoolGroups';
 import type { Dossier, Goal, GoalKind, MessageKind, StyleCard } from '../types';
 
 export type ApiChannel = 'gmail' | 'linkedin';
@@ -1146,10 +1147,73 @@ export interface FriendRoutesResponse {
   friends: number;
 }
 
+// ---- school groups ------------------------------------------------------------------------------------------------
+
+/** One person in a school group, as another member sees them. */
+export interface SchoolGroupMember {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  gradYear: number | null;
+  /** how many people they share with the group */
+  shares: number;
+  /** already a friend of the viewer on Orbit */
+  isFriend: boolean;
+  /** the viewer's own record of them, which their name opens */
+  personId?: string;
+  /** their LinkedIn, which their name opens when there is no record */
+  linkedinUrl?: string;
+}
+
+/** A school group as the Friends tab shows it to one student. */
+export interface SchoolGroup {
+  slug: SchoolGroupSlug;
+  /** "UC Berkeley" */
+  name: string;
+  /** "Berkeley" */
+  short: string;
+  joined: boolean;
+  /** how the student proved they are at the school, once they joined */
+  verifiedBy?: 'email' | 'linkedin';
+  /** how many students are in it, the viewer included once they joined */
+  members: number;
+  /** how many people the other members share: what joining lets the student search */
+  people: number;
+  /** a few members for the card; empty for a school that is not the viewer's */
+  faces: { userId: string; name: string; avatarUrl: string | null }[];
+  /**
+   * What Join can rest on: a school address already on the account, the student's LinkedIn (asked when they join),
+   * or neither yet.
+   */
+  proof: 'email' | 'linkedin' | 'none';
+  /** the school on the student's profile is this one */
+  yours: boolean;
+}
+/** GET|POST /friends/groups */
+export interface SchoolGroupsResponse {
+  groups: SchoolGroup[];
+}
+/** POST /friends/groups/join { slug } and POST /friends/groups/leave { slug } */
+export interface SchoolGroupRequest {
+  slug: SchoolGroupSlug;
+}
+export interface SchoolGroupResponse {
+  group: SchoolGroup;
+}
+/** POST /friends/groups/members { slug }: the members, for a member */
+export interface SchoolGroupMembersResponse {
+  slug: SchoolGroupSlug;
+  members: SchoolGroupMember[];
+  total: number;
+}
+
 /** An intro asked of a friend (plan 29 A4): the friend forwards or declines; the target is never written to directly. */
 export interface FriendIntroAsk {
   id: string;
+  /** the friendship the ask runs through; empty when it was asked of a classmate in a school group */
   friendshipId: string;
+  /** the school group the two share, when the ask runs through one: "Berkeley" */
+  group?: string;
   askerUserId: string;
   askerName: string;
   friendUserId: string;
@@ -1356,6 +1420,11 @@ export const API_ROUTES = [
   '/friends/search',
   '/friends/request',
   '/friends/link',
+  // school groups
+  '/friends/groups',
+  '/friends/groups/join',
+  '/friends/groups/leave',
+  '/friends/groups/members',
   // plan 29 Part B: replies and voice
   '/replies/answer',
   '/voice',

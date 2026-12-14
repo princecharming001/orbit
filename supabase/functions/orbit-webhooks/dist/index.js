@@ -3826,6 +3826,13 @@ function messageHash(m) {
   return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
 
+// packages/core/src/text/schoolGroups.ts
+var SCHOOL_GROUPS = [
+  { slug: "berkeley", name: "UC Berkeley", short: "Berkeley", emailDomains: ["berkeley.edu"] },
+  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] }
+];
+var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
+
 // apps/web/src/zod.ts
 import { z as z2 } from "npm:zod@3.25.76/v4";
 z2.config({ jitless: true });

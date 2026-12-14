@@ -48,6 +48,7 @@ import type {
   FriendsSettingsResponse,
 } from '@orbit/core/server/api';
 import { normalizeEmail } from '@orbit/core/text/normalize';
+import { schoolGroup } from '@orbit/core/text/schoolGroups';
 import { toServerDraft } from '../../_shared/compose/drafts.ts';
 import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
@@ -77,6 +78,10 @@ import { body, optUuid, text, uuid } from './body.ts';
 
 export const INVITES_PER_DAY = 20;
 export const ASKS_PER_DAY_PER_FRIEND = 10;
+/** A classmate in a school group who is not a friend is asked less: they did not choose the asker. */
+export const ASKS_PER_DAY_PER_CLASSMATE = 3;
+/** And the asker has this many such asks a day in all. */
+export const ASKS_PER_DAY_TO_CLASSMATES = 10;
 export const INVITE_DAYS = 14;
 export const SHARES_PAGE = 50;
 /** The most rows one page of the student's own preview holds. */
@@ -84,7 +89,7 @@ export const PREVIEW_PAGE_MAX = 200;
 const MODES: FriendShareMode[] = ['all', 'companies', 'none'];
 const DAY_MS = 86_400_000;
 
-const forbidden = () => new HttpError(403, 'forbidden', 'not a friend who shares with you');
+const forbidden = () => new HttpError(403, 'forbidden', 'not a friend or a classmate who shares with you');
 
 function modeOf(b: Record<string, unknown>, required = true): FriendShareMode | undefined {
   const m = b.mode;
@@ -188,7 +193,11 @@ type Links = { personId?: string; linkedinUrl?: string };
  * Where each of these people's names leads: the student's own record of them (matched by their address), else their
  * LinkedIn. One statement for all of them.
  */
-async function friendLinks(db: Db, me: string, otherIds: readonly string[]): Promise<Map<string, Links>> {
+export async function friendLinks(
+  db: Db,
+  me: string,
+  otherIds: readonly string[],
+): Promise<Map<string, Links>> {
   const out = new Map<string, Links>();
   if (!otherIds.length) return out;
   const rows = await db.sql<{ other: string; person_id: string | null; linkedin_url: string | null }>`
@@ -249,12 +258,18 @@ async function friendViews(
      where friendship_id = any(${rows.map((f) => f.id)}::uuid[])`;
   const setting = (friendshipId: string, owner: string) =>
     settings.find((x) => x.friendship_id === friendshipId && x.owner_user_id === owner);
+  // a friend who is also in one of the student's school groups shares everyone with its members, the student among
+  // them, whatever the friendship itself says
+  const classmates = new Set(
+    (await sharingFriends(db, me)).filter((x) => x.group && x.friendshipId).map((x) => x.userId),
+  );
   const friends: (SharingFriend & { row: FriendshipRow; other: UserLite })[] = [];
   for (const f of rows) {
     const other = users.get(otherOf(f));
     // an account that is gone has no friendship left to list
     if (!other) continue;
     const theirs = setting(f.id, other.id);
+    const classmate = classmates.has(other.id);
     friends.push({
       row: f,
       other,
@@ -262,8 +277,8 @@ async function friendViews(
       userId: other.id,
       name: nameOf(other),
       firstName: firstOf(other),
-      mode: theirs?.mode ?? 'none',
-      domains: theirs?.company_domains ?? [],
+      mode: classmate ? 'all' : (theirs?.mode ?? 'none'),
+      domains: classmate ? [] : (theirs?.company_domains ?? []),
     });
   }
   const counts = await shareCounts(db, friends, targets);
@@ -277,10 +292,10 @@ async function friendViews(
   const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
   return friends.map((friend): Friend => {
     const c = counts.get(friend.userId) ?? { visible: 0, close: 0, at: new Map<string, number>() };
-    const mine = setting(friend.friendshipId, me);
+    const mine = setting(friend.row.id, me);
     const importing = importRunning(accounts.filter((a) => a.user_id === friend.userId));
     return {
-      friendshipId: friend.friendshipId,
+      friendshipId: friend.row.id,
       userId: friend.userId,
       name: friend.name,
       school: friend.other.school,
@@ -933,7 +948,8 @@ async function routes(ctx: Ctx): Promise<Response> {
 
 type AskRow = {
   id: string;
-  friendship_id: string;
+  friendship_id: string | null;
+  group_slug: string | null;
   asker_user_id: string;
   friend_user_id: string;
   target_person_id: string;
@@ -970,7 +986,8 @@ async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk
     const t = target.get(r.target_person_id);
     return {
       id: r.id,
-      friendshipId: r.friendship_id,
+      friendshipId: r.friendship_id ?? '',
+      ...(!r.friendship_id && schoolGroup(r.group_slug) ? { group: schoolGroup(r.group_slug)!.short } : {}),
       askerUserId: r.asker_user_id,
       askerName: name(r.asker_user_id),
       friendUserId: r.friend_user_id,
@@ -993,7 +1010,7 @@ async function askView(db: Db, r: AskRow): Promise<FriendIntroAsk> {
 }
 
 const ASK_COLUMNS =
-  'id, friendship_id, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id';
+  'id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id';
 
 async function listAsks(ctx: Ctx): Promise<Response> {
   const db = ctx.db;
@@ -1025,25 +1042,55 @@ async function ask(ctx: Ctx): Promise<Response> {
   const friend = await friendFor(db, me, friendUserId);
   // that one row, by id, under the friend's own mode: never their whole projection
   const target = (await sharesPage(db, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
-  if (!target) throw new HttpError(404, 'not_found', 'that person is not one your friend shares');
+  if (!target) throw new HttpError(404, 'not_found', 'that person is not one they share with you');
+  // asks of this one person in the last day, however the two are tied
+  const since = new Date(now.getTime() - DAY_MS);
   const [today] = await db.sql<{ n: number }>`
     select count(*)::int as n from orbit.friend_intro_asks
-     where friendship_id = ${friend.friendshipId}::uuid and asker_user_id = ${me}::uuid
-       and created_at > ${new Date(now.getTime() - DAY_MS)}::timestamptz`;
-  if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
-    throw new HttpError(429, 'rate_limited', `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
+     where asker_user_id = ${me}::uuid and friend_user_id = ${friendUserId}::uuid
+       and created_at > ${since}::timestamptz`;
+  if (friend.friendshipId) {
+    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
+      throw new HttpError(429, 'rate_limited', `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
+  } else {
+    // a classmate from a school group who is not a friend: fewer asks of each, and a ceiling on all of them
+    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_CLASSMATE)
+      throw new HttpError(
+        429,
+        'rate_limited',
+        `You asked ${friend.firstName} ${ASKS_PER_DAY_PER_CLASSMATE} times today. Ask again tomorrow, or add them as a friend.`,
+      );
+    const [all] = await db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.friend_intro_asks
+       where asker_user_id = ${me}::uuid and friendship_id is null and created_at > ${since}::timestamptz`;
+    if ((all?.n ?? 0) >= ASKS_PER_DAY_TO_CLASSMATES)
+      throw new HttpError(
+        429,
+        'rate_limited',
+        `That is ${ASKS_PER_DAY_TO_CLASSMATES} asks to classmates today. Ask again tomorrow.`,
+      );
+  }
   const [open] = await db.sql<{ id: string }>`
     select id from orbit.friend_intro_asks
-     where friendship_id = ${friend.friendshipId}::uuid and asker_user_id = ${me}::uuid
+     where asker_user_id = ${me}::uuid and friend_user_id = ${friendUserId}::uuid
        and target_person_id = ${targetPersonId}::uuid and status = 'asked'`;
   if (open)
     throw new HttpError(409, 'already_asked', 'you already asked for this intro; it is waiting on them');
   const match = (await matchShares(db, me, [target])).get(target.person_id) ?? null;
   const [row] = await db.query<AskRow>(
-    `insert into orbit.friend_intro_asks (friendship_id, asker_user_id, friend_user_id, target_person_id, asker_person_id,
-                                          note, status, created_at)
-     values ($1, $2, $3, $4, $5, $6, 'asked', $7) returning ${ASK_COLUMNS}`,
-    [friend.friendshipId, me, friendUserId, targetPersonId, match, note, now],
+    `insert into orbit.friend_intro_asks (friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id,
+                                          asker_person_id, note, status, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, 'asked', $8) returning ${ASK_COLUMNS}`,
+    [
+      friend.friendshipId,
+      friend.friendshipId ? null : (friend.group?.slug ?? null),
+      me,
+      friendUserId,
+      targetPersonId,
+      match,
+      note,
+      now,
+    ],
   );
   await logAudit(ctx, 'friends.ask', 'friend_intro_asks', row!.id, { friendUserId });
   // a card that suggested this ask, if one is still open, is done

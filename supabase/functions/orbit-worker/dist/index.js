@@ -1742,7 +1742,7 @@ function createUnipileResearch(opts) {
     configured: configured2,
     async profile(accountId, identifier, o = {}) {
       if (!configured2) return notConfigured();
-      const refused = await busy(accountId, identifier, "profile");
+      const refused = o.own ? void 0 : await busy(accountId, identifier, "profile");
       if (refused) return refused;
       return readProfile(accountId, identifier, o);
     },
@@ -43386,6 +43386,13 @@ function weakLink(f, input, pairs, nameOf2) {
   return ` The weak link: ${from} ${hopEvidence(weakest.fromId, top, nameOf2(weakest.toId))}.`;
 }
 
+// packages/core/src/text/schoolGroups.ts
+var SCHOOL_GROUPS = [
+  { slug: "berkeley", name: "UC Berkeley", short: "Berkeley", emailDomains: ["berkeley.edu"] },
+  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] }
+];
+var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
+
 // supabase/functions/_shared/friends/shares.ts
 function emailHash(email) {
   return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
@@ -43508,7 +43515,9 @@ function shareRefreshKey(ownerId2, now, why = "change") {
 async function hasActiveFriend(db2, ownerId2) {
   const [r] = await db2.sql`
     select exists (select 1 from orbit.friendships f
-                    where f.status = 'active' and (f.a = ${ownerId2}::uuid or f.b = ${ownerId2}::uuid)) as ok`;
+                    where f.status = 'active' and (f.a = ${ownerId2}::uuid or f.b = ${ownerId2}::uuid))
+        or exists (select 1 from orbit.group_members g
+                    where g.user_id = ${ownerId2}::uuid and g.status = 'member') as ok`;
   return !!r?.ok;
 }
 

@@ -23,6 +23,9 @@ import type {
   ProposedGoal,
   ReplyClass,
   ReplyItem,
+  SchoolGroup,
+  SchoolGroupMember,
+  SchoolGroupSlug,
   ServerDraft,
   SourceConnectCode,
   SourcedCandidate,
@@ -317,6 +320,8 @@ export interface FakeState {
   targets: string[];
   /** friends (plan 29 A): each with the people they share with the student */
   friends: FakeFriend[];
+  /** school groups: who is in each, whether the student is, and what a join would rest on */
+  groups: FakeGroup[];
   friendInvites: FriendInvite[];
   /** finding friends (plan 37 follow-up): who is suggested, who can be found by email, and the standing link */
   friendFinder: {
@@ -409,6 +414,24 @@ export interface FakeFriend extends Omit<Friend, 'shares' | 'atTargets' | 'knows
   theirCompanyDomains: string[];
   /** an import of theirs is still running (LinkedIn's first pass, Gmail's backfill): their line says so */
   syncing?: boolean;
+}
+
+/** A classmate in a school group in the fake, with the people they share with its members. */
+export interface FakeGroupMember extends SchoolGroupMember {
+  people: FakeFriendShare[];
+}
+
+/** A school group in the fake. */
+export interface FakeGroup {
+  slug: SchoolGroupSlug;
+  joined: boolean;
+  verifiedBy?: 'email' | 'linkedin';
+  proof: SchoolGroup['proof'];
+  yours: boolean;
+  /** the other members, never the student */
+  members: FakeGroupMember[];
+  /** a join is refused this way (the school could not be shown): the server's code and words */
+  refuse?: { status: number; code: string; message: string };
 }
 
 export interface FakeOrbitApi {
@@ -516,6 +539,10 @@ export function createFakeOrbitApi(
     unconfigured: new Set(),
     targets: [],
     friends: [],
+    groups: [
+      { slug: 'berkeley', joined: false, proof: 'none', yours: false, members: [] },
+      { slug: 'stanford', joined: false, proof: 'none', yours: false, members: [] },
+    ],
     friendInvites: [],
     friendFinder: {
       onOrbit: [
@@ -755,8 +782,9 @@ export function createFakeOrbitApi(
         ? body.friendUserId
         : undefined;
     if (sharesFor) {
-      const f = state.friends.find((x) => x.userId === sharesFor);
-      if (!f || f.theirMode === 'none') return error(403, 'forbidden', 'not a friend who shares with you');
+      const f = sharer(state, sharesFor);
+      if (!f || f.theirMode === 'none')
+        return error(403, 'forbidden', 'not a friend or a classmate who shares with you');
       const param = (name: string) =>
         (
           new URL(req.url).searchParams.get(name) ??
@@ -1008,6 +1036,47 @@ export function createFakeOrbitApi(
           expiresAt: iso(clock + 90 * 24 * 3600_000),
         });
       }
+      // school groups
+      case '/friends/groups':
+        return json(200, { groups: state.groups.map(groupView) });
+      case '/friends/groups/join': {
+        const g = state.groups.find((x) => x.slug === body.slug);
+        if (!g) return error(400, 'bad_request', 'slug is berkeley or stanford');
+        if (!g.joined) {
+          if (g.refuse) return error(g.refuse.status, g.refuse.code, g.refuse.message);
+          if (g.proof === 'none')
+            return error(
+              403,
+              'needs_proof',
+              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect LinkedIn, or your ${g.slug}.edu Google account, in Settings, then join.`,
+            );
+          g.joined = true;
+          g.verifiedBy = g.proof;
+        }
+        return json(200, { group: groupView(g) });
+      }
+      case '/friends/groups/leave': {
+        const g = state.groups.find((x) => x.slug === body.slug);
+        if (!g) return error(400, 'bad_request', 'slug is berkeley or stanford');
+        if (g.joined) {
+          g.joined = false;
+          g.verifiedBy = undefined;
+          for (const a of state.friendAsks)
+            if (a.status === 'asked' && !a.friendshipId && a.group === GROUP_NAMES[g.slug].short)
+              a.status = 'expired';
+        }
+        return json(200, { group: groupView(g) });
+      }
+      case '/friends/groups/members': {
+        const g = state.groups.find((x) => x.slug === body.slug);
+        if (!g) return error(400, 'bad_request', 'slug is berkeley or stanford');
+        if (!g.joined)
+          return error(403, 'not_a_member', `Join ${GROUP_NAMES[g.slug].name} to see who is in it.`);
+        const members = [...g.members]
+          .sort((a, b) => b.people.length - a.people.length || a.name.localeCompare(b.name))
+          .map(({ people, ...m }) => ({ ...m, shares: people.length }));
+        return json(200, { slug: g.slug, members, total: members.length });
+      }
       // friends (plan 29 Part A)
       case '/friends': {
         // a request sent from a suggestion or the search waits on them, with the name and photo the card showed
@@ -1176,10 +1245,11 @@ export function createFakeOrbitApi(
             asked: state.friendAsks.filter((a) => a.askerUserId === state.user.id),
             received: state.friendAsks.filter((a) => a.friendUserId === state.user.id),
           });
-        const f = state.friends.find((x) => x.userId === body.friendUserId);
-        if (!f || f.theirMode === 'none') return error(403, 'forbidden', 'not a friend who shares with you');
+        const f = sharer(state, String(body.friendUserId));
+        if (!f || f.theirMode === 'none')
+          return error(403, 'forbidden', 'not a friend or a classmate who shares with you');
         const target = visibleShares(f).find((s) => s.personId === body.targetPersonId);
-        if (!target) return error(404, 'not_found', 'that person is not one your friend shares');
+        if (!target) return error(404, 'not_found', 'that person is not one they share with you');
         const note = typeof body.note === 'string' ? body.note.trim() : '';
         if (!note) return error(400, 'bad_request', 'a note to forward is needed');
         const todays = state.friendAsks.filter(
@@ -1192,6 +1262,7 @@ export function createFakeOrbitApi(
         const ask: FriendIntroAsk = {
           id: uuid(),
           friendshipId: f.friendshipId,
+          ...(f.group ? { group: f.group } : {}),
           askerUserId: state.user.id,
           askerName: state.user.fullName ?? state.user.firstName ?? 'You',
           friendUserId: f.userId,
@@ -1754,7 +1825,13 @@ export function createFakeOrbitApi(
         const target = (body.target ?? {}) as { personId?: string; company?: string; domain?: string };
         return json(200, {
           paths: friendPaths(state, target).sort((a, b) => b.p - a.p),
-          friends: state.friends.filter((f) => f.theirMode !== 'none').length,
+          // whoever shares with the student: friends, and classmates in a group they joined
+          friends:
+            state.friends.filter((f) => f.theirMode !== 'none').length +
+            state.groups
+              .filter((g) => g.joined)
+              .flatMap((g) => g.members)
+              .filter((m) => !state.friends.some((f) => f.userId === m.userId)).length,
         });
       }
       case '/intros/ask': {
@@ -2438,8 +2515,60 @@ export function fakeDossier(userId: string, personId: string, over: Partial<Doss
 
 // ---- friends and replies (plan 29), what the fake keeps and the seeds the bench uses ---------------------------------
 
+const GROUP_NAMES: Record<SchoolGroupSlug, { name: string; short: string }> = {
+  berkeley: { name: 'UC Berkeley', short: 'Berkeley' },
+  stanford: { name: 'Stanford', short: 'Stanford' },
+};
+
+/** A school group as the server would send it to the student. */
+function groupView(g: FakeGroup): SchoolGroup {
+  return {
+    slug: g.slug,
+    ...GROUP_NAMES[g.slug],
+    joined: g.joined,
+    ...(g.joined && g.verifiedBy ? { verifiedBy: g.verifiedBy } : {}),
+    members: g.members.length + (g.joined ? 1 : 0),
+    people: g.members.reduce((n, m) => n + m.people.length, 0),
+    faces:
+      g.yours || g.joined
+        ? g.members.slice(0, 5).map((m) => ({ userId: m.userId, name: m.name, avatarUrl: m.avatarUrl }))
+        : [],
+    proof: g.proof,
+    yours: g.yours || g.joined,
+  };
+}
+
+/** Whoever shares with the student by that id: a friend, or a classmate in a group the student joined. */
+function sharer(
+  state: FakeState,
+  userId: string,
+):
+  | (Pick<FakeFriend, 'userId' | 'name' | 'people' | 'theirMode' | 'theirCompanyDomains'> & {
+      friendshipId: string;
+      group?: string;
+    })
+  | undefined {
+  const f = state.friends.find((x) => x.userId === userId);
+  const g = state.groups.find((x) => x.joined && x.members.some((m) => m.userId === userId));
+  const m = g?.members.find((x) => x.userId === userId);
+  // a classmate shares everyone with the group, friend or not
+  if (f) return m ? { ...f, people: m.people.length ? m.people : f.people, theirMode: 'all' } : f;
+  if (!g || !m) return undefined;
+  return {
+    userId: m.userId,
+    name: m.name,
+    people: m.people,
+    theirMode: 'all',
+    theirCompanyDomains: [],
+    friendshipId: '',
+    group: GROUP_NAMES[g.slug].short,
+  };
+}
+
 /** What the friend shares with the student, under the friend's mode. */
-function visibleShares(f: FakeFriend): FakeFriendShare[] {
+function visibleShares(
+  f: Pick<FakeFriend, 'people' | 'theirMode' | 'theirCompanyDomains'>,
+): FakeFriendShare[] {
   if (f.theirMode === 'none') return [];
   if (f.theirMode === 'companies')
     return f.people.filter((p) => p.companyDomain && f.theirCompanyDomains.includes(p.companyDomain));
@@ -2509,7 +2638,15 @@ function friendPaths(
   const company = target.company?.toLowerCase();
   const domain = target.domain?.toLowerCase();
   const slug = target.linkedinUrl?.match(/linkedin\.com\/in\/([^/?#]+)/i)?.[1]?.toLowerCase();
-  for (const f of state.friends) {
+  // friends first, then classmates from a group the student joined who are not friends: the server's sharingFriends
+  const friendIds = new Set(state.friends.map((f) => f.userId));
+  const classmates = state.groups
+    .filter((g) => g.joined)
+    .flatMap((g) => g.members.filter((m) => !friendIds.has(m.userId)).map((m) => sharer(state, m.userId)!));
+  for (const f of [...state.friends.map((x) => sharer(state, x.userId)!), ...classmates]) {
+    // a friend is asked at 0.9, a classmate the student has never met at 0.6
+    const pAsk = f.group ? 0.6 : 0.9;
+    const label = f.group ?? 'friend';
     for (const s of visibleShares(f)) {
       const hit =
         (target.personId && s.matchesPersonId === target.personId) ||
@@ -2519,10 +2656,15 @@ function friendPaths(
       if (!hit) continue;
       const friendNode = `friend:${f.userId}`;
       const targetNode = s.matchesPersonId ?? `friend_person:${s.personId}`;
-      const via = { kind: 'friend' as const, userId: f.userId, name: f.name };
+      const via = {
+        kind: 'friend' as const,
+        userId: f.userId,
+        name: f.name,
+        ...(f.group ? { group: f.group } : {}),
+      };
       const p2 = CLOSENESS_P[s.closeness];
       const hops: WarmHop[] = [
-        { fromId: 'user', toId: friendNode, p: 0.9, kind: 'strength', via },
+        { fromId: 'user', toId: friendNode, p: pAsk, kind: 'strength', via },
         {
           fromId: friendNode,
           toId: targetNode,
@@ -2534,7 +2676,7 @@ function friendPaths(
           via: { ...via, personId: s.personId },
         },
       ];
-      const p = 0.9 * p2;
+      const p = pAsk * p2;
       out.push({
         id: `path_friend_${f.userId}_${s.personId}`,
         nodes: ['user', friendNode, targetNode],
@@ -2543,7 +2685,7 @@ function friendPaths(
         band: p >= 0.35 ? 'high' : p >= 0.15 ? 'medium' : 'low',
         firstHopId: friendNode,
         otherWays: 0,
-        reasonText: `${f.name.split(' ')[0]} (friend) ${closenessPhrase(s.closeness, s.displayName.split(' ')[0]!)}${s.company ? ` at ${s.company}` : ''}.`,
+        reasonText: `${f.name.split(' ')[0]} (${label}) ${closenessPhrase(s.closeness, s.displayName.split(' ')[0]!)}${s.company ? ` at ${s.company}` : ''}.`,
         names: { [friendNode]: f.name, [targetNode]: s.displayName },
         ...(!s.matchesPersonId && s.linkedinSlug
           ? { links: { [targetNode]: `https://www.linkedin.com/in/${s.linkedinSlug}` } }
@@ -2951,4 +3093,56 @@ export function withReplies(
     relearnedAt: '2026-10-01T03:00:00.000Z',
     relearnRequests: 0,
   };
+}
+
+/**
+ * A school group with members, for the bench and the tests: `n` classmates who each share a few people, the first
+ * ones with the names given. The student can join it by `proof`.
+ */
+export function withSchoolGroup(
+  api: FakeOrbitApi,
+  slug: SchoolGroupSlug,
+  opts: {
+    members?: { name: string; gradYear?: number; shares?: number; isFriend?: boolean; avatarUrl?: string }[];
+    proof?: SchoolGroup['proof'];
+    yours?: boolean;
+    joined?: boolean;
+  } = {},
+): FakeGroup {
+  const g = api.state.groups.find((x) => x.slug === slug)!;
+  g.proof = opts.proof ?? 'email';
+  g.yours = opts.yours ?? true;
+  g.joined = opts.joined ?? false;
+  g.verifiedBy = g.joined && g.proof !== 'none' ? g.proof : undefined;
+  g.members = (opts.members ?? []).map((m, i) => {
+    const userId = `u_${slug}_${i + 1}`;
+    const people: FakeFriendShare[] = [];
+    for (let k = 0; k < (m.shares ?? 0); k++) {
+      const first = FILLER_FIRST[(i * 7 + k) % FILLER_FIRST.length]!;
+      const last = FILLER_LAST[(i * 3 + Math.floor(k / FILLER_FIRST.length)) % FILLER_LAST.length]!;
+      const [company, companyDomain] = FILLER_FIRMS[(i + k) % FILLER_FIRMS.length]!;
+      people.push({
+        personId: `${userId}_p_${k + 1}`,
+        displayName: `${first} ${last}`,
+        title: ['Software Engineer', 'Product Manager', 'Analyst', 'Associate'][k % 4]!,
+        company,
+        companyDomain,
+        linkedinSlug: `${first.toLowerCase()}-${last.toLowerCase()}-${i}-${k}`,
+        school: null,
+        isAlumni: false,
+        photoUrl: null,
+        closeness: (k < 3 ? 3 : k < 12 ? 2 : 1) as FriendCloseness,
+      });
+    }
+    return {
+      userId,
+      name: m.name,
+      avatarUrl: m.avatarUrl ?? null,
+      gradYear: m.gradYear ?? null,
+      shares: people.length,
+      isFriend: m.isFriend ?? false,
+      people,
+    };
+  });
+  return g;
 }

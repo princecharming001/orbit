@@ -75,7 +75,7 @@ export function FriendRouteBadge({ route, className }: { route: FriendRoute; cla
     <Chip
       tone="accent"
       className={className}
-      title={`Through ${route.friend.name}, a friend on Orbit: ${route.friend.first} ${route.phrase}. The chance the intro happens, out of 100.`}
+      title={`Through ${route.friend.name}, ${route.friend.group ? `a ${route.friend.group} classmate` : 'a friend'} on Orbit: ${route.friend.first} ${route.phrase}. The chance the intro happens, out of 100.`}
       data-testid="route-badge-friend"
     >
       via {route.friend.first} · {Math.round(route.p * 100)}
@@ -188,7 +188,7 @@ export function ThroughFriends({
         <Drawer
           open
           onClose={() => setAsking(undefined)}
-          title="Intro through a friend"
+          title={asking.friend.group ? 'Intro through a classmate' : 'Intro through a friend'}
           testId="friend-ask-panel"
         >
           <div data-testid="friend-ask-sheet">

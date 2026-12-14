@@ -13,6 +13,9 @@ import type {
   FriendShareMode,
   FriendSuggestion,
   InviteSuggestion,
+  SchoolGroup,
+  SchoolGroupMember,
+  SchoolGroupSlug,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { SearchX, Users } from 'lucide-react';
@@ -38,6 +41,12 @@ import {
   RequestedSection,
   RequestsSection,
 } from '../components/friends/Rail';
+import {
+  GroupMembersPanel,
+  type GroupProblem,
+  JoinGroupSheet,
+  SchoolsSection,
+} from '../components/friends/Schools';
 import { FriendSharePreview } from '../components/friends/SharePreview';
 import { db } from '../db/schema';
 import {
@@ -50,8 +59,11 @@ import {
   inviteFriend,
   inviteLink,
   invitePerson,
+  joinGroup,
+  leaveGroup,
   listAsks,
   listFriends,
+  listGroups,
   previewShares,
   requestFriend,
   respondToAsk,
@@ -183,6 +195,22 @@ export function FriendsPage() {
     undefined,
   );
   const [link, setLink] = useState<string>();
+  // school groups: the cards, the one being joined (the sheet), the one opened (its members), and why a join failed
+  const [groups, setGroups] = useState<SchoolGroup[]>();
+  const [joining, setJoining] = useState<SchoolGroup>();
+  const [openGroup, setOpenGroup] = useState<SchoolGroupSlug>();
+  const [groupProblems, setGroupProblems] = useState<Partial<Record<SchoolGroupSlug, GroupProblem>>>({});
+  // the "You are in" toast, taken down when the members open (it would sit on their Invite and Leave) or the join fails
+  const joinToast = useRef<number | undefined>(undefined);
+  // a join still being checked on the server: the members are read once it has settled, never before
+  const joinsPending = useRef<Partial<Record<SchoolGroupSlug, Promise<unknown>>>>({});
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
   const searchSeq = useRef(0);
   const tile = (id: string, state: TileState) => setTiles((t) => ({ ...t, [id]: state }));
   // what a new friend sees: what the student chose, and the whole network until they have
@@ -210,6 +238,8 @@ export function FriendsPage() {
       setSuggested(r.ok ? r.value : { onOrbit: [], toInvite: [] });
     });
     void inviteLink(user).then((r) => live && r.ok && setLink(r.value.link));
+    // the school groups; a list that cannot be read leaves the section out, the rest of the tab works without it
+    void listGroups(user).then((r) => live && setGroups(r.ok ? r.value : []));
     return () => {
       live = false;
     };
@@ -380,8 +410,84 @@ export function FriendsPage() {
       if (!f) setPreview((p) => (p ? { ...p, mode: m, domains: d, total: r.value.shares } : p));
       await refresh();
     });
+  const putGroup = (g: SchoolGroup) => setGroups((cur) => cur?.map((x) => (x.slug === g.slug ? g : x)));
+  // joined the moment it is confirmed; the school is checked behind, and a refusal puts the card back with the reason
+  const join = (g: SchoolGroup) => {
+    setJoining(undefined);
+    setGroupProblems((p) => ({ ...p, [g.slug]: undefined }));
+    putGroup({ ...g, joined: true, members: g.members + 1 });
+    joinToast.current = toast.push({
+      text:
+        g.members > 0
+          ? `You are in ${g.name}. Classmates now show up as ways in across Orbit.`
+          : `You are in ${g.name}, the first one. Invite classmates to grow it.`,
+      tone: 'good',
+      ttl: 7000,
+    });
+    const settled = joinGroup(user, g.slug)
+      .catch((e: unknown) => ({
+        ok: false as const,
+        message: e instanceof Error ? e.message : 'Try again.',
+        code: 'unchecked',
+      }))
+      .then((r) => {
+        if (r.ok) return putGroup(r.value);
+        putGroup(g);
+        setOpenGroup((o) => (o === g.slug ? undefined : o));
+        setGroupProblems((p) => ({ ...p, [g.slug]: { message: r.message, code: r.code ?? 'unchecked' } }));
+        toast.dismiss(joinToast.current ?? -1);
+        // on this page the card says why and where to fix it; anywhere else the toast is all there is
+        if (onPage.current) toast.push({ text: `You are not in ${g.name} yet.`, tone: 'bad', ttl: 7000 });
+        else
+          toast.push({
+            text: `You are not in ${g.name} yet. ${r.message}`,
+            tone: 'bad',
+            ttl: 12_000,
+            sticky: true,
+          });
+      })
+      .finally(() => {
+        if (joinsPending.current[g.slug] === settled) delete joinsPending.current[g.slug];
+      });
+    joinsPending.current[g.slug] = settled;
+  };
+  const leave = (g: SchoolGroup) => {
+    setOpenGroup(undefined);
+    putGroup({ ...g, joined: false, verifiedBy: undefined, members: Math.max(0, g.members - 1) });
+    toast.push({
+      text: `You left ${g.name}. Members no longer see your people, and you no longer see theirs.`,
+      tone: 'neutral',
+      ttl: 7000,
+    });
+    void leaveGroup(user, g)
+      .catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : 'Try again.' }))
+      .then((r) => {
+        if (r.ok) return putGroup(r.value);
+        putGroup(g);
+        toast.push({
+          text: `You are still in ${g.name}: leaving did not go through. ${r.message}`,
+          tone: 'bad',
+          ttl: 12_000,
+          sticky: true,
+        });
+      });
+  };
+  const addClassmate = async (m: SchoolGroupMember) => {
+    const first = m.name.split(' ')[0];
+    toast.push({ text: `Request sent to ${first}. Nothing more is shared until they accept.`, tone: 'good' });
+    const r = await requestFriend(user, m.userId).catch((e: unknown) => ({
+      ok: false as const,
+      message: e instanceof Error ? e.message : 'Try again.',
+    }));
+    if (!r.ok) {
+      toast.push({ text: `Your request to ${first} did not go. ${r.message}`, tone: 'bad' });
+      return false;
+    }
+    void refresh();
+    return true;
+  };
   // the ask reads as sent the moment it is pressed; the call goes on behind, and a refusal is told when it comes
-  const sendAsk = async (friend: Friend, target: FriendShare, note: string) => {
+  const sendAsk = async (friend: Pick<Friend, 'userId' | 'name'>, target: FriendShare, note: string) => {
     const f = friend.name.split(' ')[0];
     const t = target.displayName.split(' ')[0];
     toast.push({
@@ -520,6 +626,15 @@ export function FriendsPage() {
               )}
             </section>
           )}
+          <SchoolsSection
+            groups={groups}
+            problems={groupProblems}
+            onJoin={setJoining}
+            onOpen={(g) => {
+              toast.dismiss(joinToast.current ?? -1);
+              setOpenGroup(g.slug);
+            }}
+          />
           <TileSection
             title="People on Orbit you may know"
             count={onOrbit.length}
@@ -596,7 +711,9 @@ export function FriendsPage() {
             <Section title="Asks" testId="friends-section-asks">
               <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-2">
                 <div>
-                  <div className="text-[12.5px] text-ink-3 mb-1">Friends asked you</div>
+                  <div className="text-[12.5px] text-ink-3 mb-1">
+                    {received.some((a) => a.group) ? 'Friends and classmates asked you' : 'Friends asked you'}
+                  </div>
                   {received.length ? (
                     <ul className="divide-y divide-line-2" data-testid="friend-asks-received">
                       {received.map((a) => (
@@ -651,6 +768,22 @@ export function FriendsPage() {
           <FriendsListSection friends={friends} loading={!loaded} onOpen={openFriend} />
         </aside>
       </div>
+      <JoinGroupSheet group={joining} onConfirm={join} onClose={() => setJoining(undefined)} />
+      <GroupMembersPanel
+        user={user}
+        group={groups?.find((g) => g.slug === openGroup && g.joined)}
+        inviteLink={link}
+        ready={openGroup ? joinsPending.current[openGroup] : undefined}
+        onClose={() => setOpenGroup(undefined)}
+        onAsk={(m, t, n) => sendAsk(m, t, n)}
+        onAdd={addClassmate}
+        onLeave={leave}
+        onCopied={(ok, l) =>
+          ok
+            ? toast.push({ text: 'Invite link copied. Send it to a group chat.', tone: 'good' })
+            : toast.push({ text: l, tone: 'neutral', ttl: 10_000 })
+        }
+      />
       {seeing && (
         <Drawer
           open

@@ -1,0 +1,178 @@
+import { expect, type Page, test } from '@playwright/test';
+import { type FakeOrbitApi, withFriend, withSchoolGroup } from '../src/test/fakeOrbitApi';
+import { withFakeApi } from './fakeApi';
+
+/**
+ * School groups on the Friends tab, against the fake orbit-api: the cards, the sheet that says what members see
+ * before a join, a join that reads as done at once and goes back with the reason when the school cannot be shown,
+ * the members with an ask written in place, and leaving.
+ */
+
+const CLASSMATES = [
+  { name: 'Dev Shah', gradYear: 2027, shares: 64 },
+  { name: 'Priya Raman', gradYear: 2026, shares: 41 },
+  { name: 'Leo Martins', gradYear: 2027, shares: 18 },
+  { name: 'Hana Kim', gradYear: 2028, shares: 0 },
+];
+
+/** Signed in, with a Berkeley group the student can join by `seed`. */
+async function signedIn(page: Page, seed: (api: FakeOrbitApi) => void): Promise<FakeOrbitApi> {
+  const api = await withFakeApi(page);
+  withFriend(api, { id: api.state.user.id, firstName: api.state.user.firstName ?? 'Maya' });
+  seed(api);
+  api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
+  await page.goto('');
+  await page.getByTestId('landing-login').click();
+  await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
+  await page.goto('friends');
+  await expect(page.getByTestId('friends-groups')).toBeVisible({ timeout: 20_000 });
+  return api;
+}
+
+const shot = async (page: Page, name: string) => {
+  if (!process.env.GROUP_SHOTS) return;
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: `${process.env.GROUP_SHOTS}/${name}.png`, fullPage: false });
+};
+if (process.env.GROUP_PHONE) test.use({ viewport: { width: 390, height: 844 } });
+
+test.describe('school groups (fake orbit-api)', () => {
+  test('join by school email: the sheet says what members see, the card reads joined at once', async ({
+    page,
+  }) => {
+    const api = await signedIn(page, (a) => {
+      withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'email' });
+      withSchoolGroup(a, 'stanford', {
+        members: [{ name: 'Sam Ito', shares: 9 }],
+        proof: 'none',
+        yours: false,
+      });
+    });
+    const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
+    const stanford = page.locator('[data-testid="group-card"][data-group="stanford"]');
+    await expect(berkeley.getByTestId('group-line')).toHaveText('Reach 123 people');
+    await expect(berkeley.getByTestId('group-faces')).toContainText('Dev, Priya and 2 others');
+    // another school is a number, never faces
+    await expect(stanford.getByTestId('group-line')).toHaveText('1 member');
+    await expect(stanford.getByTestId('group-faces')).toHaveCount(0);
+    await expect(stanford.getByTestId('group-for')).toHaveText('For Stanford students and alumni');
+    await shot(page, '1-cards');
+    await berkeley.getByTestId('group-join').click();
+    const sheet = page.getByTestId('group-join-sheet');
+    await expect(sheet).toContainText('Members see who you know');
+    await expect(sheet).toContainText('Never your emails, notes, messages or anyone you hid.');
+    await expect(sheet).toContainText('Checked with your berkeley.edu email');
+    await shot(page, '2-sheet');
+    // nothing is shared until the button in the sheet
+    expect(api.calls.filter((c) => c.route === '/friends/groups/join')).toHaveLength(0);
+    await sheet.getByTestId('group-join-confirm').click();
+    await expect(berkeley).toHaveAttribute('data-joined', 'true');
+    await expect(berkeley.getByTestId('group-line')).toHaveText('Reach 123 people');
+    await expect(page.getByTestId('toasts')).toContainText('You are in UC Berkeley.');
+    await expect.poll(() => api.state.groups.find((g) => g.slug === 'berkeley')!.joined).toBe(true);
+    await shot(page, '3-joined');
+    // the members: whoever shares the most first, and an ask written in place
+    await berkeley.getByTestId('group-open').click();
+    const panel = page.getByTestId('group-members-panel');
+    await expect(panel.getByTestId('group-members-line')).toHaveText(
+      'You and 4 classmates · 123 people to reach',
+    );
+    await expect(panel.getByTestId('group-member')).toHaveCount(4);
+    await expect(panel.getByTestId('group-member-name').first()).toHaveText('Dev Shah');
+    await expect(panel.getByTestId('group-member-line').first()).toHaveText(
+      "Class of '27 · shares 64 people",
+    );
+    // someone with nobody to search yet cannot be asked
+    await expect(panel.getByTestId('group-member').last().getByTestId('group-member-ask')).toHaveCount(0);
+    await shot(page, '4-members');
+    await panel.getByTestId('group-member-ask').first().click();
+    await expect(panel.getByTestId('friend-ask-closest')).toHaveText('Dev knows best');
+    await panel.getByTestId('friend-ask-match').first().click();
+    await panel.getByTestId('friend-ask-note').fill('Junior at Berkeley, fifteen minutes on your team?');
+    await shot(page, '5-ask');
+    await panel.getByTestId('friend-ask-send').click();
+    await expect(page.getByTestId('toasts')).toContainText('Asked Dev to introduce you to');
+    await expect.poll(() => api.state.friendAsks.filter((a) => a.group === 'Berkeley').length).toBe(1);
+    // leaving asks once, then ends it
+    await panel.getByTestId('group-leave').click();
+    await expect(panel.getByTestId('group-leave-ask')).toContainText('Members stop seeing your people');
+    await panel.getByTestId('group-leave-confirm').click();
+    await expect(panel).toHaveCount(0);
+    await expect(berkeley).toHaveAttribute('data-joined', 'false');
+    await expect(page.getByTestId('toasts')).toContainText('You left UC Berkeley.');
+    await expect.poll(() => api.state.groups.find((g) => g.slug === 'berkeley')!.joined).toBe(false);
+  });
+
+  test('a join the school cannot be shown for goes back, with the reason on the card', async ({ page }) => {
+    const message =
+      'Your LinkedIn does not list UC Berkeley under Education. Add it there, or connect your berkeley.edu Google account in Settings, then join.';
+    await signedIn(page, (a) => {
+      const g = withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'linkedin' });
+      g.refuse = { status: 403, code: 'not_listed', message };
+    });
+    const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
+    await berkeley.getByTestId('group-join').click();
+    await expect(page.getByTestId('group-join-sheet')).toContainText('Checked against your LinkedIn');
+    await page.getByTestId('group-join-confirm').click();
+    await expect(berkeley).toHaveAttribute('data-joined', 'false');
+    await expect(berkeley.getByTestId('group-problem')).toContainText(message);
+    await expect(berkeley.getByTestId('group-problem-settings')).toHaveAttribute(
+      'href',
+      /\/settings\/integrations$/,
+    );
+    await expect(page.getByTestId('toasts')).toContainText('You are not in UC Berkeley yet.');
+    await shot(page, '6-refused');
+  });
+
+  test('opened while the school is still being checked, the members wait for the answer', async ({
+    page,
+  }) => {
+    const api = await signedIn(page, (a) => {
+      withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'linkedin' });
+    });
+    // LinkedIn takes its time: the join is held until the test lets it through
+    let release!: () => void;
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    await page.route('**/__fake-orbit-api/friends/groups/join', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
+    await berkeley.getByTestId('group-join').click();
+    await page.getByTestId('group-join-confirm').click();
+    // joined at once on the card, and the student opens it before the server has answered
+    await expect(berkeley).toHaveAttribute('data-joined', 'true');
+    await berkeley.getByTestId('group-open').click();
+    const panel = page.getByTestId('group-members-panel');
+    await expect(panel.getByTestId('group-members-loading')).toBeVisible();
+    await page.waitForTimeout(400);
+    // nobody is asked for the members of a group the student is not in yet
+    expect(api.calls.filter((c) => c.route === '/friends/groups/members')).toHaveLength(0);
+    await expect(panel.getByTestId('group-members-failed')).toHaveCount(0);
+    release();
+    await expect(panel.getByTestId('group-member')).toHaveCount(4);
+    await expect(panel.getByTestId('group-members-failed')).toHaveCount(0);
+  });
+
+  test('with nothing to check against, the sheet sends the student to Settings instead of joining', async ({
+    page,
+  }) => {
+    const api = await signedIn(page, (a) => {
+      withSchoolGroup(a, 'stanford', { members: [], proof: 'none', yours: true });
+    });
+    const stanford = page.locator('[data-testid="group-card"][data-group="stanford"]');
+    await expect(stanford.getByTestId('group-line')).toHaveText('Be the first one in');
+    await stanford.getByTestId('group-join').click();
+    const sheet = page.getByTestId('group-join-sheet');
+    await expect(sheet.getByTestId('group-join-proof')).toContainText(
+      'Connect LinkedIn, or your stanford.edu Google account, in Settings.',
+    );
+    await expect(sheet.getByTestId('group-join-confirm')).toHaveCount(0);
+    await shot(page, '7-needs-proof');
+    await sheet.getByTestId('group-join-settings').click();
+    await expect(page).toHaveURL(/\/settings\/integrations$/);
+    expect(api.calls.filter((c) => c.route === '/friends/groups/join')).toHaveLength(0);
+  });
+});

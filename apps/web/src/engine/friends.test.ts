@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setOrbitApiBaseForTests } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
-import { ANA_USER_ID, type FakeOrbitApi, withFriend } from '../test/fakeOrbitApi';
+import { ANA_USER_ID, type FakeOrbitApi, withFriend, withSchoolGroup } from '../test/fakeOrbitApi';
 import { createLocalUser } from './account';
 import {
   acceptFriend,
@@ -15,10 +15,14 @@ import {
   friendRoutes,
   friendShares,
   friendsAvailable,
+  groupMembers,
   inviteFriend,
   inviteLink,
+  joinGroup,
+  leaveGroup,
   listAsks,
   listFriends,
+  listGroups,
   markPrivate,
   markSharedPrivate,
   previewShares,
@@ -493,6 +497,112 @@ describe('friends against the fake orbit-api', () => {
     expect(api.calls.at(-1)).toMatchObject({ route: '/friends/preview', body: { limit: 0 } });
     const page = await previewShares(user, 'fr_ana', { limit: 1 });
     expect(page.ok && page.value.shares).toHaveLength(Math.min(1, api.state.ownShares.length));
+  });
+});
+
+describe('school groups against the fake orbit-api', () => {
+  let api: FakeOrbitApi;
+  let user: User;
+  beforeEach(async () => {
+    await wipeDatabase();
+    clearPathCacheForTests();
+    resetFriendRoutesForTests();
+    ({ api, user } = await signInToFakeApi());
+    withFriend(api, { id: user.id, firstName: 'Maya' });
+    withSchoolGroup(api, 'berkeley', {
+      members: [
+        { name: 'Dev Shah', gradYear: 2027, shares: 6 },
+        { name: 'Hana Kim', gradYear: 2028, shares: 0 },
+      ],
+      proof: 'email',
+    });
+  });
+  afterEach(async () => {
+    await flushQueue().catch(() => undefined);
+    await leaveFakeApi();
+  });
+  /** A company Dev shares people at and Ana, the friend, does not. */
+  const devOnly = () => {
+    const dev = api.state.groups[0]!.members[0]!;
+    dev.people.slice(0, 4).forEach((p) => {
+      p.company = 'Anduril';
+      p.companyDomain = 'anduril.com';
+    });
+    return 'Anduril';
+  };
+
+  it('lists the groups with who is in them; members are read only once joined', async () => {
+    const list = await listGroups(user);
+    expect(list.ok && list.value.map((g) => g.slug)).toEqual(['berkeley', 'stanford']);
+    const berkeley = list.ok ? list.value[0]! : undefined;
+    expect(berkeley).toMatchObject({ joined: false, yours: true, members: 2, people: 6, proof: 'email' });
+    const before = await groupMembers(user, 'berkeley');
+    expect(before.ok).toBe(false);
+    if (!before.ok) expect(before.message).toBe('Join UC Berkeley to see who is in it.');
+    const joined = await joinGroup(user, 'berkeley');
+    expect(joined.ok && joined.value).toMatchObject({ joined: true, members: 3, verifiedBy: 'email' });
+    const members = await groupMembers(user, 'berkeley');
+    expect(members.ok && members.value.members.map((m) => [m.name, m.shares])).toEqual([
+      ['Dev Shah', 6],
+      ['Hana Kim', 0],
+    ]);
+  });
+
+  it('a join the school cannot be shown for says why, with the code the card reads', async () => {
+    api.state.groups[0]!.refuse = {
+      status: 403,
+      code: 'not_listed',
+      message: 'Your LinkedIn does not list it.',
+    };
+    const r = await joinGroup(user, 'berkeley');
+    expect(r).toMatchObject({ ok: false, code: 'not_listed', message: 'Your LinkedIn does not list it.' });
+    expect(api.state.groups[0]!.joined).toBe(false);
+  });
+
+  it('a classmate is a way in once joined, named by the group and ranked under a friend', async () => {
+    const company = devOnly();
+    expect(await friendRoutes(user, { company })).toEqual([]);
+    // nobody shared anyone there a moment ago: joining asks the server again instead of waiting out the recheck
+    await joinGroup(user, 'berkeley');
+    const routes = await friendRoutes(user, { company });
+    expect(routes.length).toBeGreaterThan(0);
+    expect(routes[0]!.friend).toMatchObject({ name: 'Dev Shah', first: 'Dev', group: 'Berkeley' });
+    expect(throughFriendsLine(routes)).toMatch(/^Through classmates: \d+ (person|people)$/);
+    const viaAna = await friendRoutes(user, { company: 'Stripe' });
+    expect(viaAna.every((r) => !r.friend.group)).toBe(true);
+    expect(throughFriendsLine([...routes, ...viaAna])).toMatch(/^Through friends and classmates: /);
+    // the same closeness reads lower through someone the student has not met
+    const close = (rs: typeof routes) => rs.find((r) => r.closeness === 3)!;
+    expect(close(routes).p).toBeLessThan(close(viaAna).p);
+  });
+
+  it('an ask to a classmate carries the group, and leaving expires it and drops the routes through them', async () => {
+    await joinGroup(user, 'berkeley');
+    const routes = await friendRoutes(user, { company: devOnly() });
+    const viaAna = await friendRoutes(user, { company: 'Stripe' });
+    const asked = await askFriendForIntro(
+      user,
+      routes[0]!.friend.userId,
+      routes[0]!.target.sharedPersonId!,
+      'Fifteen minutes on your team?',
+    );
+    expect(asked.ok && asked.value.group).toBe('Berkeley');
+    expect(cachedPath(routes[0]!.pathId)).toBeDefined();
+    const left = await leaveGroup(user, { slug: 'berkeley', short: 'Berkeley' });
+    expect(left.ok && left.value.joined).toBe(false);
+    for (const r of routes) expect(cachedPath(r.pathId), r.pathId).toBeUndefined();
+    // a friend's routes stay
+    for (const r of viaAna) expect(cachedPath(r.pathId), r.pathId).toBeDefined();
+    const mine = await db.friendAsks.where('ownerId').equals(user.id).toArray();
+    expect(mine.filter((a) => a.group === 'Berkeley').map((a) => a.status)).toEqual(['expired']);
+    expect(await friendRoutes(user, { company: devOnly() })).toEqual([]);
+  });
+
+  it('reading the friends list keeps a classmate’s routes: they are not on it, and that is not an ending', async () => {
+    await joinGroup(user, 'berkeley');
+    const routes = await friendRoutes(user, { company: devOnly() });
+    await listFriends(user);
+    for (const r of routes) expect(cachedPath(r.pathId), r.pathId).toBeDefined();
   });
 });
 

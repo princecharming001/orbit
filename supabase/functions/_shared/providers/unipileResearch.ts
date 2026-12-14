@@ -283,7 +283,12 @@ export interface UnipileResearch {
   profile(
     accountId: string,
     identifier: string,
-    opts?: { sections?: string[]; linkedinApi?: 'sales_navigator' | 'recruiter' },
+    opts?: {
+      sections?: string[];
+      linkedinApi?: 'sales_navigator' | 'recruiter';
+      /** the account reading its own profile: no look at someone else, so the swarm limit is not asked */
+      own?: boolean;
+    },
   ): Promise<ProviderResult<UnipileProfile>>;
   posts(
     accountId: string,
@@ -394,7 +399,7 @@ export function createUnipileResearch(opts: UnipileResearchOptions): UnipileRese
     configured,
     async profile(accountId, identifier, o = {}) {
       if (!configured) return notConfigured();
-      const refused = await busy(accountId, identifier, 'profile');
+      const refused = o.own ? undefined : await busy(accountId, identifier, 'profile');
       if (refused) return refused;
       return readProfile(accountId, identifier, o);
     },

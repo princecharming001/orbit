@@ -110,7 +110,14 @@ export function ReceivedAskRow({
   return (
     <li className="py-3" data-testid="friend-ask-received" data-status={ask.status}>
       <div className="text-[13.5px]">
-        <span className="font-medium">{askerFirst}</span> wants to meet {ask.targetName}
+        <span className="font-medium">{askerFirst}</span>
+        {ask.group && (
+          <span className="text-ink-3" data-testid="friend-ask-group">
+            {' '}
+            ({ask.group})
+          </span>
+        )}{' '}
+        wants to meet {ask.targetName}
         {ask.targetCompany ? ` at ${ask.targetCompany}` : ''}.{' '}
         {ask.status === 'asked'
           ? `Forward ${askerFirst === 'You' ? 'the' : 'their'} note?`

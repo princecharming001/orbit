@@ -17,6 +17,9 @@ import type {
   FriendsSuggestResponse,
   InviteSuggestion,
   PathTarget,
+  SchoolGroup,
+  SchoolGroupMember,
+  SchoolGroupSlug,
   ServerDraft,
   User,
   WarmPath,
@@ -24,7 +27,7 @@ import type {
 import { newId } from '@orbit/core';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
-import { forgetFriendPaths, keepPaths, type ServerPath } from './paths';
+import { forgetFriendPaths, forgetGroupPaths, keepPaths, type ServerPath } from './paths';
 import { queueChange, serverIdOf } from './serverSync';
 
 /** The empty state of the tab, in plain words: what a friend sees, what you see, and what never crosses. */
@@ -33,7 +36,7 @@ export const FRIENDS_EMPTY =
 
 /** What a friend sees of the student, said once for the tab, the chat and the privacy page. */
 export const FRIENDS_WHAT_CROSSES =
-  'A friend sees name, title, company, public LinkedIn profile, school, whether someone is your alum, and a closeness word built from LinkedIn, your labels and your own answers. Never your emails, notes, drafts, scores, addresses or anyone you hid.';
+  'A friend, or a member of a school group you join, sees name, title, company, public LinkedIn profile, school, whether someone is your alum, and a closeness word built from LinkedIn, your labels and your own answers. Never your emails, notes, drafts, scores, addresses or anyone you hid.';
 
 /** The tab in local mode: one paragraph, then the Google sign-in (plan 29 §A2.1). */
 export const FRIENDS_NEEDS_ACCOUNT = `${FRIENDS_EMPTY} Friends needs an Orbit account, because in this copy nothing leaves your browser: sign in with Google to share people with a friend.`;
@@ -440,7 +443,8 @@ export async function respondToAsk(
 /** A route whose first hop is a friend on Orbit, as the Map, Reach and the company page draw it. */
 export interface FriendRoute {
   pathId: string;
-  friend: { userId: string; name: string; first: string };
+  /** `group`: a classmate from that school group who is not a friend ("Berkeley") */
+  friend: { userId: string; name: string; first: string; group?: string };
   /**
    * The person reached: the student's own row when they have them (`personId`), else the friend's shared person,
    * with their public LinkedIn profile when the friend shares one. `sharedPersonId` is the friend's own id for
@@ -484,7 +488,12 @@ export function friendRouteOf(p: ServerPath): FriendRoute | undefined {
   const shared = hop?.via?.personId ?? node;
   return {
     pathId: p.id,
-    friend: { userId: via.userId, name: via.name, first: first_(via.name) },
+    friend: {
+      userId: via.userId,
+      name: via.name,
+      first: first_(via.name),
+      ...(via.group ? { group: via.group } : {}),
+    },
     target: {
       nodeId: last,
       name: targetName,
@@ -533,11 +542,78 @@ export async function friendRoutes(
   return out.sort((a, b) => b.p - a.p);
 }
 
-/** The shared people a friend knows at a company, as the company page line wants them: "Through friends: 3 people". */
+/**
+ * The shared people a friend knows at a company, as the company page line wants them: "Through friends: 3 people".
+ * Routes that all run through classmates from a school group say so; a mix says both.
+ */
 export function throughFriendsLine(routes: FriendRoute[]): string {
   const people = new Set(routes.map((r) => r.target.nodeId));
   const n = people.size;
-  return `Through friends: ${n} ${n === 1 ? 'person' : 'people'}`;
+  const classmates = routes.filter((r) => r.friend.group).length;
+  const who =
+    classmates === 0 ? 'friends' : classmates === routes.length ? 'classmates' : 'friends and classmates';
+  return `Through ${who}: ${n} ${n === 1 ? 'person' : 'people'}`;
+}
+
+// ---- school groups -----------------------------------------------------------------------------------------------
+
+/** What joining a school group shares, said once for the sheet, the chat and the privacy page. */
+export const GROUP_WHAT_CROSSES =
+  'Members see the people you know: name, title, company and public LinkedIn profile. Never your emails, notes, messages or anyone you hid.';
+
+/** The school groups as the student sees them: theirs first, with who is in each and what joining rests on. */
+export async function listGroups(user: Pick<User, 'id'>): Promise<FriendsResult<SchoolGroup[]>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/groups', {});
+  if (!r.ok) return fail(r);
+  return { ok: true, value: r.value.groups };
+}
+
+/**
+ * Join a school group: the server checks the student is at the school (a school address on the account, else the
+ * Education on their own LinkedIn) and refuses in plain words when it cannot tell (`code`: needs_proof, not_listed,
+ * unchecked). From then on classmates' people are routes like a friend's.
+ */
+export async function joinGroup(
+  user: Pick<User, 'id'>,
+  slug: SchoolGroupSlug,
+): Promise<FriendsResult<SchoolGroup>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/groups/join', { slug });
+  if (!r.ok) return fail(r);
+  // classmates share with the student now: the next person or company opened asks the server again
+  noSharingFriendUntil = 0;
+  return { ok: true, value: r.value.group };
+}
+
+/** Leave: the members stop seeing the student's people and the student theirs, and the routes kept through them go. */
+export async function leaveGroup(
+  user: Pick<User, 'id'>,
+  group: Pick<SchoolGroup, 'slug' | 'short'>,
+): Promise<FriendsResult<SchoolGroup>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/groups/leave', { slug: group.slug });
+  if (!r.ok) return fail(r);
+  forgetGroupPaths(group.short);
+  await db.friendAsks
+    .where('ownerId')
+    .equals(user.id)
+    .modify((a) => {
+      if (a.status === 'asked' && !a.friendshipId && a.group === group.short) a.status = 'expired';
+    })
+    .catch(() => undefined);
+  return { ok: true, value: r.value.group };
+}
+
+/** Who is in a group the student joined, whoever shares the most first. */
+export async function groupMembers(
+  user: Pick<User, 'id'>,
+  slug: SchoolGroupSlug,
+): Promise<FriendsResult<{ members: SchoolGroupMember[]; total: number }>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/groups/members', { slug });
+  if (!r.ok) return fail(r);
+  return { ok: true, value: { members: r.value.members, total: r.value.total } };
 }
 
 export type {
@@ -548,4 +624,7 @@ export type {
   FriendShareMode,
   FriendSuggestion,
   InviteSuggestion,
+  SchoolGroup,
+  SchoolGroupMember,
+  SchoolGroupSlug,
 };
