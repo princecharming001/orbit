@@ -2594,6 +2594,7 @@ var KNOWN_SCHOOLS = new Set(
   ].map((s) => s.toLowerCase())
 );
 var COMPANY_WORDS = /\b(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|technologies|technology|labs?|capital|partners|group|holdings|ventures|bank|health|healthcare|systems|solutions|consulting|studios?|media|software|analytics|therapeutics|pharmaceuticals|logistics|motors|energy|securities|advisors|associates|agency|foundation|fund|ai)\b\.?/i;
+var HIGH_SCHOOL = /\b(high school|secondary school|preparatory|prep school|hs)\b/i;
 var clean = (s) => s.replace(/[’‘]/g, "'").replace(/\s+/g, " ").replace(/^[\s,.;:–—-]+|[\s,.;:–—-]+$/g, "").trim();
 function looksLikeCompany(name) {
   const n = clean(name ?? "");
@@ -2613,6 +2614,13 @@ function looksLikeSchool(name) {
   if (/^[a-z .'-]+ state$/i.test(head) && head.split(" ").length <= 4) return true;
   if (/^(uc|ut|suny|cuny|cal) [a-z ]+$/i.test(head) && head.split(" ").length <= 4) return true;
   return false;
+}
+function mainSchool(education) {
+  for (const e of education ?? []) {
+    const s = clean(e?.school ?? "");
+    if (s && !HIGH_SCHOOL.test(s)) return s;
+  }
+  return void 0;
 }
 
 // packages/core/src/text/normalize.ts
@@ -13186,10 +13194,10 @@ var NOT_INVESTING = [
 var VC_KIND = /^(?:(?:pre ?seed|seed|early|late|growth)(?:[\s-]stage)?|deep ?tech|ai|fintech|health\w*|bio\w*|climate|consumer|enterprise|b2b|saas|crypto|web3|software|hardware|impact|tech|corporate|solo|emerging)$/;
 var OTHER_JOB_TAIL = /\b(consult\w*|lawyer|attorney|recruit\w*|engineer\w*|student|writer|journalist|reporter|advis\w*|research\w*)\b/;
 function readInvesting(title, org, otherJob = false) {
-  const fold8 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
-  const whole = fold8(title);
+  const fold9 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
+  const whole = fold9(title);
   if (!whole.trim()) return void 0;
-  const o = fold8(org ?? "");
+  const o = fold9(org ?? "");
   let t = whole;
   for (const re of NOT_INVESTING) t = t.replace(re, " ");
   t = ` ${t.replace(/\s+/g, " ").trim()} `;
@@ -29962,7 +29970,7 @@ async function moveSocialRows(tx, p2) {
 var SETTLE_PER_RUN = 200;
 async function settleSamePeople(db2, userId) {
   const survivors = /* @__PURE__ */ new Set();
-  const fold8 = async (survivor, loser) => {
+  const fold9 = async (survivor, loser) => {
     try {
       const merged = await mergePeople(db2, userId, survivor, loser);
       if (merged) survivors.add(survivor);
@@ -29985,7 +29993,7 @@ async function settleSamePeople(db2, userId) {
   let sameProfile = 0;
   for (const d of doubles) {
     const keep2 = d.owner && d.ids.includes(d.owner) ? d.owner : d.ids[0];
-    for (const id of d.ids) if (id !== keep2 && await fold8(keep2, id)) sameProfile++;
+    for (const id of d.ids) if (id !== keep2 && await fold9(keep2, id)) sameProfile++;
   }
   const open = await db2.sql`
     select person_a, person_b from orbit.merge_suggestions
@@ -30018,7 +30026,7 @@ async function settleSamePeople(db2, userId) {
     const linked = (p2) => !!(p2.linkedinMemberId || p2.linkedinSlug);
     const keep2 = linked(a) === linked(b) ? a.createdAt <= b.createdAt ? a : b : linked(a) ? a : b;
     const lose = keep2 === a ? b : a;
-    if (!await fold8(keep2.id, lose.id)) continue;
+    if (!await fold9(keep2.id, lose.id)) continue;
     assumed++;
     people = people.filter((p2) => p2.id !== lose.id);
   }
@@ -36601,6 +36609,45 @@ function withPatterns(model, pattern) {
   return out;
 }
 
+// packages/core/src/text/school.ts
+var SUB_SCHOOL = /\b(school of [a-z ]+|college of [a-z ]+|business school|law school|graduate school(?: of [a-z ]+)?|medical school|[a-z]+ school of [a-z ]+)\b/;
+function fold6(s) {
+  return stripDiacritics(s).toLowerCase().replace(/&/g, " and ").replace(/[’'`.]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function schoolKey(raw) {
+  let k = fold6(raw ?? "");
+  if (!k) return "";
+  k = k.replace(/^the /, "");
+  k = k.replace(/^university of california (?:at )?/, "uc ");
+  k = k.replace(/ at /g, " ");
+  return k.trim();
+}
+function universityPart(raw) {
+  const text5 = (raw ?? "").trim();
+  if (!text5) return "";
+  const parts = text5.split(/\s+[-–—|]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return text5;
+  const kept = parts.filter((p2) => !SUB_SCHOOL.test(fold6(p2)) || /universit|college$|institute/i.test(p2));
+  if (/^(the )?university of california$/i.test(parts[0])) return text5;
+  return kept.length && kept.length < parts.length ? kept.join(", ") : text5;
+}
+function sameSchool(a, b, alias) {
+  if (!a?.trim() || !b?.trim()) return false;
+  const fa = schoolForms(a, alias);
+  for (const f of schoolForms(b, alias)) if (fa.has(f)) return true;
+  return false;
+}
+function schoolForms(x, alias) {
+  const base2 = universityPart(x);
+  const out = /* @__PURE__ */ new Set([schoolKey(x), schoolKey(base2)]);
+  for (const f of [x, base2]) {
+    const c = alias?.(f);
+    if (c) out.add(schoolKey(c));
+  }
+  out.delete("");
+  return out;
+}
+
 // supabase/functions/_shared/search/reading.ts
 import { z as z6 } from "npm:zod@3.25.76/v4";
 
@@ -37027,6 +37074,17 @@ async function saveProfile(db2, userId, personId, memberId, raw, mode, now) {
       reading_at = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                         then null else profile_pages.reading_at end`;
   await fillSummary(db2, userId, personId, about);
+  await fillSchool(db2, userId, personId, education);
+}
+async function fillSchool(db2, userId, personId, education) {
+  const school = mainSchool(education);
+  if (!school) return;
+  const [me] = await db2.sql`select school from orbit.users where id = ${userId}::uuid`;
+  const alum = (education ?? []).some((e) => sameSchool(e?.school, me?.school));
+  await db2.sql`
+    update orbit.people set school = ${school}, is_alumni = case when ${alum} then true else is_alumni end,
+           updated_at = now()
+     where id = ${personId}::uuid and user_id = ${userId}::uuid and (school is null or school = '')`;
 }
 async function fillSummary(db2, userId, personId, about) {
   if (about)
@@ -37055,6 +37113,7 @@ async function copySharedProfile(db2, userId, personId, memberId, mode, now) {
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
   await fillSummary(db2, userId, personId, page2.about);
+  await fillSchool(db2, userId, personId, page2.education);
   return true;
 }
 async function markProfile(db2, userId, personId, memberId, status, mode, now) {
@@ -42727,7 +42786,7 @@ function sharedContext(input) {
     ...(input.affiliations ?? []).filter((a) => a.kind === "education").map((a) => a.nameRaw)
   ].filter((s) => !!s).map((s) => ({ raw: s, norm: normalizeCompany(s) }));
   const schoolHit = school ? schools.find((s) => s.norm === school) : void 0;
-  const sameSchool = !!person.isAlumni || !!schoolHit;
+  const sameSchool2 = !!person.isAlumni || !!schoolHit;
   let employer;
   let overlapYears;
   for (const u2 of input.userEmployers ?? []) {
@@ -42751,10 +42810,10 @@ function sharedContext(input) {
   const city = (s) => (s ?? "").toLowerCase().split(",")[0].trim();
   const sameCity = !!user?.currentCity && !!person.location && city(user.currentCity) === city(person.location);
   return {
-    sameSchool,
+    sameSchool: sameSchool2,
     overlappingEmployer: !!employer,
     sameCity,
-    school: schoolHit?.raw ?? (sameSchool ? person.school ?? user?.school : void 0),
+    school: schoolHit?.raw ?? (sameSchool2 ? person.school ?? user?.school : void 0),
     employer,
     overlapYears,
     city: sameCity ? person.location.split(",")[0].trim() : void 0
@@ -43392,6 +43451,30 @@ var SCHOOL_GROUPS = [
   { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] }
 ];
 var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
+function schoolGroup(slug) {
+  return SCHOOL_GROUPS.find((g) => g.slug === slug);
+}
+var NOT_ENROLLED = /\b(high school|extension|continuing studies|continuing education|online|summer|pre collegiate|precollegiate|bootcamp|boot camp)\b/;
+var BERKELEY = [
+  /^uc berkeley\b/,
+  /\buniversity of california berkeley\b/,
+  /^berkeley$/,
+  /^cal$/,
+  /^berkeley (haas|law|engineering|school of|college of)\b/,
+  /^haas school of business\b/,
+  /^(walter a )?haas school of business\b/
+];
+var BERKELEY_OTHER = /^berkeley college(?! of\b)|\bberkeley city college\b|\bberklee\b/;
+function schoolGroupFor(name) {
+  const keys = [schoolKey(name), schoolKey(universityPart(name))].filter(Boolean);
+  if (!keys.length) return void 0;
+  if (keys.some((k) => NOT_ENROLLED.test(k))) return void 0;
+  if (keys.some((k) => !BERKELEY_OTHER.test(k) && BERKELEY.some((re) => re.test(k))))
+    return schoolGroup("berkeley");
+  if (keys.some((k) => /^stanford\b/.test(k) || /\bstanford university\b/.test(k)))
+    return schoolGroup("stanford");
+  return void 0;
+}
 
 // supabase/functions/_shared/friends/shares.ts
 function emailHash(email) {
@@ -49977,17 +50060,17 @@ var TABLE2 = {
   autocad: ["AutoCAD"],
   labview: ["LabVIEW"]
 };
-var fold6 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+var fold7 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 var ALIAS = /* @__PURE__ */ new Map();
 for (const [key2, names] of Object.entries(TABLE2)) {
-  ALIAS.set(fold6(key2), key2);
-  for (const n of names) ALIAS.set(fold6(n), key2);
+  ALIAS.set(fold7(key2), key2);
+  for (const n of names) ALIAS.set(fold7(n), key2);
 }
 function knownSkillSpellings() {
   return Object.entries(TABLE2);
 }
 function canonicalSkill(name) {
-  const f = fold6(name).replace(/[.,;:]+$/, "");
+  const f = fold7(name).replace(/[.,;:]+$/, "");
   return ALIAS.get(f) ?? ALIAS.get(f.replace(/\.js$/, "")) ?? f;
 }
 function knownSkill(name) {
@@ -50618,7 +50701,7 @@ var MORE2 = {
   hindi: ["Hindi"],
   arabic: ["Arabic"]
 };
-var fold7 = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
+var fold8 = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
 var EVERYDAY = /* @__PURE__ */ new Set(["C", "R", "Go", "Spring", "Sheets"]);
 var CAPITAL = new Set(
   [
@@ -50658,7 +50741,7 @@ function build() {
     for (const sp of spellings) {
       const s = sp.trim();
       if (!s) continue;
-      const f = fold7(s);
+      const f = fold8(s);
       if (/^[A-Za-z]{1,2}$/.test(s)) {
         if (!keyOf3.has(`=${s}`)) keyOf3.set(`=${s}`, key2);
         continue;
@@ -50680,7 +50763,7 @@ var vocab = () => vocabulary ??= build();
 function skillKey(name) {
   const key2 = canonicalSkill(name);
   const v = vocab();
-  return v.keyOf.get(fold7(name)) ?? v.keyOf.get(`=${name.trim()}`) ?? v.keyOf.get(key2) ?? key2;
+  return v.keyOf.get(fold8(name)) ?? v.keyOf.get(`=${name.trim()}`) ?? v.keyOf.get(key2) ?? key2;
 }
 function skillKeyName(key2) {
   return vocab().shown.get(key2) ?? key2;
@@ -54913,6 +54996,178 @@ async function runUserLogos(db2, userId, deps, now) {
   return result;
 }
 
+// supabase/functions/_shared/search/schoolCensus.ts
+var GROUP_QUERIES = {
+  berkeley: "University of California, Berkeley",
+  stanford: "Stanford University"
+};
+var ID_RETRY_DAYS = 30;
+function censusSchools(own) {
+  const out = SCHOOL_GROUPS.map((g) => GROUP_QUERIES[g.slug] ?? g.name);
+  const mine = own?.trim();
+  if (mine && !out.some((s) => sameSchool(s, mine) || schoolGroupFor(mine)?.slug === schoolGroupFor(s)?.slug))
+    out.push(mine);
+  return out;
+}
+function bestSchool(query2, items) {
+  const group = schoolGroupFor(query2)?.slug;
+  return items.find((x) => sameSchool(x.name, query2)) ?? (group ? items.find((x) => schoolGroupFor(x.name)?.slug === group) : void 0);
+}
+async function schoolId(db2, deps, accountId, query2, now) {
+  const key2 = query2.toLowerCase();
+  const [kept] = await db2.sql`
+    select li_id, name, fetched_at > ${now.toISOString()}::timestamptz - make_interval(days => ${ID_RETRY_DAYS}) as fresh
+      from orbit.linkedin_ids where kind = 'SCHOOL' and query = ${key2}`;
+  if (kept?.li_id) return { id: kept.li_id, name: kept.name ?? query2 };
+  if (kept && kept.fresh) return null;
+  if (!await spendCensus(db2, accountId, now)) return "ledger";
+  const base2 = deps.baseUrl.replace(/\/+$/, "");
+  const q = new URLSearchParams({
+    account_id: accountId,
+    type: "SCHOOL",
+    keywords: query2.slice(0, 80),
+    limit: "5"
+  });
+  const res = await deps.fetch(`${base2}/api/v1/linkedin/search/parameters?${q}`, {
+    headers: { "X-API-KEY": deps.apiKey, accept: "application/json" },
+    signal: AbortSignal.timeout(LINKEDIN_TIMEOUT_MS)
+  });
+  if (res.status >= 400 && res.status < 500) return "refused";
+  if (!res.ok) throw new Error(`unipile ${res.status}`);
+  const body2 = await res.json();
+  const items = (body2.items ?? []).filter((x) => x.id != null && typeof (x.title ?? x.name) === "string").map((x) => ({ id: String(x.id), name: String(x.title ?? x.name) }));
+  const best = bestSchool(query2, items);
+  await db2.sql`
+    insert into orbit.linkedin_ids (kind, query, li_id, name, fetched_at)
+    values ('SCHOOL', ${key2}, ${best?.id ?? null}, ${best?.name ?? null}, ${now.toISOString()}::timestamptz)
+    on conflict (kind, query) do update set li_id = excluded.li_id, name = excluded.name, fetched_at = excluded.fetched_at`;
+  return best ?? null;
+}
+async function fileSchoolPage(db2, userId, memberIds, school, alum) {
+  if (!memberIds.length) return 0;
+  const known = await db2.sql`
+    select p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
+       and p.linkedin_member_id = any(${memberIds}::text[])
+    union
+    select i.person_id as id from orbit.person_identities i
+      join orbit.people p on p.id = i.person_id and p.deleted_at is null and p.merged_into is null
+     where i.user_id = ${userId}::uuid and i.kind = 'linkedin_member' and i.value_norm = any(${memberIds}::text[])`;
+  const ids = [...new Set(known.map((k) => k.id))];
+  if (!ids.length) return 0;
+  await db2.sql`
+    update orbit.people set school = case when school is null or school = '' then ${school} else school end,
+           is_alumni = case when ${alum} then true else is_alumni end, updated_at = now()
+     where user_id = ${userId}::uuid and id = any(${ids}::uuid[])
+       and (school is null or school = '' or (${alum} and is_alumni is not true))`;
+  return ids.length;
+}
+async function runSchoolCensusStep(db2, deps, userId, accountId, now, started = deps.clock()) {
+  const [me] = await db2.sql`select school from orbit.users where id = ${userId}::uuid`;
+  const rows = await db2.sql`
+    select school, cursor, seen, matched, pass_done_at::text from orbit.search_census_schools
+     where user_id = ${userId}::uuid`;
+  const byName = new Map(rows.map((r) => [r.school, r]));
+  const step = { pages: 0, seen: 0, matched: 0, allDone: true };
+  const base2 = deps.baseUrl.replace(/\/+$/, "");
+  for (const query2 of censusSchools(me?.school)) {
+    const row = byName.get(query2);
+    if (row?.pass_done_at && !row.cursor && now.getTime() - Date.parse(row.pass_done_at) < PASS_AGAIN_DAYS * 864e5)
+      continue;
+    step.allDone = false;
+    if (step.stopped) break;
+    const id = await schoolId(db2, deps, accountId, query2, now);
+    if (id === "ledger" || id === "refused") {
+      step.stopped = id;
+      break;
+    }
+    const group = schoolGroupFor(query2)?.slug;
+    const alum = sameSchool(query2, me?.school) || !!group && schoolGroupFor(me?.school)?.slug === group;
+    const resuming = !!row?.cursor;
+    let cursor = resuming ? row.cursor : null;
+    let seen = resuming ? row.seen : 0;
+    let matched = resuming ? row.matched : 0;
+    let done2 = false;
+    let lastError = null;
+    if (!id) {
+      done2 = true;
+      lastError = "no_school_id";
+    }
+    while (!done2) {
+      if (deps.clock() - started > CENSUS_JOB_MS) {
+        step.stopped = "time";
+        break;
+      }
+      if (!await spendCensus(db2, accountId, now)) {
+        step.stopped = "ledger";
+        break;
+      }
+      if (step.pages > 0) await deps.sleep(1500 + Math.floor(deps.random() * 2500));
+      const q = new URLSearchParams({ account_id: accountId, limit: "10" });
+      if (cursor) q.set("cursor", cursor);
+      let body2;
+      try {
+        const res = await deps.fetch(`${base2}/api/v1/linkedin/search?${q}`, {
+          method: "POST",
+          headers: {
+            "X-API-KEY": deps.apiKey,
+            "content-type": "application/json",
+            accept: "application/json"
+          },
+          body: JSON.stringify({
+            api: "classic",
+            category: "people",
+            network_distance: [1],
+            school: [id.id]
+          }),
+          signal: AbortSignal.timeout(LINKEDIN_TIMEOUT_MS)
+        });
+        if (res.status >= 400 && res.status < 500) {
+          lastError = `refused ${res.status}`;
+          step.stopped = "refused";
+          break;
+        }
+        if (!res.ok) throw new Error(`unipile ${res.status}`);
+        body2 = await res.json();
+      } catch (e) {
+        if (!timedOut2(e)) throw e;
+        lastError = "timeout";
+        step.stopped = "timeout";
+        break;
+      }
+      const people = censusPeople(body2.items);
+      const knew = await fileSchoolPage(
+        db2,
+        userId,
+        people.map((p2) => p2.memberId),
+        id.name,
+        alum
+      );
+      step.pages++;
+      step.seen += people.length;
+      step.matched += knew;
+      seen += people.length;
+      matched += knew;
+      cursor = typeof body2.cursor === "string" && body2.cursor ? body2.cursor : null;
+      if (!cursor || !people.length) {
+        cursor = null;
+        done2 = true;
+      }
+    }
+    await db2.sql`
+      insert into orbit.search_census_schools (user_id, school, li_id, cursor, seen, matched, pass_started_at,
+        pass_done_at, last_error, updated_at)
+      values (${userId}::uuid, ${query2}, ${id ? id.id : null}, ${cursor}, ${seen}, ${matched},
+              ${resuming ? null : now.toISOString()}::timestamptz,
+              ${done2 ? now.toISOString() : row?.pass_done_at ?? null}::timestamptz, ${lastError}, now())
+      on conflict (user_id, school) do update set li_id = excluded.li_id, cursor = excluded.cursor,
+        seen = excluded.seen, matched = excluded.matched,
+        pass_started_at = coalesce(excluded.pass_started_at, search_census_schools.pass_started_at),
+        pass_done_at = excluded.pass_done_at, last_error = excluded.last_error, updated_at = now()`;
+  }
+  return step;
+}
+
 // supabase/functions/orbit-worker/handlers/search.ts
 function searchHandlers(deps) {
   const doFetch = deps.fetch ?? fetch;
@@ -55013,20 +55268,24 @@ function searchHandlers(deps) {
       if (!acct?.externalAccountId) throw new JobSkipped("not_connected");
       if (acct.status !== "active") throw new JobSkipped(acct.status);
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
-      await runCensusStep(
+      const censusDeps = {
+        fetch: doFetch,
+        apiKey,
+        baseUrl,
+        sleep: deps.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3))),
+        random: deps.random ?? Math.random,
+        clock: deps.clock ?? Date.now
+      };
+      const schools = await runSchoolCensusStep(
         ctx.db,
-        {
-          fetch: doFetch,
-          apiKey,
-          baseUrl,
-          sleep: deps.sleep ?? ((ms3) => new Promise((r) => setTimeout(r, ms3))),
-          random: deps.random ?? Math.random,
-          clock: deps.clock ?? Date.now
-        },
+        censusDeps,
         userId,
         acct.externalAccountId,
         ctx.now()
       );
+      console.log(JSON.stringify({ fn: "orbit-worker", step: "school_census", ...schools }));
+      if (schools.allDone || schools.stopped !== "ledger" && schools.stopped !== "time")
+        await runCensusStep(ctx.db, censusDeps, userId, acct.externalAccountId, ctx.now());
     },
     search_reading: async (job, ctx) => {
       const userId = job.userId;

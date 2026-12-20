@@ -2818,6 +2818,7 @@ var KNOWN_SCHOOLS = new Set(
   ].map((s) => s.toLowerCase())
 );
 var COMPANY_WORDS = /\b(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|technologies|technology|labs?|capital|partners|group|holdings|ventures|bank|health|healthcare|systems|solutions|consulting|studios?|media|software|analytics|therapeutics|pharmaceuticals|logistics|motors|energy|securities|advisors|associates|agency|foundation|fund|ai)\b\.?/i;
+var HIGH_SCHOOL = /\b(high school|secondary school|preparatory|prep school|hs)\b/i;
 var clean = (s) => s.replace(/[’‘]/g, "'").replace(/\s+/g, " ").replace(/^[\s,.;:–—-]+|[\s,.;:–—-]+$/g, "").trim();
 function looksLikeCompany(name) {
   const n = clean(name ?? "");
@@ -2837,6 +2838,13 @@ function looksLikeSchool(name) {
   if (/^[a-z .'-]+ state$/i.test(head) && head.split(" ").length <= 4) return true;
   if (/^(uc|ut|suny|cuny|cal) [a-z ]+$/i.test(head) && head.split(" ").length <= 4) return true;
   return false;
+}
+function mainSchool(education) {
+  for (const e of education ?? []) {
+    const s = clean(e?.school ?? "");
+    if (s && !HIGH_SCHOOL.test(s)) return s;
+  }
+  return void 0;
 }
 
 // packages/core/src/text/normalize.ts
@@ -23356,6 +23364,22 @@ function universityPart(raw) {
   if (/^(the )?university of california$/i.test(parts[0])) return text6;
   return kept.length && kept.length < parts.length ? kept.join(", ") : text6;
 }
+function sameSchool(a, b, alias) {
+  if (!a?.trim() || !b?.trim()) return false;
+  const fa = schoolForms(a, alias);
+  for (const f2 of schoolForms(b, alias)) if (fa.has(f2)) return true;
+  return false;
+}
+function schoolForms(x, alias) {
+  const base2 = universityPart(x);
+  const out = /* @__PURE__ */ new Set([schoolKey(x), schoolKey(base2)]);
+  for (const f2 of [x, base2]) {
+    const c = alias?.(f2);
+    if (c) out.add(schoolKey(c));
+  }
+  out.delete("");
+  return out;
+}
 
 // packages/core/src/text/schoolGroups.ts
 var SCHOOL_GROUPS = [
@@ -24846,6 +24870,17 @@ async function saveProfile(db2, userId, personId, memberId, raw, mode, now) {
       reading_at = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                         then null else profile_pages.reading_at end`;
   await fillSummary(db2, userId, personId, about);
+  await fillSchool(db2, userId, personId, education);
+}
+async function fillSchool(db2, userId, personId, education) {
+  const school = mainSchool(education);
+  if (!school) return;
+  const [me2] = await db2.sql`select school from orbit.users where id = ${userId}::uuid`;
+  const alum = (education ?? []).some((e) => sameSchool(e?.school, me2?.school));
+  await db2.sql`
+    update orbit.people set school = ${school}, is_alumni = case when ${alum} then true else is_alumni end,
+           updated_at = now()
+     where id = ${personId}::uuid and user_id = ${userId}::uuid and (school is null or school = '')`;
 }
 async function fillSummary(db2, userId, personId, about) {
   if (about)
@@ -24874,6 +24909,7 @@ async function copySharedProfile(db2, userId, personId, memberId, mode, now) {
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
   await fillSummary(db2, userId, personId, page2.about);
+  await fillSchool(db2, userId, personId, page2.education);
   return true;
 }
 async function markProfile(db2, userId, personId, memberId, status4, mode, now) {
