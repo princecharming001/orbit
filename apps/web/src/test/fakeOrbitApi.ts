@@ -1226,7 +1226,11 @@ export function createFakeOrbitApi(
           return error(403, 'forbidden', 'not a friend who shares with you');
         const mode = f ? f.myMode : state.friendShareMode;
         const domains = f ? f.myCompanyDomains : state.friendCompanyDomains;
-        const rows = ownVisible(state, mode, domains);
+        // a name, a company or a title, any part of it, over everyone, like the server
+        const q = typeof body.q === 'string' ? body.q.trim().toLowerCase() : '';
+        const rows = ownVisible(state, mode, domains).filter(
+          (r) => !q || [r.displayName, r.company, r.title].some((v) => (v ?? '').toLowerCase().includes(q)),
+        );
         // a page at a time, like the server; `limit: 0` is the mode and the count alone
         const limit = typeof body.limit === 'number' ? Math.max(0, Math.min(200, body.limit)) : 200;
         const cursor = typeof body.cursor === 'string' && /^c\d+$/.test(body.cursor) ? body.cursor : '';

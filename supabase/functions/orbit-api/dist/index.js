@@ -31893,8 +31893,9 @@ async function preview(ctx) {
   const limit = Number.isFinite(asked) ? Math.max(0, Math.min(PREVIEW_PAGE_MAX, Math.floor(asked))) : PREVIEW_PAGE_MAX;
   const cursor = ctx.url.searchParams.get("cursor") ?? (typeof b.cursor === "string" ? b.cursor : null);
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
+  const q = (ctx.url.searchParams.get("q") ?? (typeof b.q === "string" ? b.q : "")).trim().slice(0, 120);
   const side = ownSide(me2, mine.mode, mine.domains);
-  const page2 = await ownerPage(db2, me2, await modeIds(db2, side), { limit, offset });
+  const page2 = await ownerPage(db2, me2, await modeIds(db2, side), { limit, offset, ...q ? { q } : {} });
   const out = {
     mode: mine.mode,
     companyDomains: mine.domains,

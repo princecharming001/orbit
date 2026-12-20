@@ -12,7 +12,7 @@
  *                                                  way, each request with the other side's name and photo
  *   POST /friends/settings {friendshipId?, mode, companyDomains?}
  *                                                → what the student shares back, with one friend or with all
- *   GET|POST /friends/preview { friendshipId?, limit?, cursor? }
+ *   GET|POST /friends/preview { friendshipId?, limit?, cursor?, q? }
  *                                                → the student's own projection, row for row as a friend (or one
  *                                                  friend) sees it, a page at a time
  *   GET /friends/shares/:friendUserId?company=&q= → a friend's projection, paged, the people they are closest to
@@ -863,8 +863,10 @@ async function preview(ctx: Ctx): Promise<Response> {
     : PREVIEW_PAGE_MAX;
   const cursor = ctx.url.searchParams.get('cursor') ?? (typeof b.cursor === 'string' ? b.cursor : null);
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
+  // a name, a company or a title: searched over everyone the friend sees, and `total` then counts the matches
+  const q = (ctx.url.searchParams.get('q') ?? (typeof b.q === 'string' ? b.q : '')).trim().slice(0, 120);
   const side = ownSide(me, mine.mode, mine.domains);
-  const page = await ownerPage(db, me, await modeIds(db, side), { limit, offset });
+  const page = await ownerPage(db, me, await modeIds(db, side), { limit, offset, ...(q ? { q } : {}) });
   const out: FriendPreviewResponse = {
     mode: mine.mode,
     companyDomains: mine.domains,

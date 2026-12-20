@@ -281,13 +281,15 @@ export async function setShareMode(
 export async function previewShares(
   user: Pick<User, 'id'>,
   friendshipId?: string,
-  page: { limit?: number; cursor?: string } = {},
+  page: { limit?: number; cursor?: string; q?: string } = {},
 ) {
   if (!friendsAvailable(user)) return needsAccount();
+  const q = page.q?.trim();
   const r = await callApi('/friends/preview', {
     ...(friendshipId ? { friendshipId } : {}),
     ...(page.limit !== undefined ? { limit: page.limit } : {}),
     ...(page.cursor ? { cursor: page.cursor } : {}),
+    ...(q ? { q } : {}),
   });
   if (!r.ok) return fail(r);
   return { ok: true as const, value: r.value };

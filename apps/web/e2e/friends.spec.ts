@@ -117,6 +117,23 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
       /^Ana sees \d+ (person|people): name, title, company, school and how well you know them\. Nothing else\.$/,
     );
     await expect(panel.getByTestId('share-preview-row').first()).toBeVisible();
+    // the count is in the search box, and how well the student knows each person is drawn as bars
+    await expect(panel.getByTestId('share-preview-search')).toHaveAttribute(
+      'placeholder',
+      /^Search the [\d,]+ (person|people) Ana sees$/,
+    );
+    await expect(panel.getByTestId('share-preview-summary')).toHaveClass(/sr-only/);
+    await expect(panel.getByTestId('share-preview-closeness').first()).toBeVisible();
+    await expect(panel.getByTestId('share-preview-row').first()).not.toContainText(/\b(close|knows)\b/);
+    // the LinkedIn mark sits a clear gap after the name, centred on the same line
+    const mark = panel.getByTestId('share-preview-linkedin').first();
+    if (await mark.count()) {
+      const name = mark.locator('xpath=preceding-sibling::span[1]');
+      const n = (await name.boundingBox())!;
+      const m = (await mark.boundingBox())!;
+      expect(m.x - (n.x + n.width)).toBeGreaterThanOrEqual(4);
+      expect(Math.abs(m.y + m.height / 2 - (n.y + n.height / 2))).toBeLessThanOrEqual(2);
+    }
     // and each of them can be kept out of what friends see, from the row itself
     await expect(panel.getByTestId('share-preview-hide').first()).toHaveAccessibleName(
       /^Hide .+ from friends$/,

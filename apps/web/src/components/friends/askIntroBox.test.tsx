@@ -17,7 +17,7 @@ import { ANA_USER_ID, type FakeOrbitApi, withFriend } from '../../test/fakeOrbit
 import { ToastProvider } from '../../ui';
 import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox, shareTagline } from './AskIntroBox';
 import { FriendRow, friendLine, shareModeChoices } from './FriendRow';
-import { FriendSharePreview, previewSummary } from './SharePreview';
+import { FriendSharePreview, previewPlaceholder, previewSummary } from './SharePreview';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -296,6 +296,25 @@ describe('a friend’s row', () => {
       expect.stringContaining('Lena Novak'),
     ]);
     expect(q('share-preview-hidden')).toBeNull();
+    // the search box says how many Ana sees; each row has its closeness as bars, not a word
+    expect((q('share-preview-search') as HTMLInputElement).placeholder).toBe('Search the 2 people Ana sees');
+    expect(q('share-preview-closeness')?.getAttribute('aria-label')).toMatch(/^How well you know them: /);
+    // a search goes to the server over everyone, and the count in the box stays the whole number
+    const box = q('share-preview-search') as HTMLInputElement;
+    const type = async (v: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, v);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await type('ramp');
+    await until(() => rows().length === 1);
+    expect(rows()[0]!.textContent).toContain('Lena Novak');
+    expect(box.placeholder).toBe('Search the 2 people Ana sees');
+    await type('nobody here');
+    await until(() => !!q('share-preview-none'));
+    expect(q('share-preview-none')!.textContent).toBe('No one Ana sees matches “nobody here”.');
+    await type('');
+    await until(() => rows().length === 2);
     // Hide Lena: her row goes, the count follows, and she is listed as hidden with a way back
     const hide = [...document.body.querySelectorAll('[data-testid="share-preview-hide"]')] as HTMLElement[];
     expect(hide[1]!.getAttribute('aria-label')).toBe('Hide Lena Novak from friends');
@@ -309,6 +328,11 @@ describe('a friend’s row', () => {
     await until(() => !q('share-preview-hidden'));
     expect((await db.people.get('p_lena_novak'))?.private).toBe(false);
     expect(document.body.textContent).not.toMatch(DASH_OR_BANG);
+  });
+
+  it('the search box says how many people the friend sees, the number as people read it', () => {
+    expect(previewPlaceholder('Anishka', 6611)).toBe('Search the 6,611 people Anishka sees');
+    expect(previewPlaceholder('Ana', 1)).toBe('Search the 1 person Ana sees');
   });
 
   it('the preview says who sees how many, and what of each, in one plain line', () => {

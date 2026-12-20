@@ -1093,12 +1093,14 @@ export interface FriendsSettingsResponse {
   /** how many of the viewer's people the projection now holds */
   shares: number;
 }
-/** POST /friends/preview { friendshipId?, limit?, cursor? } */
+/** POST /friends/preview { friendshipId?, limit?, cursor?, q? } */
 export interface FriendPreviewRequest {
   friendshipId?: string;
   /** rows a page; 0 asks for the mode and the count alone */
   limit?: number;
   cursor?: string;
+  /** a name, a company or a title: searched over everyone the friend sees, never over one page; `total` counts the matches */
+  q?: string;
 }
 /**
  * GET /friends/preview: the viewer's own projection, exactly as a friend sees it, a page at a time (the people the
