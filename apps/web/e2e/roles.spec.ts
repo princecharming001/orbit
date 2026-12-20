@@ -32,9 +32,15 @@ async function signedIn(
     step?: number;
     /** the wider sample too: the roles beyond the ones a search lists, which a filter and "N more at X" reach */
     more?: boolean;
+    /** as on the live site: nothing in the page keeps a put-away feature on by hand (engine/features.ts) */
+    live?: boolean;
   } = {},
 ): Promise<FakeOrbitApi> {
   const api = await withFakeApi(page);
+  if (opts.live)
+    await page.addInitScript(() => {
+      (window as unknown as { __ORBIT_DEMO_FEATURES__?: string[] }).__ORBIT_DEMO_FEATURES__ = [];
+    });
   api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
   api.state.features = opts.roles === false ? [] : ['roles'];
   if (opts.step || opts.more)
@@ -468,6 +474,19 @@ test.describe('Roles (plan 44, fake orbit-api)', () => {
     await expect(page.getByTestId('composer-stop')).toHaveCount(0, { timeout: 20_000 });
     await page.waitForTimeout(500);
     await expect(page.getByTestId('result-roles')).toHaveCount(0);
+    expect(api.state.roleCalls).toHaveLength(0);
+  });
+
+  test('put away: on the live site there is no tab and no page, even where the server offers Roles', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    // the server says Roles is on for this account, as it does for the owner; the screen keeps it put away
+    const api = await signedIn(page, { live: true });
+    expect(api.state.features).toEqual(['roles']);
+    await expect(page.getByRole('link', { name: 'Roles' })).toHaveCount(0);
+    await page.goto('roles');
+    await expect(page.getByTestId('roles-off')).toBeVisible();
     expect(api.state.roleCalls).toHaveLength(0);
   });
 });

@@ -11,7 +11,7 @@ import { db, wipeDatabase } from '../db/schema';
 import { refreshAccount, setOrbitApiFetchForTests } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
-import { featureOn, setFeatureForTests } from './features';
+import { featureOn, SHELVED_FEATURES, setFeatureForTests } from './features';
 import {
   actOnMatch,
   cancelSearch,
@@ -160,6 +160,24 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     expect(api.state.features).toEqual([]);
     expect(featureOn('roles', user.id)).toBe(true);
     expect(rolesMode(user.id)).toBe('server');
+    expect((await rolesCall(user.id, '/roles/list', {})).ok).toBe(true);
+    // put away (SHELVED_FEATURES): on the live site, where no test keeps it on by hand, it is off on the owner's
+    // screen too and the browser asks the server for nothing; the server is untouched, so it can come back
+    const g = globalThis as { __ORBIT_DEMO_FEATURES__?: unknown };
+    const byHand = g.__ORBIT_DEMO_FEATURES__;
+    g.__ORBIT_DEMO_FEATURES__ = [];
+    try {
+      expect(SHELVED_FEATURES).toContain('roles');
+      expect(featureOn('roles', user.id)).toBe(false);
+      expect(rolesMode(user.id)).toBe('off');
+      expect(featureOn('comments', user.id)).toBe(true);
+      const calls = api.state.roleCalls.length;
+      expect((await rolesCall(user.id, '/roles/list', {})).ok).toBe(false);
+      expect(api.state.roleCalls).toHaveLength(calls);
+    } finally {
+      g.__ORBIT_DEMO_FEATURES__ = byHand;
+    }
+    expect(featureOn('roles', user.id)).toBe(true);
     expect((await rolesCall(user.id, '/roles/list', {})).ok).toBe(true);
     // anyone else is refused while it is not offered
     api.state.isOwner = false;

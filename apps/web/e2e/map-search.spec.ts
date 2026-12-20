@@ -210,7 +210,7 @@ test.describe('Map header', () => {
     await expect(page.getByTestId('map-help')).toHaveCount(0);
   });
 
-  test('the Close ties and All connections choice says what each does, in words on the page', async ({
+  test('the Close ties and All connections choice is two pills, with what each does read out and not drawn', async ({
     page,
   }) => {
     await loadDemo(page);
@@ -218,10 +218,16 @@ test.describe('Map header', () => {
     await search(page, 'Felix Garcia');
     await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
     const note = page.getByTestId('map-pool-note');
-    await note.scrollIntoViewIfNeeded();
     await expect(note).toContainText('Routes start with people you have talked with');
     await page.getByTestId('map-pool-all').click();
     await expect(note).toContainText('Routes may start with anyone you are connected to');
+    // no line of its own under the pills: one pixel, for a screen reader
+    expect((await note.boundingBox())!.height).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('map-pool-all')).toHaveAttribute('title', /anyone you are connected to/);
+    // beside the panel, which route is lit is read out too: the route cards already show it
+    const line = page.getByTestId('map-legend-line');
+    if (/^Route \d+ of \d+ to /.test((await line.textContent()) ?? ''))
+      expect((await line.boundingBox())!.height).toBeLessThanOrEqual(1);
   });
 
   test('Target companies counts companies, and the people count is never 0 before it is read', async ({
