@@ -185,7 +185,12 @@ export function PersonManage({ person }: { person: Person }) {
         </div>
         {/* the rarer things, behind one quiet menu: nobody uses them every day */}
         <div className="mt-4 flex justify-end" data-testid="person-manage-links">
-          <RowMenu align="right" label={`More about ${first}`} testId="person-manage-menu" items={menuItems} />
+          <RowMenu
+            align="right"
+            label={`More about ${first}`}
+            testId="person-manage-menu"
+            items={menuItems}
+          />
         </div>
         {mine.length > 0 && (
           <ul className="mt-3 text-ink-3" data-testid="person-merged">

@@ -3,7 +3,7 @@ import { afterEach } from 'vitest';
 import { forgetScrolls, forgetViews } from '../state/viewState';
 
 // the demo student keeps Roles in tests (visitors to the demo do not see it while it waits on the owner's account)
-(globalThis as { __ORBIT_DEMO_FEATURES__?: string[] }).__ORBIT_DEMO_FEATURES__ = ['roles'];
+(globalThis as { __ORBIT_DEMO_FEATURES__?: string[] }).__ORBIT_DEMO_FEATURES__ = ['roles', 'comments'];
 
 // a test never reaches Anthropic (model calls go through fakes): a call no fake answered fails as if offline. Without
 // this, a test with a made-up key that a path no fake covers calls the real API, which answers 401, and Orbit now

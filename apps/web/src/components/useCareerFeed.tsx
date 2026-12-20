@@ -6,11 +6,11 @@
  * when there are none the strip says so plainly.
  */
 import type { User } from '@orbit/core';
-import { Bookmark, HeartHandshake, MessageSquare, Users } from 'lucide-react';
+import { Bookmark, MessageSquare, UserPlus } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { startWarmUpOrOutreach } from '../engine/brief';
-import { endNote, FEED_STEP, feedPool, reasonLine } from '../engine/careerFeed';
+import { endNote, FEED_STEP, feedPool, reasonBullets } from '../engine/careerFeed';
 import {
   actOnFound,
   type DiscoverCard,
@@ -34,17 +34,15 @@ import type { StripItem, StripMore } from './SuggestionStrip';
 
 const NOT_NOW: RecommendationDismissReason = 'not_now';
 
-/** The words on a tile for what Discover would do with this person. */
+/**
+ * The words on a tile: one of three kinds of next step, never more. A warm-up ends in a connection request; an intro
+ * ask is a kind of first message (the friend it goes through is in the bullets).
+ */
 export function careerAction(c: DiscoverCard): string {
-  if (c.action === 'intro') {
-    const via = c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName;
-    return via ? `Ask ${via} for an intro` : 'Ask for an intro';
-  }
-  if (c.action === 'warm_up') return 'Warm up first';
-  return 'Write a first message';
+  return c.action === 'warm_up' ? 'Connection request' : 'First message';
 }
 
-const ICON = { intro: Users, warm_up: HeartHandshake, write: MessageSquare, save: Bookmark } as const;
+const ICON = { intro: MessageSquare, warm_up: UserPlus, write: MessageSquare, save: Bookmark } as const;
 
 function lineOf(c: DiscoverCard): string | undefined {
   if (c.kind === 'found')
@@ -177,7 +175,14 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
           action: careerAction(c),
           actionFull: `${careerAction(c)}: ${c.name}`,
           icon: <Icon size={13} aria-hidden />,
-          note: reasonLine(c),
+          bullets: [
+            ...(c.action === 'intro'
+              ? [
+                  `Via ${(c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName) ?? 'a friend'}`,
+                ]
+              : []),
+            ...reasonBullets(c),
+          ].slice(0, 3),
           busy: busy === key,
           onDo: async () => {
             setBusy(key);

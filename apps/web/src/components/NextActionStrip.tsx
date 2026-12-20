@@ -4,7 +4,7 @@
  * message to review (or drafts the intro ask), the X puts that one action away, with Undo. Nothing is sent from here.
  */
 import type { NextAction, NextActionKind, Person } from '@orbit/core';
-import { HeartHandshake, Mail, MessageSquare, Reply, UserPlus, Users } from 'lucide-react';
+import { type Mail, MessageSquare, Reply, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { actionTarget, dismissAction, undoDismissAction } from '../engine/nextActions';
@@ -14,45 +14,62 @@ import { ConnectDoIt } from './ConnectDoIt';
 import { type StripItem, SuggestionStrip } from './SuggestionStrip';
 import { useCareerFeed } from './useCareerFeed';
 
+/** The three kinds of next step on the strip. An intro ask is a kind of first message. */
 const ICON: Record<NextActionKind, typeof Mail> = {
-  email: Mail,
+  email: MessageSquare,
   linkedin_connect: UserPlus,
   linkedin_message: MessageSquare,
   follow_up: Reply,
-  intro_ask: Users,
-  thank_you: HeartHandshake,
+  intro_ask: MessageSquare,
+  thank_you: MessageSquare,
 };
 
-/** Escape a person's name for a pattern. */
-const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The kinds the strip shows: a thank-you is a card in Drafts, not a next step. */
+const ON_STRIP: ReadonlySet<NextActionKind> = new Set([
+  'email',
+  'linkedin_connect',
+  'linkedin_message',
+  'follow_up',
+  'intro_ask',
+]);
 
 /**
- * What the tile says: the action without the person, whose name is on the line above ("Connection request", "Email
- * about product roles at Stealth Startup", "Follow up on your Oct 12 email"). The whole sentence stays the button's
- * name for a screen reader and the tile's tooltip.
+ * What the tile says: only "Connection request", "First message" or "Follow-up". The person is on the line above and
+ * the rest (the channel, who an intro goes through, what it is about) is in the bullets. The whole sentence stays the
+ * button's name for a screen reader and the tile's tooltip.
  */
-export function shortAction(a: NextAction, p: Pick<Person, 'firstName' | 'displayName'>): string {
+export function shortAction(a: NextAction, _p?: unknown): string {
   switch (a.kind) {
     case 'linkedin_connect':
       return 'Connection request';
-    case 'intro_ask': {
-      const via = /^Ask (.+?) to introduce you to /.exec(a.label)?.[1];
-      return via ? `Ask ${via} for an intro` : 'Ask for an intro';
-    }
-    case 'thank_you':
-      return 'Say thanks for the chat';
-    default: {
-      // "Email Isa about ...", "Message Lena on LinkedIn ...", "Follow up with Marcus on your ...": the name goes
-      const names = [p.firstName, p.displayName.split(/\s+/)[0]].filter(Boolean) as string[];
-      for (const n of names) {
-        const out = a.label
-          .replace(new RegExp(`^(Follow up) with ${esc(n)}\\b`), '$1')
-          .replace(new RegExp(`\\s${esc(n)}\\b`), '');
-        if (out !== a.label) return out;
-      }
-      return a.label;
-    }
+    case 'follow_up':
+      return 'Follow-up';
+    default:
+      return 'First message';
   }
+}
+
+/** The topic as a short bullet: "Product roles at Stripe", with no "about". */
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+/**
+ * Why now, in two or three short bullets that say different things: the reason first, then what it is about or the
+ * way it goes (who an intro goes through, the channel, when the last message went).
+ */
+export function actionBullets(a: NextAction): string[] {
+  const out: string[] = [];
+  const via = /^Ask (.+?) to introduce you to /.exec(a.label)?.[1];
+  if (a.kind === 'intro_ask') out.push(via ? `Intro through ${via}` : 'Intro through a friend');
+  else out.push(a.reason);
+  if (a.kind === 'follow_up') {
+    const sent = /on your (.+?) (LinkedIn message|email)$/.exec(a.label);
+    if (sent) out.push(`Sent ${sent[1]} on ${sent[2] === 'email' ? 'email' : 'LinkedIn'}`);
+  } else {
+    if (a.topic) out.push(cap(a.topic));
+    if (a.kind === 'email') out.push('By email');
+    else if (a.kind === 'linkedin_message') out.push('On LinkedIn');
+  }
+  return [...new Set(out.filter(Boolean))].slice(0, 3);
 }
 
 export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId: Map<string, Person> }) {
@@ -79,7 +96,7 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
     if (!shown.some((a) => a.key === action.key)) shown.splice(Math.min(at, shown.length), 0, action);
   const items = shown.flatMap((a, at) => {
     const p = byId.get(a.personId);
-    if (!p) return [];
+    if (!p || !ON_STRIP.has(a.kind)) return [];
     const Icon = ICON[a.kind];
     const dismissLabel = `Not now: ${a.label}`;
     const onDismiss = async () => {
@@ -94,10 +111,10 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
       key: a.key,
       person: p,
       line: [p.currentTitle, p.currentOrganizationRaw].filter(Boolean).join(' · ') || undefined,
-      action: shortAction(a, p),
+      action: shortAction(a),
       actionFull: a.label,
       icon: <Icon size={13} aria-hidden />,
-      note: a.reason,
+      bullets: actionBullets(a),
       busy: busy === a.key,
       onDo: async () => {
         setBusy(a.key);

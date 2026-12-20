@@ -35,6 +35,8 @@ export interface StripItem {
   icon?: ReactNode;
   /** why now, at the foot on the left ("Added today", "No reply in 6 business days") */
   note?: string;
+  /** why now, as two or three short bullets (each a few words, none repeating the person's line above) */
+  bullets?: string[];
   /** what the check does, said to a screen reader and on hover; the action's words by default */
   doLabel?: string;
   onDo: () => void;
@@ -227,10 +229,24 @@ export function TileBody({
             {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
             <span className="line-clamp-2">{it.action}</span>
           </p>
-          {it.note && (
-            <p className="mt-0.5 text-[12px] text-ink-3" data-testid="strip-note">
-              {it.note}
-            </p>
+          {it.bullets?.length ? (
+            <ul className="mt-1 space-y-0.5 text-[12px] leading-snug text-ink-3" data-testid="strip-note">
+              {it.bullets.slice(0, 3).map((b) => (
+                <li key={b} className="flex items-baseline gap-1.5 min-w-0">
+                  <span
+                    className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70"
+                    aria-hidden
+                  />
+                  <span className="min-w-0 truncate">{b}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            it.note && (
+              <p className="mt-0.5 text-[12px] text-ink-3" data-testid="strip-note">
+                {it.note}
+              </p>
+            )
           )}
         </div>
       )}

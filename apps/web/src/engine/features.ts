@@ -33,7 +33,7 @@ const DEMO_FEATURES: readonly Feature[] = [];
  * cards). Only the screen changes: the server's routes, jobs and tables are untouched, so taking the name off this
  * list brings the feature back exactly as it was.
  */
-export const SHELVED_FEATURES: readonly Feature[] = ['roles'];
+export const SHELVED_FEATURES: readonly Feature[] = ['roles', 'comments'];
 
 /** The features a test turned on by hand with `window.__ORBIT_DEMO_FEATURES__`: nothing on the live site sets it. */
 function byHand(): readonly Feature[] {

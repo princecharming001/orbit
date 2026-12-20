@@ -168,9 +168,10 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     g.__ORBIT_DEMO_FEATURES__ = [];
     try {
       expect(SHELVED_FEATURES).toContain('roles');
+      expect(SHELVED_FEATURES).toContain('comments');
       expect(featureOn('roles', user.id)).toBe(false);
       expect(rolesMode(user.id)).toBe('off');
-      expect(featureOn('comments', user.id)).toBe(true);
+      expect(featureOn('comments', user.id)).toBe(false);
       const calls = api.state.roleCalls.length;
       expect((await rolesCall(user.id, '/roles/list', {})).ok).toBe(false);
       expect(api.state.roleCalls).toHaveLength(calls);

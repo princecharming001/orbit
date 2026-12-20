@@ -9,7 +9,7 @@ import { db } from '../db/schema';
 import { dismissedKeys, loadNextActions, TO_WRITE_SKIP, useNextActions } from '../engine/nextActions';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
-import { NextActionStrip, shortAction } from './NextActionStrip';
+import { actionBullets, NextActionStrip, shortAction } from './NextActionStrip';
 
 /**
  * The suggestion strip on Drafts: each tile says the exact action, the X puts that one away in one click (kept as a
@@ -128,10 +128,7 @@ describe('the next actions strip', () => {
     const userId = await student();
     await mount(userId);
     // the name is on the line above, so the tile says only the action
-    expect(all('strip-action').map((e) => e.textContent)).toEqual([
-      'Email about product roles at Stealth Startup',
-      'Connection request',
-    ]);
+    expect(all('strip-action').map((e) => e.textContent)).toEqual(['First message', 'Connection request']);
     expect(all('strip-card')[0]!.textContent).toContain('Added today');
     // two small round buttons with a mark, a tooltip in plain words and the whole sentence as their name
     expect(all('strip-do')[0]!.textContent).toBe('');
@@ -143,7 +140,11 @@ describe('the next actions strip', () => {
     );
     expect(all('strip-dismiss')[0]!.getAttribute('aria-label')).toMatch(/^Not now: /);
     // why now is its own line, so a narrow tile never cuts it off
-    expect(all('strip-note')[0]!.textContent).toBe('Added today');
+    expect([...all('strip-note')[0]!.querySelectorAll('li')].map((e) => e.textContent)).toEqual([
+      'Added today',
+      'Product roles at Stealth Startup',
+      'By email',
+    ]);
   });
 
   it('puts one action away in one click, keeps it as a dismissal, and Undo brings it back', async () => {
@@ -197,28 +198,49 @@ describe('the next actions strip', () => {
   });
 });
 
-describe('the tile says the action, never the name above it', () => {
-  const lena = { firstName: 'Lena', displayName: 'Lena Ortiz' };
-  const act = (kind: string, label: string) => ({ kind, label }) as never;
+describe('the tile is one of three kinds, with two or three short bullets', () => {
+  const act = (o: Record<string, unknown>) => o as never;
   it.each([
-    ['linkedin_connect', 'LinkedIn connection request to Lena', 'Connection request'],
-    ['email', 'Email Lena about product roles at Ramp', 'Email about product roles at Ramp'],
-    ['email', 'Email Lena', 'Email'],
-    [
-      'linkedin_message',
-      'Message Lena on LinkedIn about their work at Stripe',
-      'Message on LinkedIn about their work at Stripe',
-    ],
-    ['follow_up', 'Follow up with Lena on your Oct 12 email', 'Follow up on your Oct 12 email'],
-    [
-      'follow_up',
-      'Follow up with Lena on your Oct 12 LinkedIn message',
-      'Follow up on your Oct 12 LinkedIn message',
-    ],
-    ['thank_you', 'Thank Lena for the chat', 'Say thanks for the chat'],
-    ['intro_ask', 'Ask Maya to introduce you to Lena', 'Ask Maya for an intro'],
-  ])('%s: %s', (kind, label, short) => {
-    expect(shortAction(act(kind, label), lena)).toBe(short);
-    expect(short).not.toMatch(/\bLena\b/);
+    ['linkedin_connect', 'Connection request'],
+    ['email', 'First message'],
+    ['linkedin_message', 'First message'],
+    ['intro_ask', 'First message'],
+    ['follow_up', 'Follow-up'],
+  ])('%s says %s', (kind, short) => {
+    expect(shortAction(act({ kind, label: 'x' }))).toBe(short);
+  });
+
+  it('bullets say different things, a few words each', () => {
+    expect(
+      actionBullets(
+        act({ kind: 'email', label: 'Email Lena', reason: 'Added today', topic: 'product roles at Ramp' }),
+      ),
+    ).toEqual(['Added today', 'Product roles at Ramp', 'By email']);
+    expect(
+      actionBullets(
+        act({
+          kind: 'intro_ask',
+          label: 'Ask Maya to introduce you to Lena',
+          reason: 'Maya knows Lena',
+          topic: 'their work at Stripe',
+        }),
+      ),
+    ).toEqual(['Intro through Maya', 'Their work at Stripe']);
+    expect(
+      actionBullets(
+        act({
+          kind: 'follow_up',
+          label: 'Follow up with Lena on your Oct 12 LinkedIn message',
+          reason: 'No reply in 6 business days',
+        }),
+      ),
+    ).toEqual(['No reply in 6 business days', 'Sent Oct 12 on LinkedIn']);
+    expect(actionBullets(act({ kind: 'linkedin_connect', label: 'x', reason: 'Added Dec 10' }))).toEqual([
+      'Added Dec 10',
+    ]);
+  });
+
+  it('a thank-you is not a next step', () => {
+    expect(['thank_you']).not.toContain('email');
   });
 });

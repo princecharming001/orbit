@@ -58,3 +58,16 @@ export function reasonLine(c: DiscoverCard): string | undefined {
   const t = c.why[0]?.text?.replace(/\s+/g, ' ').trim();
   return t ? clipWords(t, 88) : undefined;
 }
+
+/**
+ * The same reasons as two or three bullets, a few words each ("Berkeley alum", "Works at Google"): never a sentence
+ * cut off with dots. With only a long reason in hand, its first clause.
+ */
+export function reasonBullets(c: DiscoverCard): string[] {
+  const shorts = [...new Set(c.why.map((w) => w.short?.trim()).filter((x): x is string => !!x))];
+  if (shorts.length) return shorts.slice(0, 3).map((x) => clipWords(x, 34));
+  const t = c.why[0]?.text?.replace(/\s+/g, ' ').trim();
+  if (!t) return [];
+  const first = t.split(/[,;]| and now | and /)[0]?.trim() ?? t;
+  return [clipWords(first, 40)];
+}
