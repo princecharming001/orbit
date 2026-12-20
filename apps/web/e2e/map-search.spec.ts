@@ -195,9 +195,7 @@ test.describe('Map search', () => {
 });
 
 test.describe('Map header', () => {
-  test('the legend is open on the first visit, goes when closed, and comes back under the ?', async ({
-    page,
-  }) => {
+  test('the legend is open on the first visit and stays gone once closed', async ({ page }) => {
     await loadDemo(page);
     await openMap(page);
     const legend = page.getByTestId('map-legend');
@@ -205,13 +203,11 @@ test.describe('Map header', () => {
     await expect(legend).toContainText('Closer to the middle is a closer tie');
     await page.getByTestId('map-legend-close').click();
     await expect(legend).toHaveCount(0);
-    // a second visit: it stays folded, the ? opens it again
+    // a second visit: it stays folded, and the header has no "?" to bring it back
     await page.reload();
     await expect(mapCanvas(page)).toBeVisible();
-    await expect(page.getByTestId('map-help')).toBeVisible();
     await expect(page.getByTestId('map-legend')).toHaveCount(0);
-    await page.getByTestId('map-help').click();
-    await expect(page.getByTestId('map-legend')).toBeVisible();
+    await expect(page.getByTestId('map-help')).toHaveCount(0);
   });
 
   test('the Close ties and All connections choice says what each does, in words on the page', async ({

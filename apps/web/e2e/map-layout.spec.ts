@@ -35,7 +35,7 @@ test.describe('Map at 390 px', () => {
     expect(box.y).toBeLessThan(map.y);
     await noXScroll(page, 390);
     // every control in the header is at least 44 px each way
-    for (const id of ['map-help', 'map-filter-all', 'map-filter-targets', 'map-pool-close']) {
+    for (const id of ['map-filter-all', 'map-filter-targets', 'map-pool-close']) {
       const el = page.getByTestId(id);
       if (!(await el.count())) continue;
       await el.first().scrollIntoViewIfNeeded();

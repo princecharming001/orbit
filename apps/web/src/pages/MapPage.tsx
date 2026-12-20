@@ -49,7 +49,7 @@ import { BestWaysIn } from '../components/map/BestWaysIn';
 import { PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
 import { LensList } from '../components/map/LensList';
 import { exampleQueries, MapExamples, topCompanies } from '../components/map/MapExamples';
-import { MapHelpButton, MapLegend, useMapLegend } from '../components/map/MapHelp';
+import { MapLegend, useMapLegend } from '../components/map/MapHelp';
 import { MapPersonCard } from '../components/map/MapPersonCard';
 import { type MissView, NoMatch } from '../components/map/NoMatch';
 import { ReachMutuals } from '../components/map/ReachMutuals';
@@ -206,7 +206,7 @@ export function MapPage() {
   const working = useWorking();
   const reachParam = params.get('reach');
   const touch = useCoarsePointer();
-  // what the marks mean: open the first visit, one tap under the "?" after that
+  // what the marks mean: shown on the first visit, gone once closed
   const legendHelp = useMapLegend();
   // Roles is hidden in the public demo: nothing offers it there
   const rolesOn = useFeature('roles', userId);
@@ -1396,7 +1396,6 @@ export function MapPage() {
           )}
         </div>
         <div className="ml-auto flex items-center gap-1">
-          <MapHelpButton open={legendHelp.open} onClick={legendHelp.toggle} />
           {resultOpen && !stuck && (
             <Button variant="ghost" size="sm" className={TAP} onClick={exitReach}>
               <X size={14} /> Exit reach

@@ -1,6 +1,5 @@
-import { CircleHelp, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useState } from 'react';
-import { cx } from '../../ui';
 
 /** Whether the legend has been shown once in this browser. */
 const SEEN_KEY = 'orbit:map-legend-seen';
@@ -18,42 +17,20 @@ function seen(): boolean {
 }
 
 /**
- * The map's legend: open the first time the student sees the map, folded once they close it, and always one tap away
- * under the "?" beside the title.
+ * The map's legend: open the first time the student sees the map, and gone for good once they close it. Nothing in
+ * the header brings it back: it is a one-time hint, not a control.
  */
 export function useMapLegend() {
   const [open, setOpen] = useState(() => !seen());
-  const set = (next: boolean) => {
-    setOpen(next);
-    // opening it again is a look, not a first visit: only closing it is remembered
-    if (!next)
-      try {
-        localStorage.setItem(SEEN_KEY, '1');
-      } catch {
-        // private mode: the legend shows again next visit, which is harmless
-      }
+  const close = () => {
+    setOpen(false);
+    try {
+      localStorage.setItem(SEEN_KEY, '1');
+    } catch {
+      // private mode: the legend shows again next visit, which is harmless
+    }
   };
-  return { open, toggle: () => set(!open), close: () => set(false) };
-}
-
-/** The "?" that opens the legend: a thumb-sized target on a touch screen. */
-export function MapHelpButton({ open, onClick }: { open: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-expanded={open}
-      aria-controls="map-legend"
-      aria-label="What the map shows"
-      className={cx(
-        'inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 pointer-coarse:h-11 pointer-coarse:w-11',
-        open && 'bg-canvas-2 text-ink',
-      )}
-      data-testid="map-help"
-    >
-      <CircleHelp size={16} aria-hidden />
-    </button>
-  );
+  return { open, close };
 }
 
 /** The legend line under the chips, with a way to put it away. */
