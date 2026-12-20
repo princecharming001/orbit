@@ -32,6 +32,7 @@ test.describe('Cold pitches', () => {
     // there is no More menu beside Write to: the rarer things are a quiet row at the foot of About
     await expect(page.getByTestId('person-more')).toHaveCount(0);
     await page.getByRole('tab', { name: /^About/ }).click();
+    await page.getByTestId('person-manage-menu').click();
     await page.getByTestId('person-mark-cold-pitch').click();
     await expect(page.getByTestId('person-cold-pitch')).toBeVisible();
     await expect(page.getByText('Tom is kept out of suggestions.')).toBeVisible();

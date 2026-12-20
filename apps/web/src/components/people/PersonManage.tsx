@@ -25,9 +25,11 @@ import { aboutPerson, removePerson, restoreRemoved } from '../../engine/removePe
 import { rankPeople } from '../../engine/search';
 import { useSession } from '../../state/session';
 import { Avatar, Button, cx, Input, Label, Modal, useToast } from '../../ui';
+import type { RowMenuItem } from '../../ui/RowMenu';
+import { RowMenu } from '../../ui/RowMenu';
 import { Suggest } from '../../ui/Suggest';
 import { MergePair } from '../MergePair';
-import { ColdPitchAction } from './ColdPitchLine';
+import { useColdPitchItem } from './ColdPitchLine';
 import { MergedRow, useMerged } from './Duplicates';
 
 /** "Hidden" beside the name, with the way back right there. */
@@ -95,6 +97,44 @@ export function PersonManage({ person }: { person: Person }) {
   const { userId } = useSession();
   const { merged, drop } = useMerged(userId);
   const mine = merged.filter((m) => m.personId === person.id);
+  const coldPitch = useColdPitchItem(person);
+  const menuItems: RowMenuItem[] = [
+    { label: 'Edit details', onSelect: () => setDialog('edit'), testId: 'person-edit' },
+    { label: 'Merge duplicates', onSelect: () => setDialog('merge'), testId: 'person-merge' },
+    person.hiddenAt
+      ? {
+          label: 'Show again',
+          title: `Put ${first} back in People, Today and the map`,
+          testId: 'person-unhide',
+          onSelect: () => {
+            void unhidePerson(person.id).then(() =>
+              toast.push({ text: `${first} is back in People, Today and the map.` }),
+            );
+          },
+        }
+      : {
+          label: 'Hide from my lists',
+          title: 'Off People, Today and the map. Nothing is deleted',
+          testId: 'person-hide',
+          onSelect: () => {
+            void hidePerson(person.id).then(() =>
+              toast.push({
+                text: `${first} is hidden from People, Today and the map. Nothing was deleted.`,
+                action: { label: 'Undo', onClick: () => void unhidePerson(person.id) },
+                ttl: 8000,
+              }),
+            );
+          },
+        },
+    ...(coldPitch ? [coldPitch] : []),
+    {
+      label: 'Remove',
+      tone: 'bad',
+      title: `Delete ${first} from Orbit. You can undo it`,
+      testId: 'person-remove',
+      onSelect: () => setDialog('remove'),
+    },
+  ];
   return (
     <>
       <section data-testid="person-manage">
@@ -143,69 +183,9 @@ export function PersonManage({ person }: { person: Person }) {
               })}
           </div>
         </div>
-        {/* the rarer things, as one quiet row: each says what it does on hover, and again once it is done */}
-        <div
-          className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3"
-          data-testid="person-manage-links"
-        >
-          <button
-            type="button"
-            className={QUIET_LINK}
-            onClick={() => setDialog('edit')}
-            data-testid="person-edit"
-          >
-            Edit details
-          </button>
-          <button
-            type="button"
-            className={QUIET_LINK}
-            onClick={() => setDialog('merge')}
-            data-testid="person-merge"
-          >
-            Merge duplicates
-          </button>
-          {person.hiddenAt ? (
-            <button
-              type="button"
-              className={QUIET_LINK}
-              title={`Put ${first} back in People, Today and the map`}
-              data-testid="person-unhide"
-              onClick={async () => {
-                await unhidePerson(person.id);
-                toast.push({ text: `${first} is back in People, Today and the map.` });
-              }}
-            >
-              Show again
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={QUIET_LINK}
-              title="Off People, Today and the map. Nothing is deleted"
-              data-testid="person-hide"
-              onClick={async () => {
-                await hidePerson(person.id);
-                toast.push({
-                  text: `${first} is hidden from People, Today and the map. Nothing was deleted.`,
-                  action: { label: 'Undo', onClick: () => void unhidePerson(person.id) },
-                  ttl: 8000,
-                });
-              }}
-            >
-              Hide from my lists
-            </button>
-          )}
-          {/* someone selling to the student: out of every suggestion, still in People */}
-          <ColdPitchAction person={person} className={QUIET_LINK} />
-          <button
-            type="button"
-            className={cx(QUIET_LINK, 'hover:text-bad')}
-            title={`Delete ${first} from Orbit. You can undo it`}
-            onClick={() => setDialog('remove')}
-            data-testid="person-remove"
-          >
-            Remove
-          </button>
+        {/* the rarer things, behind one quiet menu: nobody uses them every day */}
+        <div className="mt-4 flex justify-end" data-testid="person-manage-links">
+          <RowMenu align="right" label={`More about ${first}`} testId="person-manage-menu" items={menuItems} />
         </div>
         {mine.length > 0 && (
           <ul className="mt-3 text-ink-3" data-testid="person-merged">

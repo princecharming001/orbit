@@ -160,8 +160,11 @@ describe('Find intro', () => {
   it('is one plain button, not a More menu, and pressing it asks for the intro lookup', async () => {
     await mount();
     // the menu is gone: no More, no dropdown, no chevron
-    expect(q('person-more')).toBeNull();
-    expect(host!.querySelector('details, summary, [aria-haspopup], svg')).toBeNull();
+    expect(host!.querySelector('details, summary')).toBeNull();
+    expect(q('person-find-intro')!.querySelector('svg')).toBeNull();
+    // the only menu on the page is the quiet one at the foot of About, never beside Write to
+    expect(host!.querySelectorAll('[aria-haspopup]').length).toBe(1);
+    expect(q('person-manage')!.contains(host!.querySelector('[aria-haspopup]'))).toBe(true);
     expect([...host!.querySelectorAll('button')].some((b) => /^More\b/.test(b.textContent ?? ''))).toBe(
       false,
     );
@@ -196,11 +199,17 @@ describe('Find intro', () => {
   });
 });
 
+const openMenu = async () => {
+  if (!q('person-edit') && !q('person-unhide')) await click(q('person-manage-menu'));
+};
+
 describe('the foot of About', () => {
-  it('lists Edit details, Merge duplicates, hide, selling and Remove, each plain, with no dash or bang', async () => {
+  it('keeps Edit details, Merge duplicates, hide, selling and Remove in one quiet menu, each plain, with no dash or bang', async () => {
     await mount();
     const row = q('person-manage-links')!;
-    const links = [...row.querySelectorAll('button')];
+    expect(q('person-edit')).toBeNull();
+    await openMenu();
+    const links = [...row.querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[];
     expect(links.map((b) => b.textContent)).toEqual([
       'Edit details',
       'Merge duplicates',
@@ -238,14 +247,17 @@ describe('the foot of About', () => {
   it('Hide takes them off the lists with Undo, and the page then offers Show again beside Hidden', async () => {
     await mount();
     expect(q('person-hidden')).toBeNull();
+    await openMenu();
     await click(q('person-hide'));
     await until(() => toastText().includes('Lena is hidden from People'), 'the toast');
     await until(() => !!q('person-hidden'), 'the Hidden mark');
     expect(q('person-hidden')!.textContent).toContain('Hidden');
     expect(q('person-show-again')).toBeTruthy();
     // the row now offers the way back, not the way out
+    await openMenu();
     expect(q('person-hide')).toBeNull();
     expect(q('person-unhide')).toBeTruthy();
+    await click(q('person-manage-menu'));
     await click(q('person-show-again'));
     await until(async () => !(await db.people.get('lena'))!.hiddenAt, 'Lena to be shown again');
     await until(() => !q('person-hidden'), 'the Hidden mark to go');
@@ -253,6 +265,7 @@ describe('the foot of About', () => {
 
   it('Selling to me keeps them out of suggestions and says so', async () => {
     await mount();
+    await openMenu();
     await click(q('person-mark-cold-pitch'));
     await until(() => toastText().includes('Lena is kept out of suggestions.'), 'the toast');
     expect((await db.people.get('lena'))!.coldPitch).toBeTruthy();
@@ -262,6 +275,7 @@ describe('the foot of About', () => {
 describe('Edit details', () => {
   it('opens with what is there, holds Save while a link is not a LinkedIn link, and saves with Undo', async () => {
     await mount();
+    await openMenu();
     await click(q('person-edit'));
     await until(() => !!q('person-edit-form'), 'the form');
     expect((q('person-edit-name') as HTMLInputElement).value).toBe('Lena Novak');
@@ -301,6 +315,7 @@ describe('Edit details', () => {
   it('an email another person already has is named, with a way to merge the two', async () => {
     await put('other', 'Lena N', { primaryEmail: 'ln@gmail.com', emails: ['ln@gmail.com'] });
     await mount();
+    await openMenu();
     await click(q('person-edit'));
     await until(() => !!q('person-edit-form'), 'the form');
     await type(q('person-edit-email')!, 'LN@gmail.com');
@@ -321,6 +336,7 @@ describe('Merge duplicates', () => {
       emails: ['lena.novak@gmail.com'],
     });
     await mount();
+    await openMenu();
     await click(q('person-merge'));
     await until(() => !!q('merge-candidate'), 'the likely duplicate');
     await click(q('merge-candidate'));
@@ -340,6 +356,7 @@ describe('Merge duplicates', () => {
   it('with no likely duplicate it says so and a search finds the one the student means', async () => {
     await put('other', 'Priya Shah', { currentOrganizationRaw: 'Evercore' });
     await mount();
+    await openMenu();
     await click(q('person-merge'));
     await until(() => !!q('merge-none'), 'the none line');
     await type(q('merge-search')!, 'priya');
@@ -351,6 +368,7 @@ describe('Merge duplicates', () => {
 describe('Remove', () => {
   it('asks once, takes them out, goes to People and Undo brings them back', async () => {
     await mount();
+    await openMenu();
     await click(q('person-remove'));
     await until(() => !!q('person-remove-dialog'), 'the confirm');
     expect(q('person-remove-dialog')!.textContent).toMatch(/undo it right after/i);
@@ -370,6 +388,7 @@ describe('Remove', () => {
 
   it('Cancel leaves them where they are', async () => {
     await mount();
+    await openMenu();
     await click(q('person-remove'));
     await until(() => !!q('person-remove-dialog'), 'the confirm');
     const cancel = [...q('person-remove-dialog')!.querySelectorAll('button')].find(

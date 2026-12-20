@@ -40,12 +40,15 @@ export function PersonNoteCard({
   user,
   person,
   focus,
+  focusTick,
   tz,
 }: {
   user: User;
   person: Pick<Person, 'id' | 'firstName' | 'displayName' | 'notes'>;
   /** opened from "Add a note": true, or the call's time (its day becomes a heading) */
   focus?: true | string;
+  /** goes up each time "Add a note" is pressed, so pressing it again (the address already says so) still comes here */
+  focusTick?: number;
   tz?: string;
 }) {
   const first = person.firstName || person.displayName;
@@ -143,7 +146,7 @@ export function PersonNoteCard({
       el.setSelectionRange(next.length, next.length);
     });
     // only when the page is opened to add a note
-  }, [focus]);
+  }, [focus, focusTick]);
 
   useEffect(() => () => clearTimeout(timer.current), []);
 

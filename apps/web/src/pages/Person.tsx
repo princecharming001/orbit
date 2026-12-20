@@ -29,6 +29,7 @@ import {
   Mail,
   NotebookPen,
   Plus,
+  RefreshCw,
   Telescope,
   Trash2,
   Waypoints,
@@ -258,6 +259,7 @@ export function PersonPage() {
   const prepOpen = params.get('prep') === '1' || rawTab === 'prep';
   // opened to add a note (a call's "Add a note", the timeline's): the person's one running note, never a new one
   const noteParam = params.get('note') ?? undefined;
+  const [noteTick, setNoteTick] = useState(0);
   const nav = useNavigate();
   const toast = useToast();
   // null: looked it up and it is not there (merged, deleted, bad link); undefined: still loading.
@@ -1183,6 +1185,7 @@ export function PersonPage() {
               <li className="pl-5">
                 <Link
                   to={`/people/${person.id}?note=1`}
+                  onClick={() => setNoteTick((n) => n + 1)}
                   className="group/add inline-flex items-center gap-2 text-[13px] text-ink-3 hover:text-ink"
                   title={`Add notes from a conversation with ${person.firstName}`}
                   aria-label="Add note"
@@ -1256,7 +1259,6 @@ export function PersonPage() {
                       size="inline"
                       icon={NotebookPen}
                       title="Nothing learned yet"
-                      body="Facts come in from your emails and meeting notes, or add one below."
                       testId="facts-empty"
                     />
                   )}
@@ -1387,12 +1389,30 @@ export function PersonPage() {
             user={user}
             person={person}
             tz={user.timezone}
-            focus={noteParam ? (noteParam === '1' ? true : noteParam) : undefined}
+            focus={noteParam ? (noteParam === '1' ? true : noteParam) : noteTick ? true : undefined}
+            focusTick={noteTick}
           />
           <TieScoreCard person={person} userId={user.id} />
           {isServerUser(user.id) && <DossierCard person={person} userId={user.id} />}
           <Card>
-            <div className="font-medium mb-2">Summary</div>
+            <div className="mb-2 flex items-center gap-1.5">
+              <span className="font-medium">Summary</span>
+              <button
+                type="button"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-3/60 hover:bg-canvas-2 hover:text-ink-2 disabled:cursor-progress"
+                disabled={!!summarizing.busy}
+                aria-busy={!!summarizing.busy || undefined}
+                aria-label="Refresh summary"
+                onClick={() =>
+                  void summarizing.run('summary', `Rewriting the summary of ${person.firstName}…`, () =>
+                    refreshPersonSummary(user, person.id),
+                  )
+                }
+                title="Rewrite this summary from the latest emails, meetings and notes"
+              >
+                {summarizing.busy ? <Working /> : <RefreshCw size={13} strokeWidth={1.75} aria-hidden />}
+              </button>
+            </div>
             <p className="text-[13.5px] text-ink-2 leading-relaxed" data-testid="person-summary">
               {summary}
             </p>
@@ -1406,20 +1426,6 @@ export function PersonPage() {
                 </ul>
               </>
             )}
-            <button
-              className="mt-3 text-[12px] text-ink-3 underline inline-flex items-center gap-1.5 disabled:cursor-progress"
-              disabled={!!summarizing.busy}
-              aria-busy={!!summarizing.busy || undefined}
-              onClick={() =>
-                void summarizing.run('summary', `Rewriting the summary of ${person.firstName}…`, () =>
-                  refreshPersonSummary(user, person.id),
-                )
-              }
-              title="Rewrite this summary from the latest emails, meetings and notes"
-            >
-              {summarizing.busy && <Working />}
-              Refresh summary
-            </button>
           </Card>
           <MutualConnections user={user} person={person} />
           {items.filter((i) => i.status === 'open').length > 0 && (
