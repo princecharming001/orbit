@@ -29,6 +29,7 @@ import {
   USER_MAX_PARTS,
 } from '../../_shared/search/logoSweep.ts';
 import { runReadingStep } from '../../_shared/search/reading.ts';
+import { runSchoolCensusStep } from '../../_shared/search/schoolCensus.ts';
 import type { JobHandler } from '../worker.ts';
 import { type HandlerDeps, JobSkipped, LONG_VT_SEC } from './deps.ts';
 
@@ -135,20 +136,25 @@ export function searchHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       if (!acct?.externalAccountId) throw new JobSkipped('not_connected');
       if (acct.status !== 'active') throw new JobSkipped(acct.status);
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
-      await runCensusStep(
+      const censusDeps = {
+        fetch: doFetch,
+        apiKey,
+        baseUrl,
+        sleep: deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))),
+        random: deps.random ?? Math.random,
+        clock: deps.clock ?? Date.now,
+      };
+      // schools first (people get a school without a profile read each), then the main sweep with what is left
+      const schools = await runSchoolCensusStep(
         ctx.db,
-        {
-          fetch: doFetch,
-          apiKey,
-          baseUrl,
-          sleep: deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))),
-          random: deps.random ?? Math.random,
-          clock: deps.clock ?? Date.now,
-        },
+        censusDeps,
         userId,
         acct.externalAccountId,
         ctx.now(),
       );
+      console.log(JSON.stringify({ fn: 'orbit-worker', step: 'school_census', ...schools }));
+      if (schools.allDone || (schools.stopped !== 'ledger' && schools.stopped !== 'time'))
+        await runCensusStep(ctx.db, censusDeps, userId, acct.externalAccountId, ctx.now());
     },
     search_reading: async (job, ctx) => {
       const userId = job.userId;

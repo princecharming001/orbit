@@ -115,3 +115,17 @@ export function looksLikeSchool(name: string | undefined): boolean {
   if (/^(uc|ut|suny|cuny|cal) [a-z ]+$/i.test(head) && head.split(' ').length <= 4) return true;
   return false;
 }
+
+/**
+ * The school to show for a person, from their LinkedIn education list (newest first, as LinkedIn orders it): the first
+ * that is not a high school. Undefined when they list only high schools or nothing.
+ */
+export function mainSchool(
+  education: readonly { school?: string | null }[] | null | undefined,
+): string | undefined {
+  for (const e of education ?? []) {
+    const s = clean(e?.school ?? '');
+    if (s && !HIGH_SCHOOL.test(s)) return s;
+  }
+  return undefined;
+}

@@ -230,6 +230,12 @@ describe('a reading step', () => {
     expect(summary[ana]).toContain('Building Lumen');
     // an About someone else wrote is never replaced
     expect(summary[ben]).toBe('Written by the student');
+    // the school from the education section lands on the person; Ben listed none
+    const schools = await t.db.sql<{ id: string; school: string | null }>`
+      select id, school from orbit.people where id = any(${[ana, ben]}::uuid[])`;
+    const school = Object.fromEntries(schools.map((p) => [p.id, p.school]));
+    expect(school[ana]).toBe('UC Berkeley');
+    expect(school[ben]).toBeNull();
 
     const [read] = await t.db.sql<{
       reading: Record<string, unknown>;
@@ -323,6 +329,10 @@ describe('a reading step', () => {
       summary: string | null;
     }>`select summary from orbit.people where id = ${ana2}::uuid`;
     expect(p!.summary).toContain('Building Lumen');
+    const [s] = await t.db.sql<{
+      school: string | null;
+    }>`select school from orbit.people where id = ${ana2}::uuid`;
+    expect(s!.school).toBe('UC Berkeley');
   });
 
   it('stops at its share of the profile ledger and reads by pattern without Claude', async () => {

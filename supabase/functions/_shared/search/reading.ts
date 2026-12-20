@@ -14,6 +14,7 @@
  * The ask-time path (POST /search/read) runs the same code for named people with larger shares and no sleeps between
  * reads beyond a short jitter.
  */
+import { mainSchool } from '@orbit/core/resume/schools';
 import { orgKey } from '@orbit/core/search/companies';
 import {
   ABOUT_CHARS,
@@ -32,6 +33,7 @@ import {
   withPatterns,
 } from '@orbit/core/search/reading';
 import type { ProfileEducationWire, ProfileExperienceWire, ProfileReadingWire } from '@orbit/core/server/api';
+import { sameSchool } from '@orbit/core/text/school';
 import { z } from 'zod/v4';
 import type { Claude, ClaudeResult } from '../claude.ts';
 import type { Db } from '../db.ts';
@@ -426,6 +428,29 @@ export async function saveProfile(
       reading_at = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                         then null else profile_pages.reading_at end`;
   await fillSummary(db, userId, personId, about);
+  await fillSchool(db, userId, personId, education);
+}
+
+/**
+ * Their school from the education section (the first that is not a high school), where Orbit had none, and whether it
+ * is the student's own school. A school the student typed for them is never replaced.
+ */
+export async function fillSchool(
+  db: Db,
+  userId: string,
+  personId: string,
+  education: readonly { school?: string | null }[] | null | undefined,
+): Promise<void> {
+  const school = mainSchool(education);
+  if (!school) return;
+  const [me] = await db.sql<{
+    school: string | null;
+  }>`select school from orbit.users where id = ${userId}::uuid`;
+  const alum = (education ?? []).some((e) => sameSchool(e?.school, me?.school));
+  await db.sql`
+    update orbit.people set school = ${school}, is_alumni = case when ${alum} then true else is_alumni end,
+           updated_at = now()
+     where id = ${personId}::uuid and user_id = ${userId}::uuid and (school is null or school = '')`;
 }
 
 /** Their About where Orbit had none (an About the student or another source wrote is never replaced). */
@@ -476,6 +501,7 @@ export async function copySharedProfile(
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
   await fillSummary(db, userId, personId, page.about);
+  await fillSchool(db, userId, personId, page.education);
   return true;
 }
 
