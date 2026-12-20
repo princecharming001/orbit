@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LensList } from './LensList';
-import { MAP_LEGEND, MapHelpButton, MapLegend, useMapLegend } from './MapHelp';
+import { MAP_LEGEND, MapLegend, useMapLegend } from './MapHelp';
 import { WarmPoolToggle } from './WarmPoolToggle';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,12 +31,7 @@ afterEach(() => {
 
 function Legend() {
   const legend = useMapLegend();
-  return (
-    <div>
-      <MapHelpButton open={legend.open} onClick={legend.toggle} />
-      {legend.open && <MapLegend onClose={legend.close} />}
-    </div>
-  );
+  return <div>{legend.open && <MapLegend onClose={legend.close} />}</div>;
 }
 
 describe('the Map legend', () => {
@@ -47,23 +42,12 @@ describe('the Map legend', () => {
     await act(async () => (q('map-legend-close') as HTMLButtonElement).click());
     expect(q('map-legend')).toBeNull();
     expect(localStorage.getItem('orbit:map-legend-seen')).toBe('1');
-    // a second visit: folded, and the "?" opens it again
+    // a second visit: folded, and nothing on the page opens it again
     act(() => root.unmount());
     root = createRoot(host);
     await render(<Legend />);
     expect(q('map-legend')).toBeNull();
-    expect(q('map-help')?.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => (q('map-help') as HTMLButtonElement).click());
-    expect(q('map-legend')).not.toBeNull();
-    expect(q('map-help')?.getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('opening it again from the "?" does not count as first visit: only closing is remembered', async () => {
-    localStorage.setItem('orbit:map-legend-seen', '1');
-    await render(<Legend />);
-    await act(async () => (q('map-help') as HTMLButtonElement).click());
-    expect(q('map-legend')).not.toBeNull();
-    expect(localStorage.getItem('orbit:map-legend-seen')).toBe('1');
+    expect(q('map-help')).toBeNull();
   });
 });
 
