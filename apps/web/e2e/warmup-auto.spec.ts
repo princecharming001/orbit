@@ -321,7 +321,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     );
     const card = page.getByTestId('warmup-card');
     await expect(card.getByTestId('warmup-line')).toHaveText(
-      /^Not active lately · request goes (today|tomorrow)/,
+      /^Not active lately · request (today|tomorrow)/,
       { timeout: 20_000 },
     );
     await expect(card.getByTestId('warmup-plan-step-text')).toHaveText([
@@ -331,7 +331,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     ]);
     await page.goto('people?view=board');
     await expect(boardCard(page, 'Priya Rao').getByTestId('card-warmup-line')).toHaveText(
-      /^Not active lately · request goes (today|tomorrow)/,
+      /^Not active lately · request (today|tomorrow)/,
       { timeout: 30_000 },
     );
     // the verdict came with the run: the press for them reads Connect from then on, wherever it shows

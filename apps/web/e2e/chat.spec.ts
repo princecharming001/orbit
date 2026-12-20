@@ -83,7 +83,7 @@ test.describe('Chat home', () => {
       .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
     // plan 23 §4.4: Conversations sits under Drafts
     // plan 44: Roles sits after Discover (on for the demo student)
-    expect(order).toEqual(['People', 'Drafts', 'Conversations', 'Map', 'Discover', 'Roles']);
+    expect(order).toEqual(['People', 'Drafts', 'Conversations', 'Map', 'Discover', 'Roles', 'Comments']);
     // the greeting, one line, with the first name
     const greeting = page.getByTestId('greeting');
     await expect(greeting).toHaveText(/^Hey Alex, what’s on your mind today\?$/);

@@ -1814,7 +1814,8 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       .getByTestId('drafts-to-write')
       .getByTestId('strip-card')
       .filter({ hasText: 'Maya Chen' });
-    await expect(tile.getByTestId('strip-action')).toHaveText(/^Email about .*Ramp$/);
+    await expect(tile.getByTestId('strip-action')).toHaveText('First message');
+    await expect(tile.getByTestId('strip-note')).toContainText('By email');
     await tile.getByTestId('strip-do').click();
     // her page, with the email open in the composer: nothing went out
     await expect(page).toHaveURL(/\/people\//, { timeout: 20_000 });

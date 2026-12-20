@@ -106,14 +106,16 @@ test.describe('Pipeline QA fixes', () => {
     await expect(header.getByRole('button', { name: /^More/ })).toHaveCount(0);
 
     await page.getByRole('tab', { name: /^About/ }).click();
-    // what the menu held is one quiet row at the foot of About
-    await expect(page.getByTestId('person-manage-links').getByRole('button')).toHaveText([
+    // what the menu held is one quiet ... menu at the foot of About
+    await page.getByTestId('person-manage-menu').click();
+    await expect(page.getByRole('menuitem')).toHaveText([
       'Edit details',
       'Merge duplicates',
       'Hide from my lists',
       'Selling to me',
       'Remove',
     ]);
+    await page.keyboard.press('Escape');
     const word = `https://example.com/${'a'.repeat(280)}`;
     await page.getByLabel('New fact').fill(word);
     await page.getByLabel('New fact').press('Enter');
