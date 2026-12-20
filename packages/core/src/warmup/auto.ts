@@ -763,10 +763,7 @@ export function autoRunLine(
 ) {
   const acts = plan.actions;
   const send = acts.find((a) => a.kind === 'connect' || a.kind === 'message');
-  if (send?.doneAt)
-    return send.kind === 'connect'
-      ? `Request sent · waiting for ${first?.trim() || 'them'} to accept`
-      : 'Your message is ready';
+  if (send?.doneAt) return send.kind === 'connect' ? 'Request sent · waiting' : 'Your message is ready';
   if (plan.auto?.status === 'done')
     return send?.kind === 'message' ? 'Your message is ready in Drafts' : 'Warm-up done';
   const warm = acts.filter((a) => a !== send);
@@ -778,17 +775,12 @@ export function autoRunLine(
     return `Warming up · ${did.length ? did.join(', ') : 'starting'}`;
   }
   const day = autoDayLabel(send.dueAt, now, tz).toLowerCase();
-  const goes =
-    send.kind === 'message'
-      ? `your message is ready ${day}`
-      : `request goes ${day} about ${time(new Date(send.dueAt))}`;
+  const goes = send.kind === 'message' ? `message ready ${day}` : `request ${day}`;
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   const activity = plan.auto?.activity;
   // nothing to warm up with: the view, then the request the same day
-  if (activity === 'quiet')
-    return `Not active on LinkedIn lately · ${send.kind === 'message' ? goes : `request goes ${day}`}`;
-  if (activity === 'unknown')
-    return `Could not read their posts · ${send.kind === 'message' ? goes : `request goes ${day}`}`;
+  if (activity === 'quiet') return `Not active lately · ${goes}`;
+  if (activity === 'unknown') return `Posts unreadable · ${goes}`;
   const firstStep = warm[0];
   const dayOne = wallKey(new Date(firstStep ? (firstStep.doneAt ?? firstStep.dueAt) : plan.startedAt), tz);
   const today = wallKey(now, tz);

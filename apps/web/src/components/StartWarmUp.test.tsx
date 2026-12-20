@@ -200,7 +200,7 @@ describe('one press', () => {
     // See plan opens the plan
     await click(toastButton('See plan'));
     await until(() => !!q('warmup-plan-view'), 'the plan');
-    expect(q('warmup-plan-lead')?.textContent).toMatch(/request goes|Starts/);
+    expect(q('warmup-plan-lead')?.textContent).toMatch(/request (today|tomorrow)|Starts/);
   });
 
   it('someone not active on LinkedIn: one profile view, then the request the same day, and it says why', async () => {
@@ -215,9 +215,7 @@ describe('one press', () => {
     const [view, request] = chat.warmUp!.actions;
     expect(nyDay(request!.dueAt)).toBe(nyDay(view!.dueAt));
     await until(() => !!q('warmup-line'), 'the card');
-    expect(q('warmup-line')?.textContent).toMatch(
-      /^Not active on LinkedIn lately · request goes (today|tomorrow)$/,
-    );
+    expect(q('warmup-line')?.textContent).toMatch(/^Not active lately · request (today|tomorrow)$/);
   });
 
   it('someone already a connection gets no request: the run ends with their message in Drafts', async () => {
@@ -402,7 +400,7 @@ describe('the warm-up on the person’s page', () => {
     advanceWarmup(api, run.id, { steps: 2, at: '2026-11-17T15:14:00.000Z' });
     await act(async () => void (await pullNow(user.id)));
     await until(() => q('warmup-state')?.dataset.auto === 'done', 'the run done');
-    expect(q('warmup-line')?.textContent).toBe('Request sent · waiting for Priya to accept');
+    expect(q('warmup-line')?.textContent).toBe('Request sent · waiting');
     expect(stepOf('connect')?.textContent).toContain('Request sent');
     expect(stepOf('connect')?.textContent).toContain('Tue, Nov 17 · 10:14 am');
     expect(q('warmup-plan-stop')).toBeNull();

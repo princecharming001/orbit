@@ -264,19 +264,17 @@ export function warmUpStatusLine(o: {
 }): string {
   const plan = o.chat.warmUp;
   if (!plan) return '';
-  const first = o.person.firstName?.trim() || 'them';
-  const Name = first === 'them' ? 'They' : first;
   const send = warmUpSendStep(plan);
   const requestOut = (send?.kind === 'connect' && !!send.doneAt) || !!o.chat.connectionRequestedAt;
   if (requestOut) {
     // the chat has moved on (they answered, a call is set): the warm-up is simply over
     if (!['identified', 'warming', 'outreach_sent'].includes(o.chat.stage)) return 'Warm-up done';
-    if (o.followUp?.sent) return `${Name} accepted · follow-up sent`;
+    if (o.followUp?.sent) return 'Accepted · follow-up sent';
     if (o.person.linkedinConnectedOn)
       return o.followUp?.sendAt
-        ? `${Name} accepted · follow-up goes about ${clockAt(new Date(o.followUp.sendAt), o.tz)}`
-        : `${Name} accepted`;
-    return `Request sent · waiting for ${first} to accept`;
+        ? `Accepted · follow-up ${clockAt(new Date(o.followUp.sendAt), o.tz)}`
+        : 'Accepted';
+    return 'Request sent · waiting';
   }
   const auto = plan.auto;
   if (auto && auto.status !== 'stopped')

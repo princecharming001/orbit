@@ -112,11 +112,9 @@ describe('times, in the student’s time zone', () => {
 describe('the one line', () => {
   it('a warm-up Orbit runs for someone active: the day, and when the request goes', () => {
     const chat = chatOf(planFromRun(run(), 'priya-rao'));
-    expect(warmUpStatusLine({ chat, person, now: MON, tz: TZ })).toBe(
-      'Day 1 of 2 · request goes tomorrow about 10 am',
-    );
+    expect(warmUpStatusLine({ chat, person, now: MON, tz: TZ })).toBe('Day 1 of 2 · request tomorrow');
     expect(warmUpStatusLine({ chat, person, now: new Date('2026-11-17T14:30:00Z'), tz: TZ })).toBe(
-      'Day 2 of 2 · request goes today about 10 am',
+      'Day 2 of 2 · request today',
     );
   });
 
@@ -136,11 +134,11 @@ describe('the one line', () => {
     });
     expect(
       warmUpStatusLine({ chat: chatOf(planFromRun(quiet, 'priya-rao')), person, now: MON, tz: TZ }),
-    ).toBe('Not active on LinkedIn lately · request goes today');
+    ).toBe('Not active lately · request today');
     const unknown = { ...quiet, activity: 'unknown' as const };
     expect(
       warmUpStatusLine({ chat: chatOf(planFromRun(unknown, 'priya-rao')), person, now: MON, tz: TZ }),
-    ).toBe('Could not read their posts · request goes today');
+    ).toBe('Posts unreadable · request today');
   });
 
   it('a limit that moved the request past day 2 says the new day plainly', () => {
@@ -162,16 +160,14 @@ describe('the one line', () => {
     });
     expect(
       warmUpStatusLine({ chat: chatOf(planFromRun(moved, 'priya-rao')), person, now: TUE, tz: TZ }),
-    ).toBe('Request goes tomorrow about 11:45 am');
+    ).toBe('Request tomorrow');
   });
 
   it('after the request: waiting, then accepted with the time the follow-up goes, then sent', () => {
     const chat = chatOf(planFromRun(sentRun(), 'priya-rao'), {
       connectionRequestedAt: '2026-11-17T15:14:00Z',
     });
-    expect(warmUpStatusLine({ chat, person, now: TUE, tz: TZ })).toBe(
-      'Request sent · waiting for Priya to accept',
-    );
+    expect(warmUpStatusLine({ chat, person, now: TUE, tz: TZ })).toBe('Request sent · waiting');
     const accepted = { ...person, linkedinConnectedOn: '2026-11-17' };
     expect(
       warmUpStatusLine({
@@ -181,7 +177,7 @@ describe('the one line', () => {
         tz: TZ,
         followUp: { id: 'o1', text: 'Thanks', sendAt: '2026-11-17T20:45:00Z' },
       }),
-    ).toBe('Priya accepted · follow-up goes about 3:45 pm');
+    ).toBe('Accepted · follow-up 3:45 pm');
     expect(
       warmUpStatusLine({
         chat,
@@ -190,8 +186,8 @@ describe('the one line', () => {
         tz: TZ,
         followUp: { id: 'o1', text: 'Thanks', sendAt: '2026-11-17T20:45:00Z', sent: true },
       }),
-    ).toBe('Priya accepted · follow-up sent');
-    expect(warmUpStatusLine({ chat, person: accepted, now: TUE, tz: TZ })).toBe('Priya accepted');
+    ).toBe('Accepted · follow-up sent');
+    expect(warmUpStatusLine({ chat, person: accepted, now: TUE, tz: TZ })).toBe('Accepted');
   });
 
   it('someone already a connection: the run ends with the message in Drafts', () => {

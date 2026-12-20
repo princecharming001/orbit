@@ -638,7 +638,7 @@ export function InboxPage() {
               <EmptyState icon={Send} title="Nothing sent yet" />
             ))}
         </div>
-        <div className="rail-flat min-w-0">
+        <div className="rail-flat min-w-0 w-full max-w-[420px]">
           <ComingUp user={user} events={events} warming={warming} requests={requests} byId={byId} now={now} />
           {quiet.length > 0 && user && (
             <Card data-testid="drafts-quiet">
@@ -781,9 +781,7 @@ function ComingUp({
                 >
                   {p.displayName}
                 </Link>
-                <div className="text-[12px] text-ink-3 truncate">
-                  Request sent · waiting for {p.firstName || p.displayName} to accept
-                </div>
+                <div className="text-[12px] text-ink-3 truncate">Request sent · waiting</div>
               </div>
             </li>
           );

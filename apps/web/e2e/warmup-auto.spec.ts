@@ -136,7 +136,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     await expect(card.getByTestId('warmup-state')).toHaveAttribute('data-auto', 'running', {
       timeout: 20_000,
     });
-    await expect(card.getByTestId('warmup-line')).toHaveText(/^Day 1 of 2 · request goes /);
+    await expect(card.getByTestId('warmup-line')).toHaveText(/^Day 1 of 2 · request /);
     // the warm-up ends with the request, so the page offers no second way to send one beside Write
     await expect(page.getByTestId('person-start-warmup')).toHaveCount(0);
     await expect(page.getByTestId('connect-open')).toHaveCount(0);
@@ -177,7 +177,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
       timeout: 30_000,
     });
     // the face: the name, the role, one line and the bar
-    await expect(card.getByTestId('card-warmup-line')).toHaveText(/^Day 1 of 2 · request goes /);
+    await expect(card.getByTestId('card-warmup-line')).toHaveText(/^Day 1 of 2 · request /);
     await expect(card.getByTestId('chat-next')).toHaveCount(0);
     await expect(card).not.toContainText(/Write first message|Start warm-up|Do this step/);
     const open = card.getByTestId('card-warmup-open');
@@ -281,10 +281,9 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     await page.goto('people?view=board');
     await page.reload();
     const card = boardCard(page, 'Priya Rao');
-    await expect(card.getByTestId('card-warmup-line')).toHaveText(
-      'Request sent · waiting for Priya to accept',
-      { timeout: 30_000 },
-    );
+    await expect(card.getByTestId('card-warmup-line')).toHaveText('Request sent · waiting', {
+      timeout: 30_000,
+    });
     await expect(card.getByTestId('chat-next')).toHaveCount(0);
     await expect(card).not.toContainText(/Write first message/);
     await card.getByTestId('card-warmup-open').click();
@@ -302,7 +301,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
 
     // the person's page says the same, and Drafts has no first message to write for them
     await openPerson(page, PRIYA, 'Priya Rao');
-    await expect(page.getByTestId('warmup-line')).toHaveText('Request sent · waiting for Priya to accept', {
+    await expect(page.getByTestId('warmup-line')).toHaveText('Request sent · waiting', {
       timeout: 20_000,
     });
     await page.goto('inbox');
@@ -322,7 +321,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     );
     const card = page.getByTestId('warmup-card');
     await expect(card.getByTestId('warmup-line')).toHaveText(
-      /^Not active on LinkedIn lately · request goes (today|tomorrow)/,
+      /^Not active lately · request goes (today|tomorrow)/,
       { timeout: 20_000 },
     );
     await expect(card.getByTestId('warmup-plan-step-text')).toHaveText([
@@ -332,7 +331,7 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     ]);
     await page.goto('people?view=board');
     await expect(boardCard(page, 'Priya Rao').getByTestId('card-warmup-line')).toHaveText(
-      /^Not active on LinkedIn lately · request goes (today|tomorrow)/,
+      /^Not active lately · request goes (today|tomorrow)/,
       { timeout: 30_000 },
     );
     // the verdict came with the run: the press for them reads Connect from then on, wherever it shows

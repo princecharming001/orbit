@@ -207,7 +207,7 @@ describe('a warm-up Orbit runs', () => {
     expect(q('warmup-note-text')?.textContent).toBe(run.note || 'Add a note (optional)');
     expect((run.note ?? '').length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
     // where it stands, in one line
-    expect(q('warmup-plan-lead')?.textContent).toMatch(/request goes|Starts/);
+    expect(q('warmup-plan-lead')?.textContent).toMatch(/request (today|tomorrow)|Starts/);
     // two buttons and nothing else: no Start or Do this step, no Write instead, no Open profile
     expect(q('warmup-send-now')?.textContent).toBe('Send request now');
     expect(q('warmup-plan-stop')?.textContent).toBe('Stop warm-up');
@@ -330,7 +330,7 @@ describe('a warm-up Orbit runs', () => {
       updatedAt: AT,
     } as OutboundMessage);
     await openPlan(chat.id);
-    expect(q('warmup-plan-lead')?.textContent).toBe('Request sent · waiting for Priya to accept');
+    expect(q('warmup-plan-lead')?.textContent).toBe('Request sent · waiting');
     await until(() => stepTexts().length === 4, 'the follow-up row');
     expect(stepTexts()).toEqual(['Viewed profile', 'Liked a post', 'Request sent', 'Follow-up']);
     expect(q('warmup-plan-when', step('connect')!)?.textContent).toMatch(

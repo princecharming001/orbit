@@ -192,7 +192,7 @@ describe('a warm-up Orbit runs, on its card', () => {
     await mount();
     const c = card('Priya Rao');
     expect(q('card-warmup', c)?.dataset.auto).toBe('running');
-    expect(q('card-warmup-line', c)?.textContent).toMatch(/request goes|Starts/);
+    expect(q('card-warmup-line', c)?.textContent).toMatch(/request (today|tomorrow)|Starts/);
     // the one control on the face is the line itself (and the Move to menu in the corner)
     const buttons = [...c.querySelectorAll('button:not([aria-hidden])')] as HTMLElement[];
     expect(buttons.map((b) => b.dataset.testid)).toEqual(['card-warmup-open']);
@@ -295,7 +295,7 @@ describe('a warm-up Orbit runs, on its card', () => {
     await pullNow(user.id);
     await mount();
     const c = card('Priya Rao');
-    expect(q('card-warmup-line', c)?.textContent).toBe('Request sent · waiting for Priya to accept');
+    expect(q('card-warmup-line', c)?.textContent).toBe('Request sent · waiting');
     expect(
       ([...c.querySelectorAll('button:not([aria-hidden])')] as HTMLElement[]).map((b) => b.dataset.testid),
     ).toEqual(['card-warmup-open']);

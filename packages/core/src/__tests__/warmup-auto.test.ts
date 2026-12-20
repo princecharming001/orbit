@@ -835,37 +835,31 @@ describe('a run that ends with the connection request', () => {
 
   it('says where it stands in one short line', () => {
     const line = (r: WarmUpRun, now: string) => autoRunLine(planFromRun(r, 'priya'), at(now), NY, time);
-    expect(line(run(), '2026-12-14T15:01:00Z')).toBe('Day 1 of 2 · request goes tomorrow about 10:15 am');
-    expect(line(run({ steps: ran(1) }), '2026-12-14T15:30:00Z')).toBe(
-      'Day 1 of 2 · request goes tomorrow about 10:15 am',
-    );
-    expect(line(run({ steps: ran(2) }), '2026-12-14T18:00:00Z')).toBe(
-      'Day 1 of 2 · request goes tomorrow about 10:15 am',
-    );
-    expect(line(run({ steps: ran(2) }), '2026-12-15T14:30:00Z')).toBe(
-      'Day 2 of 2 · request goes today about 10:15 am',
-    );
+    expect(line(run(), '2026-12-14T15:01:00Z')).toBe('Day 1 of 2 · request tomorrow');
+    expect(line(run({ steps: ran(1) }), '2026-12-14T15:30:00Z')).toBe('Day 1 of 2 · request tomorrow');
+    expect(line(run({ steps: ran(2) }), '2026-12-14T18:00:00Z')).toBe('Day 1 of 2 · request tomorrow');
+    expect(line(run({ steps: ran(2) }), '2026-12-15T14:30:00Z')).toBe('Day 2 of 2 · request today');
     // a full day moved it: the card says the new day plainly, the only way a warm-up runs past day 2
     const moved = ran(2).map((s) =>
       s.kind === 'connect' ? { ...s, dueAt: '2026-12-16T16:40:00Z', note: 'moved_limit' } : s,
     );
-    expect(line(run({ steps: moved }), '2026-12-15T21:00:00Z')).toBe('Request goes tomorrow about 11:40 am');
-    expect(line(run({ steps: moved }), '2026-12-16T15:00:00Z')).toBe('Request goes today about 11:40 am');
+    expect(line(run({ steps: moved }), '2026-12-15T21:00:00Z')).toBe('Request tomorrow');
+    expect(line(run({ steps: moved }), '2026-12-16T15:00:00Z')).toBe('Request today');
     expect(planFromRun(run({ steps: moved }), 'priya').actions[2]!.autoNote).toBe(
       'Moved to stay under the daily limit.',
     );
     const sent = run({ status: 'done', finishedAt: '2026-12-15T15:16:00Z', steps: ran(3) });
     expect(autoRunLine(planFromRun(sent, 'priya'), at('2026-12-15T16:00:00Z'), NY, time, 'Priya')).toBe(
-      'Request sent · waiting for Priya to accept',
+      'Request sent · waiting',
     );
-    expect(line(sent, '2026-12-15T16:00:00Z')).toBe('Request sent · waiting for them to accept');
+    expect(line(sent, '2026-12-15T16:00:00Z')).toBe('Request sent · waiting');
     // someone not active on LinkedIn: the view and the request the same day, and the card says why
     const quiet = [steps[0]!, { ...steps[2]!, seq: 2, dueAt: '2026-12-14T16:10:00Z' }];
     expect(line(run({ steps: quiet, activity: 'quiet', post: undefined }), '2026-12-14T15:01:00Z')).toBe(
-      'Not active on LinkedIn lately · request goes today',
+      'Not active lately · request today',
     );
     expect(line(run({ steps: quiet, activity: 'unknown', post: undefined }), '2026-12-14T15:01:00Z')).toBe(
-      'Could not read their posts · request goes today',
+      'Posts unreadable · request today',
     );
     expect(planFromRun(run({ activity: 'active' }), 'priya').auto!.activity).toBe('active');
     // started in the evening: it begins tomorrow

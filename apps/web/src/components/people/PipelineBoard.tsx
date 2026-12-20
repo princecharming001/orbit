@@ -517,7 +517,7 @@ function RequestWaiting({ person }: { person: Person }) {
   if (messageable) return null;
   return (
     <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
-      Request sent · waiting for {person.firstName || 'them'} to accept
+      Request sent · waiting
     </div>
   );
 }

@@ -289,7 +289,7 @@ test.describe('a free LinkedIn account out of notes', () => {
     expect(await opens(page)).toEqual([]);
     // it waits in Coming up, not in To send, until Jane accepts
     await expect(page.getByTestId('upcoming-request').filter({ hasText: 'Jane Rhee' })).toContainText(
-      'Request sent · waiting for Jane to accept',
+      'Request sent · waiting',
     );
     await expect(page.getByTestId('outbox-item').filter({ hasText: 'Jane Rhee' })).toHaveCount(0);
   });
