@@ -1240,6 +1240,13 @@ export function MapPage() {
   );
   // nobody on the map yet (and the network has been read): it says how it fills and offers the two ways to fill it
   const emptyMap = !loading && visible.length === 0;
+  // which route is lit, in words ("Route 2 of 4 to Jay, through Lilly")
+  const routeSentence =
+    target && paths && current && current.hops.length > 1 && !isColdDirect(current)
+      ? `Route ${pathIdx + 1} of ${paths.length} to ${target.displayName}, through ${
+          byId.get(current.hops[0]!.toId)?.firstName ?? 'someone'
+        }.`
+      : '';
   // one line under the filters that says what the map shows, in words, whenever it changes
   const legend = (() => {
     if (webMiss && webMiss.q === typedQuery)
@@ -1265,8 +1272,7 @@ export function MapPage() {
         if (isColdDirect(current))
           return `You know ${target.displayName} only slightly, so a note straight to them would be a cold one.`;
         if (current.hops.length === 1) return `You know ${target.displayName} directly.`;
-        const via = byId.get(current.hops[0]!.toId)?.firstName ?? 'someone';
-        return `Route ${pathIdx + 1} of ${paths.length} to ${target.displayName}, through ${via}.`;
+        return routeSentence;
       }
       return '';
     }
@@ -1304,6 +1310,9 @@ export function MapPage() {
         return emptyMap ? EMPTY_MAP_LINE : '';
     }
   })();
+  // beside the panel the route cards already show which route is lit, so that sentence is read out and not drawn
+  // (on a phone it stays: there it is the title of the bar that keeps the map in view)
+  const legendSpoken = !!routeSentence && legend === routeSentence;
   // a chain lit from the map, in words, unless the list already says exactly that
   const chainSentence = webLit ? describeIntroChain(web, webLit, nameOf) : '';
   const litSentence = stories.some((s) => s.text === chainSentence) ? '' : chainSentence;
@@ -1452,7 +1461,7 @@ export function MapPage() {
         <div className="w-full">
           {!stuck && (
             <p
-              className="min-h-[18px] text-[12px] text-ink-3"
+              className={legendSpoken ? 'sr-only' : 'min-h-[18px] text-[12px] text-ink-3'}
               aria-live="polite"
               data-testid="map-legend-line"
             >

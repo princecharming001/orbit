@@ -52,7 +52,7 @@ describe('the Map legend', () => {
 });
 
 describe('the Close ties and All connections choice', () => {
-  it('says in words, under the pills, what the chosen one does, and the other when it is chosen', async () => {
+  it('says what the chosen one does to a screen reader and on hover, with no line under the pills', async () => {
     await render(<WarmPoolToggle pool="close" onChange={() => undefined} />);
     expect(q('map-pool-note')?.textContent).toBe(
       'Routes start with people you have talked with, met or worked with.',
@@ -62,8 +62,11 @@ describe('the Close ties and All connections choice', () => {
       'Routes may start with anyone you are connected to on LinkedIn.',
     );
     expect(q('map-pool-note')?.textContent).not.toMatch(/[—–!]/);
-    // the words are text, not a hover title
-    expect(host.querySelector('[title]')).toBeNull();
+    // read out, never drawn: the pills' names are all the page shows
+    expect(q('map-pool-note')?.className).toBe('sr-only');
+    expect(q('map-pool-all')?.getAttribute('title')).toBe(
+      'Routes may start with anyone you are connected to on LinkedIn.',
+    );
   });
 });
 

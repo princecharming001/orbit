@@ -9,7 +9,8 @@ const OPTIONS: [WarmPool, string, string][] = [
 /**
  * The Map's choice of who may introduce the student (state/warmPool.ts): close ties only (the warm-connector pool,
  * the default) or any first-degree connection. Two flat pills, like the map's lenses. `compact` is the small pair
- * beside a heading (a company's "Best ways in"): quieter, with what each does on hover and for screen readers.
+ * beside a heading (a company's "Best ways in"). What each choice does is said on hover and to screen readers, never
+ * as a line of its own under the pills.
  */
 export function WarmPoolToggle({
   pool,
@@ -39,7 +40,7 @@ export function WarmPoolToggle({
             role="radio"
             aria-checked={pool === k}
             onClick={() => pool !== k && onChange(k)}
-            title={compact ? OPTIONS.find(([o]) => o === k)?.[2] : undefined}
+            title={OPTIONS.find(([o]) => o === k)?.[2]}
             className={cx(
               'rounded-full border shrink-0 whitespace-nowrap transition-colors',
               compact
@@ -59,12 +60,8 @@ export function WarmPoolToggle({
           </button>
         ))}
       </div>
-      {/* said in words under the pills: a hover title is not there on a phone or for the keyboard */}
-      <p
-        className={compact ? 'sr-only' : 'mt-1.5 px-0.5 text-[12px] text-ink-3'}
-        data-testid="map-pool-note"
-        aria-live={compact ? 'polite' : undefined}
-      >
+      {/* what the chosen pill does, read out when it changes: the pills' names say enough on the page */}
+      <p className="sr-only" data-testid="map-pool-note" aria-live="polite">
         {said}
       </p>
     </div>
