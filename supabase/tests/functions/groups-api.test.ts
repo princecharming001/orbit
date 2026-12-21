@@ -163,6 +163,13 @@ describe('school groups over orbit-api', () => {
       'hustlers',
     );
     expect(seen.faces.map((f) => f.userId)).toContain(plain.userId);
+    // a group open to anyone never hands out a member's address, only their own to themselves
+    const list = await call<{ members: Member[]; self?: Member }>('/friends/groups/members', other.token, {
+      slug: 'hustlers',
+    });
+    expect(list.body.members.map((m) => m.userId)).toContain(plain.userId);
+    expect(JSON.stringify(list.body.members)).not.toContain('@');
+    expect((list.body.self as Member & { email?: string }).email).toContain('@');
     expect((await call('/friends/groups/leave', plain.token, { slug: 'hustlers' })).status).toBe(200);
   });
 
@@ -292,13 +299,17 @@ describe('school groups over orbit-api', () => {
     expect(r.status).toBe(200);
     const row = r.body.members.find((m) => m.userId === ana.userId)!;
     expect(row).toMatchObject({ name: 'Ana Rivera', shares: 1, isFriend: false });
+    // a row carries how big their network is and, in a school's group, the address that reaches them
+    expect(typeof (row as Member & { network?: number }).network).toBe('number');
+    expect((row as Member & { email?: string }).email).toMatch(/@stanford\.edu$/);
     expect(r.body.members.map((m) => m.userId)).not.toContain(maya.userId);
+    // the student's own row comes apart from the others, first on the page
+    expect((r.body as { self?: Member }).self?.userId).toBe(maya.userId);
     expect(r.body.total).toBe(r.body.members.length);
     // whoever shares the most comes first
     expect(r.body.members.map((m) => m.shares)).toEqual(
       [...r.body.members.map((m) => m.shares)].sort((a, b) => b - a),
     );
-    expect(JSON.stringify(r.body)).not.toContain('@');
   });
 
   it('/paths/find offers the classmate’s route, named for the group and ranked under a friend’s', async () => {

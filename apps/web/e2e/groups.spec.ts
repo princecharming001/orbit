@@ -9,7 +9,14 @@ import { withFakeApi } from './fakeApi';
  */
 
 const CLASSMATES = [
-  { name: 'Dev Shah', gradYear: 2027, shares: 64 },
+  {
+    name: 'Dev Shah',
+    gradYear: 2027,
+    shares: 64,
+    network: 7882,
+    email: 'dev@berkeley.edu',
+    linkedinUrl: 'https://www.linkedin.com/in/devshah',
+  },
   { name: 'Priya Raman', gradYear: 2026, shares: 41 },
   { name: 'Leo Martins', gradYear: 2027, shares: 18 },
   { name: 'Hana Kim', gradYear: 2028, shares: 0 },
@@ -76,11 +83,25 @@ test.describe('school groups (fake orbit-api)', () => {
     await expect(panel.getByTestId('group-members-line')).toHaveText(
       'You and 4 classmates · 123 people to reach',
     );
-    await expect(panel.getByTestId('group-member')).toHaveCount(4);
-    await expect(panel.getByTestId('group-member-name').first()).toHaveText('Dev Shah');
-    await expect(panel.getByTestId('group-member-line').first()).toHaveText(
-      "Class of '27 · shares 64 people",
+    // the student's own row first, marked You, then the classmates
+    const rows = panel.getByTestId('group-member');
+    await expect(rows).toHaveCount(5);
+    await expect(rows.first()).toHaveAttribute('data-me', 'true');
+    await expect(rows.first()).toContainText('You');
+    await expect(rows.first().getByTestId('group-member-add')).toHaveCount(0);
+    // a classmate's row: photo, name, network size, LinkedIn and Gmail marks that reach them, and Add
+    const dev = rows.nth(1);
+    await expect(dev.getByTestId('group-member-name')).toHaveText('Dev Shah');
+    await expect(dev.getByTestId('group-member-line')).toHaveText("Class of '27 · 7.8K connections");
+    await expect(dev.getByTestId('group-member-linkedin')).toHaveAttribute(
+      'href',
+      'https://www.linkedin.com/in/devshah',
     );
+    await expect(dev.getByTestId('group-member-email')).toHaveAttribute('href', 'mailto:dev@berkeley.edu');
+    await expect(dev.getByTestId('group-member-add')).toBeVisible();
+    // no address or LinkedIn known: no mark, never a broken link
+    await expect(rows.nth(2).getByTestId('group-member-email')).toHaveCount(0);
+    await expect(rows.nth(2).getByTestId('group-member-linkedin')).toHaveCount(0);
     // someone with nobody to search yet cannot be asked
     await expect(panel.getByTestId('group-member').last().getByTestId('group-member-ask')).toHaveCount(0);
     await shot(page, '4-members');
@@ -151,7 +172,7 @@ test.describe('school groups (fake orbit-api)', () => {
     expect(api.calls.filter((c) => c.route === '/friends/groups/members')).toHaveLength(0);
     await expect(panel.getByTestId('group-members-failed')).toHaveCount(0);
     release();
-    await expect(panel.getByTestId('group-member')).toHaveCount(4);
+    await expect(panel.getByTestId('group-member')).toHaveCount(5);
     await expect(panel.getByTestId('group-members-failed')).toHaveCount(0);
   });
 

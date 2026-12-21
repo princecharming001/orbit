@@ -1172,6 +1172,10 @@ export interface SchoolGroupMember {
   personId?: string;
   /** their LinkedIn, which their name opens when there is no record */
   linkedinUrl?: string;
+  /** the address they signed in to Orbit with, for the Gmail mark on their row */
+  email?: string;
+  /** how many people their network holds */
+  network?: number;
 }
 
 /** A school group as the Friends tab shows it to one student. */
@@ -1226,6 +1230,8 @@ export interface SchoolGroupResponse {
 export interface SchoolGroupMembersResponse {
   slug: SchoolGroupSlug;
   members: SchoolGroupMember[];
+  /** the student's own row, shown first */
+  self?: SchoolGroupMember;
   total: number;
 }
 

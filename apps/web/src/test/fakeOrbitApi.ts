@@ -1105,7 +1105,18 @@ export function createFakeOrbitApi(
         const members = [...g.members]
           .sort((a, b) => b.people.length - a.people.length || a.name.localeCompare(b.name))
           .map(({ people, ...m }) => ({ ...m, shares: people.length }));
-        return json(200, { slug: g.slug, members, total: members.length });
+        // the student's own row, first, with the address they signed in with
+        const self = {
+          userId: 'u_me',
+          name: state.user.fullName || 'You',
+          avatarUrl: null,
+          gradYear: null,
+          shares: 0,
+          isFriend: false,
+          network: 312,
+          ...(state.user.email ? { email: state.user.email } : {}),
+        };
+        return json(200, { slug: g.slug, members, self, total: members.length });
       }
       // friends (plan 29 Part A)
       case '/friends': {
@@ -3154,7 +3165,16 @@ export function withSchoolGroup(
   api: FakeOrbitApi,
   slug: SchoolGroupSlug,
   opts: {
-    members?: { name: string; gradYear?: number; shares?: number; isFriend?: boolean; avatarUrl?: string }[];
+    members?: {
+      name: string;
+      gradYear?: number;
+      shares?: number;
+      isFriend?: boolean;
+      avatarUrl?: string;
+      network?: number;
+      email?: string;
+      linkedinUrl?: string;
+    }[];
     proof?: SchoolGroup['proof'];
     yours?: boolean;
     joined?: boolean;
@@ -3192,6 +3212,9 @@ export function withSchoolGroup(
       gradYear: m.gradYear ?? null,
       shares: people.length,
       isFriend: m.isFriend ?? false,
+      ...(m.network !== undefined ? { network: m.network } : {}),
+      ...(m.email ? { email: m.email } : {}),
+      ...(m.linkedinUrl ? { linkedinUrl: m.linkedinUrl } : {}),
       people,
     };
   });

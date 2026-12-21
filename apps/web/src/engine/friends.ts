@@ -615,11 +615,11 @@ export async function leaveGroup(
 export async function groupMembers(
   user: Pick<User, 'id'>,
   slug: SchoolGroupSlug,
-): Promise<FriendsResult<{ members: SchoolGroupMember[]; total: number }>> {
+): Promise<FriendsResult<{ members: SchoolGroupMember[]; self?: SchoolGroupMember; total: number }>> {
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/groups/members', { slug });
   if (!r.ok) return fail(r);
-  return { ok: true, value: { members: r.value.members, total: r.value.total } };
+  return { ok: true, value: { members: r.value.members, self: r.value.self, total: r.value.total } };
 }
 
 export type {

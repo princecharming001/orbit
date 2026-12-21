@@ -22,7 +22,19 @@ import stanfordSeal from '../../assets/groups/stanford.webp';
 import stanfordMark from '../../assets/groups/stanford-mark.webp';
 import { savedStanding } from '../../engine/community';
 import { groupMembers } from '../../engine/friends';
-import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton, Tabs } from '../../ui';
+import {
+  Avatar,
+  Button,
+  ButtonLink,
+  cx,
+  Drawer,
+  GmailLogo,
+  Input,
+  LinkedInGlyph,
+  Modal,
+  Skeleton,
+  Tabs,
+} from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
 import { BountiesTab, StandingStrip } from './GroupCommunity';
@@ -413,14 +425,135 @@ export function JoinGroupSheet({
 }
 
 /** The grey line under a member's name. */
-export function memberLine(m: Pick<SchoolGroupMember, 'gradYear' | 'shares' | 'isFriend'>): string {
+export function memberLine(
+  m: Pick<SchoolGroupMember, 'gradYear' | 'shares' | 'isFriend'> & { network?: number },
+): string {
   const parts = [
     m.isFriend ? 'Friend' : undefined,
     m.gradYear ? `Class of '${String(m.gradYear).slice(-2)}` : undefined,
-    m.shares ? `shares ${plural(m.shares, 'person', 'people')}` : 'nobody to search yet',
+    m.network !== undefined
+      ? m.network
+        ? plural(m.network, 'connection')
+        : 'no network yet'
+      : m.shares
+        ? `shares ${plural(m.shares, 'person', 'people')}`
+        : 'nobody to search yet',
   ].filter(Boolean) as string[];
   const line = parts.join(' · ');
   return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+/**
+ * One person in a group, a row like a team directory's: their photo, their name (opening their record or LinkedIn),
+ * the size of their network, then the LinkedIn and Gmail marks that reach them (only those they have), Add as a
+ * friend, and whatever else the row offers (Ask). The student's own row says You and offers nothing to themselves.
+ */
+function MemberRow({
+  m,
+  me,
+  added,
+  onAdd,
+  first,
+  extra,
+}: {
+  m: SchoolGroupMember;
+  me?: boolean;
+  added?: boolean;
+  onAdd?: () => void;
+  first?: string;
+  extra?: ReactNode;
+}) {
+  const who = first ?? m.name.split(/\s+/)[0] ?? m.name;
+  const slot = 'inline-flex h-9 w-9 shrink-0 pointer-coarse:h-11 pointer-coarse:w-11';
+  const mark = `${slot} items-center justify-center rounded-[8px] transition-colors hover:bg-canvas-2`;
+  return (
+    <>
+      <div className="flex items-center gap-3 py-1.5">
+        <Avatar name={m.name} src={m.avatarUrl ?? undefined} size={40} lazy />
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <NameLink
+              to={m.personId ? `/people/${m.personId}` : undefined}
+              href={m.linkedinUrl}
+              className={cx(
+                'block truncate text-[14.5px] font-medium leading-snug',
+                (m.personId || m.linkedinUrl) && 'hover:underline underline-offset-2',
+              )}
+              testId="group-member-name"
+            >
+              {m.name}
+            </NameLink>
+            {me && (
+              <span className="shrink-0 rounded-full bg-canvas-2 px-1.5 py-px text-[11px] text-ink-3">
+                You
+              </span>
+            )}
+          </div>
+          <div
+            className="truncate text-[12.5px] leading-snug text-ink-3 tabular"
+            data-testid="group-member-line"
+          >
+            {memberLine(m)}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center">
+          {m.linkedinUrl ? (
+            <a
+              href={m.linkedinUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={mark}
+              aria-label={me ? 'Your LinkedIn' : `${who} on LinkedIn`}
+              title={me ? 'Your LinkedIn' : `${who} on LinkedIn`}
+              data-testid="group-member-linkedin"
+            >
+              <LinkedInGlyph size={17} />
+            </a>
+          ) : (
+            <span className={slot} aria-hidden />
+          )}
+          {m.email ? (
+            <a
+              href={`mailto:${m.email}`}
+              className={mark}
+              aria-label={me ? `Your email, ${m.email}` : `Email ${who} at ${m.email}`}
+              title={m.email}
+              data-testid="group-member-email"
+            >
+              <GmailLogo size={18} />
+            </a>
+          ) : (
+            <span className={slot} aria-hidden />
+          )}
+          {me || m.isFriend ? (
+            <span className={slot} aria-hidden />
+          ) : added ? (
+            <span
+              className={cx(mark, 'text-ink-3')}
+              title="Friend request sent"
+              data-testid="group-member-added"
+            >
+              <Check size={17} aria-hidden />
+              <span className="sr-only">Friend request sent</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onAdd}
+              className={cx(mark, 'text-ink-2 hover:text-ink')}
+              aria-label={`Add ${who} as a friend`}
+              title={`Add ${who} as a friend`}
+              data-testid="group-member-add"
+            >
+              <UserPlus size={17} aria-hidden />
+            </button>
+          )}
+        </div>
+        {/* Ask, or the room it takes, so the marks above and below line up */}
+        <div className="flex w-[54px] shrink-0 justify-end">{extra}</div>
+      </div>
+    </>
+  );
 }
 
 type AddState = 'none' | 'requested';
@@ -457,6 +590,7 @@ export function GroupMembersPanel({
 }) {
   const slug = group?.slug;
   const [members, setMembers] = useState<SchoolGroupMember[]>();
+  const [self, setSelf] = useState<SchoolGroupMember>();
   const [failed, setFailed] = useState<string>();
   const [filter, setFilter] = useState('');
   const [asking, setAsking] = useState<string>();
@@ -472,6 +606,7 @@ export function GroupMembersPanel({
   useEffect(() => {
     setTab('members');
     setMembers(undefined);
+    setSelf(undefined);
     setFailed(undefined);
     setFilter('');
     setAsking(undefined);
@@ -484,8 +619,10 @@ export function GroupMembersPanel({
       .then(read, read)
       .then((r) => {
         if (!live || !r) return;
-        if (r.ok) setMembers(r.value.members);
-        else {
+        if (r.ok) {
+          setMembers(r.value.members);
+          setSelf(r.value.self);
+        } else {
           setMembers([]);
           setFailed(r.message);
         }
@@ -575,15 +712,24 @@ export function GroupMembersPanel({
               The members could not be read just now. {failed}
             </p>
           ) : !members.length ? (
-            <div
-              className="rounded-[12px] border border-dashed border-line px-4 py-6 text-center"
-              data-testid="group-members-empty"
-            >
-              <div className="text-[14px] font-medium">You are the first one in</div>
-              <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink-2">
-                {group.open ? 'Each member' : 'Each classmate'} who joins adds the people they know. Send your
-                link to a group chat.
-              </p>
+            <div>
+              {self && (
+                <ul className="mb-3" data-testid="group-members">
+                  <li data-testid="group-member" data-member-id={self.userId} data-me="true">
+                    <MemberRow m={self} me />
+                  </li>
+                </ul>
+              )}
+              <div
+                className="rounded-[12px] border border-dashed border-line px-4 py-6 text-center"
+                data-testid="group-members-empty"
+              >
+                <div className="text-[14px] font-medium">You are the first one in</div>
+                <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink-2">
+                  {group.open ? 'Each member' : 'Each classmate'} who joins adds the people they know. Send
+                  your link to a group chat.
+                </p>
+              </div>
             </div>
           ) : !shown.length ? (
             <p className="text-[13px] text-ink-3" data-testid="group-members-none">
@@ -591,66 +737,36 @@ export function GroupMembersPanel({
             </p>
           ) : (
             <ul className="space-y-1" data-testid="group-members">
+              {self && !filter.trim() && (
+                <li data-testid="group-member" data-member-id={self.userId} data-me="true">
+                  <MemberRow m={self} me />
+                </li>
+              )}
               {shown.map((m) => {
                 const first = m.name.split(/\s+/)[0] ?? m.name;
                 const state = added[m.userId] ?? 'none';
                 return (
                   <li key={m.userId} data-testid="group-member" data-member-id={m.userId}>
-                    <div className="flex items-center gap-3 py-1.5">
-                      <Avatar name={m.name} src={m.avatarUrl ?? undefined} size={40} lazy />
-                      <div className="min-w-0 flex-1">
-                        <NameLink
-                          to={m.personId ? `/people/${m.personId}` : undefined}
-                          href={m.linkedinUrl}
-                          className={cx(
-                            'block truncate text-[14.5px] font-medium leading-snug',
-                            (m.personId || m.linkedinUrl) && 'hover:underline underline-offset-2',
-                          )}
-                          testId="group-member-name"
-                        >
-                          {m.name}
-                        </NameLink>
-                        <div
-                          className="text-[12.5px] leading-snug text-ink-3"
-                          data-testid="group-member-line"
-                        >
-                          {memberLine(m)}
-                        </div>
-                      </div>
-                      {!m.isFriend &&
-                        (state === 'requested' ? (
-                          <span
-                            className="shrink-0 inline-flex items-center gap-1 text-[12.5px] text-ink-3"
-                            data-testid="group-member-added"
-                          >
-                            <Check size={13} aria-hidden /> Requested
-                          </span>
-                        ) : (
+                    <MemberRow
+                      m={m}
+                      added={state === 'requested'}
+                      onAdd={() => void add(m)}
+                      first={first}
+                      extra={
+                        m.shares > 0 && (
                           <Button
                             size="sm"
-                            variant="ghost"
-                            className={cx('shrink-0 px-2', TAP)}
-                            onClick={() => void add(m)}
-                            aria-label={`Add ${first} as a friend`}
-                            title={`Add ${first} as a friend`}
-                            data-testid="group-member-add"
+                            variant={asking === m.userId ? 'subtle' : 'secondary'}
+                            className={cx('shrink-0', TAP)}
+                            onClick={() => setAsking((a) => (a === m.userId ? undefined : m.userId))}
+                            aria-expanded={asking === m.userId}
+                            data-testid="group-member-ask"
                           >
-                            <UserPlus size={15} aria-hidden />
+                            Ask
                           </Button>
-                        ))}
-                      {m.shares > 0 && (
-                        <Button
-                          size="sm"
-                          variant={asking === m.userId ? 'subtle' : 'secondary'}
-                          className={cx('shrink-0', TAP)}
-                          onClick={() => setAsking((a) => (a === m.userId ? undefined : m.userId))}
-                          aria-expanded={asking === m.userId}
-                          data-testid="group-member-ask"
-                        >
-                          Ask
-                        </Button>
-                      )}
-                    </div>
+                        )
+                      }
+                    />
                     {asking === m.userId && (
                       <div className="pb-3">
                         <AskIntroBox

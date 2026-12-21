@@ -229,20 +229,24 @@ async function members(ctx: Ctx): Promise<Response> {
     avatar_url: string | null;
     grad_year: number | null;
     shares: number;
+    network: number;
     is_friend: boolean;
     total: number;
   }>(
     `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
             (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
+            (select count(*) from orbit.people p
+              where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
+                and not coalesce(p.is_self, false))::int as network,
             exists (select 1 from orbit.friendships f
                      where f.status = 'active' and ((f.a = u.id and f.b = $1::uuid)
                                                  or (f.b = u.id and f.a = $1::uuid))) as is_friend,
-            (count(*) over ())::int as total
+            (count(*) over ())::int - 1 as total
        from orbit.group_members g
        join orbit.users u on u.id = g.user_id and u.deleted_at is null
-      where g.group_slug = $2 and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED}
-      order by shares desc, u.full_name nulls last, u.id
-      limit ${GROUP_MEMBERS_MAX}`,
+      where g.group_slug = $2 and g.status = 'member' and (g.user_id = $1::uuid or ${NOT_BLOCKED})
+      order by (g.user_id = $1::uuid) desc, shares desc, u.full_name nulls last, u.id
+      limit ${GROUP_MEMBERS_MAX + 1}`,
     [me, def.slug],
   );
   const links = await friendLinks(
@@ -250,20 +254,27 @@ async function members(ctx: Ctx): Promise<Response> {
     me,
     rows.map((r) => r.id),
   );
+  // each row carries the ways to reach them: their LinkedIn and the address they signed in with, and how many people
+  // their network holds; the student's own row comes first, apart, so a group of one is never an empty page
+  const view = (r: (typeof rows)[number]): SchoolGroupMember => ({
+    userId: r.id,
+    name: nameOf(r),
+    avatarUrl: r.avatar_url,
+    gradYear: r.grad_year,
+    shares: r.shares,
+    isFriend: r.is_friend,
+    network: r.network,
+    // the address shows only inside a school's group, where every member proved an address at the school; a group
+    // open to anyone on Orbit keeps it to themselves
+    ...(r.email && (!def.open || r.id === me) ? { email: r.email } : {}),
+    ...(links.get(r.id) ?? {}),
+  });
+  const self = rows.find((r) => r.id === me);
   const out: SchoolGroupMembersResponse = {
     slug: def.slug,
-    members: rows.map(
-      (r): SchoolGroupMember => ({
-        userId: r.id,
-        name: nameOf(r),
-        avatarUrl: r.avatar_url,
-        gradYear: r.grad_year,
-        shares: r.shares,
-        isFriend: r.is_friend,
-        ...(links.get(r.id) ?? {}),
-      }),
-    ),
-    total: rows[0]?.total ?? 0,
+    members: rows.filter((r) => r.id !== me).map(view),
+    ...(self ? { self: view(self) } : {}),
+    total: Math.max(0, rows[0]?.total ?? 0),
   };
   return json(200, out);
 }

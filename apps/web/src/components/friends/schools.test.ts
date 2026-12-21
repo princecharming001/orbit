@@ -91,6 +91,16 @@ describe('school group cards', () => {
     expect(memberLine({ gradYear: null, shares: 0, isFriend: false })).toBe('Nobody to search yet');
   });
 
+  it('a member row says how big their network is when the server knows it', () => {
+    expect(memberLine({ gradYear: 2027, shares: 64, isFriend: false, network: 7882 })).toBe(
+      "Class of '27 \u00b7 7.8K connections",
+    );
+    expect(memberLine({ gradYear: null, shares: 0, isFriend: true, network: 1 })).toBe(
+      'Friend \u00b7 1 connection',
+    );
+    expect(memberLine({ gradYear: null, shares: 0, isFriend: false, network: 0 })).toBe('No network yet');
+  });
+
   it('each school has its own colours and seal', () => {
     expect(SCHOOL_LOOK.berkeley).toMatchObject({ domain: 'berkeley.edu' });
     expect(SCHOOL_LOOK.stanford).toMatchObject({ domain: 'stanford.edu' });
