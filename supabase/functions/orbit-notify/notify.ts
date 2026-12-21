@@ -437,7 +437,9 @@ export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Da
   const input = await readinessInput(db, userId);
   const r = readiness(input);
   await noteCheck(db, userId, checkKey(input, r), now);
-  if (r.state !== 'ready') return { userId, state: r.state, sent: [] as string[] };
+  // the screen calls Orbit ready once every source is in (what is still queued is upkeep), but the one "Orbit is
+  // ready" note waits for a quiet queue, so the first scores are there when the student opens it
+  if (r.state !== 'ready' || input.pending > 0) return { userId, state: r.state, sent: [] as string[] };
   const [row] = await db.sql<ContactRow & { ready_at: Date | null }>`
     insert into orbit.user_notify (user_id, ready_at) values (${userId}::uuid, ${now})
     on conflict (user_id) do update set ready_at = coalesce(orbit.user_notify.ready_at, excluded.ready_at)

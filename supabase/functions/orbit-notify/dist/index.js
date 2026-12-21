@@ -263,9 +263,11 @@ function readiness(i) {
     steps.push({
       key: "network",
       label: "Mapping your network",
-      // the jobs that score and match what came in run while it comes in; the step is done once they have drained
-      state: i.pending > 0 ? sourcesDone || people > 0 ? "working" : "waiting" : sourcesDone ? "done" : "waiting",
-      detail: i.pending > 0 ? `${fmt(i.pending)} ${i.pending === 1 ? "task" : "tasks"} left` : sourcesDone && i.counts?.ties ? `${fmt(i.counts.ties)} ties` : void 0
+      // the jobs that score and match what came in run while it comes in. Once every source has finished, what is still
+      // queued is upkeep (new mail, a LinkedIn refresh, rescoring), which never ends: it is not setup, so it never
+      // brings back "still finishing" for a student whose Orbit was ready
+      state: sourcesDone ? "done" : i.pending > 0 && people > 0 ? "working" : "waiting",
+      detail: !sourcesDone && i.pending > 0 ? `${fmt(i.pending)} ${i.pending === 1 ? "task" : "tasks"} left` : sourcesDone && i.counts?.ties ? `${fmt(i.counts.ties)} ties` : void 0
     });
   }
   const weight = (s) => s.state === "done" ? 1 : s.state === "working" ? Math.max(0.15, Math.min(0.9, s.share ?? 0.35)) : 0;
@@ -3111,7 +3113,7 @@ async function sweepOne(deps, db2, userId, now) {
   const input = await readinessInput(db2, userId);
   const r = readiness(input);
   await noteCheck(db2, userId, checkKey(input, r), now);
-  if (r.state !== "ready") return { userId, state: r.state, sent: [] };
+  if (r.state !== "ready" || input.pending > 0) return { userId, state: r.state, sent: [] };
   const [row] = await db2.sql`
     insert into orbit.user_notify (user_id, ready_at) values (${userId}::uuid, ${now})
     on conflict (user_id) do update set ready_at = coalesce(orbit.user_notify.ready_at, excluded.ready_at)

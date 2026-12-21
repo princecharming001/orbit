@@ -41,8 +41,11 @@ describe('readiness: is Orbit ready yet', () => {
     expect(mid.headline).toBe('Ready to use, still finishing');
     expect(mid.progress).toBeGreaterThan(start.progress);
 
-    // every source done, but the network is still being mapped: not ready yet
-    expect(at('done', 'complete', 3).state).toBe('usable');
+    // every source done: what is still queued is upkeep (new mail, a refresh), never "still finishing" again, however
+    // often the student logs in and a refresh starts
+    const upkeep = at('done', 'complete', 3);
+    expect(upkeep.state).toBe('ready');
+    expect(upkeep.steps.at(-1)).toMatchObject({ key: 'network', state: 'done' });
     const done = at('done', 'complete', 0);
     expect(done.state).toBe('ready');
     expect(done.progress).toBe(1);

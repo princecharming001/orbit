@@ -163,17 +163,12 @@ export function readiness(i: ReadinessInput): Readiness {
     steps.push({
       key: 'network',
       label: 'Mapping your network',
-      // the jobs that score and match what came in run while it comes in; the step is done once they have drained
-      state:
-        i.pending > 0
-          ? sourcesDone || people > 0
-            ? 'working'
-            : 'waiting'
-          : sourcesDone
-            ? 'done'
-            : 'waiting',
+      // the jobs that score and match what came in run while it comes in. Once every source has finished, what is still
+      // queued is upkeep (new mail, a LinkedIn refresh, rescoring), which never ends: it is not setup, so it never
+      // brings back "still finishing" for a student whose Orbit was ready
+      state: sourcesDone ? 'done' : i.pending > 0 && people > 0 ? 'working' : 'waiting',
       detail:
-        i.pending > 0
+        !sourcesDone && i.pending > 0
           ? `${fmt(i.pending)} ${i.pending === 1 ? 'task' : 'tasks'} left`
           : sourcesDone && i.counts?.ties
             ? `${fmt(i.counts.ties)} ties`

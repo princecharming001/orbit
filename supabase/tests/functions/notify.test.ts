@@ -169,7 +169,7 @@ describe('orbit-notify: "Orbit is ready", once', () => {
     await importAt(u.userId, { gmail: 'deep', linkedin: 'done', jobs: 0 });
     await w.call('/notify/sweep', {}, { 'x-orbit-cron': CRON });
     expect(mine()).toHaveLength(0);
-    // everything in, but the network is still being mapped: still nothing
+    // everything in, but the first scores are still queued: the note waits for them
     await importAt(u.userId, { gmail: 'complete', jobs: 2 });
     await w.call('/notify/sweep', {}, { 'x-orbit-cron': CRON });
     expect(mine()).toHaveLength(0);
@@ -342,10 +342,11 @@ describe('orbit-notify: what counts as the import still working', () => {
       .sql`select pgmq.send('orbit_sync', ${{ kind: 'sync.gmail.incremental', userId: u.userId }}::jsonb, 3600)`;
     const s = await w.call('/notify/status', {}, { authorization: `Bearer ${u.token}` });
     expect(s.body.readiness.state).toBe('ready');
-    // a read due now is the import still working
+    // a read due now, once every source is in, is upkeep (new mail): Orbit stays ready, never "still finishing" again
     await t.db
       .sql`select pgmq.send('orbit_classify', ${{ kind: 'classify.message', userId: u.userId }}::jsonb, 0)`;
     const busy = await w.call('/notify/status', {}, { authorization: `Bearer ${u.token}` });
-    expect(busy.body.readiness.state).toBe('usable');
+    expect(busy.body.readiness.state).toBe('ready');
+    expect(busy.body.readiness.steps.at(-1)).toMatchObject({ key: 'network', state: 'done' });
   });
 });
