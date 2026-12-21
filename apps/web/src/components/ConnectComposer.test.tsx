@@ -446,7 +446,11 @@ describe('the entry points', () => {
     // said and closed at once; the request itself goes behind
     await until(() => !!ui.q('toasts')?.textContent?.includes('Request sent to Jane.'), 'the toast');
     expect(ui.q('connect-composer')).toBeNull();
+    // the button reads as sent at once, and stays so once it went
+    expect(ui.q('connect-open')).toBeNull();
+    expect(ui.q('connect-open-sent')?.textContent).toBe('Request sent');
     await until(() => approves().length === 2, 'the request and its follow-up');
+    expect(ui.q('connect-open-sent')?.textContent).toBe('Request sent');
     ui.unmount();
   });
 

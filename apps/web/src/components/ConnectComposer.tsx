@@ -223,6 +223,8 @@ export function ConnectComposer({
   onClose,
   onSent,
   onSaved,
+  onSending,
+  onDone,
   prepared,
   testId = 'connect-composer',
 }: {
@@ -236,6 +238,10 @@ export function ConnectComposer({
   onSent?: (r: Extract<ConnectResult, { ok: true }>) => void;
   /** a search row was saved to People on the way, whatever happened next */
   onSaved?: (personId: string) => void;
+  /** Send request was pressed and the request is on its way: the button it came from reads as sent at once */
+  onSending?: () => void;
+  /** the real end of it, gone or refused, after onSaved and onSent */
+  onDone?: (r: ConnectResult) => void;
   prepared?: PreparedWords;
   testId?: string;
 }) {
@@ -306,14 +312,16 @@ export function ConnectComposer({
       { first, outOfNotes: !!state?.outOfNotes },
       (r) => {
         if (r.personId && 'recommendationId' in to) onSaved?.(r.personId);
-        if (!r.ok) {
+        if (!r.ok)
           toast.push({ text: `The request to ${first} did not go. ${r.error}`, tone: 'bad', ttl: 12000 });
-          return;
-        }
-        onSent?.(r);
+        else onSent?.(r);
+        onDone?.(r);
       },
     );
-    if (shown) toast.push({ text: shown.text, tone: 'good', ttl: 8000 });
+    if (shown) {
+      onSending?.();
+      toast.push({ text: shown.text, tone: 'good', ttl: 8000 });
+    }
     onClose();
   };
 
@@ -507,8 +515,20 @@ export function ConnectButton({
 }) {
   const decided = useLiveQuery(() => connectOrWriteFor(personId), [personId]);
   const [open, setOpen] = useState(false);
+  // Send request was pressed: the button reads as sent at once, while LinkedIn takes its seconds behind it
+  const [going, setGoing] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const toast = useToast();
+  if (going)
+    return (
+      <span
+        className={cx('inline-flex items-center whitespace-nowrap text-[13px] text-ink-3', className)}
+        title="Your LinkedIn connection request is on its way"
+        data-testid={`${testId}-sent`}
+      >
+        Request sent
+      </span>
+    );
   if (decided !== 'connect' && !open) return null;
   return (
     <>
@@ -530,8 +550,13 @@ export function ConnectButton({
           anchor={ref.current}
           inline={inline}
           onClose={() => setOpen(false)}
+          onSending={() => setGoing(true)}
           // the composer says it went the moment Send request is pressed; this hears the real end of it
           onSent={(r) => onSent?.(r)}
+          // a refusal puts the button back (its toast says why)
+          onDone={(r) => {
+            if (!r.ok) setGoing(false);
+          }}
         />
       )}
     </>

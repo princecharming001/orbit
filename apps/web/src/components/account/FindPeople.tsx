@@ -323,6 +323,16 @@ export function FindPeople({
    * what happened.
    */
   const [composing, setComposing] = useState<{ row: ResultRow; at?: HTMLElement }>();
+  // rows whose Send request was pressed and whose request is still on its way: they read "Request sent" at once
+  const [sending, setSending] = useState<ReadonlySet<string>>(() => new Set());
+  const sendingAs = (key: string, on: boolean) =>
+    setSending((s) => {
+      if (s.has(key) === on) return s;
+      const next = new Set(s);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   const savedRow = (row: ResultRow, personId: string, requestedNow: boolean) =>
     change((s) => {
       const nextPicked = new Set(s.picked);
@@ -805,6 +815,7 @@ export function FindPeople({
             onAdd={(row, action, at) => void act(row, action, at)}
             canConnect={canConnect}
             requested={requested}
+            sending={sending}
             notes={notes}
             waiting={waiting}
             finding={finding}
@@ -827,6 +838,8 @@ export function FindPeople({
               onClose={() => setComposing(undefined)}
               onSaved={(personId) => savedRow(composing.row, personId, false)}
               onSent={(r) => connected(composing.row, r)}
+              onSending={() => sendingAs(composing.row.key, true)}
+              onDone={() => sendingAs(composing.row.key, false)}
             />
           )}
         </div>

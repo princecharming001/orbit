@@ -278,6 +278,7 @@ export function ResultsTable({
   onAdd,
   canConnect,
   requested,
+  sending,
   notes,
   waiting,
   finding,
@@ -303,6 +304,8 @@ export function ResultsTable({
   canConnect?: boolean;
   /** row keys a connection request went out for (or was already waiting): the row reads "Request sent" */
   requested?: Record<string, boolean>;
+  /** row keys whose Send request was just pressed: the row reads "Request sent" at once, before LinkedIn answers */
+  sending?: ReadonlySet<string>;
   /** row key → why a request did not go, in words; the row was saved instead */
   notes?: Record<string, string>;
   /** people the student already has with a connection request still waiting */
@@ -617,7 +620,16 @@ export function ResultsTable({
                       : 'text-right',
                   )}
                 >
-                  {isNew ? (
+                  {isNew && sending?.has(r.key) ? (
+                    <span
+                      className="whitespace-nowrap text-[13px] font-medium text-ink-2"
+                      title="Your LinkedIn connection request is on its way"
+                      data-testid="find-requested"
+                      data-state="sending"
+                    >
+                      Request sent
+                    </span>
+                  ) : isNew ? (
                     <Button
                       size="sm"
                       onClick={(e) => onAdd(r, action, e.currentTarget)}

@@ -355,4 +355,56 @@ test.describe('the find table in a chat card, with a long list', () => {
     await expect(page.getByTestId('toasts')).toContainText(/No email found for .+ yet\./);
     await expect(panel).toHaveCount(0);
   });
+
+  test('Connect in the card reads "Request sent" the moment Send request is pressed, before LinkedIn answers', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const api = await signedIn(page);
+    api.state.linkedin.status = 'active';
+    await found(page);
+    await toCard(page);
+    // LinkedIn is slow today: the save and the send each take seconds to answer
+    let release = () => {};
+    const slow = new Promise<void>((r) => (release = r));
+    await page.route(/__fake-orbit-api\/(source\/add|source\/connect|drafts\/approve)/, async (route) => {
+      await slow;
+      await route.fallback();
+    });
+    const row = page.getByTestId('find-result').first();
+    await expect(row.getByTestId('find-add')).toHaveText('Connect');
+    await row.getByTestId('find-add').click();
+    const composer = page.getByTestId('connect-composer');
+    await expect(composer.getByTestId('connect-note')).toHaveValue(/Rhea/);
+    await composer.getByTestId('connect-send').click();
+    // at once: the composer is gone, the row says it went, and its button is gone
+    await expect(composer).toHaveCount(0);
+    await expect(row.getByTestId('find-requested')).toHaveText('Request sent', { timeout: 1500 });
+    await expect(row.getByTestId('find-add')).toHaveCount(0);
+    await shot(page, 'connect-sending');
+    // LinkedIn answers: the row becomes the link to their page
+    release();
+    await expect(row.getByRole('link', { name: 'Request sent, open' })).toBeVisible({ timeout: 20_000 });
+  });
+
+  test('a refused request puts the row back to saved, with the reason in a toast', async ({ page }) => {
+    test.setTimeout(180_000);
+    const api = await signedIn(page);
+    api.state.linkedin.status = 'active';
+    api.state.linkedin.connectError = 'weekly_limit';
+    await found(page);
+    await toCard(page);
+    const row = page.getByTestId('find-result').first();
+    await row.getByTestId('find-add').click();
+    const composer = page.getByTestId('connect-composer');
+    await expect(composer.getByTestId('connect-note')).toHaveValue(/Rhea/);
+    await composer.getByTestId('connect-note').fill('');
+    await composer.getByTestId('connect-follow-up').fill('');
+    await composer.getByTestId('connect-send').click();
+    await expect(page.getByTestId('toasts')).toContainText('The request to Rhea did not go.', {
+      timeout: 20_000,
+    });
+    await expect(row.getByRole('link', { name: 'Saved, open' })).toBeVisible();
+    await expect(row.getByTestId('find-requested')).toHaveCount(0);
+  });
 });
