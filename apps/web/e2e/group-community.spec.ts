@@ -219,6 +219,9 @@ test.describe('group community (fake orbit-api)', () => {
     const { api, panel } = await open(page);
     await panel.getByRole('tab', { name: 'Bounties' }).click();
     await expect(panel.getByTestId('bounty-empty')).toBeVisible();
+    // a short title and one line beside the button, not a ragged paragraph
+    await expect(panel.getByTestId('bounty-head')).toContainText('Intro bounties');
+    await shot(page, 'c4-bounty-head');
     await panel.getByTestId('bounty-new').click();
     await panel.getByTestId('bounty-ask').fill('Someone on the Stripe payments team');
     // the ask names the company: it is offered with its logo, and picking it fills the field

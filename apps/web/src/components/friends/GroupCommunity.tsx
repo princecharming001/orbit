@@ -122,10 +122,13 @@ export function BountiesTab({
   const room = Math.max(0, Math.min(BOUNTY_MAX, (standing?.elo ?? 1000) - ELO_FLOOR));
   return (
     <div data-testid="bounties">
-      <div className="mb-3 flex items-start gap-3">
-        <p className="min-w-0 flex-1 text-[13px] text-ink-2">
-          Ask for an intro and stake some ELO. Whoever gets it for you is paid the stake. Points, never money.
-        </p>
+      <div className="mb-4 flex items-center gap-3" data-testid="bounty-head">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[15px] font-semibold leading-tight">Intro bounties</h3>
+          <p className="mt-0.5 text-balance text-[13px] leading-snug text-ink-2">
+            Stake ELO for whoever lands the intro.
+          </p>
+        </div>
         <Button
           size="sm"
           variant={composing ? 'subtle' : 'secondary'}
@@ -291,7 +294,7 @@ function NewBounty({
       </div>
       <div>
         <div className="mb-1.5 text-[12.5px] text-ink-3">
-          Stake ({room >= BOUNTY_MIN ? `up to ${room} now` : 'earn more ELO first'})
+          Stake ({room >= BOUNTY_MIN ? `up to ${room} now` : 'earn more ELO first'}) · points, never money
         </div>
         <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Stake">
           {STAKES.map((n) => (
