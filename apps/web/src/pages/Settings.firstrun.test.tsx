@@ -132,12 +132,10 @@ describe('Settings, Profile page', () => {
     expect(q('[data-testid="profile-page"]')).not.toBeNull();
     expect(q('[data-testid="profile-name-heading"]')?.textContent).toBe('Alex Rivera');
     expect(q('[data-testid="profile-level"]')?.textContent).toMatch(/^Level 1 · Comet/);
-    expect(q('[data-testid="stat-people"]')?.textContent).toBe('0People');
-    expect(q('[data-testid="stat-reply"]')?.textContent).toBe('–Reply rate');
+    expect(q('[data-testid="stat-people"]')?.textContent).toMatch(/^0People in your orbit/);
+    expect(q('[data-testid="stat-reply"]')?.textContent).toMatch(/Not yet/);
     // nothing earned yet: every medal is a locked outline, and the hidden ones say so
-    expect(q('[data-testid="medal-count"]')?.textContent).toMatch(/^0 \/ \d+$/);
-    expect(q('[data-testid="medal-grid"]')).toBeNull();
-    await act(async () => q('[data-testid="all-medals"]')!.click());
+    expect(q('[data-testid="medal-count"]')?.textContent).toMatch(/^0 of \d+ earned$/);
     expect(q('[data-testid="medal-same_day"]')?.textContent).toMatch(/\?Hidden/);
     expect(q('[data-testid="profile-name"]')).toBeNull();
   });
@@ -167,7 +165,6 @@ describe('Settings, Profile page', () => {
   it('marks a big moment as self-reported, then pins it to the trophy case', async () => {
     await mount('/settings/profile');
     await settle(20);
-    await act(async () => q('[data-testid="all-medals"]')!.click());
     await act(async () => q('[data-testid="medal-got_referral"]')!.click());
     await settle(3);
     expect(q('[data-testid="self-reported"]')?.textContent).toBe('Self-reported');
