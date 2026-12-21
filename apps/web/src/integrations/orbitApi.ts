@@ -547,14 +547,26 @@ export interface ApiRoutes {
   '/friends/groups/join': [SchoolGroupRequest, SchoolGroupResponse];
   '/friends/groups/leave': [SchoolGroupRequest, SchoolGroupResponse];
   '/friends/groups/members': [SchoolGroupRequest, SchoolGroupMembersResponse];
-  '/friends/groups/forum': [SchoolGroupRequest & { track?: string }, ForumResponse];
+  '/friends/groups/forum': [SchoolGroupRequest & { track?: string; sort?: string }, ForumResponse];
   '/friends/groups/forum/posts': [SchoolGroupRequest & { threadId: string }, ForumThreadResponse];
   '/friends/groups/forum/thread': [
     SchoolGroupRequest & { track: string; company: string; body: string },
     ForumStartResponse,
   ];
-  '/friends/groups/forum/post': [SchoolGroupRequest & { threadId: string; body: string }, ForumPostResponse];
-  '/friends/groups/forum/vote': [SchoolGroupRequest & { postId: string }, ForumPostResponse];
+  '/friends/groups/forum/post': [
+    SchoolGroupRequest & { threadId: string; body: string; parentId?: string },
+    ForumPostResponse,
+  ];
+  '/friends/groups/forum/vote': [
+    SchoolGroupRequest & { postId: string; value?: -1 | 0 | 1 },
+    ForumPostResponse,
+  ];
+  '/friends/groups/forum/edit': [SchoolGroupRequest & { postId: string; body: string }, ForumPostResponse];
+  '/friends/groups/forum/delete': [SchoolGroupRequest & { postId: string }, ForumPostResponse];
+  '/friends/groups/forum/report': [
+    SchoolGroupRequest & { postId: string; reason?: string },
+    ForumPostResponse,
+  ];
   '/friends/groups/bounties': [SchoolGroupRequest, BountiesResponse];
   '/friends/groups/bounty': [
     SchoolGroupRequest & { ask: string; company?: string; reward: number },

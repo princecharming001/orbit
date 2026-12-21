@@ -1243,27 +1243,52 @@ export interface ForumThread {
   track: string;
   company: string;
   title: string;
+  /** live posts, the first one included */
   posts: number;
   lastPostAt: string;
+  createdAt: string;
   startedBy: string;
+  /** net votes over all its posts: what Top sorts by and Hot weighs */
+  score: number;
+  /** the start of the first post, for the list */
+  snippet: string;
+  /** the faces of up to three members who wrote in it, newest first */
+  faces: { name: string; avatarUrl: string | null }[];
 }
 export interface ForumPost {
   id: string;
   author: CommunityMember;
   body: string;
   createdAt: string;
-  /** members who marked it helpful */
+  /** the post it answers, when it answers one (one level deep) */
+  parentId: string | null;
+  editedAt: string | null;
+  /** up and down votes, and up minus down */
+  up: number;
+  down: number;
+  score: number;
+  /** the viewer's vote: 1, -1 or 0 */
+  myVote: -1 | 0 | 1;
+  /** deleted by its author but kept because others answered it: no body, no author */
+  deleted: boolean;
+  /** hidden after reports; its author still sees it */
+  hidden: boolean;
+  /** the viewer reported it */
+  reported: boolean;
+  /** members who marked it helpful (the same as up) */
   helpful: number;
   /** the viewer wrote it */
   mine: boolean;
-  /** the viewer marked it helpful */
+  /** the viewer marked it helpful (myVote is 1) */
   voted: boolean;
 }
-/** POST /friends/groups/forum { slug, track? }: the tracks with their counts, and a track's threads when one is named */
+/** POST /friends/groups/forum { slug, track?, sort? }: the tracks with their counts, a track's threads when one is named,
+ * and the hottest threads across the group when none is */
 export interface ForumResponse {
   slug: SchoolGroupSlug;
   tracks: ForumTrackSummary[];
   threads: ForumThread[];
+  hot: ForumThread[];
 }
 /** POST /friends/groups/forum/posts { slug, threadId } */
 export interface ForumThreadResponse {
@@ -1275,10 +1300,16 @@ export interface ForumStartResponse {
   thread: ForumThread;
   post: ForumPost;
 }
-/** POST /friends/groups/forum/post { slug, threadId, body } and POST /friends/groups/forum/vote { slug, postId } */
+/**
+ * POST /friends/groups/forum/post { slug, threadId, body, parentId? }, /forum/vote { slug, postId, value?: 1 | -1 | 0 }
+ * (no value toggles helpful), /forum/edit { slug, postId, body }, /forum/delete { slug, postId } and
+ * /forum/report { slug, postId, reason? }
+ */
 export interface ForumPostResponse {
   post: ForumPost;
   standing: GroupStanding;
+  /** a delete took the thread's last post: the thread is closed */
+  threadGone?: boolean;
 }
 
 export type BountyStatus = 'open' | 'claimed' | 'done' | 'cancelled' | 'expired';
@@ -1542,6 +1573,9 @@ export const API_ROUTES = [
   '/friends/groups/forum/thread',
   '/friends/groups/forum/post',
   '/friends/groups/forum/vote',
+  '/friends/groups/forum/edit',
+  '/friends/groups/forum/delete',
+  '/friends/groups/forum/report',
   '/friends/groups/bounties',
   '/friends/groups/bounty',
   '/friends/groups/bounty/offer',

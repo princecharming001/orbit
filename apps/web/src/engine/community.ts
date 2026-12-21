@@ -8,6 +8,7 @@ import type {
   Bounty,
   ForumPost,
   ForumResponse,
+  ForumSort,
   ForumThreadResponse,
   GroupStanding,
   SchoolGroupSlug,
@@ -41,9 +42,10 @@ export async function readForum(
   user: Pick<User, 'id'>,
   slug: Slug,
   track?: string,
+  sort: ForumSort = 'hot',
 ): Promise<FriendsResult<ForumResponse>> {
   if (!friendsAvailable(user)) return needsAccount();
-  const r = await callApi('/friends/groups/forum', { slug, ...(track ? { track } : {}) });
+  const r = await callApi('/friends/groups/forum', { slug, sort, ...(track ? { track } : {}) });
   return r.ok ? { ok: true, value: r.value } : fail(r);
 }
 
@@ -73,9 +75,15 @@ export async function replyInThread(
   slug: Slug,
   threadId: string,
   body: string,
+  parentId?: string,
 ): Promise<FriendsResult<ForumPost>> {
   if (!friendsAvailable(user)) return needsAccount();
-  const r = await callApi('/friends/groups/forum/post', { slug, threadId, body });
+  const r = await callApi('/friends/groups/forum/post', {
+    slug,
+    threadId,
+    body,
+    ...(parentId ? { parentId } : {}),
+  });
   if (!r.ok) return fail(r);
   await keepStanding(user.id, r.value.standing);
   return { ok: true, value: r.value.post };
@@ -92,6 +100,49 @@ export async function toggleHelpful(
   if (!r.ok) return fail(r);
   await keepStanding(user.id, r.value.standing);
   return { ok: true, value: r.value.post };
+}
+
+export type PostMove =
+  | { move: 'vote'; value: -1 | 0 | 1 }
+  | { move: 'edit'; body: string }
+  | { move: 'delete' }
+  | { move: 'report'; reason?: string };
+
+/** A vote (1 helpful, -1 not, 0 none), an edit, a delete or a report on one post: the post as it now stands. */
+export async function movePost(
+  user: Pick<User, 'id'>,
+  slug: Slug,
+  postId: string,
+  m: PostMove,
+): Promise<FriendsResult<{ post: ForumPost; threadGone: boolean }>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r =
+    m.move === 'vote'
+      ? await callApi('/friends/groups/forum/vote', { slug, postId, value: m.value })
+      : m.move === 'edit'
+        ? await callApi('/friends/groups/forum/edit', { slug, postId, body: m.body })
+        : m.move === 'delete'
+          ? await callApi('/friends/groups/forum/delete', { slug, postId })
+          : await callApi('/friends/groups/forum/report', { slug, postId, reason: m.reason });
+  if (!r.ok) return fail(r);
+  await keepStanding(user.id, r.value.standing);
+  return { ok: true, value: { post: r.value.post, threadGone: !!r.value.threadGone } };
+}
+
+const seenKey = (userId: string) => `forum:seen:${userId}`;
+
+/** How many posts the student had read in each thread when they last opened it. */
+export async function seenCounts(userId: string): Promise<Record<string, number>> {
+  const row = await db.kv.get(seenKey(userId)).catch(() => undefined);
+  const v = row?.value;
+  return v && typeof v === 'object' ? (v as Record<string, number>) : {};
+}
+
+/** Opening a thread marks every post in it read. */
+export async function markSeen(userId: string, threadId: string, posts: number): Promise<void> {
+  const all = await seenCounts(userId);
+  if (all[threadId] === posts) return;
+  await db.kv.put({ key: seenKey(userId), value: { ...all, [threadId]: posts } }).catch(() => undefined);
 }
 
 export async function readBounties(

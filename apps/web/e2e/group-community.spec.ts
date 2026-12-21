@@ -41,67 +41,176 @@ const shot = async (page: Page, name: string) => {
 if (process.env.GROUP_PHONE) test.use({ viewport: { width: 390, height: 844 } });
 
 test.describe('group community (fake orbit-api)', () => {
-  test('forums: a track, a thread for the company, replies, and a helpful mark', async ({ page }) => {
+  test('forums: hot threads, a track sorted Hot, New or Top, votes up and down, answers, edit, delete, report', async ({
+    page,
+  }) => {
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const dev = member('u_dev', 'Dev Shah', 1062);
+    const priya = member('u_priya', 'Priya Raman', 1015);
     const { api, panel } = await open(page, (a) => {
-      a.state.community.threads.push({
-        id: 'th_seed',
-        slug: 'berkeley',
-        track: 'banking',
-        company: 'Goldman Sachs',
-        title: 'Goldman Sachs recruiting',
-        startedBy: 'Dev Shah',
-        list: [
-          {
-            id: 'po_seed',
-            author: member('u_dev', 'Dev Shah', 1062),
-            body: 'Superday is two rounds of three back to back. Know your deal stories cold.',
-            createdAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-            voters: new Set(['u_x']),
-          },
-        ],
-      });
+      a.state.community.threads.push(
+        {
+          id: 'th_gs',
+          slug: 'berkeley',
+          track: 'banking',
+          company: 'Goldman Sachs',
+          title: 'Goldman Sachs recruiting',
+          startedBy: 'Dev Shah',
+          createdAt: ago(72),
+          list: [
+            {
+              id: 'po_op',
+              author: dev,
+              body: 'Superday is two rounds of three back to back. Know your deal stories cold.',
+              createdAt: ago(72),
+              voters: new Set(['u_x']),
+            },
+            {
+              id: 'po_good',
+              author: priya,
+              body: 'They asked me to walk a DCF and pitch a stock in the same interview.',
+              createdAt: ago(48),
+              voters: new Set(['u_x', 'u_y', 'u_z']),
+            },
+            {
+              id: 'po_answer',
+              author: dev,
+              body: 'Same for me, have one long and one short ready.',
+              createdAt: ago(40),
+              voters: new Set(),
+              parentId: 'po_good',
+            },
+            {
+              id: 'po_bad',
+              author: member('u_x', 'Sam Lee'),
+              body: 'Just network harder lol',
+              createdAt: ago(30),
+              voters: new Set(),
+              downs: new Set(['u_a', 'u_b', 'u_c']),
+            },
+          ],
+        },
+        {
+          id: 'th_ms',
+          slug: 'berkeley',
+          track: 'banking',
+          company: 'Morgan Stanley',
+          title: 'Morgan Stanley recruiting',
+          startedBy: 'Priya Raman',
+          createdAt: ago(2),
+          list: [
+            {
+              id: 'po_ms',
+              author: priya,
+              body: 'HireVue went out this week for the summer analyst class.',
+              createdAt: ago(2),
+              voters: new Set(),
+            },
+          ],
+        },
+      );
     });
     await expect(panel.getByTestId('group-standing')).toBeVisible();
-    await expect(panel.getByTestId('group-elo')).toHaveText('1000');
     await panel.getByRole('tab', { name: 'Forums' }).click();
+    // the front page: the hottest threads across the group, then the seven tracks; no line of instructions
+    await expect(panel.getByTestId('forum-hot').getByTestId('forum-thread')).toHaveCount(2);
+    await expect(panel.getByTestId('forum-tracks')).not.toContainText('One thread for each company');
     await expect(panel.getByTestId('forum-track')).toHaveCount(7);
     await expect(panel.locator('[data-track="banking"]').getByTestId('forum-track-count')).toHaveText(
-      '1 thread',
+      '2 threads',
     );
     await expect(panel.locator('[data-track="consulting"]').getByTestId('forum-track-count')).toHaveText(
       'No threads',
     );
     await shot(page, 'c1-tracks');
     await panel.locator('[data-track="banking"]').click();
-    await expect(panel.getByTestId('forum-thread')).toHaveCount(1);
-    await expect(panel.getByTestId('forum-thread').first()).toContainText('Goldman Sachs');
+    const threads = panel.getByTestId('forum-thread');
+    await expect(threads).toHaveCount(2);
+    // Hot: the thread someone wrote in two hours ago beats the better one that went quiet a day ago
+    await expect(threads.first()).toContainText('Morgan Stanley');
+    await expect(threads.first().getByTestId('forum-snippet')).toContainText('HireVue went out');
+    await panel.getByTestId('forum-sort-top').click();
+    await expect(threads.first()).toContainText('Goldman Sachs');
+    await expect(threads.first().getByTestId('forum-thread-score')).toHaveText('1');
     await shot(page, 'c2-threads');
-    await panel.getByTestId('forum-thread').first().click();
-    await expect(panel.getByTestId('forum-post-item')).toHaveCount(1);
-    await expect(panel.getByTestId('forum-post-item').first()).toContainText('Trusted');
+    await panel.getByTestId('forum-sort-new').click();
+    await expect(threads.first()).toContainText('Morgan Stanley');
+    await panel.locator('[data-thread="th_gs"]').click();
+    const view = panel.getByTestId('forum-thread-view');
+    const items = view.getByTestId('forum-post-item');
+    // the first post on top, then replies by Top with the answer under the one it answers, the voted-down one folded
+    await expect(items).toHaveCount(4);
+    await expect(items.nth(0)).toContainText('Superday is two rounds');
+    await expect(items.nth(0)).toContainText('Trusted');
+    await expect(items.nth(1)).toContainText('walk a DCF');
+    await expect(view.locator('li[data-depth="1"]')).toContainText('one long and one short');
+    await expect(items.nth(3)).toHaveAttribute('data-state', 'folded');
+    await expect(view.getByTestId('forum-reply-count')).toHaveText('3 replies');
     await shot(page, 'c3-thread');
-    await panel.getByTestId('forum-helpful').first().click();
-    await expect(panel.getByTestId('forum-helpful').first()).toHaveAttribute('aria-pressed', 'true');
-    await expect(panel.getByTestId('forum-helpful').first()).toContainText('2');
-    await panel
-      .getByTestId('forum-reply-body')
-      .fill('Same for the analyst class: bring two spreads questions.');
-    await panel.getByTestId('forum-reply-send').click();
-    await expect(panel.getByTestId('forum-post-item')).toHaveCount(2);
-    // your own post cannot be marked helpful
-    await expect(panel.getByTestId('forum-helpful').last()).toBeDisabled();
-    expect(api.state.community.threads[0]!.list).toHaveLength(2);
-    // a new thread for another company, in another track
+    await items.nth(3).getByTestId('forum-unfold').click();
+    await expect(items.nth(3)).toContainText('network harder');
+    // a vote shows at once: up, then down, then off
+    const first = items.nth(0);
+    await first.getByTestId('forum-helpful').click();
+    await expect(first.getByTestId('forum-helpful')).toHaveAttribute('aria-pressed', 'true');
+    await expect(first.getByTestId('forum-score')).toHaveText('2');
+    await first.getByTestId('forum-downvote').click();
+    await expect(first.getByTestId('forum-score')).toHaveText('0');
+    await expect(first.getByTestId('forum-downvote')).toHaveAttribute('aria-pressed', 'true');
+    await first.getByTestId('forum-downvote').click();
+    await expect(first.getByTestId('forum-score')).toHaveText('1');
+    // an answer to Priya's reply hangs under it
+    await items.nth(1).getByTestId('forum-answer').click();
+    await view.getByTestId('forum-answer-body').fill('Did they want a full model or the outline?');
+    await view.getByTestId('forum-answer-send').click();
+    await expect(view.locator('li[data-depth="1"]')).toHaveCount(2);
+    expect(api.state.community.threads[0]!.list.at(-1)!.parentId).toBe('po_good');
+    // a reply from the box at the foot, sent with Cmd or Ctrl + Enter
+    await view.getByTestId('forum-reply-body').fill('Bring two spreads questions.');
+    await view.getByTestId('forum-reply-body').press('ControlOrMeta+Enter');
+    await expect(items).toHaveCount(6);
+    const mine = view.locator('[data-testid="forum-post-item"]', { hasText: 'Bring two spreads questions.' });
+    // your own post: no voting, but Edit and Delete
+    await expect(mine.getByTestId('forum-helpful')).toBeDisabled();
+    await mine.getByTestId('forum-post-menu').click();
+    await page.getByTestId('forum-edit').click();
+    await view.getByTestId('forum-edit-body').fill('Bring two spreads questions and one on rates.');
+    await view.getByTestId('forum-edit-send').click();
+    const edited = view.locator('[data-testid="forum-post-item"]', { hasText: 'one on rates' });
+    await expect(edited.getByTestId('forum-edited')).toBeVisible();
+    await edited.getByTestId('forum-post-menu').click();
+    await page.getByTestId('forum-delete').click();
+    await edited.getByTestId('forum-delete-yes').click();
+    await expect(view).not.toContainText('one on rates');
+    // someone else's post: Report, once
+    await view
+      .locator('[data-testid="forum-post-item"]', { hasText: 'network harder' })
+      .getByTestId('forum-post-menu')
+      .click();
+    await page.getByTestId('forum-report').click();
+    await expect
+      .poll(() => api.state.community.threads[0]!.list.find((p) => p.id === 'po_bad')!.reported)
+      .toBe(true);
+    await shot(page, 'c3b-thread-after');
+    // back in the list, the thread is read: no "new" badge
     await panel.getByTestId('forum-back').click();
+    await expect(panel.locator('[data-thread="th_gs"]').getByTestId('forum-unread')).toHaveCount(0);
+    // a new thread for another company, in another track
     await panel.getByTestId('forum-back').click();
     await panel.locator('[data-track="consulting"]').click();
     await expect(panel.getByTestId('forum-empty')).toBeVisible();
     await panel.getByTestId('forum-new').click();
     await panel.getByTestId('forum-company').fill('McKinsey');
-    await panel.getByTestId('forum-body').fill('Case prep: 30 live cases with a partner.');
-    await panel.getByTestId('forum-post').click();
+    await panel.getByTestId('forum-new-post-body').fill('Case prep: 30 live cases with a partner.');
+    await shot(page, 'c2b-new-thread');
+    await panel.getByTestId('forum-new-post-send').click();
     await expect(panel.getByTestId('forum-thread-view')).toContainText('McKinsey');
-    expect(api.state.community.threads.map((t) => t.company)).toEqual(['Goldman Sachs', 'McKinsey']);
+    await expect(panel.getByTestId('forum-no-replies')).toBeVisible();
+    expect(api.state.community.threads.map((t) => t.company)).toEqual([
+      'Goldman Sachs',
+      'Morgan Stanley',
+      'McKinsey',
+    ]);
   });
 
   test('bounties: stake ELO, a classmate offers, you choose, and the stake moves on Got the intro', async ({

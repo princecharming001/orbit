@@ -340,6 +340,7 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.group_posts (id, thread_id, group_slug, user_id, body)
         values ('00000000-0000-4000-8000-0000000000d2', '00000000-0000-4000-8000-0000000000d1', 'berkeley', '${u}', 'Superday was two rounds');
       insert into orbit.group_post_votes (post_id, user_id) values ('00000000-0000-4000-8000-0000000000d2', '${u}');
+      insert into orbit.group_post_reports (post_id, user_id, reason) values ('00000000-0000-4000-8000-0000000000d2', '${u}', 'spam');
       insert into orbit.group_bounties (id, group_slug, user_id, ask, reward, expires_at)
         values ('00000000-0000-4000-8000-0000000000d3', 'berkeley', '${u}', 'An intro to someone at Stripe', 20, now() + interval '7 days');
       insert into orbit.group_bounty_offers (bounty_id, user_id, note) values ('00000000-0000-4000-8000-0000000000d3', '${u}', 'I know a PM there');

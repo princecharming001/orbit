@@ -2,11 +2,15 @@
  * The community inside a school group: forums by recruiting track (a thread per company), intro bounties, and the
  * reputation (ELO) both feed. Every route is for a member of the group named; a student outside it reads nothing.
  *
- *   POST /friends/groups/forum {slug, track?}                  → the tracks with counts, and a track's threads
+ *   POST /friends/groups/forum {slug, track?, sort?}           → the tracks with counts, a track's threads (Hot, New or
+ *                                                                Top), and with no track the hottest across the group
  *   POST /friends/groups/forum/posts {slug, threadId}          → one thread and its posts
  *   POST /friends/groups/forum/thread {slug, track, company, body}  → starts a company's thread, or adds to it
- *   POST /friends/groups/forum/post {slug, threadId, body}     → a reply
- *   POST /friends/groups/forum/vote {slug, postId}             → marks a post helpful, or takes it back
+ *   POST /friends/groups/forum/post {slug, threadId, body, parentId?}  → a reply, or an answer to one post
+ *   POST /friends/groups/forum/vote {slug, postId, value?}     → 1 helpful, -1 not, 0 none; no value toggles helpful
+ *   POST /friends/groups/forum/edit {slug, postId, body}       → the author rewrites a post
+ *   POST /friends/groups/forum/delete {slug, postId}           → the author takes a post down
+ *   POST /friends/groups/forum/report {slug, postId, reason?}  → a flag; three hide the post
  *   POST /friends/groups/bounties {slug}                       → the open and recent bounties
  *   POST /friends/groups/bounty {slug, ask, company?, reward}  → asks for an intro, staking ELO
  *   POST /friends/groups/bounty/offer {slug, id, note?}        → "I can help"
@@ -41,18 +45,22 @@ import {
   ELO_HELPFUL,
   ELO_START,
   eloLevel,
+  FORUM_SORTS,
   FORUM_TRACK_IDS,
   FORUM_TRACKS,
+  type ForumSort,
   maxStake,
   POST_MAX,
   POSTS_PER_DAY,
+  REPORTS_TO_HIDE,
+  sortThreads,
 } from '@orbit/core/text/groupCommunity';
 import { normalizeCompany } from '@orbit/core/text/normalize';
 import { type SchoolGroupDef, schoolGroup } from '@orbit/core/text/schoolGroups';
 import type { Db } from '../../_shared/db.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, text, uuid } from './body.ts';
+import { body, optUuid, text, uuid } from './body.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -157,40 +165,98 @@ type ThreadRow = {
   title: string;
   posts: number;
   last_post_at: Date | string;
+  created_at: Date | string;
   started_by: string;
   group_slug: string;
+  score: number;
+  snippet: string | null;
 };
 
 const iso = (d: Date | string) => new Date(d).toISOString();
 
-const threadView = (r: ThreadRow): ForumThread => ({
+const threadView = (r: ThreadRow, faces: ForumThread['faces'] = []): ForumThread => ({
   id: r.id,
   track: r.track,
   company: r.company,
   title: r.title,
   posts: r.posts,
   lastPostAt: iso(r.last_post_at),
+  createdAt: iso(r.created_at),
   startedBy: r.started_by,
+  score: r.score ?? 0,
+  snippet: (r.snippet ?? '').replace(/\s+/g, ' ').trim().slice(0, 180),
+  faces,
 });
 
-const THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.group_slug,
-    coalesce(nullif(trim(u.full_name), ''), nullif(trim(u.first_name), ''), split_part(u.email, '@', 1)) as started_by
+const THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.created_at, t.group_slug,
+    coalesce(nullif(trim(u.full_name), ''), nullif(trim(u.first_name), ''), split_part(u.email, '@', 1)) as started_by,
+    (select coalesce(sum(v.value), 0) from orbit.group_post_votes v join orbit.group_posts p on p.id = v.post_id
+      where p.thread_id = t.id and p.deleted_at is null)::int as score,
+    (select left(p.body, 240) from orbit.group_posts p
+      where p.thread_id = t.id and p.deleted_at is null and p.hidden_at is null order by p.created_at, p.id limit 1) as snippet
   from orbit.group_threads t join orbit.users u on u.id = t.user_id`;
+
+/** Up to three faces per thread: the members who wrote in it most recently. */
+async function facesOf(db: Db, ids: string[]): Promise<Map<string, ForumThread['faces']>> {
+  const out = new Map<string, ForumThread['faces']>();
+  if (!ids.length) return out;
+  const rows = await db.query<{ thread_id: string; user_id: string; at: Date | string }>(
+    `select thread_id, user_id, max(created_at) as at from orbit.group_posts
+      where thread_id = any($1::uuid[]) and deleted_at is null group by thread_id, user_id`,
+    [ids],
+  );
+  const people = await cards(
+    db,
+    rows.map((r) => r.user_id),
+  );
+  const by = new Map<string, typeof rows>();
+  for (const r of rows) by.set(r.thread_id, [...(by.get(r.thread_id) ?? []), r]);
+  for (const [id, rs] of by)
+    out.set(
+      id,
+      rs
+        .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+        .slice(0, 3)
+        .map((r) => {
+          const c = people.get(r.user_id);
+          return { name: c?.name ?? 'Former member', avatarUrl: c?.avatarUrl ?? null };
+        }),
+    );
+  return out;
+}
+
+async function threadViews(db: Db, rows: ThreadRow[]): Promise<ForumThread[]> {
+  const faces = await facesOf(
+    db,
+    rows.map((r) => r.id),
+  );
+  return rows.map((r) => threadView(r, faces.get(r.id)));
+}
+
+const sortOf = (v: unknown): ForumSort => (FORUM_SORTS.includes(v as ForumSort) ? (v as ForumSort) : 'hot');
 
 async function forum(ctx: Ctx): Promise<Response> {
   const { def, b } = await memberOnly(ctx);
   const track = typeof b.track === 'string' ? b.track : undefined;
   if (track && !FORUM_TRACK_IDS.includes(track as never)) throw badRequest('track is not one of the tracks');
+  const sort = sortOf(b.sort);
+  const now = ctx.now();
   const counts = await ctx.db.sql<{ track: string; threads: number; posts: number }>`
     select track, count(*)::int as threads, coalesce(sum(posts), 0)::int as posts
       from orbit.group_threads where group_slug = ${def.slug} and deleted_at is null group by track`;
-  const threads = track
+  // a track's threads in the order asked; with no track, the hottest of the last month across the group
+  const rows = track
     ? await ctx.db.query<ThreadRow>(
         `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.deleted_at is null
-          order by t.last_post_at desc limit 100`,
+          order by t.last_post_at desc limit 300`,
         [def.slug, track],
       )
-    : [];
+    : await ctx.db.query<ThreadRow>(
+        `${THREAD_SELECT} where t.group_slug = $1 and t.deleted_at is null and t.last_post_at > $2::timestamptz
+          order by t.last_post_at desc limit 100`,
+        [def.slug, new Date(now.getTime() - 30 * DAY_MS)],
+      );
+  const views = await threadViews(ctx.db, rows);
   const out: ForumResponse = {
     slug: def.slug,
     tracks: FORUM_TRACKS.map((t) => ({
@@ -198,7 +264,8 @@ async function forum(ctx: Ctx): Promise<Response> {
       threads: counts.find((c) => c.track === t.id)?.threads ?? 0,
       posts: counts.find((c) => c.track === t.id)?.posts ?? 0,
     })),
-    threads: threads.map(threadView),
+    threads: track ? sortThreads(views, sort, now).slice(0, 100) : [],
+    hot: track ? [] : sortThreads(views, 'hot', now).slice(0, 3),
   };
   return json(200, out);
 }
@@ -208,30 +275,65 @@ type PostRow = {
   user_id: string;
   body: string;
   created_at: Date | string;
-  helpful: number;
-  voted: boolean;
+  parent_id: string | null;
+  edited_at: Date | string | null;
+  hidden_at: Date | string | null;
+  deleted_at: Date | string | null;
+  thread_id: string;
+  group_slug: string;
+  up: number;
+  down: number;
+  my_vote: number;
+  reported: boolean;
 };
+
+const POST_SELECT = `select p.id, p.user_id, p.body, p.created_at, p.parent_id, p.edited_at, p.hidden_at, p.deleted_at,
+    p.thread_id, p.group_slug,
+    (select count(*) from orbit.group_post_votes v where v.post_id = p.id and v.value = 1)::int as up,
+    (select count(*) from orbit.group_post_votes v where v.post_id = p.id and v.value = -1)::int as down,
+    coalesce((select v.value from orbit.group_post_votes v where v.post_id = p.id and v.user_id = $1::uuid), 0)::int
+      as my_vote,
+    exists (select 1 from orbit.group_post_reports r where r.post_id = p.id and r.user_id = $1::uuid) as reported
+  from orbit.group_posts p`;
 
 async function postViews(db: Db, me: string, rows: PostRow[]): Promise<ForumPost[]> {
   const people = await cards(
     db,
-    rows.map((r) => r.user_id),
+    rows.filter((r) => !r.deleted_at).map((r) => r.user_id),
   );
-  return rows.map((r) => ({
-    id: r.id,
-    author: people.get(r.user_id) ?? unknownMember(r.user_id),
-    body: r.body,
-    createdAt: iso(r.created_at),
-    helpful: r.helpful,
-    mine: r.user_id === me,
-    voted: r.voted,
-  }));
+  return rows.map((r) => {
+    const mine = r.user_id === me;
+    const deleted = !!r.deleted_at;
+    // a hidden post keeps its body for its author alone; a deleted one keeps nothing but its place
+    const hidden = !deleted && !!r.hidden_at;
+    const myVote = (r.my_vote === 1 ? 1 : r.my_vote === -1 ? -1 : 0) as ForumPost['myVote'];
+    return {
+      id: r.id,
+      author: deleted
+        ? { ...unknownMember(r.user_id), userId: '', name: 'Deleted' }
+        : (people.get(r.user_id) ?? unknownMember(r.user_id)),
+      body: deleted || (hidden && !mine) ? '' : r.body,
+      createdAt: iso(r.created_at),
+      parentId: r.parent_id,
+      editedAt: r.edited_at ? iso(r.edited_at) : null,
+      up: r.up,
+      down: r.down,
+      score: r.up - r.down,
+      myVote,
+      deleted,
+      hidden,
+      reported: r.reported,
+      helpful: r.up,
+      mine: mine && !deleted,
+      voted: myVote === 1,
+    };
+  });
 }
 
-const POST_SELECT = `select p.id, p.user_id, p.body, p.created_at,
-    (select count(*) from orbit.group_post_votes v where v.post_id = p.id)::int as helpful,
-    exists (select 1 from orbit.group_post_votes v where v.post_id = p.id and v.user_id = $1::uuid) as voted
-  from orbit.group_posts p`;
+async function postById(db: Db, me: string, id: string): Promise<PostRow | undefined> {
+  const [row] = await db.query<PostRow>(`${POST_SELECT} where p.id = $2`, [me, id]);
+  return row;
+}
 
 async function threadIn(db: Db, slug: string, id: string): Promise<ThreadRow> {
   const [t] = await db.query<ThreadRow>(`${THREAD_SELECT} where t.id = $1 and t.deleted_at is null`, [id]);
@@ -242,11 +344,15 @@ async function threadIn(db: Db, slug: string, id: string): Promise<ThreadRow> {
 async function thread(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
   const t = await threadIn(ctx.db, def.slug, uuid(b, 'threadId'));
-  const rows = await ctx.db.query<PostRow>(
-    `${POST_SELECT} where p.thread_id = $2 and p.deleted_at is null order by p.created_at, p.id limit 300`,
+  const all = await ctx.db.query<PostRow>(
+    `${POST_SELECT} where p.thread_id = $2 order by p.created_at, p.id limit 500`,
     [me, t.id],
   );
-  const out: ForumThreadResponse = { thread: threadView(t), posts: await postViews(ctx.db, me, rows) };
+  // a deleted post stays only as the place its answers hang from
+  const answered = new Set(all.filter((p) => !p.deleted_at && p.parent_id).map((p) => p.parent_id));
+  const rows = all.filter((p) => !p.deleted_at || answered.has(p.id));
+  const [view] = await threadViews(ctx.db, [t]);
+  const out: ForumThreadResponse = { thread: view!, posts: await postViews(ctx.db, me, rows) };
   return json(200, out);
 }
 
@@ -267,15 +373,20 @@ async function addPost(
   me: string,
   bodyText: string,
   now: Date,
-): Promise<PostRow> {
+  parentId: string | null = null,
+): Promise<string> {
+  // a thread's posts never share a moment, so the first post is always the first, however fast the replies come
   const [p] = await tx.sql<{ id: string; created_at: Date }>`
-    insert into orbit.group_posts (thread_id, group_slug, user_id, body, created_at)
-    values (${threadId}::uuid, ${slug}, ${me}::uuid, ${bodyText}, ${now}::timestamptz)
+    insert into orbit.group_posts (thread_id, group_slug, user_id, body, created_at, parent_id)
+    values (${threadId}::uuid, ${slug}, ${me}::uuid, ${bodyText},
+            greatest(${now}::timestamptz,
+              (select max(created_at) + interval '1 millisecond' from orbit.group_posts where thread_id = ${threadId}::uuid)),
+            ${parentId}::uuid)
     returning id, created_at`;
   await tx.sql`
-    update orbit.group_threads set posts = posts + 1, last_post_at = ${now}::timestamptz
+    update orbit.group_threads set posts = posts + 1, last_post_at = ${p!.created_at}::timestamptz
      where id = ${threadId}::uuid`;
-  return { id: p!.id, user_id: me, body: bodyText, created_at: p!.created_at, helpful: 0, voted: false };
+  return p!.id;
 }
 
 async function startThread(ctx: Ctx): Promise<Response> {
@@ -294,22 +405,35 @@ async function startThread(ctx: Ctx): Promise<Response> {
     );
     if (!t) {
       await tx.sql`
-        insert into orbit.group_threads (group_slug, user_id, track, company, company_key, title, last_post_at)
-        values (${def.slug}, ${me}::uuid, ${track}, ${company}, ${key}, ${`${company} recruiting`}, ${now}::timestamptz)
+        insert into orbit.group_threads (group_slug, user_id, track, company, company_key, title, last_post_at, created_at)
+        values (${def.slug}, ${me}::uuid, ${track}, ${company}, ${key}, ${`${company} recruiting`}, ${now}::timestamptz,
+                ${now}::timestamptz)
         on conflict do nothing`;
       [t] = await tx.query<ThreadRow>(
         `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.company_key = $3 and t.deleted_at is null`,
         [def.slug, track, key],
       );
     }
-    const post = await addPost(tx, t!.id, def.slug, me, bodyText, now);
-    return { t: t!, post };
+    const postId = await addPost(tx, t!.id, def.slug, me, bodyText, now);
+    return { threadId: t!.id, postId };
   });
-  const [view] = await postViews(ctx.db, me, [made.post]);
-  const out: ForumStartResponse = {
-    thread: threadView({ ...made.t, posts: made.t.posts + 1, last_post_at: now }),
-    post: view!,
-  };
+  const [t] = await threadViews(ctx.db, [await threadIn(ctx.db, def.slug, made.threadId)]);
+  const [view] = await postViews(ctx.db, me, [(await postById(ctx.db, me, made.postId))!]);
+  const out: ForumStartResponse = { thread: t!, post: view! };
+  return json(200, out);
+}
+
+/** A post in this group's thread, live; 404 otherwise. */
+async function livePost(db: Db, me: string, slug: string, id: string): Promise<PostRow> {
+  const row = await postById(db, me, id);
+  if (!row || row.group_slug !== slug || row.deleted_at)
+    throw new HttpError(404, 'not_found', 'that post is not in this group');
+  return row;
+}
+
+async function postResponse(ctx: Ctx, me: string, id: string, extra: Partial<ForumPostResponse> = {}) {
+  const [view] = await postViews(ctx.db, me, [(await postById(ctx.db, me, id))!]);
+  const out: ForumPostResponse = { post: view!, standing: await standingOf(ctx.db, me), ...extra };
   return json(200, out);
 }
 
@@ -317,42 +441,106 @@ async function reply(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
   const t = await threadIn(ctx.db, def.slug, uuid(b, 'threadId'));
   const bodyText = text(b, 'body', POST_MAX);
+  // an answer to a post hangs one level under it: an answer to an answer joins the same conversation
+  let parentId: string | null = null;
+  const asked = optUuid(b, 'parentId');
+  if (asked) {
+    const parent = await livePost(ctx.db, me, def.slug, asked);
+    if (parent.thread_id !== t.id) throw badRequest('parentId is not in this thread');
+    parentId = parent.parent_id ?? parent.id;
+    const [first] = await ctx.db.sql<{ id: string }>`
+      select id from orbit.group_posts where thread_id = ${t.id}::uuid order by created_at, id limit 1`;
+    if (first?.id === parentId) parentId = null;
+  }
   await underPostLimit(ctx, me);
-  const post = await ctx.db.begin((tx) => addPost(tx, t.id, def.slug, me, bodyText, ctx.now()));
-  const [view] = await postViews(ctx.db, me, [post]);
-  const out: ForumPostResponse = { post: view!, standing: await standingOf(ctx.db, me) };
-  return json(200, out);
+  const id = await ctx.db.begin((tx) => addPost(tx, t.id, def.slug, me, bodyText, ctx.now(), parentId));
+  return postResponse(ctx, me, id);
 }
 
-/** A helpful mark gives the author a little ELO; taking it back takes it back. Never on one's own post. */
+/**
+ * A vote: 1 (helpful), -1 (not helpful) or 0 (none). No value toggles helpful, as before. Only a helpful vote gives
+ * the author ELO, and moving off it takes that back. Never on one's own post.
+ */
 async function vote(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
   const postId = uuid(b, 'postId');
-  const [post] = await ctx.db.sql<{ id: string; user_id: string; group_slug: string }>`
-    select id, user_id, group_slug from orbit.group_posts where id = ${postId}::uuid and deleted_at is null`;
-  if (!post || post.group_slug !== def.slug)
-    throw new HttpError(404, 'not_found', 'that post is not in this group');
-  if (post.user_id === me) throw new HttpError(409, 'own_post', 'You cannot mark your own post helpful.');
+  const post = await livePost(ctx.db, me, def.slug, postId);
+  if (post.user_id === me) throw new HttpError(409, 'own_post', 'You cannot vote on your own post.');
+  const raw = b.value;
+  if (raw !== undefined && raw !== 1 && raw !== -1 && raw !== 0) throw badRequest('value must be 1, -1 or 0');
+  const value = raw === undefined ? (post.my_vote === 1 ? 0 : 1) : raw;
   await ctx.db.begin(async (tx) => {
-    const gone = await tx.sql<{ post_id: string }>`
-      delete from orbit.group_post_votes where post_id = ${postId}::uuid and user_id = ${me}::uuid returning post_id`;
-    if (gone.length) {
+    if (value === 0)
+      await tx.sql`delete from orbit.group_post_votes where post_id = ${postId}::uuid and user_id = ${me}::uuid`;
+    else
       await tx.sql`
-        delete from orbit.reputation_events
-         where kind = 'post_helpful' and ref = ${postId}::uuid and from_user_id = ${me}::uuid`;
-    } else {
-      await tx.sql`
-        insert into orbit.group_post_votes (post_id, user_id) values (${postId}::uuid, ${me}::uuid)`;
+        insert into orbit.group_post_votes (post_id, user_id, value) values (${postId}::uuid, ${me}::uuid, ${value})
+        on conflict (post_id, user_id) do update set value = excluded.value, created_at = now()`;
+    if (value === 1)
       await tx.sql`
         insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref, from_user_id)
         values (${post.user_id}::uuid, ${def.slug}, ${ELO_HELPFUL}, 'post_helpful', ${postId}::uuid, ${me}::uuid)
         on conflict do nothing`;
-    }
+    else
+      await tx.sql`
+        delete from orbit.reputation_events
+         where kind = 'post_helpful' and ref = ${postId}::uuid and from_user_id = ${me}::uuid`;
   });
-  const [row] = await ctx.db.query<PostRow>(`${POST_SELECT} where p.id = $2`, [me, postId]);
-  const [view] = await postViews(ctx.db, me, [row!]);
-  const out: ForumPostResponse = { post: view!, standing: await standingOf(ctx.db, me) };
-  return json(200, out);
+  return postResponse(ctx, me, postId);
+}
+
+/** The author rewrites their post; it says "edited" from then on. */
+async function edit(ctx: Ctx): Promise<Response> {
+  const { def, b, me } = await memberOnly(ctx);
+  const postId = uuid(b, 'postId');
+  const post = await livePost(ctx.db, me, def.slug, postId);
+  if (post.user_id !== me) throw new HttpError(403, 'not_yours', 'Only its author can edit a post.');
+  const bodyText = text(b, 'body', POST_MAX);
+  if (bodyText !== post.body)
+    await ctx.db.sql`
+      update orbit.group_posts set body = ${bodyText}, edited_at = ${ctx.now()}::timestamptz where id = ${postId}::uuid`;
+  return postResponse(ctx, me, postId);
+}
+
+/**
+ * The author takes their post down. The ELO its helpful votes gave goes with it; a post others answered keeps its
+ * place, empty, so the answers still read; a thread left with no posts closes.
+ */
+async function remove(ctx: Ctx): Promise<Response> {
+  const { def, b, me } = await memberOnly(ctx);
+  const postId = uuid(b, 'postId');
+  const post = await livePost(ctx.db, me, def.slug, postId);
+  if (post.user_id !== me) throw new HttpError(403, 'not_yours', 'Only its author can delete a post.');
+  const now = ctx.now();
+  const threadGone = await ctx.db.begin(async (tx) => {
+    await tx.sql`update orbit.group_posts set deleted_at = ${now}::timestamptz where id = ${postId}::uuid`;
+    await tx.sql`delete from orbit.reputation_events where kind = 'post_helpful' and ref = ${postId}::uuid`;
+    const [t] = await tx.sql<{ posts: number }>`
+      update orbit.group_threads set posts = greatest(posts - 1, 0) where id = ${post.thread_id}::uuid returning posts`;
+    if ((t?.posts ?? 0) > 0) return false;
+    await tx.sql`update orbit.group_threads set deleted_at = ${now}::timestamptz where id = ${post.thread_id}::uuid`;
+    return true;
+  });
+  return postResponse(ctx, me, postId, { threadGone });
+}
+
+/** A member flags a post; enough flags hide it from everyone but its author. Once each, never one's own. */
+async function report(ctx: Ctx): Promise<Response> {
+  const { def, b, me } = await memberOnly(ctx);
+  const postId = uuid(b, 'postId');
+  const post = await livePost(ctx.db, me, def.slug, postId);
+  if (post.user_id === me) throw new HttpError(409, 'own_post', 'You cannot report your own post.');
+  const reason = typeof b.reason === 'string' ? b.reason.trim().slice(0, 200) || null : null;
+  await ctx.db.begin(async (tx) => {
+    await tx.sql`
+      insert into orbit.group_post_reports (post_id, user_id, reason) values (${postId}::uuid, ${me}::uuid, ${reason})
+      on conflict do nothing`;
+    await tx.sql`
+      update orbit.group_posts set hidden_at = ${ctx.now()}::timestamptz
+       where id = ${postId}::uuid and hidden_at is null
+         and (select count(*) from orbit.group_post_reports r where r.post_id = ${postId}::uuid) >= ${REPORTS_TO_HIDE}`;
+  });
+  return postResponse(ctx, me, postId);
 }
 
 // ---- bounties ----------------------------------------------------------------------------------------------------------
@@ -620,6 +808,9 @@ export const communityRoutes: Record<string, Route> = {
   '/friends/groups/forum/thread': { method: 'POST', auth: true, run: startThread },
   '/friends/groups/forum/post': { method: 'POST', auth: true, run: reply },
   '/friends/groups/forum/vote': { method: 'POST', auth: true, run: vote },
+  '/friends/groups/forum/edit': { method: 'POST', auth: true, run: edit },
+  '/friends/groups/forum/delete': { method: 'POST', auth: true, run: remove },
+  '/friends/groups/forum/report': { method: 'POST', auth: true, run: report },
   '/friends/groups/bounties': { method: 'POST', auth: true, run: bounties },
   '/friends/groups/bounty': { method: 'POST', auth: true, run: newBounty },
   '/friends/groups/bounty/offer': { method: 'POST', auth: true, run: offer },

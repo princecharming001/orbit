@@ -27,6 +27,18 @@ type Post = {
   author: { name: string };
 };
 type Thread = { id: string; track: string; company: string; posts: number };
+type V2Post = Post & {
+  parentId: string | null;
+  editedAt: string | null;
+  up: number;
+  down: number;
+  score: number;
+  myVote: number;
+  deleted: boolean;
+  hidden: boolean;
+  reported: boolean;
+};
+type V2Thread = Thread & { score: number; snippet: string; faces: { name: string }[] };
 type Bounty = {
   id: string;
   status: string;
@@ -236,6 +248,247 @@ describe('group forums', () => {
     expect(await elo(maya.userId)).toBe(1004);
     const list = await call<{ standing: Standing }>('/friends/groups', maya.token, {});
     expect(list.body.standing).toMatchObject({ elo: 1004, level: 'Member' });
+  });
+
+  it('a vote goes up or down: only up pays, down only ranks, and moving off up takes the ELO back', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const maya = await joined(call, 'Yara');
+    const ana = await joined(call, 'Zed');
+    const made = await call<{ post: V2Post }>('/friends/groups/forum/thread', maya.token, {
+      slug: 'stanford',
+      track: 'pm',
+      company: 'Figma',
+      body: 'The PM loop has a product sense round and an execution round.',
+    });
+    const postId = made.body.post.id;
+    const vote = (value: number) =>
+      call<{ post: V2Post }>('/friends/groups/forum/vote', ana.token, { slug: 'stanford', postId, value });
+    const up = await vote(1);
+    expect(up.body.post).toMatchObject({ up: 1, down: 0, score: 1, myVote: 1, voted: true });
+    expect(await elo(maya.userId)).toBe(1002);
+    const down = await vote(-1);
+    expect(down.body.post).toMatchObject({ up: 0, down: 1, score: -1, myVote: -1, voted: false });
+    expect(await elo(maya.userId)).toBe(1000);
+    const none = await vote(0);
+    expect(none.body.post).toMatchObject({ up: 0, down: 0, myVote: 0 });
+    expect((await vote(2)).status).toBe(400);
+    const own = await call<Err>('/friends/groups/forum/vote', maya.token, {
+      slug: 'stanford',
+      postId,
+      value: -1,
+    });
+    expect(own.status).toBe(409);
+  });
+
+  it('an answer hangs under the post it answers, one level deep; the first post is answered at the top level', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const maya = await joined(call, 'Abe');
+    const ana = await joined(call, 'Bea');
+    const made = await call<{ thread: Thread; post: V2Post }>('/friends/groups/forum/thread', maya.token, {
+      slug: 'stanford',
+      track: 'vc',
+      company: 'Kleiner Perkins',
+      body: 'Scout program opens in March.',
+    });
+    const threadId = made.body.thread.id;
+    const reply = (token: string, body: string, parentId?: string) =>
+      call<{ post: V2Post }>('/friends/groups/forum/post', token, {
+        slug: 'stanford',
+        threadId,
+        body,
+        ...(parentId ? { parentId } : {}),
+      });
+    const toFirst = await reply(ana.token, 'Is it open to juniors?', made.body.post.id);
+    expect(toFirst.body.post.parentId).toBeNull();
+    const answer = await reply(maya.token, 'Yes, juniors and seniors.', toFirst.body.post.id);
+    expect(answer.body.post.parentId).toBe(toFirst.body.post.id);
+    // an answer to an answer joins the same conversation, not a third level
+    const deeper = await reply(ana.token, 'Thanks.', answer.body.post.id);
+    expect(deeper.body.post.parentId).toBe(toFirst.body.post.id);
+    // a parent from another thread is refused
+    const other = await call<{ post: V2Post }>('/friends/groups/forum/thread', ana.token, {
+      slug: 'stanford',
+      track: 'vc',
+      company: 'a16z',
+      body: 'Speedrun deadline is soon.',
+    });
+    expect((await reply(ana.token, 'x', other.body.post.id)).status).toBe(400);
+  });
+
+  it('the author edits and deletes; an answered post keeps its place, empty, and a thread with no posts closes', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const maya = await joined(call, 'Cy');
+    const ana = await joined(call, 'Di');
+    const made = await call<{ thread: Thread; post: V2Post }>('/friends/groups/forum/thread', maya.token, {
+      slug: 'stanford',
+      track: 'startups',
+      company: 'Ramp',
+      body: 'They hire interns in the fall.',
+    });
+    const threadId = made.body.thread.id;
+    const firstId = made.body.post.id;
+    const notMine = await call<Err>('/friends/groups/forum/edit', ana.token, {
+      slug: 'stanford',
+      postId: firstId,
+      body: 'x',
+    });
+    expect(notMine.status).toBe(403);
+    const edited = await call<{ post: V2Post }>('/friends/groups/forum/edit', maya.token, {
+      slug: 'stanford',
+      postId: firstId,
+      body: 'They hire interns in the fall and the spring.',
+    });
+    expect(edited.body.post.body).toBe('They hire interns in the fall and the spring.');
+    expect(edited.body.post.editedAt).not.toBeNull();
+    const q = await call<{ post: V2Post }>('/friends/groups/forum/post', maya.token, {
+      slug: 'stanford',
+      threadId,
+      body: 'Anyone heard back yet?',
+    });
+    await call('/friends/groups/forum/post', ana.token, {
+      slug: 'stanford',
+      threadId,
+      body: 'I did, last week.',
+      parentId: q.body.post.id,
+    });
+    await call('/friends/groups/forum/vote', ana.token, {
+      slug: 'stanford',
+      postId: q.body.post.id,
+      value: 1,
+    });
+    expect(await elo(maya.userId)).toBe(1002);
+    const del = await call<{ post: V2Post; threadGone: boolean }>(
+      '/friends/groups/forum/delete',
+      maya.token,
+      {
+        slug: 'stanford',
+        postId: q.body.post.id,
+      },
+    );
+    expect(del.body).toMatchObject({ threadGone: false, post: { deleted: true, body: '' } });
+    // the ELO that post earned goes with it
+    expect(await elo(maya.userId)).toBe(1000);
+    const read = await call<{ posts: V2Post[]; thread: Thread }>('/friends/groups/forum/posts', ana.token, {
+      slug: 'stanford',
+      threadId,
+    });
+    expect(read.body.posts.map((p) => [p.deleted, p.body])).toEqual([
+      [false, 'They hire interns in the fall and the spring.'],
+      [true, ''],
+      [false, 'I did, last week.'],
+    ]);
+    expect(read.body.posts[1]!.author.name).toBe('Deleted');
+    expect(read.body.thread.posts).toBe(2);
+    // a deleted post takes no votes, edits or answers
+    const gone = await call<Err>('/friends/groups/forum/vote', ana.token, {
+      slug: 'stanford',
+      postId: q.body.post.id,
+      value: 1,
+    });
+    expect(gone.status).toBe(404);
+    // a thread whose every post is deleted closes
+    const solo = await call<{ thread: Thread; post: V2Post }>('/friends/groups/forum/thread', ana.token, {
+      slug: 'stanford',
+      track: 'startups',
+      company: 'Brex',
+      body: 'Wrong thread, sorry.',
+    });
+    const closed = await call<{ threadGone: boolean }>('/friends/groups/forum/delete', ana.token, {
+      slug: 'stanford',
+      postId: solo.body.post.id,
+    });
+    expect(closed.body.threadGone).toBe(true);
+    expect(
+      (
+        await call('/friends/groups/forum/posts', ana.token, {
+          slug: 'stanford',
+          threadId: solo.body.thread.id,
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it('three reports hide a post from everyone but its author; a member reports once, never their own', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const maya = await joined(call, 'Ed');
+    const others = [await joined(call, 'Flo'), await joined(call, 'Gus'), await joined(call, 'Hana')];
+    const made = await call<{ thread: Thread; post: V2Post }>('/friends/groups/forum/thread', maya.token, {
+      slug: 'stanford',
+      track: 'research',
+      company: 'OpenAI',
+      body: 'Buy my course for the inside track.',
+    });
+    const postId = made.body.post.id;
+    expect(
+      (await call<Err>('/friends/groups/forum/report', maya.token, { slug: 'stanford', postId })).status,
+    ).toBe(409);
+    for (const [i, o] of others.slice(0, 2).entries()) {
+      const r = await call<{ post: V2Post }>('/friends/groups/forum/report', o.token, {
+        slug: 'stanford',
+        postId,
+        reason: i ? undefined : 'spam',
+      });
+      expect(r.body.post).toMatchObject({ reported: true, hidden: false });
+    }
+    // the same member twice still counts once
+    await call('/friends/groups/forum/report', others[1]!.token, { slug: 'stanford', postId });
+    const [{ hidden }] = (await t.db.sql<{ hidden: boolean }>`
+      select hidden_at is not null as hidden from orbit.group_posts where id = ${postId}::uuid`) as [
+      { hidden: boolean },
+    ];
+    expect(hidden).toBe(false);
+    const third = await call<{ post: V2Post }>('/friends/groups/forum/report', others[2]!.token, {
+      slug: 'stanford',
+      postId,
+    });
+    expect(third.body.post).toMatchObject({ hidden: true, body: '' });
+    const mine = await call<{ posts: V2Post[] }>('/friends/groups/forum/posts', maya.token, {
+      slug: 'stanford',
+      threadId: made.body.thread.id,
+    });
+    expect(mine.body.posts[0]).toMatchObject({ hidden: true, body: 'Buy my course for the inside track.' });
+  });
+
+  it('threads sort Hot, New or Top, carry a score, a snippet and faces, and the front page has the hottest', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const maya = await joined(call, 'Ivy', 'berkeley', 'berkeley.edu');
+    const ana = await joined(call, 'Jo', 'berkeley', 'berkeley.edu');
+    const start = (token: string, company: string, body: string) =>
+      call<{ thread: Thread; post: V2Post }>('/friends/groups/forum/thread', token, {
+        slug: 'berkeley',
+        track: 'software',
+        company,
+        body,
+      });
+    const old = await start(maya.token, 'Stripe', 'Stripe loop: a bug bash and a system design round.');
+    await t.db.sql`
+      update orbit.group_threads set created_at = now() - interval '5 days', last_post_at = now() - interval '5 days'
+       where id = ${old.body.thread.id}::uuid`;
+    await call('/friends/groups/forum/vote', ana.token, {
+      slug: 'berkeley',
+      postId: old.body.post.id,
+      value: 1,
+    });
+    const fresh = await start(ana.token, 'Notion', 'Notion takes referrals seriously.');
+    const sorted = async (sort: string) =>
+      (
+        await call<{ threads: V2Thread[] }>('/friends/groups/forum', maya.token, {
+          slug: 'berkeley',
+          track: 'software',
+          sort,
+        })
+      ).body.threads;
+    expect((await sorted('hot')).map((x) => x.company)).toEqual(['Notion', 'Stripe']);
+    expect((await sorted('new')).map((x) => x.company)).toEqual(['Notion', 'Stripe']);
+    expect((await sorted('top')).map((x) => x.company)).toEqual(['Stripe', 'Notion']);
+    const [stripe] = (await sorted('top')) as [V2Thread];
+    expect(stripe).toMatchObject({ score: 1, snippet: 'Stripe loop: a bug bash and a system design round.' });
+    expect(stripe.faces.map((f) => f.name.split(' ')[0])).toEqual(['Ivy']);
+    const front = await call<{ hot: V2Thread[]; threads: V2Thread[] }>('/friends/groups/forum', maya.token, {
+      slug: 'berkeley',
+    });
+    expect(front.body.threads).toEqual([]);
+    expect(front.body.hot.map((x) => x.id)).toEqual([fresh.body.thread.id, old.body.thread.id]);
   });
 });
 

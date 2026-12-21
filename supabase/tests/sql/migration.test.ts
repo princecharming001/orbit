@@ -63,6 +63,7 @@ describe('orbit core migration', () => {
       'group_threads',
       'group_posts',
       'group_post_votes',
+      'group_post_reports',
       'group_bounties',
       'group_bounty_offers',
       'reputation_events',

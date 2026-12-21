@@ -8,7 +8,11 @@ import {
   eloNext,
   FORUM_TRACK_IDS,
   forumTrack,
+  hotScore,
   maxStake,
+  orderPosts,
+  sortThreads,
+  wilson,
 } from '../text/groupCommunity';
 
 describe('group community', () => {
@@ -49,5 +53,69 @@ describe('group community', () => {
     expect(maxStake(900)).toBe(0);
     expect(maxStake(800)).toBe(0);
     expect(maxStake(5000)).toBe(BOUNTY_MAX);
+  });
+});
+
+describe('forum ranking', () => {
+  const now = new Date('2026-12-21T12:00:00Z');
+  const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+  const thread = (id: string, score: number, posts: number, lastHours: number, createdHours = lastHours) => ({
+    id,
+    score,
+    posts,
+    lastPostAt: hoursAgo(lastHours),
+    createdAt: hoursAgo(createdHours),
+  });
+
+  it('Hot cools with time: a fresh thread beats a better one nobody has touched for days', () => {
+    const fresh = thread('fresh', 1, 2, 1);
+    const old = thread('old', 8, 6, 96);
+    expect(hotScore(fresh, now)).toBeGreaterThan(hotScore(old, now));
+    expect(sortThreads([old, fresh], 'hot', now).map((t) => t.id)).toEqual(['fresh', 'old']);
+  });
+
+  it('Hot weighs votes and replies at the same age, and a downvoted thread never counts below zero', () => {
+    expect(hotScore(thread('a', 5, 1, 3), now)).toBeGreaterThan(hotScore(thread('b', 0, 1, 3), now));
+    expect(hotScore(thread('a', 0, 6, 3), now)).toBeGreaterThan(hotScore(thread('b', 0, 1, 3), now));
+    expect(hotScore(thread('a', -4, 1, 3), now)).toBe(hotScore(thread('b', 0, 1, 3), now));
+  });
+
+  it('New is the newest thread first; Top is the most votes, then the most posts', () => {
+    const a = thread('a', 3, 2, 1, 50);
+    const b = thread('b', 3, 5, 10, 5);
+    const c = thread('c', 9, 1, 30, 30);
+    expect(sortThreads([a, b, c], 'new', now).map((t) => t.id)).toEqual(['b', 'c', 'a']);
+    expect(sortThreads([a, b, c], 'top', now).map((t) => t.id)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('Wilson: many votes and a few against beat two votes and none against', () => {
+    expect(wilson(0, 0)).toBe(0);
+    expect(wilson(40, 5)).toBeGreaterThan(wilson(2, 0));
+    expect(wilson(2, 0)).toBeGreaterThan(wilson(2, 2));
+  });
+
+  it('a thread reads first post, then replies by Top or New, each with its answers under it, oldest first', () => {
+    const p = (id: string, mins: number, up = 0, down = 0, parentId: string | null = null) => ({
+      id,
+      createdAt: new Date(now.getTime() + mins * 60_000).toISOString(),
+      up,
+      down,
+      score: up - down,
+      parentId,
+    });
+    const posts = [
+      p('op', 0, 1),
+      p('weak', 1, 0, 2),
+      p('good', 2, 6),
+      p('ans2', 5, 0, 0, 'good'),
+      p('ans1', 3, 0, 0, 'good'),
+      p('toOp', 4, 0, 0, 'op'),
+      p('orphan', 6, 0, 0, 'gone'),
+    ];
+    const top = orderPosts(posts, 'top').map((x) => `${x.post.id}${x.depth ? '>' : ''}`);
+    expect(top).toEqual(['op', 'good', 'ans1>', 'ans2>', 'toOp', 'orphan', 'weak']);
+    const fresh = orderPosts(posts, 'new').map((x) => x.post.id);
+    expect(fresh).toEqual(['op', 'orphan', 'toOp', 'good', 'ans1', 'ans2', 'weak']);
+    expect(orderPosts([], 'top')).toEqual([]);
   });
 });

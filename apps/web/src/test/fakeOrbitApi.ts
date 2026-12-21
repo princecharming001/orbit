@@ -1047,6 +1047,9 @@ export function createFakeOrbitApi(
       case '/friends/groups/forum/thread':
       case '/friends/groups/forum/post':
       case '/friends/groups/forum/vote':
+      case '/friends/groups/forum/edit':
+      case '/friends/groups/forum/delete':
+      case '/friends/groups/forum/report':
       case '/friends/groups/bounties':
       case '/friends/groups/bounty':
       case '/friends/groups/bounty/offer':

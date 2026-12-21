@@ -67,3 +67,92 @@ export function eloNext(elo: number): { name: EloLevel; away: number } | undefin
 export function maxStake(elo: number): number {
   return Math.max(0, Math.min(BOUNTY_MAX, elo - ELO_FLOOR));
 }
+
+// ---- forum ranking: one set of rules for the server, the browser and the tests ------------------------------------
+
+/** How threads are listed: Hot (votes and replies, cooling with time), New (newest first), Top (most votes). */
+export type ForumSort = 'hot' | 'new' | 'top';
+export const FORUM_SORTS: readonly ForumSort[] = ['hot', 'new', 'top'];
+/** How replies are listed under the first post: Top (best first, by confidence) or New. */
+export type ReplySort = 'top' | 'new';
+
+/** A post at or below this net score folds away, with a way to open it. */
+export const COLLAPSE_AT = -3;
+/** Reports from this many members hide a post. */
+export const REPORTS_TO_HIDE = 3;
+/** How much one reply counts toward a thread's heat, next to one vote. */
+const REPLY_WEIGHT = 0.6;
+/** How fast heat cools: higher means older threads fall faster. */
+const GRAVITY = 1.4;
+
+/**
+ * A thread's heat, Hacker News style: its points over (hours since the last post + 2) to the power of the gravity.
+ * Points are its net votes (never below zero) plus a little for each reply, plus one so a new thread starts warm.
+ * A thread someone just answered rises; one nobody has touched for days sinks, however good it was.
+ */
+export function hotScore(t: { score: number; posts: number; lastPostAt: string | Date }, now: Date): number {
+  const hours = Math.max(0, (now.getTime() - new Date(t.lastPostAt).getTime()) / 3_600_000);
+  const points = Math.max(0, t.score) + REPLY_WEIGHT * Math.max(0, t.posts - 1) + 1;
+  return points / (hours + 2) ** GRAVITY;
+}
+
+/**
+ * The lower bound of the Wilson score interval at 95%: how good a post surely is, given its up and down votes. Two
+ * ups and no downs ranks below forty ups and five downs, where a plain ratio would put it first.
+ */
+export function wilson(up: number, down: number): number {
+  const n = up + down;
+  if (!n) return 0;
+  const z = 1.96;
+  const p = up / n;
+  return (p + (z * z) / (2 * n) - z * Math.sqrt((p * (1 - p) + (z * z) / (4 * n)) / n)) / (1 + (z * z) / n);
+}
+
+type Ranked = { id: string; createdAt: string; score: number; up: number; down: number };
+
+/** Threads in the order a sort asks for; ties go to the most recent activity. */
+export function sortThreads<
+  T extends { score: number; posts: number; lastPostAt: string; createdAt: string },
+>(threads: readonly T[], sort: ForumSort, now: Date): T[] {
+  const last = (t: T) => new Date(t.lastPostAt).getTime();
+  const by: Record<ForumSort, (a: T, b: T) => number> = {
+    hot: (a, b) => hotScore(b, now) - hotScore(a, now) || last(b) - last(a),
+    new: (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    top: (a, b) => b.score - a.score || b.posts - a.posts || last(b) - last(a),
+  };
+  return [...threads].sort(by[sort]);
+}
+
+/**
+ * A thread's posts as they are read: the first post on top, then the replies to it in the order asked (Top by
+ * Wilson, New by time), each followed by the answers to it, oldest first, so a conversation reads down the page.
+ */
+export function orderPosts<T extends Ranked & { parentId: string | null }>(
+  posts: readonly T[],
+  sort: ReplySort,
+): { post: T; depth: 0 | 1 }[] {
+  if (!posts.length) return [];
+  const time = (p: T) => new Date(p.createdAt).getTime();
+  const byTime = [...posts].sort((a, b) => time(a) - time(b) || a.id.localeCompare(b.id));
+  const first = byTime[0]!;
+  const ids = new Set(posts.map((p) => p.id));
+  // an answer whose post is gone (or is the first post) stands at the top level, like any reply
+  const top = byTime.filter(
+    (p) => p !== first && (!p.parentId || p.parentId === first.id || !ids.has(p.parentId)),
+  );
+  const answers = new Map<string, T[]>();
+  for (const p of byTime)
+    if (p !== first && p.parentId && p.parentId !== first.id && ids.has(p.parentId))
+      answers.set(p.parentId, [...(answers.get(p.parentId) ?? []), p]);
+  top.sort(
+    sort === 'new'
+      ? (a, b) => time(b) - time(a)
+      : (a, b) => wilson(b.up, b.down) - wilson(a.up, a.down) || b.score - a.score || time(a) - time(b),
+  );
+  const out: { post: T; depth: 0 | 1 }[] = [{ post: first, depth: 0 }];
+  for (const p of top) {
+    out.push({ post: p, depth: 0 });
+    for (const a of answers.get(p.id) ?? []) out.push({ post: a, depth: 1 });
+  }
+  return out;
+}

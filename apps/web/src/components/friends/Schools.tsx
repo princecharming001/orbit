@@ -25,7 +25,8 @@ import { groupMembers } from '../../engine/friends';
 import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton, Tabs } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
-import { BountiesTab, ForumTab, StandingStrip } from './GroupCommunity';
+import { BountiesTab, StandingStrip } from './GroupCommunity';
+import { ForumTab } from './GroupForum';
 
 const TAP = 'pointer-coarse:min-h-11';
 /** A members list longer than this gets a box to find a name in. */
