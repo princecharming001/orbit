@@ -45,6 +45,7 @@ import {
   ELO_HELPFUL,
   ELO_START,
   eloLevel,
+  FORUM_CHANNEL,
   FORUM_SORTS,
   FORUM_TRACK_IDS,
   FORUM_TRACKS,
@@ -167,6 +168,7 @@ type ThreadRow = {
   last_post_at: Date | string;
   created_at: Date | string;
   started_by: string;
+  user_id: string;
   group_slug: string;
   score: number;
   snippet: string | null;
@@ -174,7 +176,11 @@ type ThreadRow = {
 
 const iso = (d: Date | string) => new Date(d).toISOString();
 
-const threadView = (r: ThreadRow, faces: ForumThread['faces'] = []): ForumThread => ({
+const threadView = (
+  r: ThreadRow,
+  faces: ForumThread['faces'] = [],
+  author?: { name: string; avatarUrl: string | null },
+): ForumThread => ({
   id: r.id,
   track: r.track,
   company: r.company,
@@ -186,9 +192,10 @@ const threadView = (r: ThreadRow, faces: ForumThread['faces'] = []): ForumThread
   score: r.score ?? 0,
   snippet: (r.snippet ?? '').replace(/\s+/g, ' ').trim().slice(0, 180),
   faces,
+  author: author ?? { name: r.started_by, avatarUrl: null },
 });
 
-const THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.created_at, t.group_slug,
+const THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.created_at, t.group_slug, t.user_id,
     coalesce(nullif(trim(u.full_name), ''), nullif(trim(u.first_name), ''), split_part(u.email, '@', 1)) as started_by,
     (select coalesce(sum(v.value), 0) from orbit.group_post_votes v join orbit.group_posts p on p.id = v.post_id
       where p.thread_id = t.id and p.deleted_at is null)::int as score,
@@ -226,11 +233,20 @@ async function facesOf(db: Db, ids: string[]): Promise<Map<string, ForumThread['
 }
 
 async function threadViews(db: Db, rows: ThreadRow[]): Promise<ForumThread[]> {
-  const faces = await facesOf(
-    db,
-    rows.map((r) => r.id),
-  );
-  return rows.map((r) => threadView(r, faces.get(r.id)));
+  const [faces, people] = await Promise.all([
+    facesOf(
+      db,
+      rows.map((r) => r.id),
+    ),
+    cards(
+      db,
+      rows.map((r) => r.user_id),
+    ),
+  ]);
+  return rows.map((r) => {
+    const who = people.get(r.user_id);
+    return threadView(r, faces.get(r.id), who && { name: who.name, avatarUrl: who.avatarUrl });
+  });
 }
 
 const sortOf = (v: unknown): ForumSort => (FORUM_SORTS.includes(v as ForumSort) ? (v as ForumSort) : 'hot');
@@ -240,6 +256,16 @@ async function forum(ctx: Ctx): Promise<Response> {
   const track = typeof b.track === 'string' ? b.track : undefined;
   if (track && !FORUM_TRACK_IDS.includes(track as never)) throw badRequest('track is not one of the tracks');
   const sort = sortOf(b.sort);
+  // the channel: every post in the group, whatever track it was written in, in the order asked
+  if (b.all === true) {
+    const rows = await ctx.db.query<ThreadRow>(
+      `${THREAD_SELECT} where t.group_slug = $1 and t.deleted_at is null order by t.last_post_at desc limit 300`,
+      [def.slug],
+    );
+    const views = sortThreads(await threadViews(ctx.db, rows), sort, ctx.now()).slice(0, 100);
+    const all: ForumResponse = { slug: def.slug, tracks: [], threads: views, hot: [] };
+    return json(200, all);
+  }
   const now = ctx.now();
   const counts = await ctx.db.sql<{ track: string; threads: number; posts: number }>`
     select track, count(*)::int as threads, coalesce(sum(posts), 0)::int as posts
@@ -391,13 +417,31 @@ async function addPost(
 
 async function startThread(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
-  const track = typeof b.track === 'string' ? b.track : '';
-  if (!FORUM_TRACK_IDS.includes(track as never)) throw badRequest('track is not one of the tracks');
-  const company = text(b, 'company', 80);
-  const key = (normalizeCompany(company) || company.toLowerCase()).slice(0, 80);
+  const track = typeof b.track === 'string' && b.track ? b.track : FORUM_CHANNEL;
+  if (track !== FORUM_CHANNEL && !FORUM_TRACK_IDS.includes(track as never))
+    throw badRequest('track is not one of the tracks');
   const bodyText = text(b, 'body', POST_MAX);
   await underPostLimit(ctx, me);
   const now = ctx.now();
+  if (track === FORUM_CHANNEL) {
+    // a post in the channel: its own thread every time, a company only when the member names one
+    const company = typeof b.company === 'string' ? b.company.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+    const key = company ? (normalizeCompany(company) || company.toLowerCase()).slice(0, 80) : '';
+    const title = (company || bodyText.replace(/\s+/g, ' ').trim()).slice(0, 120);
+    const made = await ctx.db.begin(async (tx) => {
+      const [t] = await tx.sql<{ id: string }>`
+        insert into orbit.group_threads (group_slug, user_id, track, company, company_key, title, last_post_at, created_at)
+        values (${def.slug}, ${me}::uuid, ${track}, ${company}, ${key}, ${title}, ${now}::timestamptz, ${now}::timestamptz)
+        returning id`;
+      return { threadId: t!.id, postId: await addPost(tx, t!.id, def.slug, me, bodyText, now) };
+    });
+    const [t] = await threadViews(ctx.db, [await threadIn(ctx.db, def.slug, made.threadId)]);
+    const [view] = await postViews(ctx.db, me, [(await postById(ctx.db, me, made.postId))!]);
+    const out: ForumStartResponse = { thread: t!, post: view! };
+    return json(200, out);
+  }
+  const company = text(b, 'company', 80);
+  const key = (normalizeCompany(company) || company.toLowerCase()).slice(0, 80);
   const made = await ctx.db.begin(async (tx) => {
     let [t] = await tx.query<ThreadRow>(
       `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.company_key = $3 and t.deleted_at is null`,

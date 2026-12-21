@@ -32279,6 +32279,7 @@ var FORUM_TRACKS = [
   { id: "research", name: "Research", hint: "Labs, PhDs and research roles" }
 ];
 var FORUM_TRACK_IDS = FORUM_TRACKS.map((t) => t.id);
+var FORUM_CHANNEL = "general";
 var ELO_START = 1e3;
 var ELO_HELPFUL = 2;
 var BOUNTY_MIN = 10;
@@ -32393,7 +32394,7 @@ async function memberOnly(ctx) {
   return { def, b, me: me2 };
 }
 var iso4 = (d) => new Date(d).toISOString();
-var threadView = (r, faces = []) => ({
+var threadView = (r, faces = [], author) => ({
   id: r.id,
   track: r.track,
   company: r.company,
@@ -32404,9 +32405,10 @@ var threadView = (r, faces = []) => ({
   startedBy: r.started_by,
   score: r.score ?? 0,
   snippet: (r.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 180),
-  faces
+  faces,
+  author: author ?? { name: r.started_by, avatarUrl: null }
 });
-var THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.created_at, t.group_slug,
+var THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.created_at, t.group_slug, t.user_id,
     coalesce(nullif(trim(u.full_name), ''), nullif(trim(u.first_name), ''), split_part(u.email, '@', 1)) as started_by,
     (select coalesce(sum(v.value), 0) from orbit.group_post_votes v join orbit.group_posts p on p.id = v.post_id
       where p.thread_id = t.id and p.deleted_at is null)::int as score,
@@ -32438,11 +32440,20 @@ async function facesOf(db2, ids) {
   return out;
 }
 async function threadViews(db2, rows) {
-  const faces = await facesOf(
-    db2,
-    rows.map((r) => r.id)
-  );
-  return rows.map((r) => threadView(r, faces.get(r.id)));
+  const [faces, people] = await Promise.all([
+    facesOf(
+      db2,
+      rows.map((r) => r.id)
+    ),
+    cards(
+      db2,
+      rows.map((r) => r.user_id)
+    )
+  ]);
+  return rows.map((r) => {
+    const who = people.get(r.user_id);
+    return threadView(r, faces.get(r.id), who && { name: who.name, avatarUrl: who.avatarUrl });
+  });
 }
 var sortOf = (v) => FORUM_SORTS.includes(v) ? v : "hot";
 async function forum(ctx) {
@@ -32450,6 +32461,15 @@ async function forum(ctx) {
   const track = typeof b.track === "string" ? b.track : void 0;
   if (track && !FORUM_TRACK_IDS.includes(track)) throw badRequest("track is not one of the tracks");
   const sort = sortOf(b.sort);
+  if (b.all === true) {
+    const rows2 = await ctx.db.query(
+      `${THREAD_SELECT} where t.group_slug = $1 and t.deleted_at is null order by t.last_post_at desc limit 300`,
+      [def.slug]
+    );
+    const views2 = sortThreads(await threadViews(ctx.db, rows2), sort, ctx.now()).slice(0, 100);
+    const all = { slug: def.slug, tracks: [], threads: views2, hot: [] };
+    return json(200, all);
+  }
   const now = ctx.now();
   const counts2 = await ctx.db.sql`
     select track, count(*)::int as threads, coalesce(sum(posts), 0)::int as posts
@@ -32559,13 +32579,30 @@ async function addPost(tx, threadId, slug, me2, bodyText, now, parentId = null) 
 }
 async function startThread(ctx) {
   const { def, b, me: me2 } = await memberOnly(ctx);
-  const track = typeof b.track === "string" ? b.track : "";
-  if (!FORUM_TRACK_IDS.includes(track)) throw badRequest("track is not one of the tracks");
-  const company = text3(b, "company", 80);
-  const key2 = (normalizeCompany(company) || company.toLowerCase()).slice(0, 80);
+  const track = typeof b.track === "string" && b.track ? b.track : FORUM_CHANNEL;
+  if (track !== FORUM_CHANNEL && !FORUM_TRACK_IDS.includes(track))
+    throw badRequest("track is not one of the tracks");
   const bodyText = text3(b, "body", POST_MAX);
   await underPostLimit(ctx, me2);
   const now = ctx.now();
+  if (track === FORUM_CHANNEL) {
+    const company2 = typeof b.company === "string" ? b.company.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    const key3 = company2 ? (normalizeCompany(company2) || company2.toLowerCase()).slice(0, 80) : "";
+    const title = (company2 || bodyText.replace(/\s+/g, " ").trim()).slice(0, 120);
+    const made2 = await ctx.db.begin(async (tx) => {
+      const [t3] = await tx.sql`
+        insert into orbit.group_threads (group_slug, user_id, track, company, company_key, title, last_post_at, created_at)
+        values (${def.slug}, ${me2}::uuid, ${track}, ${company2}, ${key3}, ${title}, ${now}::timestamptz, ${now}::timestamptz)
+        returning id`;
+      return { threadId: t3.id, postId: await addPost(tx, t3.id, def.slug, me2, bodyText, now) };
+    });
+    const [t2] = await threadViews(ctx.db, [await threadIn(ctx.db, def.slug, made2.threadId)]);
+    const [view3] = await postViews(ctx.db, me2, [await postById(ctx.db, me2, made2.postId)]);
+    const out2 = { thread: t2, post: view3 };
+    return json(200, out2);
+  }
+  const company = text3(b, "company", 80);
+  const key2 = (normalizeCompany(company) || company.toLowerCase()).slice(0, 80);
   const made = await ctx.db.begin(async (tx) => {
     let [t2] = await tx.query(
       `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.company_key = $3 and t.deleted_at is null`,

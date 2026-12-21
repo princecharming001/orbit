@@ -10,9 +10,7 @@
 import {
   COLLAPSE_AT,
   type CommunityMember,
-  FORUM_TRACKS,
   type ForumPost,
-  type ForumResponse,
   type ForumSort,
   type ForumThread,
   type GroupStanding,
@@ -26,17 +24,15 @@ import {
   ArrowBigDown,
   ArrowBigUp,
   ArrowLeft,
-  ChevronRight,
   CornerDownRight,
   Flag,
-  Flame,
   MessageSquare,
   Pencil,
   Plus,
   Search,
   Trash2,
 } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   markSeen,
   movePost,
@@ -53,7 +49,6 @@ import { CompanyLogo } from '../CompanyLogo';
 import { LevelPill, Problem } from './GroupCommunity';
 
 const TAP = 'pointer-coarse:min-h-11';
-const trackName = (id: string) => FORUM_TRACKS.find((t) => t.id === id)?.name ?? id;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "now", "12m", "3h", "4d", "Dec 4": how a forum says when, short enough for a meta line. */
@@ -83,11 +78,6 @@ const SORTS: { value: ForumSort; label: string; title: string }[] = [
   { value: 'top', label: 'Top', title: 'The most votes first' },
 ];
 
-type View =
-  | { kind: 'tracks' }
-  | { kind: 'track'; track: string }
-  | { kind: 'thread'; track: string; id: string; from: 'tracks' | 'track' };
-
 export function ForumTab({
   user,
   group,
@@ -97,200 +87,103 @@ export function ForumTab({
   group: SchoolGroup;
   onStanding: (s: GroupStanding) => void;
 }) {
-  const [view, setView] = useState<View>({ kind: 'tracks' });
+  const [open, setOpen] = useState<string>();
   const [sort, setSort] = useState<ForumSort>('hot');
-  // the answer and the track it is for, so a track never shows the front page's empty list while it loads
-  const [loaded, setLoaded] = useState<{ track: string | undefined; forum: ForumResponse }>();
+  const [threads, setThreads] = useState<ForumThread[]>();
   const [failed, setFailed] = useState<string>();
-  const [composing, setComposing] = useState(false);
   const [query, setQuery] = useState('');
   const [seen, setSeen] = useState<Record<string, number>>({});
-  const track = view.kind === 'track' ? view.track : undefined;
   const load = () => {
-    if (view.kind === 'thread') return;
-    void readForum(user, group.slug, track, sort).then((r) => {
+    if (open) return;
+    void readForum(user, group.slug, undefined, sort).then((r) => {
       if (r.ok) {
-        setLoaded({ track, forum: r.value });
+        setThreads(r.value.threads);
         setFailed(undefined);
       } else setFailed(r.message);
     });
     void seenCounts(user.id).then(setSeen);
   };
-  useEffect(load, [group.slug, view.kind, track, sort]);
-  const open = (t: ForumThread, from: 'tracks' | 'track') =>
-    setView({ kind: 'thread', track: t.track, id: t.id, from });
+  useEffect(load, [group.slug, open, sort]);
 
-  if (view.kind === 'thread')
+  if (open)
     return (
       <ThreadView
         user={user}
         group={group}
-        id={view.id}
-        onBack={() =>
-          setView(view.from === 'tracks' ? { kind: 'tracks' } : { kind: 'track', track: view.track })
-        }
+        id={open}
+        onBack={() => setOpen(undefined)}
         onStanding={onStanding}
       />
     );
   if (failed) return <Problem text={`The forum could not be read just now. ${failed}`} />;
-  const forum = loaded && loaded.track === track ? loaded.forum : undefined;
-  if (!forum)
-    return (
-      <div className="space-y-3" data-testid="forum-loading">
-        {[0, 1, 2, 3].map((i) => (
-          <Skeleton key={i} className="h-16 rounded-[12px]" />
-        ))}
-      </div>
-    );
-
-  if (view.kind === 'tracks')
-    return (
-      <div className="space-y-4" data-testid="forum-tracks">
-        {forum.hot.length > 0 && (
-          <section data-testid="forum-hot">
-            <h3 className="mb-2 flex items-center gap-1.5 text-[12.5px] font-medium text-ink-2">
-              <Flame size={13} className="text-accent" aria-hidden /> Hot right now
-            </h3>
-            <ul className="space-y-2">
-              {forum.hot.map((t) => (
-                <ThreadCard key={t.id} t={t} seen={seen[t.id]} showTrack onOpen={() => open(t, 'tracks')} />
+  const q = query.trim().toLowerCase();
+  const shown = (threads ?? []).filter(
+    (t) =>
+      !q ||
+      t.company.toLowerCase().includes(q) ||
+      t.snippet.toLowerCase().includes(q) ||
+      (t.author?.name ?? t.startedBy).toLowerCase().includes(q),
+  );
+  return (
+    <div data-testid="forum-channel">
+      <NewPost user={user} group={group} onDone={setOpen} />
+      {!threads ? (
+        <div className="mt-4 space-y-3" data-testid="forum-loading">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-24 rounded-[12px]" />
+          ))}
+        </div>
+      ) : threads.length ? (
+        <>
+          <div className="mb-3 mt-4 flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              options={SORTS.map((s) => ({ ...s, testId: `forum-sort-${s.value}` }))}
+              value={sort}
+              onChange={setSort}
+              label="Sort posts"
+              data-testid="forum-sort"
+            />
+            {threads.length > 6 && (
+              <label className="relative ml-auto min-w-[140px] flex-1 sm:max-w-[220px]">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
+                  aria-hidden
+                />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search posts"
+                  aria-label="Search posts"
+                  className="h-8 pl-8 text-[13px]"
+                  data-testid="forum-search"
+                />
+              </label>
+            )}
+          </div>
+          {shown.length ? (
+            <ul className="space-y-2" data-testid="forum-threads">
+              {shown.map((t) => (
+                <ThreadCard key={t.id} t={t} seen={seen[t.id]} onOpen={() => setOpen(t.id)} />
               ))}
             </ul>
-          </section>
-        )}
-        <section>
-          {forum.hot.length > 0 && <h3 className="mb-2 text-[12.5px] font-medium text-ink-2">Tracks</h3>}
-          <ul className="divide-y divide-line-2 overflow-hidden rounded-[12px] border border-line-2">
-            {FORUM_TRACKS.map((t) => {
-              const s = forum.tracks.find((x) => x.track === t.id);
-              return (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuery('');
-                      setView({ kind: 'track', track: t.id });
-                    }}
-                    className={cx(
-                      'flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-canvas-2/60',
-                      TAP,
-                    )}
-                    data-testid="forum-track"
-                    data-track={t.id}
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[14.5px] font-medium leading-snug">{t.name}</span>
-                      <span className="block truncate text-[12.5px] leading-snug text-ink-3">{t.hint}</span>
-                    </span>
-                    <span
-                      className="shrink-0 text-[12.5px] text-ink-3 tabular"
-                      data-testid="forum-track-count"
-                    >
-                      {s?.threads ? plural(s.threads, 'thread') : 'No threads'}
-                    </span>
-                    <ChevronRight size={15} className="shrink-0 text-ink-3" aria-hidden />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      </div>
-    );
-
-  const q = query.trim().toLowerCase();
-  const shown = q ? forum.threads.filter((t) => t.company.toLowerCase().includes(q)) : forum.threads;
-  return (
-    <div data-testid="forum-threads">
-      <div className="mb-3 flex items-center gap-2">
-        <Button
-          size="sm"
-          variant="ghost"
-          className={cx('-ml-2 px-2', TAP)}
-          onClick={() => {
-            setView({ kind: 'tracks' });
-            setComposing(false);
-          }}
-          aria-label="All tracks"
-          data-testid="forum-back"
-        >
-          <ArrowLeft size={15} aria-hidden />
-        </Button>
-        <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{trackName(view.track)}</h3>
-        <Button
-          size="sm"
-          variant={composing ? 'subtle' : 'primary'}
-          className={TAP}
-          onClick={() => setComposing((c) => !c)}
-          data-testid="forum-new"
-        >
-          <Plus size={14} aria-hidden /> New thread
-        </Button>
-      </div>
-      {composing && (
-        <NewThread
-          user={user}
-          group={group}
-          track={view.track}
-          companies={forum.threads.map((t) => t.company)}
-          onCancel={() => setComposing(false)}
-          onDone={(id) => {
-            setComposing(false);
-            setView({ kind: 'thread', track: view.track, id, from: 'track' });
-          }}
-        />
-      )}
-      {forum.threads.length > 0 && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <SegmentedControl
-            options={SORTS.map((s) => ({ ...s, testId: `forum-sort-${s.value}` }))}
-            value={sort}
-            onChange={setSort}
-            label="Sort threads"
-            data-testid="forum-sort"
-          />
-          {forum.threads.length > 6 && (
-            <label className="relative ml-auto min-w-[140px] flex-1 sm:max-w-[220px]">
-              <Search
-                size={14}
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3"
-                aria-hidden
-              />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Find a company"
-                aria-label="Find a company"
-                className="h-8 pl-8 text-[13px]"
-                data-testid="forum-search"
-              />
-            </label>
-          )}
-        </div>
-      )}
-      {shown.length ? (
-        <ul className="space-y-2">
-          {shown.map((t) => (
-            <ThreadCard key={t.id} t={t} seen={seen[t.id]} onOpen={() => open(t, 'track')} />
-          ))}
-        </ul>
-      ) : forum.threads.length ? (
-        <p className="px-1 py-4 text-[13px] text-ink-3" data-testid="forum-no-match">
-          No thread for “{query.trim()}” yet. Start it with New thread.
-        </p>
-      ) : (
-        !composing && (
-          <div
-            className="rounded-[12px] border border-dashed border-line px-4 py-7 text-center"
-            data-testid="forum-empty"
-          >
-            <MessageSquare size={20} className="mx-auto text-ink-3" aria-hidden />
-            <div className="mt-2 text-[14px] font-medium">No {trackName(view.track)} threads yet</div>
-            <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink-2">
-              Start the one for a company you are recruiting at. Classmates add what they know.
+          ) : (
+            <p className="px-1 py-4 text-[13px] text-ink-3" data-testid="forum-no-match">
+              Nothing matches “{query.trim()}”.
             </p>
-          </div>
-        )
+          )}
+        </>
+      ) : (
+        <div
+          className="mt-4 rounded-[12px] border border-dashed border-line px-4 py-7 text-center"
+          data-testid="forum-empty"
+        >
+          <MessageSquare size={20} className="mx-auto text-ink-3" aria-hidden />
+          <div className="mt-2 text-[14px] font-medium">No posts yet</div>
+          <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink-2">
+            Ask a question or share what you know about a company. Everyone in the group sees it.
+          </p>
+        </div>
       )}
     </div>
   );
@@ -311,83 +204,77 @@ function Faces({ faces }: { faces: ForumThread['faces'] }) {
 }
 
 /**
- * A thread in a list, a card like Unity's and Reddit's: the company's logo and name, the start of the first post,
- * then its score, replies, who wrote last and when. A thread with posts the student has not read says how many.
+ * A post in the channel, a card like Reddit's and Circle's: who wrote it and when, the company it is about when it
+ * names one, the start of what they wrote, then its score, replies and who wrote last. Unread replies are counted.
  */
-function ThreadCard({
-  t,
-  seen,
-  showTrack,
-  onOpen,
-}: {
-  t: ForumThread;
-  seen: number | undefined;
-  showTrack?: boolean;
-  onOpen: () => void;
-}) {
+function ThreadCard({ t, seen, onOpen }: { t: ForumThread; seen: number | undefined; onOpen: () => void }) {
   const unread = seen === undefined ? 0 : Math.max(0, t.posts - seen);
   const replies = Math.max(0, t.posts - 1);
+  const author = t.author ?? { name: t.startedBy, avatarUrl: null };
   return (
     <li>
       <button
         type="button"
         onClick={onOpen}
         className={cx(
-          'flex w-full gap-3 rounded-[12px] border border-line-2 bg-canvas px-3.5 py-3 text-left transition-[border-color,box-shadow] hover:border-line hover:shadow-[0_1px_3px_rgba(0,0,0,0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+          'block w-full rounded-[12px] border border-line-2 bg-canvas px-3.5 py-3 text-left transition-[border-color,box-shadow] hover:border-line hover:shadow-[0_1px_3px_rgba(0,0,0,0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
           TAP,
         )}
         data-testid="forum-thread"
         data-thread={t.id}
       >
-        <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-line-2 bg-canvas-2/50">
-          <CompanyLogo name={t.company} size={20} decorative />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span
-              className={cx(
-                'truncate text-[14.5px] leading-snug',
-                seen === undefined ? 'font-semibold' : 'font-medium',
-              )}
-            >
-              {t.company}
-            </span>
-            {showTrack && (
-              <span className="shrink-0 rounded-full bg-canvas-2 px-2 py-px text-[11px] text-ink-3">
-                {trackName(t.track)}
-              </span>
-            )}
-            {unread > 0 && (
-              <span
-                className="shrink-0 rounded-full bg-accent px-1.5 py-px text-[11px] font-medium text-white tabular"
-                data-testid="forum-unread"
-              >
-                {unread} new
-              </span>
-            )}
+        <span className="flex min-w-0 items-center gap-2 text-[12.5px] text-ink-3">
+          <Avatar name={author.name} src={author.avatarUrl ?? undefined} size={20} lazy />
+          <span
+            className={cx('truncate text-ink', seen === undefined ? 'font-semibold' : 'font-medium')}
+            data-testid="forum-thread-author"
+          >
+            {author.name}
           </span>
-          {t.snippet && (
+          <span className="shrink-0" title={new Date(t.createdAt).toLocaleString()}>
+            · {ago(t.createdAt)}
+          </span>
+          {t.company && (
             <span
-              className="mt-0.5 line-clamp-2 block text-[13px] leading-snug text-ink-2"
-              data-testid="forum-snippet"
+              className="inline-flex min-w-0 items-center gap-1 rounded-full border border-line-2 py-px pl-1 pr-2 text-[11.5px] text-ink-2"
+              data-testid="forum-thread-company"
             >
-              {t.snippet}
+              <CompanyLogo name={t.company} size={13} decorative />
+              <span className="truncate">{t.company}</span>
             </span>
           )}
-          <span className="mt-1.5 flex items-center gap-3 text-[12px] text-ink-3 tabular">
-            <span className="inline-flex items-center gap-1" title="Votes on its posts, up minus down">
-              <ArrowBigUp size={14} aria-hidden />
-              <span data-testid="forum-thread-score">{t.score}</span>
+          {unread > 0 && (
+            <span
+              className="ml-auto shrink-0 rounded-full bg-accent px-1.5 py-px text-[11px] font-medium text-white tabular"
+              data-testid="forum-unread"
+            >
+              {unread} new
             </span>
-            <span className="inline-flex items-center gap-1">
-              <MessageSquare size={12} aria-hidden />
-              {replies ? plural(replies, 'reply', 'replies') : 'No replies yet'}
-            </span>
-            <Faces faces={t.faces} />
-            <span className="ml-auto shrink-0" title={new Date(t.lastPostAt).toLocaleString()}>
-              {ago(t.lastPostAt)}
-            </span>
+          )}
+        </span>
+        {t.snippet && (
+          <span
+            className="mt-1.5 line-clamp-3 block text-[14px] leading-snug text-ink"
+            data-testid="forum-snippet"
+          >
+            {t.snippet}
           </span>
+        )}
+        <span className="mt-2 flex items-center gap-3 text-[12px] text-ink-3 tabular">
+          <span className="inline-flex items-center gap-1" title="Votes on its posts, up minus down">
+            <ArrowBigUp size={14} aria-hidden />
+            <span data-testid="forum-thread-score">{t.score}</span>
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <MessageSquare size={12} aria-hidden />
+            {replies ? plural(replies, 'reply', 'replies') : 'No replies yet'}
+          </span>
+          <Faces faces={replies ? t.faces : []} />
+          {replies > 0 && (
+            <span className="ml-auto shrink-0" title={new Date(t.lastPostAt).toLocaleString()}>
+              last {ago(t.lastPostAt)}
+            </span>
+          )}
         </span>
       </button>
     </li>
@@ -407,6 +294,7 @@ function Composer({
   rows = 2,
   autoFocus,
   testId,
+  above,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -419,6 +307,8 @@ function Composer({
   rows?: number;
   autoFocus?: boolean;
   testId: string;
+  /** a field that sits in the bottom row, left of the buttons */
+  above?: ReactNode;
 }) {
   const left = POST_MAX - value.length;
   const keys = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -443,10 +333,11 @@ function Composer({
         data-testid={`${testId}-body`}
       />
       <div className="flex items-center gap-2">
-        <span className={cx('text-[11.5px] tabular', left < 100 ? 'text-warn' : 'text-ink-3')}>
+        {above && <div className="min-w-0 flex-1">{above}</div>}
+        <span className={cx('shrink-0 text-[11.5px] tabular', left < 100 ? 'text-warn' : 'text-ink-3')}>
           {left < 200 ? `${left} left` : <span className="hidden sm:inline">⌘ Enter to send</span>}
         </span>
-        <span className="flex-1" />
+        {!above && <span className="flex-1" />}
         {onCancel && (
           <Button
             size="sm"
@@ -474,71 +365,88 @@ function Composer({
   );
 }
 
-function NewThread({
+/**
+ * Start a post: a quiet line that opens into a box on a tap, the way LinkedIn and Circle start one. The company is
+ * optional; when named, its logo stands in the field and on the post.
+ */
+function NewPost({
   user,
   group,
-  track,
-  companies,
-  onCancel,
   onDone,
 }: {
   user: User;
   group: SchoolGroup;
-  track: string;
-  companies: string[];
-  onCancel: () => void;
   onDone: (threadId: string) => void;
 }) {
+  const [opened, setOpened] = useState(false);
   const [company, setCompany] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  // a company that already has a thread here gets added to, never a second thread: say so before they write
-  const existing = companies.find((c) => c.toLowerCase() === company.trim().toLowerCase());
-  const go = async () => {
-    if (!company.trim() || !body.trim()) return;
-    setBusy(true);
-    const r = await startThread(user, group.slug, { track, company: company.trim(), body: body.trim() });
-    setBusy(false);
-    if (r.ok) onDone(r.value.threadId);
-    else setProblem(r.message);
+  const close = () => {
+    setOpened(false);
+    setProblem(undefined);
   };
+  const go = async () => {
+    if (!body.trim()) return;
+    setBusy(true);
+    const r = await startThread(user, group.slug, {
+      company: company.trim() || undefined,
+      body: body.trim(),
+    });
+    setBusy(false);
+    if (!r.ok) return setProblem(r.message);
+    setBody('');
+    setCompany('');
+    close();
+    onDone(r.value.threadId);
+  };
+  if (!opened)
+    return (
+      <button
+        type="button"
+        onClick={() => setOpened(true)}
+        className={cx(
+          'flex w-full items-center gap-2.5 rounded-[12px] border border-line-2 bg-canvas px-3 py-2.5 text-left text-[14px] text-ink-3 transition-colors hover:border-line',
+          TAP,
+        )}
+        data-testid="forum-new"
+      >
+        <Avatar name={user.fullName || 'You'} src={user.avatarUrl} size={28} />
+        <span className="min-w-0 flex-1 truncate">Ask the group or share what you know</span>
+        <Plus size={16} className="shrink-0" aria-hidden />
+      </button>
+    );
   return (
-    <div
-      className="mb-3 space-y-2 rounded-[12px] border border-line-2 bg-canvas-2/30 p-3"
-      data-testid="forum-composer"
-    >
-      <div className="relative">
-        <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2">
-          <CompanyLogo name={company.trim() || ' '} size={16} decorative />
-        </span>
-        <Input
-          value={company}
-          onChange={(e) => setCompany(e.target.value)}
-          placeholder="Company, like Goldman Sachs"
-          aria-label="Company"
-          maxLength={80}
-          className="pl-9"
-          autoFocus
-          data-testid="forum-company"
-        />
-      </div>
-      {existing && (
-        <p className="text-[12px] text-ink-3" data-testid="forum-company-exists">
-          {existing} already has a thread here: your post is added to it.
-        </p>
-      )}
+    <div className="space-y-2 rounded-[12px] border border-line bg-canvas p-3" data-testid="forum-composer">
       <Composer
         value={body}
         onChange={setBody}
         onSend={() => void go()}
-        onCancel={onCancel}
+        onCancel={close}
         busy={busy}
-        placeholder="What you know: the process, the timing, what they ask, who to talk to"
-        label="First post"
+        placeholder="A question, a tip, how a process went"
+        label="New post"
         send="Post"
-        rows={4}
+        rows={3}
+        autoFocus
         testId="forum-new-post"
+        above={
+          <div className="relative">
+            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2">
+              <CompanyLogo name={company.trim() || ' '} size={14} decorative />
+            </span>
+            <Input
+              value={company}
+              onChange={(e) => setCompany(e.target.value)}
+              placeholder="Company (optional)"
+              aria-label="Company, optional"
+              maxLength={80}
+              className="h-8 max-w-[240px] pl-8 text-[13px]"
+              data-testid="forum-company"
+            />
+          </div>
+        }
       />
       {problem && <Problem text={problem} />}
     </div>
@@ -619,7 +527,7 @@ function ThreadView({
     const r = await movePost(user, group.slug, p.id, { move: 'delete' });
     if (!r.ok) return say(r.message);
     if (r.value.threadGone) {
-      toast.push({ text: 'Deleted. The thread had no other posts, so it is closed.', tone: 'good' });
+      toast.push({ text: 'Post deleted', tone: 'good' });
       return onBack();
     }
     const answered = posts?.some((x) => x.parentId === p.id && !x.deleted);
@@ -650,21 +558,30 @@ function ThreadView({
           variant="ghost"
           className={cx('-ml-2 px-2', TAP)}
           onClick={onBack}
-          aria-label="Back to threads"
+          aria-label="Back to the forum"
           data-testid="forum-back"
         >
           <ArrowLeft size={15} aria-hidden />
         </Button>
-        {thread && (
-          <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-line-2 bg-canvas-2/50">
-            <CompanyLogo name={thread.company} size={18} decorative />
-          </span>
-        )}
+        {thread &&
+          (thread.company ? (
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-line-2 bg-canvas-2/50">
+              <CompanyLogo name={thread.company} size={18} decorative />
+            </span>
+          ) : (
+            <Avatar
+              name={thread.author?.name ?? thread.startedBy}
+              src={thread.author?.avatarUrl ?? undefined}
+              size={32}
+            />
+          ))}
         <div className="min-w-0">
-          <h3 className="truncate text-[15px] font-semibold leading-snug">{thread?.company ?? 'Thread'}</h3>
+          <h3 className="truncate text-[15px] font-semibold leading-snug">
+            {thread ? thread.company || `${thread.author?.name ?? thread.startedBy}'s post` : 'Post'}
+          </h3>
           {thread && (
             <div className="text-[12px] text-ink-3">
-              {trackName(thread.track)} · {plural(thread.posts, 'post')}
+              {plural(Math.max(0, thread.posts - 1), 'reply', 'replies')}
             </div>
           )}
         </div>

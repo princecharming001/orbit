@@ -490,6 +490,48 @@ describe('group forums', () => {
     expect(front.body.threads).toEqual([]);
     expect(front.body.hot.map((x) => x.id)).toEqual([fresh.body.thread.id, old.body.thread.id]);
   });
+
+  it('one channel: a post needs no track or company, the same company can be posted twice, and all lists them', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const maya = await joined(call, 'Lia', 'stanford', 'stanford.edu');
+    const jo = await joined(call, 'Kai', 'stanford', 'stanford.edu');
+    const post = (token: string, body: string, company?: string) =>
+      call<{ thread: V2Thread & { author?: { name: string } }; post: V2Post }>(
+        '/friends/groups/forum/thread',
+        token,
+        {
+          slug: 'stanford',
+          body,
+          ...(company ? { company } : {}),
+        },
+      );
+    const plain = await post(maya.token, 'Anyone going to the career fair on Friday?');
+    expect(plain.status).toBe(200);
+    expect(plain.body.thread).toMatchObject({ track: 'general', company: '', posts: 1 });
+    expect(plain.body.thread.author?.name.split(' ')[0]).toBe('Lia');
+    const a = await post(jo.token, 'Ramp final round is a case and a culture chat.', 'Ramp');
+    const b = await post(maya.token, 'Ramp also asks for a work sample.', 'Ramp');
+    expect(a.body.thread.id).not.toBe(b.body.thread.id);
+    expect(a.body.thread).toMatchObject({ company: 'Ramp', track: 'general' });
+    // a reply in the channel works as in any thread
+    const r = await call('/friends/groups/forum/post', jo.token, {
+      slug: 'stanford',
+      threadId: plain.body.thread.id,
+      body: 'Yes, see you there.',
+    });
+    expect(r.status).toBe(200);
+    const all = await call<{ threads: V2Thread[] }>('/friends/groups/forum', jo.token, {
+      slug: 'stanford',
+      all: true,
+      sort: 'new',
+    });
+    expect(all.body.threads.map((x) => x.id)).toEqual(
+      expect.arrayContaining([plain.body.thread.id, a.body.thread.id, b.body.thread.id]),
+    );
+    expect(all.body.threads[0]!.id).toBe(b.body.thread.id);
+    // a post with nothing in it is still refused
+    expect((await post(maya.token, '   ')).status).toBe(400);
+  });
 });
 
 describe('intro bounties', () => {

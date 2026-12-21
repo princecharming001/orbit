@@ -41,7 +41,7 @@ const shot = async (page: Page, name: string) => {
 if (process.env.GROUP_PHONE) test.use({ viewport: { width: 390, height: 844 } });
 
 test.describe('group community (fake orbit-api)', () => {
-  test('forums: hot threads, a track sorted Hot, New or Top, votes up and down, answers, edit, delete, report', async ({
+  test('forum: one channel sorted Hot, New or Top, votes up and down, answers, edit, delete, report, a new post', async ({
     page,
   }) => {
     const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
@@ -112,23 +112,16 @@ test.describe('group community (fake orbit-api)', () => {
     });
     await expect(panel.getByTestId('group-standing')).toBeVisible();
     await panel.getByRole('tab', { name: 'Forums' }).click();
-    // the front page: the hottest threads across the group, then the seven tracks; no line of instructions
-    await expect(panel.getByTestId('forum-hot').getByTestId('forum-thread')).toHaveCount(2);
-    await expect(panel.getByTestId('forum-tracks')).not.toContainText('One thread for each company');
-    await expect(panel.getByTestId('forum-track')).toHaveCount(7);
-    await expect(panel.locator('[data-track="banking"]').getByTestId('forum-track-count')).toHaveText(
-      '2 threads',
-    );
-    await expect(panel.locator('[data-track="consulting"]').getByTestId('forum-track-count')).toHaveText(
-      'No threads',
-    );
-    await shot(page, 'c1-tracks');
-    await panel.locator('[data-track="banking"]').click();
+    // one channel: every post in the group, no tracks to pick, no line of instructions
+    await expect(panel.getByTestId('forum-track')).toHaveCount(0);
+    await expect(panel.getByTestId('forum-new')).toContainText('Ask the group');
     const threads = panel.getByTestId('forum-thread');
     await expect(threads).toHaveCount(2);
-    // Hot: the thread someone wrote in two hours ago beats the better one that went quiet a day ago
-    await expect(threads.first()).toContainText('Morgan Stanley');
+    // Hot: the post someone wrote in two hours ago beats the better one that went quiet a day ago
+    await expect(threads.first().getByTestId('forum-thread-company')).toHaveText('Morgan Stanley');
+    await expect(threads.first().getByTestId('forum-thread-author')).toHaveText('Priya Raman');
     await expect(threads.first().getByTestId('forum-snippet')).toContainText('HireVue went out');
+    await shot(page, 'c1-channel');
     await panel.getByTestId('forum-sort-top').click();
     await expect(threads.first()).toContainText('Goldman Sachs');
     await expect(threads.first().getByTestId('forum-thread-score')).toHaveText('1');
@@ -195,22 +188,26 @@ test.describe('group community (fake orbit-api)', () => {
     // back in the list, the thread is read: no "new" badge
     await panel.getByTestId('forum-back').click();
     await expect(panel.locator('[data-thread="th_gs"]').getByTestId('forum-unread')).toHaveCount(0);
-    // a new thread for another company, in another track
+    // a new post: no track, and a company only if you want one
+    await panel.getByTestId('forum-new').click();
+    await panel.getByTestId('forum-new-post-body').fill('Anyone going to the career fair on Friday?');
+    await shot(page, 'c2b-new-post');
+    await panel.getByTestId('forum-new-post-send').click();
+    await expect(panel.getByTestId('forum-thread-view')).toContainText('career fair');
+    await expect(panel.getByTestId('forum-no-replies')).toBeVisible();
     await panel.getByTestId('forum-back').click();
-    await panel.locator('[data-track="consulting"]').click();
-    await expect(panel.getByTestId('forum-empty')).toBeVisible();
     await panel.getByTestId('forum-new').click();
     await panel.getByTestId('forum-company').fill('McKinsey');
     await panel.getByTestId('forum-new-post-body').fill('Case prep: 30 live cases with a partner.');
-    await shot(page, 'c2b-new-thread');
     await panel.getByTestId('forum-new-post-send').click();
     await expect(panel.getByTestId('forum-thread-view')).toContainText('McKinsey');
-    await expect(panel.getByTestId('forum-no-replies')).toBeVisible();
-    expect(api.state.community.threads.map((t) => t.company)).toEqual([
-      'Goldman Sachs',
-      'Morgan Stanley',
-      'McKinsey',
+    await panel.getByTestId('forum-back').click();
+    await expect(threads).toHaveCount(4);
+    expect(api.state.community.threads.slice(2).map((t) => [t.track, t.company])).toEqual([
+      ['general', ''],
+      ['general', 'McKinsey'],
     ]);
+    await shot(page, 'c1b-channel-after');
   });
 
   test('bounties: stake ELO, a classmate offers, you choose, and the stake moves on Got the intro', async ({

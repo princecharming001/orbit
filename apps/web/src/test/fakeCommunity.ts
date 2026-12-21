@@ -112,6 +112,7 @@ const viewThread = (t: FakeThread): ForumThread => {
     score: posts.reduce((n, p) => n + p.voters.size - (p.downs?.size ?? 0), 0),
     snippet: (posts[0]?.body ?? '').slice(0, 180),
     faces,
+    author: { name: t.list[0]?.author.name ?? t.startedBy, avatarUrl: t.list[0]?.author.avatarUrl ?? null },
   };
 };
 
@@ -148,6 +149,8 @@ export function handleCommunity(
     const track = typeof body.track === 'string' ? body.track : undefined;
     const sort = (['hot', 'new', 'top'].includes(String(body.sort)) ? body.sort : 'hot') as ForumSort;
     const views = mine.map(viewThread);
+    if (body.all === true)
+      return ok({ slug, tracks: [], threads: sortThreads(views, sort, ctx.now), hot: [] });
     return ok({
       slug,
       tracks: FORUM_TRACKS.map((t) => ({
@@ -185,6 +188,21 @@ export function handleCommunity(
   });
   if (route === '/friends/groups/forum/thread') {
     const company = String(body.company ?? '').trim();
+    if (!body.track || body.track === 'general') {
+      const post = newPost(String(body.body));
+      const t: FakeThread = {
+        id: nid('th'),
+        slug,
+        track: 'general',
+        company,
+        title: company || String(body.body).slice(0, 120),
+        startedBy: 'You',
+        createdAt: when,
+        list: [post],
+      };
+      c.threads.push(t);
+      return ok({ thread: viewThread(t), post: viewPost(post) });
+    }
     let t = c.threads.find(
       (x) =>
         x.slug === slug &&

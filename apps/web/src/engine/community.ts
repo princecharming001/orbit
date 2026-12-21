@@ -45,7 +45,7 @@ export async function readForum(
   sort: ForumSort = 'hot',
 ): Promise<FriendsResult<ForumResponse>> {
   if (!friendsAvailable(user)) return needsAccount();
-  const r = await callApi('/friends/groups/forum', { slug, sort, ...(track ? { track } : {}) });
+  const r = await callApi('/friends/groups/forum', { slug, sort, ...(track ? { track } : { all: true }) });
   return r.ok ? { ok: true, value: r.value } : fail(r);
 }
 
@@ -63,7 +63,7 @@ export async function readThread(
 export async function startThread(
   user: Pick<User, 'id'>,
   slug: Slug,
-  input: { track: string; company: string; body: string },
+  input: { track?: string; company?: string; body: string },
 ): Promise<FriendsResult<{ threadId: string }>> {
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/groups/forum/thread', { slug, ...input });

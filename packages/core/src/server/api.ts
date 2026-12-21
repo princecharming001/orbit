@@ -1261,6 +1261,8 @@ export interface ForumThread {
   snippet: string;
   /** the faces of up to three members who wrote in it, newest first */
   faces: { name: string; avatarUrl: string | null }[];
+  /** who started it, with their face, for the channel */
+  author?: { name: string; avatarUrl: string | null };
 }
 export interface ForumPost {
   id: string;

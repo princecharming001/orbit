@@ -20,6 +20,9 @@ export const FORUM_TRACKS = [
 export type ForumTrackId = (typeof FORUM_TRACKS)[number]['id'];
 export const FORUM_TRACK_IDS: readonly ForumTrackId[] = FORUM_TRACKS.map((t) => t.id);
 
+/** The one channel every post goes to while Orbit is small: no recruiting track, a company only if named. */
+export const FORUM_CHANNEL = 'general';
+
 export const forumTrack = (id: string | undefined | null) => FORUM_TRACKS.find((t) => t.id === id);
 
 /** Where every member's ELO starts. */

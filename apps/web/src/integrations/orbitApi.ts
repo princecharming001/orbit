@@ -547,10 +547,13 @@ export interface ApiRoutes {
   '/friends/groups/join': [SchoolGroupRequest, SchoolGroupResponse];
   '/friends/groups/leave': [SchoolGroupRequest, SchoolGroupResponse];
   '/friends/groups/members': [SchoolGroupRequest, SchoolGroupMembersResponse];
-  '/friends/groups/forum': [SchoolGroupRequest & { track?: string; sort?: string }, ForumResponse];
+  '/friends/groups/forum': [
+    SchoolGroupRequest & { track?: string; sort?: string; all?: boolean },
+    ForumResponse,
+  ];
   '/friends/groups/forum/posts': [SchoolGroupRequest & { threadId: string }, ForumThreadResponse];
   '/friends/groups/forum/thread': [
-    SchoolGroupRequest & { track: string; company: string; body: string },
+    SchoolGroupRequest & { track?: string; company?: string; body: string },
     ForumStartResponse,
   ];
   '/friends/groups/forum/post': [
