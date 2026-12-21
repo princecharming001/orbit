@@ -5,8 +5,8 @@ const berkeley = schoolGroup('berkeley')!;
 const stanford = schoolGroup('stanford')!;
 
 describe('school groups', () => {
-  it('are Berkeley and Stanford, found by slug and nothing else', () => {
-    expect(SCHOOL_GROUPS.map((g) => g.slug)).toEqual(['berkeley', 'stanford']);
+  it('are Berkeley, Stanford and the open Hustlers group, found by slug and nothing else', () => {
+    expect(SCHOOL_GROUPS.map((g) => g.slug)).toEqual(['berkeley', 'stanford', 'hustlers']);
     expect(schoolGroup('berkeley')?.name).toBe('UC Berkeley');
     expect(schoolGroup('mit')).toBeUndefined();
     expect(schoolGroup(null)).toBeUndefined();

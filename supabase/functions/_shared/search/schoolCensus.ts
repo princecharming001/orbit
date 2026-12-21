@@ -45,7 +45,7 @@ export interface SchoolCensusStep {
 
 /** The schools to walk for a student: the groups' and their own, once each. */
 export function censusSchools(own: string | null | undefined): string[] {
-  const out = SCHOOL_GROUPS.map((g) => GROUP_QUERIES[g.slug] ?? g.name);
+  const out = SCHOOL_GROUPS.filter((g) => !g.open).map((g) => GROUP_QUERIES[g.slug] ?? g.name);
   const mine = own?.trim();
   if (mine && !out.some((s) => sameSchool(s, mine) || schoolGroupFor(mine)?.slug === schoolGroupFor(s)?.slug))
     out.push(mine);
