@@ -4,12 +4,19 @@ import { clamp, TAU, wrapAngle } from './motion';
 /** Gap between the outermost dots and the company labels, in CSS px. */
 export const LABEL_GAP = 14;
 export const LABEL_FONT_PX = 11;
+/** A label's line height, in font sizes. */
+export const LABEL_LINE = 1.2;
 
 /** Fit the orbit (dots plus labels) inside the canvas: labels above and below need room, sides are clamped. */
 export function orbitScale(w: number, h: number, extent: number): number {
-  const side = w < 600 ? 10 : 60;
-  // the top and bottom labels keep a clear margin from the canvas edge
-  const s = Math.min(1, (h / 2 - LABEL_GAP - LABEL_FONT_PX - 14) / extent, (w / 2 - side) / extent);
+  // on a wide canvas a label beside the orbit has room for its longest line
+  const side = w < 600 ? 10 : 78;
+  // the top and bottom labels, two lines at most, keep a clear margin from the canvas edge
+  const s = Math.min(
+    1,
+    (h / 2 - LABEL_GAP - 2 * LABEL_LINE * LABEL_FONT_PX - 8) / extent,
+    (w / 2 - side) / extent,
+  );
   return Math.max(0.2, s);
 }
 
@@ -272,6 +279,23 @@ export function labelTexts(
   return out;
 }
 
+/** A label on one line, or on two of about the same length when it is long: names stay clear of each other and the edge. */
+export function labelLines(text: string): string[] {
+  const words = text.split(' ');
+  if (text.length <= 12 || words.length < 2) return [text];
+  let best = [text];
+  let width = text.length;
+  for (let i = 1; i < words.length; i++) {
+    const two = [words.slice(0, i).join(' '), words.slice(i).join(' ')];
+    const w = Math.max(...two.map((l) => l.length));
+    if (w < width) {
+      width = w;
+      best = two;
+    }
+  }
+  return best;
+}
+
 /**
  * Company labels, biggest companies first. A label is shown only when its arc is free; the test uses angles, so
  * the set of labels does not change while the orbit turns.
@@ -283,13 +307,13 @@ export function labelSlots(
   measure: (text: string) => number,
 ): LabelSlot[] {
   const radius = layout.extent * scale + LABEL_GAP;
-  const max = narrow ? 12 : 18;
+  const max = narrow ? 15 : 18;
   const taken: [number, number][] = [];
   const out: LabelSlot[] = [];
   const ordered = [...layout.groups].sort((a, b) => b.count - a.count);
   const texts = labelTexts(layout.groups, max);
   for (const g of ordered) {
-    if (g.count < 2 && layout.groups.length > 8) continue;
+    if (g.satellite || (g.count < 2 && layout.groups.length > 8)) continue;
     const text = texts.get(g.key) ?? g.label;
     const half = (measure(text) + 12) / 2 / radius;
     const mid = wedgeMid(g);

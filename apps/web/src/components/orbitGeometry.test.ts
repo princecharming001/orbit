@@ -5,6 +5,7 @@ import {
   curveControl,
   fanSlots,
   frameBox,
+  labelLines,
   labelSlots,
   labelTexts,
   nearestInDirection,
@@ -31,10 +32,20 @@ function closest(a: Pt, c: Pt, b: Pt, px: number, py: number): number {
 
 describe('orbit geometry', () => {
   it('fits the orbit and its labels inside the canvas', () => {
-    // the top label keeps at least 14 px from the canvas edge
-    expect(orbitScale(1280, 720, 520)).toBeCloseTo((360 - 39) / 520);
+    // a name on two lines above the orbit keeps 8 px from the canvas edge
+    expect(orbitScale(1280, 720, 520)).toBeCloseTo((360 - 14 - 26.4 - 8) / 520);
+    // and on a tall canvas a name beside it has its room
+    expect(orbitScale(800, 1000, 456)).toBeCloseTo((400 - 78) / 456);
     expect(orbitScale(390, 560, 520)).toBeCloseTo((195 - 10) / 520);
     expect(orbitScale(100, 100, 520)).toBe(0.2);
+  });
+
+  it('breaks a long name over two lines of about the same length, and leaves the rest alone', () => {
+    expect(labelLines('Stripe')).toEqual(['Stripe']);
+    expect(labelLines('UC Berkeley')).toEqual(['UC Berkeley']);
+    expect(labelLines('Goldman Sachs')).toEqual(['Goldman', 'Sachs']);
+    expect(labelLines('Stealth AI Startup')).toEqual(['Stealth', 'AI Startup']);
+    expect(labelLines('PricewaterhouseCoopers')).toEqual(['PricewaterhouseCoopers']);
   });
 
   it('a wedge’s centre is halfway between its edges', () => {

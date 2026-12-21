@@ -1,6 +1,7 @@
 import { strengthTier } from '../scoring/strength';
 import { companyDisplayName, hueFromId, normalizeCompany, orgKeyResolver } from '../text/normalize';
 import type { Organization, Person } from '../types';
+import { BIG_NETWORK, type Company, denseOrbit, SMALL_NETWORK } from './denseOrbit';
 
 export interface OrbitCluster {
   /** how many people the dot stands for */
@@ -32,12 +33,16 @@ export interface OrbitGroup {
   /** people in this company across all rings */
   count: number;
   logoUrl?: string;
+  /** a company in a big network with no cluster on the outer ring: its wedge is just round its own dots (denseOrbit) */
+  satellite?: boolean;
 }
 
 export interface OrbitLayout {
   nodes: OrbitNode[];
   groups: OrbitGroup[];
   ringRadii: [number, number, number];
+  /** the radius of the disc the close ties' rows sit on, when they need more than one row */
+  core?: number;
   /** distance from the centre to the outer edge of the farthest dot */
   extent: number;
   /** people shown inside aggregate dots rather than individually */
@@ -294,10 +299,15 @@ export function orbitLayout(
      * the network has changed so much that this would leave a ring empty along a wide stretch, it is laid out
      * afresh instead.
      */
-    previous?: readonly Pick<OrbitGroup, 'key' | 'startAngle' | 'endAngle'>[];
+    previous?: readonly Pick<OrbitGroup, 'key' | 'startAngle' | 'endAngle' | 'satellite'>[];
   } = {},
 ): OrbitLayout {
+  // Past a hundred or so people, rows and clusters read better than dots packed wherever they fit. They are used
+  // whenever not everyone can be shown anyway, and for a smaller network when they hide only a few.
+  const dense = people.length >= CLUSTERS_FROM ? layOutDense(people, orgs, opts) : undefined;
+  if (dense && (people.length > SURELY_HIDES || dense.aggregated <= people.length * FEW_HIDDEN)) return dense;
   const plain = layOut(people, orgs, opts, false);
+  if (dense && plain.aggregated > 0) return dense;
   if (lopsided(plain) <= 1) return plain;
   // Strength order, and companies kept where the student saw them, are worth a little, never a lopsided map. Woven,
   // companies the student has seen still keep their order. After the network has changed a lot (a LinkedIn sync
@@ -326,14 +336,8 @@ function lopsided(l: Pick<OrbitLayout, 'nodes'>): number {
   return worst;
 }
 
-/** One layout; `woven`: companies in the order the rings they show dots on call for, rather than by strength. */
-function layOut(
-  people: Person[],
-  orgs: Map<string, Organization>,
-  opts: { scale?: number; previous?: readonly Pick<OrbitGroup, 'key' | 'startAngle' | 'endAngle'>[] },
-  woven: boolean,
-): OrbitLayout {
-  const scale = opts.scale ?? 1;
+/** Everyone on the map by company, and each company's people by ring, strongest first. */
+function companiesOf(people: Person[], orgs: Map<string, Organization>) {
   const visible = people.filter((p) => p.isHuman && !p.hiddenAt);
   const groupsMap = new Map<string, Group>();
   for (const p of visible) {
@@ -373,6 +377,74 @@ function layOut(
     for (const r of rings) r.sort(byStrength);
     ringMembers.set(g.key, rings);
   }
+  return { groupsMap, ringMembers };
+}
+
+/** A network too big to show everyone, in rows and clusters (see denseOrbit). */
+function layOutDense(
+  people: Person[],
+  orgs: Map<string, Organization>,
+  opts: Parameters<typeof orbitLayout>[2] = {},
+): OrbitLayout | undefined {
+  const { groupsMap, ringMembers } = companiesOf(people, orgs);
+  const companies: Company[] = [...groupsMap.values()].map((g) => ({
+    key: g.key,
+    label: g.label,
+    orgId: g.orgId,
+    logoUrl: g.logoUrl,
+    strength: g.strength,
+    count: g.members.length,
+    rings: ringMembers.get(g.key) as Company['rings'],
+  }));
+  const anchor = (keys: string[], widths: number[]) => {
+    let at = 0;
+    const bounds = widths.map((w): [number, number] => {
+      at += w;
+      return [at - w, at];
+    });
+    return anchorWedges(
+      keys.map((key) => ({ key })),
+      { total: at, bounds, track: [], pos: [], binding: [] },
+      opts.previous ?? [],
+    );
+  };
+  let l: OrbitLayout | undefined;
+  // a smaller network: the shallowest clusters that show almost everyone, else those that hide the fewest
+  for (const depth of people.length <= SHOW_MOST ? SMALL_NETWORK : [BIG_NETWORK]) {
+    const next = denseOrbit(companies, OTHER_GROUP_KEY, anchor, opts.previous, depth);
+    if (next && (!l || next.aggregated < l.aggregated)) l = next;
+    if (l && l.aggregated <= people.length * 0.1) break;
+  }
+  const scale = opts.scale ?? 1;
+  if (!l || scale === 1) return l;
+  for (const n of l.nodes) {
+    n.radius *= scale;
+    n.size *= scale;
+  }
+  l.ringRadii = l.ringRadii.map((r) => r * scale) as OrbitLayout['ringRadii'];
+  if (l.core) l.core *= scale;
+  l.extent *= scale;
+  return l;
+}
+
+/** People from which a network may be laid out in rows and clusters. */
+const CLUSTERS_FROM = 100;
+/** No orbit shows this many people one by one. */
+const SURELY_HIDES = 1200;
+/** Up to this many people, clusters go deeper to show as many of them as they can. */
+const SHOW_MOST = 450;
+/** The share of a network that may go behind "+N" dots for a tidier map when everyone could just be shown. */
+const FEW_HIDDEN = 0.45;
+
+/** One layout; `woven`: companies in the order the rings they show dots on call for, rather than by strength. */
+function layOut(
+  people: Person[],
+  orgs: Map<string, Organization>,
+  opts: { scale?: number; previous?: readonly Pick<OrbitGroup, 'key' | 'startAngle' | 'endAngle'>[] },
+  woven: boolean,
+): OrbitLayout {
+  const scale = opts.scale ?? 1;
+  const { groupsMap, ringMembers } = companiesOf(people, orgs);
   const strongestFirst = [...groupsMap.values()].sort(
     (a, b) =>
       b.strength - a.strength ||

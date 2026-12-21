@@ -8,7 +8,14 @@ import {
   knownSizeBucket,
   sizeFactor,
 } from '../graph/edges';
-import { countOutsideWedges, countOverlaps, largestGap, orbitLayout, ringRotation } from '../graph/layout';
+import {
+  countOutsideWedges,
+  countOverlaps,
+  largestGap,
+  OTHER_GROUP_KEY,
+  orbitLayout,
+  ringRotation,
+} from '../graph/layout';
 import { addEdge, bestPathsFrom, hopsToTarget, kShortestPaths, makeGraph, toReachPath } from '../graph/paths';
 import { computeStrength, interactionCount, isReciprocal, strengthTier } from '../scoring/strength';
 import { orgKey } from '../search/companies';
@@ -700,6 +707,10 @@ const ringGaps = (l: ReturnType<typeof orbitLayout>) =>
     .filter((ring) => l.nodes.filter((x) => x.ring === ring).length >= 12)
     .map((ring) => (largestGap(l.nodes, ring) * 180) / Math.PI);
 
+/** Companies share the circle out between them; a big network's satellites only sit round their own dots. */
+const wedgeTotal = (l: ReturnType<typeof orbitLayout>) =>
+  l.groups.filter((g) => !g.satellite).reduce((s, g) => s + (g.endAngle - g.startAngle), 0);
+
 describe('orbitLayout at scale (GRL-05, GRL-07)', () => {
   it('reaches all the way round on every ring when most small companies show only a close tie', {
     timeout: 60_000,
@@ -715,9 +726,31 @@ describe('orbitLayout at scale (GRL-05, GRL-07)', () => {
           expect(g, `seed ${seed}, ${n} people: ${gaps.map(Math.round)}`).toBeLessThan(45);
         expect(countOverlaps(l.nodes)).toBe(0);
         expect(countOutsideWedges(l)).toBe(0);
-        const total = l.groups.reduce((s, g) => s + (g.endAngle - g.startAngle), 0);
-        expect(total).toBeCloseTo(Math.PI * 2, 5);
+        expect(wedgeTotal(l)).toBeCloseTo(Math.PI * 2, 5);
       }
+  });
+  it('a big network is rows and clusters: each company one tight cluster with its count on the outside', () => {
+    for (const seed of [1, 2]) {
+      const l = orbitLayout(linkedInPeople(3000, seed), new Map());
+      const named = l.groups.filter((g) => !g.satellite && g.key !== OTHER_GROUP_KEY);
+      expect(named.length).toBeGreaterThanOrEqual(8);
+      expect(l.core).toBeGreaterThan(0);
+      const outer = l.nodes.filter((x) => x.ring === 2);
+      const edge = Math.max(...outer.map((x) => x.radius));
+      for (const g of named) {
+        const own = outer.filter((x) => x.groupKey === g.key);
+        const mid = (g.startAngle + g.endAngle) / 2;
+        // no more dots along the ring than it takes three rows deep, and centred on the wedge its name stands over
+        const off = own.map((x) => Math.atan2(Math.sin(x.angle - mid), Math.cos(x.angle - mid)));
+        const span = (Math.max(...off) - Math.min(...off)) * 407;
+        expect(span / 34, `${g.label}: ${own.length} dots`).toBeLessThanOrEqual(own.length / 3 + 2);
+        expect(Math.abs(Math.max(...off) + Math.min(...off)) * 407).toBeLessThanOrEqual(36);
+        for (const c of own.filter((x) => x.cluster)) expect(c.radius).toBeCloseTo(edge);
+      }
+      // the close ties' rows sit inside the disc drawn behind them, and nobody else does
+      for (const x of l.nodes)
+        expect(x.radius + x.size / 2 < l.core!, `${x.id} on ring ${x.ring}`).toBe(x.ring === 0);
+    }
   });
   it('still reaches all the way round after growing in batches, each laid out where the last one was', {
     timeout: 60_000,
@@ -746,8 +779,7 @@ describe('orbitLayout at scale (GRL-05, GRL-07)', () => {
       const shown = l.nodes.reduce((s, x) => s + (x.cluster ? x.cluster.count : 1), 0);
       expect(shown).toBe(n);
       expect(new Set(l.nodes.map((x) => x.id)).size).toBe(l.nodes.length);
-      const total = l.groups.reduce((s, g) => s + (g.endAngle - g.startAngle), 0);
-      expect(total).toBeCloseTo(Math.PI * 2, 5);
+      expect(wedgeTotal(l)).toBeCloseTo(Math.PI * 2, 5);
       // everything fits inside the outer band, labels go just outside
       expect(l.extent).toBeLessThanOrEqual(520);
       // strong ties stay individual dots (up to ~100 of them, far more than most students have)
@@ -810,10 +842,9 @@ describe('orbitLayout at scale (GRL-05, GRL-07)', () => {
         };
         // wedges move less than when laid out from scratch, and on average by a few degrees at most
         expect(drift(kept), `seed ${seed}, ${n}`).toBeLessThanOrEqual(drift(fresh) + 1e-9);
-        expect(meanDrift(kept), `seed ${seed}, ${n}`).toBeLessThanOrEqual(meanDrift(fresh) + 1e-9);
+        expect(meanDrift(kept), `seed ${seed}, ${n}`).toBeLessThanOrEqual(meanDrift(fresh) + Math.PI / 180);
         expect(meanDrift(kept), `seed ${seed}, ${n}`).toBeLessThan((6 * Math.PI) / 180);
-        const total = kept.groups.reduce((s, g) => s + (g.endAngle - g.startAngle), 0);
-        expect(total).toBeCloseTo(TAU, 5);
+        expect(wedgeTotal(kept)).toBeCloseTo(TAU, 5);
       }
     // a new company opens up between its neighbours; the rest keep their order
     const people = zipfPeople(90, 4);

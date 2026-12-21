@@ -26,7 +26,9 @@ import {
   frameBox,
   LABEL_FONT_PX,
   LABEL_GAP,
+  LABEL_LINE,
   type LabelSlot,
+  labelLines,
   labelSlots,
   nearestInDirection,
   openedAngle,
@@ -59,8 +61,16 @@ const ACCENT_RGB = '15,61,46';
 /** the route beam's light: a brighter green between the accent and the app's mint */
 const BEAM_GLOW = '#3fb68b';
 const RING = '#ebe9e6';
-const LABEL = '#857f77';
+const LABEL = '#68625b';
 const INK = '#0a0a0a';
+/** a person without a photo: a pale tint of their hue with dark initials, so they sit back among the photos */
+const INITIALS_FILL = '16% 88%';
+const INITIALS_INK = '18% 32%';
+/** a "+N" dot: quieter than a face, and no edge, so it never reads as a person */
+const COUNT_FILL = '#eceae6';
+const COUNT_INK = '#5b564f';
+/** the disc behind the close ties of a big network */
+const CORE = 'rgba(15,61,46,0.02)';
 /** One colour per introduction lineage, distinct from the accent and the stage colours. */
 export const LINEAGE = ['#0f7a68', '#c2410c', '#be185d', '#2b59ff', '#4d7c0f', '#7c3aed'];
 const STAGE_RGB: Record<string, Rgb> = Object.fromEntries(
@@ -302,7 +312,11 @@ function spotOf(v: NodeView, now: number): number {
   return easing.outCubic(k);
 }
 
-const clusterLabel = (c: OrbitCluster) => (c.count > 999 ? '999+' : `+${c.count}`);
+/** "+24", and "+1k" once the number would be too small to read in its dot. */
+const clusterLabel = (c: OrbitCluster) => `+${c.count < 1000 ? c.count : `${Math.round(c.count / 1000)}k`}`;
+
+/** Dots this many px across or more carry their initials or count; smaller ones are plain. */
+const hasText = (v: Pick<NodeView, 'cluster'>, d: number) => d >= (v.cluster ? 10 : 14);
 
 export class OrbitScene {
   clock: Clock = systemClock;
@@ -2191,12 +2205,19 @@ export class OrbitScene {
     if (!ctx || !this.layout) return;
     const fontPx = this.labelFont();
     ctx.font = `500 ${fontPx}px Inter, sans-serif`;
-    this.labels = labelSlots(this.layout, this.fitTarget, this.narrow, (t) => this.measure(t, fontPx, false));
+    this.labels = labelSlots(this.layout, this.fitTarget, this.narrow, (t) => this.labelWide(t, fontPx));
     this.dirty = true;
   }
 
   private labelFont(): number {
     return Math.max(10, LABEL_FONT_PX * Math.max(0.85, this.fitTarget));
+  }
+
+  /** The width of a label's longest line. */
+  private labelWide(text: string, fontPx: number): number {
+    let w = 0;
+    for (const l of labelLines(text)) w = Math.max(w, this.measure(l, fontPx, false));
+    return w;
   }
 
   /** Text width with the current font, cached (labels and chips are measured once, not every frame). */
@@ -2254,12 +2275,13 @@ export class OrbitScene {
     const every = rippling || !this.spin.done(now) ? 33 : 66;
     if (this.dirty || full || (half && now - this.lastDraw >= every)) {
       const t0 = performance.now();
+      // cleared first: a draw that ran out of time for its faces asks for another one
+      this.dirty = false;
       this.draw(now);
       // only frames of an animation count: the slow drift is drawn at half rate on purpose, not as dropped frames
       if (full || this.fullBefore) this.recorder?.frame(ts, performance.now() - t0);
       else this.recorder?.gap();
       this.lastDraw = now;
-      this.dirty = false;
     }
     this.fullBefore = full;
     if (!transition && this.phase !== 'idle') {
@@ -2524,10 +2546,20 @@ export class OrbitScene {
       return;
     }
     ctx.globalAlpha = 1;
+    const core = this.layout?.core;
     for (let i = 0; i < 3; i++) {
       const sweep = this.ringSweep[i]!.value(now);
       if (sweep <= 0) continue;
-      const R = radii[i]! * S;
+      // rows of close ties sit on a soft disc: a line through the middle of them would cut across the faces
+      if (!i && core) {
+        ctx.fillStyle = CORE;
+        ctx.globalAlpha = clamp01(sweep);
+        ctx.beginPath();
+        ctx.arc(ox, oy, core * S * sweep, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      const R = (!i && core ? core : radii[i]!) * S;
       const end = -Math.PI / 2 + TAU * Math.min(1, sweep);
       ctx.strokeStyle = RING;
       ctx.lineWidth = 1;
@@ -3075,23 +3107,14 @@ export class OrbitScene {
       if (!v.visible) continue;
       const { x, y, pr, pa } = v;
       const glow = v.glow.value(now);
-      if (glow > 0.01) {
-        ctx.fillStyle = ACCENT;
-        ctx.globalAlpha = pa * glow * 0.14;
-        ctx.beginPath();
-        ctx.arc(x, y, pr + 4, 0, TAU);
-        ctx.fill();
-        ctx.globalAlpha = pa * glow * 0.07;
-        ctx.beginPath();
-        ctx.arc(x, y, pr + 8, 0, TAU);
-        ctx.fill();
-      }
       const spot = spotOf(v, now);
-      if (spot > 0.01) {
+      const lit = Math.max(glow, spot);
+      if (lit > 0.01) {
+        // a fine ring close to the face and the faintest glow outside it: the neighbours' faces stay clear
         ctx.fillStyle = ACCENT;
-        ctx.globalAlpha = pa * spot * 0.16;
+        ctx.globalAlpha = pa * lit * 0.1;
         ctx.beginPath();
-        ctx.arc(x, y, pr + 7, 0, TAU);
+        ctx.arc(x, y, pr + 5, 0, TAU);
         ctx.fill();
       }
       // in the introductions view each lineage tints its people, so a chain reads as one branch
@@ -3113,6 +3136,14 @@ export class OrbitScene {
       }
       ctx.globalAlpha = pa;
       this.drawSprite(ctx, v, now);
+      if (lit > 0.01 && !v.stageFrom && !v.stageTo) {
+        ctx.globalAlpha = pa * lit * 0.75;
+        ctx.strokeStyle = ACCENT;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(x, y, pr + 1.75, 0, TAU);
+        ctx.stroke();
+      }
       // pipeline stage ring, crossfading between colours when the stage changes
       if (v.stageFrom || v.stageTo) {
         const t = v.stageMix.value(now);
@@ -3208,7 +3239,7 @@ export class OrbitScene {
         this.buildSprite(v, Math.ceil(want), label, photo);
       } else if (!v.sprite) {
         // over this frame's budget: a plain disc stands in until the next frame
-        ctx.fillStyle = v.cluster ? '#f1f0ee' : `hsl(${v.hue} 30% 56%)`;
+        ctx.fillStyle = v.cluster ? COUNT_FILL : `hsl(${v.hue} ${INITIALS_FILL})`;
         ctx.beginPath();
         ctx.arc(v.x, v.y, v.pr, 0, TAU);
         ctx.fill();
@@ -3244,6 +3275,8 @@ export class OrbitScene {
       v.spriteLabel === label &&
       want <= v.spriteD * 1.04 &&
       want >= v.spriteD * 0.55 &&
+      // a dot kept from when it was bigger must not show initials its equals are now too small for
+      hasText(v, Math.ceil(want)) === hasText(v, v.spriteD) &&
       v.spriteImg === !!(photo && this.decoded.has(photo))
     );
   }
@@ -3345,14 +3378,11 @@ export class OrbitScene {
     if (v.cluster) {
       g.beginPath();
       g.arc(cx, cx, r - 0.5, 0, TAU);
-      g.fillStyle = '#f1f0ee';
+      g.fillStyle = COUNT_FILL;
       g.fill();
-      g.lineWidth = 1;
-      g.strokeStyle = '#d6d3cf';
-      g.stroke();
-      if (r >= 5) {
-        g.fillStyle = '#4f4b45';
-        g.font = `600 ${Math.max(7, Math.min(r * 0.8, (r * 2.8) / Math.max(1, label.length)))}px Inter, sans-serif`;
+      if (hasText(v, d)) {
+        g.fillStyle = COUNT_INK;
+        g.font = `600 ${Math.max(6.5, Math.min(r * 0.76, (r * 2.75) / Math.max(1, label.length)))}px Inter, sans-serif`;
         g.fillText(label, cx, cx + 0.5);
       }
     } else if (v.person) {
@@ -3365,11 +3395,11 @@ export class OrbitScene {
         g.drawImage(this.scaledPhoto(photo, r * 2 * (px / css)), cx - r, cx - r, r * 2, r * 2);
         img = true;
       } else {
-        g.fillStyle = `hsl(${v.hue} 30% 56%)`;
+        g.fillStyle = `hsl(${v.hue} ${INITIALS_FILL})`;
         g.fillRect(cx - r, cx - r, r * 2, r * 2);
-        if (r >= 7) {
-          g.fillStyle = '#fff';
-          g.font = `600 ${Math.max(7, r * 0.8)}px Inter, sans-serif`;
+        if (hasText(v, d)) {
+          g.fillStyle = `hsl(${v.hue} ${INITIALS_INK})`;
+          g.font = `600 ${Math.max(7, r * 0.72)}px Inter, sans-serif`;
           g.fillText(initialsOf(v.person), cx, cx + 0.5);
         }
       }
@@ -3457,16 +3487,18 @@ export class OrbitScene {
           ? openedAngle(l.mid, wedgeMid(open), (open.endAngle - open.startAngle) / 2, openK, false)
           : l.mid;
       const a = mid + rot;
-      const half = this.measure(l.text, fontPx, false) / 2;
+      const lines = labelLines(l.text);
+      const half = this.labelWide(l.text, fontPx) / 2;
+      const tall = (fontPx * (1 + LABEL_LINE * (lines.length - 1))) / 2;
       // anchor the label's near edge on the label ring, so side labels grow outwards, not into the dots
-      const r = labelR + Math.abs(Math.cos(a)) * half + Math.abs(Math.sin(a)) * (fontPx / 2);
+      const r = labelR + Math.abs(Math.cos(a)) * half + Math.abs(Math.sin(a)) * tall;
       const want = ox + Math.cos(a) * r;
       const x = Math.min(Math.max(want, half + 4), this.w - half - 4);
       const y = oy + Math.sin(a) * r;
       // a label that would have to slide over the dots to stay on screen fades out instead (narrow screens)
-      const fit = Math.max(0, Math.min(1, 1 - (Math.abs(want - x) - 4) / 16));
+      const fit = Math.max(0, Math.min(1, 1 - (Math.abs(want - x) - 10) / 4));
       if (fit <= 0) continue;
-      if (y - fontPx / 2 < 0 || y + fontPx / 2 > this.h || x - half < 0 || x + half > this.w) clipped++;
+      if (y - tall < 0 || y + tall > this.h || x - half < 0 || x + half > this.w) clipped++;
       // the focused company's label hands over to its count chip
       let alpha = l.key === this.companyKey ? fit * shown : fit * base;
       if (l.key === this.chip.key) alpha *= 1 - chipA;
@@ -3479,17 +3511,15 @@ export class OrbitScene {
       // any label under the count chip steps aside for it
       for (let i = 0; i < chips.length; i += 5) {
         const [ca, cx, cy, cw, ch] = [chips[i]!, chips[i + 1]!, chips[i + 2]!, chips[i + 3]!, chips[i + 4]!];
-        if (
-          x - half < cx + cw / 2 + 6 &&
-          x + half > cx - cw / 2 - 6 &&
-          Math.abs(y - cy) < ch / 2 + fontPx / 2 + 4
-        )
+        if (x - half < cx + cw / 2 + 6 && x + half > cx - cw / 2 - 6 && Math.abs(y - cy) < ch / 2 + tall + 4)
           alpha *= 1 - ca;
       }
       if (alpha <= 0.01) continue;
-      if (alpha > 0.3) this.labelBoxes.push(x - half, y - fontPx / 2, x + half, y + fontPx / 2);
+      if (alpha > 0.3) this.labelBoxes.push(x - half, y - tall, x + half, y + tall);
       ctx.globalAlpha = alpha;
-      ctx.fillText(l.text, x, y);
+      lines.forEach((t, i) => {
+        ctx.fillText(t, x, y + (i - (lines.length - 1) / 2) * fontPx * LABEL_LINE);
+      });
     }
     ctx.globalAlpha = 1;
     this.labelsClipped = clipped;
