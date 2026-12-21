@@ -113,17 +113,7 @@ export async function suggestCompanies(
     if (!cur || cur.rank < rank + score)
       out.set(key, { value: name, sub, mark: <Logo name={name} />, rank: rank + score });
   };
-  // the network: how many people the student knows at each company
-  const people = await db.people.filter((p) => !!p.currentOrganizationRaw && !p.hiddenAt).toArray();
-  const counts = new Map<string, { name: string; n: number }>();
-  for (const p of people) {
-    const key = normalizeCompany(p.currentOrganizationRaw);
-    if (!key) continue;
-    const c = counts.get(key) ?? { name: p.currentOrganizationRaw!, n: 0 };
-    c.n++;
-    counts.set(key, c);
-  }
-  for (const { name, n } of counts.values())
+  for (const { name, n } of (await networkCompanies()).values())
     add(name, `${n} ${n === 1 ? 'person' : 'people'} you know there`, 10 + Math.min(n, 5));
   for (const name of COMMON_COMPANIES) add(name, SECTOR_OF.get(normalizeCompany(name)), 0);
   // startups the app already loaded for company search (Y Combinator), after the bank
@@ -133,4 +123,78 @@ export async function suggestCompanies(
     .sort((a, b) => b.rank - a.rank || a.value.length - b.value.length)
     .slice(0, limit)
     .map(({ rank: _r, ...s }) => s);
+}
+
+/** The companies in the student's network, with how many people they know at each. */
+async function networkCompanies(): Promise<Map<string, { name: string; n: number }>> {
+  const people = await db.people.filter((p) => !!p.currentOrganizationRaw && !p.hiddenAt).toArray();
+  const counts = new Map<string, { name: string; n: number }>();
+  for (const p of people) {
+    const key = normalizeCompany(p.currentOrganizationRaw);
+    if (!key) continue;
+    const c = counts.get(key) ?? { name: p.currentOrganizationRaw!, n: 0 };
+    c.n++;
+    counts.set(key, c);
+  }
+  return counts;
+}
+
+const BANK_NAME = new Map(COMMON_COMPANIES.map((n) => [normalizeCompany(n), n]));
+const SENTENCE_KEYS = SENTENCE_COMPANIES.map((n) => ({ name: n, f: fold(n) }))
+  .filter((c) => c.f.length >= 3)
+  .sort((a, b) => b.f.length - a.f.length);
+/** Words after "at" that start no company's name: "at the", "at any". */
+const NOT_A_NAME = new Set([
+  'the',
+  'a',
+  'an',
+  'my',
+  'any',
+  'some',
+  'all',
+  'our',
+  'least',
+  'one',
+  'this',
+  'that',
+]);
+
+/** What stands after the last "@" or "at": "PM @ Str" is "Str". */
+const afterAt = (text: string): string | undefined => {
+  const tail = /(?:^.*@|^.*\bat\s)\s*(\S.*)$/is.exec(text)?.[1]?.trim();
+  return tail && !NOT_A_NAME.has(fold(tail).split(' ')[0]!) ? tail : undefined;
+};
+
+/**
+ * The well-known company a sentence names in full: "PM @ Stripe", "someone on the Stripe payments team". An everyday
+ * word is a company only right after "@" or "at" ("a designer at Loom", never "a loom").
+ */
+export function companyNamed(text: string): string | undefined {
+  const words = fold(afterAt(text) ?? '').split(' ');
+  for (let n = Math.min(4, words.length); n > 0; n--) {
+    const hit = BANK_NAME.get(normalizeCompany(words.slice(0, n).join(' ')));
+    if (hit) return hit;
+  }
+  const hay = ` ${fold(text)} `;
+  return SENTENCE_KEYS.find((c) => hay.includes(` ${c.f} `))?.name;
+}
+
+/**
+ * Companies to offer for a sentence still being written: the one it names, then those the words after "@" or "at"
+ * could be the start of ("PM @ str" offers Stripe). Nothing when it points at no company.
+ */
+export async function companiesWritten(text: string, limit = 3): Promise<string[]> {
+  const out = new Map<string, string>();
+  const add = (name: string) => {
+    const k = normalizeCompany(name);
+    if (k && !out.has(k)) out.set(k, BANK_NAME.get(k) ?? name);
+  };
+  const named = companyNamed(text);
+  if (named) add(named);
+  const tail = afterAt(text);
+  const q = tail ? fold(tail) : '';
+  // the last word of a name written in full is no longer a start: "Stripe" is not an offer of "Stripe Atlas"
+  if (q && q.split(' ').length <= 4 && !(named && normalizeCompany(named) === normalizeCompany(tail!)))
+    for (const s of await suggestCompanies(tail!, [], 12)) if (fold(s.value).startsWith(q)) add(s.value);
+  return [...out.values()].slice(0, limit);
 }

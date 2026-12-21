@@ -19,8 +19,9 @@ import {
   type SchoolGroup,
   type User,
 } from '@orbit/core';
-import { ArrowLeft, ChevronRight, Plus, ThumbsUp } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, Check, ChevronRight, Plus, ThumbsUp } from 'lucide-react';
+import { type InputHTMLAttributes, useCallback, useEffect, useState } from 'react';
+import { companiesWritten, companyNamed, suggestCompanies } from '../../data/companies';
 import {
   type BountyMove,
   moveBounty,
@@ -32,6 +33,9 @@ import {
   toggleHelpful,
 } from '../../engine/community';
 import { Avatar, Button, cx, Input, relDate, Skeleton, Textarea, useToast } from '../../ui';
+import { Suggest } from '../../ui/Suggest';
+import { keepLinkedInPick, linkedInCompanySuggestions } from '../CompanyChooser';
+import { CompanyLogo } from '../CompanyLogo';
 
 const TAP = 'pointer-coarse:min-h-11';
 const trackName = (id: string) => FORUM_TRACKS.find((t) => t.id === id)?.name ?? id;
@@ -505,6 +509,7 @@ export function BountiesTab({
       </div>
       {composing && (
         <NewBounty
+          user={user}
           room={room}
           onSubmit={async (v) => {
             const r = await moveBounty(user, group.slug, { move: 'new', ...v });
@@ -519,7 +524,7 @@ export function BountiesTab({
       {!list ? (
         <Skeleton className="h-28 rounded-[10px]" />
       ) : list.length ? (
-        <ul className="divide-y divide-line-2 rounded-[10px] border border-line-2">
+        <ul className="space-y-2.5">
           {list.map((b) => (
             <BountyRow
               key={b.id}
@@ -548,16 +553,41 @@ export function BountiesTab({
 }
 
 const STAKES = [10, 20, 30, 50, 100];
+/** The company field with room for the picked company's logo. */
+const InputWithLogo = (p: InputHTMLAttributes<HTMLInputElement>) => <Input {...p} className="pl-10" />;
 
 function NewBounty({
+  user,
   room,
   onSubmit,
 }: {
+  user: User;
   room: number;
   onSubmit: (v: { ask: string; company?: string; reward: number }) => Promise<string | undefined>;
 }) {
   const [ask, setAsk] = useState('');
   const [company, setCompany] = useState('');
+  /** the company chosen from a list, so its logo stands in the field (never one for half a name) */
+  const [picked, setPicked] = useState<string>();
+  /** companies the ask so far points at */
+  const [offers, setOffers] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      void companiesWritten(ask)
+        .catch(() => [])
+        .then((o) => live && setOffers(o));
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [ask]);
+  const more = useCallback(
+    (q: string, current: () => boolean) => linkedInCompanySuggestions(user, q, current),
+    [user.id],
+  );
+  const known = picked === company ? picked : undefined;
   const [reward, setReward] = useState(20);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -579,14 +609,57 @@ function NewBounty({
         maxLength={200}
         data-testid="bounty-ask"
       />
-      <Input
-        value={company}
-        onChange={(e) => setCompany(e.target.value)}
-        placeholder="Company (optional)"
-        aria-label="Company"
-        maxLength={80}
-        data-testid="bounty-company"
-      />
+      <div>
+        <div className="relative">
+          {known && (
+            <span className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2">
+              <CompanyLogo name={known} size={20} decorative />
+            </span>
+          )}
+          <Suggest
+            value={company}
+            onChange={(v) => {
+              setCompany(v);
+              setPicked(undefined);
+            }}
+            suggest={suggestCompanies}
+            more={more}
+            onPick={(o) => {
+              setPicked(o.value);
+              void keepLinkedInPick(user, o);
+            }}
+            highlightFirst={false}
+            input={known ? InputWithLogo : Input}
+            placeholder="Company (optional)"
+            aria-label="Company"
+            maxLength={80}
+            data-testid="bounty-company"
+          />
+        </div>
+        {!company.trim() && offers.length > 0 && (
+          <div className="mt-2 flex flex-wrap gap-1.5" data-testid="bounty-company-offers">
+            {offers.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => {
+                  setCompany(name);
+                  setPicked(name);
+                }}
+                aria-label={`Company: ${name}`}
+                className={cx(
+                  'pop-in inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-line bg-canvas pl-1.5 pr-3 text-[13px] font-medium transition-colors hover:border-ink-3 hover:bg-canvas-2',
+                  TAP,
+                )}
+                data-testid="bounty-company-offer"
+              >
+                <CompanyLogo name={name} size={20} decorative />
+                <span className="min-w-0 truncate">{name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       <div>
         <div className="mb-1.5 text-[12.5px] text-ink-3">
           Stake ({room >= BOUNTY_MIN ? `up to ${room} now` : 'earn more ELO first'})
@@ -643,42 +716,65 @@ function BountyRow({
 }) {
   const [note, setNote] = useState('');
   const open = b.status === 'open';
-  const status =
-    b.status === 'done'
-      ? 'Done'
-      : b.status === 'claimed'
-        ? b.helper
-          ? `${b.helper.name.split(' ')[0]} is helping`
-          : 'Claimed'
-        : undefined;
+  const done = b.status === 'done';
+  const helper = b.helper?.name.split(' ')[0];
+  const status = done
+    ? helper
+      ? `${helper} got the intro`
+      : 'Done'
+    : b.status === 'claimed'
+      ? helper
+        ? `${helper} is helping`
+        : 'Claimed'
+      : !b.mine && b.offered
+        ? undefined
+        : b.offerCount
+          ? plural(b.offerCount, 'offer')
+          : 'No offers yet';
+  // the company picked, else the one the ask names: "PM @ Stripe" needs no second field
+  const company = b.company || companyNamed(b.ask);
+  const who = b.mine ? 'You' : b.author.name;
   return (
-    <li className="px-3.5 py-3" data-testid="bounty" data-status={b.status}>
+    <li
+      className="rounded-[14px] border border-line-2 bg-canvas p-4"
+      data-testid="bounty"
+      data-status={b.status}
+    >
       <div className="flex items-start gap-3">
-        <span
-          className="mt-0.5 inline-flex h-7 min-w-[2.75rem] shrink-0 items-center justify-center rounded-full bg-canvas-2 px-2 text-[13px] font-semibold tabular"
-          data-testid="bounty-reward"
-          title="ELO staked"
-        >
-          +{b.reward}
-        </span>
+        {company ? (
+          <CompanyLogo name={company} size={40} className="shrink-0" />
+        ) : (
+          <Avatar name={b.author.name} src={b.author.avatarUrl ?? undefined} size={40} lazy />
+        )}
         <div className="min-w-0 flex-1">
           <p
-            className="text-[14px] font-medium leading-snug [overflow-wrap:anywhere]"
+            className="text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]"
             data-testid="bounty-text"
           >
             {b.ask}
           </p>
-          <div className="mt-1.5">
-            <Who m={b.author} when={relDate(b.createdAt)} />
+          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12.5px] text-ink-3">
+            {company && <Avatar name={b.author.name} src={b.author.avatarUrl ?? undefined} size={16} lazy />}
+            <span
+              className="min-w-0 truncate"
+              title={b.mine ? undefined : `${b.author.name}, ${b.author.level}`}
+            >
+              {[who, b.company && !b.ask.toLowerCase().includes(b.company.toLowerCase()) && b.company]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <span className="shrink-0">· {relDate(b.createdAt)}</span>
           </div>
-          <div className="mt-1.5 text-[12.5px] text-ink-3">
-            {status ?? (b.offerCount ? plural(b.offerCount, 'offer') : 'No offers yet')}
-            {b.company ? ` · ${b.company}` : ''}
-          </div>
+        </div>
+        <div className={cx('shrink-0 text-right leading-none', done && 'text-ink-3')} title="ELO staked">
+          <span className="block text-[17px] font-semibold tabular" data-testid="bounty-reward">
+            +{b.reward}
+          </span>
+          <span className="mt-1 block text-[11px] text-ink-3">ELO</span>
         </div>
       </div>
       {b.mine && open && b.offers.length > 0 && (
-        <ul className="mt-2.5 space-y-2 pl-[3.5rem]" data-testid="bounty-offers">
+        <ul className="mt-3 space-y-2.5 border-t border-line-2 pt-3" data-testid="bounty-offers">
           {b.offers.map((o) => (
             <li key={o.member.userId} className="flex items-center gap-2.5">
               <div className="min-w-0 flex-1">
@@ -704,17 +800,18 @@ function BountyRow({
           ))}
         </ul>
       )}
-      <div className="mt-2.5 flex flex-wrap items-center gap-2 pl-[3.5rem]">
-        {b.mine && b.status === 'claimed' && (
-          <Button
-            size="sm"
-            variant="primary"
-            className={TAP}
-            onClick={() => void act(b, { move: 'done', id: b.id }, `Paid ${b.reward} ELO. Thank them.`)}
-            data-testid="bounty-done"
+      <div className="mt-3 flex min-h-8 items-center gap-2">
+        {status && (
+          <span
+            className={cx(
+              'inline-flex min-w-0 flex-1 items-center gap-1.5 truncate text-[13px]',
+              open ? 'text-ink-3' : 'font-medium text-ink-2',
+            )}
+            data-testid="bounty-status"
           >
-            Got the intro
-          </Button>
+            {done && <Check size={14} className="shrink-0 text-accent" aria-hidden />}
+            {status}
+          </span>
         )}
         {b.mine && (open || b.status === 'claimed') && (
           <Button
@@ -725,6 +822,17 @@ function BountyRow({
             data-testid="bounty-cancel"
           >
             Cancel
+          </Button>
+        )}
+        {b.mine && b.status === 'claimed' && (
+          <Button
+            size="sm"
+            variant="primary"
+            className={TAP}
+            onClick={() => void act(b, { move: 'done', id: b.id }, `Paid ${b.reward} ELO. Thank them.`)}
+            data-testid="bounty-done"
+          >
+            Got the intro
           </Button>
         )}
         {!b.mine && open && !b.offered && (
@@ -739,13 +847,13 @@ function BountyRow({
           </Button>
         )}
         {!b.mine && b.offered && open && (
-          <span className="text-[12.5px] text-ink-3" data-testid="bounty-offered">
+          <span className="flex-1 text-[13px] text-ink-3" data-testid="bounty-offered">
             You offered to help
           </span>
         )}
       </div>
       {offering && (
-        <div className="mt-2.5 space-y-2 pl-[3.5rem]" data-testid="bounty-offer-box">
+        <div className="mt-3 space-y-2 border-t border-line-2 pt-3" data-testid="bounty-offer-box">
           <Input
             value={note}
             onChange={(e) => setNote(e.target.value)}

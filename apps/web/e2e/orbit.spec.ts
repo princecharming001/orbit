@@ -2823,6 +2823,8 @@ test.describe('Discover: a feed of new people', () => {
     const cards = page.getByTestId('found-card');
     await expect(cards.first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('discover-connect')).toHaveCount(0);
+    // counted now: three cards a row leave the end of the feed near the screen, and the next page may come unasked
+    const before = await cards.count();
     // proactive picks, each with one action
     const picks = page.getByTestId('suggest-card');
     await expect(picks.first()).toBeVisible();
@@ -2856,7 +2858,6 @@ test.describe('Discover: a feed of new people', () => {
     for (const name of await cards.locator('a[id^="found-"]').allInnerTexts())
       expect(name.trim()).not.toMatch(/^[A-Z][A-Z .'-]{3,}$/);
     // reaching the end of the feed loads the next page
-    const before = await cards.count();
     await page.locator('main').evaluate((m) => m.scrollTo(0, m.scrollHeight));
     await expect.poll(async () => cards.count(), { timeout: 30_000 }).toBeGreaterThan(before);
     // no one twice

@@ -112,7 +112,12 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(panel.getByTestId('bounty-empty')).toBeVisible();
     await panel.getByTestId('bounty-new').click();
     await panel.getByTestId('bounty-ask').fill('Someone on the Stripe payments team');
-    await panel.getByTestId('bounty-company').fill('Stripe');
+    // the ask names the company: it is offered with its logo, and picking it fills the field
+    await expect(panel.getByTestId('bounty-company-offer')).toHaveText('Stripe');
+    await shot(page, 'c4-bounty-offer-company');
+    await panel.getByTestId('bounty-company-offer').click();
+    await expect(panel.getByTestId('bounty-company')).toHaveValue('Stripe');
+    await expect(panel.getByTestId('bounty-company-offers')).toHaveCount(0);
     await panel.locator('[data-stake="30"]').click();
     await shot(page, 'c4-bounty-composer');
     await panel.getByTestId('bounty-post').click();
@@ -135,6 +140,8 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(panel.getByTestId('bounty')).toContainText('Dev is helping');
     await panel.getByTestId('bounty-done').click();
     await expect(panel.getByTestId('bounty')).toHaveAttribute('data-status', 'done');
+    await expect(panel.getByTestId('bounty-status')).toHaveText('Dev got the intro');
+    await shot(page, 'c6-bounty-done');
     // an own bounty cancelled gives the stake back
     await panel.getByTestId('bounty-new').click();
     await panel.getByTestId('bounty-ask').fill('Anyone at Sequoia');
@@ -164,7 +171,9 @@ test.describe('group community (fake orbit-api)', () => {
     });
     await panel.getByRole('tab', { name: 'Bounties' }).click();
     await expect(panel.getByTestId('bounty-text')).toHaveText('An intro to a PM at Figma');
+    await shot(page, 'c7-bounty-other');
     await panel.getByTestId('bounty-help').click();
+    await shot(page, 'c8-bounty-help');
     await panel.getByTestId('bounty-offer-note').fill('I know a PM there');
     await panel.getByTestId('bounty-offer-send').click();
     await expect(panel.getByTestId('bounty-offered')).toBeVisible();
