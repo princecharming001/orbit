@@ -26,6 +26,7 @@ import type { ProfileMarkRow } from '../db/schema';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { savedStanding } from './community';
+import { googleSignedOut, pulledOnce } from './serverSync';
 
 export const TIER_NUM: Record<MedalTier, number> = { bronze: 1, silver: 2, gold: 3 };
 export const MOMENT_IDS = ['got_referral', 'landed_interview', 'signed_offer'] as const;
@@ -167,7 +168,8 @@ export async function loadProfileInput(
     targetCompanies: targets.map((t) => ({ name: t.nameRaw, status: t.status })),
     weeklyTarget: settings?.weeklyOutreachTarget ?? 4,
     linkedinConnected: active('linkedin_live') || active('linkedin_csv') || active('linkedin'),
-    gmailConnected: active('google'),
+    // an Orbit account signs in with Google: the server holds that connection, and this browser keeps no row for it
+    gmailConnected: isServerUser(userId) ? !googleSignedOut() : active('google'),
     goalsWritten: !!goals && !!ownWordsOf(goals).aim?.trim(),
     resumeOnFile: resumes.some((r) => r.isCurrent && !!r.parsedAt),
   };
@@ -299,10 +301,17 @@ async function correctMarks(userId: string, medals: MedalProgress[]): Promise<vo
 }
 
 /**
+ * Whether the marks of an Orbit account have come down to this browser. Before that every medal looks new: a second
+ * browser opened on Profile recorded them all again, and the server refused each one.
+ */
+const marksHere = async (userId: string) => !isServerUser(userId) || (await pulledOnce(userId));
+
+/**
  * Records medals that are earned now and have no 'earned' mark yet (or reached a higher tier), with the day the rows
  * give, else today. Returns the medals that are new since the last check.
  */
 export async function recordEarned(userId: string, medals: MedalProgress[]): Promise<MedalProgress[]> {
+  if (!(await marksHere(userId))) return [];
   await recount(userId, medals);
   const marks = await liveMarks(userId);
   const earned = new Map(marks.filter((m) => m.kind === 'earned').map((m) => [m.markKey, m]));
@@ -330,6 +339,7 @@ export function unseenOf(marks: ProfileMarkRow[]): string[] {
 
 /** Opening the Profile page: every earned medal (at its tier) counts as seen. */
 export async function markAllSeen(userId: string): Promise<void> {
+  if (!(await marksHere(userId))) return;
   const marks = await liveMarks(userId);
   const seen = new Map(marks.filter((m) => m.kind === 'seen').map((m) => [m.markKey, m]));
   for (const e of marks.filter((m) => m.kind === 'earned')) {

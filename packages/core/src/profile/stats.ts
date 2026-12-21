@@ -18,6 +18,7 @@
 import { FIRST_TOUCH_KINDS } from '../drafts/compose';
 import type { FirmKind } from '../drafts/sector';
 import { firmKindOf, sectorOf } from '../drafts/sector';
+import { looksLikeSchool } from '../resume/schools';
 import { orgKey } from '../search/companies';
 import type { MessageKind, TouchpointKind } from '../types';
 
@@ -458,7 +459,9 @@ export function profileStats(input: ProfileInput): ProfileStats {
   const schools = new Map<string, { name: string; count: number }>();
   const kinds = new Map<string, { name: string; count: number }>();
   for (const p of people) {
-    const org = p.org?.trim();
+    // a student's "company" is often their school ("CS @ UC Berkeley"), and "Stealth" is no company's name
+    const named = p.org?.trim();
+    const org = named && !looksLikeSchool(named) && !/^stealth\b/i.test(named) ? named : undefined;
     if (org) {
       const k = orgKey(org) || org.toLowerCase();
       const c = companies.get(k);
@@ -472,7 +475,7 @@ export function profileStats(input: ProfileInput): ProfileStats {
       if (c) c.count++;
       else schools.set(k, { name: sc, count: 1 });
     }
-    if (org || p.title) {
+    if (org || (!named && p.title)) {
       const person = { title: p.title, org: p.org, industry: p.industry };
       const kind = firmKindOf(person, sectorOf(person));
       if (kind !== 'other') {

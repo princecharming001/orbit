@@ -13,7 +13,7 @@ vi.mock('../integrations/orbitApi', async (orig) => ({
 }));
 
 import { db } from '../db/schema';
-import { liveMarks, loadProfile, ProfileHistoryError, recordEarned } from './profile';
+import { liveMarks, loadProfile, markAllSeen, ProfileHistoryError, recordEarned } from './profile';
 
 const NOW = new Date('2026-12-16T15:00:00Z');
 const DAY = 86_400_000;
@@ -37,6 +37,10 @@ beforeEach(async () => {
   server.on = true;
   server.calls = 0;
   server.answer = undefined;
+  await db.kv.bulkPut([
+    { key: 'serverSync.cursor', value: 'c1' },
+    { key: 'serverSync.cursorUser', value: 'u' },
+  ]);
   await db.users.put({ id: 'u', fullName: 'Ann Lee', createdAt: iso(200) } as never);
   await person('a', 'Avery Fox');
   await person('me2', 'Ann Lee');
@@ -91,6 +95,20 @@ describe('loadProfile for an Orbit account', () => {
     expect(left).toContain('signed_offer:moment');
     expect(left).toContain('know_thyself:earned');
     expect(left.some((x) => x.startsWith('the_bump'))).toBe(false);
+  });
+
+  it('a new browser records no medal before the account’s own marks have come down', async () => {
+    server.answer = { self: [], people: [], touches: [] };
+    await db.kv.delete('serverSync.cursor');
+    const v = await loadProfile('u', NOW);
+    // signed in with Google: Gmail is connected although this browser keeps no row for it
+    expect(v.input.gmailConnected).toBe(true);
+    const earned = v.medals.map((m) => ({ ...m, earned: m.id === 'lift_off' || m.earned }));
+    expect(await recordEarned('u', earned)).toEqual([]);
+    await markAllSeen('u');
+    expect(await liveMarks('u')).toEqual([]);
+    await db.kv.put({ key: 'serverSync.cursor', value: 'c1' });
+    expect((await recordEarned('u', earned)).map((m) => m.id)).toContain('lift_off');
   });
 
   it('a new browser still filling up takes nothing back', async () => {

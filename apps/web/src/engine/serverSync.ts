@@ -1624,6 +1624,12 @@ function setStatus(s: SyncStatus | undefined): void {
   for (const l of statusListeners) l(s);
 }
 
+/** Whether this account's rows have been pulled into this browser at least once. */
+export async function pulledOnce(userId: string): Promise<boolean> {
+  const [cursor, owner] = await db.kv.bulkGet([CURSOR_KEY, CURSOR_OWNER_KEY]);
+  return !!cursor?.value && owner?.value === userId;
+}
+
 /** Ask the server where the import is; the answer is kept for the Setup line and the progress card. */
 export async function refreshSyncStatus(): Promise<SyncStatus | undefined> {
   const r = await callApi('/sync/status', {});

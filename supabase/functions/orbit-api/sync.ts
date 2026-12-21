@@ -400,6 +400,8 @@ interface PushSpec {
   /** columns computed from the validated values, by field name: on insert, and on update from what changed */
   derive?: (v: Record<string, unknown>, op: 'insert' | 'update') => Derived[];
   /** runs in the same transaction right after an insert */
+  /** runs just before a new row is written */
+  beforeInsert?: (db: Db, userId: string, id: string, v: Record<string, unknown>) => Promise<void>;
   afterInsert?: (db: Db, userId: string, id: string, v: Record<string, unknown>) => Promise<void>;
 }
 
@@ -681,6 +683,15 @@ export const PUSH: Record<string, PushSpec> = {
       markKey: f('mark_key', 'text', z.string().trim().min(1).max(80)),
       kind: f('kind', 'text', z.enum(['earned', 'pinned', 'moment', 'seen'])),
     },
+    // one live mark of a kind per medal: the newest write stands, and the one it replaces reaches the student's other
+    // browsers as a deletion (two browsers recording the same medal used to fail the second one for good)
+    beforeInsert: async (db, userId, id, v) => {
+      if (v.deletedAt) return;
+      await db.sql`
+        update orbit.profile_marks set deleted_at = now()
+         where user_id = ${userId}::uuid and kind = ${String(v.kind)} and mark_key = ${String(v.markKey)}
+           and deleted_at is null and id <> ${id}::uuid`;
+    },
   },
 };
 
@@ -915,6 +926,7 @@ async function write(
 
   for (const name of spec.required ?? [])
     if (!fields.some((x) => x.name === name)) throw new ChangeError('invalid', `${name} is required`);
+  await spec.beforeInsert?.(db, userId, id, values);
   const names = [keyCol, 'user_id', ...cols.map((c) => c.col)];
   const vals = ['$1::uuid', '$2::uuid', ...cols.map((c, i) => `$${i + 3}::${c.type}`)];
   const [r] = await db.query<{ row: Row }>(

@@ -108,6 +108,30 @@ describe('profile marks', () => {
     expect(again.body.results[0]?.ok).toBe(true);
   });
 
+  it('a second browser recording the same medal replaces the first mark instead of failing', async () => {
+    const h = handler();
+    const s = await student();
+    const one = crypto.randomUUID();
+    const two = crypto.randomUUID();
+    await call<PushResult>(h, '/sync/push', s.token, { changes: [mark(one)] });
+    const first = await call<PullResult>(h, '/sync/pull', s.token, { tables: ['profile_marks'] });
+    const up = await call<PushResult>(h, '/sync/push', s.token, { changes: [mark(two, { tier: 2 })] });
+    expect(up.body.results[0]?.ok).toBe(true);
+    const next = await call<PullResult>(h, '/sync/pull', s.token, {
+      tables: ['profile_marks'],
+      cursor: first.body.cursor,
+    });
+    expect(next.body.deleted.profile_marks).toEqual([one]);
+    expect((next.body.changes.profile_marks ?? []).map((r) => [r.id, r.tier])).toEqual([[two, 2]]);
+    // one that arrives already taken back leaves the live one alone
+    await call<PushResult>(h, '/sync/push', s.token, {
+      changes: [mark(crypto.randomUUID(), { deletedAt: '2026-12-02T00:00:00.000Z' })],
+    });
+    const live = await t.db.sql<{ id: string }>`
+      select id from orbit.profile_marks where user_id = ${s.userId}::uuid and deleted_at is null`;
+    expect(live.map((r) => r.id)).toEqual([two]);
+  });
+
   it('refuses a kind or rank it does not know', async () => {
     const h = handler();
     const s = await student();

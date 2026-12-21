@@ -358,6 +358,13 @@ describe('attributes, heatmap, funnel, records, makeup', () => {
     expect(s.makeup.firmKinds.map((k) => k.kind)).toContain('bank');
     expect(s.makeup.distinctCompanies).toBe(2);
   });
+
+  it('does not count a school, or "Stealth", as a company', () => {
+    const orgs = ['UC Berkeley', 'UCSC', 'Foothill High School', 'Stealth Startup', 'Amazon', 'Duolingo'];
+    const m = profileStats(base({ people: orgs.map((org, i) => person(`o${i}`, { org })) })).makeup;
+    expect(m.companies.map((c) => c.name)).toEqual(['Amazon', 'Duolingo']);
+    expect(m.distinctCompanies).toBe(2);
+  });
 });
 
 describe('medals', () => {
