@@ -551,30 +551,33 @@ describe('the Discover feed of new people', () => {
     ]);
   });
 
-  it('names a friend at the company as the way in, for a couple of people there and not for all of them', async () => {
+  it('names a friend as the way in at a small company, never at a big one', async () => {
     const friend = await addPersonByHand(user.id, { name: 'Maya Chen', company: 'Stripe' }, user.school);
     await db.people.update(friend!.person.id, { strength: 0.62, tieScore: 62, tieBand: 'strong' });
     for (let i = 0; i < 3; i++) await loadMoreDiscover(user, { now: NOW });
-    // everyone found at Stripe, read without the per-company cap of a page
-    const v = await discoverView(user, NOW, { perCompany: Number.POSITIVE_INFINITY });
-    const atStripe = v.found.filter((c) => c.entry.company === 'Stripe');
-    expect(atStripe.length).toBeGreaterThan(2);
+    const all = () => discoverView(user, NOW, { perCompany: Number.POSITIVE_INFINITY });
+    // Stripe has thousands of people: Maya being there too says nothing
+    expect((await all()).found.filter((c) => c.entry.company === 'Stripe').length).toBeGreaterThan(2);
+    expect((await all()).found.some((c) => c.action === 'intro' || c.colleague || c.crew)).toBe(false);
+    // the same people at a small company: she is the way in for a couple of them, not for all
+    const row = (await db.kv.toArray()).find((r) => /Stripe/.test(JSON.stringify(r.value)));
+    const small = JSON.parse(JSON.stringify(row).replaceAll('Stripe', 'Tiny Robotics'));
+    await db.kv.put(small);
+    await db.people.update(friend!.person.id, { currentOrganizationRaw: 'Tiny Robotics' });
+    await db.targetCompanies.toCollection().modify((t) => {
+      if (t.nameRaw === 'Stripe') t.nameRaw = 'Tiny Robotics';
+    });
+    const v = await all();
     const intros = v.found.filter((c) => c.action === 'intro');
     expect(intros.length).toBe(2);
-    // the card leads with why to meet them (their role at a target company); Maya is the way in, named among the
-    // reasons and on the button
-    expect(intros[0]!.why[0]!.text).toMatch(
-      /Stripe(,| is) (one of your top target companies|on your target list)\.$/,
-    );
     const way = intros[0]!.why.find((w) => w.kind === 'colleague');
     // the same employer is all the data says, so the line does not say she could introduce them
-    expect(way?.text).toBe('Maya Chen, whom you know well, also works at Stripe.');
+    expect(way?.text).toBe('Maya Chen, whom you know well, also works at Tiny Robotics.');
     expect(way?.people).toEqual([{ id: friend!.person.id, name: 'Maya Chen' }]);
-    // the picks ask Maya once at most
     expect(v.suggestions.filter((c) => c.kind === 'found' && c.colleague).length).toBeLessThanOrEqual(1);
     // someone the student barely knows is never offered as the way in
     await db.people.update(friend!.person.id, { strength: 0.12, tieScore: 12, tieBand: 'faint' });
-    expect((await discoverView(user, NOW)).found.some((c) => c.action === 'intro')).toBe(false);
+    expect((await all()).found.some((c) => c.action === 'intro')).toBe(false);
   });
 
   it('says LinkedIn is not connected when it is not, without searching', async () => {

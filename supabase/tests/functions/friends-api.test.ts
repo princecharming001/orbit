@@ -367,6 +367,28 @@ describe('friends over orbit-api', () => {
       ok.body.shares.map((s) => s.personId).sort(),
     );
     expect(preview.body.shares.map((s) => s.displayName)).not.toContain('Secret Person');
+    // the student's own view carries each score; what a friend is sent never does
+    type Scored = Share & { score?: number };
+    const own = preview.body.shares as Scored[];
+    for (const s of own) expect(typeof s.score).toBe('number');
+    for (const s of ok.body.shares as Scored[]) expect(s).not.toHaveProperty('score');
+    expect(own.map((s) => s.score)).toEqual(own.map((s) => s.score!).sort((x, y) => y - x));
+    // a closeness range narrows it, both ends included, with a search too; `total` counts who is in it
+    const top = own[0]!;
+    const inRange = (b: Record<string, unknown>) =>
+      call<{ shares: Scored[]; total: number }>('/friends/preview', ana.token, b).then((r) => r.body);
+    const exact = await inRange({ minScore: top.score, maxScore: top.score });
+    expect(exact.shares.map((s) => s.personId)).toContain(top.personId);
+    expect(exact.shares.every((s) => s.score === top.score)).toBe(true);
+    expect(exact.total).toBe(exact.shares.length);
+    expect((await inRange({ minScore: top.score! + 1 })).total).toBe(0);
+    expect((await inRange({ maxScore: top.score! - 1 })).shares.map((s) => s.personId)).not.toContain(
+      top.personId,
+    );
+    expect(
+      (await inRange({ q: 'dan', minScore: 0, maxScore: 100 })).shares.map((s) => s.displayName),
+    ).toEqual(['Dan Lee']);
+    expect((await inRange({ minScore: 'x', maxScore: 900 })).total).toBe(own.length);
   });
 
   it("/paths/find ranks the friend route with the student's own and marks its hops `via`", async () => {

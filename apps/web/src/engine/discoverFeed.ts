@@ -31,6 +31,7 @@ import {
   DISCOVER_MIN_SCORE,
   directorOrAbove,
   discoverQueries,
+  isSmallCompany,
   junkProfile,
   keptOutOfSuggestions,
   linkedInSlug,
@@ -63,6 +64,7 @@ import {
   whySignalsFor,
 } from './personPoints';
 import { reachOutCandidates, reachOutWorthIt } from './reachOut';
+import { realHow } from './realHow';
 import { introducerIdFor, isColdRecommendation, loadDiscoverSignals, waitingOnThem } from './recommend';
 import { currentResumeFacets } from './resume';
 
@@ -576,10 +578,8 @@ export interface FoundCard {
     /** when the student and this friend were last in touch */
     lastAt?: string;
   };
-  /** others in the student's network at their company: how many, and two names no other card on the page gives */
+  /** others in the student's network at their company, when it is a small one: how many, and two of them */
   crew?: { count: number; names: string[] };
-  /** someone the student knows well in their city */
-  local?: { name: string; city: string };
   /** the student's own school, for the card's lines */
   mySchool?: string;
 }
@@ -763,25 +763,13 @@ function dedupe<T extends DiscoverCard>(cards: T[]): T[] {
   });
 }
 
-const COUNTRY = /^(united states|usa|us|united kingdom|uk|canada|india|china|germany|france|australia)$/i;
-/** "New York, New York, United States" is New York; a bare country is no city. */
-export function cityOf(location?: string): string | undefined {
-  const city = location
-    ?.split(',')[0]
-    ?.replace(/^greater\s+/i, '')
-    .replace(/\s+(?:city|metropolitan area|metro area|area|sar)$/i, '')
-    .trim();
-  return city && !COUNTRY.test(city) ? city : undefined;
-}
-
 /**
- * Who in the student's network is at a company or in a city. Names are handed out once each while there are others,
- * so two cards from one company do not say the same thing: people in the same line of work first, then those the
- * student has been in touch with.
+ * Who in the student's network is at a company small enough for them to know each other (core isSmallCompany: "also at
+ * Google" says nothing). Names are handed out once each while there are others, so two cards from one company do not
+ * say the same thing: people in the same line of work first, then those the student has been in touch with.
  */
 export function networkAround(people: readonly Person[]) {
   const orgs = new Map<string, Person[]>();
-  const cities = new Map<string, Person[]>();
   const keys = new Map<string, string>();
   const orgKey = (raw?: string) => {
     if (!raw) return '';
@@ -801,15 +789,16 @@ export function networkAround(people: readonly Person[]) {
   for (const p of people) {
     if (!p.isHuman || p.hiddenAt || keptOutOfSuggestions(p)) continue;
     put(orgs, orgKey(p.currentOrganizationRaw), p);
-    if (knowsWell(p)) put(cities, cityOf(p.location)?.toLowerCase(), p);
   }
   const used = new Set<string>();
   const words = (s?: string) => (s ?? '').toLowerCase().match(/[a-z]{4,}/g) ?? [];
   const nameOf = (p: Person) => p.displayName || p.firstName;
+  const small = (company?: string) => isSmallCompany(company, orgs.get(orgKey(company))?.length);
   return {
+    small,
     crew(company?: string, role?: string, except?: string) {
       const all = (orgs.get(orgKey(company)) ?? []).filter((p) => p.id !== except);
-      if (!all.length) return undefined;
+      if (!all.length || !small(company)) return undefined;
       const does = new Set(words(role));
       const rank = (p: Person) =>
         (used.has(p.id) ? -4 : 0) +
@@ -822,14 +811,6 @@ export function networkAround(people: readonly Person[]) {
         .map((x) => x.p);
       for (const p of two) used.add(p.id);
       return { count: all.length, names: two.map(nameOf) };
-    },
-    local(location?: string, except?: string) {
-      const city = cityOf(location);
-      const all = (cities.get(city?.toLowerCase() ?? '') ?? []).filter((p) => p.id !== except);
-      const p = all.find((x) => !used.has(x.id)) ?? all[0];
-      if (!city || !p) return undefined;
-      used.add(p.id);
-      return { name: nameOf(p), city };
     },
   };
 }
@@ -922,7 +903,10 @@ export async function discoverView(
     const status = titleStatus(role ?? e.headline);
     if (status === 'student' || status === 'aspiring') continue;
     const n = cleanName(e.name);
-    const mate = (byOrg.get(normalizeCompany(e.company)) ?? []).sort((a, b) => b.strength - a.strength)[0];
+    // a friend at the same big company is no way in: only one where people know each other
+    const mate = around.small(e.company)
+      ? (byOrg.get(normalizeCompany(e.company)) ?? []).sort((a, b) => b.strength - a.strength)[0]
+      : undefined;
     candidates.push({
       e,
       role,
@@ -995,10 +979,7 @@ export async function discoverView(
   });
   found.length = 0;
   found.push(...mixed);
-  for (const c of found) {
-    c.crew = around.crew(c.entry.company, c.role, c.colleague?.personId);
-    c.local = around.local(c.entry.location, c.colleague?.personId);
-  }
+  for (const c of found) c.crew = around.crew(c.entry.company, c.role, c.colleague?.personId);
 
   // ---- people in the network ----
   const byId = new Map(people.map((p) => [p.id, p]));
@@ -1031,7 +1012,9 @@ export async function discoverView(
     // the card names the introducer only when its button asks them: a card that says "Ines could introduce you" and
     // offers "Write first message" says two things. Someone the student knows is written to, not reached through
     // a third person.
-    const asksIntro = cold && !!introducer;
+    // and only when the two know each other by more than a big employer in common
+    const lastHop = rec.bestPath?.hops?.at(-1)?.text?.trim();
+    const asksIntro = cold && !!introducer && (!lastHop || !!realHow(lastHop));
     const pctx = { ...pointCtx, dossier: pointCtx.dossiers.get(person.id) };
     const why = whyThem(whySignalsFor(person, rec, pctx, asksIntro ? introducer : undefined), {
       filler: false,
@@ -1054,7 +1037,7 @@ export async function discoverView(
       metrics,
       action: asksIntro ? 'intro' : cold && warmUpEnabled ? 'warm_up' : 'write',
       reason: why[0] ? { code: why[0].kind, text: why[0].text } : undefined,
-      introducer,
+      introducer: asksIntro || !cold ? introducer : undefined,
       mySchool: profile.school,
     });
   }

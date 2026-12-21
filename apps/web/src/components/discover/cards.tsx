@@ -254,7 +254,7 @@ export function SuggestionCard({
   found: FoundHandlers;
   network: NetworkHandlers;
 }) {
-  const bullets = discoverLines(card, undefined, 3);
+  const bullets = discoverLines(card);
   if (card.kind === 'found') {
     const e = card.entry;
     return (
@@ -351,7 +351,7 @@ export function SuggestionCard({
   );
 }
 
-/** A card's reasons as bullets (engine/discoverLines), two lines each at most, the whole of it on hover. */
+/** A card's reasons as bullets (engine/discoverLines), a few words each. */
 function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; testId?: string }) {
   if (!bullets.length) return null;
   return (

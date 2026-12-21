@@ -281,7 +281,7 @@ export async function setShareMode(
 export async function previewShares(
   user: Pick<User, 'id'>,
   friendshipId?: string,
-  page: { limit?: number; cursor?: string; q?: string } = {},
+  page: { limit?: number; cursor?: string; q?: string; minScore?: number; maxScore?: number } = {},
 ) {
   if (!friendsAvailable(user)) return needsAccount();
   const q = page.q?.trim();
@@ -290,6 +290,8 @@ export async function previewShares(
     ...(page.limit !== undefined ? { limit: page.limit } : {}),
     ...(page.cursor ? { cursor: page.cursor } : {}),
     ...(q ? { q } : {}),
+    ...(page.minScore !== undefined ? { minScore: page.minScore } : {}),
+    ...(page.maxScore !== undefined ? { maxScore: page.maxScore } : {}),
   });
   if (!r.ok) return fail(r);
   return { ok: true as const, value: r.value };

@@ -1101,6 +1101,13 @@ export interface FriendPreviewRequest {
   cursor?: string;
   /** a name, a company or a title: searched over everyone the friend sees, never over one page; `total` counts the matches */
   q?: string;
+  /** only people whose closeness score (0 to 100, `FriendPreviewShare.score`) is in this range, both ends included */
+  minScore?: number;
+  maxScore?: number;
+}
+/** A row of the viewer's own projection, with the closeness score behind its word: the viewer's alone, no friend is sent it. */
+export interface FriendPreviewShare extends FriendShare {
+  score?: number;
 }
 /**
  * GET /friends/preview: the viewer's own projection, exactly as a friend sees it, a page at a time (the people the
@@ -1109,7 +1116,7 @@ export interface FriendPreviewRequest {
 export interface FriendPreviewResponse {
   mode: FriendShareMode;
   companyDomains: string[];
-  shares: FriendShare[];
+  shares: FriendPreviewShare[];
   total: number;
   nextCursor?: string | null;
 }

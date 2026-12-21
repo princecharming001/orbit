@@ -7,7 +7,7 @@
  * the junk and the already-contacted never shown, the picks the strongest few with the right action, reasons that
  * name names instead of counting, clean names, an order that follows the score, and scores that spread.
  */
-import { normalizeCompany, type WhyReason } from '@orbit/core';
+import { isSmallCompany, normalizeCompany, type WhyReason } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { BAD, buildDiscover, type DiscoverBuilt, discoverSpecs, GOOD_FOUND } from '../test/discoverAccounts';
 import { recommendationsRefresh } from './brief';
@@ -146,7 +146,8 @@ function check(
     for (const [k, n] of per)
       if (n > FOUND_PER_COMPANY) problem('one company fills the page of new people', `${k} ${n}`);
   }
-  // a friend at a company is named as the way in for a couple of the people there (the best two), and they are shown
+  // a friend at a small company is named as the way in for a couple of the people there (the best two), and they are
+  // shown; a friend at a big one ("Nishita is at Google too") is no way in and is never named
   const colleagues = new Map<string, number>();
   for (const e of b.found)
     if (b.archetype.get(e.memberId) === 'f_colleague') {
@@ -155,7 +156,9 @@ function check(
     }
   for (const [k, made] of colleagues) {
     const intros = all.filter((s) => s.kind === 'found' && s.warmPath && s.company === k).length;
-    if (intros < Math.min(2, made))
+    if (!isSmallCompany(k)) {
+      if (intros) problem('a friend at a big company is offered as the way in', `${k} ${intros}/${made}`);
+    } else if (intros < Math.min(2, made))
       problem('a friend at the company is not offered as the way in', `${k} ${intros}/${made}`);
   }
   // a network with strong people in it shows some of them

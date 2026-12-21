@@ -41,6 +41,8 @@ export type ShareRow = {
   /** the public profile photo link, for the intro box's rows */
   photo_url?: string | null;
   updated_at?: Date | string;
+  /** the 0 to 100 score, read only for the owner's own view (`SharesPageQuery.scored`) */
+  score?: number;
 };
 
 /** What a friend may read of a row (plan 29 §A1): never a join key beyond the public slug. */
@@ -437,7 +439,20 @@ export interface SharesPageQuery {
   first?: readonly string[];
   offset?: number;
   limit: number;
+  /** the owner's own view: each row with its 0 to 100 score, the highest first. Never set for a friend's read. */
+  scored?: boolean;
+  /** with `scored`: only rows whose score is in this range, both ends included */
+  minScore?: number;
+  maxScore?: number;
 }
+
+/**
+ * The score behind a row's closeness word (tie_scores.share_score). A row the scorer has not reached stands at the
+ * middle of its word's band, so it is never missing from a range that holds its word.
+ */
+const ROW_SCORE = `coalesce((select ts.share_score::int from orbit.tie_scores ts
+        where ts.user_id = s.owner_user_id and ts.person_id = s.person_id),
+      case s.closeness when 3 then 70 when 2 then 50 else 10 end)`;
 
 /**
  * One page of what a friend lets the viewer see, cut in the database: the people the friend is closest to first (who
@@ -463,12 +478,17 @@ export async function ownerPage(
   const company = o.company?.trim().toLowerCase() || null;
   const q = o.q?.trim().toLowerCase();
   const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
-  const params = [ownerId, allowed, company, like, o.personIds?.length ? [...o.personIds] : null];
+  const params: unknown[] = [ownerId, allowed, company, like, o.personIds?.length ? [...o.personIds] : null];
+  const ranged = !!o.scored && (o.minScore !== undefined || o.maxScore !== undefined);
+  // whole numbers from the caller's own clamp, written in as numbers
+  const range = ranged
+    ? ` and ${ROW_SCORE} between ${Math.floor(Number(o.minScore ?? 0))} and ${Math.floor(Number(o.maxScore ?? 100))}`
+    : '';
   const where = `s.owner_user_id = $1::uuid
         and ($2::uuid[] is null or s.person_id = any($2::uuid[]))
         and ($3::text is null or lower(btrim(s.company)) = $3 or lower(s.company_domain) = $3)
         and ($4::text is null or lower(s.display_name) like $4 or lower(s.company) like $4 or lower(s.title) like $4)
-        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))`;
+        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))${range}`;
   const [count] = await db.query<{ n: number }>(
     `select count(*)::int as n from orbit.friend_shares s where ${where}`,
     params,
@@ -478,9 +498,9 @@ export async function ownerPage(
   if (o.limit <= 0 || offset >= total) return { rows: [], total };
   const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
   const rows = await db.query<ShareRow>(
-    `select ${SHARE_SELECT} from orbit.friend_shares s
+    `select ${SHARE_SELECT}${o.scored ? `, ${ROW_SCORE} as score` : ''} from orbit.friend_shares s
       where ${where}
-      order by s.closeness desc,
+      order by s.closeness desc, ${o.scored ? 'score desc,' : ''}
                ${first.length ? 'case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end,' : ''}
                s.display_name, s.person_id
       limit $6 offset $7`,

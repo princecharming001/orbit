@@ -315,6 +315,41 @@ describe('a friend’s row', () => {
     expect(q('share-preview-none')!.textContent).toBe('No one Ana sees matches “nobody here”.');
     await type('');
     await until(() => rows().length === 2);
+    // how close, on its own and with a search: the server is asked for the range, and the rows then say their score
+    api.state.ownShares[0]!.score = 82;
+    api.state.ownShares[1]!.score = 14;
+    const drag = async (id: string, v: number) =>
+      act(async () => {
+        const h = q(id) as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(h, String(v));
+        h.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    expect(q('closeness-value')!.textContent).toBe('0 to 100');
+    expect(q('share-preview-score')).toBeNull();
+    await drag('closeness-min', 40);
+    await until(() => rows().length === 1);
+    expect(rows()[0]!.textContent).toContain('Maya Chen');
+    expect(q('share-preview-score')!.textContent).toBe('82');
+    expect(q('share-preview-count')!.textContent).toBe('1 person');
+    expect(api.calls.filter((c) => c.route === '/friends/preview').at(-1)!.body).toMatchObject({
+      minScore: 40,
+      maxScore: 100,
+    });
+    expect(box.placeholder).toBe('Search the 2 people Ana sees');
+    await type('ramp');
+    await until(() => !!q('share-preview-none'));
+    expect(q('share-preview-none')!.textContent).toBe(
+      'No one Ana sees matches “ramp” with closeness 40 to 100.',
+    );
+    // the handles stop at each other
+    await drag('closeness-max', 20);
+    expect(q('closeness-value')!.textContent).toBe('40');
+    await drag('closeness-min', 0);
+    await until(() => rows().length === 1);
+    expect(rows()[0]!.textContent).toContain('Lena Novak');
+    await act(async () => q('closeness-reset')!.click());
+    await type('');
+    await until(() => rows().length === 2);
     // Hide Lena: her row goes, the count follows, and she is listed as hidden with a way back
     const hide = [...document.body.querySelectorAll('[data-testid="share-preview-hide"]')] as HTMLElement[];
     expect(hide[1]!.getAttribute('aria-label')).toBe('Hide Lena Novak from friends');

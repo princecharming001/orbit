@@ -12,7 +12,7 @@
  *                                                  way, each request with the other side's name and photo
  *   POST /friends/settings {friendshipId?, mode, companyDomains?}
  *                                                → what the student shares back, with one friend or with all
- *   GET|POST /friends/preview { friendshipId?, limit?, cursor?, q? }
+ *   GET|POST /friends/preview { friendshipId?, limit?, cursor?, q?, minScore?, maxScore? }
  *                                                → the student's own projection, row for row as a friend (or one
  *                                                  friend) sees it, a page at a time
  *   GET /friends/shares/:friendUserId?company=&q= → a friend's projection, paged, the people they are closest to
@@ -866,12 +866,28 @@ async function preview(ctx: Ctx): Promise<Response> {
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
   // a name, a company or a title: searched over everyone the friend sees, and `total` then counts the matches
   const q = (ctx.url.searchParams.get('q') ?? (typeof b.q === 'string' ? b.q : '')).trim().slice(0, 120);
+  // how close, 0 to 100: a range over everyone the friend sees, and `total` then counts who is in it
+  const bound = (key: 'minScore' | 'maxScore') => {
+    const raw = ctx.url.searchParams.get(key) ?? b[key];
+    const n = raw === undefined || raw === null || raw === '' ? Number.NaN : Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : undefined;
+  };
+  const minScore = bound('minScore');
+  const maxScore = bound('maxScore');
   const side = ownSide(me, mine.mode, mine.domains);
-  const page = await ownerPage(db, me, await modeIds(db, side), { limit, offset, ...(q ? { q } : {}) });
+  const page = await ownerPage(db, me, await modeIds(db, side), {
+    limit,
+    offset,
+    scored: true,
+    ...(q ? { q } : {}),
+    ...(minScore !== undefined ? { minScore } : {}),
+    ...(maxScore !== undefined ? { maxScore } : {}),
+  });
   const out: FriendPreviewResponse = {
     mode: mine.mode,
     companyDomains: mine.domains,
-    shares: page.rows.map(publicShare),
+    // the score is the owner's own to read; a friend's read (publicShare alone) never carries it
+    shares: page.rows.map((r) => ({ ...publicShare(r), score: Number(r.score) })),
     total: page.total,
     nextCursor: limit > 0 && offset + limit < page.total ? `c${offset + limit}` : null,
   };

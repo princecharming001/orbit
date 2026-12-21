@@ -1,15 +1,19 @@
 /**
- * What a Discover card says about someone: up to four lines, each a fact about this one person with its specifics (who
- * could introduce them and when the student last spoke to that friend, where they were before, what they studied, what
- * passed between them). Every line is read from the account or from the person's own LinkedIn headline; a detail that
- * is not on record is left out, never filled in. What is true of anyone the search turns up (a role, a company on the
- * list, a count of mutuals) comes last, and only when there is room.
+ * What a Discover card says about someone: up to three bullets of a few words each, never a sentence ("Berkeley alum",
+ * "Ex-Roblox, Amazon", "6 messages since March", "49 mutuals"). Each is a fact about this one person, read from the
+ * account or from their own LinkedIn headline; a detail that is not on record is left out, never filled in.
+ *
+ * A link that would fit thousands of people is no link: living in the same city is not said, nor working at the same
+ * big company (core isSmallCompany). What is true of anyone the search turns up (a company on the list, a count of
+ * mutuals) comes last, and only when there is room.
  */
 import { looksLikeSchool, normalizeCompany, schoolShort, shortDay, type WhyReason } from '@orbit/core';
 import type { DiscoverCard } from './discoverFeed';
+import { realHow } from './realHow';
 
-const LINES_MAX = 4;
-const FILL_TO = 3;
+const LINES_MAX = 3;
+/** A line longer than this is a sentence: it is left out rather than cut short. */
+const LINE_CHARS = 60;
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const key = (s: string) =>
@@ -17,8 +21,6 @@ const key = (s: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-const list = (xs: string[]) =>
-  xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export interface HeadlineFacts {
@@ -114,170 +116,193 @@ export function headlineFacts(
   return out;
 }
 
-const target = (text: string): string | undefined =>
-  /one of your top target companies/i.test(text)
-    ? 'one of your top targets'
-    : /on your target list/i.test(text)
-      ? 'on your target list'
-      : undefined;
+/** Words any headline has. A phrase made only of these says nothing of this one person ("Founder, Builder & Leader"). */
+const GENERIC = new Set(
+  `a an and at for in of on the to with building builder founder co cofounder leader leadership leading product growth
+  gtm go market operations ops business digital experience strategy strategic marketing sales software engineer
+  engineering developer development design designer data tech technology manager management director head lead
+  senior junior staff intern consultant analyst associate specialist professional student innovation solutions ai ml pm
+  swe apm cs entrepreneur creator writer speaker investor advisor mentor problem solver driven results team teams`.split(
+    /\s+/,
+  ),
+);
+const says = (t: string) =>
+  (t.toLowerCase().match(/[a-z0-9]+/g) ?? []).some((w) => w.length > 1 && !GENERIC.has(w));
 
-/** People both know, led by the tie on record: "Zara works with Elena at Figma (since 2026). Also knows Priya Hassan". */
-function mutualLine(w: WhyReason): string {
-  const names = (w.people ?? []).map((p) => p.name);
-  const total = Math.max(names.length, Number(/^Knows (\d+) people/.exec(w.text)?.[1] ?? 0));
-  if (w.more) {
-    const tie = w.more.replace(/\.$/, '');
-    const others = names.filter((n) => !tie.startsWith(`${n.split(' ')[0]} `));
-    const left = total - 1;
-    if (left <= 0 || !others.length) return tie;
-    return `${tie}. Also knows ${others[0]}${left > 1 ? ` and ${left - 1} more you know` : ''}`;
+/** "Zara Fischer, Priya Hassan +2": two names and how many more. */
+const names = (xs: string[], total = xs.length) => {
+  const two = xs.slice(0, 2);
+  const more = total - two.length;
+  return `${two.join(more > 0 ? ', ' : ' and ')}${more > 0 ? ` +${more}` : ''}`;
+};
+
+const COUNT: Record<string, number> = {
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+};
+
+/** What passed between them, with its number or its day. */
+function historyLine(w: WhyReason): string | undefined {
+  const talk = /^You have written to each other (\w+) times.*? since ([A-Z][a-z]+(?: \d{4})?)/.exec(w.text);
+  if (talk) {
+    const n = COUNT[talk[1]!] ?? Number(talk[1]);
+    const waiting = /the last was their reply/.test(w.text);
+    if (n) return `${n} messages since ${talk[2]}${waiting ? ', your turn' : ''}`;
   }
-  if (!names.length) return clean(w.text);
-  const left = total - 2;
-  return `Knows ${left > 0 ? `${names.slice(0, 2).join(', ')} and ${left} more` : list(names)}, whom you know well`;
+  const met = /^Connected with you on LinkedIn since ([A-Z][a-z]+) (\d{4}), though you have not/.exec(w.text);
+  if (met) return `Connected ${met[1]!.slice(0, 3)} ${met[2]}, never messaged`;
+  return w.short?.replace(/, waiting on you$/, ', your turn');
 }
 
-/** A reason's full sentence as a line: school names as people say them, no advice tacked on, no full stop. */
-function sentenceLine(w: WhyReason, school?: string): string {
-  let t = clean(w.text)
+/** A new job in a few words: "Joined Ramp from Plaid in October". */
+function moveLine(w: WhyReason): string | undefined {
+  const t = clean(w.text)
     .replace(/: a good moment to .*$/i, '')
-    .replace(/one of your top target companies/i, 'one of your top targets')
-    .replace(/^You already know each other/, 'You know each other')
-    .replace(/ is your warmest way in and could introduce you/, ' could introduce you')
-    .replace(
-      /^Connected with you on LinkedIn since (\w+ \d{4}), though you have not written to each other/,
-      'Connected on LinkedIn since $1, never messaged',
-    )
-    .replace(/^Based in (.+), one of the places you want to work/, 'In $1, where you want to work')
-    .replace(/^Based in (.+), where/, 'In $1, where');
-  if (school) t = t.split(school).join(schoolShort(school));
-  return t.replace(/\.$/, '');
+    .replace(/\.$/, '');
+  const moved = /^Moved (?:from (.+?) )?to (.+?) (in [A-Z]\w+(?: \d{4})?|this month|\d+ .+? ago)\b/.exec(t);
+  if (moved && !w.short?.includes('switch'))
+    return `Joined ${moved[2]}${moved[1] ? ` from ${moved[1]}` : ''} ${moved[3]}`;
+  const up = /^Was promoted to (.+?) (?:at .+? )?(in [A-Z]\w+(?: \d{4})?|this month|\d+ .+? ago)\b/.exec(t);
+  if (up) return `Promoted to ${up[1]} ${up[2]}`;
+  const began = /^Started .*?(in [A-Z]\w+(?: \d{4})?|this month|\d+ .+? ago)$/.exec(t);
+  if (began) return `New role ${began[1]}`;
+  return w.short;
 }
 
-/**
- * The card's lines, most telling first. `max` lines at most; a card with little on record says what there is rather
- * than being padded with what is true of everyone.
- */
+/** The school they share: "Berkeley '23, two years ahead". */
+function schoolLine(w: WhyReason, school?: string): string | undefined {
+  const apart = /(\w+ years? (?:ahead|behind))\b/.exec(w.text)?.[1];
+  const major = /same (?:school and )?major as you/.test(w.text) ? 'same major' : undefined;
+  const base = w.short || (school ? `${schoolShort(school)} alum` : undefined);
+  const more = apart ?? major;
+  return base && more ? `${base.replace(/ alum, '/, " '")}, ${more}` : base;
+}
+
+/** The card's lines, most telling first, `max` at most. One with little on record says what there is. */
 export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_MAX): string[] {
   const found = card.kind === 'found';
   const company = found ? card.entry.company : card.person.currentOrganizationRaw;
+  const title = found ? card.role : card.person.currentTitle;
   const school = card.mySchool;
-  const facts = headlineFacts(found ? card.entry.headline : card.person.headline, {
-    company,
-    title: found ? card.role : card.person.currentTitle,
-    school,
-  });
+  const facts = headlineFacts(found ? card.entry.headline : card.person.headline, { company, title, school });
   const lines: string[] = [];
   /** kept for the end: true of many people, said only to fill a card that has little else */
   const last: string[] = [];
   const add = (t: string | undefined, to = lines) => {
     const s = t && clean(t).replace(/\.$/, '');
-    if (!s || lines.includes(s) || last.includes(s)) return;
-    if (/^Previously at /.test(s) && lines.some((l) => /^Previously at /.test(l))) return;
+    if (!s || s.length > LINE_CHARS || lines.includes(s) || last.includes(s)) return;
+    if (/^Ex-/.test(s) && lines.some((l) => /^Ex-/.test(l))) return;
     to.push(s);
   };
 
-  // ---- the way in ----
-  if (found && card.colleague) {
-    const c = card.colleague;
-    const spoke = c.lastAt ? shortDay(c.lastAt, now) : '';
-    // the same employer is all that is known: it does not say the two know each other
-    add(
-      `${c.name ?? c.firstName}, whom you know well, is at ${company ?? 'their company'} too${spoke ? `. You were last in touch ${spoke}` : ''}`,
-    );
-  } else if (!found && card.action === 'intro' && !card.why.some((w) => w.kind === 'warm_path'))
-    add(`${card.introducer?.displayName ?? 'A friend'} could introduce you`);
-
-  const studied = facts.study?.mine;
-  // their class or degree is on record: that line says the school, with the specifics
-  const classLine = card.why.some((w) => w.kind === 'school' && / \(/.test(w.text));
-  for (const w of card.why) {
-    if (w.kind === 'thin' || w.kind === 'search' || w.kind === 'industry') continue;
-    if (w.kind === 'colleague' && found && card.colleague) continue;
-    if (w.kind === 'like') {
-      // only the one that names who it is like
-      if (/who replied to you/.test(w.text)) add(sentenceLine(w));
-      continue;
-    }
-    if (w.kind === 'city') {
-      add(sentenceLine(w), last);
-      continue;
-    }
-    if (w.kind === 'mutuals' && !w.people?.length && /mutual connection/.test(w.text)) {
-      const n = Number(/(\d+)\s+mutual/.exec(w.text)?.[1]);
-      if (n) last.unshift(`${n} LinkedIn connection${n === 1 ? '' : 's'} in common with you`);
-      continue;
-    }
-    if (w.kind === 'mutuals') {
-      add(mutualLine(w));
-      continue;
-    }
-    if (w.kind === 'goal') {
-      const alum = /^Went to /.test(w.text);
-      const on = target(w.text);
-      const since = / since ([A-Z][a-z]+ \d{4})/.exec(w.text)?.[1];
-      if (alum && !studied && !classLine)
-        add(
-          `Went to ${school ? schoolShort(school) : 'your school'} like you${company ? `, now at ${company}` : ''}${on ? `, ${on}` : ''}`,
-        );
-      else if (company && since && !card.why.some((x) => x.kind === 'role_change'))
-        add(`At ${company} since ${since}${on ? `, ${on}` : ''}`);
-      else if (company && on) add(`${company} is ${on}`, last);
-      continue;
-    }
-    if (w.kind === 'school' && studied && !classLine) continue;
-    if (w.kind === 'history' && /from what Orbit has on record/.test(w.text) && !found) {
-      // nothing dated is behind that sentence: say what is on record instead
-      const p = card.person;
-      const met = p.linkedinConnectedOn ? shortDay(p.linkedinConnectedOn, now) : '';
-      const spoke = p.lastInteractionAt ? shortDay(p.lastInteractionAt, now) : '';
-      if (met && spoke && met !== spoke) add(`Connected on LinkedIn ${met}, last in touch ${spoke}`);
-      else if (spoke) add(`Last in touch ${spoke}`);
-      else if (met) add(`Connected on LinkedIn ${met}`);
-      continue;
-    }
-    add(sentenceLine(w, school));
+  // who the student has at a company small enough for them to know each other
+  if (found) {
+    const there = [...(card.colleague ? [card.colleague.name ?? card.colleague.firstName] : [])];
+    const total = there.length + (card.crew?.count ?? 0);
+    there.push(...(card.crew?.names ?? []));
+    if (there.length) add(`${names(there, total)} ${total === 1 ? 'works' : 'work'} there too`);
   }
 
-  // ---- what they say about themselves ----
-  const own: string[] = [];
-  if (facts.study && !(studied && classLine))
-    own.push(
-      facts.study.mine
-        ? `${facts.study.field ? 'Studied' : 'Went to'} ${facts.study.text}, your school too`
-        : `${facts.study.field ? 'Studied' : 'Went to'} ${facts.study.text}`,
-    );
-  if (facts.before.length) own.push(`Previously at ${list(facts.before.slice(0, 3))}`);
-  if (facts.also.length) own.push(`Also on their profile: ${facts.also.slice(0, 2).join(', ')}`);
-  // after the strongest reason, before the rest of them
+  // their own degree or college says the school with more to it than "alum"
+  const studied = facts.study?.mine;
+  const classLine = card.why.some((w) => w.kind === 'school' && / \(/.test(w.text));
+  const alum = () => {
+    if (!studied && !classLine && school) add(`${schoolShort(school)} alum`);
+  };
+  for (const w of card.why) {
+    switch (w.kind) {
+      case 'warm_path': {
+        const how = /^(.+?), who (.+), could introduce you\.?$/.exec(w.text);
+        const real = realHow(how?.[2]);
+        if (how && real) add(`${how[1]} ${real}`);
+        break;
+      }
+      case 'mutuals': {
+        const both = (w.people ?? []).map((p) => p.name);
+        if (!both.length) {
+          const n = Number(/(\d+)\s+mutual/.exec(w.text)?.[1]);
+          if (n) add(`${n} mutual${n === 1 ? '' : 's'}`, last);
+          break;
+        }
+        const total = Math.max(both.length, Number(/^Knows (\d+) people/.exec(w.text)?.[1] ?? 0));
+        if (!w.more) add(`Knows ${names(both, total)}`);
+        else if (realHow(w.more)) add(realHow(w.more));
+        break;
+      }
+      case 'like':
+        // only the one that names who it is like
+        if (/who replied to you/.test(w.text)) add(w.short);
+        break;
+      case 'goal': {
+        if (/^Went to /.test(w.text)) alum();
+        const since = / since ([A-Z][a-z]+ \d{4})/.exec(w.text)?.[1];
+        if (company && since && !card.why.some((x) => x.kind === 'role_change')) add(`There since ${since}`);
+        if (/one of your top target companies/i.test(w.text)) add('Top target company', last);
+        else if (/on your target list/i.test(w.text)) add('Target company', last);
+        else if (/industries on your list/.test(w.text))
+          add(
+            w.short ||
+              `In ${/, in (.+?), one of the industries/.exec(w.text)?.[1] ?? 'an industry you want'}`,
+            last,
+          );
+        else if (/kind of role you|role you want/.test(w.text) && !/^Went to /.test(w.text))
+          add('In the role you want', last);
+        break;
+      }
+      case 'school':
+        if (classLine || !studied) add(schoolLine(w, school));
+        break;
+      case 'history': {
+        if (!/already know each other a little/.test(w.text)) {
+          add(historyLine(w));
+          break;
+        }
+        // "a little" says nothing: the days on record do
+        if (found) break;
+        const p = card.person;
+        if (p.lastInteractionAt) add(`Last in touch ${shortDay(p.lastInteractionAt, now)}`);
+        else if (p.linkedinConnectedOn) add(`Connected ${shortDay(p.linkedinConnectedOn, now)}`);
+        break;
+      }
+      case 'role_change':
+        add(moveLine(w));
+        break;
+      case 'past_employer':
+        add(w.short);
+        break;
+      // the city is on the card, and the rest would fit anyone
+      default:
+        break;
+    }
+  }
+
+  // ---- what they say about themselves, after the strongest reason ----
   const rest = lines.splice(1);
-  for (const o of own) add(o);
+  if (facts.study && !(studied && classLine))
+    add(facts.study.field ? facts.study.text : `${facts.study.text} alum`);
+  if (facts.before.length) add(`Ex-${facts.before.slice(0, 3).join(', ')}`);
   for (const r of rest) add(r);
+  const own = facts.also.find((a) => says(a) && !(title && key(title).includes(key(a))));
+  add(own);
   if (!found)
     for (const p of card.points) {
-      if (p.kind === 'does' && company && p.text.toLowerCase().includes(company.toLowerCase())) continue;
-      // the headline is already read above, in full
-      if (facts.also.length && facts.also.some((a) => key(p.text).includes(key(a)))) continue;
-      if (/^Studied /.test(p.text) && (facts.study || /recruit/i.test(p.text))) continue;
-      // "Overlaps with your experience" says nothing of what overlaps
+      if (own && key(p.text).includes(key(own))) continue;
+      // "Overlaps with your experience" does not say what overlaps
       if (/^overlaps with your experience/i.test(p.text)) continue;
-      if (/ in the role, since /.test(p.text) && lines.some((l) => /^At .+ since /.test(l))) continue;
-      add(p.text);
+      // the job is on the card already, and "3 years in the role" is not why to meet them
+      if (p.kind === 'does') continue;
+      const ex = /^Previously at (.+)$/.exec(p.text)?.[1];
+      if (ex) add(`Ex-${ex.replace(/ and /g, ', ')}`);
+      else if (/^Studied /.test(p.text)) {
+        if (!facts.study && !/recruit/i.test(p.text)) add(p.text.replace(/^Studied /, ''));
+      } else if (p.kind !== 'timing' || !lines.some((l) => /^(?:Joined|Promoted|New role)/.test(l)))
+        if (says(p.text)) add(p.text);
     }
-  // ---- who else the student has there ----
-  if (found && card.crew && company) {
-    const { count, names } = card.crew;
-    const more = count - names.length;
-    add(
-      card.colleague
-        ? `Also there: ${more > 0 ? `${names.join(', ')} and ${more} more` : list(names)}, from your network`
-        : more > 0
-          ? `${count} people in your network are at ${company}, including ${list(names)}`
-          : `${list(names)} from your network ${count === 1 ? 'is' : 'are'} at ${company} too`,
-    );
-  }
-  if (found && card.local && lines.length < FILL_TO)
-    add(`${card.local.name}, whom you know well, is in ${card.local.city} too`);
-  // the general ones fill a card up to three lines, never past that
-  return [...lines.slice(0, max), ...last.slice(0, Math.max(0, Math.min(max, FILL_TO) - lines.length))];
+  return [...lines, ...last].slice(0, max);
 }

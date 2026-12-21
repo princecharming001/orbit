@@ -1,3 +1,4 @@
+import { COMPANY_BANK } from '../text/companyBank';
 import { normalizeCompany } from '../text/normalize';
 
 /**
@@ -166,6 +167,24 @@ add('201-500', ['Linear', 'Sequoia Capital', 'Andreessen Horowitz', 'a16z', 'Ben
 export function knownSizeBucket(name: string | undefined): string | undefined {
   const n = normalizeCompany(name);
   return n ? KNOWN_SIZES[n] : undefined;
+}
+
+const WELL_KNOWN = new Set(COMPANY_BANK.map((c) => normalizeCompany(c.name)));
+/** Written where a company's name goes, by people who share no company. */
+const NO_COMPANY =
+  /\b(?:stealth|self[- ]?employed|freelanc\w*|independent|consultant|startup|unemployed|student|n\/?a)\b/i;
+
+/**
+ * A company small enough that two people there likely know each other: a team of a few hundred at most when its size
+ * is known, else one that is not a household name (the company bank) and that no crowd of the student's network is at.
+ * "Nishita is at Google too" is no way in; "Ritvik is at a 40-person startup too" is.
+ */
+export function isSmallCompany(name: string | undefined, networkCount = 0, sizeBucket?: string): boolean {
+  const n = normalizeCompany(name);
+  if (!n || NO_COMPANY.test(name ?? '')) return false;
+  const b = sizeBucket ?? knownSizeBucket(name);
+  if (b) return ['1-10', '2-10', '11-50', '51-200', '201-500'].includes(b);
+  return !WELL_KNOWN.has(n) && networkCount < 15;
 }
 
 /**

@@ -11,6 +11,7 @@ import type {
   FriendCloseness,
   FriendIntroAsk,
   FriendInvite,
+  FriendPreviewShare,
   FriendShare,
   FriendShareMode,
   FriendSuggestion,
@@ -339,7 +340,7 @@ export interface FakeState {
   friendShareMode: FriendShareMode;
   friendCompanyDomains: string[];
   /** the student's own projection, as a friend would see it (/friends/preview) */
-  ownShares: FriendShare[];
+  ownShares: FriendPreviewShare[];
   /** intros asked of friends and asked by them, both directions */
   friendAsks: FriendIntroAsk[];
   /** what /voice answers; relearnRequests counts /voice/relearn calls */
@@ -1257,9 +1258,17 @@ export function createFakeOrbitApi(
         const domains = f ? f.myCompanyDomains : state.friendCompanyDomains;
         // a name, a company or a title, any part of it, over everyone, like the server
         const q = typeof body.q === 'string' ? body.q.trim().toLowerCase() : '';
-        const rows = ownVisible(state, mode, domains).filter(
-          (r) => !q || [r.displayName, r.company, r.title].some((v) => (v ?? '').toLowerCase().includes(q)),
-        );
+        // and how close, 0 to 100, the score behind the word; the closest first
+        const least = typeof body.minScore === 'number' ? body.minScore : 0;
+        const most = typeof body.maxScore === 'number' ? body.maxScore : 100;
+        const scoreOf = (r: FriendPreviewShare) => r.score ?? { 1: 10, 2: 50, 3: 70 }[r.closeness];
+        const rows = ownVisible(state, mode, domains)
+          .filter(
+            (r) => !q || [r.displayName, r.company, r.title].some((v) => (v ?? '').toLowerCase().includes(q)),
+          )
+          .map((r) => ({ ...r, score: scoreOf(r) }))
+          .filter((r) => r.score >= least && r.score <= most)
+          .sort((x, y) => y.score - x.score);
         // a page at a time, like the server; `limit: 0` is the mode and the count alone
         const limit = typeof body.limit === 'number' ? Math.max(0, Math.min(200, body.limit)) : 200;
         const cursor = typeof body.cursor === 'string' && /^c\d+$/.test(body.cursor) ? body.cursor : '';
@@ -2628,7 +2637,7 @@ function ownVisible(
   state: FakeState,
   mode: FriendShareMode = state.friendShareMode,
   domains: string[] = state.friendCompanyDomains,
-): FriendShare[] {
+): FriendPreviewShare[] {
   if (mode === 'none') return [];
   if (mode === 'companies')
     return state.ownShares.filter((p) => p.companyDomain && domains.includes(p.companyDomain));

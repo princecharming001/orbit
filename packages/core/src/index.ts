@@ -42,7 +42,7 @@ export * from './graph/edges';
 export * from './graph/hopFit';
 export * from './graph/introWeb';
 export * from './graph/layout';
-export { knownSizeBucket } from './graph/orgSize';
+export { isSmallCompany, knownSizeBucket } from './graph/orgSize';
 export * from './graph/paths';
 export * from './graph/ppr';
 export * from './graph/route';

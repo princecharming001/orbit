@@ -142,6 +142,25 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     expect(previews().at(-1)).toEqual({ friendshipId: 'fr_ana', limit: 50 });
     // never an address in what a friend sees
     await expect(panel).not.toContainText('@');
+    // narrowed by how close they are, with both handles, and put back
+    const all = await panel.getByTestId('share-preview-row').count();
+    await panel.getByTestId('closeness-min').fill('60');
+    await expect(panel.getByTestId('closeness-value')).toHaveText('60 to 100');
+    await expect(panel.getByTestId('closeness-reset')).toBeVisible();
+    await expect.poll(async () => panel.getByTestId('share-preview-row').count()).toBeLessThan(all);
+    for (const s of await panel.getByTestId('share-preview-score').allInnerTexts())
+      expect(Number(s)).toBeGreaterThanOrEqual(60);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/closeness.png` });
+    // the low handle can still be dragged by hand when it stands at the far end
+    await panel.getByTestId('closeness-min').fill('100');
+    const track = (await panel.getByTestId('closeness-min').boundingBox())!;
+    await page.mouse.move(track.x + track.width - 9, track.y + track.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(panel.getByTestId('closeness-value')).toHaveText(/^(4[89]|5[012]) to 100$/);
+    await panel.getByTestId('closeness-reset').click();
+    await expect(panel.getByTestId('share-preview-row')).toHaveCount(all);
   });
 
   test('A asks B for the intro: the ask goes to Ana with a blurb, never a note to Dan', async ({ page }) => {

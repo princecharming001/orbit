@@ -1,6 +1,8 @@
 /**
  * "See exactly what Ana sees" (plan 29 §A1): the student's own projection, row for row, as a friend's Map would show
- * it. Name, title, company, school, alum, a closeness word. Never an address, a note or a score: there is none to show.
+ * it. Name, title, company, school, alum, a closeness word. Never an address or a note. The 0 to 100 score behind the
+ * word is the student's own: it narrows the list (the closeness range under the search box, on its own or with a
+ * search) and shows on the rows while it does. No friend is sent it.
  * The rows come a page at a time, the people the student is closest to first, under a search box that says how many
  * people the friend sees and searches all of them on the server. Each row is a name with its LinkedIn mark, a grey line
  * of title, company and school, and how well the student knows them as bars.
@@ -8,13 +10,14 @@
  * It is also where one person is kept out: Hide on a row marks them private (`markPrivate`), which takes them out of
  * what every friend sees at once; the people hidden so far are listed under the rows, each with Show.
  */
-import type { Friend, FriendShare, FriendShareMode, User } from '@orbit/core';
+import type { Friend, FriendPreviewShare, FriendShare, FriendShareMode, User } from '@orbit/core';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import { CLOSENESS_WORDS, markSharedPrivate, previewShares } from '../../engine/friends';
 import { Avatar, Button, Chip, Input, LinkedInMark } from '../../ui';
 import { Bars } from '../../ui/table';
+import { ANY_CLOSENESS, type Closeness, ClosenessRange, isNarrowed, rangeText } from './ClosenessRange';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -24,7 +27,7 @@ const NOT_HERE = 'Orbit is still bringing that person to this device. Try again 
 /** How many rows the panel reads at a time. */
 export const PREVIEW_PAGE = 50;
 
-/** How long the search waits after the last key before it asks the server. */
+/** How long the panel waits after the last key, or the last move of the range, before it asks the server. */
 const SEARCH_WAIT_MS = 250;
 
 /** What the panel says about the rows: who sees how many people, and what of each (read out, not drawn). */
@@ -38,6 +41,19 @@ export function previewPlaceholder(who: string, total: number): string {
   return `Search the ${total.toLocaleString('en-US')} ${total === 1 ? 'person' : 'people'} ${who} sees`;
 }
 
+/** What the server is asked for: the words, and the range when it is not all of 0 to 100. */
+const askFor = (q: string, range: Closeness) => ({
+  ...(q ? { q } : {}),
+  ...(isNarrowed(range) ? { minScore: range[0], maxScore: range[1] } : {}),
+});
+
+/** Nobody matches: the words, the range, or both, said back. */
+export function previewNone(who: string, q: string, range: Closeness): string {
+  const at = isNarrowed(range) ? `closeness ${rangeText(range)}` : '';
+  if (!q) return `No one ${who} sees has ${at}.`;
+  return `No one ${who} sees matches “${q}”${at ? ` with ${at}` : ''}.`;
+}
+
 /** Closeness 1 to 3 as bars out of four: knows is two, knows well three, close all four. */
 const BAR_LEVEL: Record<FriendShare['closeness'], number> = { 1: 2, 2: 3, 3: 4 };
 
@@ -46,12 +62,15 @@ export function SharePreview({
   shares,
   total,
   friendFirst,
+  scores,
   onHide,
 }: {
   mode: FriendShareMode;
-  shares: FriendShare[];
+  shares: FriendPreviewShare[];
   total: number;
   friendFirst?: string;
+  /** each row's 0 to 100 score beside its bars, while the closeness range is what is being narrowed */
+  scores?: boolean;
   /** keep one person out of what friends see */
   onHide?: (s: FriendShare) => void;
 }) {
@@ -92,6 +111,14 @@ export function SharePreview({
                   )}
                 </div>
                 {s.isAlumni && <Chip>Alum</Chip>}
+                {scores && s.score !== undefined && (
+                  <span
+                    className="shrink-0 text-[12.5px] tabular-nums text-ink-3"
+                    data-testid="share-preview-score"
+                  >
+                    {s.score}
+                  </span>
+                )}
                 <Bars
                   level={BAR_LEVEL[s.closeness]}
                   label={`How well you know them: ${word}`}
@@ -124,7 +151,7 @@ export function SharePreview({
 export function FriendSharePreview({ user, friend }: { user: User; friend: Friend }) {
   const [state, setState] = useState<{
     mode: FriendShareMode;
-    shares: FriendShare[];
+    shares: FriendPreviewShare[];
     total: number;
     next: string | null;
   }>();
@@ -134,22 +161,29 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
   const [more, setMore] = useState(false);
   // what is typed, and what the server was last asked for (a moment after the last key)
   const [typed, setTyped] = useState('');
-  const [asked, setAsked] = useState('');
+  const [range, setRange] = useState<Closeness>(ANY_CLOSENESS);
+  const [asked, setAsked] = useState<{ q: string; range: Closeness }>({ q: '', range: ANY_CLOSENESS });
   const ask = useRef(0);
   // the people kept out of what friends see: read once when the panel opens, then kept in step with Hide and Show
   const [hidden, setHidden] = useState<{ id: string; name: string }[]>([]);
   const first = friend.name.split(' ')[0]!;
   useEffect(() => {
-    const t = setTimeout(() => setAsked(typed.trim()), SEARCH_WAIT_MS);
+    const t = setTimeout(() => {
+      const q = typed.trim();
+      // the same question again (a space typed, a handle put back) is not asked twice
+      setAsked((cur) =>
+        cur.q === q && cur.range[0] === range[0] && cur.range[1] === range[1] ? cur : { q, range },
+      );
+    }, SEARCH_WAIT_MS);
     return () => clearTimeout(t);
-  }, [typed]);
+  }, [typed, range]);
   useEffect(() => {
     let live = true;
     const n = ++ask.current;
     setFailed(undefined);
     void previewShares(user, friend.friendshipId, {
       limit: PREVIEW_PAGE,
-      ...(asked ? { q: asked } : {}),
+      ...askFor(asked.q, asked.range),
     }).then((r) => {
       // only the answer to the latest question lands: an earlier one that comes back late is dropped
       if (!live || n !== ask.current) return;
@@ -160,7 +194,7 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
         total: r.value.total,
         next: r.value.nextCursor ?? null,
       });
-      if (!asked) setAll(r.value.total);
+      if (!asked.q && !isNarrowed(asked.range)) setAll(r.value.total);
     });
     return () => {
       live = false;
@@ -169,7 +203,8 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
   useEffect(() => {
     let live = true;
     setTyped('');
-    setAsked('');
+    setRange(ANY_CLOSENESS);
+    setAsked({ q: '', range: ANY_CLOSENESS });
     setState(undefined);
     void db.people
       .where('userId')
@@ -203,7 +238,7 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
     const r = await previewShares(user, friend.friendshipId, {
       limit: PREVIEW_PAGE,
       cursor: state.next,
-      ...(asked ? { q: asked } : {}),
+      ...askFor(asked.q, asked.range),
     });
     setMore(false);
     if (n !== ask.current) return;
@@ -240,7 +275,8 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
     if (!(await markSharedPrivate(user, id, false))) return;
     setHidden((h) => h.filter((x) => x.id !== id));
   };
-  const searching = !!asked;
+  const narrowed = isNarrowed(asked.range);
+  const searching = !!asked.q || narrowed;
   return (
     <div className="space-y-3">
       {state.mode !== 'none' && all > 0 && (
@@ -263,6 +299,25 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
           />
         </div>
       )}
+      {state.mode !== 'none' && all > 0 && <ClosenessRange value={range} onChange={setRange} />}
+      {(narrowed || (searching && state.shares.length > 0)) && (
+        <div className="flex items-center justify-between gap-3 text-[12.5px] text-ink-3">
+          <span aria-live="polite" data-testid="share-preview-count">
+            {state.total > 0 &&
+              `${state.total.toLocaleString('en-US')} ${state.total === 1 ? 'person' : 'people'}`}
+          </span>
+          {narrowed && (
+            <button
+              type="button"
+              className={`shrink-0 text-ink-2 hover:text-ink hover:underline underline-offset-2 ${TAP}`}
+              onClick={() => setRange(ANY_CLOSENESS)}
+              data-testid="closeness-reset"
+            >
+              Any closeness
+            </button>
+          )}
+        </div>
+      )}
       {failed && (
         <p className="text-[13px] text-bad" data-testid="share-preview-failed">
           {failed}
@@ -273,7 +328,7 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
       )}
       {searching && state.shares.length === 0 && (
         <p className="text-[13px] text-ink-3 py-2" data-testid="share-preview-none">
-          No one {first} sees matches “{asked}”.
+          {previewNone(first, asked.q, asked.range)}
         </p>
       )}
       <SharePreview
@@ -281,6 +336,7 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
         shares={state.shares}
         total={state.total}
         friendFirst={first}
+        scores={narrowed}
         onHide={(s) => void hide(s)}
       />
       {state.next && (
