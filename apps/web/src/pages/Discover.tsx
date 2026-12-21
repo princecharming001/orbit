@@ -540,11 +540,13 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     });
   const connect = async () => {
     setConnecting(true);
+    // before connecting, never after: the first people can be in by the time it answers, and a flag cleared then stayed
+    // cleared, so reaching the end of the feed loaded nobody until the page was opened again
+    firstLoad.current = false;
     try {
       const r = await connectLinkedInLive(user);
       if (r.ok) {
         toast.push({ text: 'LinkedIn connected. Finding people for you…', tone: 'good' });
-        firstLoad.current = false;
       } else toast.push({ text: r.message, tone: r.reason === 'cancelled' ? undefined : 'bad', ttl: 8000 });
     } finally {
       setConnecting(false);
