@@ -7,7 +7,7 @@
  */
 import type { FriendShare, SchoolGroup, SchoolGroupMember, SchoolGroupSlug, User } from '@orbit/core';
 import { BadgeCheck, Check, Eye, Link2, Search, UserPlus } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import hustlersMark from '../../assets/groups/hustlers.png';
 import { groupMembers } from '../../engine/friends';
 import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton } from '../../ui';
@@ -120,13 +120,69 @@ export function Crest({ slug, size = 48 }: { slug: SchoolGroupSlug; size?: numbe
 function FaceStack({ faces }: { faces: SchoolGroup['faces'] }) {
   if (!faces.length) return null;
   return (
-    <span className="flex -space-x-1.5" aria-hidden>
-      {faces.slice(0, 5).map((f) => (
+    <span className="flex shrink-0 -space-x-1" aria-hidden>
+      {faces.slice(0, 3).map((f) => (
         <span key={f.userId} className="rounded-full ring-2 ring-canvas">
-          <Avatar name={f.name} src={f.avatarUrl ?? undefined} size={24} lazy />
+          <Avatar name={f.name} src={f.avatarUrl ?? undefined} size={20} lazy />
         </span>
       ))}
     </span>
+  );
+}
+
+/** Where each group's dots sit on the rings of its picture: ring, angle in degrees, size. */
+const ORBITS: Record<SchoolGroupSlug, [ring: number, angle: number, size: number][]> = {
+  berkeley: [
+    [0, 205, 3.5],
+    [1, 338, 5],
+    [1, 158, 3],
+    [2, 24, 3.5],
+    [2, 196, 5],
+  ],
+  stanford: [
+    [0, 335, 3.5],
+    [1, 200, 5],
+    [1, 20, 3],
+    [2, 162, 3.5],
+    [2, 346, 5],
+  ],
+  hustlers: [
+    [0, 25, 3.5],
+    [1, 166, 5],
+    [1, 322, 3],
+    [2, 206, 3.5],
+    [2, 14, 5],
+  ],
+};
+const RINGS = [46, 74, 104, 138];
+
+/** The picture on a wide card: the group's mark with people circling it, all in the group's own colour. */
+function Rings({ slug }: { slug: SchoolGroupSlug }) {
+  return (
+    <svg
+      viewBox="-120 -52 240 104"
+      preserveAspectRatio="xMidYMid slice"
+      className="absolute inset-0 hidden h-full w-full @xl:block"
+      aria-hidden
+    >
+      {RINGS.map((r, i) => (
+        <circle key={r} r={r} fill="none" stroke="currentColor" strokeOpacity={0.2 - i * 0.04} />
+      ))}
+      {ORBITS[slug].map(([ring, angle, size]) => {
+        const a = (angle * Math.PI) / 180;
+        const r = RINGS[ring]!;
+        return (
+          <circle
+            key={`${ring}:${angle}`}
+            cx={r * Math.cos(a)}
+            cy={r * Math.sin(a)}
+            r={size}
+            fill="currentColor"
+            fillOpacity={0.55 - ring * 0.12}
+          />
+        );
+      })}
+    </svg>
   );
 }
 
@@ -137,6 +193,10 @@ export interface GroupProblem {
   code?: string;
 }
 
+/**
+ * One group. Wide: a white card with a picture set into its top (the mark, and people circling it), the name and who
+ * is in under it, and one button across the foot. Narrow: one row, the mark on the left and the button on the right.
+ */
 function SchoolCard({
   group,
   problem,
@@ -152,111 +212,108 @@ function SchoolCard({
   const faces = facesLine(group);
   return (
     <li
-      className={cx(
-        'relative min-w-0 overflow-hidden rounded-[12px] border bg-canvas transition-[border-color,box-shadow]',
-        group.joined
-          ? 'border-line hover:shadow-[0_2px_12px_rgba(0,0,0,0.05)]'
-          : 'border-line-2 hover:border-line hover:shadow-[0_2px_12px_rgba(0,0,0,0.04)]',
-      )}
-      style={{ '--school': look.field } as CSSProperties}
+      className="flex min-w-0 flex-wrap items-center gap-x-3 rounded-[16px] border border-line-2 bg-canvas p-3 transition-[border-color,box-shadow] duration-200 hover:border-line hover:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.12)] @xl:flex-col @xl:flex-nowrap @xl:items-stretch @xl:p-1.5"
       data-testid="group-card"
       data-group={group.slug}
       data-joined={group.joined ? 'true' : 'false'}
     >
-      {/* the school's colour, as light in the corner behind its letter */}
-      <span
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--school) 9%, transparent), transparent 58%)',
-        }}
-        aria-hidden
-      />
-      <div className="relative p-4">
-        <div className="flex items-center gap-3.5">
-          <Crest slug={group.slug} />
-          <div className="min-w-0 flex-1">
-            <h3 className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug">
-              <span className="min-w-0 [overflow-wrap:anywhere]">{group.name}</span>
-              {group.joined && (
-                <span
-                  className="check-pop inline-flex shrink-0 items-center justify-center rounded-full bg-good text-white"
-                  style={{ width: 16, height: 16 }}
-                  title="You are in this group"
-                  data-testid="group-joined-mark"
-                >
-                  <Check size={11} strokeWidth={3} aria-hidden />
-                  <span className="sr-only">Joined</span>
-                </span>
-              )}
-            </h3>
-            <p
-              className="text-[13px] leading-snug text-ink-2"
-              title={groupLine(group)}
-              data-testid="group-line"
+      <div
+        className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] @xl:h-[104px] @xl:bg-[color-mix(in_srgb,currentColor_7%,white)]"
+        style={{ color: look.field }}
+      >
+        <Rings slug={group.slug} />
+        <span className="relative inline-flex rounded-[14px] @xl:ring-[3px] @xl:ring-white @xl:shadow-[0_6px_16px_-4px_rgba(0,0,0,0.18)]">
+          <Crest slug={group.slug} size={48} />
+        </span>
+      </div>
+      <div className="min-w-0 flex-1 @xl:px-2.5 @xl:pt-3">
+        <h3 className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug tracking-[-0.01em]">
+          <span className="min-w-0 [overflow-wrap:anywhere]">{group.name}</span>
+          {group.joined && (
+            <span
+              className="check-pop inline-flex shrink-0 items-center justify-center rounded-full bg-good text-white"
+              style={{ width: 15, height: 15 }}
+              title="You are in this group"
+              data-testid="group-joined-mark"
             >
-              {cardLine(group)}
-            </p>
-          </div>
-          {group.joined ? (
-            <Button
-              variant="secondary"
-              className={cx('shrink-0', TAP)}
-              onClick={() => onOpen(group)}
-              data-testid="group-open"
-            >
-              Open
-            </Button>
-          ) : (
-            <Button
-              variant={group.yours ? 'primary' : 'secondary'}
-              className={cx('shrink-0', TAP)}
-              onClick={() => onJoin(group)}
-              data-testid="group-join"
-            >
-              Join
-            </Button>
-          )}
-        </div>
-        {/* one line under every card, so two cards side by side keep the same shape: who is in, or who it is for */}
-        <div className="mt-3 flex min-h-7 items-center gap-2.5 min-w-0">
-          {faces ? (
-            <span className="flex min-w-0 items-center gap-2.5" data-testid="group-faces">
-              <FaceStack faces={group.faces} />
-              <span className="min-w-0 truncate text-[12.5px] text-ink-3">{faces}</span>
-            </span>
-          ) : (
-            <span className="min-w-0 text-[12.5px] text-ink-3" data-testid="group-for">
-              {group.open ? 'Open to anyone on Orbit' : `For ${group.short} students and alumni`}
+              <Check size={10} strokeWidth={3} aria-hidden />
+              <span className="sr-only">Joined</span>
             </span>
           )}
-        </div>
-        {problem && !group.joined && (
-          <div
-            className="mt-3 rounded-[8px] bg-warn-soft px-3 py-2.5 text-[12.5px] leading-snug text-ink"
-            role="alert"
-            data-testid="group-problem"
+        </h3>
+        <p
+          className="mt-0.5 text-[13px] leading-snug text-ink-2"
+          title={groupLine(group)}
+          data-testid="group-line"
+        >
+          {cardLine(group)}
+        </p>
+        {/* one quiet line on every card, so cards side by side keep the same shape: who is in, or who it is for */}
+        {faces ? (
+          <span
+            className="mt-1.5 flex min-h-5 min-w-0 items-center gap-2 text-[12.5px] leading-snug text-ink-3"
+            data-testid="group-faces"
           >
-            {problem.message}
-            <span className="mt-2 flex items-center gap-2">
-              {problem.code === 'unchecked' ? (
-                <Button size="sm" variant="secondary" className={TAP} onClick={() => onJoin(group)}>
-                  Try again
-                </Button>
-              ) : (
-                <ButtonLink
-                  to="/settings/integrations"
-                  size="sm"
-                  className={TAP}
-                  data-testid="group-problem-settings"
-                >
-                  Open Settings
-                </ButtonLink>
-              )}
+            <FaceStack faces={group.faces} />
+            <span className="min-w-0 truncate" title={faces}>
+              {faces}
             </span>
-          </div>
+          </span>
+        ) : (
+          <span
+            className="mt-1.5 flex min-h-5 items-center text-[12px] leading-snug text-ink-3 @xl:text-[12.5px]"
+            data-testid="group-for"
+          >
+            {group.open ? 'Open to anyone on Orbit' : `For ${group.short} students and alumni`}
+          </span>
         )}
       </div>
+      <div className="shrink-0 @xl:mt-auto @xl:px-2.5 @xl:pb-2.5 @xl:pt-3.5">
+        {group.joined ? (
+          <Button
+            variant="subtle"
+            className={cx('rounded-[9px]! @xl:w-full', TAP)}
+            onClick={() => onOpen(group)}
+            data-testid="group-open"
+          >
+            Open
+          </Button>
+        ) : (
+          <Button
+            variant={group.yours ? 'primary' : 'secondary'}
+            className={cx('rounded-[9px]! @xl:w-full', TAP)}
+            onClick={() => onJoin(group)}
+            data-testid="group-join"
+          >
+            Join
+          </Button>
+        )}
+      </div>
+      {problem && !group.joined && (
+        <div
+          className="mt-3 basis-full rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] leading-snug text-ink @xl:mt-0 @xl:basis-auto"
+          role="alert"
+          data-testid="group-problem"
+        >
+          {problem.message}
+          <span className="mt-2 flex items-center gap-2">
+            {problem.code === 'unchecked' ? (
+              <Button size="sm" variant="secondary" className={TAP} onClick={() => onJoin(group)}>
+                Try again
+              </Button>
+            ) : (
+              <ButtonLink
+                to="/settings/integrations"
+                size="sm"
+                className={TAP}
+                data-testid="group-problem-settings"
+              >
+                Open Settings
+              </ButtonLink>
+            )}
+          </span>
+        </div>
+      )}
     </li>
   );
 }
@@ -276,21 +333,22 @@ export function SchoolsSection({
 }) {
   if (groups && !groups.length) return null;
   return (
-    <section data-testid="friends-groups" id="friends-groups" className="scroll-mt-6">
+    <section data-testid="friends-groups" id="friends-groups" className="@container scroll-mt-6">
       <div className="mb-3">
         <h2 className="text-[16px] font-semibold">Groups</h2>
         <p className="text-[13px] text-ink-3">Members pool who they know, so everyone finds more intros.</p>
       </div>
       {groups ? (
-        <ul className="grid grid-cols-1 items-start gap-3 @2xl:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
           {groups.map((g) => (
             <SchoolCard key={g.slug} group={g} problem={problems[g.slug]} onJoin={onJoin} onOpen={onOpen} />
           ))}
         </ul>
       ) : (
-        <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2" data-testid="friends-groups-loading">
-          <Skeleton className="h-[122px] rounded-[12px]" />
-          <Skeleton className="h-[122px] rounded-[12px]" />
+        <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3" data-testid="friends-groups-loading">
+          <Skeleton className="h-[86px] rounded-[16px] @xl:h-[254px]" />
+          <Skeleton className="h-[86px] rounded-[16px] @xl:h-[254px]" />
+          <Skeleton className="h-[86px] rounded-[16px] @xl:h-[254px]" />
         </div>
       )}
     </section>

@@ -509,7 +509,11 @@ export async function whyForRecommendation(
 }
 
 /** The points for one person beyond the reasons, strongest first, without repeats. */
-export function personPoints(person: Person, rec: Recommendation, ctx: PointContext): PersonPoint[] {
+export function personPoints(
+  person: Person,
+  rec: Pick<Recommendation, 'reasons'>,
+  ctx: PointContext,
+): PersonPoint[] {
   const out: PersonPoint[] = [];
   const add = (kind: PointKind, text: string | undefined) => {
     if (!text) return;

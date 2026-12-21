@@ -11,10 +11,16 @@ export function Tooltip({
   text,
   children,
   className,
+  off,
+  under,
 }: {
   text: string;
   children: ReactNode;
   className?: string;
+  /** nothing to add to what the target shows: no bubble */
+  off?: boolean;
+  /** a selector for the card around the target: the bubble goes under that card, so it covers nothing on it */
+  under?: string;
 }) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
@@ -33,10 +39,19 @@ export function Tooltip({
     const w = bubble.current?.offsetWidth ?? 0;
     const h = bubble.current?.offsetHeight ?? 0;
     const pad = 8;
+    const card = under ? anchor.current.closest(under)?.getBoundingClientRect() : undefined;
+    if (card) {
+      const below = card.bottom + 6 + h + pad <= window.innerHeight;
+      setAt({
+        left: Math.min(Math.max(pad, card.left), window.innerWidth - w - pad),
+        top: below ? card.bottom + 6 : card.top - h - 6,
+      });
+      return;
+    }
     const left = Math.min(Math.max(pad, r.left + r.width / 2 - w / 2), window.innerWidth - w - pad);
     const top = r.top - h - 6 < pad ? r.bottom + 6 : r.top - h - 6;
     setAt({ left, top });
-  }, [open]);
+  }, [open, under]);
   useEffect(() => {
     if (!open) return;
     const off = () => hide();
@@ -64,6 +79,7 @@ export function Tooltip({
     >
       {children}
       {open &&
+        !off &&
         createPortal(
           <span
             ref={bubble}

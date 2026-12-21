@@ -3,11 +3,13 @@
  * on which channel and about what ("Email Isa about product roles at Stealth Startup"). The check opens exactly that
  * message to review (or drafts the intro ask), the X puts that one action away, with Undo. Nothing is sent from here.
  */
-import type { NextAction, NextActionKind, Person } from '@orbit/core';
+import type { NextAction, NextActionKind, Person, User } from '@orbit/core';
 import { type Mail, MessageSquare, Reply, UserPlus } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import type { StripBullet } from '../engine/careerFeed';
 import { actionTarget, dismissAction, undoDismissAction } from '../engine/nextActions';
+import { loadStepBullets } from '../engine/stepBullets';
 import { useSession } from '../state/session';
 import { useToast } from '../ui';
 import { ConnectDoIt } from './ConnectDoIt';
@@ -49,27 +51,31 @@ export function shortAction(a: NextAction, _p?: unknown): string {
   }
 }
 
-/** The topic as a short bullet: "Product roles at Stripe", with no "about". */
-const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-
 /**
- * Why now, in two or three short bullets that say different things: the reason first, then what it is about or the
- * way it goes (who an intro goes through, the channel, when the last message went).
+ * Why each person, read from what Orbit holds about them (engine/stepBullets.ts). Read again when the list of actions
+ * changes or one of the people does (their jobs or school come in after they are added), not on every write.
  */
-export function actionBullets(a: NextAction): string[] {
-  const out: string[] = [];
-  const via = /^Ask (.+?) to introduce you to /.exec(a.label)?.[1];
-  if (a.kind === 'intro_ask') out.push(via ? `Intro through ${via}` : 'Intro through a friend');
-  else out.push(a.reason);
-  if (a.kind === 'follow_up') {
-    const sent = /on your (.+?) (LinkedIn message|email)$/.exec(a.label);
-    if (sent) out.push(`Sent ${sent[1]} on ${sent[2] === 'email' ? 'email' : 'LinkedIn'}`);
-  } else {
-    if (a.topic) out.push(cap(a.topic));
-    if (a.kind === 'email') out.push('By email');
-    else if (a.kind === 'linkedin_message') out.push('On LinkedIn');
-  }
-  return [...new Set(out.filter(Boolean))].slice(0, 3);
+function useStepBullets(
+  user: User | undefined,
+  actions: readonly NextAction[],
+  byId: Map<string, Person>,
+): Map<string, StripBullet[]> | undefined {
+  const [bullets, setBullets] = useState<Map<string, StripBullet[]>>();
+  const now = useRef(actions);
+  now.current = actions;
+  const key = actions.map((a) => `${a.key}@${byId.get(a.personId)?.updatedAt ?? ''}`).join(' ');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` stands for the actions and their people
+  useEffect(() => {
+    if (!user) return;
+    let live = true;
+    void loadStepBullets(user, now.current)
+      .then((m) => live && setBullets(m))
+      .catch(() => live && setBullets((cur) => cur ?? new Map()));
+    return () => {
+      live = false;
+    };
+  }, [user?.id, key]);
+  return bullets;
 }
 
 export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId: Map<string, Person> }) {
@@ -79,6 +85,7 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
   const [busy, setBusy] = useState<string>();
   // a connection request done on its tile stays up a few seconds after the list drops it, to say what happened
   const [held, setHeld] = useState<Map<string, { action: NextAction; at: number }>>(new Map());
+  const why = useStepBullets(user ?? undefined, actions, byId);
   // after the exact actions, people worth meeting for the student's career, as far as the strip is scrolled
   const career = useCareerFeed(user ?? undefined);
   if (!user) return null;
@@ -114,7 +121,7 @@ export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId
       action: shortAction(a),
       actionFull: a.label,
       icon: <Icon size={13} aria-hidden />,
-      bullets: actionBullets(a),
+      bullets: why?.get(a.key),
       busy: busy === a.key,
       onDo: async () => {
         setBusy(a.key);

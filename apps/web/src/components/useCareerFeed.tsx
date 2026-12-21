@@ -191,7 +191,10 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
           bullets: [
             ...(c.action === 'intro'
               ? [
-                  `Via ${(c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName) ?? 'a friend'}`,
+                  {
+                    text: `Via ${(c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName) ?? 'a friend'}`,
+                    full: c.why.find((w) => w.kind === 'warm_path' || w.kind === 'colleague')?.text,
+                  },
                 ]
               : []),
             ...reasonBullets(c),

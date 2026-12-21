@@ -3,9 +3,10 @@
  * from the same place Discover reads (discoverView), a few at a time as the strip is scrolled to its end. It asks for
  * more people only when the ones in hand are shown, and says plainly when there are no more for today.
  */
-import { cleanName } from '@orbit/core';
+import { cleanName, type Person } from '@orbit/core';
 import { clipWords } from '../data/clip';
 import type { DiscoverCard, DiscoverView, LoadMoreOutcome } from './discoverFeed';
+import type { PersonPoint } from './personPoints';
 
 /** How many more tiles each step to the end of the strip adds. */
 export const FEED_STEP = 4;
@@ -72,11 +73,55 @@ const LIST_TAIL = /,?\s*(on your list|on your target list|a top target|in your f
  * restating the company or title the tile already shows. A person with nothing specific gets no bullets at all, not a
  * filler line.
  */
-export function reasonBullets(c: DiscoverCard): string[] {
-  return whyBullets(c.why, c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw, {
-    max: 3,
-    clip: 34,
-  });
+export function reasonBullets(c: DiscoverCard): StripBullet[] {
+  const out = whyLines(
+    c.why.filter(tellsMore),
+    c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw,
+    {
+      max: 3,
+      counts: true,
+    },
+  );
+  // what else Orbit knows about someone in the network fills the room left (where they were before, their topics)
+  if (c.kind === 'network') addPoints(out, c.points, c.person);
+  return out;
+}
+
+/**
+ * Whether a reason is worth one of a tile's three lines. Two are not: where they work and since when (the tile's own
+ * line says where), and the year they connected on LinkedIn.
+ */
+export function tellsMore(w: DiscoverCard['why'][number]): boolean {
+  if (w.kind === 'goal') return !/^at /i.test(w.short ?? '');
+  return !(w.kind === 'history' && /^connected since/i.test(w.short ?? ''));
+}
+
+/** One bullet: a few words on the tile, and the whole sentence behind them, shown on hover. */
+export interface StripBullet {
+  text: string;
+  /** left out when the words on the tile are all there is */
+  full?: string;
+}
+
+/** Fills up to `max` bullets from the points about a person, without what their line on the tile already says. */
+export function addPoints(
+  out: StripBullet[],
+  points: readonly PersonPoint[],
+  person: Pick<Person, 'currentOrganizationRaw'>,
+  max = 3,
+): void {
+  const at = person.currentOrganizationRaw?.trim().toLowerCase();
+  for (const p of points) {
+    if (out.length >= max) return;
+    if (at && p.kind === 'does' && p.text.toLowerCase().endsWith(` at ${at}`)) continue;
+    if (!out.some((b) => b.text === p.text)) out.push({ text: p.text });
+  }
+}
+
+/** The words on the tile with the sentence behind them, when it says more. */
+function bulletOf(text: string, sentence?: string): StripBullet {
+  const full = sentence?.replace(/\s+/g, ' ').trim();
+  return full && full.replace(/[.]$/, '') !== text ? { text, full } : { text };
 }
 
 /** A count of LinkedIn mutuals with no names: true of nearly everyone, so no reason of its own. */
@@ -91,19 +136,28 @@ export function whyBullets(
   employer: string | null | undefined,
   { max = 4, clip = 52, counts = false }: { max?: number; clip?: number; counts?: boolean } = {},
 ): string[] {
+  return whyLines(why, employer, { max, counts, clip }).map((b) => b.text);
+}
+
+/** `whyBullets` with the whole sentence behind each one. Not cut to a length unless `clip` says so. */
+export function whyLines(
+  why: DiscoverCard['why'],
+  employer: string | null | undefined,
+  { max = 4, clip, counts = false }: { max?: number; clip?: number; counts?: boolean } = {},
+): StripBullet[] {
   const company = employer?.trim().toLowerCase();
-  const out: string[] = [];
-  let city: string | undefined;
-  let mutual: string | undefined;
+  const out: StripBullet[] = [];
+  let city: StripBullet | undefined;
+  let mutual: StripBullet | undefined;
   // the company they work at, when it is on the student's list: the one reason some people have, kept only when little else is known
-  let weak: string | undefined;
+  let weak: StripBullet | undefined;
   for (const w of why) {
     if (FILLER_KINDS.has(w.kind)) continue;
     // an empty short: true of anyone the search turns up; a count of mutuals with no names says nothing of this one
     if (w.short === '' || (w.kind === 'mutuals' && !w.short)) {
       // on a full card only, and only to fill it: how many people they share on LinkedIn, when no names are known
       const n = Number(/(\d+)\s+mutual/.exec(w.text)?.[1]);
-      if (counts && n > 1) mutual ??= `${n} mutual connections`;
+      if (counts && n > 1) mutual ??= bulletOf(`${n} mutual connections`, w.text);
       continue;
     }
     let b =
@@ -122,18 +176,18 @@ export function whyBullets(
       company &&
       new RegExp(`^(works )?at ${company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(b)
     ) {
-      weak ??= clipWords(whole, clip);
+      weak ??= bulletOf(clip ? clipWords(whole, clip) : whole, w.text);
       continue;
     }
-    const clipped = clipWords(b, clip);
+    const line = bulletOf(clip ? clipWords(b, clip) : b, w.text);
     if (w.kind === 'city') {
-      city ??= clipped;
+      city ??= line;
       continue;
     }
-    if (!out.includes(clipped)) out.push(clipped);
+    if (!out.some((x) => x.text === line.text)) out.push(line);
     if (out.length === max) break;
   }
-  if (counts && weak && out.length < 2 && !out.includes(weak)) out.unshift(weak);
+  if (counts && weak && out.length < 2) out.unshift(weak);
   if (mutual && out.length < Math.min(max, 3)) out.push(mutual);
   if (city && out.length < Math.min(max, 3)) out.push(city);
   return out;

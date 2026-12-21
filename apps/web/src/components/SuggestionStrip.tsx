@@ -14,7 +14,9 @@ import { Check, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { Link } from 'react-router-dom';
+import type { StripBullet } from '../engine/careerFeed';
 import { Avatar, cx, Spinner } from '../ui';
+import { Tooltip } from '../ui/Tooltip';
 
 /** Who a tile is about: someone in Orbit, or a new person from LinkedIn (then `href` is their profile). */
 export type StripPerson = Pick<Person, 'id' | 'displayName' | 'firstName' | 'photoUrl'>;
@@ -35,8 +37,11 @@ export interface StripItem {
   icon?: ReactNode;
   /** why now, at the foot on the left ("Added today", "No reply in 6 business days") */
   note?: string;
-  /** why now, as two or three short bullets (each a few words, none repeating the person's line above) */
-  bullets?: string[];
+  /**
+   * why now, as two or three short bullets (each a few words, none repeating the person's line above); hovering one
+   * shows the whole sentence behind it
+   */
+  bullets?: StripBullet[];
   /** what the check does, said to a screen reader and on hover; the action's words by default */
   doLabel?: string;
   onDo: () => void;
@@ -224,21 +229,19 @@ export function TileBody({
         )}
       </div>
       {!done && (
-        <div className="min-w-0" title={full}>
-          <p className="flex items-start gap-1.5 text-[13px] leading-snug" data-testid="strip-action">
+        <div className="min-w-0">
+          <p
+            className="flex items-start gap-1.5 text-[13px] leading-snug"
+            title={full}
+            data-testid="strip-action"
+          >
             {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
             <span className="line-clamp-2">{it.action}</span>
           </p>
           {it.bullets?.length ? (
             <ul className="mt-1 space-y-0.5 text-[12px] leading-snug text-ink-3" data-testid="strip-note">
               {it.bullets.slice(0, 3).map((b) => (
-                <li key={b} className="flex items-baseline gap-1.5 min-w-0">
-                  <span
-                    className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70"
-                    aria-hidden
-                  />
-                  <span className="min-w-0 truncate">{b}</span>
-                </li>
+                <Bullet key={b.text} b={b} />
               ))}
             </ul>
           ) : (
@@ -252,6 +255,39 @@ export function TileBody({
       )}
       {status}
     </>
+  );
+}
+
+/**
+ * One reason: a line cut to the tile's width, and the whole of it in a tooltip on hover when there is more to read. A
+ * touch screen has no hover, so there it wraps instead of being cut.
+ */
+function Bullet({ b }: { b: StripBullet }) {
+  const words = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  const line = (
+    <span ref={words} className="block min-w-0 truncate pointer-coarse:whitespace-normal">
+      {b.text}
+    </span>
+  );
+  return (
+    <li
+      className="flex min-w-0 items-baseline gap-1.5"
+      onPointerEnter={() => {
+        const el = words.current;
+        setCut(!!el && el.scrollWidth > el.clientWidth);
+      }}
+    >
+      <span className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70" aria-hidden />
+      <Tooltip
+        text={b.full ?? b.text}
+        off={!b.full && !cut}
+        under='[data-testid="strip-card"]'
+        className="block min-w-0 flex-1"
+      >
+        {line}
+      </Tooltip>
+    </li>
   );
 }
 
