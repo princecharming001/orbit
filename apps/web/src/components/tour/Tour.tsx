@@ -2,8 +2,8 @@
  * The guided tour: a welcome card, then one stop per tab with the tab lit up and a short card beside it, then the
  * path every person takes through Orbit. Shown once, after setup, and again whenever the student asks (the account
  * menu, search, Settings). Modelled on the tours students already know: a dimmed page with one thing lit (beehiiv,
- * Zoho), small cards with "3 of 11" and Back and Next (Front, Jasper), a welcome with a plain way out (Pinterest),
- * and the arrow keys.
+ * Zoho), small quiet cards with a section name, "3 of 11", Back and Next (Front, Jasper), a welcome that shows the
+ * product itself (Pitch) with a plain way out, and the arrow keys.
  *
  * Skipping or finishing is remembered per student in this browser (kv `tour:<userId>`), so it never comes back by
  * itself. A browser driven by tests only gets it when the test asks (`__ORBIT_TOUR__`), as the other first-run
@@ -12,20 +12,23 @@
 import {
   ArrowRight,
   Briefcase,
-  CalendarClock,
-  Check,
+  CalendarCheck,
+  ChatCircle,
+  ChatsCircle,
   Compass,
-  Inbox,
-  Map as MapIcon,
-  MessageSquare,
-  Orbit,
-  PenLine,
-  Search,
-  Settings,
+  GearSix,
+  HandWaving,
+  MagnifyingGlass,
+  MapTrifold,
+  NotePencil,
+  Path,
+  type Icon as PhosphorIcon,
+  Planet,
+  Tray,
   UserPlus,
-  Users,
+  UsersThree,
   X,
-} from 'lucide-react';
+} from '@phosphor-icons/react';
 import {
   type CSSProperties,
   useCallback,
@@ -44,29 +47,29 @@ import { useFeature } from '../../engine/features';
 import { friendsAvailable } from '../../engine/friends';
 import { useSession } from '../../state/session';
 import { Button, cx, useToast } from '../../ui';
-import { Logo } from '../Logo';
 import { heldBack } from './automated';
 import { type Box, PROCESS, placeCard, type Side, type TourIcon, type TourStep, tourSteps } from './steps';
+import { WelcomeScene } from './WelcomeScene';
 
-const ICONS: Record<TourIcon, typeof Users> = {
-  sparkles: Orbit,
-  chat: MessageSquare,
-  search: Search,
-  people: Users,
+const ICONS: Record<TourIcon, PhosphorIcon> = {
+  sparkles: Planet,
+  chat: ChatCircle,
+  search: MagnifyingGlass,
+  people: UsersThree,
   friends: UserPlus,
-  drafts: Inbox,
-  conversations: CalendarClock,
-  map: MapIcon,
+  drafts: Tray,
+  conversations: CalendarCheck,
+  map: MapTrifold,
   discover: Compass,
   roles: Briefcase,
-  settings: Settings,
+  settings: GearSix,
 };
 
 const tourKey = (userId: string) => `tour:${userId}`;
 const EVENT = 'orbit:tour';
 /** a little room round the lit item, so its edge is not cut tight */
 const PAD = 5;
-const CARD_WIDTH = 328;
+const CARD_WIDTH = 336;
 
 /** Opens the tour from the start: the account menu, search and Settings call this. */
 export function startTour(): void {
@@ -263,7 +266,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
       {lit && !centered ? (
         <div
           aria-hidden
-          className="pointer-events-none absolute rounded-[14px] shadow-[0_0_0_100vmax_rgba(8,14,11,0.5)] ring-1 ring-white/80 transition-[left,top,width,height] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+          className="pointer-events-none absolute rounded-[13px] shadow-[0_0_0_100vmax_rgba(12,20,16,0.42)] ring-[1.5px] ring-white/90 transition-[left,top,width,height] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
           style={{
             left: lit.left - PAD,
             top: lit.top - PAD,
@@ -272,12 +275,12 @@ export function TourHost({ shortcut }: { shortcut: string }) {
           }}
           data-testid="tour-spot"
         >
-          <span className="tour-halo absolute inset-0 rounded-[14px]" />
+          <span className="tour-halo absolute inset-0 rounded-[13px]" />
         </div>
       ) : (
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[rgba(8,14,11,0.5)] backdrop-blur-[3px]"
+          className="pointer-events-none absolute inset-0 bg-[rgba(12,20,16,0.42)] backdrop-blur-[2px]"
         />
       )}
       <div
@@ -289,7 +292,8 @@ export function TourHost({ shortcut }: { shortcut: string }) {
         data-testid="tour-card"
         data-step={step.id}
         className={cx(
-          'pop-in rounded-[20px] bg-canvas text-ink shadow-[0_0_0_1px_rgba(10,10,10,0.05),0_2px_6px_rgba(10,10,10,0.06),0_28px_70px_-14px_rgba(8,14,11,0.42)] outline-none',
+          'pop-in bg-canvas text-ink shadow-[0_0_0_1px_rgba(10,10,10,0.05),0_4px_12px_rgba(10,10,10,0.05),0_24px_60px_-16px_rgba(12,20,16,0.38)] outline-none',
+          step.kind ? 'rounded-[22px]' : 'rounded-[18px]',
           centered
             ? 'relative'
             : 'absolute transition-[left,top] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
@@ -297,9 +301,9 @@ export function TourHost({ shortcut }: { shortcut: string }) {
         style={{
           width: centered
             ? step.kind === 'process'
-              ? 460
+              ? 456
               : step.kind === 'welcome'
-                ? 440
+                ? 448
                 : CARD_WIDTH
             : CARD_WIDTH,
           maxWidth: 'calc(100vw - 24px)',
@@ -310,47 +314,46 @@ export function TourHost({ shortcut }: { shortcut: string }) {
         {step.kind === 'welcome' ? (
           <Welcome step={step} titleId={titleId} onStart={next} onSkip={() => close('skipped')} />
         ) : (
-          <div key={step.id} className={cx('tour-swap', step.kind === 'process' ? 'p-7' : 'p-6')}>
-            <div className="flex items-center justify-between gap-3">
-              <span className="flex items-center gap-2.5">
-                <span className="grid h-8 w-8 place-items-center rounded-[10px] bg-accent text-white">
-                  <Icon size={16} strokeWidth={1.9} aria-hidden />
-                </span>
-                <span className="font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-ink-3">
-                  {step.eyebrow}
-                </span>
+          <div key={step.id} className={cx('tour-swap', step.kind === 'process' ? 'p-7' : 'p-5')}>
+            <div className="flex h-7 items-center justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-accent">
+                <Icon size={17} weight="duotone" aria-hidden className="shrink-0" />
+                <span className="truncate">{step.eyebrow}</span>
               </span>
               <button
                 type="button"
                 onClick={() => close('skipped')}
-                className="-mr-1.5 inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 max-sm:w-11"
+                className="-mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 max-sm:w-11"
                 aria-label="Skip the tour"
                 data-testid="tour-skip"
               >
-                <X size={15} aria-hidden />
+                <X size={14} weight="bold" aria-hidden />
               </button>
             </div>
             <h2
               id={titleId}
               className={cx(
-                'mt-5 font-semibold leading-[1.2] tracking-[-0.02em]',
-                step.kind === 'process' ? 'text-[22px]' : 'text-[19px]',
+                'font-semibold tracking-[-0.02em]',
+                step.kind === 'process' ? 'mt-3 text-[23px] leading-[1.2]' : 'mt-2 text-[17px] leading-[1.3]',
               )}
             >
               {step.title}
             </h2>
-            <p className="mt-2 text-[14px] leading-[1.6] text-ink-2">{step.body}</p>
+            <p className="mt-1.5 text-pretty text-[13.5px] leading-[1.55] text-ink-2">{step.body}</p>
             {step.kind === 'process' && <Process />}
             {at === 1 && (
-              <p className="mt-4 hidden items-center gap-1.5 text-[12px] [@media(hover:hover)]:flex text-ink-3">
-                Use <kbd className="rounded-md border border-line bg-canvas-2 px-1.5 font-sans">←</kbd>
-                <kbd className="rounded-md border border-line bg-canvas-2 px-1.5 font-sans">→</kbd> to move
-                around
+              <p className="mt-3 hidden items-center gap-1 text-[12px] text-ink-3 [@media(hover:hover)]:flex">
+                Move with
+                <kbd className="rounded-[5px] bg-canvas-2 px-1.5 py-0.5 font-sans text-ink-2">←</kbd>
+                <kbd className="rounded-[5px] bg-canvas-2 px-1.5 py-0.5 font-sans text-ink-2">→</kbd>
               </p>
             )}
-            <div className="mt-6 flex items-center justify-between gap-3">
-              <Steps at={at} total={steps.length} />
-              <div className="flex items-center gap-1.5">
+            <Steps at={at} total={steps.length} className="mt-5" />
+            <div className="mt-3.5 flex items-center justify-between gap-3">
+              <span aria-hidden className="text-[12.5px] tabular text-ink-3">
+                {at + 1} of {steps.length}
+              </span>
+              <div className="-mr-0.5 flex items-center gap-1">
                 <Button
                   size="sm"
                   variant="ghost"
@@ -367,13 +370,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
                   data-testid="tour-next"
                   className="rounded-full px-4"
                 >
-                  {last ? (
-                    'Finish'
-                  ) : (
-                    <>
-                      Next <ArrowRight size={14} aria-hidden />
-                    </>
-                  )}
+                  {last ? 'Finish' : 'Next'}
                 </Button>
               </div>
             </div>
@@ -385,42 +382,20 @@ export function TourHost({ shortcut }: { shortcut: string }) {
   );
 }
 
-/** Where you are: a small ring that fills as you go, with a dot riding its edge like a planet, and the count beside it. */
-export function Steps({ at, total }: { at: number; total: number }) {
-  const R = 11;
-  const C = 2 * Math.PI * R;
+/** Where you are: a hairline that fills as you go. The count beside the buttons is the same thing in words. */
+export function Steps({ at, total, className }: { at: number; total: number; className?: string }) {
   const done = Math.min(1, (at + 1) / Math.max(total, 1));
   return (
-    <span className="flex min-w-0 items-center gap-2.5" data-testid="tour-count">
+    <div className={cx('h-[3px] overflow-hidden rounded-full bg-line-2', className)} data-testid="tour-count">
       <span className="sr-only">
         {at + 1} of {total}
       </span>
-      <svg viewBox="0 0 28 28" className="h-7 w-7 shrink-0" aria-hidden>
-        <title>Progress</title>
-        <circle cx="14" cy="14" r={R} fill="none" strokeWidth="2" className="stroke-line" />
-        <circle
-          cx="14"
-          cy="14"
-          r={R}
-          fill="none"
-          strokeWidth="2"
-          strokeLinecap="round"
-          className="stroke-accent transition-[stroke-dasharray] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
-          strokeDasharray={`${C * done} ${C}`}
-          transform="rotate(-90 14 14)"
-        />
-        <g
-          className="transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
-          style={{ transform: `rotate(${done * 360}deg)`, transformOrigin: '14px 14px' }}
-        >
-          <circle cx="14" cy="3" r="3.2" className="fill-canvas" />
-          <circle cx="14" cy="3" r="2.2" className="fill-accent" />
-        </g>
-      </svg>
-      <span aria-hidden className="font-mono text-[11px] tabular-nums tracking-[0.04em] text-ink-3">
-        <span className="font-medium text-ink">{at + 1}</span> / {total}
-      </span>
-    </span>
+      <div
+        aria-hidden
+        className="h-full rounded-full bg-accent transition-[width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+        style={{ width: `${done * 100}%` }}
+      />
+    </div>
   );
 }
 
@@ -441,7 +416,7 @@ function Nub({ side, at }: { side: Side; at: number }) {
   );
 }
 
-/** The welcome: what Orbit does in three lines, and a plain way out. */
+/** The welcome: a peek at Orbit doing its job, one sentence, and a plain way out. */
 function Welcome({
   step,
   titleId,
@@ -453,81 +428,62 @@ function Welcome({
   onStart: () => void;
   onSkip: () => void;
 }) {
-  const rows = [
-    { icon: Users, text: 'Finds the people worth talking to' },
-    { icon: PenLine, text: 'Writes each message in your voice' },
-    { icon: Check, text: 'Keeps every reply and call in one place' },
-  ];
   return (
     <div className="tour-swap">
-      {/* three rings and three dots going round the mark: a quiet nod to the name */}
-      <div className="relative h-[132px] overflow-hidden rounded-t-[20px] bg-[radial-gradient(ellipse_at_50%_55%,var(--color-accent-soft),transparent_70%)]">
-        <svg viewBox="0 0 200 124" className="h-full w-full" aria-hidden>
-          <title>Orbit</title>
-          <g fill="none" stroke="currentColor" className="text-accent" strokeWidth="0.8">
-            <circle cx="100" cy="62" r="26" opacity="0.35" />
-            <circle cx="100" cy="62" r="44" opacity="0.22" />
-            <circle cx="100" cy="62" r="62" opacity="0.12" />
-          </g>
-          <g className="tour-orbit text-accent" fill="currentColor">
-            <circle cx="100" cy="36" r="3" />
-            <circle cx="144" cy="62" r="2.2" opacity="0.6" />
-          </g>
-          <g className="tour-orbit-slow text-accent" fill="currentColor">
-            <circle cx="38" cy="62" r="2.6" opacity="0.5" />
-            <circle cx="100" cy="124" r="2" opacity="0.35" />
-          </g>
-        </svg>
-        <span className="absolute left-1/2 top-1/2 grid h-11 w-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-canvas shadow-[0_0_0_1px_rgba(10,10,10,0.06),0_6px_18px_-4px_rgba(15,61,46,0.35)]">
-          <Logo size={24} />
-        </span>
-      </div>
-      <div className="px-7 pb-7 pt-5">
-        <h2 id={titleId} className="text-[24px] font-semibold leading-tight tracking-[-0.025em]">
+      <WelcomeScene />
+      <div className="px-8 pb-7 pt-3 text-center max-sm:px-6">
+        <h2 id={titleId} className="text-[25px] font-semibold leading-tight tracking-[-0.028em]">
           {step.title}
         </h2>
-        <p className="mt-2 text-[14px] leading-[1.6] text-ink-2">{step.body}</p>
-        <ul className="mt-5 space-y-2.5">
-          {rows.map(({ icon: RowIcon, text }) => (
-            <li key={text} className="flex items-center gap-3 text-[13.5px] text-ink">
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-accent-soft text-accent">
-                <RowIcon size={13} strokeWidth={2} aria-hidden />
-              </span>
-              {text}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-7 flex items-center justify-between gap-3">
-          <Button variant="ghost" onClick={onSkip} data-testid="tour-later" className="rounded-full">
-            Maybe later
-          </Button>
-          <Button variant="primary" onClick={onStart} data-testid="tour-start" className="rounded-full px-5">
-            Show me around <ArrowRight size={15} aria-hidden />
-          </Button>
-        </div>
+        <p className="mx-auto mt-2 max-w-[350px] text-balance text-[14px] leading-[1.6] text-ink-2">
+          {step.body}
+        </p>
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={onStart}
+          data-testid="tour-start"
+          className="mt-6 w-full rounded-full"
+        >
+          Show me around <ArrowRight size={16} weight="bold" aria-hidden />
+        </Button>
+        <Button
+          variant="ghost"
+          size="md"
+          onClick={onSkip}
+          data-testid="tour-later"
+          className="mt-1.5 w-full rounded-full text-ink-3"
+        >
+          Maybe later
+        </Button>
       </div>
     </div>
   );
 }
 
-/** The path every person takes: four numbered steps joined by a line. */
+const PROCESS_ICONS: PhosphorIcon[] = [UserPlus, HandWaving, NotePencil, ChatsCircle];
+
+/** The path every person takes: four stops joined by a line. */
 function Process() {
   return (
-    <ol className="mt-5 space-y-0" data-testid="tour-process">
-      {PROCESS.map((p, n) => (
-        <li key={p.title} className="relative flex gap-3.5 pb-4 last:pb-0">
-          {n < PROCESS.length - 1 && (
-            <span aria-hidden className="absolute left-[13px] top-7 bottom-0 w-px bg-line" />
-          )}
-          <span className="relative z-[1] grid h-[27px] w-[27px] shrink-0 place-items-center rounded-full bg-accent-soft font-mono text-[12px] font-medium tabular text-accent">
-            {n + 1}
-          </span>
-          <div className="min-w-0 pt-0.5">
-            <div className="text-[14px] font-medium leading-snug">{p.title}</div>
-            <p className="text-[13px] leading-[1.5] text-ink-3">{p.body}</p>
-          </div>
-        </li>
-      ))}
+    <ol className="mt-5" data-testid="tour-process">
+      {PROCESS.map((p, n) => {
+        const StepIcon = PROCESS_ICONS[n] ?? Path;
+        return (
+          <li key={p.title} className="relative flex gap-3.5 pb-4 last:pb-0">
+            {n < PROCESS.length - 1 && (
+              <span aria-hidden className="absolute bottom-0 left-[17px] top-10 w-px bg-line" />
+            )}
+            <span className="relative z-[1] grid h-[35px] w-[35px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent">
+              <StepIcon size={18} weight="duotone" aria-hidden />
+            </span>
+            <div className="min-w-0 pt-0.5">
+              <div className="text-[14px] font-medium leading-snug">{p.title}</div>
+              <p className="mt-0.5 text-[13px] leading-[1.5] text-ink-3">{p.body}</p>
+            </div>
+          </li>
+        );
+      })}
     </ol>
   );
 }

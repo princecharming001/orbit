@@ -5,8 +5,8 @@
  * once all four are done, or when the student hides it. Like beehiiv's and Canva's "get started" lists.
  */
 
+import { Check, Signpost, X } from '@phosphor-icons/react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Compass, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -165,7 +165,7 @@ export function GetStarted({ compact }: { compact?: boolean }) {
               className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
               aria-label="Close"
             >
-              <X size={14} aria-hidden />
+              <X size={13} weight="bold" aria-hidden />
             </button>
           </div>
           <ul className="mt-1">
@@ -187,7 +187,7 @@ export function GetStarted({ compact }: { compact?: boolean }) {
                         ok ? 'border-accent bg-accent text-white' : 'border-line bg-canvas',
                       )}
                     >
-                      {ok && <Check size={11} strokeWidth={3} />}
+                      {ok && <Check size={11} weight="bold" />}
                     </span>
                     <span className={cx('min-w-0 flex-1 truncate', ok && 'text-ink-3 line-through')}>
                       {item.label}
@@ -208,7 +208,7 @@ export function GetStarted({ compact }: { compact?: boolean }) {
               className="inline-flex h-8 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
               data-testid="get-started-tour"
             >
-              <Compass size={13} aria-hidden /> Take the tour
+              <Signpost size={15} weight="duotone" aria-hidden /> Take the tour
             </button>
             <button
               type="button"

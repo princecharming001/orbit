@@ -63,7 +63,7 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
       icon: 'sparkles',
       eyebrow: 'Welcome',
       title: 'Welcome to Orbit',
-      body: 'A one minute look around. Orbit finds the people worth talking to, drafts the messages, and keeps every conversation in one place.',
+      body: 'Find the people worth talking to, write to them in your own voice, and keep every conversation in one place.',
     },
     {
       id: 'chat',
@@ -143,7 +143,8 @@ export function tourSteps({ account, roles, shortcut }: TourOptions): TourStep[]
     {
       id: 'drafts-card',
       route: '/inbox',
-      anchor: '[data-testid="drafts-to-send"] > :first-child',
+      // the first card on a phone, the first row of the list beside the open draft on a wide screen
+      anchor: '[data-testid="drafts-to-send"] > :first-child, [data-testid="drafts-row"]',
       icon: 'drafts',
       eyebrow: 'Drafts',
       title: 'Review, edit, send',
