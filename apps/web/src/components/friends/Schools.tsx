@@ -1,6 +1,6 @@
 /**
  * School groups on the Friends tab: everyone at one school who joined pools who they know, the way two friends do.
- * Each school is a card in its own colours (a letter on the school's colour, never its logo): who is in it, how many
+ * Each school is a card in its own colours with its seal: who is in it, how many
  * people joining opens up, and one button. Join opens a short sheet that says what members see before anything is
  * shared; the card reads Joined the moment it is confirmed and goes back, with the reason, if the school could not
  * be checked. A joined card opens the members: ask one for an intro, invite classmates, or leave.
@@ -14,8 +14,12 @@ import type {
   User,
 } from '@orbit/core';
 import { BadgeCheck, Check, Eye, Link2, Search, UserPlus } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react';
+import berkeleySeal from '../../assets/groups/berkeley.webp';
+import berkeleyMark from '../../assets/groups/berkeley-mark.webp';
 import hustlersMark from '../../assets/groups/hustlers.png';
+import stanfordSeal from '../../assets/groups/stanford.webp';
+import stanfordMark from '../../assets/groups/stanford-mark.webp';
 import { savedStanding } from '../../engine/community';
 import { groupMembers } from '../../engine/friends';
 import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton, Tabs } from '../../ui';
@@ -28,16 +32,16 @@ const TAP = 'pointer-coarse:min-h-11';
 export const MEMBERS_FILTER_FROM = 8;
 
 /**
- * A group's own colours: the field, the letter on it, and the letter. A school gets colours and a letter, never its
- * logo; a group of Orbit's own may carry its own mark (`logo`, drawn in white on the field).
+ * A group's own look: the colour of its card, its seal (a round picture, or for a group of Orbit's own a black mark
+ * drawn in white on the field), and the same seal in white alone, for the large faint one behind the card.
  */
 export const SCHOOL_LOOK: Record<
   SchoolGroupSlug,
-  { field: string; ink: string; letter: string; domain: string; logo?: string }
+  { field: string; domain: string; seal?: string; mark: string }
 > = {
-  berkeley: { field: '#003262', ink: '#FDB515', letter: 'B', domain: 'berkeley.edu' },
-  stanford: { field: '#8C1515', ink: '#FFFFFF', letter: 'S', domain: 'stanford.edu' },
-  hustlers: { field: '#141414', ink: '#FFFFFF', letter: 'H', domain: '', logo: hustlersMark },
+  berkeley: { field: '#003262', domain: 'berkeley.edu', seal: berkeleySeal, mark: berkeleyMark },
+  stanford: { field: '#8C1515', domain: 'stanford.edu', seal: stanfordSeal, mark: stanfordMark },
+  hustlers: { field: '#141414', domain: '', mark: hustlersMark },
 };
 
 /** "8.4K", "312", "1.2M": a count that fits on a card. */
@@ -88,39 +92,47 @@ export function facesLine(g: Pick<SchoolGroup, 'faces' | 'members' | 'joined'>):
   return `${names.join(', ')} and ${plural(rest, 'other')}`;
 }
 
-/** The school's letter on its colour: the same square as a friend's photo in the side column. */
-export function Crest({ slug, size = 48 }: { slug: SchoolGroupSlug; size?: number }) {
-  const look = SCHOOL_LOOK[slug];
+/** The group's seal, round. `onField`: on a card in the group's own colour, so it takes a ring to stand off it. */
+export function Crest({
+  slug,
+  size = 48,
+  onField,
+}: {
+  slug: SchoolGroupSlug;
+  size?: number;
+  onField?: boolean;
+}) {
+  const { seal, mark, field } = SCHOOL_LOOK[slug];
   return (
     <span
-      className="relative shrink-0 inline-flex items-center justify-center select-none"
-      style={{
-        width: size,
-        height: size,
-        borderRadius: Math.round(size * 0.25),
-        background: `linear-gradient(160deg, color-mix(in srgb, ${look.field} 86%, white), ${look.field} 58%)`,
-        color: look.ink,
-        fontFamily: "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif",
-        fontSize: Math.round(size * 0.56),
-        fontWeight: 700,
-        lineHeight: 1,
-        boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.14), 0 1px 2px rgba(0,0,0,0.12)',
-      }}
+      className={cx(
+        'relative inline-flex shrink-0 select-none items-center justify-center rounded-full',
+        onField && (seal ? 'ring-2 ring-white' : 'ring-[1.5px] ring-white/55'),
+      )}
+      style={{ width: size, height: size, background: seal ? '#FFFFFF' : field }}
       aria-hidden
       data-testid="group-crest"
     >
-      {look.logo ? (
-        // the mark is black on clear: inverted, it reads white on the field
-        <img
-          src={look.logo}
-          alt=""
-          width={Math.round(size * 0.78)}
-          height={Math.round(size * 0.78)}
-          className="invert"
-          draggable={false}
-        />
+      {seal ? (
+        <img src={seal} alt="" width={size} height={size} className="rounded-full" draggable={false} />
       ) : (
-        look.letter
+        <>
+          {!onField && (
+            <span
+              className="absolute rounded-full border border-white/40"
+              style={{ inset: Math.max(2, Math.round(size * 0.045)) }}
+            />
+          )}
+          {/* the mark is black on clear: inverted, it reads white on the field */}
+          <img
+            src={mark}
+            alt=""
+            width={Math.round(size * 0.68)}
+            height={Math.round(size * 0.68)}
+            className="invert"
+            draggable={false}
+          />
+        </>
       )}
     </span>
   );
@@ -131,67 +143,11 @@ function FaceStack({ faces }: { faces: SchoolGroup['faces'] }) {
   return (
     <span className="flex shrink-0 -space-x-1" aria-hidden>
       {faces.slice(0, 3).map((f) => (
-        <span key={f.userId} className="rounded-full ring-2 ring-canvas">
+        <span key={f.userId} className="rounded-full ring-[1.5px] ring-(--field)">
           <Avatar name={f.name} src={f.avatarUrl ?? undefined} size={20} lazy />
         </span>
       ))}
     </span>
-  );
-}
-
-/** Where each group's dots sit on the rings of its picture: ring, angle in degrees, size. */
-const ORBITS: Record<SchoolGroupSlug, [ring: number, angle: number, size: number][]> = {
-  berkeley: [
-    [0, 205, 3.5],
-    [1, 338, 5],
-    [1, 158, 3],
-    [2, 24, 3.5],
-    [2, 196, 5],
-  ],
-  stanford: [
-    [0, 335, 3.5],
-    [1, 200, 5],
-    [1, 20, 3],
-    [2, 162, 3.5],
-    [2, 346, 5],
-  ],
-  hustlers: [
-    [0, 25, 3.5],
-    [1, 166, 5],
-    [1, 322, 3],
-    [2, 206, 3.5],
-    [2, 14, 5],
-  ],
-};
-const RINGS = [46, 74, 104, 138];
-
-/** The picture on a wide card: the group's mark with people circling it, all in the group's own colour. */
-function Rings({ slug }: { slug: SchoolGroupSlug }) {
-  return (
-    <svg
-      viewBox="-120 -52 240 104"
-      preserveAspectRatio="xMidYMid slice"
-      className="absolute inset-0 hidden h-full w-full @xl:block"
-      aria-hidden
-    >
-      {RINGS.map((r, i) => (
-        <circle key={r} r={r} fill="none" stroke="currentColor" strokeOpacity={0.2 - i * 0.04} />
-      ))}
-      {ORBITS[slug].map(([ring, angle, size]) => {
-        const a = (angle * Math.PI) / 180;
-        const r = RINGS[ring]!;
-        return (
-          <circle
-            key={`${ring}:${angle}`}
-            cx={r * Math.cos(a)}
-            cy={r * Math.sin(a)}
-            r={size}
-            fill="currentColor"
-            fillOpacity={0.55 - ring * 0.12}
-          />
-        );
-      })}
-    </svg>
   );
 }
 
@@ -203,8 +159,8 @@ export interface GroupProblem {
 }
 
 /**
- * One group. Wide: a white card with a picture set into its top (the mark, and people circling it), the name and who
- * is in under it, and one button across the foot. Narrow: one row, the mark on the left and the button on the right.
+ * One group: a card in its own colour, the seal on it and again, large and faint, behind. Wide: the seal at the top,
+ * the name and who is in at the foot with one button beside them. Narrow: all of it in one row.
  */
 function SchoolCard({
   group,
@@ -217,90 +173,81 @@ function SchoolCard({
   onJoin: (g: SchoolGroup) => void;
   onOpen: (g: SchoolGroup) => void;
 }) {
-  const look = SCHOOL_LOOK[group.slug];
+  const { field, seal, mark } = SCHOOL_LOOK[group.slug];
   const faces = facesLine(group);
+  const more = (group.joined ? group.members - 1 : group.members) - Math.min(3, group.faces.length);
   return (
     <li
-      className="flex min-w-0 flex-wrap items-center gap-x-3 rounded-[16px] border border-line-2 bg-canvas p-3 transition-[border-color,box-shadow] duration-200 hover:border-line hover:shadow-[0_6px_20px_-8px_rgba(0,0,0,0.12)] @xl:flex-col @xl:flex-nowrap @xl:items-stretch @xl:p-1.5"
+      className="relative isolate flex min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-[16px] bg-(--field) p-4 text-white transition-shadow duration-200 hover:shadow-[0_10px_24px_-10px_var(--field)] @xl:min-h-[196px]"
+      style={{ '--field': field } as CSSProperties}
       data-testid="group-card"
       data-group={group.slug}
       data-joined={group.joined ? 'true' : 'false'}
     >
-      <div
-        className="relative flex shrink-0 items-center justify-center overflow-hidden rounded-[11px] @xl:h-[104px] @xl:bg-[color-mix(in_srgb,currentColor_7%,white)]"
-        style={{ color: look.field }}
-      >
-        <Rings slug={group.slug} />
-        <span className="relative inline-flex rounded-[14px] @xl:ring-[3px] @xl:ring-white @xl:shadow-[0_6px_16px_-4px_rgba(0,0,0,0.18)]">
-          <Crest slug={group.slug} size={48} />
-        </span>
-      </div>
-      <div className="min-w-0 flex-1 @xl:px-2.5 @xl:pt-3">
-        <h3 className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug tracking-[-0.01em]">
-          <span className="min-w-0 [overflow-wrap:anywhere]">{group.name}</span>
-          {group.joined && (
-            <span
-              className="check-pop inline-flex shrink-0 items-center justify-center rounded-full bg-good text-white"
-              style={{ width: 15, height: 15 }}
-              title="You are in this group"
-              data-testid="group-joined-mark"
+      <img
+        src={mark}
+        alt=""
+        aria-hidden
+        draggable={false}
+        className={cx(
+          'pointer-events-none absolute -z-10 max-w-none select-none',
+          seal
+            ? '-right-12 -top-11 h-[190px] w-[190px] opacity-[0.17]'
+            : 'right-9 -top-6 h-[140px] w-[140px] opacity-15 invert @xl:-right-6 @xl:-top-5 @xl:opacity-20',
+        )}
+      />
+      <div className="flex flex-1 items-center gap-3.5 @xl:flex-col @xl:items-stretch @xl:justify-between @xl:gap-5">
+        <Crest slug={group.slug} size={60} onField />
+        <div className="flex min-w-0 flex-1 items-center gap-2 @xl:flex-none @xl:items-end">
+          <div className="min-w-0 flex-1">
+            <h3 className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug tracking-[-0.01em]">
+              <span className="min-w-0 [overflow-wrap:anywhere]">{group.name}</span>
+              {group.joined && (
+                <span
+                  className="check-pop inline-flex shrink-0 items-center justify-center rounded-full bg-white text-(--field)"
+                  style={{ width: 15, height: 15 }}
+                  title="You are in this group"
+                  data-testid="group-joined-mark"
+                >
+                  <Check size={10} strokeWidth={3.5} aria-hidden />
+                  <span className="sr-only">Joined</span>
+                </span>
+              )}
+            </h3>
+            <p
+              className="mt-0.5 text-[13px] leading-snug text-white/75"
+              title={groupLine(group)}
+              data-testid="group-line"
             >
-              <Check size={10} strokeWidth={3} aria-hidden />
-              <span className="sr-only">Joined</span>
-            </span>
-          )}
-        </h3>
-        <p
-          className="mt-0.5 text-[13px] leading-snug text-ink-2"
-          title={groupLine(group)}
-          data-testid="group-line"
-        >
-          {cardLine(group)}
-        </p>
-        {/* one quiet line on every card, so cards side by side keep the same shape: who is in, or who it is for */}
-        {faces ? (
-          <span
-            className="mt-1.5 flex min-h-5 min-w-0 items-center gap-2 text-[12.5px] leading-snug text-ink-3"
-            data-testid="group-faces"
-          >
-            <FaceStack faces={group.faces} />
-            <span className="min-w-0 truncate" title={faces}>
-              {faces}
-            </span>
-          </span>
-        ) : (
-          <span
-            className="mt-1.5 flex min-h-5 items-center text-[12px] leading-snug text-ink-3 @xl:text-[12.5px]"
-            data-testid="group-for"
-          >
-            {group.open ? 'Open to anyone on Orbit' : `For ${group.short} students and alumni`}
-          </span>
-        )}
-      </div>
-      <div className="shrink-0 @xl:mt-auto @xl:px-2.5 @xl:pb-2.5 @xl:pt-3.5">
-        {group.joined ? (
+              {cardLine(group)}
+            </p>
+            {faces && (
+              <span
+                className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[12.5px] leading-snug text-white/75"
+                data-testid="group-faces"
+              >
+                {/* the faces and how many more: names would be cut beside the button, so they are the title */}
+                <span className="inline-flex items-center gap-1.5" title={faces}>
+                  <FaceStack faces={group.faces} />
+                  {more > 0 && <span aria-hidden>+{compactCount(more)}</span>}
+                  <span className="sr-only">{faces}</span>
+                </span>
+              </span>
+            )}
+          </div>
           <Button
-            variant="subtle"
-            className={cx('rounded-[9px]! @xl:w-full', TAP)}
-            onClick={() => onOpen(group)}
-            data-testid="group-open"
+            variant="secondary"
+            className={cx('shrink-0 rounded-[9px]! border-transparent! shadow-none!', TAP)}
+            onClick={() => (group.joined ? onOpen(group) : onJoin(group))}
+            data-testid={group.joined ? 'group-open' : 'group-join'}
           >
-            Open
+            {group.joined ? 'Open' : 'Join'}
           </Button>
-        ) : (
-          <Button
-            variant={group.yours ? 'primary' : 'secondary'}
-            className={cx('rounded-[9px]! @xl:w-full', TAP)}
-            onClick={() => onJoin(group)}
-            data-testid="group-join"
-          >
-            Join
-          </Button>
-        )}
+        </div>
       </div>
       {problem && !group.joined && (
         <div
-          className="mt-3 basis-full rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] leading-snug text-ink @xl:mt-0 @xl:basis-auto"
+          className="rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] leading-snug text-ink"
           role="alert"
           data-testid="group-problem"
         >
@@ -355,9 +302,9 @@ export function SchoolsSection({
         </ul>
       ) : (
         <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3" data-testid="friends-groups-loading">
-          <Skeleton className="h-[86px] rounded-[16px] @xl:h-[254px]" />
-          <Skeleton className="h-[86px] rounded-[16px] @xl:h-[254px]" />
-          <Skeleton className="h-[86px] rounded-[16px] @xl:h-[254px]" />
+          <Skeleton className="h-[92px] rounded-[16px] @xl:h-[196px]" />
+          <Skeleton className="h-[92px] rounded-[16px] @xl:h-[196px]" />
+          <Skeleton className="h-[92px] rounded-[16px] @xl:h-[196px]" />
         </div>
       )}
     </section>

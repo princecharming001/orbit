@@ -91,9 +91,12 @@ describe('school group cards', () => {
     expect(memberLine({ gradYear: null, shares: 0, isFriend: false })).toBe('Nobody to search yet');
   });
 
-  it('each school has its own colours and letter', () => {
-    expect(SCHOOL_LOOK.berkeley).toMatchObject({ letter: 'B', domain: 'berkeley.edu' });
-    expect(SCHOOL_LOOK.stanford).toMatchObject({ letter: 'S', domain: 'stanford.edu' });
+  it('each school has its own colours and seal', () => {
+    expect(SCHOOL_LOOK.berkeley).toMatchObject({ domain: 'berkeley.edu' });
+    expect(SCHOOL_LOOK.stanford).toMatchObject({ domain: 'stanford.edu' });
     expect(SCHOOL_LOOK.berkeley.field).not.toBe(SCHOOL_LOOK.stanford.field);
+    expect(SCHOOL_LOOK.berkeley.seal).toBeTruthy();
+    expect(SCHOOL_LOOK.stanford.seal).toBeTruthy();
+    expect(SCHOOL_LOOK.berkeley.seal).not.toBe(SCHOOL_LOOK.stanford.seal);
   });
 });

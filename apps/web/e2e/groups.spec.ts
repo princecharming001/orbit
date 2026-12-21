@@ -55,7 +55,6 @@ test.describe('school groups (fake orbit-api)', () => {
     // another school is a number, never faces
     await expect(stanford.getByTestId('group-line')).toHaveText('1 member');
     await expect(stanford.getByTestId('group-faces')).toHaveCount(0);
-    await expect(stanford.getByTestId('group-for')).toHaveText('For Stanford students and alumni');
     await shot(page, '1-cards');
     await berkeley.getByTestId('group-join').click();
     const sheet = page.getByTestId('group-join-sheet');
