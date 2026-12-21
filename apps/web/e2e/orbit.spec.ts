@@ -2180,6 +2180,38 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await expect(chatCard(page, 'Ethan Park')).toHaveAttribute('data-testid', 'chat-card-scheduled');
   });
 
+  test('a card is removed from the pipeline from its menu, the person stays, and Undo puts it back', async ({
+    page,
+  }) => {
+    await loadDemo(page);
+    await page.goto('people');
+    const card = chatCard(page, 'Jonah Reyes');
+    const stage = (await card.getAttribute('data-testid'))!;
+    await card.hover();
+    // the menu's button lies over the see-through <select>
+    await card.getByTestId('chat-card-move').locator('xpath=..').click();
+    const menu = page.getByTestId('chat-card-move-menu');
+    const last = menu.getByRole('option').last();
+    await expect(last).toHaveText('Remove from pipeline');
+    // seen without scrolling the menu
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await menu.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pipeline-menu.png` });
+    await last.click();
+    await expect(page.getByText('Removed Jonah from your pipeline.')).toBeVisible();
+    await expect(chatCard(page, 'Jonah Reyes')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect(chatCard(page, 'Jonah Reyes')).toHaveAttribute('data-testid', stage);
+    // removed for good: off the board after a reload, and still among the student's people
+    await chatCard(page, 'Jonah Reyes').getByTestId('chat-card-move').selectOption('remove');
+    await expect(chatCard(page, 'Jonah Reyes')).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId('pipeline-board')).toBeVisible();
+    await expect(chatCard(page, 'Jonah Reyes')).toHaveCount(0);
+    await page.goto('people?view=list');
+    await expect(page.getByText('Jonah Reyes').first()).toBeVisible();
+  });
+
   test('a note dated before a booked chat keeps the chat booked, and says so before saving', async ({
     page,
   }) => {

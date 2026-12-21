@@ -138,6 +138,7 @@ describe('a board stage with many chats', () => {
                 nextFor={() => undefined}
                 meetingFor={() => undefined}
                 move={() => {}}
+                remove={() => undefined}
                 setTime={() => {}}
               />
             </ToastProvider>
@@ -186,6 +187,7 @@ describe('a phone board names its empty stages in one plain line (PL-26)', () =>
                 nextFor={() => undefined}
                 meetingFor={() => undefined}
                 move={() => {}}
+                remove={() => undefined}
                 setTime={() => {}}
               />
             </ToastProvider>

@@ -37,6 +37,35 @@ export async function detectionBlocked(
   return !!from.personId && b.people.includes(from.personId);
 }
 
+/** Orbit opens (and moves) no card from this thread, or from the calendar and notes for this person. */
+export async function blockDetection(
+  userId: string,
+  from: { threadId?: string; personId?: string },
+): Promise<void> {
+  const b = await read(userId);
+  if (from.threadId && !b.threads.includes(from.threadId)) b.threads.push(from.threadId);
+  if (from.personId && !b.people.includes(from.personId)) b.people.push(from.personId);
+  await db.kv.put({
+    key: KEY(userId),
+    value: { threads: b.threads.slice(-2000), people: b.people.slice(-2000) },
+  });
+}
+
+/** The student wants this person on the board after all (added again, moved back): their chats are read as before. */
+export async function allowDetection(userId: string, personId: string): Promise<void> {
+  const b = await read(userId);
+  if (!b.threads.length && !b.people.length) return;
+  const chats = await db.chats.where('personId').equals(personId).toArray();
+  const theirs = new Set(chats.flatMap((c) => c.threadId ?? []));
+  await db.kv.put({
+    key: KEY(userId),
+    value: {
+      threads: b.threads.filter((t) => !theirs.has(t)),
+      people: b.people.filter((p) => p !== personId),
+    },
+  });
+}
+
 /** Where a card Orbit opened by itself came from, in the words the card shows; undefined for one the student made. */
 export function detectedLabel(
   chat: Pick<CoffeeChat, 'source' | 'threadId' | 'introducedAt' | 'scheduledEventId'>,
@@ -70,13 +99,7 @@ export async function markNotNetworking(
     enteredAt: chat.stageEnteredAt,
     ...(chat.threadId ? { threadId: chat.threadId } : { personId: chat.personId }),
   };
-  const b = await read(user.id);
-  if (undo.threadId && !b.threads.includes(undo.threadId)) b.threads.push(undo.threadId);
-  if (undo.personId && !b.people.includes(undo.personId)) b.people.push(undo.personId);
-  await db.kv.put({
-    key: KEY(user.id),
-    value: { threads: b.threads.slice(-2000), people: b.people.slice(-2000) },
-  });
+  await blockDetection(user.id, undo);
   if (chat.stage !== 'archived') await applyStage(chat, 'archived', 'user', 'user:not_networking', { now });
   return undo;
 }

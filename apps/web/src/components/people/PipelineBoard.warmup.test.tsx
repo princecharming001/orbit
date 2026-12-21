@@ -138,6 +138,7 @@ function LiveBoard() {
       nextFor={(chatId) => data.next.find((s) => s.chatId === chatId)}
       meetingFor={() => undefined}
       move={move}
+      remove={() => undefined}
       setTime={() => undefined}
     />
   );

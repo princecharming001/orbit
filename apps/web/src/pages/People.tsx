@@ -159,7 +159,7 @@ export function People() {
     }
     return m;
   }, [chats]);
-  const { move, setTime, dialogs } = useChatMove({ byId, meetingFor });
+  const { move, remove, setTime, dialogs } = useChatMove({ byId, meetingFor });
   const [narrow, rootRef] = useNarrow();
   const nextFor = (chatId: string, personId: string) =>
     suggestions.find((s) => s.chatId === chatId || (s.personId === personId && !s.chatId));
@@ -658,6 +658,7 @@ export function People() {
           nextFor={nextFor}
           meetingFor={meetingFor}
           move={move}
+          remove={remove}
           setTime={setTime}
         />
       ) : (

@@ -53,6 +53,7 @@ function LiveBoard() {
       nextFor={() => undefined}
       meetingFor={() => undefined}
       move={() => undefined}
+      remove={() => undefined}
       setTime={() => undefined}
     />
   );

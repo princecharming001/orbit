@@ -17,6 +17,7 @@ function cx(...parts: (string | false | null | undefined)[]): string {
 
 type Row =
   | { kind: 'group'; label: string; key: string }
+  | { kind: 'line'; key: string }
   | { kind: 'option'; value: string; label: string; disabled: boolean; index: number; key: string };
 
 /** the menu's rows, read from the real <select> so any option markup (lists, fragments, optgroups) shows as it would */
@@ -36,7 +37,8 @@ function readRows(sel: HTMLSelectElement): Row[] {
       rows.push({ kind: 'group', label: child.label, key: `g${rows.length}` });
       for (const o of Array.from(child.children))
         if (o instanceof HTMLOptionElement) option(o, child.disabled);
-    } else if (child instanceof HTMLOptionElement) option(child);
+    } else if (child instanceof HTMLHRElement) rows.push({ kind: 'line', key: `l${rows.length}` });
+    else if (child instanceof HTMLOptionElement) option(child);
   }
   return rows;
 }
@@ -44,6 +46,7 @@ function readRows(sel: HTMLSelectElement): Row[] {
 const GAP = 6; // between the field and its menu
 const EDGE = 8; // the menu never comes closer than this to the window's edge
 const MAX_H = 320;
+const TALL_H = 480;
 
 /**
  * A dropdown that looks like the rest of Orbit: a field showing the choice, and a card of options under it (a check on
@@ -59,8 +62,13 @@ export function Select({
   children,
   disabled,
   title,
+  tall,
   ...rest
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+}: SelectHTMLAttributes<HTMLSelectElement> & {
+  /** a short fixed list whose last choice should be seen without scrolling */
+  tall?: boolean;
+}) {
+  const maxH = tall ? TALL_H : MAX_H;
   const selRef = useRef<HTMLSelectElement>(null);
   const boxRef = useRef<HTMLSpanElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -119,24 +127,29 @@ export function Select({
     const vh = window.innerHeight;
     const below = vh - r.bottom - GAP - EDGE;
     const above = r.top - GAP - EDGE;
-    const natural = Math.min(menu.scrollHeight, MAX_H);
+    const natural = Math.min(menu.scrollHeight, maxH);
     const flip = natural > below && above > below;
-    const room = Math.max(120, flip ? above : below);
-    menu.style.maxHeight = `${Math.min(MAX_H, room)}px`;
+    // a tall menu that fits neither under nor over its button slides along it instead, so every choice is in view
+    const slide = tall && natural > Math.max(above, below);
+    const room = slide ? vh - EDGE * 2 : Math.max(120, flip ? above : below);
+    menu.style.maxHeight = `${Math.min(maxH, room)}px`;
     menu.style.minWidth = `${Math.min(r.width, vw - EDGE * 2)}px`;
     menu.style.maxWidth = `${Math.min(Math.max(r.width, 360), vw - EDGE * 2)}px`;
     const w = menu.offsetWidth;
     const left = Math.max(EDGE, Math.min(r.left, vw - w - EDGE));
     menu.style.left = `${left}px`;
-    if (flip) {
+    if (slide) {
+      menu.style.bottom = '';
+      menu.style.top = `${Math.max(EDGE, Math.min(r.bottom + GAP, vh - EDGE - menu.offsetHeight))}px`;
+    } else if (flip) {
       menu.style.top = '';
       menu.style.bottom = `${vh - r.top + GAP}px`;
     } else {
       menu.style.bottom = '';
       menu.style.top = `${r.bottom + GAP}px`;
     }
-    setUp(flip);
-  }, []);
+    setUp(flip && !slide);
+  }, [maxH, tall]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -313,6 +326,8 @@ export function Select({
                 >
                   {r.label}
                 </div>
+              ) : r.kind === 'line' ? (
+                <div key={r.key} className="mx-1.5 my-1 h-px bg-line-2" aria-hidden />
               ) : (
                 <div
                   key={r.key}

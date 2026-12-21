@@ -6,6 +6,7 @@
 import type { Channel, CoffeeChat, User } from '@orbit/core';
 import { newId } from '@orbit/core';
 import { db } from '../db/schema';
+import { allowDetection } from './notNetworking';
 
 export async function addToPipeline(
   user: Pick<User, 'id'>,
@@ -38,6 +39,8 @@ export async function addToPipeline(
     createdAt: at,
     updatedAt: at,
   };
+  // taken off the pipeline before: adding them again is the student's word, so their chats are read again
+  await allowDetection(user.id, personId);
   await db.chats.add(chat);
   await db.stageEvents.add({
     id: newId('se'),

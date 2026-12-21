@@ -151,6 +151,7 @@ export function PipelineBoard({
   nextFor,
   meetingFor,
   move,
+  remove,
   setTime,
 }: {
   rows: ChatRow[];
@@ -161,6 +162,7 @@ export function PipelineBoard({
   nextFor: (chatId: string, personId: string) => Suggestion | undefined;
   meetingFor: (chat: CoffeeChat) => { startAt: string } | undefined;
   move: (chat: CoffeeChat, to: ChatStage) => void;
+  remove: (chat: CoffeeChat) => void;
   setTime: (chat: CoffeeChat) => void;
 }) {
   const { user } = useSession();
@@ -268,6 +270,7 @@ export function PipelineBoard({
                       onToggle={(el) => toggle(stage, chat.id, el)}
                       meetingAt={meetingFor(chat)?.startAt}
                       move={move}
+                      remove={remove}
                       setTime={setTime}
                     />
                   ))}
@@ -357,6 +360,7 @@ function BoardCard({
   next,
   meetingAt,
   move,
+  remove,
   setTime,
   lifted,
   onPointerDown,
@@ -373,6 +377,7 @@ function BoardCard({
   next?: Suggestion;
   meetingAt?: string;
   move: (chat: CoffeeChat, to: ChatStage) => void;
+  remove: (chat: CoffeeChat) => void;
   setTime: (chat: CoffeeChat) => void;
   /** Orbit can run LinkedIn warm-ups for this student: a by-hand warm-up offers "Run it" */
   canAuto: boolean;
@@ -475,28 +480,43 @@ function BoardCard({
         <div className="absolute inset-0 opacity-0 [&_button>span]:hidden">
           <Select
             value=""
-            onChange={(e) => e.target.value && move(chat, e.target.value as ChatStage)}
+            onChange={(e) => {
+              const to = e.target.value;
+              if (to === REMOVE) remove(chat);
+              else if (to) move(chat, to as ChatStage);
+            }}
+            tall
             className="h-full w-full"
-            aria-label={`Move ${person.displayName} to another stage`}
-            title="Move to another stage"
+            aria-label={`Move ${person.displayName} to another stage, or remove them`}
+            title="Move or remove"
             data-testid="chat-card-move"
           >
             <option value="" disabled>
               Move to…
             </option>
             {[...ACTIVE_STAGES, ...CLOSED_STAGES]
-              .filter((s) => s !== chat.stage)
+              // Archived is what Remove does, in plainer words
+              .filter((s) => s !== chat.stage && s !== 'archived')
               .map((s) => (
                 <option key={s} value={s}>
                   {STAGE_LABELS[s]}
                 </option>
               ))}
+            {chat.stage !== 'archived' && (
+              <>
+                <hr />
+                <option value={REMOVE}>Remove from pipeline</option>
+              </>
+            )}
           </Select>
         </div>
       </div>
     </div>
   );
 }
+
+/** The card menu's last choice, which is no stage. */
+const REMOVE = 'remove';
 
 /** Where the board's sideways scroll is kept for this visit (state/viewState). */
 const BOARD_X = 'people:board:x';

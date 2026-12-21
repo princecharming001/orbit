@@ -2,7 +2,9 @@ import type { CalendarEvent, ChatStage, CoffeeChat, Person } from '@orbit/core';
 import { STAGE_LABELS } from '@orbit/core';
 import { type ReactNode, useRef, useState } from 'react';
 import { db } from '../../db/schema';
+import { allowDetection } from '../../engine/notNetworking';
 import { moveChatGuarded, undoStageMove } from '../../engine/pipeline';
+import { putBackOnPipeline, takeOffPipeline } from '../../engine/pipelineRemove';
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { ConfirmEarlyDone, ScheduleChatDialog } from '../ScheduleChat';
@@ -21,6 +23,8 @@ export function useChatMove({
   meetingFor: (chat: CoffeeChat) => CalendarEvent | undefined;
 }): {
   move: (chat: CoffeeChat, to: ChatStage, sure?: boolean) => Promise<void>;
+  /** take the card off the pipeline; the person stays in People */
+  remove: (chat: CoffeeChat) => Promise<void>;
   setTime: (chat: CoffeeChat) => void;
   dialogs: ReactNode;
 } {
@@ -53,6 +57,8 @@ export function useChatMove({
         return;
       }
       if (r.outcome !== 'applied') return;
+      // a removed card moved back on: its thread and meetings count again
+      if (r.from === 'archived') await allowDetection(user.id, chat.personId);
       const from = r.from;
       const name = first ?? 'This chat';
       // booked: ask when, unless a calendar already says so
@@ -105,6 +111,31 @@ export function useChatMove({
       moving.current.delete(chat.id);
     }
   };
+  const remove = async (chat: CoffeeChat) => {
+    if (!user || moving.current.has(chat.id)) return;
+    moving.current.add(chat.id);
+    const name = byId.get(chat.personId)?.firstName ?? 'This chat';
+    try {
+      const r = await takeOffPipeline(user, chat.id);
+      if (!r.ok) {
+        toast.push({ text: r.message, tone: 'bad' });
+        return;
+      }
+      const also = [
+        r.stopped && 'The LinkedIn warm-up stopped.',
+        r.held > 0 && `${r.held === 1 ? 'The waiting message' : 'Waiting messages'} will not send.`,
+      ].filter(Boolean);
+      toast.push({
+        text: [`Removed ${name} from your pipeline.`, ...also].join(' '),
+        action: { label: 'Undo', onClick: () => void putBackOnPipeline(user, chat, r.from) },
+        ttl: 8000,
+      });
+    } catch {
+      toast.push({ text: 'That did not go through. Try again.', tone: 'bad' });
+    } finally {
+      moving.current.delete(chat.id);
+    }
+  };
   const dialogs = (
     <>
       {asking && (
@@ -130,5 +161,5 @@ export function useChatMove({
       )}
     </>
   );
-  return { move, setTime: setAsking, dialogs };
+  return { move, remove, setTime: setAsking, dialogs };
 }
