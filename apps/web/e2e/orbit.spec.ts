@@ -1782,7 +1782,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const daniel = cards.filter({ hasText: 'Daniel Kim' });
     // the name is on the line above: the tile says only the action
     await expect(daniel.getByTestId('strip-action')).toHaveText('Connection request');
-    await expect(daniel).toContainText('Added today');
+    // why him, never the day he was added
+    await expect(daniel.getByTestId('strip-note')).toHaveText('At a company on your list');
+    await expect(daniel).not.toContainText('Added');
     await expect(daniel.getByTestId('strip-do')).toHaveAccessibleName(
       'Do it: LinkedIn connection request to Daniel',
     );
