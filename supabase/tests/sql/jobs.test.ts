@@ -335,6 +335,16 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at)
         values ('berkeley', '${u}', 'member', 'email', now());
       insert into orbit.profile_marks (user_id, mark_key, kind, tier) values ('${u}', 'heard_back', 'earned', 1);
+      insert into orbit.group_threads (id, group_slug, user_id, track, company, company_key, title)
+        values ('00000000-0000-4000-8000-0000000000d1', 'berkeley', '${u}', 'banking', 'Goldman Sachs', 'goldman sachs', 'Goldman Sachs 2027');
+      insert into orbit.group_posts (id, thread_id, group_slug, user_id, body)
+        values ('00000000-0000-4000-8000-0000000000d2', '00000000-0000-4000-8000-0000000000d1', 'berkeley', '${u}', 'Superday was two rounds');
+      insert into orbit.group_post_votes (post_id, user_id) values ('00000000-0000-4000-8000-0000000000d2', '${u}');
+      insert into orbit.group_bounties (id, group_slug, user_id, ask, reward, expires_at)
+        values ('00000000-0000-4000-8000-0000000000d3', 'berkeley', '${u}', 'An intro to someone at Stripe', 20, now() + interval '7 days');
+      insert into orbit.group_bounty_offers (bounty_id, user_id, note) values ('00000000-0000-4000-8000-0000000000d3', '${u}', 'I know a PM there');
+      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
+        values ('${u}', 'berkeley', 2, 'post_helpful', '00000000-0000-4000-8000-0000000000d2');
     `);
     // what is kept outside the tables with a user_id column (launch audit item 11): the chat's spend and usage under
     // `user:<uuid>`, the sign-in link of the student's own Unipile account, the friend tables, the launch switches,

@@ -5,14 +5,23 @@
  * shared; the card reads Joined the moment it is confirmed and goes back, with the reason, if the school could not
  * be checked. A joined card opens the members: ask one for an intro, invite classmates, or leave.
  */
-import type { FriendShare, SchoolGroup, SchoolGroupMember, SchoolGroupSlug, User } from '@orbit/core';
+import type {
+  FriendShare,
+  GroupStanding,
+  SchoolGroup,
+  SchoolGroupMember,
+  SchoolGroupSlug,
+  User,
+} from '@orbit/core';
 import { BadgeCheck, Check, Eye, Link2, Search, UserPlus } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import hustlersMark from '../../assets/groups/hustlers.png';
+import { savedStanding } from '../../engine/community';
 import { groupMembers } from '../../engine/friends';
-import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton } from '../../ui';
+import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton, Tabs } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
+import { BountiesTab, ForumTab, StandingStrip } from './GroupCommunity';
 
 const TAP = 'pointer-coarse:min-h-11';
 /** A members list longer than this gets a box to find a name in. */
@@ -189,7 +198,7 @@ function Rings({ slug }: { slug: SchoolGroupSlug }) {
 /** Why a join did not go through, as the card keeps it: the server's words, and where to fix it. */
 export interface GroupProblem {
   message: string;
-  /** needs_proof, not_listed: fixed in Settings; unchecked: try again */
+  /** needs_proof: fixed in Settings; unchecked: try again */
   code?: string;
 }
 
@@ -413,9 +422,7 @@ export function JoinGroupSheet({
                 ? 'No school check'
                 : group.proof === 'email'
                   ? `Checked with your ${domain} email`
-                  : group.proof === 'linkedin'
-                    ? 'Checked against your LinkedIn'
-                    : `First, show you are at ${group.short}`
+                  : `First, show you are at ${group.short}`
             }
           >
             <span data-testid="group-join-proof">
@@ -423,9 +430,7 @@ export function JoinGroupSheet({
                 ? 'Anyone on Orbit can join, so anyone who joins sees who you know.'
                 : group.proof === 'email'
                   ? 'Only people at the school get in.'
-                  : group.proof === 'linkedin'
-                    ? `Orbit looks for ${group.name} under Education on your profile. Only people at the school get in.`
-                    : `Connect LinkedIn, or your ${domain} Google account, in Settings. Then join here.`}
+                  : `Connect your ${domain} Google account in Settings. Then join here. A school on LinkedIn is not enough.`}
             </span>
           </Point>
         </ul>
@@ -471,6 +476,7 @@ export function memberLine(m: Pick<SchoolGroupMember, 'gradYear' | 'shares' | 'i
 }
 
 type AddState = 'none' | 'requested';
+type GroupTab = 'members' | 'forums' | 'bounties';
 
 /**
  * The members of a group the student is in: whoever shares the most first, each with Ask (the same box a friend's
@@ -509,7 +515,14 @@ export function GroupMembersPanel({
   const [added, setAdded] = useState<Record<string, AddState>>({});
   const [leaving, setLeaving] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [tab, setTab] = useState<GroupTab>('members');
+  const [standing, setStanding] = useState<GroupStanding>();
   useEffect(() => {
+    // the panel is mounted before it opens: read what the group list kept when a group is opened
+    if (slug) void savedStanding(user.id).then((s) => setStanding((cur) => cur ?? s));
+  }, [user.id, slug]);
+  useEffect(() => {
+    setTab('members');
     setMembers(undefined);
     setFailed(undefined);
     setFilter('');
@@ -566,9 +579,24 @@ export function GroupMembersPanel({
               </div>
             </div>
           </div>
-          {(members?.length ?? 0) >= MEMBERS_FILTER_FROM && (
+          <div className="mt-4">
+            <StandingStrip standing={standing} />
+          </div>
+          <div className="mt-3">
+            <Tabs<GroupTab>
+              variant="line"
+              value={tab}
+              onChange={setTab}
+              items={[
+                { value: 'members', label: group.open ? 'Members' : 'Classmates' },
+                { value: 'forums', label: 'Forums' },
+                { value: 'bounties', label: 'Bounties' },
+              ]}
+            />
+          </div>
+          {tab === 'members' && (members?.length ?? 0) >= MEMBERS_FILTER_FROM && (
             <Input
-              className="mt-4"
+              className="mt-1"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder={group.open ? 'Find a member' : 'Find a classmate'}
@@ -578,7 +606,11 @@ export function GroupMembersPanel({
           )}
         </div>
         <div className="flex-1 px-5 py-4">
-          {!members ? (
+          {tab === 'forums' ? (
+            <ForumTab user={user} group={group} onStanding={setStanding} />
+          ) : tab === 'bounties' ? (
+            <BountiesTab user={user} group={group} standing={standing} onStanding={setStanding} />
+          ) : !members ? (
             <div className="space-y-4" data-testid="group-members-loading">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="flex items-center gap-3">

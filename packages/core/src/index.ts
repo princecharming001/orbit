@@ -96,6 +96,7 @@ export * from './text/coldPitch';
 export * from './text/companyBank';
 export * from './text/companyDomain';
 export * from './text/email';
+export * from './text/groupCommunity';
 export * from './text/jaro';
 export * from './text/normalize';
 export * from './text/personName';

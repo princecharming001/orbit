@@ -558,8 +558,8 @@ async function isOwner(db2, userId) {
   }
 }
 async function chatSpend(db2, userId, window, now) {
-  const iso5 = now.toISOString();
-  const subject = window === "day" ? `user:${userId}:${iso5.slice(0, 10)}` : `user:${userId}:m:${iso5.slice(0, 7)}`;
+  const iso6 = now.toISOString();
+  const subject = window === "day" ? `user:${userId}:${iso6.slice(0, 10)}` : `user:${userId}:m:${iso6.slice(0, 7)}`;
   try {
     const [r] = await db2.sql`
       select usd::text as usd from public.orbit_proxy_spend where subject = ${subject}`;
@@ -3692,9 +3692,9 @@ function engagementScore(items, ctx = {}) {
     const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
     if (Number.isFinite(t)) {
       dated++;
-      const iso5 = new Date(t).toISOString();
-      newestAt = maxIso(newestAt, iso5);
-      firstAt = minIso(firstAt, iso5);
+      const iso6 = new Date(t).toISOString();
+      newestAt = maxIso(newestAt, iso6);
+      firstAt = minIso(firstAt, iso6);
     }
     const c = counts2[it.actorId] ??= zeroCounts();
     if (it.kind === "reaction") {
@@ -4167,9 +4167,9 @@ function memoryTake(clock = Date.now) {
   };
 }
 function windows(now) {
-  const iso5 = now.toISOString();
-  const day3 = iso5.slice(0, 10);
-  const minute = iso5.slice(0, 16);
+  const iso6 = now.toISOString();
+  const day3 = iso6.slice(0, 10);
+  const minute = iso6.slice(0, 16);
   const endOfDay = /* @__PURE__ */ new Date(`${day3}T00:00:00Z`);
   endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
   const endOfMinute = /* @__PURE__ */ new Date(`${minute}:00Z`);
@@ -5782,7 +5782,7 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
   };
   const fits = () => render().length <= max;
   let askForms = [];
-  const done2 = () => {
+  const done3 = () => {
     if (ask3)
       for (const form of askForms) {
         const short = ask3.text;
@@ -5793,14 +5793,14 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
     return { text: render(), lost };
   };
   const drop2 = (u2) => units.splice(units.indexOf(u2), 1);
-  if (fits()) return done2();
+  if (fits()) return done3();
   lost = "extras";
   for (const u2 of units.filter((x) => x.role === "closer").reverse()) {
     drop2(u2);
-    if (fits()) return done2();
+    if (fits()) return done3();
   }
   for (const u2 of units.filter((x) => x.role === "signoff")) drop2(u2);
-  if (fits()) return done2();
+  if (fits()) return done3();
   const without = (u2, re) => {
     const next = tidy(u2.text.replace(re, ""), isCapital(u2.text));
     if (next === u2.text || words(next) < 3) return false;
@@ -5808,9 +5808,9 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
     return true;
   };
   if (ask3) {
-    for (const re of LOOSE_TIMING) if (without(ask3, re) && fits()) return done2();
+    for (const re of LOOSE_TIMING) if (without(ask3, re) && fits()) return done3();
   }
-  for (const re of PADDING) for (const u2 of units) if (without(u2, re) && fits()) return done2();
+  for (const re of PADDING) for (const u2 of units) if (without(u2, re) && fits()) return done3();
   for (const u2 of [...units].reverse())
     for (let at2 = u2.text.lastIndexOf("("); at2 >= 0; at2 = u2.text.lastIndexOf("(")) {
       const aside = u2.text.slice(at2).match(/^\([^()]*\)/);
@@ -5821,18 +5821,18 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
       );
       if (words(next) < 3) break;
       u2.text = next;
-      if (fits()) return done2();
+      if (fits()) return done3();
     }
   lost = "content";
   const body3 = () => units.filter((u2) => u2.role === "body");
   if (ask3 && units.indexOf(body3()[0] ?? ask3) < units.indexOf(ask3))
     for (const u2 of units.slice(units.indexOf(ask3) + 1).reverse()) {
       drop2(u2);
-      if (fits()) return done2();
+      if (fits()) return done3();
     }
   for (const u2 of body3().slice(2).reverse()) {
     drop2(u2);
-    if (fits()) return done2();
+    if (fits()) return done3();
   }
   if (ask3) {
     const whole = ask3.text;
@@ -5840,12 +5840,12 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
     askForms = [whole, ...heads];
     for (const h of heads) {
       ask3.text = h;
-      if (fits()) return done2();
+      if (fits()) return done3();
     }
   }
   for (const u2 of body3().slice(1).reverse()) {
     drop2(u2);
-    if (fits()) return done2();
+    if (fits()) return done3();
   }
   const lead = body3()[0];
   if (lead) {
@@ -5853,11 +5853,11 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
     const heads = [...whole.matchAll(CLAUSE)].map((m) => headOf(whole, m.index)).filter((h) => words(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, "")));
     for (const h of heads.reverse()) {
       lead.text = h;
-      if (fits()) return done2();
+      if (fits()) return done3();
     }
     if (ask3) {
       drop2(lead);
-      if (fits()) return done2();
+      if (fits()) return done3();
     }
   }
   askForms = [];
@@ -5867,7 +5867,7 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
     if (cut) only.text = cut;
     else drop2(only);
   }
-  if (fits()) return done2();
+  if (fits()) return done3();
   return { text: cutSentence(render(), max), lost };
 }
 function fitConnectionNote(text6, max = LINKEDIN_NOTE_TARGET) {
@@ -12922,7 +12922,7 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
   }
   if (!q?.length) return [];
   const limit = opts.limit ?? 3;
-  const pick2 = (onlyReplies) => s.db.sql`
+  const pick3 = (onlyReplies) => s.db.sql`
     select m.id, m.body_text, m.to_person_ids from orbit.messages m
      where m.user_id = ${userId}::uuid and m.direction = 'out' and m.embedding is not null
        and m.provider <> all(${excluded}::text[])
@@ -12931,9 +12931,9 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
        and (${onlyReplies}::boolean = false or m.in_reply_to is not null)
      order by m.embedding <=> ${vec(q)}::vector
      limit ${limit}::int`;
-  let rows = await pick2(!!opts.replies);
+  let rows = await pick3(!!opts.replies);
   if (opts.replies && rows.length < limit) {
-    const more3 = await pick2(false);
+    const more3 = await pick3(false);
     rows = [...rows, ...more3.filter((m) => !rows.some((r) => r.id === m.id))].slice(0, limit);
   }
   const ids = [...new Set(rows.flatMap((r) => r.to_person_ids ?? []))];
@@ -13361,7 +13361,7 @@ async function prepareCompose(s, req, frozen) {
   const meFirst = userFirstName(user);
   const tz = validZone(person2.timezone) ?? validZone(user.timezone) ?? "America/New_York";
   const window = frozen?.window ?? nextSendWindow(now, tz, req.channel, s.random);
-  const thread = await threadContext(db2, req.userId, person2.id, req.kind, replyTo, req.channel);
+  const thread2 = await threadContext(db2, req.userId, person2.id, req.kind, replyTo, req.channel);
   const asNote = req.channel === "linkedin" && !replyTo && await goesAsConnectionNote(db2, req.userId, person2.id);
   const replyClass = replyTo?.reply_class ?? void 0;
   const schedulingLink = typeof user.settings.scheduling_link === "string" ? user.settings.scheduling_link : void 0;
@@ -13400,7 +13400,7 @@ async function prepareCompose(s, req, frozen) {
     s,
     req.userId,
     person2.id,
-    [req.kind, goalKind, person2.title ?? "", thread.lastInbound ?? "", topic ?? ""].join(" "),
+    [req.kind, goalKind, person2.title ?? "", thread2.lastInbound ?? "", topic ?? ""].join(" "),
     req.kind === "reply" ? {
       replies: true,
       limit: REPLY_EXAMPLES,
@@ -13419,7 +13419,7 @@ ${windows2.join("\n")}` : ""
     goal: goalText,
     recipient,
     research: research.text,
-    thread: thread.text,
+    thread: thread2.text,
     via: viaText,
     voice: voiceText(card),
     examples: examples.map((e, i) => `Example ${i + 1}:
@@ -13443,7 +13443,7 @@ ${13 + i}. ${l}`).join("")}`;
     goalText,
     recipient,
     research.text,
-    thread.text,
+    thread2.text,
     viaText,
     task,
     slots2.map((x) => x.label).join("\n"),
@@ -13581,7 +13581,7 @@ ${footer}` : composed.body;
                               prompt_version, variant, offered_slots, needs)
     values (${req.userId}::uuid, ${person2.id}::uuid, ${chatId}::uuid, ${goal?.id ?? null}::uuid, ${req.channel},
             ${req.kind}, ${composed.subject}, ${body3}, ${meta2}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
-            ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null}, 'draft',
+            ${via}::jsonb, ${thread2.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null}, 'draft',
             ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
             ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${needs}::text[])
     returning *`;
@@ -15190,10 +15190,10 @@ async function unmergePeople(db2, userId, mergeId) {
     const survivor = m.target_id;
     const loser = m.details.merged;
     if (!undo || undo.v !== 1 || !loser) return { status: "not_undoable" };
-    const done2 = await tx.sql`
+    const done3 = await tx.sql`
       select 1 from orbit.audit_log
        where user_id = ${userId}::uuid and action = 'people.unmerge' and details->>'merge' = ${m.id}`;
-    if (done2.length) return { status: "already_undone" };
+    if (done3.length) return { status: "already_undone" };
     const [ok] = await tx.sql`
       select 1 from orbit.people s, orbit.people l
        where s.id = ${survivor}::uuid and s.user_id = ${userId}::uuid and s.deleted_at is null and s.merged_into is null
@@ -15864,7 +15864,7 @@ async function recountThread(db2, threadId, self) {
 // supabase/functions/_shared/ingest/linkedin.ts
 async function recordLinkedinSend(db2, userId, self, sent) {
   const text6 = sent.text.trim();
-  const [thread] = await db2.sql`
+  const [thread2] = await db2.sql`
     insert into orbit.threads (user_id, provider, external_id, category, is_networking, participant_person_ids,
                                participant_count, chat_id)
     values (${userId}::uuid, 'linkedin', ${sent.chatExternalId}, 'networking', true, ${[sent.personId]}::uuid[], 1,
@@ -15878,7 +15878,7 @@ async function recordLinkedinSend(db2, userId, self, sent) {
         cardinality(array(select distinct x from unnest(orbit.threads.participant_person_ids
                                                         || excluded.participant_person_ids) x)))
     returning id`;
-  const threadId = thread.id;
+  const threadId = thread2.id;
   await db2.sql`
     insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
                                 sent_at, snippet, body_text)
@@ -16012,7 +16012,7 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
   const partnerPerson = partner ? personOf.get(partner.accountId) : void 0;
   const pipeline = !!partnerPerson && await inPipeline(db2, userId, partnerPerson);
   const others = [...new Set(personOf.values())];
-  const [thread] = await db2.sql`
+  const [thread2] = await db2.sql`
     insert into orbit.threads (user_id, provider, external_id, social_account_id, participant_count, category,
                                is_networking, participant_person_ids)
     values (${userId}::uuid, ${platform}, ${chat.chatId}, ${partner?.accountId ?? null}, ${participants - 1}::int,
@@ -16023,7 +16023,7 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
       is_networking = excluded.is_networking or (orbit.threads.is_networking and ${pipeline}),
       category = excluded.category
     returning id`;
-  const threadId = thread.id;
+  const threadId = thread2.id;
   const out = {
     threadId,
     oneToOne,
@@ -19580,7 +19580,7 @@ async function sendDraft(s, draftId) {
     returning *`;
   if (!d) return { status: "skipped", reason: "not_claimed" };
   const userId = d.user_id;
-  const settle = async (status4, fields) => {
+  const settle2 = async (status4, fields) => {
     await db2.sql`
       update orbit.drafts set status = ${status4},
              error = ${fields.error ?? null},
@@ -19590,7 +19590,7 @@ async function sendDraft(s, draftId) {
   };
   const pausedByOrbit = async (reason2) => {
     const at2 = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
-    await settle("approved", { error: reason2, send_at: at2 });
+    await settle2("approved", { error: reason2, send_at: at2 });
     await s.queue.enqueue(
       {
         kind: "send.draft",
@@ -19604,7 +19604,7 @@ async function sendDraft(s, draftId) {
     return { status: "held", reason: reason2 };
   };
   const pacedLater = async (at2, reason2) => {
-    await settle("approved", { send_at: at2 });
+    await settle2("approved", { send_at: at2 });
     await s.queue.enqueue(
       { kind: "send.draft", userId, payload: { draftId: d.id }, dedupeKey: `send:${d.id}:paced:${iso(at2)}` },
       { delaySec: Math.max(1, Math.ceil((at2.getTime() - now.getTime()) / 1e3)) }
@@ -19613,13 +19613,13 @@ async function sendDraft(s, draftId) {
     return { status: "held", reason: reason2 };
   };
   if (d.channel === "imessage") {
-    await settle("draft", { error: "imessage_handoff" });
+    await settle2("draft", { error: "imessage_handoff" });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "imessage_handoff" });
     return { status: "held", reason: "imessage_handoff" };
   }
   if (!await actionOn(db2, "sends")) {
     if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
-    await settle("draft", { error: SENDS_PAUSED_TAP });
+    await settle2("draft", { error: SENDS_PAUSED_TAP });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: SENDS_PAUSED_TAP });
     return { status: "held", reason: SENDS_PAUSED_TAP };
   }
@@ -19631,7 +19631,7 @@ async function sendDraft(s, draftId) {
       ...source2 === "x" && s.env.x?.offered ? ["x"] : []
     ];
     if (!await sourceIsOn(db2, userId, source2, env2)) {
-      await settle("draft", { error: draftNote(source2, "off") });
+      await settle2("draft", { error: draftNote(source2, "off") });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "source_off", source: source2 });
       return { status: "held", reason: "source_off" };
     }
@@ -19639,7 +19639,7 @@ async function sendDraft(s, draftId) {
   if (askUserMarkers(`${d.subject ?? ""}
 ${d.body}`).length || placeholderIn(`${d.subject ?? ""}
 ${d.body}`)) {
-    await settle("draft", { error: "needs_input" });
+    await settle2("draft", { error: "needs_input" });
     return { status: "held", reason: "needs_input" };
   }
   const meta2 = d.ask ?? {};
@@ -19656,7 +19656,7 @@ ${d.body}`)) {
   if (followsAccept) {
     const earliest = afterAcceptEarliest(meta2.accepted_at);
     if (earliest.getTime() > now.getTime() + 1e3) {
-      await settle("approved", { send_at: earliest });
+      await settle2("approved", { send_at: earliest });
       await s.queue.enqueue(
         {
           kind: "send.draft",
@@ -19674,7 +19674,7 @@ ${d.body}`)) {
            linkedin_slug, linkedin_connected_on, email_confidence, email_checked_at
       from orbit.people where id = ${d.person_id}::uuid`;
   if (!person2) {
-    await settle("failed", { error: "no_person" });
+    await settle2("failed", { error: "no_person" });
     return { status: "failed", error: "no_person" };
   }
   const history2 = await historyWith(db2, userId, d.person_id);
@@ -19693,7 +19693,7 @@ ${d.body}`)) {
     live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt));
   if (replied.cancel || live) {
     if (followsAccept) return readyAgain("replied");
-    await settle("cancelled", { cancel_reason: "replied" });
+    await settle2("cancelled", { cancel_reason: "replied" });
     await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: "replied" });
     return { status: "cancelled", reason: "replied" };
   }
@@ -19708,11 +19708,11 @@ ${d.body}`)) {
   const agentApproved = approvals.some((a) => a.action === "draft.auto_approve" && a.details?.hash === hash);
   const u2 = await loadUser(db2, userId);
   if (!u2) {
-    await settle("failed", { error: "no_user" });
+    await settle2("failed", { error: "no_user" });
     return { status: "failed", error: "no_user" };
   }
   if (agentApproved && !userApproved) {
-    await settle("draft", { error: "not_approved" });
+    await settle2("draft", { error: "not_approved" });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "not_approved", was: "agent_approval" });
     return { status: "held", reason: "not_approved" };
   }
@@ -19725,17 +19725,17 @@ ${d.body}`)) {
     );
     if (!fresh && !paced && !afterAccepted) {
       const reason2 = `${d.channel}_needs_fresh_approval`;
-      await settle("draft", { error: reason2 });
+      await settle2("draft", { error: reason2 });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2 });
       return { status: "held", reason: reason2 };
     }
   }
   if (!userApproved) {
-    await settle("draft", { error: "not_approved" });
+    await settle2("draft", { error: "not_approved" });
     return { status: "held", reason: "not_approved" };
   }
   if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
-    await settle("draft", { error: NOT_SENT_LATER });
+    await settle2("draft", { error: NOT_SENT_LATER });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: NOT_SENT_LATER });
     return { status: "held", reason: NOT_SENT_LATER };
   }
@@ -19759,23 +19759,23 @@ ${d.body}`)) {
   );
   const forbidden2 = violations.find((v) => v.kind === "forbidden");
   if (forbidden2) {
-    await settle("cancelled", { cancel_reason: forbidden2.rule });
+    await settle2("cancelled", { cancel_reason: forbidden2.rule });
     await audit2(db2, userId, "system", "draft.blocked", d.id, { rule: forbidden2.rule });
     return { status: "cancelled", reason: forbidden2.rule };
   }
   if (violations.length) {
-    await settle("draft", { error: `needs_approval:${violations.map((v) => v.rule).join(",")}` });
+    await settle2("draft", { error: `needs_approval:${violations.map((v) => v.rule).join(",")}` });
     return { status: "held", reason: violations[0].rule };
   }
   if (await salesFirstTouch(db2, d) && (!await postalAddress(db2, userId) || !meta2.footer)) {
-    await settle("draft", { error: "needs_postal_address" });
+    await settle2("draft", { error: "needs_postal_address" });
     return { status: "held", reason: "needs_postal_address" };
   }
   if (afterAccepted) {
     const stop2 = await pacedStop(db2, userId, d);
     if (stop2 === "replied") return readyAgain("replied");
     if (stop2) {
-      await settle("cancelled", { cancel_reason: stop2 });
+      await settle2("cancelled", { cancel_reason: stop2 });
       await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: stop2, after_accept: true });
       return { status: "cancelled", reason: stop2 };
     }
@@ -19783,7 +19783,7 @@ ${d.body}`)) {
   if (paced) {
     const stop2 = await pacedStop(db2, userId, d);
     if (stop2) {
-      await settle("cancelled", { cancel_reason: stop2 });
+      await settle2("cancelled", { cancel_reason: stop2 });
       await audit2(db2, userId, "system", "draft.cancel", d.id, { reason: stop2, paced: true });
       return { status: "cancelled", reason: stop2 };
     }
@@ -19792,7 +19792,7 @@ ${d.body}`)) {
   const cap2 = await capReached(db2, userId, d, now, u2);
   if (cap2 && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap2);
   if (cap2 && !PACING_ENABLED) {
-    await settle("draft", { error: cap2 });
+    await settle2("draft", { error: cap2 });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap2 });
     return { status: "held", reason: cap2 };
   }
@@ -19800,7 +19800,7 @@ ${d.body}`)) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
     );
-    await settle(isTap(d.channel) ? "draft" : "approved", { error: cap2, send_at: next });
+    await settle2(isTap(d.channel) ? "draft" : "approved", { error: cap2, send_at: next });
     await audit2(db2, userId, "system", "draft.hold", d.id, { reason: cap2, until: iso(next) });
     return { status: "held", reason: cap2 };
   }
@@ -19812,7 +19812,7 @@ ${d.body}`)) {
   let guessedAddress = false;
   if (d.channel === "gmail") {
     if (!person2.primary_email) {
-      await settle("failed", { error: "no_email" });
+      await settle2("failed", { error: "no_email" });
       return { status: "failed", error: "no_email" };
     }
     const address2 = await checkBuiltAddress(s, userId, {
@@ -19822,7 +19822,7 @@ ${d.body}`)) {
       checkedAt: person2.email_checked_at
     });
     if (address2 === "invalid") {
-      await settle("draft", { error: "email_invalid" });
+      await settle2("draft", { error: "email_invalid" });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: "email_invalid" });
       return { status: "held", reason: "email_invalid" };
     }
@@ -19837,11 +19837,11 @@ ${d.body}`)) {
     if (copy === void 0) {
       const first = approvals.filter((a) => a.action === "draft.send_unconfirmed").reduce((t, a) => Math.min(t, new Date(a.created_at).getTime()), now.getTime());
       if (now.getTime() - first >= UNCONFIRMED_WAIT_MS) {
-        await settle("failed", { error: "gmail_unconfirmed" });
+        await settle2("failed", { error: "gmail_unconfirmed" });
         await audit2(db2, userId, "system", "draft.failed", d.id, { error: "gmail_unconfirmed" });
         return { status: "failed", error: "gmail_unconfirmed" };
       }
-      await settle("approved", { error: "send_unconfirmed" });
+      await settle2("approved", { error: "send_unconfirmed" });
       throw new SendRetry("send_unconfirmed");
     }
     const subject = d.subject ?? await threadSubject(db2, userId, d.thread_external_id) ?? "";
@@ -19849,7 +19849,7 @@ ${d.body}`)) {
     const forward = d.kind === "forward_intro" ? d.via : null;
     const files = await draftFiles(db2, userId, d.attachments);
     if (!files) {
-      await settle("failed", { error: "attachment_missing" });
+      await settle2("failed", { error: "attachment_missing" });
       await audit2(db2, userId, "system", "draft.failed", d.id, { error: "attachment_missing" });
       return { status: "failed", error: "attachment_missing" };
     }
@@ -19877,7 +19877,7 @@ ${d.body}`)) {
   } else if (d.channel === "instagram") {
     const ig = await instagramSend(s, userId, d, now);
     if (!ig.ok && !ig.retry && ig.error === "instagram_busy") {
-      await settle("draft", { error: ig.error });
+      await settle2("draft", { error: ig.error });
       await audit2(db2, userId, "system", "draft.hold", d.id, { reason: ig.error });
       return { status: "held", reason: ig.error };
     }
@@ -19885,7 +19885,7 @@ ${d.body}`)) {
   } else if (d.channel === "x") {
     const x = await xSend(s, userId, d, now);
     if (!x.ok && !x.retry && x.error !== "x_not_connected" && x.error !== "x_unconfigured") {
-      await settle("draft", { error: x.error });
+      await settle2("draft", { error: x.error });
       await audit2(db2, userId, "system", "draft.hold", d.id, {
         reason: x.error,
         text: X_SEND_REASONS[x.error.replace(/^x_/, "")] ?? void 0
@@ -19898,7 +19898,7 @@ ${d.body}`)) {
       select external_account_id from orbit.integration_accounts
        where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
     if (!acct?.external_account_id) {
-      await settle("failed", { error: "linkedin_not_connected" });
+      await settle2("failed", { error: "linkedin_not_connected" });
       return { status: "failed", error: "linkedin_not_connected" };
     }
     const reach = await linkedinReachOf(db2, userId, { id: d.person_id, ...person2 });
@@ -19939,15 +19939,15 @@ ${d.body}`)) {
       await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, { error: out.error, at: iso(now) });
     if (out.retry && out.ambiguous && isTap(d.channel)) {
       const error = `${d.channel}_unconfirmed`;
-      await settle("failed", { error });
+      await settle2("failed", { error });
       await audit2(db2, userId, "system", "draft.failed", d.id, { error, cause: out.error });
       return { status: "failed", error };
     }
     if (out.retry) {
-      await settle("approved", { error: out.error });
+      await settle2("approved", { error: out.error });
       throw new SendRetry(out.error);
     }
-    await settle("failed", { error: out.error });
+    await settle2("failed", { error: out.error });
     await audit2(db2, userId, "system", "draft.failed", d.id, { error: out.error });
     return { status: "failed", error: out.error };
   }
@@ -21052,8 +21052,8 @@ async function readCapped(req, max = CLIENT_ERROR_MAX_BYTES) {
   const chunks3 = [];
   let size = 0;
   for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
+    const { done: done3, value } = await reader.read();
+    if (done3) break;
     size += value.length;
     if (size > max) {
       await reader.cancel().catch(() => void 0);
@@ -22696,9 +22696,9 @@ function pairIsOld(pair, now) {
   return !Number.isNaN(newest) && newest < cutoff;
 }
 var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function monthYear(iso5) {
-  if (typeof iso5 !== "string") return void 0;
-  const d = new Date(iso5);
+function monthYear(iso6) {
+  if (typeof iso6 !== "string") return void 0;
+  const d = new Date(iso6);
   return Number.isNaN(d.getTime()) ? void 0 : `${MONTHS2[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 function foundingPhrase(ev, toName, org) {
@@ -22934,13 +22934,13 @@ function rankWarmPaths(input) {
     for (const m of mids) middle.set(m, (middle.get(m) ?? 0) + 1);
     chosen.push(f2);
   }
-  const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
+  const nameOf3 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
   return {
     ...direct ? { direct } : {},
     paths: chosen.map((f2) => ({
       ...f2,
       hops: f2.hops.map(
-        (h, i) => i === 0 ? h : { ...h, phrase: pairPhrase(h.fromId, pairs.get(pk(h.fromId, h.toId)), nameOf2(h.toId), now) }
+        (h, i) => i === 0 ? h : { ...h, phrase: pairPhrase(h.fromId, pairs.get(pk(h.fromId, h.toId)), nameOf3(h.toId), now) }
       ),
       otherWays,
       reasonText: reasonText(f2, input, pairs, tName, otherWays, now, rg.scores)
@@ -22965,28 +22965,28 @@ function reasonText(f2, input, pairs, tName, otherWays, now, scores = /* @__PURE
     const weak = f2.weak ? " A weaker route, but a real connection." : "";
     return `Through ${a.name}, a ${closeness} tie (${aScore}): ${a.name} ${how}${also}.${weak}${others}`;
   }
-  const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
+  const nameOf3 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
   const phrases = [];
   for (let i = 1; i < f2.nodes.length - 1; i++) {
     const from = f2.nodes[i];
     const to = f2.nodes[i + 1];
-    phrases.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf2(to), now));
+    phrases.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf3(to), now));
   }
   const head = `${a.name} (${TIE_BAND_LABELS[tieBand(aScore)]} · ${aScore}) ${phrases[0]}`;
   const rest = phrases.slice(1).map((p2) => `, who ${p2}`).join("");
-  return `${head}${rest}.${weakLink(f2, input, pairs, nameOf2)}${others}`;
+  return `${head}${rest}.${weakLink(f2, input, pairs, nameOf3)}${others}`;
 }
-function weakLink(f2, input, pairs, nameOf2) {
+function weakLink(f2, input, pairs, nameOf3) {
   const later = f2.hops.slice(1);
   if (later.length < 2) return "";
   const weakest = [...later].sort((x, y) => x.p - y.p)[0];
   const band = hopBand(weakest.p);
   if (band !== "connected" && band !== "unclear") return "";
   if (later.every((h) => hopBand(h.p) === band)) return "";
-  const from = input.people.get(weakest.fromId)?.name ?? nameOf2(weakest.fromId);
+  const from = input.people.get(weakest.fromId)?.name ?? nameOf3(weakest.fromId);
   const pair = pairs.get(pk(weakest.fromId, weakest.toId));
   const top = pair ? strongestTie(pair, input.now ?? /* @__PURE__ */ new Date()) : void 0;
-  return ` The weak link: ${from} ${hopEvidence(weakest.fromId, top, nameOf2(weakest.toId))}.`;
+  return ` The weak link: ${from} ${hopEvidence(weakest.fromId, top, nameOf3(weakest.toId))}.`;
 }
 function rankCompanyTargets(input) {
   const now = input.now ?? /* @__PURE__ */ new Date();
@@ -24684,8 +24684,8 @@ function dateOf(v) {
   const s = v.trim();
   const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
   if (us) return `${us[3]}-${us[1].padStart(2, "0")}`;
-  const iso5 = /^(\d{4})-(\d{2})/.exec(s);
-  if (iso5) return `${iso5[1]}-${iso5[2]}`;
+  const iso6 = /^(\d{4})-(\d{2})/.exec(s);
+  if (iso6) return `${iso6[1]}-${iso6[2]}`;
   const y = /^(\d{4})$/.exec(s);
   return y ? `${y[1]}-01` : void 0;
 }
@@ -26697,8 +26697,8 @@ async function readText(res, max) {
   let size = 0;
   let truncated = false;
   for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
+    const { done: done3, value } = await reader.read();
+    if (done3) break;
     if (size + value.length >= max) {
       chunks3.push(value.subarray(0, max - size));
       size = max;
@@ -28102,8 +28102,8 @@ async function webCall(ctx, relax) {
   }
   if (ask3.broad) ctx.notes.add("web: no place named, searched by subject alone");
   const askKey = JSON.stringify(ask3);
-  const done2 = ctx.webDone.get(askKey);
-  if (done2) return done2;
+  const done3 = ctx.webDone.get(askKey);
+  if (done3) return done3;
   try {
     const r = await sourceFromWeb({
       ask: ask3,
@@ -30273,7 +30273,7 @@ function usableDm(raw, known) {
 // supabase/functions/_shared/comments/run.ts
 var DAY12 = 864e5;
 var DRAFT_AT_ONCE = 3;
-async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLook, done2) {
+async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLook, done3) {
   const { db: db2 } = s;
   const now = s.now();
   const todo = await db2.sql`
@@ -30326,7 +30326,7 @@ async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLo
            where id = ${p2.id}::uuid and status = 'new'`;
         recent.unshift(w.comment);
         drafted++;
-        done2?.push(p2.id);
+        done3?.push(p2.id);
       } else if (w.note === "no_fit") {
         await db2.sql`
           update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
@@ -30541,19 +30541,19 @@ async function more(ctx) {
   const s = await loadSettings(db2, userId);
   if (s.paused) return json(200, { cards: [], looking: false });
   const services = ctx.services();
-  const done2 = [];
+  const done3 = [];
   const [fresh] = await db2.sql`
     select count(*)::int as n from orbit.comment_posts where user_id = ${userId}::uuid and status = 'new'`;
   if ((fresh?.n ?? 0) > 0) {
     const user = await loadUserRow(db2, userId);
-    await draftSome(services, userId, user, s.mode === "auto", MORE_AT_ONCE, done2);
+    await draftSome(services, userId, user, s.mode === "auto", MORE_AT_ONCE, done3);
   }
-  const cards = [];
-  for (const id of done2) {
+  const cards2 = [];
+  for (const id of done3) {
     const r = await loadRow(db2, userId, id);
-    if (r?.status === "ready" && r.draft) cards.push(cardOf(r));
+    if (r?.status === "ready" && r.draft) cards2.push(cardOf(r));
   }
-  if (cards.length) return json(200, { cards, looking: false });
+  if (cards2.length) return json(200, { cards: cards2, looking: false });
   const now = ctx.now();
   const recent = s.lastSourcedAt && now.getTime() - new Date(s.lastSourcedAt).getTime() < 10 * 6e4;
   const [left] = await db2.sql`
@@ -30575,6 +30575,499 @@ var commentsRoutes = {
   "/comments/act": { method: "POST", auth: true, run: gated(act) },
   "/comments/settings": { method: "POST", auth: true, run: gated(settings2) },
   "/comments/look": { method: "POST", auth: true, run: gated(look) }
+};
+
+// packages/core/src/text/groupCommunity.ts
+var FORUM_TRACKS = [
+  { id: "banking", name: "Banking", hint: "Investment banking, S&T, ER" },
+  { id: "consulting", name: "Consulting", hint: "Strategy and management consulting" },
+  { id: "pm", name: "Product", hint: "Product management and design" },
+  { id: "software", name: "Software", hint: "Engineering, data and ML roles" },
+  { id: "vc", name: "Venture", hint: "VC, growth equity and PE" },
+  { id: "startups", name: "Startups", hint: "Early-stage companies and founders" },
+  { id: "research", name: "Research", hint: "Labs, PhDs and research roles" }
+];
+var FORUM_TRACK_IDS = FORUM_TRACKS.map((t) => t.id);
+var ELO_START = 1e3;
+var ELO_HELPFUL = 2;
+var BOUNTY_MIN = 10;
+var BOUNTY_MAX = 100;
+var ELO_FLOOR = 900;
+var BOUNTY_DAYS = 21;
+var BOUNTIES_OPEN_MAX = 3;
+var POSTS_PER_DAY = 20;
+var POST_MAX = 1500;
+var ASK_MAX2 = 200;
+var ELO_TRUSTED = 1050;
+var LEVELS = [
+  { at: 1250, name: "Pillar" },
+  { at: 1120, name: "Insider" },
+  { at: ELO_TRUSTED, name: "Trusted" },
+  { at: 1010, name: "Regular" },
+  { at: 0, name: "Member" }
+];
+function eloLevel(elo) {
+  return LEVELS.find((l) => elo >= l.at).name;
+}
+function maxStake(elo) {
+  return Math.max(0, Math.min(BOUNTY_MAX, elo - ELO_FLOOR));
+}
+
+// supabase/functions/orbit-api/routes/community.ts
+var DAY_MS4 = 864e5;
+var nameOf = (u2) => u2.full_name?.trim() || u2.first_name?.trim() || u2.email.split("@")[0];
+async function standingOf(db2, me2) {
+  const [[rep], [reach], [helped]] = await Promise.all([
+    db2.sql`
+      select coalesce(sum(delta), 0)::int as n from orbit.reputation_events where user_id = ${me2}::uuid`,
+    // the people the other members of the student's groups share, each member once however many groups they share
+    db2.sql`
+      select count(*)::int as n from orbit.friend_shares s
+       where s.owner_user_id in (
+         select distinct g2.user_id from orbit.group_members g1
+           join orbit.group_members g2 on g2.group_slug = g1.group_slug and g2.status = 'member'
+          where g1.user_id = ${me2}::uuid and g1.status = 'member' and g2.user_id <> ${me2}::uuid)`,
+    db2.sql`
+      select count(*)::int as n from orbit.group_bounties
+       where helper_user_id = ${me2}::uuid and status = 'done'`
+  ]);
+  const elo = ELO_START + (rep?.n ?? 0);
+  return { elo, level: eloLevel(elo), reach: reach?.n ?? 0, helped: helped?.n ?? 0 };
+}
+async function eloOf(db2, userId) {
+  const [r] = await db2.sql`
+    select coalesce(sum(delta), 0)::int as n from orbit.reputation_events where user_id = ${userId}::uuid`;
+  return ELO_START + (r?.n ?? 0);
+}
+async function cards(db2, ids) {
+  const out = /* @__PURE__ */ new Map();
+  const unique = [...new Set(ids)];
+  if (!unique.length) return out;
+  const [users, reps] = await Promise.all([
+    db2.query(
+      `select id, email, full_name, first_name, avatar_url from orbit.users where id = any($1::uuid[])`,
+      [unique]
+    ),
+    db2.query(
+      `select user_id, coalesce(sum(delta), 0)::int as n from orbit.reputation_events
+        where user_id = any($1::uuid[]) group by user_id`,
+      [unique]
+    )
+  ]);
+  const rep = new Map(reps.map((r) => [r.user_id, r.n]));
+  for (const u2 of users) {
+    const elo = ELO_START + (rep.get(u2.id) ?? 0);
+    out.set(u2.id, { userId: u2.id, name: nameOf(u2), avatarUrl: u2.avatar_url, elo, level: eloLevel(elo) });
+  }
+  return out;
+}
+var unknownMember = (id) => ({
+  userId: id,
+  name: "Former member",
+  avatarUrl: null,
+  elo: ELO_START,
+  level: "Member"
+});
+function defOf(b) {
+  const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
+  if (!def) throw badRequest("slug is not a group");
+  return def;
+}
+async function memberOnly(ctx) {
+  const b = await body(ctx);
+  const def = defOf(b);
+  const me2 = ctx.userId;
+  const [row] = await ctx.db.sql`
+    select true as ok from orbit.group_members
+     where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member'`;
+  if (!row) throw new HttpError(403, "not_a_member", `Join ${def.name} to take part.`);
+  return { def, b, me: me2 };
+}
+var iso4 = (d) => new Date(d).toISOString();
+var threadView = (r) => ({
+  id: r.id,
+  track: r.track,
+  company: r.company,
+  title: r.title,
+  posts: r.posts,
+  lastPostAt: iso4(r.last_post_at),
+  startedBy: r.started_by
+});
+var THREAD_SELECT = `select t.id, t.track, t.company, t.title, t.posts, t.last_post_at, t.group_slug,
+    coalesce(nullif(trim(u.full_name), ''), nullif(trim(u.first_name), ''), split_part(u.email, '@', 1)) as started_by
+  from orbit.group_threads t join orbit.users u on u.id = t.user_id`;
+async function forum(ctx) {
+  const { def, b } = await memberOnly(ctx);
+  const track = typeof b.track === "string" ? b.track : void 0;
+  if (track && !FORUM_TRACK_IDS.includes(track)) throw badRequest("track is not one of the tracks");
+  const counts2 = await ctx.db.sql`
+    select track, count(*)::int as threads, coalesce(sum(posts), 0)::int as posts
+      from orbit.group_threads where group_slug = ${def.slug} and deleted_at is null group by track`;
+  const threads = track ? await ctx.db.query(
+    `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.deleted_at is null
+          order by t.last_post_at desc limit 100`,
+    [def.slug, track]
+  ) : [];
+  const out = {
+    slug: def.slug,
+    tracks: FORUM_TRACKS.map((t) => ({
+      track: t.id,
+      threads: counts2.find((c) => c.track === t.id)?.threads ?? 0,
+      posts: counts2.find((c) => c.track === t.id)?.posts ?? 0
+    })),
+    threads: threads.map(threadView)
+  };
+  return json(200, out);
+}
+async function postViews(db2, me2, rows) {
+  const people = await cards(
+    db2,
+    rows.map((r) => r.user_id)
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    author: people.get(r.user_id) ?? unknownMember(r.user_id),
+    body: r.body,
+    createdAt: iso4(r.created_at),
+    helpful: r.helpful,
+    mine: r.user_id === me2,
+    voted: r.voted
+  }));
+}
+var POST_SELECT = `select p.id, p.user_id, p.body, p.created_at,
+    (select count(*) from orbit.group_post_votes v where v.post_id = p.id)::int as helpful,
+    exists (select 1 from orbit.group_post_votes v where v.post_id = p.id and v.user_id = $1::uuid) as voted
+  from orbit.group_posts p`;
+async function threadIn(db2, slug, id) {
+  const [t] = await db2.query(`${THREAD_SELECT} where t.id = $1 and t.deleted_at is null`, [id]);
+  if (!t || t.group_slug !== slug) throw new HttpError(404, "not_found", "that thread is not in this group");
+  return t;
+}
+async function thread(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const t = await threadIn(ctx.db, def.slug, uuid(b, "threadId"));
+  const rows = await ctx.db.query(
+    `${POST_SELECT} where p.thread_id = $2 and p.deleted_at is null order by p.created_at, p.id limit 300`,
+    [me2, t.id]
+  );
+  const out = { thread: threadView(t), posts: await postViews(ctx.db, me2, rows) };
+  return json(200, out);
+}
+async function underPostLimit(ctx, me2) {
+  const since2 = new Date(ctx.now().getTime() - DAY_MS4);
+  const [r] = await ctx.db.sql`
+    select count(*)::int as n from orbit.group_posts
+     where user_id = ${me2}::uuid and created_at > ${since2}::timestamptz`;
+  if ((r?.n ?? 0) >= POSTS_PER_DAY)
+    throw new HttpError(429, "rate_limited", `At most ${POSTS_PER_DAY} posts a day. Come back tomorrow.`);
+}
+async function addPost(tx, threadId, slug, me2, bodyText, now) {
+  const [p2] = await tx.sql`
+    insert into orbit.group_posts (thread_id, group_slug, user_id, body, created_at)
+    values (${threadId}::uuid, ${slug}, ${me2}::uuid, ${bodyText}, ${now}::timestamptz)
+    returning id, created_at`;
+  await tx.sql`
+    update orbit.group_threads set posts = posts + 1, last_post_at = ${now}::timestamptz
+     where id = ${threadId}::uuid`;
+  return { id: p2.id, user_id: me2, body: bodyText, created_at: p2.created_at, helpful: 0, voted: false };
+}
+async function startThread(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const track = typeof b.track === "string" ? b.track : "";
+  if (!FORUM_TRACK_IDS.includes(track)) throw badRequest("track is not one of the tracks");
+  const company = text3(b, "company", 80);
+  const key2 = (normalizeCompany(company) || company.toLowerCase()).slice(0, 80);
+  const bodyText = text3(b, "body", POST_MAX);
+  await underPostLimit(ctx, me2);
+  const now = ctx.now();
+  const made = await ctx.db.begin(async (tx) => {
+    let [t] = await tx.query(
+      `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.company_key = $3 and t.deleted_at is null`,
+      [def.slug, track, key2]
+    );
+    if (!t) {
+      await tx.sql`
+        insert into orbit.group_threads (group_slug, user_id, track, company, company_key, title, last_post_at)
+        values (${def.slug}, ${me2}::uuid, ${track}, ${company}, ${key2}, ${`${company} recruiting`}, ${now}::timestamptz)
+        on conflict do nothing`;
+      [t] = await tx.query(
+        `${THREAD_SELECT} where t.group_slug = $1 and t.track = $2 and t.company_key = $3 and t.deleted_at is null`,
+        [def.slug, track, key2]
+      );
+    }
+    const post = await addPost(tx, t.id, def.slug, me2, bodyText, now);
+    return { t, post };
+  });
+  const [view2] = await postViews(ctx.db, me2, [made.post]);
+  const out = {
+    thread: threadView({ ...made.t, posts: made.t.posts + 1, last_post_at: now }),
+    post: view2
+  };
+  return json(200, out);
+}
+async function reply(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const t = await threadIn(ctx.db, def.slug, uuid(b, "threadId"));
+  const bodyText = text3(b, "body", POST_MAX);
+  await underPostLimit(ctx, me2);
+  const post = await ctx.db.begin((tx) => addPost(tx, t.id, def.slug, me2, bodyText, ctx.now()));
+  const [view2] = await postViews(ctx.db, me2, [post]);
+  const out = { post: view2, standing: await standingOf(ctx.db, me2) };
+  return json(200, out);
+}
+async function vote(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const postId = uuid(b, "postId");
+  const [post] = await ctx.db.sql`
+    select id, user_id, group_slug from orbit.group_posts where id = ${postId}::uuid and deleted_at is null`;
+  if (!post || post.group_slug !== def.slug)
+    throw new HttpError(404, "not_found", "that post is not in this group");
+  if (post.user_id === me2) throw new HttpError(409, "own_post", "You cannot mark your own post helpful.");
+  await ctx.db.begin(async (tx) => {
+    const gone = await tx.sql`
+      delete from orbit.group_post_votes where post_id = ${postId}::uuid and user_id = ${me2}::uuid returning post_id`;
+    if (gone.length) {
+      await tx.sql`
+        delete from orbit.reputation_events
+         where kind = 'post_helpful' and ref = ${postId}::uuid and from_user_id = ${me2}::uuid`;
+    } else {
+      await tx.sql`
+        insert into orbit.group_post_votes (post_id, user_id) values (${postId}::uuid, ${me2}::uuid)`;
+      await tx.sql`
+        insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref, from_user_id)
+        values (${post.user_id}::uuid, ${def.slug}, ${ELO_HELPFUL}, 'post_helpful', ${postId}::uuid, ${me2}::uuid)
+        on conflict do nothing`;
+    }
+  });
+  const [row] = await ctx.db.query(`${POST_SELECT} where p.id = $2`, [me2, postId]);
+  const [view2] = await postViews(ctx.db, me2, [row]);
+  const out = { post: view2, standing: await standingOf(ctx.db, me2) };
+  return json(200, out);
+}
+async function expireBounties(db2, slug, now) {
+  await db2.begin(async (tx) => {
+    const gone = await tx.sql`
+      update orbit.group_bounties set status = 'expired'
+       where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz
+       returning id, user_id, reward`;
+    for (const g of gone)
+      await tx.sql`
+        insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
+        values (${g.user_id}::uuid, ${slug}, ${g.reward}, 'bounty_refund', ${g.id}::uuid)
+        on conflict do nothing`;
+  });
+}
+async function bountyViews(db2, me2, rows) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => r.id);
+  const offers = await db2.query(
+    `select bounty_id, user_id, note from orbit.group_bounty_offers
+      where bounty_id = any($1::uuid[]) order by created_at`,
+    [ids]
+  );
+  const people = await cards(db2, [
+    ...rows.map((r) => r.user_id),
+    ...rows.flatMap((r) => r.helper_user_id ? [r.helper_user_id] : []),
+    ...offers.filter((o) => rows.find((r) => r.id === o.bounty_id)?.user_id === me2).map((o) => o.user_id)
+  ]);
+  return rows.map((r) => {
+    const mine = r.user_id === me2;
+    const own2 = offers.filter((o) => o.bounty_id === r.id);
+    return {
+      id: r.id,
+      ask: r.ask,
+      ...r.company ? { company: r.company } : {},
+      reward: r.reward,
+      status: r.status,
+      author: people.get(r.user_id) ?? unknownMember(r.user_id),
+      mine,
+      createdAt: iso4(r.created_at),
+      expiresAt: iso4(r.expires_at),
+      // who offered is for the one who asked; everyone else sees how many, and whether they did
+      offers: mine ? own2.map((o) => ({
+        member: people.get(o.user_id) ?? unknownMember(o.user_id),
+        note: o.note,
+        mine: false
+      })) : [],
+      offerCount: own2.length,
+      offered: own2.some((o) => o.user_id === me2),
+      ...r.helper_user_id ? { helper: people.get(r.helper_user_id) ?? unknownMember(r.helper_user_id) } : {}
+    };
+  });
+}
+var BOUNTY_COLUMNS = "id, user_id, ask, company, reward, status, helper_user_id, created_at, expires_at";
+async function bountyIn(db2, slug, id) {
+  const [r] = await db2.query(
+    `select ${BOUNTY_COLUMNS}, group_slug from orbit.group_bounties where id = $1`,
+    [id]
+  );
+  if (!r || r.group_slug !== slug) throw new HttpError(404, "not_found", "that bounty is not in this group");
+  return r;
+}
+async function oneBounty(ctx, me2, id) {
+  const [r] = await ctx.db.query(
+    `select ${BOUNTY_COLUMNS} from orbit.group_bounties where id = $1`,
+    [id]
+  );
+  const [bounty] = await bountyViews(ctx.db, me2, [r]);
+  return { bounty, standing: await standingOf(ctx.db, me2) };
+}
+async function bounties(ctx) {
+  const { def, me: me2 } = await memberOnly(ctx);
+  await expireBounties(ctx.db, def.slug, ctx.now());
+  const since2 = new Date(ctx.now().getTime() - 30 * DAY_MS4);
+  const rows = await ctx.db.query(
+    `select ${BOUNTY_COLUMNS} from orbit.group_bounties
+      where group_slug = $1 and (status in ('open', 'claimed') or (status = 'done' and done_at > $2))
+      order by (status = 'open') desc, created_at desc limit 100`,
+    [def.slug, since2]
+  );
+  const out = {
+    slug: def.slug,
+    bounties: await bountyViews(ctx.db, me2, rows),
+    standing: await standingOf(ctx.db, me2)
+  };
+  return json(200, out);
+}
+async function newBounty(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const ask3 = text3(b, "ask", ASK_MAX2);
+  const company = typeof b.company === "string" && b.company.trim() ? b.company.trim().slice(0, 80) : null;
+  const reward = Number(b.reward);
+  if (!Number.isInteger(reward) || reward < BOUNTY_MIN || reward > BOUNTY_MAX)
+    throw badRequest(`reward is a whole number from ${BOUNTY_MIN} to ${BOUNTY_MAX}`);
+  const now = ctx.now();
+  const id = await ctx.db.begin(async (tx) => {
+    const [open] = await tx.sql`
+      select count(*)::int as n from orbit.group_bounties
+       where user_id = ${me2}::uuid and status in ('open', 'claimed')`;
+    if ((open?.n ?? 0) >= BOUNTIES_OPEN_MAX)
+      throw new HttpError(
+        409,
+        "too_many",
+        `You have ${BOUNTIES_OPEN_MAX} bounties open. Finish or cancel one first.`
+      );
+    const elo = await eloOf(tx, me2);
+    if (reward > maxStake(elo))
+      throw new HttpError(
+        409,
+        "not_enough_elo",
+        `You can stake up to ${maxStake(elo)} ELO now. Help someone or write a helpful post to earn more.`
+      );
+    const [r] = await tx.sql`
+      insert into orbit.group_bounties (group_slug, user_id, ask, company, reward, expires_at, created_at)
+      values (${def.slug}, ${me2}::uuid, ${ask3}, ${company}, ${reward},
+              ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS4)}::timestamptz, ${now}::timestamptz)
+      returning id`;
+    await tx.sql`
+      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
+      values (${me2}::uuid, ${def.slug}, ${-reward}, 'bounty_stake', ${r.id}::uuid)`;
+    return r.id;
+  });
+  return json(200, await oneBounty(ctx, me2, id));
+}
+async function offer(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, "id"));
+  if (r.user_id === me2) throw new HttpError(409, "own_bounty", "You asked for this one.");
+  if (r.status !== "open") throw new HttpError(409, "not_open", "This bounty is no longer open.");
+  const note2 = typeof b.note === "string" ? b.note.trim().slice(0, 200) : "";
+  await ctx.db.sql`
+    insert into orbit.group_bounty_offers (bounty_id, user_id, note) values (${r.id}::uuid, ${me2}::uuid, ${note2})
+    on conflict (bounty_id, user_id) do update set note = excluded.note`;
+  return json(200, await oneBounty(ctx, me2, r.id));
+}
+async function pick2(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, "id"));
+  if (r.user_id !== me2) throw new HttpError(403, "not_yours", "Only the one who asked can choose.");
+  if (r.status !== "open") throw new HttpError(409, "not_open", "This bounty is no longer open.");
+  const helper = uuid(b, "helperUserId");
+  const [o] = await ctx.db.sql`
+    select o.user_id from orbit.group_bounty_offers o
+      join orbit.group_members g on g.user_id = o.user_id and g.group_slug = ${def.slug} and g.status = 'member'
+     where o.bounty_id = ${r.id}::uuid and o.user_id = ${helper}::uuid`;
+  if (!o) throw new HttpError(409, "no_offer", "They have not offered to help.");
+  await ctx.db.sql`
+    update orbit.group_bounties set status = 'claimed', helper_user_id = ${helper}::uuid,
+           claimed_at = ${ctx.now()}::timestamptz where id = ${r.id}::uuid`;
+  return json(200, await oneBounty(ctx, me2, r.id));
+}
+async function settle(db2, bountyId, now) {
+  return db2.begin(async (tx) => {
+    const [r] = await tx.sql`
+      update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz
+       where id = ${bountyId}::uuid and status = 'claimed' and helper_user_id is not null
+       returning helper_user_id, reward, group_slug`;
+    if (!r) return false;
+    await tx.sql`
+      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
+      values (${r.helper_user_id}::uuid, ${r.group_slug}, ${r.reward}, 'bounty_paid', ${bountyId}::uuid)
+      on conflict do nothing`;
+    return true;
+  });
+}
+async function done2(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, "id"));
+  if (r.user_id !== me2)
+    throw new HttpError(403, "not_yours", "Only the one who asked can confirm the intro.");
+  if (r.status !== "claimed") throw new HttpError(409, "not_claimed", "Choose who is helping first.");
+  await settle(ctx.db, r.id, ctx.now());
+  return json(200, await oneBounty(ctx, me2, r.id));
+}
+async function cancelOne(tx, id, slug) {
+  const [r] = await tx.sql`
+    update orbit.group_bounties set status = 'cancelled'
+     where id = ${id}::uuid and status in ('open', 'claimed') returning user_id, reward`;
+  if (!r) return false;
+  await tx.sql`
+    insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
+    values (${r.user_id}::uuid, ${slug}, ${r.reward}, 'bounty_refund', ${id}::uuid) on conflict do nothing`;
+  return true;
+}
+async function cancel(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, "id"));
+  if (r.user_id !== me2) throw new HttpError(403, "not_yours", "Only the one who asked can cancel.");
+  if (r.status !== "open" && r.status !== "claimed")
+    throw new HttpError(409, "closed", "This bounty is already closed.");
+  await ctx.db.begin((tx) => cancelOne(tx, r.id, def.slug));
+  return json(200, await oneBounty(ctx, me2, r.id));
+}
+async function releaseBounties(tx, slug, userId) {
+  const mine = await tx.sql`
+    select id from orbit.group_bounties
+     where group_slug = ${slug} and user_id = ${userId}::uuid and status in ('open', 'claimed')`;
+  for (const m of mine) await cancelOne(tx, m.id, slug);
+  await tx.sql`
+    update orbit.group_bounties set status = 'open', helper_user_id = null, claimed_at = null
+     where group_slug = ${slug} and helper_user_id = ${userId}::uuid and status = 'claimed'`;
+  await tx.sql`
+    delete from orbit.group_bounty_offers o using orbit.group_bounties b
+     where o.bounty_id = b.id and b.group_slug = ${slug} and o.user_id = ${userId}::uuid and b.status = 'open'`;
+}
+async function settleBountyForAsk(db2, ask3, now) {
+  if (!ask3.group_slug) return false;
+  const [b] = await db2.sql`
+    select id from orbit.group_bounties
+     where group_slug = ${ask3.group_slug} and user_id = ${ask3.asker_user_id}::uuid
+       and helper_user_id = ${ask3.friend_user_id}::uuid and status = 'claimed'
+     order by claimed_at limit 1`;
+  return b ? settle(db2, b.id, now) : false;
+}
+var communityRoutes = {
+  "/friends/groups/forum": { method: "POST", auth: true, run: forum },
+  "/friends/groups/forum/posts": { method: "POST", auth: true, run: thread },
+  "/friends/groups/forum/thread": { method: "POST", auth: true, run: startThread },
+  "/friends/groups/forum/post": { method: "POST", auth: true, run: reply },
+  "/friends/groups/forum/vote": { method: "POST", auth: true, run: vote },
+  "/friends/groups/bounties": { method: "POST", auth: true, run: bounties },
+  "/friends/groups/bounty": { method: "POST", auth: true, run: newBounty },
+  "/friends/groups/bounty/offer": { method: "POST", auth: true, run: offer },
+  "/friends/groups/bounty/pick": { method: "POST", auth: true, run: pick2 },
+  "/friends/groups/bounty/done": { method: "POST", auth: true, run: done2 },
+  "/friends/groups/bounty/cancel": { method: "POST", auth: true, run: cancel }
 };
 
 // supabase/functions/orbit-api/routes/discover.ts
@@ -30968,7 +31461,7 @@ async function approve(ctx) {
   });
   return json(200, { draft: draft2 });
 }
-async function cancel(ctx) {
+async function cancel2(ctx) {
   return json(200, { draft: await cancelDraft(ctx.db, ctx.userId, uuid(await body(ctx), "draftId")) });
 }
 async function discard(ctx) {
@@ -30977,7 +31470,7 @@ async function discard(ctx) {
 var draftRoutes = {
   "/drafts/compose": { method: "POST", auth: true, run: compose },
   "/drafts/approve": { method: "POST", auth: true, run: approve },
-  "/drafts/cancel": { method: "POST", auth: true, run: cancel },
+  "/drafts/cancel": { method: "POST", auth: true, run: cancel2 },
   "/drafts/discard": { method: "POST", auth: true, run: discard }
 };
 
@@ -31340,7 +31833,7 @@ var INVITE_DAYS = 14;
 var SHARES_PAGE = 50;
 var PREVIEW_PAGE_MAX = 200;
 var MODES = ["all", "companies", "none"];
-var DAY_MS4 = 864e5;
+var DAY_MS5 = 864e5;
 var forbidden = () => new HttpError(403, "forbidden", "not a friend or a classmate who shares with you");
 function modeOf(b, required = true) {
   const m = b.mode;
@@ -31367,8 +31860,8 @@ async function userLite(db2, userId) {
   if (!u2) throw new HttpError(401, "unauthorized", "sign in again");
   return { ...u2, settings: u2.settings ?? {} };
 }
-var nameOf = (u2) => u2.full_name?.trim() || u2.first_name?.trim() || u2.email.split("@")[0];
-var firstOf = (u2) => u2.first_name?.trim() || nameOf(u2).split(/\s+/)[0];
+var nameOf2 = (u2) => u2.full_name?.trim() || u2.first_name?.trim() || u2.email.split("@")[0];
+var firstOf = (u2) => u2.first_name?.trim() || nameOf2(u2).split(/\s+/)[0];
 function defaultMode(u2) {
   const m = u2.settings.friend_share_mode;
   const d = u2.settings.friend_share_domains;
@@ -31454,7 +31947,7 @@ async function friendViews(db2, me2, rows, targets, known) {
       other,
       friendshipId: f2.id,
       userId: other.id,
-      name: nameOf(other),
+      name: nameOf2(other),
       firstName: firstOf(other),
       mode: classmate ? "all" : theirs?.mode ?? "none",
       domains: classmate ? [] : theirs?.company_domains ?? []
@@ -31517,7 +32010,7 @@ async function list4(ctx) {
       id: f2.id,
       direction: f2.requested_by !== me2 ? "in" : "out",
       email: null,
-      name: nameOf(other),
+      name: nameOf2(other),
       avatarUrl: other.avatar_url,
       ...links.get(otherId) ?? {},
       status: "pending",
@@ -31546,7 +32039,7 @@ async function list4(ctx) {
 }
 async function mailInvite(ctx, u2, inviteId, to, link2) {
   const { subject, text: text6, html } = friendInviteEmail({
-    name: nameOf(u2),
+    name: nameOf2(u2),
     firstName: firstOf(u2),
     link: link2,
     days: INVITE_DAYS
@@ -31659,10 +32152,10 @@ async function invite(ctx) {
            and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)`;
     const [today] = await db2.sql`
       select count(*)::int as n from orbit.friend_invites
-       where from_user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS4)}::timestamptz`;
+       where from_user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS5)}::timestamptz`;
     if ((today?.n ?? 0) >= INVITES_PER_DAY)
       throw new HttpError(429, "rate_limited", `at most ${INVITES_PER_DAY} invites a day`);
-    const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS4);
+    const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS5);
     [row] = await db2.sql`
       insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
       values (${me2}::uuid, ${email2}, ${linkedInTo}::uuid, ${inviteCode()}, 'pending',
@@ -31703,7 +32196,7 @@ async function invite(ctx) {
     if (other) {
       await requestFriendship(db2, u2, other.id, now);
       status4 = "requested";
-      name = nameOf(other);
+      name = nameOf2(other);
     } else if (row.emailed_at) {
       status4 = "sent";
     } else {
@@ -32006,7 +32499,7 @@ async function askViews(db2, rows) {
   const target = new Map(targets.map((t) => [t.id, t]));
   const name = (id) => {
     const u2 = users.get(id);
-    return u2 ? nameOf(u2) : "Someone";
+    return u2 ? nameOf2(u2) : "Someone";
   };
   return rows.map((r) => {
     const t = target.get(r.target_person_id);
@@ -32062,7 +32555,7 @@ async function ask(ctx) {
   const friend = await friendFor(db2, me2, friendUserId);
   const target = (await sharesPage(db2, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
   if (!target) throw new HttpError(404, "not_found", "that person is not one they share with you");
-  const since2 = new Date(now.getTime() - DAY_MS4);
+  const since2 = new Date(now.getTime() - DAY_MS5);
   const [today] = await db2.sql`
     select count(*)::int as n from orbit.friend_intro_asks
      where asker_user_id = ${me2}::uuid and friend_user_id = ${friendUserId}::uuid
@@ -32152,7 +32645,7 @@ async function respond(ctx, askId, b) {
   const targetFirst = target.first_name?.trim() || target.display_name.split(/\s+/)[0];
   const input = {
     targetFirst,
-    askerName: nameOf(asker),
+    askerName: nameOf2(asker),
     askerFirst: firstOf(asker),
     note: r.note,
     meFirst: firstOf(meRow)
@@ -32163,7 +32656,7 @@ async function respond(ctx, askId, b) {
       insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, via, generated_by, validator)
       values (${me2}::uuid, ${target.id}::uuid, 'gmail', 'forward_intro', ${forwardSubject(input)},
               ${customBody ?? forwardBody(input)}, 'draft',
-              ${{ friendAskId: askId, cc: asker.email, ccName: nameOf(asker), askerUserId: r.asker_user_id }}::jsonb,
+              ${{ friendAskId: askId, cc: asker.email, ccName: nameOf2(asker), askerUserId: r.asker_user_id }}::jsonb,
               'template', ${{ ok: true, issues: [], words: 0, grade: 5 }}::jsonb)
       returning id`;
     await tx.sql`
@@ -32173,6 +32666,7 @@ async function respond(ctx, askId, b) {
     return d.id;
   });
   await logAudit(ctx, "friends.ask.forward", "friend_intro_asks", askId, { draftId });
+  await settleBountyForAsk(db2, r, now).catch(() => void 0);
   const [draft2] = await db2.sql`select * from orbit.drafts where id = ${draftId}::uuid`;
   const out = {
     ask: await askView(db2, { ...r, status: "forwarded", answered_at: now, forwarded_message_id: draftId }),
@@ -32226,7 +32720,7 @@ var SUGGEST_TO_INVITE = 24;
 var SEARCH_RESULTS = 20;
 var SUGGEST_SHOWN_MAX = 2e3;
 var LINK_DAYS = 90;
-var DAY_MS5 = 864e5;
+var DAY_MS6 = 864e5;
 async function candidates(db2, me2, opts) {
   const hidden = opts.hidden ?? NO_SOURCES.hidden;
   const pattern = opts.q ? `%${opts.q.toLowerCase().replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
@@ -32300,7 +32794,7 @@ function tieScore(c, now) {
   if (c.same_school) s += c.near_year ? 3 : 2;
   if (c.same_org) s += 1;
   const seen = c.last_seen_at ? new Date(c.last_seen_at).getTime() : 0;
-  if (seen && now.getTime() - seen < 14 * DAY_MS5) s += 0.5;
+  if (seen && now.getTime() - seen < 14 * DAY_MS6) s += 0.5;
   return s;
 }
 var yy = (y) => y ? ` '${String(y).slice(-2)}` : "";
@@ -32318,7 +32812,7 @@ function view(c, me2) {
   const reason2 = reasonFor(c);
   return {
     userId: c.id,
-    name: nameOf(c),
+    name: nameOf2(c),
     avatarUrl: c.avatar_url,
     // the reason and the headline are never the same words twice ("Cornell '26" under "Cornell '26")
     headline: headline === reason2 ? null : headline,
@@ -32331,7 +32825,7 @@ function view(c, me2) {
   };
 }
 function inviteReason(r, school, now) {
-  const days = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS5 : null;
+  const days = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS6 : null;
   if ((r.closeness ?? 0) >= 60) return "You know them well";
   if (r.is_alumni && school) return `${school} alum`;
   if (days !== null && days <= 45) return "You talked recently";
@@ -32365,7 +32859,7 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
      order by closeness desc nulls last, (p.photo_url is not null) desc, p.last_interaction_at desc nulls last
      limit ${(skip + SUGGEST_TO_INVITE) * 3 + 1}`;
   const score2 = (r) => {
-    const days = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS5 : Number.POSITIVE_INFINITY;
+    const days = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS6 : Number.POSITIVE_INFINITY;
     return (r.closeness ?? 0) + (r.is_alumni ? 15 : 0) + (["peer", "classmate", "friend", "family_friend", "colleague"].includes(r.relationship_type ?? "") ? 10 : 0) + (days <= 60 ? 10 : 0) + (r.photo_url ? 5 : 0);
   };
   const ranked = rows.sort((a, b) => score2(b) - score2(a) || a.id.localeCompare(b.id));
@@ -32424,7 +32918,7 @@ async function search(ctx) {
     limit: SEARCH_RESULTS,
     hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden
   });
-  const results = found.map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || nameOf(a.c).localeCompare(nameOf(b2.c))).slice(0, SEARCH_RESULTS).map(({ c }) => view(c, me2));
+  const results = found.map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || nameOf2(a.c).localeCompare(nameOf2(b2.c))).slice(0, SEARCH_RESULTS).map(({ c }) => view(c, me2));
   const out = { results };
   return json(200, out);
 }
@@ -32441,7 +32935,7 @@ async function request(ctx) {
   const [today] = await db2.sql`
     select count(*)::int as n from orbit.friendships
      where requested_by = ${me2}::uuid and status = 'pending'
-       and created_at > ${new Date(now.getTime() - DAY_MS5)}::timestamptz
+       and created_at > ${new Date(now.getTime() - DAY_MS6)}::timestamptz
        and not (a = ${other.id}::uuid or b = ${other.id}::uuid)`;
   if ((today?.n ?? 0) >= REQUESTS_PER_DAY)
     throw new HttpError(429, "rate_limited", `at most ${REQUESTS_PER_DAY} requests a day`);
@@ -32449,7 +32943,7 @@ async function request(ctx) {
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${me2}::uuid, 'user', 'friends.request', 'friendships', ${friendshipId}, ${{}}::jsonb)`;
-  const out = { friendshipId, name: nameOf(other) };
+  const out = { friendshipId, name: nameOf2(other) };
   return json(200, out);
 }
 async function link(ctx) {
@@ -32464,7 +32958,7 @@ async function link(ctx) {
   const [open] = await db2.sql`
     select code, expires_at from orbit.friend_invites
      where from_user_id = ${me2}::uuid and to_email is null and status = 'pending'
-       and expires_at > ${new Date(now.getTime() + DAY_MS5)}::timestamptz
+       and expires_at > ${new Date(now.getTime() + DAY_MS6)}::timestamptz
      order by created_at desc limit 1`;
   let code = open?.code;
   let expires = open ? new Date(open.expires_at) : void 0;
@@ -32472,7 +32966,7 @@ async function link(ctx) {
     code = "";
     while (code.length < 22) code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
     code = code.slice(0, 22);
-    expires = new Date(now.getTime() + LINK_DAYS * DAY_MS5);
+    expires = new Date(now.getTime() + LINK_DAYS * DAY_MS6);
     await db2.sql`
       insert into orbit.friend_invites (from_user_id, to_email, code, status, created_at, expires_at)
       values (${me2}::uuid, null, ${code}, 'pending', ${now}::timestamptz, ${expires}::timestamptz)`;
@@ -32674,8 +33168,7 @@ var goalRoutes = {
 // supabase/functions/orbit-api/routes/groups.ts
 var GROUP_FACES = 5;
 var GROUP_MEMBERS_MAX = 200;
-var LINKEDIN_RECHECK_MS = 10 * 6e4;
-function defOf(b) {
+function defOf2(b) {
   const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
   if (!def) throw badRequest(`slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(", ")}`);
   return def;
@@ -32689,37 +33182,8 @@ async function accountEmails(db2, userId) {
     select email from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
   return rows.map((r) => r.email ?? "").filter(Boolean);
 }
-async function linkedinAccount2(db2, userId) {
-  const [a] = await db2.sql`
-    select external_account_id from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'
-       and external_account_id is not null
-     order by created_at limit 1`;
-  return a?.external_account_id ?? void 0;
-}
-async function linkedinLists(ctx, accountId, def) {
-  const unipile = ctx.services().unipile;
-  if (!unipile.configured) return "unchecked";
-  const [self] = await ctx.db.sql`
-    select linkedin_member_id, linkedin_slug from orbit.people
-     where user_id = ${ctx.userId}::uuid and is_self and deleted_at is null
-     order by updated_at desc limit 1`;
-  let id = self?.linkedin_member_id ?? self?.linkedin_slug ?? void 0;
-  if (!id) {
-    const me2 = await unipile.me(accountId);
-    const v = me2.ok ? me2.value : {};
-    id = typeof v.provider_id === "string" && v.provider_id || typeof v.public_identifier === "string" && v.public_identifier || void 0;
-  }
-  if (!id) return "unchecked";
-  const r = await unipile.profile(accountId, id, { sections: ["education"], own: true });
-  if (!r.ok) return "unchecked";
-  const schools = (r.value.education ?? []).map((e) => e.school ?? "");
-  if (schools.some((s) => schoolGroupFor(s)?.slug === def.slug)) return "yes";
-  if (r.value.throttled_sections?.some((s) => /education/i.test(s))) return "unchecked";
-  return "no";
-}
 async function groupViews(db2, me2) {
-  const [mine, sizes, people, emails, li, [user]] = await Promise.all([
+  const [mine, sizes, people, emails, [user]] = await Promise.all([
     db2.sql`
       select group_slug, status, verified_by, checked_at from orbit.group_members where user_id = ${me2}::uuid`,
     db2.sql`
@@ -32732,7 +33196,6 @@ async function groupViews(db2, me2) {
         join orbit.friend_shares s on s.owner_user_id = g.user_id
        where g.status = 'member' and g.user_id <> ${me2}::uuid group by g.group_slug`,
     accountEmails(db2, me2),
-    linkedinAccount2(db2, me2),
     db2.sql`select school from orbit.users where id = ${me2}::uuid`
   ]);
   const profileGroup = schoolGroupFor(user?.school)?.slug;
@@ -32757,8 +33220,8 @@ async function groupViews(db2, me2) {
       ...joined && row?.verified_by ? { verifiedBy: row.verified_by } : {},
       members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
       people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
-      faces: faces.map((f2) => ({ userId: f2.id, name: nameOf(f2), avatarUrl: f2.avatar_url })),
-      proof: def.open ? "open" : byEmail ? "email" : li ? "linkedin" : "none",
+      faces: faces.map((f2) => ({ userId: f2.id, name: nameOf2(f2), avatarUrl: f2.avatar_url })),
+      proof: def.open ? "open" : byEmail ? "email" : "none",
       yours,
       ...def.open ? { open: true } : {}
     });
@@ -32770,12 +33233,15 @@ async function groupView(db2, me2, def) {
   return (await groupViews(db2, me2)).find((g) => g.slug === def.slug);
 }
 async function list6(ctx) {
-  const out = { groups: await groupViews(ctx.db, ctx.userId) };
+  const out = {
+    groups: await groupViews(ctx.db, ctx.userId),
+    standing: await standingOf(ctx.db, ctx.userId)
+  };
   return json(200, out);
 }
 var refusal = (code, message, status4 = 403) => new HttpError(status4, code, message);
 async function join(ctx) {
-  const def = defOf(await body(ctx));
+  const def = defOf2(await body(ctx));
   const db2 = ctx.db;
   const me2 = ctx.userId;
   const now = ctx.now();
@@ -32787,39 +33253,14 @@ async function join(ctx) {
     return json(200, same);
   }
   const domain = def.emailDomains[0] ?? "";
-  const notListed = () => refusal(
-    "not_listed",
-    `Your LinkedIn does not list ${def.name} under Education. Add it there, or connect your ${domain} Google account in Settings, then join.`
-  );
   let by;
   if (def.open) by = "open";
   else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
-  else {
-    const account = await linkedinAccount2(db2, me2);
-    if (!account)
-      throw refusal(
-        "needs_proof",
-        `This group is for ${def.name} students and alumni. Connect LinkedIn, or your ${domain} Google account, in Settings, then join.`
-      );
-    if (row?.status === "refused" && now.getTime() - new Date(row.checked_at).getTime() < LINKEDIN_RECHECK_MS)
-      throw notListed();
-    const listed = await linkedinLists(ctx, account, def);
-    if (listed === "unchecked")
-      throw refusal(
-        "unchecked",
-        `Orbit could not read your LinkedIn just now. Try again in a minute, or connect your ${domain} Google account in Settings.`,
-        503
-      );
-    if (listed === "no") {
-      await db2.sql`
-        insert into orbit.group_members (group_slug, user_id, status, checked_at)
-        values (${def.slug}, ${me2}::uuid, 'refused', ${now}::timestamptz)
-        on conflict (group_slug, user_id) do update set status = 'refused', verified_by = null,
-          checked_at = excluded.checked_at`;
-      throw notListed();
-    }
-    by = "linkedin";
-  }
+  else
+    throw refusal(
+      "needs_proof",
+      `This group is for ${def.name} students and alumni. Connect your ${domain} Google account in Settings, then join.`
+    );
   await db2.sql`
     insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at, checked_at)
     values (${def.slug}, ${me2}::uuid, 'member', ${by}, ${now}::timestamptz, ${now}::timestamptz)
@@ -32838,7 +33279,7 @@ async function join(ctx) {
   return json(200, out);
 }
 async function leave(ctx) {
-  const def = defOf(await body(ctx));
+  const def = defOf2(await body(ctx));
   const db2 = ctx.db;
   const me2 = ctx.userId;
   const now = ctx.now();
@@ -32851,6 +33292,7 @@ async function leave(ctx) {
         update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
          where group_slug = ${def.slug} and friendship_id is null and status = 'asked'
            and (asker_user_id = ${me2}::uuid or friend_user_id = ${me2}::uuid)`;
+    if (r.length) await releaseBounties(tx, def.slug, me2);
     return r.length > 0;
   });
   if (left)
@@ -32861,7 +33303,7 @@ async function leave(ctx) {
   return json(200, out);
 }
 async function members(ctx) {
-  const def = defOf(await body(ctx));
+  const def = defOf2(await body(ctx));
   const db2 = ctx.db;
   const me2 = ctx.userId;
   const [mine] = await db2.sql`
@@ -32892,7 +33334,7 @@ async function members(ctx) {
     members: rows.map(
       (r) => ({
         userId: r.id,
-        name: nameOf(r),
+        name: nameOf2(r),
         avatarUrl: r.avatar_url,
         gradYear: r.grad_year,
         shares: r.shares,
@@ -45558,7 +46000,7 @@ async function intake(l, o) {
     meta: meta2
   };
 }
-var iso4 = (v) => v == null ? void 0 : new Date(v).toISOString();
+var iso5 = (v) => v == null ? void 0 : new Date(v).toISOString();
 function jobOf2(r) {
   return {
     id: r.id,
@@ -45582,9 +46024,9 @@ function jobOf2(r) {
     degrees: r.degrees ?? [],
     url: r.url,
     applyUrl: r.apply_url ?? void 0,
-    postedAt: iso4(r.posted_at),
-    firstSeenAt: iso4(r.first_seen_at),
-    closedAt: iso4(r.closed_at)
+    postedAt: iso5(r.posted_at),
+    firstSeenAt: iso5(r.first_seen_at),
+    closedAt: iso5(r.closed_at)
   };
 }
 var JOB_COLUMNS2 = `id, source, external_id, board_id, company_key, company_name, company_domain, company_logo_url,
@@ -45697,21 +46139,21 @@ async function keepListings(db2, listings, o = {}) {
       }) ?? [...g].sort((a, b) => {
         const ea = byExt.get(`${a.source}:${a.external_id}`);
         const eb = byExt.get(`${b.source}:${b.external_id}`);
-        return (iso4(ea?.first_seen_at) ?? "9").localeCompare(iso4(eb?.first_seen_at) ?? "9");
+        return (iso5(ea?.first_seen_at) ?? "9").localeCompare(iso5(eb?.first_seen_at) ?? "9");
       })[0];
       const ids = new Set(g.map((r) => r.external_id));
       const before = existing.filter(
         (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf2({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf2(shown2)
       );
       for (const e of before) {
-        const first2 = iso4(e.first_seen_at);
+        const first2 = iso5(e.first_seen_at);
         if (first2 < shown2.first_seen_at) shown2.first_seen_at = first2;
-        const posted = iso4(e.posted_at);
+        const posted = iso5(e.posted_at);
         if (posted && (!shown2.posted_at || posted < shown2.posted_at)) shown2.posted_at = posted;
       }
       for (const r of g) {
         const e = byExt.get(`${r.source}:${r.external_id}`);
-        if (e && iso4(e.first_seen_at) < r.first_seen_at) r.first_seen_at = iso4(e.first_seen_at);
+        if (e && iso5(e.first_seen_at) < r.first_seen_at) r.first_seen_at = iso5(e.first_seen_at);
       }
       primaries.push(shown2);
       for (const r of g) if (r !== shown2) repeats.push([r, shown2]);
@@ -45879,8 +46321,8 @@ async function readCapped2(res, maxBytes) {
   const parts = [];
   let size = 0;
   for (; ; ) {
-    const { done: done2, value } = await reader.read();
-    if (done2) break;
+    const { done: done3, value } = await reader.read();
+    if (done3) break;
     size += value.length;
     if (size > maxBytes) {
       await reader.cancel().catch(() => void 0);
@@ -46591,8 +47033,8 @@ function boardOfUrl(raw) {
   }
   m = /^([a-z0-9][a-z0-9-]*)\.recruitee\.com$/.exec(host);
   if (m && m[1] !== "www" && m[1] !== "api") {
-    const offer = parts[0] === "o" && SLUG2.test(parts[1] ?? "") ? parts[1].toLowerCase() : void 0;
-    return { service: "recruitee", token: m[1], externalId: offer ? `${m[1]}/${offer}` : void 0 };
+    const offer2 = parts[0] === "o" && SLUG2.test(parts[1] ?? "") ? parts[1].toLowerCase() : void 0;
+    return { service: "recruitee", token: m[1], externalId: offer2 ? `${m[1]}/${offer2}` : void 0 };
   }
   return void 0;
 }
@@ -48149,8 +48591,8 @@ async function counts(db2, searchId, evidenceHash) {
 }
 async function respond2(s, userId, search5, stored2, extra = {}) {
   const c = await counts(s.db, search5.id, stored2.evidenceHash);
-  const done2 = c.left === 0;
-  if (done2 && search5.status === "reading")
+  const done3 = c.left === 0;
+  if (done3 && search5.status === "reading")
     await s.db.sql`update orbit.role_searches set status = 'done', read = ${c.read}::int
                     where id = ${search5.id}::uuid and status = 'reading'`;
   else await s.db.sql`update orbit.role_searches set read = ${c.read}::int where id = ${search5.id}::uuid`;
@@ -48167,7 +48609,7 @@ async function respond2(s, userId, search5, stored2, extra = {}) {
       }),
       { evidenceHash: stored2.evidenceHash, profile: stored2.profile }
     );
-    const over = done2 || !!extra.over;
+    const over = done3 || !!extra.over;
     const rough = await restOf(s.db, userId, search5.id, stored2, { texts: over });
     matches = [...matches, ...rough];
     if (rough.length && extra.over) note2 ??= NOT_READ_NOTE;
@@ -48177,7 +48619,7 @@ async function respond2(s, userId, search5, stored2, extra = {}) {
     matches,
     listed: c.listed,
     read: c.read,
-    done: done2 || !!extra.over,
+    done: done3 || !!extra.over,
     coverage: await coverageOf(s.db, !!search5.sources?.linkedin),
     ...note2 ? { note: note2 } : {},
     ...search5.sources?.held?.length ? { held: search5.sources.held } : {}
@@ -50409,12 +50851,12 @@ async function profile2(ctx) {
       throw badRequest("graduationYear must be a year or null");
     gradYear = b.graduationYear;
   }
-  let done2;
+  let done3;
   if (b.onboardingCompletedAt !== void 0) {
     const t = new Date(String(b.onboardingCompletedAt));
     if (typeof b.onboardingCompletedAt !== "string" || Number.isNaN(t.getTime()))
       throw badRequest("onboardingCompletedAt must be an ISO time");
-    done2 = t.toISOString();
+    done3 = t.toISOString();
   }
   const about = aboutFrom2(b);
   if (b.readReplyTone !== void 0 && typeof b.readReplyTone !== "boolean")
@@ -50462,8 +50904,8 @@ async function profile2(ctx) {
     update orbit.users
        set settings = (settings - ${Object.keys(given)}::text[]) || ${keep2}::jsonb,
            timezone = coalesce(${tz ?? null}::text, timezone),
-           onboarding = case when ${done2 ?? null}::text is null then onboarding
-                             else coalesce(onboarding, '{}'::jsonb) || jsonb_build_object('completed_at', ${done2 ?? null}::text) end,
+           onboarding = case when ${done3 ?? null}::text is null then onboarding
+                             else coalesce(onboarding, '{}'::jsonb) || jsonb_build_object('completed_at', ${done3 ?? null}::text) end,
            school = case when ${school !== void 0} then ${school ?? null}::text else school end,
            degree = case when ${degree !== void 0} then ${degree ?? null}::text else degree end,
            majors = case when ${majors !== void 0} then ${majors ?? []}::text[] else majors end,
@@ -50482,7 +50924,7 @@ async function profile2(ctx) {
   const changed = [
     ...Object.keys(given),
     ...tz ? ["timezone"] : [],
-    ...done2 ? ["onboarding"] : [],
+    ...done3 ? ["onboarding"] : [],
     ...profileFields
   ];
   if (changed.length)
@@ -51809,7 +52251,7 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
     db2.sql`
     select coalesce(onboarding->>'completed_at', '') <> '' as onboarded from orbit.users where id = ${userId}::uuid`
   ]);
-  const iso5 = (d) => d ? new Date(d).toISOString() : null;
+  const iso6 = (d) => d ? new Date(d).toISOString() : null;
   const integrations = accounts.map((a) => {
     const bf = a.sync_state?.gmail?.backfill;
     const li = a.sync_state?.linkedin;
@@ -51824,9 +52266,9 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
       email: a.email,
       scopes: a.scopes,
       linked: a.linked,
-      lastSyncedAt: iso5(a.last_synced_at),
+      lastSyncedAt: iso6(a.last_synced_at),
       lastError: a.last_error,
-      watchExpiresAt: iso5(a.watch_expires_at),
+      watchExpiresAt: iso6(a.watch_expires_at),
       backfill: bf ? {
         phase: bf.phase ?? null,
         done: Number(bf.done ?? 0),
@@ -52763,7 +53205,7 @@ var WARMUP_ACTIVITY = {
   /** someone not active: the request follows the profile view by this many minutes, at random between the two */
   requestAfterViewMinutes: { min: 30, max: 90 }
 };
-var DAY_MS6 = 864e5;
+var DAY_MS7 = 864e5;
 var MIN_MS = 6e4;
 function inWorkingHours(now, tz) {
   const hour = new Date(wallClock(now.getTime(), tz)).getUTCHours();
@@ -52829,14 +53271,14 @@ function autoWarmUpSchedule(o) {
   return { steps, readyAt: send.toISOString() };
 }
 function warmUpPostCandidates(posts, now) {
-  const oldest = now.getTime() - WARMUP_AUTO_CAPS.postMaxAgeDays * DAY_MS6;
+  const oldest = now.getTime() - WARMUP_AUTO_CAPS.postMaxAgeDays * DAY_MS7;
   const seen = /* @__PURE__ */ new Set();
   return posts.filter((p2) => {
     if (!p2.id || p2.isRepost || seen.has(p2.id)) return false;
     seen.add(p2.id);
     if (p2.text.trim().length < 40) return false;
     const t = p2.at ? Date.parse(p2.at) : Number.NaN;
-    return !Number.isFinite(t) || t >= oldest && t <= now.getTime() + DAY_MS6;
+    return !Number.isFinite(t) || t >= oldest && t <= now.getTime() + DAY_MS7;
   }).map((p2, i) => ({ p: p2, i })).sort((a, b) => {
     const ta = a.p.at ? Date.parse(a.p.at) : Number.NaN;
     const tb = b.p.at ? Date.parse(b.p.at) : Number.NaN;
@@ -52889,16 +53331,16 @@ var MANUAL_LABELS = {
 };
 
 // packages/core/src/warmup/activity.ts
-var DAY_MS7 = 864e5;
+var DAY_MS8 = 864e5;
 var own = (p2) => !p2.isRepost || p2.ownWords === true;
 function ownRecentPosts(posts, now) {
-  const from = now.getTime() - WARMUP_ACTIVITY.windowDays * DAY_MS7;
+  const from = now.getTime() - WARMUP_ACTIVITY.windowDays * DAY_MS8;
   let count4 = 0;
   let newest = Number.NaN;
   for (const p2 of posts) {
     if (!own(p2)) continue;
     const t = p2.at ? Date.parse(p2.at) : Number.NaN;
-    if (!Number.isFinite(t) || t < from || t > now.getTime() + DAY_MS7) continue;
+    if (!Number.isFinite(t) || t < from || t > now.getTime() + DAY_MS8) continue;
     count4++;
     if (!(newest >= t)) newest = t;
   }
@@ -52907,7 +53349,7 @@ function ownRecentPosts(posts, now) {
 function warmUpWorthIt(posts, now) {
   const { count: count4, newestAt } = ownRecentPosts(posts, now);
   if (count4 < WARMUP_ACTIVITY.minPosts || !newestAt) return false;
-  return Date.parse(newestAt) >= now.getTime() - WARMUP_ACTIVITY.newestWithinDays * DAY_MS7;
+  return Date.parse(newestAt) >= now.getTime() - WARMUP_ACTIVITY.newestWithinDays * DAY_MS8;
 }
 function linkedinActivityMark(posts, now) {
   const { count: count4, newestAt } = ownRecentPosts(posts, now);
@@ -52921,7 +53363,7 @@ function linkedinActivityMark(posts, now) {
 function activityMarkFresh(mark, now) {
   if (!mark || mark.verdict !== "active" && mark.verdict !== "quiet") return false;
   const t = Date.parse(mark.at);
-  return Number.isFinite(t) && now.getTime() - t < WARMUP_ACTIVITY.reuseDays * DAY_MS7 && t <= now.getTime() + DAY_MS7;
+  return Number.isFinite(t) && now.getTime() - t < WARMUP_ACTIVITY.reuseDays * DAY_MS8 && t <= now.getTime() + DAY_MS8;
 }
 
 // supabase/functions/_shared/warmup/comment.ts
@@ -53446,20 +53888,20 @@ async function touch(db2, warmupId) {
 async function finishIfOver(s, userId, warmupId, now) {
   const db2 = s.db;
   await touch(db2, warmupId);
-  const done2 = await db2.sql`
+  const done3 = await db2.sql`
     update orbit.warmups w
        set status = 'done', finished_at = ${now}::timestamptz
      where w.id = ${warmupId}::uuid and w.status = 'running'
        and not exists (select 1 from orbit.warmup_steps x
                         where x.warmup_id = w.id and x.status in ('pending', 'running'))
     returning person_id`;
-  if (!done2.length) return false;
+  if (!done3.length) return false;
   const first = await db2.sql`
     update orbit.warmups set notified_at = ${now}::timestamptz
      where id = ${warmupId}::uuid and notified_at is null
     returning id`;
   if (!first.length) return true;
-  const personId = done2[0].person_id;
+  const personId = done3[0].person_id;
   const [p2] = await db2.sql`
     select first_name, display_name from orbit.people where id = ${personId}::uuid`;
   const [n] = await db2.sql`
@@ -53848,6 +54290,7 @@ var ROUTES = {
   ...friendRoutes,
   ...friendDiscoverRoutes,
   ...groupRoutes,
+  ...communityRoutes,
   ...voiceRoutes,
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,
@@ -54052,21 +54495,21 @@ function makeApiHandler(deps2) {
       return new Response(out.body, { status: out.status, headers: headers2 });
     }
     async function clientError() {
-      const done2 = new Response(null, { status: 204, headers: h });
+      const done3 = new Response(null, { status: 204, headers: h });
       try {
         const declared = Number(req.headers.get("content-length") ?? "0");
-        if (declared > CLIENT_ERROR_MAX_BYTES) return done2;
+        if (declared > CLIENT_ERROR_MAX_BYTES) return done3;
         const visitor = (await sha256Hex(`${salt2}:${clientIp(req)}`)).slice(0, 32);
         const verdict = await take3(
           ipBuckets("clienterr", visitor, now(), CLIENT_ERROR_PER_MINUTE, CLIENT_ERROR_PER_DAY)
         );
-        if (!verdict.allowed) return done2;
+        if (!verdict.allowed) return done3;
         const raw = await readCapped(req);
         if (raw !== void 0) reported2 = parseClientError(raw, req.headers.get("user-agent"));
       } catch {
         reported2 = void 0;
       }
-      return done2;
+      return done3;
     }
     async function limit(bs) {
       let verdict;

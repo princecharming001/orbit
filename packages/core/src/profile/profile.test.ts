@@ -444,6 +444,24 @@ describe('medals', () => {
     expect(medal({ ...input, targetCompanies: [] }, 'inside_track').earned).toBe(false);
   });
 
+  it('Connector is also earned by helping with a bounty or by a Trusted reputation, and groups add XP', () => {
+    const none = base();
+    expect(medal(none, 'connector').earned).toBe(false);
+    expect(medal(base({ groups: { elo: 1049, reach: 0, helped: 0 } }), 'connector').earned).toBe(false);
+    expect(medal(base({ groups: { elo: 1050, reach: 0, helped: 0 } }), 'connector').earned).toBe(true);
+    expect(medal(base({ groups: { elo: 990, reach: 0, helped: 1 } }), 'connector').earned).toBe(true);
+    const xpOf = (input: ProfileInput) => {
+      const stats = profileStats(input);
+      return profileXp(input, stats, achievements(input, stats));
+    };
+    const plain = xpOf(none);
+    // 300 people reached = 3, two bounties = 20, 1040 ELO = 4
+    expect(xpOf(base({ groups: { elo: 1040, reach: 300, helped: 0 } })) - plain).toBe(3 + 4);
+    expect(xpOf(base({ groups: { elo: 1000, reach: 0, helped: 2 } })) - plain).toBe(20 + 80);
+    // reach stops counting at 2000, and a score below the start takes nothing away
+    expect(xpOf(base({ groups: { elo: 900, reach: 50_000, helped: 0 } })) - plain).toBe(20);
+  });
+
   it('relationships: Inner circle, Rekindled, Long game, Bridge, Connector, Wide orbit', () => {
     const people = Array.from({ length: 26 }, (_, i) =>
       person(`p${i}`, { org: `Co ${i}`, tieBand: i < 5 ? 'close' : 'faint' }),

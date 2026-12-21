@@ -1175,7 +1175,7 @@ export interface SchoolGroup {
   /** "Berkeley" */
   short: string;
   joined: boolean;
-  /** how the student proved they are at the school, once they joined ('open': a group anyone may join) */
+  /** how the student proved they are at the school, once they joined ('open': a group anyone may join; 'linkedin': an older join, no longer offered) */
   verifiedBy?: 'email' | 'linkedin' | 'open';
   /** how many students are in it, the viewer included once they joined */
   members: number;
@@ -1184,18 +1184,29 @@ export interface SchoolGroup {
   /** a few members for the card; empty for a school that is not the viewer's */
   faces: { userId: string; name: string; avatarUrl: string | null }[];
   /**
-   * What Join can rest on: a school address already on the account, the student's LinkedIn (asked when they join),
-   * or neither yet. 'open': nothing to prove, the group is open to anyone.
+   * What Join can rest on: a school address already on the account, or not yet. 'open': nothing to prove, the group
+   * is open to anyone.
    */
-  proof: 'email' | 'linkedin' | 'none' | 'open';
+  proof: 'email' | 'none' | 'open';
   /** the school on the student's profile is this one (always, for an open group) */
   yours: boolean;
   /** open to anyone on Orbit, with no school check */
   open?: boolean;
 }
+/** How the student stands in their groups: reputation, and how far the groups reach. */
+export interface GroupStanding {
+  /** reputation, starting at 1000 */
+  elo: number;
+  level: 'Member' | 'Regular' | 'Trusted' | 'Insider' | 'Pillar';
+  /** people the other members of the student's groups share: who joining puts within reach */
+  reach: number;
+  /** bounties the student helped with */
+  helped: number;
+}
 /** GET|POST /friends/groups */
 export interface SchoolGroupsResponse {
   groups: SchoolGroup[];
+  standing: GroupStanding;
 }
 /** POST /friends/groups/join { slug } and POST /friends/groups/leave { slug } */
 export interface SchoolGroupRequest {
@@ -1209,6 +1220,103 @@ export interface SchoolGroupMembersResponse {
   slug: SchoolGroupSlug;
   members: SchoolGroupMember[];
   total: number;
+}
+
+// ---- the community inside a group: forums, bounties, reputation -------------------------------------------------------
+
+/** A member as the forum and the bounties show them. */
+export interface CommunityMember {
+  userId: string;
+  name: string;
+  avatarUrl: string | null;
+  elo: number;
+  level: GroupStanding['level'];
+}
+
+export interface ForumTrackSummary {
+  track: string;
+  threads: number;
+  posts: number;
+}
+export interface ForumThread {
+  id: string;
+  track: string;
+  company: string;
+  title: string;
+  posts: number;
+  lastPostAt: string;
+  startedBy: string;
+}
+export interface ForumPost {
+  id: string;
+  author: CommunityMember;
+  body: string;
+  createdAt: string;
+  /** members who marked it helpful */
+  helpful: number;
+  /** the viewer wrote it */
+  mine: boolean;
+  /** the viewer marked it helpful */
+  voted: boolean;
+}
+/** POST /friends/groups/forum { slug, track? }: the tracks with their counts, and a track's threads when one is named */
+export interface ForumResponse {
+  slug: SchoolGroupSlug;
+  tracks: ForumTrackSummary[];
+  threads: ForumThread[];
+}
+/** POST /friends/groups/forum/posts { slug, threadId } */
+export interface ForumThreadResponse {
+  thread: ForumThread;
+  posts: ForumPost[];
+}
+/** POST /friends/groups/forum/thread { slug, track, company, body }: starts a company's thread, or adds to it */
+export interface ForumStartResponse {
+  thread: ForumThread;
+  post: ForumPost;
+}
+/** POST /friends/groups/forum/post { slug, threadId, body } and POST /friends/groups/forum/vote { slug, postId } */
+export interface ForumPostResponse {
+  post: ForumPost;
+  standing: GroupStanding;
+}
+
+export type BountyStatus = 'open' | 'claimed' | 'done' | 'cancelled' | 'expired';
+export interface BountyOffer {
+  member: CommunityMember;
+  note: string;
+  mine: boolean;
+}
+export interface Bounty {
+  id: string;
+  /** "an intro to someone at Sequoia" */
+  ask: string;
+  company?: string;
+  /** ELO staked: moves to the helper when the intro is made */
+  reward: number;
+  status: BountyStatus;
+  author: CommunityMember;
+  mine: boolean;
+  createdAt: string;
+  expiresAt: string;
+  /** who said they can help; the names only for the one who asked, a count for the rest */
+  offers: BountyOffer[];
+  offerCount: number;
+  /** the viewer already offered */
+  offered: boolean;
+  /** the one chosen to help */
+  helper?: CommunityMember;
+}
+/** POST /friends/groups/bounties { slug } */
+export interface BountiesResponse {
+  slug: SchoolGroupSlug;
+  bounties: Bounty[];
+  standing: GroupStanding;
+}
+/** POST /friends/groups/bounty (new), /offer, /pick, /done, /cancel */
+export interface BountyResponse {
+  bounty: Bounty;
+  standing: GroupStanding;
 }
 
 /** An intro asked of a friend (plan 29 A4): the friend forwards or declines; the target is never written to directly. */
@@ -1429,6 +1537,17 @@ export const API_ROUTES = [
   '/friends/groups/join',
   '/friends/groups/leave',
   '/friends/groups/members',
+  '/friends/groups/forum',
+  '/friends/groups/forum/posts',
+  '/friends/groups/forum/thread',
+  '/friends/groups/forum/post',
+  '/friends/groups/forum/vote',
+  '/friends/groups/bounties',
+  '/friends/groups/bounty',
+  '/friends/groups/bounty/offer',
+  '/friends/groups/bounty/pick',
+  '/friends/groups/bounty/done',
+  '/friends/groups/bounty/cancel',
   // plan 29 Part B: replies and voice
   '/replies/answer',
   '/voice',

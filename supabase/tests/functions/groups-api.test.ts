@@ -199,12 +199,12 @@ describe('school groups over orbit-api', () => {
     expect(audit!.details.by).toBe('email');
   });
 
-  it('else the school on the student’s own LinkedIn is proof, read once', async () => {
+  it('LinkedIn education is not proof: a school on LinkedIn alone does not get a student in', async () => {
     const net = fakeNet((c) =>
       c.url.startsWith(`${UNIPILE}/api/v1/users/li-yes`)
         ? jsonRes(200, {
             provider_id: 'li-yes',
-            education: [{ school: 'Palo Alto High School' }, { school: 'Stanford University', degree: 'BS' }],
+            education: [{ school: 'Stanford University', degree: 'BS' }],
           })
         : undefined,
     );
@@ -212,73 +212,32 @@ describe('school groups over orbit-api', () => {
     const u = await signedInUser(t, { firstName: 'Lena' });
     await withLinkedIn(u.userId, 'acc-yes', 'li-yes');
     const before = await call<{ groups: Group[] }>('/friends/groups', u.token, {});
-    expect(groupOf(before.body.groups, 'stanford').proof).toBe('linkedin');
-    const r = await call<{ group: Group }>('/friends/groups/join', u.token, { slug: 'stanford' });
-    expect(r.status).toBe(200);
-    expect(r.body.group).toMatchObject({ joined: true, verifiedBy: 'linkedin' });
-    expect(profileCalls(net, 'li-yes')).toBe(1);
-    // only the education section of their own profile is read, on their own account
-    const read = net.calls.find((c) => c.url.startsWith(`${UNIPILE}/api/v1/users/li-yes`))!;
-    expect(read.url).toContain('account_id=acc-yes');
-    expect(read.url).toContain('linkedin_sections=education');
-    // the listing never reads LinkedIn, and a second join does not either
-    await call('/friends/groups', u.token, {});
-    await call('/friends/groups/join', u.token, { slug: 'stanford' });
-    expect(profileCalls(net, 'li-yes')).toBe(1);
-  });
-
-  it('a LinkedIn that does not list the school is refused, and not asked again for ten minutes', async () => {
-    let schools = [{ school: 'Berkeley College' }, { school: 'UC Berkeley Extension' }];
-    const net = fakeNet((c) =>
-      c.url.startsWith(`${UNIPILE}/api/v1/users/li-no`) ? jsonRes(200, { education: schools }) : undefined,
-    );
-    // real time, so the session token stays good while the clock is moved forward
-    let now = new Date();
-    const call = api(t, net, { now: () => now });
-    const u = await signedInUser(t, { firstName: 'Nico' });
-    await withLinkedIn(u.userId, 'acc-no', 'li-no');
-    const r = await call<Err>('/friends/groups/join', u.token, { slug: 'berkeley' });
-    expect(r.status).toBe(403);
-    expect(r.body.error.code).toBe('not_listed');
-    expect(r.body.error.message).toContain('UC Berkeley');
-    expect(profileCalls(net, 'li-no')).toBe(1);
-    expect(await hasActiveFriend(t.db, u.userId)).toBe(false);
-    // a second press a minute later gives the same answer from the note, not from LinkedIn
-    now = new Date(now.getTime() + 60_000);
-    const again = await call<Err>('/friends/groups/join', u.token, { slug: 'berkeley' });
-    expect(again.body.error.code).toBe('not_listed');
-    expect(profileCalls(net, 'li-no')).toBe(1);
-    const list = await call<{ groups: Group[] }>('/friends/groups', u.token, {});
-    expect(groupOf(list.body.groups, 'berkeley')).toMatchObject({ joined: false, members: 0 });
-    // they add the school to their profile; after the wait the join goes through
-    schools = [{ school: 'University of California, Berkeley' }];
-    now = new Date(now.getTime() + 11 * 60_000);
-    const ok = await call<{ group: Group }>('/friends/groups/join', u.token, { slug: 'berkeley' });
-    expect(ok.status).toBe(200);
-    expect(ok.body.group).toMatchObject({ joined: true, verifiedBy: 'linkedin', members: 1 });
-    expect(profileCalls(net, 'li-no')).toBe(2);
-  });
-
-  it('a LinkedIn that could not be read is never taken for a no', async () => {
-    let answer: () => Response = () => jsonRes(500, { error: 'down' });
-    const net = fakeNet((c) => (c.url.startsWith(`${UNIPILE}/api/v1/users/li-down`) ? answer() : undefined));
-    const call = api(t, net);
-    const u = await signedInUser(t, { firstName: 'Uma' });
-    await withLinkedIn(u.userId, 'acc-down', 'li-down');
+    expect(groupOf(before.body.groups, 'stanford').proof).toBe('none');
     const r = await call<Err>('/friends/groups/join', u.token, { slug: 'stanford' });
-    expect(r.status).toBe(503);
-    expect(r.body.error.code).toBe('unchecked');
-    // LinkedIn held the education section back: an empty list then says nothing
-    answer = () => jsonRes(200, { education: [], throttled_sections: ['education'] });
-    const held = await call<Err>('/friends/groups/join', u.token, { slug: 'stanford' });
-    expect(held.body.error.code).toBe('unchecked');
+    expect(r.status).toBe(403);
+    expect(r.body.error.code).toBe('needs_proof');
+    expect(r.body.error.message).toContain('Google');
     const rows = await t.db.sql`select 1 from orbit.group_members where user_id = ${u.userId}::uuid`;
     expect(rows).toHaveLength(0);
-    // and the next press asks again, at once
-    answer = () => jsonRes(200, { education: [{ school: 'Stanford Graduate School of Business' }] });
-    const ok = await call<{ group: Group }>('/friends/groups/join', u.token, { slug: 'stanford' });
-    expect(ok.status).toBe(200);
-    expect(ok.body.group.joined).toBe(true);
+    // LinkedIn is never read for this, on the list or on the join
+    expect(net.count((c) => c.url.startsWith(UNIPILE))).toBe(0);
+    // no group card ever offers a LinkedIn proof
+    for (const g of before.body.groups) expect(['email', 'none', 'open']).toContain(g.proof);
+  });
+
+  it('the group list carries the student’s standing: 1000 to start, no reach, nothing helped', async () => {
+    const call = api(
+      t,
+      fakeNet(() => undefined),
+    );
+    const u = await signedInUser(t, { firstName: 'Sol' });
+    const r = await call<{ standing: { elo: number; level: string; reach: number; helped: number } }>(
+      '/friends/groups',
+      u.token,
+      {},
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.standing).toEqual({ elo: 1000, level: 'Member', reach: 0, helped: 0 });
   });
 
   it('members read each other’s people the way friends do, and nobody outside the group does', async () => {

@@ -75,6 +75,7 @@ import { gmailSend, linkedinSend } from '../../_shared/sending/transport.ts';
 import { sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, text, uuid } from './body.ts';
+import { settleBountyForAsk } from './community.ts';
 
 export const INVITES_PER_DAY = 20;
 export const ASKS_PER_DAY_PER_FRIEND = 10;
@@ -1170,6 +1171,8 @@ async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Pro
     return d!.id;
   });
   await logAudit(ctx, 'friends.ask.forward', 'friend_intro_asks', askId, { draftId });
+  // an intro asked through a group, for a bounty the asker posted and this friend was chosen for: it settles
+  await settleBountyForAsk(db, r, now).catch(() => undefined);
   const [draft] = await db.sql<
     Record<string, unknown>
   >`select * from orbit.drafts where id = ${draftId}::uuid`;

@@ -50,6 +50,7 @@ import { calendarRoutes } from './routes/calendar.ts';
 import { callRoutes } from './routes/calls.ts';
 import { chatFeedbackRoutes } from './routes/chatFeedback.ts';
 import { commentsRoutes } from './routes/comments.ts';
+import { communityRoutes } from './routes/community.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
@@ -235,6 +236,7 @@ const ROUTES: Record<string, Route> = {
   ...friendRoutes,
   ...friendDiscoverRoutes,
   ...groupRoutes,
+  ...communityRoutes,
   ...voiceRoutes,
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,

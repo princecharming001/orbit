@@ -25,6 +25,7 @@ import {
 import type { ProfileMarkRow } from '../db/schema';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { savedStanding } from './community';
 
 export const TIER_NUM: Record<MedalTier, number> = { bronze: 1, silver: 2, gold: 3 };
 export const MOMENT_IDS = ['got_referral', 'landed_interview', 'signed_offer'] as const;
@@ -94,6 +95,7 @@ export async function loadProfileInput(
     targets,
     resumes,
     integrations,
+    standing,
   ] = await Promise.all([
     db.users.get(userId),
     db.settings.get(userId),
@@ -110,6 +112,7 @@ export async function loadProfileInput(
     db.targetCompanies.where('userId').equals(userId).toArray(),
     db.resumes.where('userId').equals(userId).toArray(),
     db.integrations.where('userId').equals(userId).toArray(),
+    savedStanding(userId),
   ]);
   const orgName = new Map(orgs.map((o) => [o.id, o.name]));
   const firstContact = new Map((history?.people ?? []).map(([id, sec]) => [id, sec]));
@@ -160,6 +163,7 @@ export async function loadProfileInput(
       askedAt: s(r.askedAt) ?? s(r.createdAt),
     })),
     friendAsksForwarded: friendAsks.filter((a) => a.ownerId === userId && a.status === 'forwarded').length,
+    groups: standing ? { elo: standing.elo, reach: standing.reach, helped: standing.helped } : undefined,
     targetCompanies: targets.map((t) => ({ name: t.nameRaw, status: t.status })),
     weeklyTarget: settings?.weeklyOutreachTarget ?? 4,
     linkedinConnected: active('linkedin_live') || active('linkedin_csv') || active('linkedin'),

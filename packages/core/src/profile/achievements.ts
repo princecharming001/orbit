@@ -6,6 +6,7 @@
  * is capped at the weekly target, and so is the XP for first messages.
  */
 import { orgKey } from '../search/companies';
+import { ELO_START, ELO_TRUSTED } from '../text/groupCommunity';
 import { sameSchool } from '../text/school';
 import {
   dayKey,
@@ -105,7 +106,12 @@ export const MEDALS: readonly MedalDef[] = [
     how: 'Stay in touch with someone for 3 months',
   },
   { id: 'bridge', name: 'Bridge', group: 'relationships', how: 'Get a warm intro' },
-  { id: 'connector', name: 'Connector', group: 'relationships', how: 'Make an intro for a friend' },
+  {
+    id: 'connector',
+    name: 'Connector',
+    group: 'relationships',
+    how: 'Make an intro for a friend, or help a group member with a bounty',
+  },
   { id: 'wide_orbit', name: 'Wide orbit', group: 'relationships', how: 'Know people at 25 companies' },
   {
     id: 'streak',
@@ -413,7 +419,11 @@ export function achievements(
   }
   {
     const fwd = sent.find((o) => o.kind === 'forward_intro');
-    out.push(once('connector', fwd ? ms(fwd.sentAt) : input.friendAsksForwarded > 0 ? now : undefined));
+    const g = input.groups;
+    const inGroups = !!g && (g.helped > 0 || g.elo >= ELO_TRUSTED);
+    out.push(
+      once('connector', fwd ? ms(fwd.sentAt) : input.friendAsksForwarded > 0 || inGroups ? now : undefined),
+    );
   }
   {
     const n = stats.makeup.distinctCompanies;
@@ -530,6 +540,9 @@ export function fullCircleAt(input: ProfileInput): number | undefined {
 export const TIER_NAMES = ['Comet', 'Satellite', 'Moon', 'Planet', 'Star'] as const;
 export type LevelTier = (typeof TIER_NAMES)[number];
 
+/** Reach counts up to here: a very large group does not make a level on its own. */
+export const GROUP_REACH_CAP = 2000;
+
 const MEDAL_XP: Record<MedalTier, number> = { bronze: 60, silver: 120, gold: 240 };
 
 /**
@@ -544,6 +557,13 @@ export function profileXp(input: ProfileInput, stats: ProfileStats, medals: Meda
   xp += 50 * stats.headline.warmIntros;
   const target = Math.max(0, input.weeklyTarget);
   for (const n of stats.facts.firstsByWeek.values()) xp += 5 * Math.min(n, target);
+  // school groups: the people their members share, intros they helped with, and reputation above the start
+  const g = input.groups;
+  if (g) {
+    xp += Math.floor(Math.min(Math.max(g.reach, 0), GROUP_REACH_CAP) / 100);
+    xp += 10 * Math.max(0, g.helped);
+    xp += Math.floor(Math.max(0, g.elo - ELO_START) / 10);
+  }
   for (const m of medals) {
     if (!m.earned) continue;
     const def = MEDAL_BY_ID.get(m.id);

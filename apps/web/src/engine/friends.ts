@@ -67,7 +67,7 @@ export function friendsAvailable(user: Pick<User, 'id'> | undefined): boolean {
   return !!user && isServerUser(user.id);
 }
 
-function needsAccount(): FriendsFail {
+export function needsAccount(): FriendsFail {
   return {
     ok: false,
     reason: 'needs_account',
@@ -78,7 +78,7 @@ function needsAccount(): FriendsFail {
 }
 
 type Api = Awaited<ReturnType<typeof callApi>>;
-function fail(r: Extract<Api, { ok: false }>): FriendsFail {
+export function fail(r: Extract<Api, { ok: false }>): FriendsFail {
   const reason: FriendsFailReason =
     r.reason === 'signed_out'
       ? 'signed_out'
@@ -568,6 +568,8 @@ export async function listGroups(user: Pick<User, 'id'>): Promise<FriendsResult<
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/groups', {});
   if (!r.ok) return fail(r);
+  // kept for the Profile page (group reach, intros helped with); see engine/community.ts
+  await db.kv.put({ key: `groups:standing:${user.id}`, value: r.value.standing }).catch(() => undefined);
   return { ok: true, value: r.value.groups };
 }
 

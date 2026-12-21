@@ -105,14 +105,14 @@ test.describe('school groups (fake orbit-api)', () => {
 
   test('a join the school cannot be shown for goes back, with the reason on the card', async ({ page }) => {
     const message =
-      'Your LinkedIn does not list UC Berkeley under Education. Add it there, or connect your berkeley.edu Google account in Settings, then join.';
+      'This group is for UC Berkeley students and alumni. Connect your berkeley.edu Google account in Settings, then join.';
     await signedIn(page, (a) => {
-      const g = withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'linkedin' });
-      g.refuse = { status: 403, code: 'not_listed', message };
+      const g = withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'email' });
+      g.refuse = { status: 403, code: 'needs_proof', message };
     });
     const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
     await berkeley.getByTestId('group-join').click();
-    await expect(page.getByTestId('group-join-sheet')).toContainText('Checked against your LinkedIn');
+    await expect(page.getByTestId('group-join-sheet')).toContainText('Checked with your berkeley.edu email');
     await page.getByTestId('group-join-confirm').click();
     await expect(berkeley).toHaveAttribute('data-joined', 'false');
     await expect(berkeley.getByTestId('group-problem')).toContainText(message);
@@ -128,9 +128,9 @@ test.describe('school groups (fake orbit-api)', () => {
     page,
   }) => {
     const api = await signedIn(page, (a) => {
-      withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'linkedin' });
+      withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'email' });
     });
-    // LinkedIn takes its time: the join is held until the test lets it through
+    // the check takes its time: the join is held until the test lets it through
     let release!: () => void;
     const held = new Promise<void>((r) => {
       release = r;
@@ -167,7 +167,7 @@ test.describe('school groups (fake orbit-api)', () => {
     await stanford.getByTestId('group-join').click();
     const sheet = page.getByTestId('group-join-sheet');
     await expect(sheet.getByTestId('group-join-proof')).toContainText(
-      'Connect LinkedIn, or your stanford.edu Google account, in Settings.',
+      'Connect your stanford.edu Google account in Settings.',
     );
     await expect(sheet.getByTestId('group-join-confirm')).toHaveCount(0);
     await shot(page, '7-needs-proof');

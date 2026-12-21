@@ -109,6 +109,8 @@ export interface ProfileInput {
   introRequests: ProfileIntroRequest[];
   /** account mode: asks from friends the student forwarded */
   friendAsksForwarded: number;
+  /** school groups: reputation (ELO, 1000 to start), people the other members share, bounties helped with */
+  groups?: { elo: number; reach: number; helped: number };
   targetCompanies: { name: string; status: string }[];
   weeklyTarget: number;
   linkedinConnected: boolean;

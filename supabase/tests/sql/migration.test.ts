@@ -60,6 +60,12 @@ describe('orbit core migration', () => {
       'friend_intro_asks',
       // school groups
       'group_members',
+      'group_threads',
+      'group_posts',
+      'group_post_votes',
+      'group_bounties',
+      'group_bounty_offers',
+      'reputation_events',
     ])
       expect(names).toContain(name);
     expect(tables.every((r) => r.rls)).toBe(true);

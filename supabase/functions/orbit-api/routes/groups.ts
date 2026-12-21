@@ -4,8 +4,9 @@
  *                                           student is in it, how many members and people it holds, a few faces, and
  *                                           what joining can rest on
  *   POST /friends/groups/join {slug}      → the student joins, once Orbit has seen proof they are at the school: an
- *                                           address at the school on their account, else the school in the education
- *                                           of their own LinkedIn profile (read once, here)
+ *                                           address at the school on their account (a group open to anyone asks for
+ *                                           none). LinkedIn's education section is not proof: anyone can type a school
+ *                                           there, and a member reads the other members' people
  *   POST /friends/groups/leave {slug}     → they leave: the members stop seeing their people and they the members',
  *                                           in the same statement; asks still waiting through the group end
  *   POST /friends/groups/members {slug}   → who is in it, for a member
@@ -33,15 +34,13 @@ import { shareRefreshKey } from '../../_shared/friends/shares.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body } from './body.ts';
+import { releaseBounties, standingOf } from './community.ts';
 import { friendLinks, nameOf } from './friends.ts';
 
 /** The faces a card shows. */
 export const GROUP_FACES = 5;
 /** The most members one read of the list returns. */
 export const GROUP_MEMBERS_MAX = 200;
-/** How long a "your LinkedIn does not list this school" stands before LinkedIn is asked again. */
-export const LINKEDIN_RECHECK_MS = 10 * 60_000;
-
 type MemberRow = {
   group_slug: string;
   status: 'member' | 'left' | 'refused';
@@ -68,52 +67,9 @@ async function accountEmails(db: Db, userId: string): Promise<string[]> {
   return rows.map((r) => r.email ?? '').filter(Boolean);
 }
 
-async function linkedinAccount(db: Db, userId: string): Promise<string | undefined> {
-  const [a] = await db.sql<{ external_account_id: string | null }>`
-    select external_account_id from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'
-       and external_account_id is not null
-     order by created_at limit 1`;
-  return a?.external_account_id ?? undefined;
-}
-
-/**
- * Whether the student's own LinkedIn profile lists the school in its education: one read of their own profile through
- * their own account. `unchecked` when LinkedIn could not be asked, which is never taken for a no.
- */
-async function linkedinLists(
-  ctx: Ctx,
-  accountId: string,
-  def: SchoolGroupDef,
-): Promise<'yes' | 'no' | 'unchecked'> {
-  const unipile = ctx.services().unipile;
-  if (!unipile.configured) return 'unchecked';
-  const [self] = await ctx.db.sql<{ linkedin_member_id: string | null; linkedin_slug: string | null }>`
-    select linkedin_member_id, linkedin_slug from orbit.people
-     where user_id = ${ctx.userId!}::uuid and is_self and deleted_at is null
-     order by updated_at desc limit 1`;
-  let id = self?.linkedin_member_id ?? self?.linkedin_slug ?? undefined;
-  if (!id) {
-    const me = await unipile.me(accountId);
-    const v = me.ok ? me.value : {};
-    id =
-      (typeof v.provider_id === 'string' && v.provider_id) ||
-      (typeof v.public_identifier === 'string' && v.public_identifier) ||
-      undefined;
-  }
-  if (!id) return 'unchecked';
-  const r = await unipile.profile(accountId, id, { sections: ['education'], own: true });
-  if (!r.ok) return 'unchecked';
-  const schools = (r.value.education ?? []).map((e) => e.school ?? '');
-  if (schools.some((s) => schoolGroupFor(s)?.slug === def.slug)) return 'yes';
-  // LinkedIn held the section back this time: an empty list then says nothing about the student
-  if (r.value.throttled_sections?.some((s) => /education/i.test(s))) return 'unchecked';
-  return 'no';
-}
-
 /** The groups as one student sees them, in a fixed handful of statements whatever the number of members. */
 async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
-  const [mine, sizes, people, emails, li, [user]] = await Promise.all([
+  const [mine, sizes, people, emails, [user]] = await Promise.all([
     db.sql<MemberRow>`
       select group_slug, status, verified_by, checked_at from orbit.group_members where user_id = ${me}::uuid`,
     db.sql<{ group_slug: string; n: number }>`
@@ -126,7 +82,6 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
         join orbit.friend_shares s on s.owner_user_id = g.user_id
        where g.status = 'member' and g.user_id <> ${me}::uuid group by g.group_slug`,
     accountEmails(db, me),
-    linkedinAccount(db, me),
     db.sql<{ school: string | null }>`select school from orbit.users where id = ${me}::uuid`,
   ]);
   const profileGroup = schoolGroupFor(user?.school)?.slug;
@@ -162,7 +117,7 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
       members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
       people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
       faces: faces.map((f) => ({ userId: f.id, name: nameOf(f), avatarUrl: f.avatar_url })),
-      proof: def.open ? 'open' : byEmail ? 'email' : li ? 'linkedin' : 'none',
+      proof: def.open ? 'open' : byEmail ? 'email' : 'none',
       yours,
       ...(def.open ? { open: true } : {}),
     });
@@ -178,7 +133,10 @@ async function groupView(db: Db, me: string, def: SchoolGroupDef): Promise<Schoo
 }
 
 async function list(ctx: Ctx): Promise<Response> {
-  const out: SchoolGroupsResponse = { groups: await groupViews(ctx.db, ctx.userId!) };
+  const out: SchoolGroupsResponse = {
+    groups: await groupViews(ctx.db, ctx.userId!),
+    standing: await standingOf(ctx.db, ctx.userId!),
+  };
   return json(200, out);
 }
 
@@ -197,42 +155,15 @@ async function join(ctx: Ctx): Promise<Response> {
     return json(200, same);
   }
   const domain = def.emailDomains[0] ?? '';
-  const notListed = () =>
-    refusal(
-      'not_listed',
-      `Your LinkedIn does not list ${def.name} under Education. Add it there, or connect your ${domain} Google account in Settings, then join.`,
-    );
-  let by: 'email' | 'linkedin' | 'open' | undefined;
+  let by: 'email' | 'open';
   // open to anyone: Join is the whole of it
   if (def.open) by = 'open';
   else if ((await accountEmails(db, me)).some((e) => emailInSchoolGroup(e, def))) by = 'email';
-  else {
-    const account = await linkedinAccount(db, me);
-    if (!account)
-      throw refusal(
-        'needs_proof',
-        `This group is for ${def.name} students and alumni. Connect LinkedIn, or your ${domain} Google account, in Settings, then join.`,
-      );
-    // a no from a few minutes ago stands: a second press does not ask LinkedIn again
-    if (row?.status === 'refused' && now.getTime() - new Date(row.checked_at).getTime() < LINKEDIN_RECHECK_MS)
-      throw notListed();
-    const listed = await linkedinLists(ctx, account, def);
-    if (listed === 'unchecked')
-      throw refusal(
-        'unchecked',
-        `Orbit could not read your LinkedIn just now. Try again in a minute, or connect your ${domain} Google account in Settings.`,
-        503,
-      );
-    if (listed === 'no') {
-      await db.sql`
-        insert into orbit.group_members (group_slug, user_id, status, checked_at)
-        values (${def.slug}, ${me}::uuid, 'refused', ${now}::timestamptz)
-        on conflict (group_slug, user_id) do update set status = 'refused', verified_by = null,
-          checked_at = excluded.checked_at`;
-      throw notListed();
-    }
-    by = 'linkedin';
-  }
+  else
+    throw refusal(
+      'needs_proof',
+      `This group is for ${def.name} students and alumni. Connect your ${domain} Google account in Settings, then join.`,
+    );
   await db.sql`
     insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at, checked_at)
     values (${def.slug}, ${me}::uuid, 'member', ${by}, ${now}::timestamptz, ${now}::timestamptz)
@@ -270,6 +201,8 @@ async function leave(ctx: Ctx): Promise<Response> {
         update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
          where group_slug = ${def.slug} and friendship_id is null and status = 'asked'
            and (asker_user_id = ${me}::uuid or friend_user_id = ${me}::uuid)`;
+    // what they asked for in the group is cancelled and the stake goes back
+    if (r.length) await releaseBounties(tx, def.slug, me);
     return r.length > 0;
   });
   if (left)

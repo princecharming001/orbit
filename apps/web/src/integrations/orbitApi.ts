@@ -18,6 +18,8 @@
 import type {
   BookRequest,
   BookResponse,
+  BountiesResponse,
+  BountyResponse,
   CallNotesRequest,
   CallNotesResponse,
   ChatFeedbackRequest,
@@ -38,6 +40,10 @@ import type {
   DraftIdRequest,
   DraftResponse,
   DueResponse,
+  ForumPostResponse,
+  ForumResponse,
+  ForumStartResponse,
+  ForumThreadResponse,
   FriendAskRequest,
   FriendAskRespondByIdRequest,
   FriendAskRespondResponse,
@@ -541,6 +547,23 @@ export interface ApiRoutes {
   '/friends/groups/join': [SchoolGroupRequest, SchoolGroupResponse];
   '/friends/groups/leave': [SchoolGroupRequest, SchoolGroupResponse];
   '/friends/groups/members': [SchoolGroupRequest, SchoolGroupMembersResponse];
+  '/friends/groups/forum': [SchoolGroupRequest & { track?: string }, ForumResponse];
+  '/friends/groups/forum/posts': [SchoolGroupRequest & { threadId: string }, ForumThreadResponse];
+  '/friends/groups/forum/thread': [
+    SchoolGroupRequest & { track: string; company: string; body: string },
+    ForumStartResponse,
+  ];
+  '/friends/groups/forum/post': [SchoolGroupRequest & { threadId: string; body: string }, ForumPostResponse];
+  '/friends/groups/forum/vote': [SchoolGroupRequest & { postId: string }, ForumPostResponse];
+  '/friends/groups/bounties': [SchoolGroupRequest, BountiesResponse];
+  '/friends/groups/bounty': [
+    SchoolGroupRequest & { ask: string; company?: string; reward: number },
+    BountyResponse,
+  ];
+  '/friends/groups/bounty/offer': [SchoolGroupRequest & { id: string; note?: string }, BountyResponse];
+  '/friends/groups/bounty/pick': [SchoolGroupRequest & { id: string; helperUserId: string }, BountyResponse];
+  '/friends/groups/bounty/done': [SchoolGroupRequest & { id: string }, BountyResponse];
+  '/friends/groups/bounty/cancel': [SchoolGroupRequest & { id: string }, BountyResponse];
   // plan 40: where the first import stands, and how to tell the student it is done (orbit-notify)
   '/notify/status': [Record<string, never>, NotifyStatus];
   '/notify/contact': [NotifyContactRequest, NotifyStatus];

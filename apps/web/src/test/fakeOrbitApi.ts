@@ -49,6 +49,7 @@ import {
 import { createRolesSim, type RolesSim } from '../engine/rolesSim';
 import type { AccountUser } from '../integrations/orbitApi';
 import { createFakeComments, type FakeComments, handleComments } from './fakeComments';
+import { createFakeCommunity, type FakeCommunity, handleCommunity, standingFor } from './fakeCommunity';
 
 /** /zoom/notes and /meet/notes: the notes kept for the events asked about, the rest none. */
 function callNotes(
@@ -322,6 +323,8 @@ export interface FakeState {
   friends: FakeFriend[];
   /** school groups: who is in each, whether the student is, and what a join would rest on */
   groups: FakeGroup[];
+  /** the forums and bounties inside the groups, and the student's ELO */
+  community: FakeCommunity;
   friendInvites: FriendInvite[];
   /** finding friends (plan 37 follow-up): who is suggested, who can be found by email, and the standing link */
   friendFinder: {
@@ -425,7 +428,7 @@ export interface FakeGroupMember extends SchoolGroupMember {
 export interface FakeGroup {
   slug: SchoolGroupSlug;
   joined: boolean;
-  verifiedBy?: 'email' | 'linkedin' | 'open';
+  verifiedBy?: 'email' | 'open';
   proof: SchoolGroup['proof'];
   yours: boolean;
   /** the other members, never the student */
@@ -544,6 +547,7 @@ export function createFakeOrbitApi(
       { slug: 'stanford', joined: false, proof: 'none', yours: false, members: [] },
       { slug: 'hustlers', joined: false, proof: 'open', yours: true, members: [] },
     ],
+    community: createFakeCommunity(),
     friendInvites: [],
     friendFinder: {
       onOrbit: [
@@ -1038,8 +1042,29 @@ export function createFakeOrbitApi(
         });
       }
       // school groups
+      case '/friends/groups/forum':
+      case '/friends/groups/forum/posts':
+      case '/friends/groups/forum/thread':
+      case '/friends/groups/forum/post':
+      case '/friends/groups/forum/vote':
+      case '/friends/groups/bounties':
+      case '/friends/groups/bounty':
+      case '/friends/groups/bounty/offer':
+      case '/friends/groups/bounty/pick':
+      case '/friends/groups/bounty/done':
+      case '/friends/groups/bounty/cancel': {
+        const r = handleCommunity(state.community, route, body, {
+          joined: (slug) => !!state.groups.find((g) => g.slug === slug)?.joined,
+          reach: groupReach(state),
+          now: new Date(clock),
+        });
+        return r ? json(r.status, r.body) : error(404, 'not_found', 'no such route');
+      }
       case '/friends/groups':
-        return json(200, { groups: state.groups.map(groupView) });
+        return json(200, {
+          groups: state.groups.map(groupView),
+          standing: standingFor(state.community, groupReach(state)),
+        });
       case '/friends/groups/join': {
         const g = state.groups.find((x) => x.slug === body.slug);
         if (!g) return error(400, 'bad_request', 'slug is berkeley or stanford');
@@ -1049,7 +1074,7 @@ export function createFakeOrbitApi(
             return error(
               403,
               'needs_proof',
-              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect LinkedIn, or your ${g.slug}.edu Google account, in Settings, then join.`,
+              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect your ${g.slug}.edu Google account in Settings, then join.`,
             );
           g.joined = true;
           g.verifiedBy = g.proof;
@@ -2527,6 +2552,13 @@ const GROUP_NAMES: Record<SchoolGroupSlug, { name: string; short: string }> = {
 };
 
 /** A school group as the server would send it to the student. */
+/** The people the other members of the student's joined groups share. */
+function groupReach(state: FakeState): number {
+  return state.groups
+    .filter((g) => g.joined)
+    .reduce((n, g) => n + g.members.reduce((m, x) => m + x.people.length, 0), 0);
+}
+
 function groupView(g: FakeGroup): SchoolGroup {
   return {
     slug: g.slug,
