@@ -43,10 +43,41 @@ export function StrengthRing({
       ? 'var(--color-accent)'
       : 'color-mix(in srgb, var(--color-accent) 60%, transparent)';
   return (
+    <ScoreRing
+      score={score}
+      stroke={stroke}
+      size={size}
+      className={className}
+      title={`${word}: ${score} of 100. ${direct ? directWhy(path) : ROUTE_SCORE_WHY}`}
+      testId={testId}
+      word={word}
+    />
+  );
+}
+
+/** The ring itself: a number out of 100 filling a small circle, the number inside. */
+export function ScoreRing({
+  score,
+  stroke = 'var(--color-accent)',
+  size = 36,
+  className,
+  title,
+  testId,
+  word,
+}: {
+  score: number;
+  stroke?: string;
+  size?: number;
+  className?: string;
+  title?: string;
+  testId?: string;
+  word?: string;
+}) {
+  return (
     <span
       className={cx('relative inline-flex shrink-0', className)}
       style={{ width: size, height: size }}
-      title={`${word}: ${score} of 100. ${direct ? directWhy(path) : ROUTE_SCORE_WHY}`}
+      title={title}
       data-testid={testId}
       data-score={score}
       data-word={word}
@@ -66,7 +97,10 @@ export function StrengthRing({
           className="transition-[stroke-dashoffset] duration-500"
         />
       </svg>
-      <span className="absolute inset-0 inline-flex items-center justify-center font-mono text-[11.5px] tabular-nums text-ink">
+      <span
+        className="absolute inset-0 inline-flex items-center justify-center font-mono tabular-nums text-ink"
+        style={{ fontSize: size < 30 ? 10 : 11.5 }}
+      >
         {score}
       </span>
     </span>

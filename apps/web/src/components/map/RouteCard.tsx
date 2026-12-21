@@ -16,6 +16,9 @@ import { Avatar, cx } from '../../ui';
 import { firstOf, RouteChain } from './RouteChain';
 import { StrengthRing, strengthWord } from './StrengthRing';
 
+/** A tie that is only a LinkedIn connection says nothing the timeline does not: it gets no line of its own. */
+const BARE_LINKEDIN = /^You're connected with .+ on LinkedIn/;
+
 const capFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -212,7 +215,7 @@ export function RouteCard({
                         </span>
                       )}
                     </span>
-                    {k === 0 && reasons && h.text && (
+                    {k === 0 && reasons && h.text && !BARE_LINKEDIN.test(h.text) && (
                       <span
                         className="block text-[12px] leading-[16px] text-ink-3"
                         data-testid="reach-hop-text"

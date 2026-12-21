@@ -69,6 +69,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(through).toContainText('Through friends: 2 people', { timeout: 20_000 });
     await expect(through).toContainText('Dan Lee');
     await expect(page.getByTestId('route-badge-friend').first()).toContainText('via Ana');
+    if (process.env.SHOTS) await through.screenshot({ path: `${process.env.SHOTS}/friend-routes.png` });
     // the closer of the two first: Ana is close to Dan, and knows Maya well
     await expect(through.getByTestId('reach-friend-route').first()).toContainText('Ana is close to Dan');
     // Maya is one of the student's own people: her name opens their record of her

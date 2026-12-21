@@ -17,7 +17,8 @@ import {
 import { tieScoreOf } from '../../engine/graph';
 import { introNoteBase, noteForAsk } from '../../engine/introNote';
 import { useViewState } from '../../state/viewState';
-import { Avatar, Button, Chip, cx, Drawer, useToast } from '../../ui';
+import { Avatar, Button, cx, Drawer, useToast } from '../../ui';
+import { ScoreRing } from '../map/StrengthRing';
 import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
 
@@ -69,17 +70,29 @@ export function useFriendRoutes(
   return routes;
 }
 
-/** The badge a friend route carries: "via Ana · 77", the score out of 100 as every route shows it. */
+/**
+ * The badge a friend route carries: the chance the intro happens, in the same small ring every route on the Map shows.
+ * Who it goes through is already said twice beside it (the line under the name and the Ask button), so the ring is
+ * the number alone; the friend's name is in the hover and read out to screen readers.
+ */
 export function FriendRouteBadge({ route, className }: { route: FriendRoute; className?: string }) {
+  const score = Math.round(route.p * 100);
+  const stroke =
+    route.band === 'high'
+      ? 'var(--color-accent)'
+      : route.band === 'medium'
+        ? 'color-mix(in srgb, var(--color-accent) 60%, transparent)'
+        : 'color-mix(in srgb, var(--color-ink-3) 55%, transparent)';
   return (
-    <Chip
-      tone="accent"
-      className={className}
-      title={`Through ${route.friend.name}, ${route.friend.group ? `a ${route.friend.group} classmate` : 'a friend'} on Orbit: ${route.friend.first} ${route.phrase}. The chance the intro happens, out of 100.`}
+    <span
+      className={cx('inline-flex shrink-0 items-center', className)}
+      title={`Through ${route.friend.name}, ${route.friend.group ? `a ${route.friend.group} classmate` : 'a friend'} on Orbit: ${route.friend.first} ${route.phrase}. The chance the intro happens: ${score} out of 100.`}
       data-testid="route-badge-friend"
+      data-score={score}
     >
-      via {route.friend.first} · {Math.round(route.p * 100)}
-    </Chip>
+      <span className="sr-only">via {route.friend.first}</span>
+      <ScoreRing score={score} stroke={stroke} size={28} />
+    </span>
   );
 }
 
@@ -161,7 +174,7 @@ export function ThroughFriends({
                 {r.friend.first} {r.phrase}
               </span>
             </span>
-            <FriendRouteBadge route={r} className="h-5" />
+            <FriendRouteBadge route={r} />
             <Button
               size="sm"
               variant="secondary"

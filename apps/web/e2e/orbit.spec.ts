@@ -2837,6 +2837,14 @@ test.describe('Discover: a feed of new people', () => {
     const bulletsOf = await first.getByTestId('found-reason').locator('li').count();
     expect(bulletsOf).toBeGreaterThanOrEqual(1);
     expect(bulletsOf).toBeLessThanOrEqual(4);
+    // every card shows Match, Closeness and Reply odds as five-segment meters, the score out of 100 on hover
+    const meters = first.getByTestId('found-scores').getByRole('meter');
+    await expect(meters).toHaveCount(3);
+    await expect(first.getByTestId('found-scores')).toContainText('Match');
+    await expect(first.getByTestId('found-scores')).toContainText('Closeness');
+    await expect(first.getByTestId('found-scores')).toContainText('Reply odds');
+    await expect(first.getByTestId('found-scores').getByTestId('meter-segment')).toHaveCount(15);
+    if (process.env.SHOTS) await first.screenshot({ path: `${process.env.SHOTS}/discover.png` });
     // the sort above the feed: best first, or by Match, Closeness or Reply odds (kept in the address)
     await expect(page.getByTestId('discover-filters')).toBeVisible();
     await expect(page.getByTestId('discover-sort-best')).toHaveAttribute('aria-checked', 'true');

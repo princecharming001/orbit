@@ -1,7 +1,7 @@
 /**
  * Discover's cards: a new person a LinkedIn search found (FoundCardView), a person already in the network
  * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
- * its most specific reason, shows Match, Reach and Reply odds as segmented meters, and has one main action.
+ * its most specific reason, shows Match, Closeness and Reply odds as segmented meters, and has one main action.
  */
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -18,7 +18,7 @@ import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
-import { DegreeBadge, DismissMenu } from './parts';
+import { DegreeBadge, DismissMenu, ScoreBars } from './parts';
 
 /** Someone the student has already been in touch with gets a message, not a first one. */
 const writeLabel = (p: { lastInteractionAt?: string }) =>
@@ -86,7 +86,15 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
         )}
       </div>
       <PickLines bullets={discoverLines(card)} testId="found-reason" />
-      <div className="mt-auto" />
+      {/* the meters and the actions sit at the foot, so across a row every card's meters are level */}
+      <div className="mt-auto pt-3">
+        <ScoreBars
+          fit={card.metrics.match}
+          reach={card.metrics.reach}
+          odds={card.metrics.odds}
+          testId="found-scores"
+        />
+      </div>
       <div className="pt-2.5 border-t border-line-2 flex items-center gap-1 min-w-0">
         <Button
           variant="primary"
@@ -180,7 +188,14 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
         </button>
       </div>
       <PickLines bullets={discoverLines(card)} testId="rec-why" />
-      <div className="mt-auto" />
+      <div className="mt-auto pt-3">
+        <ScoreBars
+          fit={card.metrics.match}
+          reach={card.metrics.reach}
+          odds={card.metrics.odds}
+          testId="rec-scores"
+        />
+      </div>
       <div className="pt-2.5 border-t border-line-2 flex items-center gap-1 min-w-0">
         {card.action === 'intro' && introducer ? (
           // the card names who would introduce them, and the button says the same: ask that person
