@@ -265,23 +265,20 @@ export function WhyThem({
 export function CardSkeleton() {
   return (
     <div
-      className="bg-canvas border border-line rounded-[var(--radius-card)] p-4 flex flex-col gap-3 animate-pulse"
+      className="bg-canvas border border-line rounded-[var(--radius-card)] p-3.5 flex flex-col gap-2.5 animate-pulse"
       aria-hidden
       data-testid="discover-skeleton"
     >
       <div className="flex items-start gap-3">
-        <div className="w-11 h-11 rounded-full bg-line-2" />
+        <div className="w-10 h-10 rounded-full bg-line-2" />
         <div className="flex-1 space-y-2 pt-1">
           <div className="h-3 w-2/5 rounded bg-line-2" />
           <div className="h-3 w-3/5 rounded bg-line-2" />
         </div>
       </div>
+      <div className="h-3 w-11/12 rounded bg-line-2" />
       <div className="h-3 w-4/5 rounded bg-line-2" />
-      <div className="grid grid-cols-3 gap-3">
-        <div className="h-2 rounded bg-line-2" />
-        <div className="h-2 rounded bg-line-2" />
-        <div className="h-2 rounded bg-line-2" />
-      </div>
+      <div className="h-3 w-3/5 rounded bg-line-2" />
       <div className="h-8 w-1/3 rounded-full bg-line-2 mt-2" />
     </div>
   );

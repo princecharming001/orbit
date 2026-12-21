@@ -128,18 +128,9 @@ function bulletOf(text: string, sentence?: string): StripBullet {
 const COUNT_ONLY = /^\d+ mutuals?( connections?)?$/i;
 
 /**
- * The same bullets for any list of reasons: up to `max`, one line each, only what is specific to this person. A place
- * comes last and only when there is room, since the card already shows it.
+ * The same bullets for any list of reasons: up to `max`, each with the whole sentence behind it, only what is specific
+ * to this person. A place comes last and only when there is room. Not cut to a length unless `clip` says so.
  */
-export function whyBullets(
-  why: DiscoverCard['why'],
-  employer: string | null | undefined,
-  { max = 4, clip = 52, counts = false }: { max?: number; clip?: number; counts?: boolean } = {},
-): string[] {
-  return whyLines(why, employer, { max, counts, clip }).map((b) => b.text);
-}
-
-/** `whyBullets` with the whole sentence behind each one. Not cut to a length unless `clip` says so. */
 export function whyLines(
   why: DiscoverCard['why'],
   employer: string | null | undefined,

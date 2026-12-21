@@ -5,8 +5,8 @@
  */
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { whyBullets } from '../../engine/careerFeed';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
+import { discoverLines } from '../../engine/discoverLines';
 import { displayTitle } from '../../engine/headlineParts';
 import {
   isColdRecommendation,
@@ -34,7 +34,7 @@ export function foundActionLabel(c: FoundCard, action: FoundAction = c.action): 
 export const actionKey = (id: string, action: string) => `${id}:${action}`;
 
 const cardShell =
-  'group/card relative bg-canvas border rounded-[var(--radius-card)] p-4 fade-up flex flex-col gap-3 h-full transition-shadow hover:shadow-[var(--shadow-card)] min-w-0';
+  'group/card relative bg-canvas border rounded-[var(--radius-card)] p-3.5 fade-up flex flex-col gap-2.5 h-full transition-shadow hover:shadow-[var(--shadow-card)] min-w-0';
 
 export interface FoundHandlers {
   onAct: (card: FoundCard, action: FoundAction) => void;
@@ -52,9 +52,9 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
   const headId = `found-${e.memberId}`;
   return (
     <article className={cx(cardShell, 'border-line')} data-testid="found-card" aria-labelledby={headId}>
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5">
         <span className="shrink-0">
-          <Avatar name={card.name} src={e.pictureUrl} id={e.memberId} size={44} />
+          <Avatar name={card.name} src={e.pictureUrl} id={e.memberId} size={40} />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -82,9 +82,9 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
           </button>
         )}
       </div>
-      <PickLines bullets={cardBullets(card, true)} testId="found-reason" />
+      <PickLines bullets={discoverLines(card)} testId="found-reason" />
       <div className="mt-auto" />
-      <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
+      <div className="pt-2.5 border-t border-line-2 flex items-center gap-1 min-w-0">
         <Button
           variant="primary"
           size="sm"
@@ -138,10 +138,10 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
       className={cx(cardShell, r.status === 'saved' ? 'border-accent/40' : 'border-line')}
       data-testid="rec-card"
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5">
         {/* the name beside it is the link to read and tab to: the photo is the same link, so it is not a second stop */}
         <Link to={`/people/${p.id}`} className="shrink-0" aria-hidden tabIndex={-1}>
-          <Avatar name={card.name} src={p.photoUrl} id={p.id} size={44} />
+          <Avatar name={card.name} src={p.photoUrl} id={p.id} size={40} />
         </Link>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -176,9 +176,9 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
           <Bookmark size={16} fill={r.status === 'saved' ? 'currentColor' : 'none'} />
         </button>
       </div>
-      <PickLines bullets={cardBullets(card, true)} testId="rec-why" />
+      <PickLines bullets={discoverLines(card)} testId="rec-why" />
       <div className="mt-auto" />
-      <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
+      <div className="pt-2.5 border-t border-line-2 flex items-center gap-1 min-w-0">
         {card.action === 'intro' && introducer ? (
           // the card names who would introduce them, and the button says the same: ask that person
           <Link
@@ -236,7 +236,7 @@ export function SuggestionCard({
   found: FoundHandlers;
   network: NetworkHandlers;
 }) {
-  const bullets = cardBullets(card);
+  const bullets = discoverLines(card, undefined, 3);
   if (card.kind === 'found') {
     const e = card.entry;
     return (
@@ -333,44 +333,18 @@ export function SuggestionCard({
   );
 }
 
-/**
- * A card's reasons: three or four short bullets, one line each, each about this person alone ("Berkeley alum",
- * "Replied Mar 5"), the friend an intro goes through first. Nothing that is true of anyone the search turns up; a
- * person with only generic reasons still gets their strongest one, so no card is bare.
- */
-export function cardBullets(card: DiscoverCard, counts = false): string[] {
-  const via =
-    card.action === 'intro'
-      ? [
-          `Via ${(card.kind === 'found' ? card.colleague?.firstName : card.introducer?.firstName) ?? 'a friend'}`,
-        ]
-      : [];
-  const employer = card.kind === 'found' ? card.entry.company : card.person.currentOrganizationRaw;
-  // the friend an intro goes through is the first bullet: no second line about them
-  const why = via.length
-    ? card.why.filter((w) => w.kind !== 'colleague' && w.kind !== 'warm_path')
-    : card.why;
-  let rest = whyBullets(why, employer, { max: 4 - via.length, counts });
-  if (!rest.length && !via.length) {
-    const first = card.why.find((w) => w.kind !== 'thin');
-    const t = (first?.short || first?.text || '').replace(/\s+/g, ' ').trim();
-    rest = t ? [t] : [];
-  }
-  return [...via, ...rest];
-}
-
-/** A card's reasons as bullets, one line each. */
+/** A card's reasons as bullets (engine/discoverLines), two lines each at most, the whole of it on hover. */
 function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; testId?: string }) {
   if (!bullets.length) return null;
   return (
-    <ul className="min-w-0 space-y-1 text-[13px] leading-snug text-ink-2" data-testid={testId}>
+    <ul className="min-w-0 space-y-1 text-[13px] leading-[1.4] text-ink-2" data-testid={testId}>
       {bullets.map((b) => (
         <li key={b} className="flex items-baseline gap-2 min-w-0">
           <span
-            className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70"
+            className="h-[3px] w-[3px] shrink-0 -translate-y-[3px] rounded-full bg-ink-3/70"
             aria-hidden
           />
-          <span className="min-w-0 truncate" title={b}>
+          <span className="min-w-0 line-clamp-2" title={b}>
             {b}
           </span>
         </li>
@@ -398,7 +372,7 @@ export function SuggestedRow({
         Suggested for you
       </h2>
       <ul
-        className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:scroll-px-0 @3xl:grid @3xl:grid-cols-2 @6xl:grid-cols-4 @3xl:overflow-visible"
+        className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:scroll-px-0 @3xl:grid @3xl:grid-cols-2 @5xl:grid-cols-4 @3xl:overflow-visible"
         {...fade.props}
       >
         {cards.map((c) => (

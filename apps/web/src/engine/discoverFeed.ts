@@ -568,7 +568,15 @@ export interface FoundCard {
   /** the one action the card leads with */
   action: FoundAction;
   /** someone the student knows well at their company, who could introduce them */
-  colleague?: { personId: string; firstName: string };
+  colleague?: {
+    personId: string;
+    firstName: string;
+    name?: string;
+    /** when the student and this friend were last in touch */
+    lastAt?: string;
+  };
+  /** the student's own school, for the card's lines */
+  mySchool?: string;
 }
 
 export interface NetworkCard {
@@ -586,6 +594,8 @@ export interface NetworkCard {
   action: 'intro' | 'warm_up' | 'write';
   reason?: { code: string; text: string };
   introducer?: Person;
+  /** the student's own school, for the card's lines */
+  mySchool?: string;
 }
 
 export type DiscoverCard = FoundCard | NetworkCard;
@@ -889,7 +899,15 @@ export async function discoverView(
       metrics,
       reason: { code: why[0]!.kind, text: why[0]!.text },
       action: foundAction(s, !!mate, warmUpEnabled),
-      colleague: mate ? { personId: mate.id, firstName: mate.firstName } : undefined,
+      colleague: mate
+        ? {
+            personId: mate.id,
+            firstName: mate.firstName,
+            name: mate.displayName || mate.firstName,
+            lastAt: mate.lastInteractionAt,
+          }
+        : undefined,
+      mySchool: profile.school,
     });
   }
   found.sort((a, b) => b.metrics.score - a.metrics.score);
@@ -956,6 +974,7 @@ export async function discoverView(
       action: asksIntro ? 'intro' : cold && warmUpEnabled ? 'warm_up' : 'write',
       reason: why[0] ? { code: why[0].kind, text: why[0].text } : undefined,
       introducer,
+      mySchool: profile.school,
     });
   }
   const isSaved = (c: DiscoverCard) => c.kind === 'network' && c.rec.status === 'saved';
