@@ -95,6 +95,8 @@ export function whyBullets(
   const out: string[] = [];
   let city: string | undefined;
   let mutual: string | undefined;
+  // the company they work at, when it is on the student's list: the one reason some people have, kept only when little else is known
+  let weak: string | undefined;
   for (const w of why) {
     if (FILLER_KINDS.has(w.kind)) continue;
     // an empty short: true of anyone the search turns up; a count of mutuals with no names says nothing of this one
@@ -112,11 +114,17 @@ export function whyBullets(
           .split(/[,;]| and now | and /)[0]
           ?.trim()) ??
       '';
+    const whole = b;
     b = b.replace(LIST_TAIL, '').trim();
     if (!b || FILLER_WORDS.test(b) || COUNT_ONLY.test(b)) continue;
     // "At Google", "Works at Google": the tile's own line already says it
-    if (company && new RegExp(`^(works )?at ${company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(b))
+    if (
+      company &&
+      new RegExp(`^(works )?at ${company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(b)
+    ) {
+      weak ??= clipWords(whole, clip);
       continue;
+    }
     const clipped = clipWords(b, clip);
     if (w.kind === 'city') {
       city ??= clipped;
@@ -125,6 +133,7 @@ export function whyBullets(
     if (!out.includes(clipped)) out.push(clipped);
     if (out.length === max) break;
   }
+  if (counts && weak && out.length < 2 && !out.includes(weak)) out.unshift(weak);
   if (mutual && out.length < Math.min(max, 3)) out.push(mutual);
   if (city && out.length < Math.min(max, 3)) out.push(city);
   return out;

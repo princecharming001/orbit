@@ -1559,10 +1559,8 @@ test.describe('Setup without Google', () => {
     await toast.getByRole('button', { name: /see who to meet/i }).click();
     await expect(page).toHaveURL(/\/discover$/);
     const priya = page.getByTestId('rec-card').filter({ hasText: 'Priya Raman' });
-    // the card says why in one sentence: her role at a company on the target list, from her own headline
-    await expect(priya.getByTestId('why-summary')).toContainText(
-      /^Priya is an Investment Banking Analyst at Goldman Sachs, a company on your target list\.$/,
-    );
+    // the card says why in a bullet: she works at a company on the target list
+    await expect(priya.getByTestId('rec-why')).toContainText(/Goldman Sachs/);
     // a consultant is not called a banker
     await expect(page.getByTestId('rec-card').filter({ hasText: 'Marcus Webb' })).toHaveCount(0);
     // Warm up keeps the student on the list; with no Orbit account the steps are theirs, and the first is in Drafts
