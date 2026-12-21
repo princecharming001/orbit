@@ -64,7 +64,7 @@ const FILLER_KINDS: ReadonlySet<string> = new Set(['thin', 'search', 'like', 'in
 const FILLER_WORDS =
   /^(knows you a little|in the role you want|a company on your target list|one of your top target companies)$/i;
 /** A tail that only says the company is on the student's list: the same for every person at it. */
-const LIST_TAIL = /,?\s*(on your list|on your target list|in your field)$/i;
+const LIST_TAIL = /,?\s*(on your list|on your target list|a top target|in your field)$/i;
 
 /**
  * The reasons as up to three bullets, a few words each ("Berkeley alum", "Replied Mar 5"), and only what is specific
@@ -73,12 +73,37 @@ const LIST_TAIL = /,?\s*(on your list|on your target list|in your field)$/i;
  * filler line.
  */
 export function reasonBullets(c: DiscoverCard): string[] {
-  const company = (c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw)
-    ?.trim()
-    .toLowerCase();
+  return whyBullets(c.why, c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw, {
+    max: 3,
+    clip: 34,
+  });
+}
+
+/** A count of LinkedIn mutuals with no names: true of nearly everyone, so no reason of its own. */
+const COUNT_ONLY = /^\d+ mutuals?( connections?)?$/i;
+
+/**
+ * The same bullets for any list of reasons: up to `max`, one line each, only what is specific to this person. A place
+ * comes last and only when there is room, since the card already shows it.
+ */
+export function whyBullets(
+  why: DiscoverCard['why'],
+  employer: string | null | undefined,
+  { max = 4, clip = 52, counts = false }: { max?: number; clip?: number; counts?: boolean } = {},
+): string[] {
+  const company = employer?.trim().toLowerCase();
   const out: string[] = [];
-  for (const w of c.why) {
+  let city: string | undefined;
+  let mutual: string | undefined;
+  for (const w of why) {
     if (FILLER_KINDS.has(w.kind)) continue;
+    // an empty short: true of anyone the search turns up; a count of mutuals with no names says nothing of this one
+    if (w.short === '' || (w.kind === 'mutuals' && !w.short)) {
+      // on a full card only, and only to fill it: how many people they share on LinkedIn, when no names are known
+      const n = Number(/(\d+)\s+mutual/.exec(w.text)?.[1]);
+      if (counts && n > 1) mutual ??= `${n} mutual connections`;
+      continue;
+    }
     let b =
       (w.short?.trim() ||
         w.text
@@ -88,13 +113,19 @@ export function reasonBullets(c: DiscoverCard): string[] {
           ?.trim()) ??
       '';
     b = b.replace(LIST_TAIL, '').trim();
-    if (!b || FILLER_WORDS.test(b)) continue;
+    if (!b || FILLER_WORDS.test(b) || COUNT_ONLY.test(b)) continue;
     // "At Google", "Works at Google": the tile's own line already says it
     if (company && new RegExp(`^(works )?at ${company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(b))
       continue;
-    const clipped = clipWords(b, 34);
+    const clipped = clipWords(b, clip);
+    if (w.kind === 'city') {
+      city ??= clipped;
+      continue;
+    }
     if (!out.includes(clipped)) out.push(clipped);
-    if (out.length === 3) break;
+    if (out.length === max) break;
   }
+  if (mutual && out.length < Math.min(max, 3)) out.push(mutual);
+  if (city && out.length < Math.min(max, 3)) out.push(city);
   return out;
 }

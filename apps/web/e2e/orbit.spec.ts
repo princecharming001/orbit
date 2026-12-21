@@ -2831,9 +2831,20 @@ test.describe('Discover: a feed of new people', () => {
     const first = cards.first();
     await expect(first.locator('img').first()).toBeVisible();
     await expect(first.getByTestId('found-reason')).not.toBeEmpty();
-    // no Match, Reach or Reply odds meters and no sort by them: the order is Orbit's, said in the reason (on purpose)
-    await expect(first.getByRole('meter')).toHaveCount(0);
-    await expect(page.getByTestId('discover-filters')).toHaveCount(0);
+    // the reason is three or four one-line bullets about this person alone
+    const bulletsOf = await first.getByTestId('found-reason').locator('li').count();
+    expect(bulletsOf).toBeGreaterThanOrEqual(1);
+    expect(bulletsOf).toBeLessThanOrEqual(4);
+    // the sort above the feed: best first, or by Match, Closeness or Reply odds (kept in the address)
+    await expect(page.getByTestId('discover-filters')).toBeVisible();
+    await expect(page.getByTestId('discover-sort-best')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('discover-sort-reach').click();
+    await expect(page).toHaveURL(/by=reach/);
+    await expect(page.getByTestId('discover-sort-reach')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('discover-sort-reach')).toContainText('Closeness');
+    await expect(page.getByTestId('found-card').first()).toBeVisible();
+    await page.getByTestId('discover-sort-best').click();
+    await expect(page).not.toHaveURL(/by=/);
     // nobody is suggested with nothing behind them, and no pick is justified by a count of mutual connections
     await expect(page.getByTestId('discover-feed')).not.toContainText(
       /That's all Orbit knows|Not much known/,

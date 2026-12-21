@@ -28,7 +28,7 @@ import {
   titleStatus,
 } from './title';
 import { parseWantToMeet, type WantToMeet, wantFit, wantsAnything } from './wantToMeet';
-import { WANT_TO_MEET_ANY } from './why';
+import { schoolShort, WANT_TO_MEET_ANY } from './why';
 
 /** Someone the student wrote to (or started writing to): what kind of person they reach out to. */
 export interface OutreachExample {
@@ -405,6 +405,11 @@ export interface DiscoverReason {
   clause?: string;
   /** on target_company: how the target list holds the company ("one of your top target companies") */
   detail?: string;
+  /**
+   * The reason in a few words for a bullet ("Cornell alum", "Maya works there too"), only what is particular to this
+   * person. An empty string: true of anyone the search turns up (a role, a listed company), so no bullet of its own.
+   */
+  short?: string;
 }
 
 export interface DiscoverScore {
@@ -623,13 +628,15 @@ export function scoreDiscoverCandidate(c: DiscoverCandidate, profile: DiscoverPr
 
   // ---- reasons, strongest first; each one the data proves, as a sentence with its specifics ----
   const reasons: DiscoverReason[] = [];
-  const say = (code: string, t: string | undefined, clause?: string, detail?: string) => {
+  const say = (code: string, t: string | undefined, clause?: string, detail?: string, short?: string) => {
     if (!t || reasons.some((r) => r.code === code)) return;
     const r: DiscoverReason = { code, text: t };
     if (clause) r.clause = clause;
     if (detail) r.detail = detail;
+    if (short !== undefined) r.short = short;
     reasons.push(r);
   };
+  const alumShort = profile.school ? `${schoolShort(profile.school)} alum` : '';
   const target =
     priority === 1
       ? { is: 'one of your top target companies', short: 'one of your top target companies' }
@@ -641,12 +648,16 @@ export function scoreDiscoverCandidate(c: DiscoverCandidate, profile: DiscoverPr
       // the same employer is the whole evidence: it does not say the two know each other, so neither does the line
       `${c.colleague.name || c.colleague.firstName}, whom you know well, also works at ${c.company}.`,
       `works at the same company as ${c.colleague.firstName}, whom you know well`,
+      undefined,
+      `${c.colleague.firstName} works there too`,
     );
   if (school && priority && c.company)
     say(
       'alumni_target',
       `Went to ${profile.school}, like you, and now works at ${c.company}, ${target.short}.`,
       `is a fellow ${profile.school} alum at ${c.company}, ${target.short}`,
+      undefined,
+      alumShort,
     );
   const where = c.company ? ` at ${c.company}` : '';
   if (school && !priority && roleHeld)
@@ -654,12 +665,16 @@ export function scoreDiscoverCandidate(c: DiscoverCandidate, profile: DiscoverPr
       'alumni_field',
       `Went to ${profile.school}, like you, and is now ${article(c.title!)} ${c.title}${where}, the kind of role you are aiming for.`,
       `is a fellow ${profile.school} alum, now ${article(c.title!)} ${c.title}${where}`,
+      undefined,
+      alumShort,
     );
   if (!priority && roleHeld && industryOfWork && c.company)
     say(
       'role_industry',
       `Works as ${article(c.title!)} ${c.title}${where}, in ${industryOfWork}, one of the industries on your list.`,
       `is ${article(c.title!)} ${c.title}${where}, in ${industryOfWork}`,
+      undefined,
+      '',
     );
   if (want >= 0.6)
     say(
@@ -670,10 +685,18 @@ export function scoreDiscoverCandidate(c: DiscoverCandidate, profile: DiscoverPr
       wanted.roleHit && c.title
         ? `is ${article(c.title)} ${c.title}${where}, the kind of person you said you want to meet`
         : 'is the kind of person you said you want to meet',
+      undefined,
+      '',
     );
   if (pastOrg && c.company) {
     const r = sharedOrgReason(pastOrg, c.company, roleHeld ? c.title : undefined);
-    say(r.code, r.text, r.clause);
+    say(
+      r.code,
+      r.text,
+      r.clause,
+      undefined,
+      r.code === 'shared_org_now' ? `You both work at ${c.company}` : `Also worked at ${c.company}`,
+    );
   }
   if (likeEx?.replied && likeEx.name && like >= 0.75) {
     // where they work, not their title: the card already shows this person's, and two titles read as one said twice
@@ -686,21 +709,33 @@ export function scoreDiscoverCandidate(c: DiscoverCandidate, profile: DiscoverPr
         ? `Has the same role as ${likeEx.name}${at}, who replied to you.`
         : `Has the same kind of role as ${likeEx.name}${at}, who replied to you.`,
       `has the same kind of role as ${likeEx.name}, who replied to you`,
+      undefined,
+      `Like ${likeEx.name}, who replied to you`,
     );
   }
-  if (school) say('alumni', `Went to ${profile.school}, like you.`, `also went to ${profile.school}`);
+  if (school)
+    say(
+      'alumni',
+      `Went to ${profile.school}, like you.`,
+      `also went to ${profile.school}`,
+      undefined,
+      alumShort,
+    );
   if (priority && c.company)
     say(
       'target_company',
       `Works at ${c.company}. ${c.company} is ${target.is}.`,
       `works at ${c.company}, ${target.short}`,
       target.is,
+      '',
     );
   if (roleHeld)
     say(
       'function_match',
       `Works as ${article(c.title!)} ${c.title}${where}, the kind of role you are aiming for.`,
       `is ${article(c.title!)} ${c.title}${where}, the kind of role you want`,
+      undefined,
+      '',
     );
   // a count of mutual connections says how warm the path is, not why to meet them: it comes after the reasons that do
   if (!c.known && c.mutualCount && c.mutualCount > 0)

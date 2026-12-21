@@ -3,10 +3,9 @@
  * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
  * its most specific reason, shows Match, Reach and Reply odds as segmented meters, and has one main action.
  */
-import { type WhyPerson, whyCard } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { reasonBullets } from '../../engine/careerFeed';
+import { whyBullets } from '../../engine/careerFeed';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
 import { displayTitle } from '../../engine/headlineParts';
 import {
@@ -19,7 +18,7 @@ import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
-import { DegreeBadge, DismissMenu, LinkedText, WhyThem } from './parts';
+import { DegreeBadge, DismissMenu } from './parts';
 
 const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 
@@ -83,7 +82,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
           </button>
         )}
       </div>
-      <WhyThem reasons={card.why} firstName={first} testId="found-reason" compact />
+      <PickLines bullets={cardBullets(card, true)} testId="found-reason" />
       <div className="mt-auto" />
       <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
         <Button
@@ -177,7 +176,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
           <Bookmark size={16} fill={r.status === 'saved' ? 'currentColor' : 'none'} />
         </button>
       </div>
-      <WhyThem reasons={card.why} points={card.points} firstName={p.firstName} testId="rec-why" compact />
+      <PickLines bullets={cardBullets(card, true)} testId="rec-why" />
       <div className="mt-auto" />
       <div className="pt-3 border-t border-line-2 flex items-center gap-1.5 min-w-0">
         {card.action === 'intro' && introducer ? (
@@ -237,16 +236,7 @@ export function SuggestionCard({
   found: FoundHandlers;
   network: NetworkHandlers;
 }) {
-  // the pick's bullets: up to three facts about this person alone ("Berkeley alum", "Replied Mar 5"), the friend an
-  // intro goes through first; nothing that is true of anyone the search turns up
-  const bullets = [
-    ...(card.action === 'intro'
-      ? [
-          `Via ${(card.kind === 'found' ? card.colleague?.firstName : card.introducer?.firstName) ?? 'a friend'}`,
-        ]
-      : []),
-    ...reasonBullets(card),
-  ].slice(0, 3);
+  const bullets = cardBullets(card);
   if (card.kind === 'found') {
     const e = card.entry;
     return (
@@ -343,13 +333,39 @@ export function SuggestionCard({
   );
 }
 
-/** A pick's reasons: up to three short bullets, each about this person alone (engine/careerFeed reasonBullets). */
-function PickLines({ bullets }: { bullets: string[] }) {
+/**
+ * A card's reasons: three or four short bullets, one line each, each about this person alone ("Berkeley alum",
+ * "Replied Mar 5"), the friend an intro goes through first. Nothing that is true of anyone the search turns up; a
+ * person with only generic reasons still gets their strongest one, so no card is bare.
+ */
+export function cardBullets(card: DiscoverCard, counts = false): string[] {
+  const via =
+    card.action === 'intro'
+      ? [
+          `Via ${(card.kind === 'found' ? card.colleague?.firstName : card.introducer?.firstName) ?? 'a friend'}`,
+        ]
+      : [];
+  const employer = card.kind === 'found' ? card.entry.company : card.person.currentOrganizationRaw;
+  // the friend an intro goes through is the first bullet: no second line about them
+  const why = via.length
+    ? card.why.filter((w) => w.kind !== 'colleague' && w.kind !== 'warm_path')
+    : card.why;
+  let rest = whyBullets(why, employer, { max: 4 - via.length, counts });
+  if (!rest.length && !via.length) {
+    const first = card.why.find((w) => w.kind !== 'thin');
+    const t = (first?.short || first?.text || '').replace(/\s+/g, ' ').trim();
+    rest = t ? [t] : [];
+  }
+  return [...via, ...rest];
+}
+
+/** A card's reasons as bullets, one line each. */
+function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; testId?: string }) {
   if (!bullets.length) return null;
   return (
-    <ul className="min-w-0 space-y-1 text-[12.5px] leading-snug text-ink-2" data-testid="suggest-reason">
+    <ul className="min-w-0 space-y-1 text-[13px] leading-snug text-ink-2" data-testid={testId}>
       {bullets.map((b) => (
-        <li key={b} className="flex items-baseline gap-1.5 min-w-0">
+        <li key={b} className="flex items-baseline gap-2 min-w-0">
           <span
             className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70"
             aria-hidden

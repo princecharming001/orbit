@@ -11,6 +11,60 @@ import { POINT_LABELS } from '../../engine/personPoints';
 import { RECOMMENDATION_DISMISS_REASONS, type RecommendationDismissReason } from '../../engine/recommend';
 import { cx } from '../../ui';
 
+/** What each meter on a card means, in one line: the meters' hover text. */
+export const SCORE_MEANING = {
+  match: 'Match: how well they fit your goals (role, company, school).',
+  reach: 'Closeness: how warm your path to them is (people you both know, an introducer, your history).',
+  odds: 'Reply odds: how likely they are to answer you (seniority, what you share, a warm path, who replied before).',
+} as const;
+
+/** What the feed is sorted by: the overall score, or one of the three scores. */
+export type FeedSort = 'best' | 'match' | 'reach' | 'odds';
+
+const SORTS: { id: FeedSort; label: string; title: string }[] = [
+  { id: 'best', label: 'Best first', title: 'Match, Reach and Reply odds together.' },
+  { id: 'match', label: 'Match', title: SCORE_MEANING.match },
+  { id: 'reach', label: 'Closeness', title: SCORE_MEANING.reach },
+  { id: 'odds', label: 'Reply odds', title: SCORE_MEANING.odds },
+];
+
+/**
+ * The sort above the feed: the overall score or one meter, as a light segmented control (the chosen one a white pill
+ * on a soft track). Each option is its name alone; what it means is its tooltip, never a grey word beside it.
+ */
+export function FeedFilters({ sort, onSort }: { sort: FeedSort; onSort: (s: FeedSort) => void }) {
+  return (
+    <div className="mb-3" data-testid="discover-filters">
+      <div
+        role="radiogroup"
+        aria-label="Sort people by"
+        className="inline-flex flex-wrap items-center gap-1 rounded-full border border-line-2 bg-canvas-2 p-1"
+      >
+        {SORTS.map((s) => {
+          const on = s.id === sort;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              title={s.title}
+              onClick={() => onSort(s.id)}
+              className={cx(
+                'h-8 px-3 rounded-full text-[13px] inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+                on ? 'bg-canvas text-ink shadow-[var(--shadow-pill)]' : 'text-ink-2 hover:text-ink',
+              )}
+              data-testid={`discover-sort-${s.id}`}
+            >
+              <span className="font-medium">{s.label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** "2nd" or "3rd": how far out on LinkedIn they are. */
 export function DegreeBadge({ distance }: { distance?: number }) {
   if (distance !== 2 && distance !== 3) return null;

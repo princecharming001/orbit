@@ -916,6 +916,8 @@ export interface ScoredReason {
   clause?: string;
   /** on target_company: how the target list holds the company ("one of your top target companies") */
   detail?: string;
+  /** a few words for a bullet; an empty string when the reason is true of anyone the search turns up */
+  short?: string;
 }
 
 const sentence = (t: string) => {
@@ -971,6 +973,7 @@ export function whyFromReasons(
           strength: 100,
           anchor: 'goal',
           clause: `is ${withArticle(c.title)} at ${c.company}, ${detail === 'on your target list' ? 'a company on your target list' : detail}`,
+          short: '',
         });
         continue;
       }
@@ -986,6 +989,7 @@ export function whyFromReasons(
       ? { kind: c0.kind, text, strength, anchor }
       : { kind: c0.kind, text, strength };
     if (r.clause) reason.clause = r.clause;
+    if (r.short !== undefined) reason.short = r.short;
     if (r.code === 'colleague' && c.colleague && text.includes(c.colleague.name))
       reason.people = [{ id: c.colleague.id, name: c.colleague.name }];
     out.push(reason);

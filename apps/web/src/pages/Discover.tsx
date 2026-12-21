@@ -18,7 +18,7 @@ import {
   type NetworkHandlers,
   SuggestedRow,
 } from '../components/discover/cards';
-import { CardSkeleton } from '../components/discover/parts';
+import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { ProfileLinkCard } from '../components/ProfileLink';
 import { StrengthDots } from '../components/people/shared';
@@ -562,8 +562,18 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         : 'Nobody in your network matches your goals yet. Add people at your target companies or connect LinkedIn.';
   const shownHere = (c: DiscoverCard) => c.kind !== 'found' || !goneHere.has(c.entry.memberId);
   const allFeed: DiscoverCard[] = (view?.feed ?? []).filter(shownHere);
-  // best first: the order Orbit ranks them in, with no scores or sort to show
-  const feed = allFeed;
+  // the sort: the overall score or one score (kept in the address)
+  const sortParam = params.get('by');
+  const sortBy: FeedSort =
+    sortParam === 'match' || sortParam === 'reach' || sortParam === 'odds' ? sortParam : 'best';
+  const metricOf = (c: DiscoverCard) => (sortBy === 'best' ? c.metrics.score : c.metrics[sortBy]);
+  const feed = sortBy === 'best' ? allFeed : [...allFeed].sort((a, b) => metricOf(b) - metricOf(a));
+  const setFilter = (key: 'by', value: string | undefined) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
   const suggestions = (view?.suggestions ?? []).filter(shownHere);
   const nothing = !!view && !feed.length && !suggestions.length;
   const server = isServerUser(user.id);
@@ -706,6 +716,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           <h2 id="discover-feed-h" className="sr-only">
             People to meet
           </h2>
+          <FeedFilters sort={sortBy} onSort={(s) => setFilter('by', s === 'best' ? undefined : s)} />
           <div
             role="feed"
             aria-busy={loading || networkLoading}
