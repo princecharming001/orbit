@@ -175,4 +175,49 @@ test.describe('school groups (fake orbit-api)', () => {
     await expect(page).toHaveURL(/\/settings\/integrations$/);
     expect(api.calls.filter((c) => c.route === '/friends/groups/join')).toHaveLength(0);
   });
+
+  test('Hustlers University is open to anyone: its own mark, no school check, and Join is enough', async ({
+    page,
+  }) => {
+    await signedIn(page, (a) => {
+      withSchoolGroup(a, 'hustlers', {
+        members: [
+          { name: 'Rio Vance', shares: 22 },
+          { name: 'Kai Moreno', shares: 7 },
+        ],
+        proof: 'open',
+      });
+    });
+    const card = page.locator('[data-testid="group-card"][data-group="hustlers"]');
+    await expect(card.getByTestId('group-crest').locator('img')).toBeVisible();
+    await expect(card.getByTestId('group-line')).toHaveText('Reach 29 people');
+    await expect(card.getByTestId('group-faces')).toContainText('Rio and Kai');
+    await shot(page, '6-hustlers-card');
+    await card.getByTestId('group-join').click();
+    const sheet = page.getByTestId('group-join-sheet');
+    await expect(sheet).toContainText('Open to anyone on Orbit');
+    await expect(sheet).toContainText('No school check');
+    await expect(sheet).toContainText('2 members');
+    await shot(page, '7-hustlers-sheet');
+    await sheet.getByTestId('group-join-confirm').click();
+    await expect(card).toHaveAttribute('data-joined', 'true');
+    await expect(card.getByTestId('group-line')).toHaveText('Reach 29 people');
+  });
+
+  test('a friend whose network is still coming in shows a moving bar, and says so to a screen reader', async ({
+    page,
+  }) => {
+    await signedIn(page, (a) => {
+      const f = withFriend(a, { id: 'u_anishka', firstName: 'Anishka' });
+      f.syncing = true;
+    });
+    const rows = page.getByTestId('friends-yours-row');
+    const syncing = rows.filter({ has: page.getByTestId('friend-sync-bar') });
+    await expect(syncing).toHaveCount(1);
+    await expect(syncing.getByTestId('friends-yours-row-line')).toContainText('Still syncing');
+    await expect(syncing.locator('.sync-seg')).toHaveCount(5);
+    // a friend who is ready keeps the plain line
+    await expect(rows.filter({ hasText: 'Ready to search' }).getByTestId('friend-sync-bar')).toHaveCount(0);
+    await shot(page, '8-friend-syncing');
+  });
 });

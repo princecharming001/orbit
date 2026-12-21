@@ -23,6 +23,7 @@ import {
   restoreFound,
   undoFoundSave,
 } from '../engine/discoverFeed';
+import { requestIntro } from '../engine/drafts';
 import {
   dismissRecommendation,
   outreachChannelFor,
@@ -103,9 +104,20 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
         next.delete(id);
         return next;
       });
+    // an intro is drafted here, like an intro on the exact actions: the ask to the friend opens on its card in
+    // Drafts. The map is only the way when Orbit cannot draft it (one of them is gone from People).
+    const askFor = async (viaId: string | undefined, targetId: string, score?: number) => {
+      const r = viaId
+        ? await requestIntro(user, viaId, targetId, score !== undefined ? { path: { score } } : {})
+        : undefined;
+      return nav(r ? `/inbox?card=${r.suggestion.id}` : `/map?reach=${targetId}`);
+    };
     const doNetwork = async (c: NetworkCard) => {
       const p = c.person;
-      if (c.action === 'intro') return nav(`/map?reach=${p.id}`);
+      if (c.action === 'intro') {
+        leave(c.id);
+        return askFor(c.introducer?.id, p.id, c.metrics.reach);
+      }
       if (c.action === 'write') return nav(`/people/${p.id}?draft=outreach&channel=${outreachChannelFor(p)}`);
       const r = await startWarmUpOrOutreach(user, p.id, outreachChannelFor(p), 'recommendation', {});
       leave(c.id);
@@ -125,8 +137,9 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
         return;
       }
       leave(c.id);
-      if (c.action === 'intro') return nav(`/map?reach=${r.personId}`);
-      if (c.action === 'write') return nav(`/people/${r.personId}`);
+      if (c.action === 'intro') return askFor(c.colleague?.personId, r.personId);
+      // a first message is written at once, as for someone already in People
+      if (c.action === 'write') return nav(`/people/${r.personId}?draft=outreach`);
       if (c.action === 'warm_up')
         toast.push({
           text: `Warm-up started for ${first}. The first step is in Drafts.`,

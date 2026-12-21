@@ -1,7 +1,7 @@
 import type { Person, User } from '@orbit/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { feedPool, reasonLine } from '../engine/careerFeed';
 import type { DiscoverCard } from '../engine/discoverFeed';
@@ -11,7 +11,9 @@ const h = vi.hoisted(() => ({
   view: vi.fn(),
   more: vi.fn(),
   dismiss: vi.fn(async () => true),
+  intro: vi.fn(),
 }));
+vi.mock('../engine/drafts', () => ({ requestIntro: h.intro }));
 vi.mock('react-intersection-observer', () => ({
   useInView: () => ({ ref: () => undefined, inView: true }),
 }));
@@ -70,7 +72,13 @@ const card = (i: number, over: Partial<DiscoverCard> = {}): DiscoverCard => {
 
 function Harness() {
   const career = useCareerFeed(user);
-  return <SuggestionStrip label="Next steps" items={career.items} more={career.more} testId="strip" />;
+  const at = useLocation();
+  return (
+    <>
+      <SuggestionStrip label="Next steps" items={career.items} more={career.more} testId="strip" />
+      <output data-testid="at">{`${at.pathname}${at.search}`}</output>
+    </>
+  );
 }
 
 let unmount: (() => void) | undefined;
@@ -137,6 +145,32 @@ describe('the career feed after the next actions', () => {
     await settle(5);
     expect(h.dismiss).toHaveBeenCalledWith('u1', 'r0', 'not_now');
     expect(document.body.querySelectorAll('[data-testid="strip-card"]').length).toBe(1);
+  });
+
+  it('an intro to someone in the network is drafted at once and opens on its card, never the map', async () => {
+    const ines = { id: 'f1', firstName: 'Ines', displayName: 'Ines Diaz' } as Person;
+    h.view.mockResolvedValue({
+      suggestions: [],
+      feed: [card(0, { action: 'intro', introducer: ines } as never)],
+    });
+    h.more.mockResolvedValue({ status: 'exhausted' });
+    h.intro.mockResolvedValue({ suggestion: { id: 's9' }, existed: false });
+    await mount();
+    const go = document.body.querySelector<HTMLElement>('[data-testid="strip-do"]')!;
+    await act(async () => go.click());
+    await settle(5);
+    expect(h.intro).toHaveBeenCalledWith(user, 'f1', 'p0', { path: { score: 0.5 } });
+    expect(q('at')?.textContent).toBe('/inbox?card=s9');
+  });
+
+  it('a first message to someone in the network opens drafted on their page', async () => {
+    h.view.mockResolvedValue({ suggestions: [], feed: [card(1)] });
+    h.more.mockResolvedValue({ status: 'exhausted' });
+    await mount();
+    const go = document.body.querySelector<HTMLElement>('[data-testid="strip-do"]')!;
+    await act(async () => go.click());
+    await settle(5);
+    expect(q('at')?.textContent).toMatch(/^\/people\/p1\?draft=outreach/);
   });
 
   it('shows nothing at all when there is no one and nothing more to find', async () => {

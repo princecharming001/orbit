@@ -3829,7 +3829,8 @@ function messageHash(m) {
 // packages/core/src/text/schoolGroups.ts
 var SCHOOL_GROUPS = [
   { slug: "berkeley", name: "UC Berkeley", short: "Berkeley", emailDomains: ["berkeley.edu"] },
-  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] }
+  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] },
+  { slug: "hustlers", name: "Hustlers University", short: "Hustlers", emailDomains: [], open: true }
 ];
 var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
 

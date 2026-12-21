@@ -58,6 +58,7 @@ export function ConnectFields({
   followAside,
   followLine,
   flat,
+  tile,
   noteTestId = 'connect-note',
   followTestId = 'connect-follow-up',
   onFollowBlur,
@@ -84,6 +85,8 @@ export function ConnectFields({
   followLine?: ReactNode;
   /** borderless boxes on hairlines, as in the draft card */
   flat?: boolean;
+  /** on a suggestion tile: a quiet label and one white field that grows with its words, nothing boxed around it */
+  tile?: boolean;
   noteTestId?: string;
   followTestId?: string;
   onFollowBlur?: () => void;
@@ -94,8 +97,11 @@ export function ConnectFields({
 }) {
   const box = flat
     ? 'mt-1 resize-none !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.6] !px-0 !py-1 focus:!ring-0'
-    : // each box as tall as its words (a whole note reads without scrolling), within bounds
-      'mt-1 resize-none !text-[14px] !leading-[1.55] max-sm:!text-[16px] [field-sizing:content] min-h-[5.5rem] max-h-[13rem]';
+    : tile
+      ? // the whole message reads without scrolling: the field is as tall as its words
+        'mt-1.5 resize-none !rounded-[10px] !border-line-2 !px-3 !py-2.5 !text-[13.5px] !leading-[1.55] max-sm:!text-[16px] [field-sizing:content] min-h-[4.5rem] max-h-[22rem]'
+      : // each box as tall as its words (a whole note reads without scrolling), within bounds
+        'mt-1 resize-none !text-[14px] !leading-[1.55] max-sm:!text-[16px] [field-sizing:content] min-h-[5.5rem] max-h-[13rem]';
   const count = note.length;
   const counter = (
     <span
@@ -119,7 +125,7 @@ export function ConnectFields({
       {!outOfNotes && (
         <div className={flat ? 'py-3' : undefined}>
           <div className="flex items-baseline justify-between gap-2">
-            <label htmlFor={noteId} className="text-[13px] font-medium">
+            <label htmlFor={noteId} className={tile ? 'text-[12px] text-ink-3' : 'text-[13px] font-medium'}>
               {noteLabel}
             </label>
             {noteAside ?? counter}
@@ -141,7 +147,7 @@ export function ConnectFields({
       )}
       <div className={flat ? 'py-3' : undefined}>
         <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor={followId} className="text-[13px] font-medium">
+          <label htmlFor={followId} className={tile ? 'text-[12px] text-ink-3' : 'text-[13px] font-medium'}>
             When {first} accepts
           </label>
           {followAside}
@@ -371,6 +377,8 @@ export function ConnectComposer({
     </Button>
   );
 
+  // on a suggestion tile: the tile is the card, so the fields sit on it with nothing boxed around them
+  const onTile = !!prepared && !floating;
   const body = (
     <>
       {!prepared && (
@@ -395,6 +403,7 @@ export function ConnectComposer({
         onFollowUp={edit(setFollowUp)}
         outOfNotes={state?.outOfNotes}
         idBase={idBase}
+        tile={onTile}
       />
       {line && (
         <p className="mt-2 text-[12.5px] text-ink-2" data-testid="connect-line">
@@ -407,7 +416,7 @@ export function ConnectComposer({
             type="button"
             onClick={onClose}
             disabled={prepared.busy}
-            className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink disabled:opacity-60 max-sm:min-h-11"
+            className="rounded-[6px] px-1.5 -ml-1.5 py-1 text-[13px] text-ink-3 hover:text-ink disabled:opacity-60 max-sm:min-h-11"
             data-testid="connect-cancel"
           >
             Cancel
@@ -424,7 +433,7 @@ export function ConnectComposer({
       <div
         ref={inlineRef}
         onKeyDown={onKey}
-        className="rounded-[var(--radius-card)] border border-line bg-canvas p-3"
+        className={onTile ? 'mt-3' : 'rounded-[var(--radius-card)] border border-line bg-canvas p-3'}
         data-testid={testId}
         data-mode="inline"
       >

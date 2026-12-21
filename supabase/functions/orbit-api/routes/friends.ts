@@ -54,7 +54,7 @@ import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
-import { type AccountSync, importRunning, networkState } from '../../_shared/friends/network.ts';
+import { type AccountSync, importStage, networkState } from '../../_shared/friends/network.ts';
 import {
   matchShares,
   modeIds,
@@ -293,7 +293,7 @@ async function friendViews(
   return friends.map((friend): Friend => {
     const c = counts.get(friend.userId) ?? { visible: 0, close: 0, at: new Map<string, number>() };
     const mine = setting(friend.row.id, me);
-    const importing = importRunning(accounts.filter((a) => a.user_id === friend.userId));
+    const importing = importStage(accounts.filter((a) => a.user_id === friend.userId));
     return {
       friendshipId: friend.row.id,
       userId: friend.userId,

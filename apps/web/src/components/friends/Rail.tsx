@@ -50,6 +50,22 @@ function RailSection({
   );
 }
 
+/** Five short segments filling one after another in a slow wave: a friend whose network is still coming in. */
+function SyncBar() {
+  return (
+    <span className="flex w-full max-w-[200px] gap-1 py-[6px]" aria-hidden data-testid="friend-sync-bar">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <span key={i} className="h-[5px] flex-1 overflow-hidden rounded-full bg-[#efede9]">
+          <span
+            className="sync-seg block h-full w-full rounded-full bg-[#94a397]"
+            style={{ animationDelay: `${i * 0.32}s` }}
+          />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** One person in the column: a square photo (initials on a colour without one), the name, a grey line. */
 function PersonRow({
   name,
@@ -64,6 +80,7 @@ function PersonRow({
   children,
   tone,
   address,
+  syncing,
 }: {
   name: string;
   photo?: string | null;
@@ -83,6 +100,8 @@ function PersonRow({
   tone?: 'wait' | 'ok' | 'idle';
   /** someone known only by an address: a quiet mail tile, and the address with its domain set back */
   address?: boolean;
+  /** their network is still coming in: a moving bar in place of the line (the line stays, for a screen reader) */
+  syncing?: boolean;
 }) {
   const picture =
     address && photo ? (
@@ -140,7 +159,14 @@ function PersonRow({
               )}
             />
           )}
-          <span className="truncate">{line}</span>
+          {syncing ? (
+            <>
+              <SyncBar />
+              <span className="sr-only">{line}</span>
+            </>
+          ) : (
+            <span className="truncate">{line}</span>
+          )}
         </div>
         {children}
       </div>
@@ -541,6 +567,7 @@ export function FriendsListSection({
               to={f.personId ? `/people/${f.personId}` : undefined}
               href={f.linkedinUrl}
               line={friendStatus(f)}
+              syncing={f.network === 'syncing'}
               testId="friends-yours-row"
               onPhoto={() => onOpen(f)}
               photoLabel={`Show ${f.name} in your friends below`}

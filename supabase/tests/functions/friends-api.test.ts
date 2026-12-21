@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { importStage, networkState } from '../../functions/_shared/friends/network.ts';
 import { refreshFriendShares } from '../../functions/_shared/friends/shares.ts';
 import { sqlQueue } from '../../functions/_shared/queue.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
@@ -219,15 +220,16 @@ describe('friends over orbit-api', () => {
     const ready = await anaFor(maya.token);
     expect(ready.shares).toBe(2);
     expect(ready.network).toBe('ready');
-    // her Gmail backfill is still walking: more people are on their way
+    // her Gmail's first, recent pass is still walking: more people are on their way
     const gmail = (phase: string) =>
       t.db.sql`update orbit.integration_accounts
                   set sync_state = ${{ gmail: { backfill: { phase } } }}::jsonb
                 where user_id = ${ana.userId}::uuid and provider = 'google'`;
-    for (const phase of ['recent', 'deep']) {
-      await gmail(phase);
-      expect((await anaFor(maya.token)).network).toBe('syncing');
-    }
+    await gmail('recent');
+    expect((await anaFor(maya.token)).network).toBe('syncing');
+    // only the slow walk through years of old mail is left: her people can be searched, so she is ready
+    await gmail('deep');
+    expect((await anaFor(maya.token)).network).toBe('ready');
     await gmail('complete');
     expect((await anaFor(maya.token)).network).toBe('ready');
     // LinkedIn's first pass, mid-way; a finished pass, or an account that is no longer linked, is not syncing
@@ -787,5 +789,33 @@ describe('one invite an address, and the email really goes (or the student is to
     const rows = await t.db.sql<{ status: string }>`
       select status from orbit.friend_invites where from_user_id = ${me.userId}::uuid order by created_at`;
     expect(rows.map((x) => x.status)).toEqual(['expired', 'pending']);
+  });
+});
+
+describe("where a friend's import stands", () => {
+  const google = (phase: string, status = 'active') => ({
+    provider: 'google',
+    status,
+    sync_state: { gmail: { backfill: { phase } } },
+  });
+  it('only the slow walk through old mail is a tail, not a running import', () => {
+    expect(importStage([google('recent')])).toBe('running');
+    expect(importStage([google('deep')])).toBe('tail');
+    expect(importStage([google('deep', 'revoked')])).toBe('none');
+    expect(importStage([google('complete')])).toBe('none');
+    // a LinkedIn first pass mid-way is running, whatever Gmail is doing
+    expect(
+      importStage([
+        google('deep'),
+        { provider: 'linkedin', status: 'active', sync_state: { linkedin: { stage: 'chats' } } },
+      ]),
+    ).toBe('running');
+  });
+  it('a tail with people to search is ready; with nobody yet it is still syncing', () => {
+    expect(networkState('all', 312, 'tail')).toBe('ready');
+    expect(networkState('all', 0, 'tail')).toBe('syncing');
+    expect(networkState('all', 312, 'running')).toBe('syncing');
+    expect(networkState('none', 312, 'running')).toBe('not_sharing');
+    expect(networkState('all', 0, 'none')).toBe('empty');
   });
 });

@@ -425,7 +425,7 @@ export interface FakeGroupMember extends SchoolGroupMember {
 export interface FakeGroup {
   slug: SchoolGroupSlug;
   joined: boolean;
-  verifiedBy?: 'email' | 'linkedin';
+  verifiedBy?: 'email' | 'linkedin' | 'open';
   proof: SchoolGroup['proof'];
   yours: boolean;
   /** the other members, never the student */
@@ -542,6 +542,7 @@ export function createFakeOrbitApi(
     groups: [
       { slug: 'berkeley', joined: false, proof: 'none', yours: false, members: [] },
       { slug: 'stanford', joined: false, proof: 'none', yours: false, members: [] },
+      { slug: 'hustlers', joined: false, proof: 'open', yours: true, members: [] },
     ],
     friendInvites: [],
     friendFinder: {
@@ -2522,6 +2523,7 @@ export function fakeDossier(userId: string, personId: string, over: Partial<Doss
 const GROUP_NAMES: Record<SchoolGroupSlug, { name: string; short: string }> = {
   berkeley: { name: 'UC Berkeley', short: 'Berkeley' },
   stanford: { name: 'Stanford', short: 'Stanford' },
+  hustlers: { name: 'Hustlers University', short: 'Hustlers' },
 };
 
 /** A school group as the server would send it to the student. */
@@ -2539,6 +2541,7 @@ function groupView(g: FakeGroup): SchoolGroup {
         : [],
     proof: g.proof,
     yours: g.yours || g.joined,
+    ...(g.proof === 'open' ? { open: true } : {}),
   };
 }
 

@@ -6,6 +6,7 @@
 import { type WhyPerson, whyCard } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { reasonBullets } from '../../engine/careerFeed';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
 import { displayTitle } from '../../engine/headlineParts';
 import {
@@ -236,16 +237,16 @@ export function SuggestionCard({
   found: FoundHandlers;
   network: NetworkHandlers;
 }) {
-  // the pick's lines: the sentence on why to write to them (the same one their full card leads with), which names the
-  // way in when there is one; without it, the most specific reason and the way in, so four picks at target companies
-  // do not read the same
-  const first = card.kind === 'found' ? firstName(card.name) : card.person.firstName;
-  const { summary, summaryPeople } = whyCard(card.why, first, { compact: true });
-  const lead = card.why[0];
-  const line = summary ?? lead?.text;
-  const way = summary
-    ? undefined
-    : card.why.find((w, i) => i > 0 && w.anchor === 'tie' && w.kind !== lead?.kind)?.text;
+  // the pick's bullets: up to three facts about this person alone ("Berkeley alum", "Replied Mar 5"), the friend an
+  // intro goes through first; nothing that is true of anyone the search turns up
+  const bullets = [
+    ...(card.action === 'intro'
+      ? [
+          `Via ${(card.kind === 'found' ? card.colleague?.firstName : card.introducer?.firstName) ?? 'a friend'}`,
+        ]
+      : []),
+    ...reasonBullets(card),
+  ].slice(0, 3);
   if (card.kind === 'found') {
     const e = card.entry;
     return (
@@ -258,7 +259,7 @@ export function SuggestionCard({
               <RoleLine title={card.role} company={e.company} />
             </div>
           </div>
-          <PickLines line={line} way={way} people={summary ? summaryPeople : undefined} />
+          <PickLines bullets={bullets} />
           <div className="mt-auto">
             <Button
               size="sm"
@@ -299,7 +300,7 @@ export function SuggestionCard({
             <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
           </div>
         </div>
-        <PickLines line={line} way={way} people={summary ? summaryPeople : undefined} />
+        <PickLines bullets={bullets} />
         <div className="mt-auto">
           {card.action === 'intro' && introducer ? (
             <Link
@@ -342,32 +343,23 @@ export function SuggestionCard({
   );
 }
 
-/** A pick's reason and, under it, the way in. */
-function PickLines({
-  line,
-  way,
-  people,
-}: {
-  line?: string;
-  way?: string;
-  /** the people the line names, linked to their pages */
-  people?: WhyPerson[];
-}) {
+/** A pick's reasons: up to three short bullets, each about this person alone (engine/careerFeed reasonBullets). */
+function PickLines({ bullets }: { bullets: string[] }) {
+  if (!bullets.length) return null;
   return (
-    <div className="space-y-0.5 min-w-0">
-      <p
-        className="text-[12.5px] leading-snug text-ink-2 line-clamp-4"
-        data-testid="suggest-reason"
-        title={line}
-      >
-        {line && <LinkedText text={line} people={people} />}
-      </p>
-      {way && (
-        <p className="text-[12px] text-ink-3 truncate" data-testid="suggest-way">
-          {way}
-        </p>
-      )}
-    </div>
+    <ul className="min-w-0 space-y-1 text-[12.5px] leading-snug text-ink-2" data-testid="suggest-reason">
+      {bullets.map((b) => (
+        <li key={b} className="flex items-baseline gap-1.5 min-w-0">
+          <span
+            className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70"
+            aria-hidden
+          />
+          <span className="min-w-0 truncate" title={b}>
+            {b}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

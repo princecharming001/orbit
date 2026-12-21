@@ -1175,8 +1175,8 @@ export interface SchoolGroup {
   /** "Berkeley" */
   short: string;
   joined: boolean;
-  /** how the student proved they are at the school, once they joined */
-  verifiedBy?: 'email' | 'linkedin';
+  /** how the student proved they are at the school, once they joined ('open': a group anyone may join) */
+  verifiedBy?: 'email' | 'linkedin' | 'open';
   /** how many students are in it, the viewer included once they joined */
   members: number;
   /** how many people the other members share: what joining lets the student search */
@@ -1185,11 +1185,13 @@ export interface SchoolGroup {
   faces: { userId: string; name: string; avatarUrl: string | null }[];
   /**
    * What Join can rest on: a school address already on the account, the student's LinkedIn (asked when they join),
-   * or neither yet.
+   * or neither yet. 'open': nothing to prove, the group is open to anyone.
    */
-  proof: 'email' | 'linkedin' | 'none';
-  /** the school on the student's profile is this one */
+  proof: 'email' | 'linkedin' | 'none' | 'open';
+  /** the school on the student's profile is this one (always, for an open group) */
   yours: boolean;
+  /** open to anyone on Orbit, with no school check */
+  open?: boolean;
 }
 /** GET|POST /friends/groups */
 export interface SchoolGroupsResponse {

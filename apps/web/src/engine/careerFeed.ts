@@ -59,15 +59,42 @@ export function reasonLine(c: DiscoverCard): string | undefined {
   return t ? clipWords(t, 88) : undefined;
 }
 
+/** Reasons that say nothing about this one person: what is true of anyone the search turns up. */
+const FILLER_KINDS: ReadonlySet<string> = new Set(['thin', 'search', 'like', 'industry']);
+const FILLER_WORDS =
+  /^(knows you a little|in the role you want|a company on your target list|one of your top target companies)$/i;
+/** A tail that only says the company is on the student's list: the same for every person at it. */
+const LIST_TAIL = /,?\s*(on your list|on your target list|in your field)$/i;
+
 /**
- * The same reasons as two or three bullets, a few words each ("Berkeley alum", "Works at Google"): never a sentence
- * cut off with dots. With only a long reason in hand, its first clause.
+ * The reasons as up to three bullets, a few words each ("Berkeley alum", "Replied Mar 5"), and only what is specific
+ * to this person: no "knows you a little", "in the role you want", a company on the list or an industry, and no
+ * restating the company or title the tile already shows. A person with nothing specific gets no bullets at all, not a
+ * filler line.
  */
 export function reasonBullets(c: DiscoverCard): string[] {
-  const shorts = [...new Set(c.why.map((w) => w.short?.trim()).filter((x): x is string => !!x))];
-  if (shorts.length) return shorts.slice(0, 3).map((x) => clipWords(x, 34));
-  const t = c.why[0]?.text?.replace(/\s+/g, ' ').trim();
-  if (!t) return [];
-  const first = t.split(/[,;]| and now | and /)[0]?.trim() ?? t;
-  return [clipWords(first, 40)];
+  const company = (c.kind === 'found' ? c.entry.company : c.person.currentOrganizationRaw)
+    ?.trim()
+    .toLowerCase();
+  const out: string[] = [];
+  for (const w of c.why) {
+    if (FILLER_KINDS.has(w.kind)) continue;
+    let b =
+      (w.short?.trim() ||
+        w.text
+          ?.replace(/\s+/g, ' ')
+          .trim()
+          .split(/[,;]| and now | and /)[0]
+          ?.trim()) ??
+      '';
+    b = b.replace(LIST_TAIL, '').trim();
+    if (!b || FILLER_WORDS.test(b)) continue;
+    // "At Google", "Works at Google": the tile's own line already says it
+    if (company && new RegExp(`^(works )?at ${company.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i').test(b))
+      continue;
+    const clipped = clipWords(b, 34);
+    if (!out.includes(clipped)) out.push(clipped);
+    if (out.length === 3) break;
+  }
+  return out;
 }

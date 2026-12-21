@@ -9,7 +9,7 @@
  */
 import { schoolKey, universityPart } from './school';
 
-export type SchoolGroupSlug = 'berkeley' | 'stanford';
+export type SchoolGroupSlug = 'berkeley' | 'stanford' | 'hustlers';
 
 export interface SchoolGroupDef {
   slug: SchoolGroupSlug;
@@ -19,11 +19,14 @@ export interface SchoolGroupDef {
   short: string;
   /** an address at one of these, or under one of them (cs.stanford.edu), proves a student is there */
   emailDomains: readonly string[];
+  /** open to anyone on Orbit: no school to prove, Join is enough */
+  open?: boolean;
 }
 
 export const SCHOOL_GROUPS: readonly SchoolGroupDef[] = [
   { slug: 'berkeley', name: 'UC Berkeley', short: 'Berkeley', emailDomains: ['berkeley.edu'] },
   { slug: 'stanford', name: 'Stanford', short: 'Stanford', emailDomains: ['stanford.edu'] },
+  { slug: 'hustlers', name: 'Hustlers University', short: 'Hustlers', emailDomains: [], open: true },
 ];
 
 export const SCHOOL_GROUP_SLUGS: readonly SchoolGroupSlug[] = SCHOOL_GROUPS.map((g) => g.slug);

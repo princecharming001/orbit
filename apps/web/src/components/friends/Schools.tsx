@@ -8,6 +8,7 @@
 import type { FriendShare, SchoolGroup, SchoolGroupMember, SchoolGroupSlug, User } from '@orbit/core';
 import { BadgeCheck, Check, Eye, Link2, Search, UserPlus } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react';
+import hustlersMark from '../../assets/groups/hustlers.png';
 import { groupMembers } from '../../engine/friends';
 import { Avatar, Button, ButtonLink, cx, Drawer, Input, Modal, Skeleton } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
@@ -17,13 +18,17 @@ const TAP = 'pointer-coarse:min-h-11';
 /** A members list longer than this gets a box to find a name in. */
 export const MEMBERS_FILTER_FROM = 8;
 
-/** A school's own colours: the field, the letter on it, and the letter. Colours and a letter, never a logo. */
+/**
+ * A group's own colours: the field, the letter on it, and the letter. A school gets colours and a letter, never its
+ * logo; a group of Orbit's own may carry its own mark (`logo`, drawn in white on the field).
+ */
 export const SCHOOL_LOOK: Record<
   SchoolGroupSlug,
-  { field: string; ink: string; letter: string; domain: string }
+  { field: string; ink: string; letter: string; domain: string; logo?: string }
 > = {
   berkeley: { field: '#003262', ink: '#FDB515', letter: 'B', domain: 'berkeley.edu' },
   stanford: { field: '#8C1515', ink: '#FFFFFF', letter: 'S', domain: 'stanford.edu' },
+  hustlers: { field: '#141414', ink: '#FFFFFF', letter: 'H', domain: '', logo: hustlersMark },
 };
 
 /** "8.4K", "312", "1.2M": a count that fits on a card. */
@@ -39,27 +44,30 @@ const plural = (n: number, one: string, many = `${one}s`) => `${compactCount(n)}
  * The one line under a school's name: who is in it and what joining opens up, in the student's terms. A school that
  * is not theirs says how many are in it and nothing more.
  */
-export function groupLine(g: Pick<SchoolGroup, 'joined' | 'members' | 'people' | 'yours' | 'short'>): string {
+export function groupLine(
+  g: Pick<SchoolGroup, 'joined' | 'members' | 'people' | 'yours' | 'short' | 'open'>,
+): string {
   const others = g.joined ? Math.max(0, g.members - 1) : g.members;
+  const mate = g.open ? 'member' : 'classmate';
   if (g.joined) {
     if (!others) return 'You are the first one in';
-    return `You and ${plural(others, 'classmate')}${g.people ? ` · ${plural(g.people, 'person', 'people')} to reach` : ''}`;
+    return `You and ${plural(others, mate)}${g.people ? ` · ${plural(g.people, 'person', 'people')} to reach` : ''}`;
   }
   if (!others) return g.yours ? 'Be the first one in' : 'Nobody in yet';
   if (!g.yours) return plural(others, 'member');
-  return `${plural(others, 'classmate')}${g.people ? ` · ${plural(g.people, 'person', 'people')} to reach` : ''}`;
+  return `${plural(others, mate)}${g.people ? ` · ${plural(g.people, 'person', 'people')} to reach` : ''}`;
 }
 
 /**
  * The same, short enough to sit beside the button on a narrow card without being cut: the one fact that matters
  * most. What joining opens up when there is something to reach, else who is in.
  */
-export function cardLine(g: Pick<SchoolGroup, 'joined' | 'members' | 'people' | 'yours'>): string {
+export function cardLine(g: Pick<SchoolGroup, 'joined' | 'members' | 'people' | 'yours' | 'open'>): string {
   const others = g.joined ? Math.max(0, g.members - 1) : g.members;
   if ((g.joined || g.yours) && others && g.people) return `Reach ${plural(g.people, 'person', 'people')}`;
   if (g.joined) return others ? `You and ${plural(others, 'other')}` : 'Just you so far';
   if (!others) return g.yours ? 'Be the first one in' : 'Nobody in yet';
-  return plural(others, g.yours ? 'classmate' : 'member');
+  return plural(others, g.yours && !g.open ? 'classmate' : 'member');
 }
 
 /** "Ana, Dev and 10 others": the faces on the card, named. */
@@ -92,7 +100,19 @@ export function Crest({ slug, size = 48 }: { slug: SchoolGroupSlug; size?: numbe
       aria-hidden
       data-testid="group-crest"
     >
-      {look.letter}
+      {look.logo ? (
+        // the mark is black on clear: inverted, it reads white on the field
+        <img
+          src={look.logo}
+          alt=""
+          width={Math.round(size * 0.78)}
+          height={Math.round(size * 0.78)}
+          className="invert"
+          draggable={false}
+        />
+      ) : (
+        look.letter
+      )}
     </span>
   );
 }
@@ -207,7 +227,7 @@ function SchoolCard({
             </span>
           ) : (
             <span className="min-w-0 text-[12.5px] text-ink-3" data-testid="group-for">
-              For {group.short} students and alumni
+              {group.open ? 'Open to anyone on Orbit' : `For ${group.short} students and alumni`}
             </span>
           )}
         </div>
@@ -258,10 +278,8 @@ export function SchoolsSection({
   return (
     <section data-testid="friends-groups" id="friends-groups" className="scroll-mt-6">
       <div className="mb-3">
-        <h2 className="text-[16px] font-semibold">School groups</h2>
-        <p className="text-[13px] text-ink-3">
-          Classmates pool who they know, so everyone finds more intros.
-        </p>
+        <h2 className="text-[16px] font-semibold">Groups</h2>
+        <p className="text-[13px] text-ink-3">Members pool who they know, so everyone finds more intros.</p>
       </div>
       {groups ? (
         <ul className="grid grid-cols-1 items-start gap-3 @2xl:grid-cols-2">
@@ -316,7 +334,9 @@ export function JoinGroupSheet({
           <Crest slug={group.slug} size={52} />
           <div className="min-w-0">
             <div className="text-[16px] font-semibold leading-snug">{group.name} on Orbit</div>
-            <div className="text-[13px] text-ink-2">For {group.short} students and alumni</div>
+            <div className="text-[13px] text-ink-2">
+              {group.open ? 'Open to anyone on Orbit' : `For ${group.short} students and alumni`}
+            </div>
           </div>
         </div>
         <ul className="mt-5 space-y-4">
@@ -325,25 +345,29 @@ export function JoinGroupSheet({
           </Point>
           <Point icon={<Search size={15} aria-hidden />} title="You see who they know">
             {others > 0 && group.people > 0
-              ? `Find intros through ${plural(group.people, 'person', 'people')} across ${plural(others, 'classmate')}. You ask, they decide.`
-              : 'As classmates join, the people they know become intros you can ask for. You ask, they decide.'}
+              ? `Find intros through ${plural(group.people, 'person', 'people')} across ${plural(others, group.open ? 'member' : 'classmate')}. You ask, they decide.`
+              : `As ${group.open ? 'members' : 'classmates'} join, the people they know become intros you can ask for. You ask, they decide.`}
           </Point>
           <Point
             icon={<BadgeCheck size={15} aria-hidden />}
             title={
-              group.proof === 'email'
-                ? `Checked with your ${domain} email`
-                : group.proof === 'linkedin'
-                  ? 'Checked against your LinkedIn'
-                  : `First, show you are at ${group.short}`
+              group.proof === 'open'
+                ? 'No school check'
+                : group.proof === 'email'
+                  ? `Checked with your ${domain} email`
+                  : group.proof === 'linkedin'
+                    ? 'Checked against your LinkedIn'
+                    : `First, show you are at ${group.short}`
             }
           >
             <span data-testid="group-join-proof">
-              {group.proof === 'email'
-                ? 'Only people at the school get in.'
-                : group.proof === 'linkedin'
-                  ? `Orbit looks for ${group.name} under Education on your profile. Only people at the school get in.`
-                  : `Connect LinkedIn, or your ${domain} Google account, in Settings. Then join here.`}
+              {group.proof === 'open'
+                ? 'Anyone on Orbit can join, so anyone who joins sees who you know.'
+                : group.proof === 'email'
+                  ? 'Only people at the school get in.'
+                  : group.proof === 'linkedin'
+                    ? `Orbit looks for ${group.name} under Education on your profile. Only people at the school get in.`
+                    : `Connect LinkedIn, or your ${domain} Google account, in Settings. Then join here.`}
             </span>
           </Point>
         </ul>
@@ -489,8 +513,8 @@ export function GroupMembersPanel({
               className="mt-4"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Find a classmate"
-              aria-label="Find a classmate"
+              placeholder={group.open ? 'Find a member' : 'Find a classmate'}
+              aria-label={group.open ? 'Find a member' : 'Find a classmate'}
               data-testid="group-members-filter"
             />
           )}
@@ -519,7 +543,8 @@ export function GroupMembersPanel({
             >
               <div className="text-[14px] font-medium">You are the first one in</div>
               <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink-2">
-                Each classmate who joins adds the people they know. Send your link to a group chat.
+                {group.open ? 'Each member' : 'Each classmate'} who joins adds the people they know. Send your
+                link to a group chat.
               </p>
             </div>
           ) : !shown.length ? (
@@ -636,7 +661,7 @@ export function GroupMembersPanel({
                 data-testid="group-invite"
               >
                 {copied ? <Check size={14} aria-hidden /> : <Link2 size={14} aria-hidden />}
-                {copied ? 'Link copied' : 'Invite classmates'}
+                {copied ? 'Link copied' : group.open ? 'Invite people' : 'Invite classmates'}
               </Button>
               <Button
                 size="sm"

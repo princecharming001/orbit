@@ -45,13 +45,13 @@ export const LINKEDIN_RECHECK_MS = 10 * 60_000;
 type MemberRow = {
   group_slug: string;
   status: 'member' | 'left' | 'refused';
-  verified_by: 'email' | 'linkedin' | null;
+  verified_by: 'email' | 'linkedin' | 'open' | null;
   checked_at: Date | string;
 };
 
 function defOf(b: Record<string, unknown>): SchoolGroupDef {
   const def = schoolGroup(typeof b.slug === 'string' ? b.slug : undefined);
-  if (!def) throw badRequest('slug is berkeley or stanford');
+  if (!def) throw badRequest(`slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(', ')}`);
   return def;
 }
 
@@ -135,7 +135,8 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
     const row = mine.find((r) => r.group_slug === def.slug);
     const joined = row?.status === 'member';
     const byEmail = emails.some((e) => emailInSchoolGroup(e, def));
-    const yours = joined || byEmail || profileGroup === def.slug;
+    // an open group is everyone's: it shows its faces and leads with Join
+    const yours = joined || byEmail || profileGroup === def.slug || !!def.open;
     // faces only for the student's own school: who is at another school on Orbit is not theirs to browse
     const faces = yours
       ? await db.query<{
@@ -161,12 +162,14 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
       members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
       people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
       faces: faces.map((f) => ({ userId: f.id, name: nameOf(f), avatarUrl: f.avatar_url })),
-      proof: byEmail ? 'email' : li ? 'linkedin' : 'none',
+      proof: def.open ? 'open' : byEmail ? 'email' : li ? 'linkedin' : 'none',
       yours,
+      ...(def.open ? { open: true } : {}),
     });
   }
   // the student's own school first, the one they are in before the one they could join
-  const rank = (g: SchoolGroup) => (g.joined ? 0 : g.yours ? 1 : 2);
+  // the student's own school before a group open to anyone, and that before another school
+  const rank = (g: SchoolGroup) => (g.joined ? 0 : g.yours && !g.open ? 1 : g.open ? 2 : 3);
   return views.sort((a, b) => rank(a) - rank(b));
 }
 
@@ -193,14 +196,16 @@ async function join(ctx: Ctx): Promise<Response> {
     const same: SchoolGroupResponse = { group: await groupView(db, me, def) };
     return json(200, same);
   }
-  const domain = def.emailDomains[0]!;
+  const domain = def.emailDomains[0] ?? '';
   const notListed = () =>
     refusal(
       'not_listed',
       `Your LinkedIn does not list ${def.name} under Education. Add it there, or connect your ${domain} Google account in Settings, then join.`,
     );
-  let by: 'email' | 'linkedin' | undefined;
-  if ((await accountEmails(db, me)).some((e) => emailInSchoolGroup(e, def))) by = 'email';
+  let by: 'email' | 'linkedin' | 'open' | undefined;
+  // open to anyone: Join is the whole of it
+  if (def.open) by = 'open';
+  else if ((await accountEmails(db, me)).some((e) => emailInSchoolGroup(e, def))) by = 'email';
   else {
     const account = await linkedinAccount(db, me);
     if (!account)

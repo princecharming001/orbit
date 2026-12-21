@@ -112,7 +112,7 @@ describe('school groups over orbit-api', () => {
     const me = await signedInUser(t, { firstName: 'Noor' });
     const r = await call<{ groups: Group[] }>('/friends/groups', me.token, {});
     expect(r.status).toBe(200);
-    expect(r.body.groups.map((g) => g.slug)).toEqual(['stanford', 'berkeley']);
+    expect(r.body.groups.map((g) => g.slug)).toEqual(['stanford', 'hustlers', 'berkeley']);
     const stanford = groupOf(r.body.groups, 'stanford');
     expect(stanford).toMatchObject({ name: 'Stanford', joined: false, yours: true, proof: 'none' });
     expect(stanford.members).toBeGreaterThanOrEqual(1);
@@ -120,7 +120,7 @@ describe('school groups over orbit-api', () => {
     // another school's members are a number, never faces
     const outsider = await student('Bea', 'berkeley.edu');
     const theirs = await call<{ groups: Group[] }>('/friends/groups', outsider.token, {});
-    expect(theirs.body.groups.map((g) => g.slug)).toEqual(['berkeley', 'stanford']);
+    expect(theirs.body.groups.map((g) => g.slug)).toEqual(['berkeley', 'stanford', 'hustlers']);
     await t.db.sql`update orbit.users set school = 'UC Berkeley' where id = ${outsider.userId}::uuid`;
     const again = await call<{ groups: Group[] }>('/friends/groups', outsider.token, {});
     const other = groupOf(again.body.groups, 'stanford');
@@ -131,6 +131,39 @@ describe('school groups over orbit-api', () => {
     // an unknown group is refused, not made
     const bad = await call<Err>('/friends/groups/join', me.token, { slug: 'mit' });
     expect(bad.status).toBe(400);
+  });
+
+  it('Hustlers University is open to anyone: no school address and no LinkedIn, Join is enough', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const plain = await signedInUser(t, { firstName: 'Omar' });
+    const before = groupOf(
+      (await call<{ groups: Group[] }>('/friends/groups', plain.token, {})).body.groups,
+      'hustlers',
+    );
+    expect(before).toMatchObject({
+      name: 'Hustlers University',
+      open: true,
+      proof: 'open',
+      yours: true,
+      joined: false,
+    });
+    // a school group still wants its proof
+    expect((await call<Err>('/friends/groups/join', plain.token, { slug: 'berkeley' })).status).toBe(403);
+    const joined = await call<{ group: Group }>('/friends/groups/join', plain.token, { slug: 'hustlers' });
+    expect(joined.status).toBe(200);
+    expect(joined.body.group).toMatchObject({ joined: true, verifiedBy: 'open' });
+    const [row] = await t.db.sql<{ verified_by: string }>`
+      select verified_by from orbit.group_members where group_slug = 'hustlers' and user_id = ${plain.userId}::uuid`;
+    expect(row?.verified_by).toBe('open');
+    // a second member sees the first one's face, as in any group they are in
+    const other = await signedInUser(t, { firstName: 'Lina' });
+    await call('/friends/groups/join', other.token, { slug: 'hustlers' });
+    const seen = groupOf(
+      (await call<{ groups: Group[] }>('/friends/groups', other.token, {})).body.groups,
+      'hustlers',
+    );
+    expect(seen.faces.map((f) => f.userId)).toContain(plain.userId);
+    expect((await call('/friends/groups/leave', plain.token, { slug: 'hustlers' })).status).toBe(200);
   });
 
   it('a school address on the account is proof; without one and without LinkedIn the join is refused in plain words', async () => {

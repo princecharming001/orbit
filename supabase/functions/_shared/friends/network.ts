@@ -14,24 +14,33 @@ export type AccountSync = {
 };
 
 /**
- * An import still bringing people in: LinkedIn's first full pass (a stage that is not done and no finished pass yet),
- * or Gmail's backfill in its recent or deep phase. An account that is revoked, parked or waiting on a new sign-in is
- * not running anything, whatever its last saved stage says.
+ * How far a friend's import is. 'running': LinkedIn's first full pass (a stage that is not done and no finished pass
+ * yet) or Gmail's first, recent phase, which bring in most of the people. 'tail': only Gmail's deep phase, the slow
+ * walk through years of old mail, which can take days and adds few people; a friend whose people can already be
+ * searched is ready meanwhile. An account that is revoked, parked or waiting on a new sign-in is not running anything,
+ * whatever its last saved stage says.
  */
-export function importRunning(accounts: AccountSync[]): boolean {
-  return accounts.some((a) => {
+export function importStage(accounts: AccountSync[]): 'running' | 'tail' | 'none' {
+  let tail = false;
+  for (const a of accounts) {
     if (a.provider === 'linkedin') {
-      if (a.status !== 'active' && a.status !== 'connecting') return false;
+      if (a.status !== 'active' && a.status !== 'connecting') continue;
       const li = a.sync_state?.linkedin;
-      return !!li && !li.syncedAt && typeof li.stage === 'string' && li.stage !== 'done';
+      if (li && !li.syncedAt && typeof li.stage === 'string' && li.stage !== 'done') return 'running';
     }
     if (a.provider === 'google') {
-      if (a.status !== 'active') return false;
+      if (a.status !== 'active') continue;
       const phase = (a.sync_state?.gmail?.backfill as { phase?: unknown } | undefined)?.phase;
-      return phase === 'recent' || phase === 'deep';
+      if (phase === 'recent') return 'running';
+      if (phase === 'deep') tail = true;
     }
-    return false;
-  });
+  }
+  return tail ? 'tail' : 'none';
+}
+
+/** An import still bringing people in, first pass or the long tail. */
+export function importRunning(accounts: AccountSync[]): boolean {
+  return importStage(accounts) !== 'none';
 }
 
 /** Whether an import is still running for one user. */
@@ -46,8 +55,14 @@ export async function stillImporting(db: Db, userId: string): Promise<boolean> {
  * The friend's state as the viewer may know it. Not sharing comes first (nothing else matters then), a running import
  * next (more people are still on their way), then whether anyone is visible at all.
  */
-export function networkState(mode: FriendShareMode, visible: number, importing: boolean): FriendNetworkState {
+export function networkState(
+  mode: FriendShareMode,
+  visible: number,
+  importing: boolean | 'running' | 'tail' | 'none',
+): FriendNetworkState {
   if (mode === 'none') return 'not_sharing';
-  if (importing) return 'syncing';
+  if (importing === true || importing === 'running') return 'syncing';
+  // only the long tail of old mail is left: people to search now are ready, an empty list is still on its way
+  if (importing === 'tail') return visible > 0 ? 'ready' : 'syncing';
   return visible > 0 ? 'ready' : 'empty';
 }

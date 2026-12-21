@@ -420,7 +420,7 @@ export function FriendsPage() {
       text:
         g.members > 0
           ? `You are in ${g.name}. Classmates now show up as ways in across Orbit.`
-          : `You are in ${g.name}, the first one. Invite classmates to grow it.`,
+          : `You are in ${g.name}, the first one. Invite ${g.open ? 'people' : 'classmates'} to grow it.`,
       tone: 'good',
       ttl: 7000,
     });

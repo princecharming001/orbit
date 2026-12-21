@@ -23384,7 +23384,8 @@ function schoolForms(x, alias) {
 // packages/core/src/text/schoolGroups.ts
 var SCHOOL_GROUPS = [
   { slug: "berkeley", name: "UC Berkeley", short: "Berkeley", emailDomains: ["berkeley.edu"] },
-  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] }
+  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] },
+  { slug: "hustlers", name: "Hustlers University", short: "Hustlers", emailDomains: [], open: true }
 ];
 var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
 function schoolGroup(slug) {
@@ -31218,24 +31219,27 @@ function forwardBody(i) {
 }
 
 // supabase/functions/_shared/friends/network.ts
-function importRunning(accounts) {
-  return accounts.some((a) => {
+function importStage(accounts) {
+  let tail = false;
+  for (const a of accounts) {
     if (a.provider === "linkedin") {
-      if (a.status !== "active" && a.status !== "connecting") return false;
+      if (a.status !== "active" && a.status !== "connecting") continue;
       const li = a.sync_state?.linkedin;
-      return !!li && !li.syncedAt && typeof li.stage === "string" && li.stage !== "done";
+      if (li && !li.syncedAt && typeof li.stage === "string" && li.stage !== "done") return "running";
     }
     if (a.provider === "google") {
-      if (a.status !== "active") return false;
+      if (a.status !== "active") continue;
       const phase = a.sync_state?.gmail?.backfill?.phase;
-      return phase === "recent" || phase === "deep";
+      if (phase === "recent") return "running";
+      if (phase === "deep") tail = true;
     }
-    return false;
-  });
+  }
+  return tail ? "tail" : "none";
 }
 function networkState(mode, visible, importing) {
   if (mode === "none") return "not_sharing";
-  if (importing) return "syncing";
+  if (importing === true || importing === "running") return "syncing";
+  if (importing === "tail") return visible > 0 ? "ready" : "syncing";
   return visible > 0 ? "ready" : "empty";
 }
 
@@ -31465,7 +31469,7 @@ async function friendViews(db2, me2, rows, targets, known) {
   return friends.map((friend) => {
     const c = counts2.get(friend.userId) ?? { visible: 0, close: 0, at: /* @__PURE__ */ new Map() };
     const mine = setting(friend.row.id, me2);
-    const importing = importRunning(accounts.filter((a) => a.user_id === friend.userId));
+    const importing = importStage(accounts.filter((a) => a.user_id === friend.userId));
     return {
       friendshipId: friend.row.id,
       userId: friend.userId,
@@ -32673,7 +32677,7 @@ var GROUP_MEMBERS_MAX = 200;
 var LINKEDIN_RECHECK_MS = 10 * 6e4;
 function defOf(b) {
   const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
-  if (!def) throw badRequest("slug is berkeley or stanford");
+  if (!def) throw badRequest(`slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(", ")}`);
   return def;
 }
 var NOT_BLOCKED = `not exists (select 1 from orbit.friendships x
@@ -32737,7 +32741,7 @@ async function groupViews(db2, me2) {
     const row = mine.find((r) => r.group_slug === def.slug);
     const joined = row?.status === "member";
     const byEmail = emails.some((e) => emailInSchoolGroup(e, def));
-    const yours = joined || byEmail || profileGroup === def.slug;
+    const yours = joined || byEmail || profileGroup === def.slug || !!def.open;
     const faces = yours ? await db2.query(
       `select u.id, u.email, u.full_name, u.first_name, u.avatar_url from orbit.group_members g
              join orbit.users u on u.id = g.user_id and u.deleted_at is null
@@ -32754,11 +32758,12 @@ async function groupViews(db2, me2) {
       members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
       people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
       faces: faces.map((f2) => ({ userId: f2.id, name: nameOf(f2), avatarUrl: f2.avatar_url })),
-      proof: byEmail ? "email" : li ? "linkedin" : "none",
-      yours
+      proof: def.open ? "open" : byEmail ? "email" : li ? "linkedin" : "none",
+      yours,
+      ...def.open ? { open: true } : {}
     });
   }
-  const rank2 = (g) => g.joined ? 0 : g.yours ? 1 : 2;
+  const rank2 = (g) => g.joined ? 0 : g.yours && !g.open ? 1 : g.open ? 2 : 3;
   return views.sort((a, b) => rank2(a) - rank2(b));
 }
 async function groupView(db2, me2, def) {
@@ -32781,13 +32786,14 @@ async function join(ctx) {
     const same = { group: await groupView(db2, me2, def) };
     return json(200, same);
   }
-  const domain = def.emailDomains[0];
+  const domain = def.emailDomains[0] ?? "";
   const notListed = () => refusal(
     "not_listed",
     `Your LinkedIn does not list ${def.name} under Education. Add it there, or connect your ${domain} Google account in Settings, then join.`
   );
   let by;
-  if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
+  if (def.open) by = "open";
+  else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
   else {
     const account = await linkedinAccount2(db2, me2);
     if (!account)

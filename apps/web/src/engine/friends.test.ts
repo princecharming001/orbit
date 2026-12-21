@@ -533,7 +533,7 @@ describe('school groups against the fake orbit-api', () => {
 
   it('lists the groups with who is in them; members are read only once joined', async () => {
     const list = await listGroups(user);
-    expect(list.ok && list.value.map((g) => g.slug)).toEqual(['berkeley', 'stanford']);
+    expect(list.ok && list.value.map((g) => g.slug)).toEqual(['berkeley', 'stanford', 'hustlers']);
     const berkeley = list.ok ? list.value[0]! : undefined;
     expect(berkeley).toMatchObject({ joined: false, yours: true, members: 2, people: 6, proof: 'email' });
     const before = await groupMembers(user, 'berkeley');
