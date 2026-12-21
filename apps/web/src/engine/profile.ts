@@ -18,6 +18,7 @@ import {
   type MedalTier,
   type Moments,
   type ProfileInput,
+  personalElo,
   profileStats,
   profileSummary,
   withoutSelf,
@@ -55,7 +56,7 @@ const CLOCK: Record<number, 'accepted' | 'unsure'> = { 5: 'accepted', 6: 'unsure
 const historyKey = (userId: string) => `profile-history:${userId}`;
 /** The page asks again after ten minutes; the background medal check is happy with half a day old. */
 const PAGE_HISTORY_MS = 10 * 60_000;
-const WATCH_HISTORY_MS = 12 * 3_600_000;
+export const WATCH_HISTORY_MS = 12 * 3_600_000;
 
 /** The whole record could not be read, and there is no earlier copy to count from. */
 export class ProfileHistoryError extends Error {}
@@ -175,6 +176,18 @@ export async function loadProfileInput(
       askedAt: s(r.askedAt) ?? s(r.createdAt),
     })),
     friendAsksForwarded: friendAsks.filter((a) => a.ownerId === userId && a.status === 'forwarded').length,
+    connectRequests: [
+      ...chats.map((c) => c.connectionRequestedAt).filter((x): x is string => !!x),
+      ...outbound
+        .filter((m) => m.handoffVia === 'linkedin_connect' && m.status === 'sent' && !!m.sentAt)
+        .filter((m) => !chats.some((c) => c.personId === m.personId && c.connectionRequestedAt))
+        .map((m) => m.sentAt as string),
+    ],
+    warmupSteps: chats.flatMap((c) =>
+      (c.warmUp?.actions ?? [])
+        .filter((a) => !!a.doneAt && a.kind !== 'connect' && a.kind !== 'message')
+        .map((a) => a.doneAt as string),
+    ),
     groups: standing ? { elo: standing.elo, reach: standing.reach, helped: standing.helped } : undefined,
     targetCompanies: targets.map((t) => ({ name: t.nameRaw, status: t.status })),
     weeklyTarget: settings?.weeklyOutreachTarget ?? 4,
@@ -397,7 +410,7 @@ export async function loadProfile(userId: string, now = new Date(), maxAgeMs = P
   const marks = await liveMarks(userId);
   const stats = profileStats(input);
   const summary = profileSummary(input, stats, momentsOf(marks));
-  return { input, stats, ...summary };
+  return { input, stats, elo: personalElo(input, stats), ...summary };
 }
 export type ProfileView = Awaited<ReturnType<typeof loadProfile>>;
 

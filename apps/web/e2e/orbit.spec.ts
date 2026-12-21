@@ -2970,19 +2970,18 @@ async function demoWithMorning(page: Page) {
   return brief;
 }
 
-/** Step forward (Start, then Skip) until a decision matches, or the deck runs out. */
-async function stepToDecision(page: Page, match: (kind: string) => boolean | Promise<boolean>) {
+/** Step forward until the deck reaches its last step; returns the steps passed, in order. */
+async function stepToEnd(page: Page) {
   const brief = page.getByTestId('morning-brief');
-  for (let i = 0; i < 12; i++) {
-    const kind = await brief
-      .getByTestId('morning-decision')
-      .getAttribute('data-kind', { timeout: 500 })
-      .catch(() => null);
-    if (kind && (await match(kind))) return kind;
-    if ((await brief.getAttribute('data-step')) === 'done') return null;
+  const steps: string[] = [];
+  for (let i = 0; i < 10; i++) {
+    const step = (await brief.getAttribute('data-step')) ?? '';
+    if (steps.at(-1) !== step) steps.push(step);
+    if (step === 'done') break;
     await brief.getByTestId('morning-next').click();
+    await expect(brief).not.toHaveAttribute('data-step', step);
   }
-  return null;
+  return steps;
 }
 
 /** Close the deck for the day, so a test can use the page under it. */
@@ -2999,7 +2998,7 @@ async function showBrief(page: Page) {
 }
 
 test.describe('Morning brief', () => {
-  test('pops up once a day, steps through the day and its decisions, and stays away once closed', async ({
+  test('pops up once a day, walks overview, ELO, replies and people to a last step, and stays away once closed', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -3008,16 +3007,30 @@ test.describe('Morning brief', () => {
       /Good (morning|afternoon|evening), Alex/,
     );
     await expect(brief.getByText('First messages this week')).toBeVisible();
-    // the first decision, then Skip moves on; the arrow keys go back and forth
+    // Start: the personal ELO, a number with yesterday's change and the line behind it
     await brief.getByTestId('morning-next').click();
-    const decision = brief.getByTestId('morning-decision');
-    await expect(decision).toContainText(/Decision 1 of \d/);
-    await brief.getByTestId('morning-next').click();
-    await expect(decision).toContainText(/Decision 2 of \d/);
+    await expect(brief).toHaveAttribute('data-step', 'elo');
+    const elo = brief.getByTestId('morning-elo');
+    expect(Number(await elo.getAttribute('data-elo'))).toBeGreaterThanOrEqual(800);
+    await expect(elo.getByTestId('morning-elo-level')).not.toBeEmpty();
+    await expect(elo.getByTestId('morning-elo-delta')).toContainText('yesterday');
+    // the arrow keys go back and forth
     await page.keyboard.press('ArrowLeft');
-    await expect(decision).toContainText(/Decision 1 of \d/);
-    // closing puts it away for the day: a reload does not bring it back
-    await brief.getByTestId('morning-close').click();
+    await expect(brief).toHaveAttribute('data-step', 'overview');
+    await page.keyboard.press('ArrowRight');
+    await expect(brief).toHaveAttribute('data-step', 'elo');
+    // the order holds, and nothing on the way changes the page
+    const url = page.url();
+    const steps = await stepToEnd(page);
+    const order = ['elo', 'medals', 'replies', 'people', 'done'];
+    expect(steps[0]).toBe('elo');
+    expect(steps.at(-1)).toBe('done');
+    expect(steps.map((x) => order.indexOf(x))).toEqual([...steps.map((x) => order.indexOf(x))].sort());
+    expect(page.url()).toBe(url);
+    const done = brief.getByTestId('morning-done');
+    await expect(done.getByTestId('morning-summary')).toContainText(/ELO \d+/);
+    // the last button puts it away for the day: a reload does not bring it back
+    await done.getByTestId('morning-finish').click();
     await expect(brief).toBeHidden();
     await openDrafts(page);
     await page.waitForTimeout(1500);
@@ -3075,192 +3088,39 @@ test.describe('Morning brief', () => {
     });
   });
 
-  test('a draft is reviewed and sent inside the deck, with the undo window, without leaving the page', async ({
-    page,
-  }) => {
-    test.setTimeout(180_000);
-    await demoWithMorning(page);
-    await putBriefAway(page);
-    // the demo's live LinkedIn connects at once (mock); Orbit then sends LinkedIn messages itself, after the undo window
-    await page.goto('settings/integrations');
-    const card = page.getByTestId('settings-linkedin-live');
-    await card.getByTestId('settings-linkedin-live-connect').click();
-    await expect(card.getByTestId('settings-linkedin-live-state')).toHaveText('Connected', {
-      timeout: 60_000,
-    });
-    // the day's messages go to people the student is connected with on LinkedIn
-    await page.evaluate(async () => {
-      const db = (
-        window as unknown as {
-          __orbitDb: {
-            suggestions: {
-              toArray(): Promise<
-                {
-                  status: string;
-                  outboundMessageId?: string;
-                  personId?: string;
-                }[]
-              >;
-            };
-            outbound: { update(id: string, x: unknown): Promise<unknown> };
-            people: { update(id: string, x: unknown): Promise<unknown> };
-          };
-        }
-      ).__orbitDb;
-      for (const s of await db.suggestions.toArray()) {
-        if (s.status !== 'pending' || !s.outboundMessageId || !s.personId) continue;
-        await db.people.update(s.personId, {
-          linkedinConnectedOn: '2025-09-01',
-        });
-        await db.outbound.update(s.outboundMessageId, {
-          channel: 'linkedin',
-          subject: undefined,
-          externalThreadId: undefined,
-          needsInput: undefined,
-        });
-      }
-    });
-    await showBrief(page);
-    const brief = page.getByTestId('morning-brief');
-    await expect(brief).toBeVisible();
-    const url = page.url();
-    // the first message to send in the deck
-    expect(
-      await stepToDecision(page, () => brief.getByTestId('morning-action-review').isVisible()),
-    ).toBeTruthy();
-    const decision = brief.getByTestId('morning-decision');
-    await decision.getByTestId('morning-action-review').click();
-    const composer = decision.getByTestId('morning-composer');
-    await expect(composer.getByRole('textbox', { name: 'Message body' })).toBeVisible();
-    // approving is the student's own click; then it waits out the undo window right here
-    await composer.getByRole('button', { name: /^Send to / }).click();
-    await expect(composer).toContainText(/Sent to \S+\. \d+s to undo/);
-    await expect(brief.getByTestId('morning-progress').locator('[data-outcome="sent"]')).toHaveCount(1);
-    // Undo inside the deck puts the draft back, and the decision is open again
-    await composer.getByRole('button', { name: /^undo$/i }).click();
-    await expect(composer.getByRole('textbox', { name: 'Message body' })).toBeVisible();
-    await expect(brief.getByTestId('morning-progress').locator('[data-outcome="sent"]')).toHaveCount(0);
-    // approve again and let it go: the deck moves on with Next, still on the same page
-    await composer.getByRole('button', { name: /^Send to / }).click();
-    await expect(composer).toContainText(/Sent to/);
-    await expect(brief.getByTestId('morning-sent-note')).toBeVisible();
-    await brief.getByTestId('morning-next').click();
-    await expect(
-      brief
-        .getByTestId('morning-decision')
-        .or(brief.getByTestId('morning-moves'))
-        .or(brief.getByTestId('morning-done')),
-    ).toBeVisible();
-    expect(page.url()).toBe(url);
-  });
-
-  test('a warm-up step is done inside the deck: LinkedIn opens in a new tab and the deck stays', async ({
-    page,
-    context,
-  }) => {
+  test('two people to reach, picked for the goal; a reply waiting is drafted in place', async ({ page }) => {
     test.setTimeout(180_000);
     const brief = await demoWithMorning(page);
     const url = page.url();
-    for (let i = 0; i < 12 && (await brief.getAttribute('data-step')) !== 'moves'; i++)
-      await brief.getByTestId('morning-next').click();
-    const row = brief.locator('[data-testid="morning-move"][data-kind="warm_up"]');
-    await expect(row.first()).toBeVisible();
-    const open = row.first().getByTestId('morning-move-action');
-    await expect(open).toHaveAttribute('target', '_blank');
-    const tab = context.waitForEvent('page');
-    await open.click();
-    await (await tab).close();
-    await row.first().getByTestId('morning-move-done').click();
-    await expect(row.first()).toContainText(/Logged/);
-    await expect(brief).toBeVisible();
-    expect(page.url()).toBe(url);
-  });
-
-  test('no decision changes the page unless its button says it opens one; the end adds up and Undo works', async ({
-    page,
-  }) => {
-    test.setTimeout(180_000);
-    const brief = await demoWithMorning(page);
-    const url = page.url();
-    await brief.getByTestId('morning-next').click();
-    let later = 0;
-    let decided = 0;
-    let skipped = 0;
-    // the button the last decision was made with, to make it again after Undo
-    let lastButton = '';
-    for (let i = 0; i < 10 && (await brief.getAttribute('data-step')) === 'decide'; i++) {
-      const decision = brief.getByTestId('morning-decision');
-      const count = (await decision.getByTestId('morning-count').textContent()) ?? '';
-      const buttons = decision.getByTestId('morning-actions').locator('[data-effect]');
-      // every button that goes to another page says so
-      for (const b of await buttons.all())
-        if ((await b.getAttribute('data-effect')) === 'page') await expect(b).toHaveText(/^(Open|Pick)/);
-      const tomorrow = decision.getByTestId('morning-action-tomorrow');
-      const primary = decision.locator('[data-primary="true"]');
-      const effect = await primary.getAttribute('data-effect');
-      if (effect === 'resolve' && (await primary.getAttribute('data-testid')) !== 'morning-action-merge') {
-        lastButton = (await primary.getAttribute('data-testid'))!;
-        await primary.click();
-        decided++;
-        await expect(brief.getByTestId('morning-undo')).toBeVisible();
-      } else if (await tomorrow.isVisible()) {
-        lastButton = 'morning-action-tomorrow';
-        await tomorrow.click();
-        later++;
-      } else {
-        await brief.getByTestId('morning-next').click();
-        skipped++;
-      }
-      // the deck moved on by itself (a decision writes to the database first, which a loaded machine can take a
-      // few seconds over)
-      await expect
-        .poll(
-          async () =>
-            (await brief.getAttribute('data-step')) !== 'decide'
-              ? 'moved'
-              : // the step can change between the two reads: a counter that is gone means the deck moved on
-                await decision
-                  .getByTestId('morning-count')
-                  .textContent({ timeout: 1_000 })
-                  .catch(() => 'moved'),
-          { timeout: 20_000 },
-        )
-        .not.toBe(count);
-      expect(page.url()).toBe(url);
+    const steps = await stepToEnd(page);
+    if (steps.includes('people')) {
+      await page.keyboard.press('ArrowLeft');
+      while ((await brief.getAttribute('data-step')) !== 'people') await page.keyboard.press('ArrowLeft');
+      const people = brief.getByTestId('morning-people');
+      const rows = people.getByTestId('morning-move');
+      expect(await rows.count()).toBeGreaterThan(0);
+      expect(await rows.count()).toBeLessThanOrEqual(2);
     }
-    expect(decided).toBeGreaterThan(0);
-    // Undo the last decision: the deck goes back to it with its buttons, and it can be made again
-    const last = await brief.getByTestId('morning-last').textContent();
-    expect(last).toBeTruthy();
-    await brief.getByTestId('morning-undo').click();
-    await expect(brief.getByTestId('morning-undo')).toHaveCount(0);
-    await expect(brief.getByTestId('morning-actions')).toBeVisible();
-    await brief.getByTestId('morning-actions').getByTestId(lastButton).click();
-    await expect(brief.getByTestId('morning-last')).toHaveText(last!);
-    for (let i = 0; i < 4 && (await brief.getAttribute('data-step')) !== 'done'; i++)
-      await brief.getByTestId('morning-next').click();
-    const done = brief.getByTestId('morning-done');
-    await expect(done).toBeVisible();
-    if (decided) await expect(done.getByTestId('morning-summary')).toContainText(`${decided} decided`);
-    if (later) await expect(done.getByTestId('morning-summary')).toContainText(`${later} for tomorrow`);
-    if (skipped) await expect(done.getByTestId('morning-summary')).toContainText(`${skipped} ignored`);
+    if (steps.includes('replies')) {
+      while ((await brief.getAttribute('data-step')) !== 'replies') await page.keyboard.press('ArrowLeft');
+      const reply = brief.getByTestId('morning-reply').first();
+      await expect(reply.getByTestId('morning-reply-theirs')).not.toBeEmpty();
+      // Orbit writes the answer by itself: it ends drafted (or, with no way to write back, a way to their page)
+      await expect(reply).toHaveAttribute('data-phase', /ready|none/, { timeout: 30_000 });
+    }
     expect(page.url()).toBe(url);
   });
 
-  test('minimized, it waits as one link on Home and comes back at the same step; a page it opens is one click from it', async ({
-    page,
-  }) => {
+  test('minimized, it waits as one line on Home and comes back at the same step', async ({ page }) => {
     test.setTimeout(180_000);
     const brief = await demoWithMorning(page);
     await brief.getByTestId('morning-next').click();
-    // the arrow moves on without deciding: Ignore (the foot button) would dismiss the first card for good
-    await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 1 of/);
-    await page.keyboard.press('ArrowRight');
-    await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
+    await expect(brief).toHaveAttribute('data-step', 'elo');
     await page.keyboard.press('Escape');
     await expect(brief).toBeHidden();
-    // put away, it is one quiet link on Home and on no other page: it never covers the page being read (NU-30)
+    // put away, it is one line on Home and on no other page: it never covers the page being read (NU-30)
     await expect(page.getByTestId('morning-pill')).toHaveAttribute('data-kind', 'link');
+    await expect(page.getByTestId('morning-resume-title')).toHaveText(/morning brief/);
     await page
       .getByTestId('rail')
       .getByRole('link', { name: /^Drafts/ })
@@ -3270,34 +3130,13 @@ test.describe('Morning brief', () => {
     await page.goto('');
     await expect(page.getByTestId('morning-pill')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('morning-resume').click();
-    await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
-    const second = await brief.getByTestId('morning-decision').getAttribute('data-kind');
+    await expect(brief).toHaveAttribute('data-step', 'elo');
     await page.keyboard.press('Escape');
     // and through a reload of the tab
     await page.reload();
-    await expect(page.getByTestId('morning-pill')).toBeVisible({
-      timeout: 20_000,
-    });
+    await expect(page.getByTestId('morning-pill')).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('morning-resume').click();
-    await expect(brief.getByTestId('morning-count')).toHaveText(/^Decision 2 of/);
-    await expect(brief.getByTestId('morning-decision')).toHaveAttribute('data-kind', second!);
-    // prep is its own deck: it opens over the page underneath, and the pill brings the student back to the next step
-    await page.keyboard.press('ArrowLeft');
-    if ((await stepToDecision(page, (k) => k === 'prep_brief')) === 'prep_brief') {
-      const at = (await brief.getByTestId('morning-count').textContent())!;
-      const n = Number(/Decision (\d+)/.exec(at)![1]);
-      const before = page.url();
-      await brief.getByTestId('morning-action-prep_open').click();
-      await expect(page.getByTestId('prep-deck')).toBeVisible();
-      // the page underneath is the one the student was on (Home is "/orbit/" to start with, "/orbit" once navigated)
-      const path = (u: string) => new URL(u).pathname.replace(/\/$/, '');
-      expect(path(page.url())).toBe(path(before));
-      await expect(page.getByTestId('morning-pill')).toContainText('Back to your morning brief');
-      // done with prep: the deck closes and the pill brings the student back to the brief
-      await page.getByTestId('prep-close').click();
-      await page.getByTestId('morning-resume').click();
-      await expect(brief.getByTestId('morning-count')).toHaveText(new RegExp(`^Decision ${n + 1} of`));
-    }
+    await expect(brief).toHaveAttribute('data-step', 'elo');
   });
 
   test('a possible duplicate is never in the deck: People has no line about it either', async ({ page }) => {
@@ -3374,7 +3213,10 @@ test.describe('Morning brief', () => {
     await showBrief(page);
     const brief = page.getByTestId('morning-brief');
     // stepped through to the end, the deck never asks it
-    expect(await stepToDecision(page, (k) => k === 'confirm_merge')).toBeNull();
+    for (let i = 0; i < 10 && (await brief.getAttribute('data-step')) !== 'done'; i++) {
+      await expect(brief).not.toContainText(/possible duplicate|same person/i);
+      await brief.getByTestId('morning-next').click();
+    }
     await expect(brief).not.toContainText(/possible duplicate|same person/i);
     await putBriefAway(page);
     // People has no line about it either

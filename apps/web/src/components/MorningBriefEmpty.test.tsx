@@ -238,7 +238,9 @@ describe('the morning brief opens once a day, on Home, never over a link (PL-42)
     expect(q('morning-brief')).toBeNull();
     const link = q('morning-pill')!;
     expect(link.getAttribute('data-kind')).toBe('link');
-    expect(link.textContent?.trim()).toBe('Morning brief');
+    expect(link.querySelector('[data-testid="morning-resume-title"]')?.textContent).toBe(
+      'Your morning brief is ready',
+    );
     expect(link.querySelector('[data-testid="morning-pill-close"]')).toBeNull();
     // the link opens it, the first step first
     await act(async () => q('morning-resume')!.click());
@@ -254,7 +256,7 @@ describe('the morning brief opens once a day, on Home, never over a link (PL-42)
     expect(q('morning-brief')).toBeNull();
     const link = q('morning-pill')!;
     expect(link.getAttribute('data-kind')).toBe('link');
-    expect(link.textContent).toMatch(/Morning brief/);
+    expect(link.textContent).toMatch(/Your morning brief is ready/);
     expect(link.className).not.toMatch(/max-md:hidden/);
     await act(async () => go('/people'));
     await settle();

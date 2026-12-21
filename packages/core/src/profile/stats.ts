@@ -115,6 +115,10 @@ export interface ProfileInput {
   introRequests: ProfileIntroRequest[];
   /** account mode: asks from friends the student forwarded */
   friendAsksForwarded: number;
+  /** connection requests the student sent (when), from the chats and Orbit's own sends: the personal ELO reads them */
+  connectRequests?: string[];
+  /** warm-up steps the student did (a profile viewed, a post liked or commented on), when */
+  warmupSteps?: string[];
   /** school groups: reputation (ELO, 1000 to start), people the other members share, bounties helped with */
   groups?: { elo: number; reach: number; helped: number };
   targetCompanies: { name: string; status: string }[];
@@ -204,6 +208,8 @@ export interface ProfileStats {
 
 export interface ProfileFacts {
   replies: Reply[];
+  /** every message the student sent, from Orbit or outside it (`sentOutsideOrbit`), sent and timed */
+  sent: ProfileOutbound[];
   firstSends: { personId: string; at: number; kind: MessageKind }[];
   completedChats: { personId: string; at: number }[];
   /** week starts (local Monday, ms) → first messages sent that week */
@@ -710,6 +716,15 @@ export function profileStats(input: ProfileInput): ProfileStats {
     funnel,
     records,
     makeup,
-    facts: { replies, firstSends, completedChats, firstsByWeek, engagedWeeks, peopleById, touchesByPerson },
+    facts: {
+      replies,
+      sent,
+      firstSends,
+      completedChats,
+      firstsByWeek,
+      engagedWeeks,
+      peopleById,
+      touchesByPerson,
+    },
   };
 }

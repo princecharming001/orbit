@@ -5,11 +5,12 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
-import { type MorningDeck, type MorningOutcome, morningDeck, morningSummary } from '../engine/morning';
+import { type MorningDeck, morningDeck } from '../engine/morning';
+import { morningExtras, unansweredReplies } from '../engine/morningExtras';
 import { SessionProvider } from '../state/session';
 import { build, specs } from '../test/morningAccounts';
 import { ToastProvider } from '../ui';
-import { MorningBrief, openMorningBrief } from './MorningBrief';
+import { MorningBrief, openMorningBrief, peopleToReach } from './MorningBrief';
 import { MorningDock } from './MorningDock';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,8 +18,8 @@ import { MorningDock } from './MorningDock';
 const settle = async (n = 12) => {
   for (let i = 0; i < n; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
 };
-const until = async (fn: () => boolean, what: string) => {
-  for (let i = 0; i < 200; i++) {
+const until = async (fn: () => boolean, what: string, tries = 200) => {
+  for (let i = 0; i < tries; i++) {
     if (fn()) return;
     await settle(1);
   }
@@ -27,7 +28,7 @@ const until = async (fn: () => boolean, what: string) => {
 
 const where = { path: '' };
 /** What the walks did, so a pass means the paths were really taken. */
-const tally = { resolved: 0, composed: 0, later: 0, skipped: 0, linkedIn: 0, moves: 0 };
+const tally = { elo: 0, people: 0, composed: 0 };
 function Probe() {
   const l = useLocation();
   where.path = l.pathname + l.search;
@@ -73,9 +74,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-/** Walk one deck as a student would: read each step, decide some, put some off, skip the rest. */
+/** Walk one deck as a student would: read each step in order, write to one person, and finish. */
 async function walk(user: User, deck: MorningDeck) {
-  const { host, unmount } = await mount(user);
+  const { unmount } = await mount(user);
   try {
     await act(async () => openMorningBrief());
     await until(() => !!q(document, 'morning-brief'), 'the brief');
@@ -88,100 +89,68 @@ async function walk(user: User, deck: MorningDeck) {
       // nobody in the account yet: one step that says what to do first, closed for the day
       expect(q(dialog, 'morning-overview')?.getAttribute('data-empty')).toBe('true');
       expect(q(dialog, 'morning-add-people')).not.toBeNull();
-      expect(q(dialog, 'morning-import')).not.toBeNull();
       await click(q(dialog, 'morning-close')!);
       expect(q(document, 'morning-brief')).toBeNull();
       return;
     }
-    const outcomes: Record<string, MorningOutcome> = {};
+    const extras = await morningExtras(user.id, new Date());
+    const picks = peopleToReach(deck);
+    // the steps, in the order the owner asked for, each only when it has something in it
+    const expected = [
+      'overview',
+      ...(extras.elo ? ['elo'] : []),
+      ...(extras.medals.length ? ['medals'] : []),
+      ...(extras.replies.length ? ['replies'] : []),
+      ...(picks.length ? ['people'] : []),
+      'done',
+    ];
+    const seen: string[] = [];
     const start = where.path;
-    for (let step = 0; step < 40; step++) {
-      const kind = dialog.getAttribute('data-step');
+    for (let step = 0; step < 10; step++) {
+      const kind = dialog.getAttribute('data-step')!;
+      seen.push(kind);
       if (kind === 'done') break;
-      if (kind === 'decide') {
-        const d = q(dialog, 'morning-decision')!;
-        const k = Number(/Decision (\d+) of (\d+)/.exec(q(d, 'morning-count')!.textContent ?? '')?.[1]);
-        const total = Number(/of (\d+)/.exec(q(d, 'morning-count')!.textContent ?? '')?.[1]);
-        expect(total).toBe(deck.decisions.length);
-        expect(k).toBeGreaterThanOrEqual(1);
-        expect(k).toBeLessThanOrEqual(total);
-        const s = deck.decisions[k - 1]!;
-        expect(d.getAttribute('data-kind')).toBe(s.kind);
-        // a name is a link to their page in Orbit (LinkedIn is its own small mark)
-        for (const a of d.querySelectorAll<HTMLAnchorElement>(
-          '[data-testid="morning-person-name"], [data-testid="merge-record-name"]',
-        ))
-          expect(a.getAttribute('href')).toMatch(/\/people\//);
-        const actions = q(d, 'morning-actions');
-        expect(actions, `${s.kind} shows its buttons`).not.toBeNull();
-        const primaries = d.querySelectorAll<HTMLElement>('[data-primary="true"]');
-        expect(primaries.length, `${s.kind} has one main button`).toBe(1);
-        let primary = primaries[0]!;
-        const mode = k % 3;
-        if (mode === 0 && primary.dataset.effect === 'tab') {
-          // LinkedIn opens in a new tab; the deck stays and Done becomes the main button
-          tally.linkedIn++;
-          await click(primary);
-          primary = d.querySelector<HTMLElement>('[data-primary="true"]')!;
-          // with its chat, Done leads now; a step Orbit cannot log keeps LinkedIn first and offers Tomorrow
-          expect(primary.dataset.testid).toBe(
-            s.chatId ? 'morning-action-warm_done' : 'morning-action-open_linkedin',
-          );
-        }
-        if (
-          mode === 0 &&
-          primary.dataset.effect === 'resolve' &&
-          primary.dataset.testid !== 'morning-action-merge'
-        ) {
-          await click(primary);
+      if (kind === 'overview') expect(q(dialog, 'morning-overview')).not.toBeNull();
+      if (kind === 'elo') {
+        const e = q(dialog, 'morning-elo')!;
+        expect(Number(e.dataset.elo)).toBe(extras.elo!.elo);
+        expect(Number(e.dataset.delta)).toBe(extras.elo!.yesterday.delta);
+        expect(q(e, 'morning-elo-level')?.textContent).toBe(extras.elo!.level.name);
+        tally.elo++;
+      }
+      if (kind === 'people') {
+        const rows = dialog.querySelectorAll<HTMLElement>('[data-testid="morning-move"]');
+        expect(rows.length).toBe(picks.length);
+        expect(rows.length).toBeLessThanOrEqual(2);
+        for (const r of rows) expect(r.querySelector('[data-testid="morning-move-action"]')).not.toBeNull();
+        tally.people += rows.length;
+        // the first one is written to right there
+        const write =
+          rows[0]!.dataset.kind === 'reach_out'
+            ? rows[0]!.querySelector<HTMLElement>('[data-effect="compose"]')
+            : null;
+        if (write && tally.composed < 4) {
+          await click(write);
           await until(
             () =>
-              dialog.getAttribute('data-step') !== 'decide' ||
-              q(dialog, 'morning-count')?.textContent !== `Decision ${k} of ${total}`,
-            `${s.kind} to be decided`,
+              !!q(dialog, 'morning-move-composer') ||
+              !!q(dialog, 'morning-move-choice') ||
+              rows[0]!.textContent!.includes('Warm-up started') ||
+              !!document.body.textContent?.includes('has no email or LinkedIn'),
+            'a draft, a warm-up choice or a way to reach them',
+            2000,
           );
-          outcomes[s.id] = 'done';
-          tally.resolved++;
-          expect(q(dialog, 'morning-undo'), 'the footer offers Undo').not.toBeNull();
-        } else if (mode === 0 && primary.dataset.effect === 'compose') {
-          await click(primary);
-          await until(() => !!q(dialog, 'morning-composer'), `${s.kind} draft to open in the deck`);
           tally.composed++;
-          await click(q(dialog, 'morning-next')!);
-          outcomes[s.id] = 'ignored';
-        } else if (mode === 1 && q(d, 'morning-action-tomorrow')) {
-          await click(q(d, 'morning-action-tomorrow')!);
-          await until(
-            () => q(dialog, 'morning-count')?.textContent !== `Decision ${k} of ${total}`,
-            'the next step',
-          );
-          outcomes[s.id] = 'later';
-          tally.later++;
-        } else {
-          await click(q(dialog, 'morning-next')!);
-          outcomes[s.id] = 'ignored';
         }
-        expect(where.path, `${s.kind}: nothing in the deck changes the page`).toBe(start);
-        continue;
-      }
-      if (kind === 'moves') {
-        const rows = dialog.querySelectorAll('[data-testid="morning-move"]');
-        expect(rows.length).toBe(deck.moves.length);
-        for (const r of rows) expect(r.querySelector('[data-testid="morning-move-action"]')).not.toBeNull();
-        tally.moves += rows.length;
       }
       await click(q(dialog, 'morning-next')!);
     }
-    expect(dialog.getAttribute('data-step')).toBe('done');
-    const sum = morningSummary(deck, outcomes);
-    // the last slide counts what was done, not what is left (the owner asked for the line to go)
-    expect(q(dialog, 'morning-rest')).toBeNull();
-    for (const l of sum.lines) expect(q(dialog, 'morning-summary')?.textContent).toContain(l);
-    expect(where.path).toBe(start);
+    expect(seen).toEqual(expected);
+    expect(where.path, 'nothing in the deck changes the page').toBe(start);
+    if (extras.elo) expect(q(dialog, 'morning-summary')?.textContent).toContain(`ELO ${extras.elo.elo}`);
     // the end closes it for the day
     await click(q(dialog, 'morning-finish')!);
     expect(q(document, 'morning-brief')).toBeNull();
-    void host;
   } finally {
     unmount();
   }
@@ -189,8 +158,8 @@ async function walk(user: User, deck: MorningDeck) {
 
 describe('the morning brief on screen', () => {
   const sample = specs().filter((_, k) => k % 12 === 0 || k < 13);
-  it(`walks ${sample.length} generated briefs: counts, links, one main button each, finished in place`, async () => {
-    expect(sample.length).toBeGreaterThan(30);
+  it(`walks ${sample.length} generated briefs: the steps in order, the ELO, two people, finished in place`, async () => {
+    expect(sample.length).toBeGreaterThan(20);
     for (const spec of sample) {
       vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
       vi.setSystemTime(spec.now);
@@ -204,17 +173,13 @@ describe('the morning brief on screen', () => {
         vi.useRealTimers();
       }
     }
-    // a possible duplicate is never a decision in the deck any more (it waits on People): ten of these briefs' questions
-    // are left to resolve in place, where there were more
-    expect(tally.resolved).toBeGreaterThan(8);
-    expect(tally.composed).toBeGreaterThan(3);
-    expect(tally.later).toBeGreaterThan(5);
-    expect(tally.linkedIn).toBeGreaterThan(0);
-    expect(tally.moves).toBeGreaterThan(5);
+    expect(tally.elo).toBeGreaterThan(10);
+    expect(tally.people).toBeGreaterThan(3);
+    expect(tally.composed).toBeGreaterThan(0);
   }, 600_000);
 
-  it('minimizing keeps the step, and the pill brings it back to the same place', async () => {
-    const spec = specs().find((s) => s.name === 'every kind, long names')!;
+  it('minimizing keeps the step, and the line on Home brings it back to the same place', async () => {
+    const spec = specs().find((s) => s.name === 'Discover only')!;
     vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
     vi.setSystemTime(spec.now);
     const b = await build(spec);
@@ -223,19 +188,19 @@ describe('the morning brief on screen', () => {
       await act(async () => openMorningBrief());
       await until(() => !!q(document, 'morning-brief'), 'the brief');
       await click(q(document, 'morning-next')!);
-      await click(q(document, 'morning-next')!);
-      expect(q(document, 'morning-count')?.textContent).toMatch(/^Decision 2 of/);
-      // Esc puts it away as a pill
+      const step = q(document, 'morning-brief')!.getAttribute('data-step');
+      expect(step).toBe('elo');
+      // Esc puts it away as a line on Home
       await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
       await settle();
       expect(q(document, 'morning-brief')).toBeNull();
-      expect(q(document, 'morning-pill')?.textContent).toMatch(/Morning brief/);
+      expect(q(document, 'morning-pill')?.textContent).toMatch(/Finish your morning brief.*left/);
       await click(q(document, 'morning-resume')!);
-      expect(q(document, 'morning-count')?.textContent).toMatch(/^Decision 2 of/);
+      expect(q(document, 'morning-brief')!.getAttribute('data-step')).toBe(step);
       // the arrow keys move, and the backdrop minimizes too
       await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft' })));
       await settle();
-      expect(q(document, 'morning-count')?.textContent).toMatch(/^Decision 1 of/);
+      expect(q(document, 'morning-brief')!.getAttribute('data-step')).toBe('overview');
       await click(q(document, 'morning-backdrop')!);
       expect(q(document, 'morning-pill')).not.toBeNull();
     } finally {
@@ -244,32 +209,62 @@ describe('the morning brief on screen', () => {
     }
   }, 120_000);
 
-  it('Undo takes the last decision back: the chat, the question and the card are as they were', async () => {
-    const spec = specs().find((x) => x.name === 'confirm_stage alone')!;
+  it('someone who wrote back and is waiting gets a step of their own, with an answer already written', async () => {
+    const spec = specs().find((s) => s.name === 'one person, nothing due')!;
     vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
     vi.setSystemTime(spec.now);
     const b = await build(spec);
-    const card = b.suggestions.find((x) => x.kind === 'confirm_stage' && x.status === 'pending')!;
-    expect(card).toBeDefined();
+    const p = b.people[0]!;
+    // only the messages below: nothing sent from Orbit to them
+    await db.outbound.where('personId').equals(p.id).delete();
+    await db.people.update(p.id, { primaryEmail: 'sam@example.com', emails: ['sam@example.com'] });
+    const now = spec.now.getTime();
+    const at = (h: number) => new Date(now - h * 3_600_000).toISOString();
+    const msg = (id: string, direction: 'inbound' | 'outbound', h: number, body: string) => ({
+      id,
+      userId: b.user.id,
+      threadId: 't-reply',
+      externalMessageId: id,
+      direction,
+      fromEmail: direction === 'inbound' ? 'sam@example.com' : 'me@example.com',
+      toEmails: [],
+      ccEmails: [],
+      fromPersonId: direction === 'inbound' ? p.id : undefined,
+      sentAt: at(h),
+      bodyText: body,
+      headers: {},
+      isAutomated: false,
+    });
+    await db.messages.bulkPut([
+      msg('m-out', 'outbound', 30, 'Would love to hear how you got into product.'),
+      msg('m-in', 'inbound', 5, 'Happy to chat! Does Thursday work?'),
+    ]);
+    const waiting = await unansweredReplies(b.user.id, new Date());
+    expect(waiting.map((r) => r.personId)).toEqual([p.id]);
+    // once the student writes back, they are no longer waiting
+    await db.messages.put(msg('m-out2', 'outbound', 1, 'Thursday works.'));
+    expect(await unansweredReplies(b.user.id, new Date())).toEqual([]);
+    await db.messages.delete('m-out2');
+    // a message from someone the student never wrote to is not a reply
+    await db.messages.delete('m-out');
+    expect(await unansweredReplies(b.user.id, new Date())).toEqual([]);
+    await db.messages.put(msg('m-out', 'outbound', 30, 'Would love to hear how you got into product.'));
+
     const { unmount } = await mount(b.user);
     try {
       await act(async () => openMorningBrief());
       await until(() => !!q(document, 'morning-brief'), 'the brief');
-      await click(q(document, 'morning-next')!);
-      await click(q(document, 'morning-action-yes')!);
-      await until(() => !!q(document, 'morning-undo'), 'Undo');
-      const ev = b.stageEvents.find((e) => e.id === card.payload.stageEventId)!;
-      expect((await db.stageEvents.get(ev.id))?.status).toBe('confirmed');
-      expect((await db.chats.get(ev.chatId))?.stage).toBe(ev.toStage);
-      expect(q(document, 'morning-last')?.textContent).toMatch(/^Moved /);
-      await click(q(document, 'morning-undo')!);
-      await until(() => !q(document, 'morning-undo'), 'Undo to finish');
-      expect((await db.stageEvents.get(ev.id))?.status).toBe('proposed');
-      expect((await db.chats.get(ev.chatId))?.stage).toBe('outreach_sent');
-      expect((await db.suggestions.get(card.id))?.status).toBe('pending');
-      // back on the question, with its buttons again
-      expect(q(document, 'morning-count')?.textContent).toMatch(/^Decision 1 of/);
-      expect(q(document, 'morning-action-yes')).not.toBeNull();
+      const dialog = q(document, 'morning-brief')!;
+      while (dialog.getAttribute('data-step') !== 'replies' && dialog.getAttribute('data-step') !== 'done')
+        await click(q(dialog, 'morning-next')!);
+      expect(dialog.getAttribute('data-step')).toBe('replies');
+      const row = q(dialog, 'morning-reply')!;
+      expect(q(row, 'morning-reply-theirs')?.textContent).toContain('Does Thursday work?');
+      await until(
+        () => !!q(row, 'morning-reply-composer') || row.dataset.phase === 'none',
+        'the answer Orbit writes',
+      );
+      expect(row.dataset.phase).toBe('ready');
     } finally {
       unmount();
       vi.useRealTimers();
