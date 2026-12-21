@@ -19,7 +19,17 @@ let userId: string;
 const settle = async (n = 25) => {
   for (let i = 0; i < n; i++) await act(() => new Promise((r) => setTimeout(r, 8)));
 };
-const q = (sel: string) => host.querySelector<HTMLElement>(sel);
+// the Edit profile sheet is drawn at the top of the page, outside the host
+const q = (sel: string) => document.querySelector<HTMLElement>(sel);
+
+/** The profile page, then its Edit profile sheet. */
+async function openEdit() {
+  await settle(10);
+  const edit = q('[data-testid="profile-edit"]');
+  expect(edit).not.toBeNull();
+  await act(async () => edit!.click());
+  await settle(5);
+}
 
 /** The app shell only draws a page once the student is read; so does this. */
 function Ready({ children }: { children: React.ReactNode }) {
@@ -81,6 +91,7 @@ afterEach(() => {
 describe('Settings, Profile in a browser-only Orbit', () => {
   it('has no row about texts and email, which nothing could send from a browser', async () => {
     await mount('/settings/profile');
+    await openEdit();
     expect(q('[data-testid="profile-name"]')).not.toBeNull();
     expect(q('[data-testid="settings-phone"]')).toBeNull();
     expect(host.textContent).not.toMatch(/Texts and email when Orbit is ready/);
@@ -89,6 +100,7 @@ describe('Settings, Profile in a browser-only Orbit', () => {
 
   it('keeps the name to 60 characters, with a counter once it gets long', async () => {
     await mount('/settings/profile');
+    await openEdit();
     const name = q('[data-testid="profile-name"]') as HTMLInputElement;
     expect(name.maxLength).toBe(60);
     expect(q('[data-testid="profile-name-count"]')).toBeNull();
@@ -100,6 +112,7 @@ describe('Settings, Profile in a browser-only Orbit', () => {
 
   it('refuses a link as a name, says so, and keeps the last good name', async () => {
     await mount('/settings/profile');
+    await openEdit();
     const name = q('[data-testid="profile-name"]') as HTMLInputElement;
     await type(name, 'https://www.linkedin.com/in/alex-rivera');
     expect(q('[data-testid="profile-name-error"]')?.textContent).toBe(
@@ -109,6 +122,69 @@ describe('Settings, Profile in a browser-only Orbit', () => {
     // long enough for the autosave pause to have passed
     await settle(60);
     expect((await db.users.get(userId))?.fullName).toBe('Alex Rivera');
+  });
+});
+
+describe('Settings, Profile page', () => {
+  it('shows who the student is and their numbers, with the form one click away', async () => {
+    await mount('/settings/profile');
+    await settle(20);
+    expect(q('[data-testid="profile-page"]')).not.toBeNull();
+    expect(q('[data-testid="profile-name-heading"]')?.textContent).toBe('Alex Rivera');
+    expect(q('[data-testid="profile-level"]')?.textContent).toMatch(/^Level 1 · Comet/);
+    expect(q('[data-testid="stat-people"]')?.textContent).toMatch(/^0People in your orbit/);
+    expect(q('[data-testid="stat-reply"]')?.textContent).toMatch(/Not yet/);
+    // nothing earned yet: every medal is a locked outline, and the hidden ones say so
+    expect(q('[data-testid="medal-count"]')?.textContent).toMatch(/^0 of \d+ earned$/);
+    expect(q('[data-testid="medal-same_day"]')?.textContent).toMatch(/\?Hidden/);
+    expect(q('[data-testid="profile-name"]')).toBeNull();
+  });
+
+  it('saves a change made in the Edit profile sheet, and the page shows it', async () => {
+    await mount('/settings/profile');
+    await openEdit();
+    expect(q('[data-testid="profile-sheet-title"]')?.textContent).toBe('Edit profile');
+    await type(q('[data-testid="profile-name"]') as HTMLInputElement, 'Alex Rivera-Kim');
+    await settle(80);
+    expect((await db.users.get(userId))?.fullName).toBe('Alex Rivera-Kim');
+    await act(async () => q('[data-testid="profile-sheet-close"]')!.click());
+    await settle(5);
+    expect(q('[data-testid="profile-sheet"]')).toBeNull();
+    expect(q('[data-testid="profile-name-heading"]')?.textContent).toBe('Alex Rivera-Kim');
+  });
+
+  it('opens the sheet on the field a chat link names', async () => {
+    // the page scrolls the field into view; this test browser has no scrolling
+    Element.prototype.scrollIntoView ??= () => undefined;
+    await mount('/settings/profile#school');
+    await settle(20);
+    expect(q('[data-testid="profile-sheet"]')).not.toBeNull();
+    expect(q('#profile-school')).not.toBeNull();
+  });
+
+  it('marks a big moment as self-reported, then pins it to the trophy case', async () => {
+    await mount('/settings/profile');
+    await settle(20);
+    await act(async () => q('[data-testid="medal-got_referral"]')!.click());
+    await settle(3);
+    expect(q('[data-testid="self-reported"]')?.textContent).toBe('Self-reported');
+    await act(async () => q('[data-testid="moment-save"]')!.click());
+    await settle(10);
+    expect(q('[data-testid="medal-got_referral"] [data-earned]')?.getAttribute('data-earned')).toBe('true');
+    await act(async () => q('[data-testid="medal-pin"]')!.click());
+    await settle(10);
+    expect(q('[data-testid="pinned-got_referral"]')).not.toBeNull();
+    const marks = await db.profileMarks.where('userId').equals(userId).toArray();
+    expect(
+      marks
+        .filter((m) => !m.deletedAt)
+        .map((m) => m.kind)
+        .sort(),
+    ).toEqual(expect.arrayContaining(['moment', 'pinned']));
+    // taken back: the medal is locked again
+    await act(async () => q('[data-testid="moment-clear"]')!.click());
+    await settle(10);
+    expect(q('[data-testid="medal-got_referral"] [data-earned]')?.getAttribute('data-earned')).toBe('false');
   });
 });
 

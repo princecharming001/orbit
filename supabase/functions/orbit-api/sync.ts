@@ -664,6 +664,24 @@ export const PUSH: Record<string, PushSpec> = {
       dismissedAt: f('dismissed_at', 'timestamptz', tsS),
     },
   },
+  // a Profile page mark (core profile/achievements.ts): a medal first seen earned, a pin, a self-reported moment or an
+  // unlock already shown; taking one back sets deletedAt
+  profile_marks: {
+    table: 'profile_marks',
+    write: 'upsert',
+    key: 'id',
+    required: ['markKey', 'kind'],
+    fields: {
+      tier: f('tier', 'int', z.number().int().min(0).max(3).nullable()),
+      rank: f('rank', 'int', z.number().int().min(1).max(3).nullable()),
+      at: f('at', 'timestamptz', tsS),
+      deletedAt: f('deleted_at', 'timestamptz', tsS.nullable()),
+    },
+    insertOnly: {
+      markKey: f('mark_key', 'text', z.string().trim().min(1).max(80)),
+      kind: f('kind', 'text', z.enum(['earned', 'pinned', 'moment', 'seen'])),
+    },
+  },
 };
 
 class ChangeError extends Error {

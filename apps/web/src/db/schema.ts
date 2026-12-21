@@ -114,6 +114,25 @@ export interface ActionDismissalRow {
 }
 
 /**
+ * A Profile page mark (pages/profile, core profile/achievements.ts) under a medal's key: 'earned' (the day it was first
+ * seen earned, and the tier), 'pinned' (rank 1 to 3 in the trophy case), 'moment' (a self-reported big moment, on the
+ * day the student said) or 'seen' (the unlock toast was shown). Taking one back sets `deletedAt`. Synced to the
+ * account (orbit.profile_marks) through /sync/push and /sync/pull.
+ */
+export interface ProfileMarkRow {
+  id: string;
+  userId: string;
+  markKey: string;
+  kind: 'earned' | 'pinned' | 'moment' | 'seen';
+  tier?: number;
+  rank?: number;
+  at: string;
+  deletedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
  * A thumbs up or down on one chat answer (chat/feedback.ts), with what the answer was about, so Orbit's answers can be
  * improved. One row per conversation and turn (`id` = "<conversationId>:<turnId>"); a signed-in student's also goes to
  * the server (POST /chat/feedback, orbit.chat_feedback), `syncedAt` set once it is there.
@@ -558,6 +577,7 @@ export class OrbitDB extends Dexie {
   userGoals!: EntityTable<Goal, 'id'>;
   tieLabels!: EntityTable<TieLabelRow, 'personId'>;
   actionDismissals!: EntityTable<ActionDismissalRow, 'id'>;
+  profileMarks!: EntityTable<ProfileMarkRow, 'id'>;
   chatFeedback!: EntityTable<ChatFeedbackRow, 'id'>;
   tieScores!: EntityTable<TieScoreRow, 'personId'>;
   dossiers!: EntityTable<Dossier, 'id'>;
@@ -837,6 +857,10 @@ export class OrbitDB extends Dexie {
         }
         if (drop.length) await tx.table('affiliations').bulkDelete(drop);
       });
+    // the Profile page's marks: medals first seen earned, pins, self-reported moments and unlocks already shown
+    this.version(26).stores({
+      profileMarks: 'id, userId, [userId+kind], markKey',
+    });
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field
     // that is there with a bad value is mended: a field the row simply does not have is left alone, so reading

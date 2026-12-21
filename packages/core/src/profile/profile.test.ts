@@ -1,0 +1,472 @@
+import { describe, expect, it } from 'vitest';
+import {
+  achievements,
+  cleanInboxAt,
+  fullCircleAt,
+  levelOf,
+  MEDALS,
+  nextUp,
+  profileSummary,
+  profileXp,
+  xpForLevel,
+} from './achievements';
+import {
+  findReplies,
+  type ProfileInput,
+  type ProfileOutbound,
+  type ProfilePerson,
+  type ProfileTouch,
+  profileStats,
+  sentOutsideOrbit,
+  weeklyStreak,
+  weekStartOf,
+} from './stats';
+
+const NOW = new Date('2026-12-16T15:00:00'); // a Wednesday, local time
+const DAY = 86_400_000;
+const at = (daysAgo: number, hours = 0) =>
+  new Date(NOW.getTime() - daysAgo * DAY + hours * 3_600_000).toISOString();
+
+function base(over: Partial<ProfileInput> = {}): ProfileInput {
+  return {
+    now: NOW,
+    user: { createdAt: at(200), school: 'UC Berkeley' },
+    people: [],
+    chats: [],
+    events: [],
+    outbound: [],
+    touchpoints: [],
+    stageEvents: [],
+    introRequests: [],
+    friendAsksForwarded: 0,
+    targetCompanies: [],
+    weeklyTarget: 4,
+    linkedinConnected: false,
+    gmailConnected: false,
+    goalsWritten: false,
+    resumeOnFile: false,
+    ...over,
+  };
+}
+
+const person = (id: string, o: Partial<ProfilePerson> = {}): ProfilePerson => ({
+  id,
+  name: id,
+  isHuman: true,
+  ...o,
+});
+const sent = (
+  personId: string,
+  daysAgo: number,
+  kind: ProfileOutbound['kind'] = 'first_touch',
+  hours = 0,
+): ProfileOutbound => ({
+  personId,
+  kind,
+  status: 'sent',
+  sentAt: at(daysAgo, hours),
+});
+const touch = (personId: string, kind: ProfileTouch['kind'], daysAgo: number, hours = 0): ProfileTouch => ({
+  personId,
+  kind,
+  occurredAt: at(daysAgo, hours),
+});
+
+const medal = (input: ProfileInput, id: string, moments = {}) => {
+  const m = achievements(input, profileStats(input), moments).find((x) => x.id === id);
+  if (!m) throw new Error(id);
+  return m;
+};
+
+describe('messages written outside Orbit', () => {
+  const touchesOf = (ts: ProfileTouch[]) => {
+    const m = new Map<string, ProfileTouch[]>();
+    for (const t of ts) m.set(t.personId, [...(m.get(t.personId) ?? []), t]);
+    return m;
+  };
+  it('counts a first message from Gmail, a follow-up and a thank-you, and nothing else', () => {
+    const ts = [
+      touch('a', 'email_out', 40),
+      touch('a', 'email_out', 34),
+      touch('a', 'email_in', 33),
+      touch('a', 'email_out', 32),
+      // b wrote first: the student's answer is a conversation, not outreach
+      touch('b', 'email_in', 20),
+      touch('b', 'email_out', 19),
+      // c: a first message two years ago is history, not outreach
+      touch('c', 'linkedin_out', 730),
+      touch('d', 'email_out', 10),
+      touch('d', 'email_in', 9),
+      touch('d', 'email_out', 5, 3),
+    ];
+    const input = base({ chats: [{ id: 'k', personId: 'd', completedAt: at(5) }] });
+    const out = sentOutsideOrbit(input, [], touchesOf(ts));
+    expect(out.map((o) => `${o.personId}:${o.kind}`).sort()).toEqual([
+      'a:bump',
+      'a:outreach',
+      'd:outreach',
+      'd:thank_you',
+    ]);
+  });
+
+  it('does not count a message Orbit sent twice, and the stats see the reply', () => {
+    const ts = [
+      touch('a', 'email_out', 10),
+      touch('a', 'email_in', 9),
+      touch('b', 'email_out', 8),
+      touch('b', 'email_in', 7),
+    ];
+    const orbit = [sent('a', 10)];
+    expect(sentOutsideOrbit(base(), orbit, touchesOf(ts)).map((o) => o.personId)).toEqual(['b']);
+    const stats = profileStats(
+      base({
+        people: [person('a'), person('b'), person('c')],
+        outbound: orbit,
+        touchpoints: [...ts, touch('c', 'email_out', 6)],
+      }),
+    );
+    expect(stats.funnel.reachedOut).toBe(3);
+    expect(stats.funnel.replied).toBe(2);
+    expect(stats.headline.replyRate).toBe(67);
+  });
+});
+
+describe('replies', () => {
+  it('pairs each sent message with the first inbound after it, before the next send and within 30 days', () => {
+    const touches = new Map([
+      ['a', [touch('a', 'email_in', 9), touch('a', 'email_in', 2), touch('a', 'email_out', 9)]],
+      ['b', [touch('b', 'linkedin_in', 1)]],
+    ]);
+    const r = findReplies(
+      [
+        sent('a', 10),
+        sent('a', 5, 'bump'),
+        sent('b', 60), // the reply came 59 days later: not a reply
+        { personId: 'b', kind: 'first_touch', status: 'draft' },
+      ],
+      touches,
+    );
+    expect(r.map((x) => [x.personId, x.kind])).toEqual([
+      ['a', 'first_touch'],
+      ['a', 'bump'],
+    ]);
+  });
+});
+
+describe('headline stats', () => {
+  it('counts the people in orbit, close ties, finished chats, the reply rate and intros, honestly', () => {
+    const input = base({
+      people: [
+        person('a', { tieBand: 'close', tieScore: 85 }),
+        person('b', { tieBand: 'strong', tieScore: 65 }),
+        person('c', { tieBand: 'warm' }),
+        person('hidden', { hiddenAt: at(1), tieBand: 'close' }),
+        person('bot', { isHuman: false }),
+      ],
+      chats: [
+        { id: 'c1', personId: 'a', completedAt: at(3) },
+        { id: 'c2', personId: 'b' },
+      ],
+      outbound: [sent('a', 10), sent('b', 9), sent('c', 8)],
+      touchpoints: [touch('a', 'email_in', 9), touch('c', 'intro_observed', 20)],
+      introRequests: [{ targetPersonId: 'c', status: 'intro_made' }, { status: 'asked' }],
+    });
+    const s = profileStats(input).headline;
+    expect(s).toMatchObject({
+      people: 3,
+      closeTies: 2,
+      chatsDone: 1,
+      firstMessages: 3,
+      replyRate: 33,
+      warmIntros: 1,
+    });
+  });
+
+  it('shows no reply rate under three first messages', () => {
+    const s = profileStats(base({ people: [person('a')], outbound: [sent('a', 2)] })).headline;
+    expect(s.replyRate).toBeUndefined();
+  });
+
+  it('counts the weekly streak against the target, with this week not breaking it', () => {
+    const now = NOW.getTime();
+    const wk = (i: number) => weekStartOf(now - i * 7 * DAY);
+    const weeks = new Map([
+      [wk(1), 4],
+      [wk(2), 5],
+      [wk(3), 4],
+      [wk(4), 1],
+    ]);
+    expect(weeklyStreak(weeks, 4, NOW)).toBe(3);
+    weeks.set(wk(0), 4);
+    expect(weeklyStreak(weeks, 4, NOW)).toBe(4);
+    expect(weeklyStreak(weeks, 0, NOW)).toBe(0);
+  });
+});
+
+describe('attributes, heatmap, funnel, records, makeup', () => {
+  const input = base({
+    people: [
+      person('a', { tieScore: 90, org: 'Stripe', school: 'Stanford University', title: 'Engineer' }),
+      person('b', { tieScore: 40, org: 'Goldman Sachs', title: 'Analyst' }),
+      person('c', { org: 'Stripe' }),
+    ],
+    chats: [{ id: 'c1', personId: 'a', completedAt: at(60) }],
+    outbound: [sent('a', 100), sent('b', 20), sent('c', 3), sent('a', 59, 'thank_you')],
+    touchpoints: [
+      touch('a', 'email_out', 100),
+      touch('a', 'email_in', 100, 2),
+      touch('a', 'email_in', 10),
+      touch('b', 'linkedin_out', 20),
+    ],
+  });
+  const s = profileStats(input);
+
+  it('keeps every attribute between 0 and 100', () => {
+    for (const v of Object.values(s.attributes)) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(100);
+    }
+    expect(s.attributes.charm).toBe(33);
+    // one call, one thank-you: follow-through is mostly there
+    expect(s.attributes.followThrough).toBeGreaterThanOrEqual(70);
+  });
+
+  it('lays out 364 days ending today and counts messages and meetings', () => {
+    expect(s.heatmap).toHaveLength(364);
+    expect(s.heatmap.reduce((a, d) => a + d.count, 0)).toBe(4);
+  });
+
+  it('builds the funnel and the records', () => {
+    expect(s.funnel).toEqual({ reachedOut: 3, replied: 1, met: 1, keptInTouch: 1 });
+    expect(s.records.fastestReplyMin).toBe(120);
+    expect(s.records.longestRelationship).toMatchObject({ personId: 'a', days: 90 });
+    expect(s.records.mostChatsInMonth?.count).toBe(1);
+  });
+
+  it('names the companies, schools and kinds of firm', () => {
+    expect(s.makeup.companies[0]).toEqual({ name: 'Stripe', count: 2 });
+    expect(s.makeup.schools).toEqual([{ name: 'Stanford University', count: 1 }]);
+    expect(s.makeup.firmKinds.map((k) => k.kind)).toContain('bank');
+    expect(s.makeup.distinctCompanies).toBe(2);
+  });
+});
+
+describe('medals', () => {
+  it('getting started', () => {
+    const input = base({
+      linkedinConnected: true,
+      gmailConnected: false,
+      goalsWritten: true,
+      resumeOnFile: true,
+    });
+    expect(medal(input, 'lift_off')).toMatchObject({ earned: false, progress: 0.5 });
+    expect(medal({ ...input, gmailConnected: true }, 'lift_off').earned).toBe(true);
+    expect(medal(input, 'mission_set').earned).toBe(true);
+    expect(medal(input, 'know_thyself').earned).toBe(true);
+    expect(medal(input, 'first_contact').earned).toBe(false);
+    expect(medal(base({ outbound: [sent('a', 1)] }), 'first_contact').earned).toBe(true);
+  });
+
+  it('Heard back climbs bronze, silver, gold on replies, not sends', () => {
+    const people = Array.from({ length: 30 }, (_, i) => person(`p${i}`));
+    const outbound = people.map((p, i) => sent(p.id, 40 - i));
+    const replies = people.slice(0, 5).map((p, i) => touch(p.id, 'email_in', 39 - i));
+    const m = medal(base({ people, outbound, touchpoints: replies }), 'heard_back');
+    expect(m).toMatchObject({ earned: true, tier: 'bronze', have: 5, need: 25 });
+    // thirty sends and no replies: nothing
+    expect(medal(base({ people, outbound }), 'heard_back')).toMatchObject({ earned: false, have: 0 });
+  });
+
+  it('Sharpshooter needs 20 first messages at a 40% reply rate', () => {
+    const people = Array.from({ length: 20 }, (_, i) => person(`p${i}`));
+    const outbound = people.map((p) => sent(p.id, 30));
+    const ins = people.slice(0, 8).map((p) => touch(p.id, 'linkedin_in', 29));
+    expect(medal(base({ people, outbound, touchpoints: ins }), 'sharpshooter').earned).toBe(true);
+    expect(medal(base({ people, outbound, touchpoints: ins.slice(0, 7) }), 'sharpshooter').earned).toBe(
+      false,
+    );
+  });
+
+  it('The bump, Cold to warm, Target acquired, Same day', () => {
+    const input = base({
+      people: [person('a', { org: 'Ramp' }), person('b')],
+      outbound: [sent('a', 10), sent('a', 6, 'bump'), sent('b', 3)],
+      touchpoints: [touch('a', 'email_in', 5), touch('b', 'email_out', 50), touch('b', 'email_in', 3, 0.5)],
+      targetCompanies: [{ name: 'Ramp', status: 'applied' }],
+    });
+    expect(medal(input, 'the_bump').earned).toBe(true);
+    // a never talked to before; b had an email 50 days ago
+    expect(medal(input, 'cold_to_warm').earned).toBe(true);
+    expect(medal(input, 'target_acquired').earned).toBe(true);
+    expect(medal(input, 'same_day').earned).toBe(true);
+    const warmOnly = base({
+      people: [person('b')],
+      outbound: [sent('b', 3)],
+      // b wrote to the student first, 50 days ago: never cold
+      touchpoints: [touch('b', 'email_in', 50), touch('b', 'email_in', 2)],
+    });
+    expect(medal(warmOnly, 'cold_to_warm').earned).toBe(false);
+    expect(medal(warmOnly, 'same_day').earned).toBe(false);
+  });
+
+  it('coffee chats: First coffee, Regular, Full calendar, Gracious, Inside track', () => {
+    const chats = Array.from({ length: 5 }, (_, i) => ({
+      id: `c${i}`,
+      personId: `p${i}`,
+      completedAt: at(30 - i),
+    }));
+    const people = chats.map((c, i) => person(c.personId, { org: i === 0 ? 'Ramp' : 'Other' }));
+    const input = base({
+      people,
+      chats,
+      events: [
+        { startAt: at(10), status: 'confirmed', isCoffeeChat: true },
+        { startAt: at(10, 2), status: 'confirmed', isCoffeeChat: true },
+        { startAt: at(10, 4), status: 'cancelled', isCoffeeChat: true },
+      ],
+      outbound: [sent('p0', 30, 'thank_you', 5)],
+      targetCompanies: [{ name: 'Ramp', status: 'interviewing' }],
+    });
+    expect(medal(input, 'first_coffee').earned).toBe(true);
+    expect(medal(input, 'regular')).toMatchObject({ tier: 'bronze', have: 5 });
+    expect(medal(input, 'full_calendar')).toMatchObject({ earned: false, have: 2, need: 3 });
+    expect(medal(input, 'gracious').earned).toBe(true);
+    expect(medal(input, 'inside_track').earned).toBe(true);
+    expect(medal({ ...input, targetCompanies: [] }, 'inside_track').earned).toBe(false);
+  });
+
+  it('relationships: Inner circle, Rekindled, Long game, Bridge, Connector, Wide orbit', () => {
+    const people = Array.from({ length: 26 }, (_, i) =>
+      person(`p${i}`, { org: `Co ${i}`, tieBand: i < 5 ? 'close' : 'faint' }),
+    );
+    const input = base({
+      people,
+      outbound: [sent('p1', 5), sent('p2', 1, 'forward_intro')],
+      touchpoints: [
+        touch('p1', 'email_out', 400),
+        touch('p1', 'email_in', 4),
+        touch('p3', 'email_out', 120),
+        touch('p3', 'email_in', 10),
+        touch('p4', 'intro_observed', 30),
+      ],
+    });
+    expect(medal(input, 'inner_circle')).toMatchObject({ tier: 'bronze' });
+    expect(medal(input, 'rekindled').earned).toBe(true);
+    expect(medal(input, 'long_game').earned).toBe(true);
+    expect(medal(input, 'bridge').earned).toBe(true);
+    expect(medal(input, 'connector').earned).toBe(true);
+    expect(medal(input, 'wide_orbit').earned).toBe(true);
+    expect(medal(base({ people: people.slice(0, 3) }), 'wide_orbit')).toMatchObject({ have: 3, need: 25 });
+  });
+
+  it('consistency: Streak (capped at the target), Steady hand, Clean inbox', () => {
+    const people = Array.from({ length: 30 }, (_, i) => person(`p${i}`));
+    // 4 first messages in each of the last 4 weeks
+    const outbound = people.slice(0, 16).map((p, i) => sent(p.id, 7 * (Math.floor(i / 4) + 1)));
+    expect(medal(base({ people, outbound }), 'streak')).toMatchObject({ tier: 'bronze', have: 4 });
+    // 30 sends in one week do not make a streak
+    const burst = people.map((p) => sent(p.id, 8));
+    expect(medal(base({ people, outbound: burst }), 'streak').earned).toBe(false);
+
+    const engaged = Array.from({ length: 8 }, (_, i) => touch('p0', 'email_in', 7 * (i + 1)));
+    expect(medal(base({ people, touchpoints: engaged }), 'steady_hand').earned).toBe(true);
+
+    const answered = [0, 2, 5].flatMap((d) => [
+      touch(`p${d}`, 'email_in', 20 - d),
+      touch(`p${d}`, 'email_out', 20 - d, 3),
+    ]);
+    expect(cleanInboxAt(base({ people, touchpoints: answered }))).toBeDefined();
+    const oneMissed = [...answered, touch('p9', 'email_in', 17)];
+    expect(cleanInboxAt(base({ people, touchpoints: oneMissed }))).toBeUndefined();
+  });
+
+  it('moments are the student’s own marks', () => {
+    expect(medal(base(), 'signed_offer').earned).toBe(false);
+    expect(medal(base(), 'signed_offer', { signed_offer: at(1) })).toMatchObject({ earned: true });
+  });
+
+  it('hidden: Full circle and Home team', () => {
+    const input = base({
+      stageEvents: [
+        { chatId: 'x', toStage: 'no_response', status: 'applied', createdAt: at(60) },
+        { chatId: 'x', toStage: 'replied', status: 'applied', createdAt: at(20) },
+        { chatId: 'y', toStage: 'declined', status: 'applied', createdAt: at(10) },
+        { chatId: 'y', toStage: 'replied', status: 'rejected', createdAt: at(5) },
+      ],
+    });
+    expect(fullCircleAt(input)).toBe(Date.parse(at(20)));
+    const people = Array.from({ length: 10 }, (_, i) =>
+      person(`a${i}`, { school: 'University of California, Berkeley' }),
+    );
+    const chats = people.map((p, i) => ({ id: `c${i}`, personId: p.id, completedAt: at(50 - i) }));
+    expect(medal(base({ people, chats }), 'home_team').earned).toBe(true);
+    expect(medal(base({ people, chats: chats.slice(0, 9) }), 'home_team')).toMatchObject({
+      have: 9,
+      need: 10,
+    });
+  });
+
+  it('every medal is computed, once', () => {
+    const ids = achievements(base(), profileStats(base())).map((m) => m.id);
+    expect(ids.sort()).toEqual(MEDALS.map((m) => m.id).sort());
+  });
+});
+
+describe('XP and levels', () => {
+  it('levels follow the curve and tiers change every ten levels', () => {
+    expect(xpForLevel(1)).toBe(0);
+    expect(xpForLevel(2)).toBe(100);
+    expect(xpForLevel(3)).toBe(250);
+    expect(levelOf(0)).toMatchObject({ level: 1, tier: 'Comet', into: 0, span: 100 });
+    expect(levelOf(260)).toMatchObject({ level: 3, into: 10 });
+    expect(levelOf(xpForLevel(11)).tier).toBe('Satellite');
+    expect(levelOf(xpForLevel(41)).tier).toBe('Star');
+    expect(levelOf(10_000_000).level).toBe(50);
+  });
+
+  it('sends give XP only up to the weekly target', () => {
+    const people = Array.from({ length: 40 }, (_, i) => person(`p${i}`));
+    const burst = base({ people, outbound: people.map((p) => sent(p.id, 8)) });
+    const steady = base({ people, outbound: people.slice(0, 4).map((p) => sent(p.id, 8)) });
+    const s1 = profileStats(burst);
+    const s2 = profileStats(steady);
+    const xpOf = (i: ProfileInput, s: ReturnType<typeof profileStats>) =>
+      profileXp(
+        i,
+        s,
+        achievements(i, s).filter((m) => m.id !== 'first_contact'),
+      );
+    expect(xpOf(burst, s1)).toBe(xpOf(steady, s2));
+  });
+
+  it('next up lists the nearest medals, never hidden or self-reported ones', () => {
+    const input = base({ linkedinConnected: true });
+    const s = profileStats(input);
+    const next = nextUp(achievements(input, s));
+    expect(next).toHaveLength(3);
+    expect(next[0]!.id).toBe('lift_off');
+    for (const m of next)
+      expect(['full_circle', 'same_day', 'home_team', 'signed_offer']).not.toContain(m.id);
+    expect(profileSummary(input, s).level.level).toBe(1);
+  });
+
+  it('stays fast on a founder-sized network', () => {
+    const people = Array.from({ length: 7600 }, (_, i) =>
+      person(`p${i}`, {
+        org: `Co ${i % 900}`,
+        tieScore: i % 100,
+        tieBand: i % 10 === 0 ? 'strong' : 'faint',
+      }),
+    );
+    const touchpoints = people.flatMap((p, i) =>
+      i % 3 ? [] : [touch(p.id, 'email_out', (i % 300) + 2), touch(p.id, 'email_in', (i % 300) + 1)],
+    );
+    const outbound = people.slice(0, 600).map((p, i) => sent(p.id, (i % 300) + 2));
+    const input = base({ people, touchpoints, outbound });
+    const t0 = performance.now();
+    const s = profileStats(input);
+    profileSummary(input, s);
+    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(s.headline.people).toBe(7600);
+  });
+});

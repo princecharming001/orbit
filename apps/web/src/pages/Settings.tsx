@@ -155,6 +155,7 @@ import {
   Button,
   ButtonLink,
   cx,
+  Drawer,
   FunctionPicker,
   Input,
   Label,
@@ -171,6 +172,7 @@ import {
 } from '../ui';
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
+import { ProfilePage } from './profile/ProfilePage';
 import { AiSettings } from './settings/AiSettings';
 import { CostsSection } from './settings/Costs';
 import { LaunchSection, useIsOwner } from './settings/Launch';
@@ -388,7 +390,7 @@ export function SettingsPage() {
         </nav>
         <div className="settings-flat min-w-0 @container max-w-[760px]" key={section}>
           <div className="page-in">
-            {section === 'profile' && <Profile />}
+            {section === 'profile' && <ProfileSection />}
             {section === 'goals' && <Goals />}
             {section === 'limits' && <SendingLimits />}
             {section === 'integrations' && <Integrations />}
@@ -457,6 +459,41 @@ function SaveState({
   );
 }
 
+/**
+ * Settings → Profile: the profile page (pages/profile), with the form that edits it in an "Edit profile" sheet. A link
+ * from the chat to one field (/settings/profile#school) opens the sheet, so the field is there to scroll to.
+ */
+function ProfileSection() {
+  const { hash } = useLocation();
+  const nav = useNavigate();
+  const wantsField = () => {
+    const spot = settingById(decodeURIComponent(hash.replace(/^#/, '')));
+    return spot?.section === 'profile' && !!spot.target;
+  };
+  const [editing, setEditing] = useState(wantsField);
+  useEffect(() => {
+    if (wantsField()) setEditing(true);
+  }, [hash]);
+  return (
+    <>
+      <ProfilePage onEdit={() => setEditing(true)} />
+      <Drawer
+        open={editing}
+        onClose={() => {
+          setEditing(false);
+          if (hash) nav({ hash: '' }, { replace: true });
+        }}
+        title="Edit profile"
+        width={640}
+        testId="profile-sheet"
+      >
+        <Profile />
+      </Drawer>
+    </>
+  );
+}
+
+/** The profile form, unchanged, in the Edit profile sheet: it saves as the student types. */
 function Profile() {
   const user = useSession().user!;
   const [f, setF] = useState<ProfileForm>(() => ({
@@ -546,12 +583,10 @@ function Profile() {
   }, [f.school]);
   return (
     <>
-      <SettingsHeader
-        title="Profile"
-        aside={
-          <SaveState state={state} held={nameMissing ? 'Add your name to save.' : 'Fix your name to save.'} />
-        }
-      />
+      {/* the sheet's title says what this is; how saving stands sits at its top */}
+      <div className="-mt-2 mb-4 flex justify-end">
+        <SaveState state={state} held={nameMissing ? 'Add your name to save.' : 'Fix your name to save.'} />
+      </div>
       <SettingsStack>
         <SettingsCard title="You">
           <CardFields>

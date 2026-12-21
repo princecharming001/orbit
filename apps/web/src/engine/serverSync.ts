@@ -93,6 +93,8 @@ export const PULL_TARGETS: { table: string; dexie: string }[] = [
   { table: 'warmups', dexie: 'warmups' },
   // the next actions put away from the suggestion strip on Drafts (engine/nextActions.ts)
   { table: 'action_dismissals', dexie: 'actionDismissals' },
+  // the Profile page's marks: medals first seen earned, pins, self-reported moments, unlocks already shown
+  { table: 'profile_marks', dexie: 'profileMarks' },
 ];
 const DEXIE_OF = new Map(PULL_TARGETS.map((t) => [t.table, t.dexie]));
 
@@ -109,6 +111,7 @@ const PUSH_ORDER = [
   'draft_edits',
   'memories',
   'action_dismissals',
+  'profile_marks',
 ];
 
 const CURSOR_KEY = 'serverSync.cursor';
@@ -814,6 +817,8 @@ const OUTBOX_SOURCES: { dexie: string; table: string; key?: 'personId' | 'resume
   { dexie: 'draftEdits', table: 'draft_edits' },
   // a next action put away from the suggestion strip, and its Undo (deletedAt)
   { dexie: 'actionDismissals', table: 'action_dismissals' },
+  // a Profile page mark, and taking one back (deletedAt)
+  { dexie: 'profileMarks', table: 'profile_marks' },
 ];
 
 /** Whether a write to this row should go to the server: account mode, signed in, and the student's own row. */
@@ -1126,6 +1131,23 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
           personId: ref(d.personId),
           dismissedAt: d.dismissedAt,
           deletedAt: d.deletedAt ?? null,
+        },
+      };
+    }
+    case 'profile_marks': {
+      const m = await db.profileMarks.get(entry.id);
+      if (!m) return undefined;
+      return {
+        table: 'profile_marks',
+        op: 'upsert',
+        id: sid,
+        row: {
+          markKey: m.markKey,
+          kind: m.kind,
+          tier: m.tier ?? null,
+          rank: m.rank ?? null,
+          at: m.at,
+          deletedAt: m.deletedAt ?? null,
         },
       };
     }
@@ -1487,6 +1509,8 @@ export async function describeChange(e: Pick<OutboxRow, 'table' | 'id' | 'op'>):
       const d = await db.actionDismissals.get(e.id);
       return about('a suggestion you put away', 'for', await nameOf(d?.personId));
     }
+    case 'profile_marks':
+      return 'a medal on your profile';
     case 'uploads':
       return 'your resume';
     case 'goals':

@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { loadDemo, openDrafts, prep, prepDeckTo } from './helpers';
+import { loadDemo, openDrafts, openProfileForm, prep, prepDeckTo } from './helpers';
 
 /**
  * Times a student reads or sends (audit F-6). A message or Prep never prints a zone abbreviation ("UTC", "EST"), the
@@ -24,7 +24,7 @@ async function timesShown(page: Page) {
 }
 
 async function zoneInSettings(page: Page) {
-  await page.goto('settings/profile');
+  await openProfileForm(page);
   const select = page.locator('[data-testid="zone-picker"] select');
   await expect(select).toBeVisible();
   return {

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFakeApi } from './fakeApi';
-import { prep } from './helpers';
+import { openProfileForm, prep } from './helpers';
 
 /**
  * Plan 40: setup asks for a phone number to text when Orbit is ready, with the country in the field, and Settings,
@@ -56,7 +56,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
     // the account's server holds the number: it is what sends the text
     expect(api.state.notify).toMatchObject({ phone: '+14155550123', country: 'US', smsOn: true });
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     const row = page.getByTestId('settings-phone');
     await expect(row.getByTestId('phone-input')).toHaveValue('(415) 555-0123');
     await expect(row.getByTestId('phone-country')).toHaveAttribute('data-country', 'US');
@@ -69,6 +69,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await row.getByTestId('phone-input').blur();
     await expect(row.getByTestId('settings-phone-state')).toHaveText('Saved');
     await page.reload();
+    await page.getByTestId('profile-edit').click();
     await expect(page.getByTestId('settings-phone').getByTestId('phone-country')).toHaveAttribute(
       'data-country',
       'GB',
@@ -82,7 +83,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(page.getByTestId('ob-ready')).toBeVisible();
     await page.getByRole('button', { name: /open orbit/i }).click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     const row = page.getByTestId('settings-phone');
     await expect(row.getByTestId('phone-input')).toHaveValue('');
     await expect(row.getByTestId('settings-phone-sms-on')).toBeDisabled();
@@ -120,7 +121,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(page.getByTestId('ob-ready')).not.toContainText(/text you|email you/i);
     await page.getByRole('button', { name: /open orbit/i }).click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     // nothing can be sent from a browser alone, so Settings does not offer a phone number or a text at all
     await expect(page.getByTestId('settings-phone')).toHaveCount(0);
     await expect(page.getByTestId('phone-input')).toHaveCount(0);

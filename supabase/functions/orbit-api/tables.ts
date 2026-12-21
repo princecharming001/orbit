@@ -325,6 +325,15 @@ export const PULL_TABLES: PullTable[] = [
     deletedWhen: 't.deleted_at is not null',
     omit: ['deleted_at'],
   },
+  // the Profile page's marks (core profile/achievements.ts): medals first seen earned, pins, self-reported moments and
+  // unlocks already shown; taking one back sets deleted_at, which reaches the browser as a deletion
+  {
+    table: 'profile_marks',
+    key: 'id',
+    cursor: 'updated_at',
+    deletedWhen: 't.deleted_at is not null',
+    omit: ['deleted_at'],
+  },
 ];
 
 export const PULL_BY_NAME = new Map(PULL_TABLES.map((t) => [t.table, t]));

@@ -51,6 +51,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { LinkedInAutoSync } from './LinkedInAutoSync';
 import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { Logo } from './Logo';
+import { useMedalWatch, useUnseenMedals } from './MedalWatch';
 import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
 import { MorningBrief } from './MorningBrief';
 import { MorningDock } from './MorningDock';
@@ -420,6 +421,19 @@ export function AppShell() {
       {pending}
     </span>
   );
+  // a medal earned and not looked at yet: a small dot on Settings, where the Profile page is
+  useMedalWatch(userId ?? undefined);
+  const unseenMedals = useUnseenMedals(userId ?? undefined);
+  const medalDot = unseenMedals > 0 && (
+    <span
+      className={cx(
+        'rounded-full bg-ember',
+        expanded ? 'ml-auto h-1.5 w-1.5' : 'absolute top-2 right-2 h-1.5 w-1.5',
+      )}
+      title={`${unseenMedals} new ${unseenMedals === 1 ? 'medal' : 'medals'} on your profile`}
+      data-testid="medal-dot"
+    />
+  );
   const chatsBadge = chatsToday > 0 && (
     <span
       className={cx(
@@ -579,7 +593,7 @@ export function AppShell() {
           <GetStarted compact={!expanded} />
           <ReadinessChip compact={!expanded} className={expanded ? 'mb-0.5' : undefined} />
           <ActivityLine compact={!expanded} className={expanded ? 'mb-1' : undefined} />
-          {railLink('/settings', 'Settings', Settings)}
+          {railLink('/settings', 'Settings', Settings, medalDot)}
           {user && <AccountMenu user={user} gmail={gmail} expanded={expanded} />}
         </div>
       </aside>

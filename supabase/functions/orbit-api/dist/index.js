@@ -33250,6 +33250,15 @@ var PULL_TABLES = [
     cursor: "updated_at",
     deletedWhen: "t.deleted_at is not null",
     omit: ["deleted_at"]
+  },
+  // the Profile page's marks (core profile/achievements.ts): medals first seen earned, pins, self-reported moments and
+  // unlocks already shown; taking one back sets deleted_at, which reaches the browser as a deletion
+  {
+    table: "profile_marks",
+    key: "id",
+    cursor: "updated_at",
+    deletedWhen: "t.deleted_at is not null",
+    omit: ["deleted_at"]
   }
 ];
 var PULL_BY_NAME = new Map(PULL_TABLES.map((t) => [t.table, t]));
@@ -52163,6 +52172,24 @@ var PUSH = {
       // the person it was for: theirs, or left out (a person only the browser knows yet) rather than refusing the row
       personId: lenient(f("person_id", "uuid", uuidS.nullable(), "people")),
       dismissedAt: f("dismissed_at", "timestamptz", tsS)
+    }
+  },
+  // a Profile page mark (core profile/achievements.ts): a medal first seen earned, a pin, a self-reported moment or an
+  // unlock already shown; taking one back sets deletedAt
+  profile_marks: {
+    table: "profile_marks",
+    write: "upsert",
+    key: "id",
+    required: ["markKey", "kind"],
+    fields: {
+      tier: f("tier", "int", z12.number().int().min(0).max(3).nullable()),
+      rank: f("rank", "int", z12.number().int().min(1).max(3).nullable()),
+      at: f("at", "timestamptz", tsS),
+      deletedAt: f("deleted_at", "timestamptz", tsS.nullable())
+    },
+    insertOnly: {
+      markKey: f("mark_key", "text", z12.string().trim().min(1).max(80)),
+      kind: f("kind", "text", z12.enum(["earned", "pinned", "moment", "seen"]))
     }
   }
 };

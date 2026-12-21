@@ -1,0 +1,567 @@
+/**
+ * The Profile page's numbers, from the student's own rows and nothing else: one pure function (`profileStats`) so the
+ * page only renders, the numbers are tested here, and sharing a profile later reads the same output.
+ *
+ * Honesty rules (the page never shows a number Orbit cannot back up):
+ * - A message counts as sent only at status 'sent' with a `sentAt`. A reply is an inbound LinkedIn message or email
+ *   from that person after a sent message, within REPLY_WINDOW_DAYS and before the next message the student sent.
+ * - Anything that counts sends is capped at the weekly target (the weekly streak, Hustle, the XP for first messages):
+ *   Orbit rewards replies, meetings and follow-through, never volume.
+ * - The weekly target's history is not stored, so past weeks are judged against today's target.
+ */
+import { FIRST_TOUCH_KINDS } from '../drafts/compose';
+import type { FirmKind } from '../drafts/sector';
+import { firmKindOf, sectorOf } from '../drafts/sector';
+import { orgKey } from '../search/companies';
+import type { MessageKind, TouchpointKind } from '../types';
+
+const DAY = 86_400_000;
+/** How long after a sent message an inbound one still counts as its reply. */
+export const REPLY_WINDOW_DAYS = 30;
+/** A reply rate needs this many first messages before it means anything. */
+export const REPLY_RATE_MIN_SENT = 3;
+
+// ---- input ------------------------------------------------------------------------------------------------------
+
+export interface ProfilePerson {
+  id: string;
+  name?: string;
+  isHuman: boolean;
+  hiddenAt?: string;
+  tieScore?: number;
+  tieBand?: string;
+  title?: string;
+  org?: string;
+  industry?: string;
+  school?: string;
+  isAlumni?: boolean;
+  firstSeenAt?: string;
+}
+
+export interface ProfileChat {
+  id: string;
+  personId: string;
+  completedAt?: string;
+}
+
+export interface ProfileEvent {
+  startAt: string;
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  isCoffeeChat?: boolean;
+  chatId?: string;
+}
+
+export interface ProfileOutbound {
+  personId: string;
+  kind: MessageKind;
+  status: string;
+  sentAt?: string;
+}
+
+export interface ProfileTouch {
+  personId: string;
+  kind: TouchpointKind;
+  occurredAt: string;
+}
+
+export interface ProfileStageEvent {
+  chatId: string;
+  toStage: string;
+  status: 'applied' | 'proposed' | 'confirmed' | 'rejected';
+  createdAt: string;
+}
+
+export interface ProfileIntroRequest {
+  targetPersonId?: string;
+  status?: string;
+  outcomeAt?: string;
+  askedAt?: string;
+}
+
+export interface ProfileInput {
+  now: Date;
+  user: { createdAt?: string; school?: string };
+  people: ProfilePerson[];
+  chats: ProfileChat[];
+  events: ProfileEvent[];
+  outbound: ProfileOutbound[];
+  touchpoints: ProfileTouch[];
+  stageEvents: ProfileStageEvent[];
+  introRequests: ProfileIntroRequest[];
+  /** account mode: asks from friends the student forwarded */
+  friendAsksForwarded: number;
+  targetCompanies: { name: string; status: string }[];
+  weeklyTarget: number;
+  linkedinConnected: boolean;
+  gmailConnected: boolean;
+  goalsWritten: boolean;
+  resumeOnFile: boolean;
+}
+
+// ---- output -----------------------------------------------------------------------------------------------------
+
+export interface Reply {
+  personId: string;
+  /** when the student's message went */
+  sentAt: number;
+  /** when the reply came */
+  at: number;
+  kind: MessageKind;
+}
+
+export interface HeadlineStats {
+  people: number;
+  closeTies: number;
+  chatsDone: number;
+  /** 0-100, or undefined under REPLY_RATE_MIN_SENT first messages */
+  replyRate?: number;
+  firstMessages: number;
+  weeklyStreak: number;
+  warmIntros: number;
+}
+
+export interface Attributes {
+  reach: number;
+  warmth: number;
+  hustle: number;
+  charm: number;
+  followThrough: number;
+  consistency: number;
+}
+
+export interface Funnel {
+  reachedOut: number;
+  replied: number;
+  met: number;
+  keptInTouch: number;
+}
+
+export interface Records {
+  /** minutes from a sent message to its reply */
+  fastestReplyMin?: number;
+  busiestWeek?: { start: string; count: number };
+  longestRelationship?: { personId: string; name?: string; days: number };
+  mostChatsInMonth?: { month: string; count: number };
+}
+
+export interface Makeup {
+  companies: { name: string; count: number }[];
+  firmKinds: { kind: FirmKind; count: number }[];
+  schools: { name: string; count: number }[];
+  distinctCompanies: number;
+}
+
+export interface ProfileStats {
+  headline: HeadlineStats;
+  attributes: Attributes;
+  /** 364 days ending today, oldest first: activity count per day (local date key YYYY-MM-DD) */
+  heatmap: { day: string; count: number }[];
+  funnel: Funnel;
+  records: Records;
+  makeup: Makeup;
+  /** derived facts the achievements read */
+  facts: ProfileFacts;
+}
+
+export interface ProfileFacts {
+  replies: Reply[];
+  firstSends: { personId: string; at: number; kind: MessageKind }[];
+  completedChats: { personId: string; at: number }[];
+  /** week starts (local Monday, ms) → first messages sent that week */
+  firstsByWeek: Map<number, number>;
+  /** week starts → replies plus meetings that week */
+  engagedWeeks: Set<number>;
+  peopleById: Map<string, ProfilePerson>;
+  touchesByPerson: Map<string, ProfileTouch[]>;
+}
+
+// ---- helpers ----------------------------------------------------------------------------------------------------
+
+const IN_KINDS = new Set<TouchpointKind>(['email_in', 'linkedin_in']);
+const OUT_KINDS = new Set<TouchpointKind>(['email_out', 'linkedin_out']);
+
+export const ms = (iso: string | undefined): number => {
+  if (!iso) return Number.NaN;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : Number.NaN;
+};
+
+/** Local Monday 00:00 of the week holding `t`. */
+export function weekStartOf(t: number): number {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  const back = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - back);
+  return d.getTime();
+}
+
+export function dayKey(t: number): string {
+  const d = new Date(t);
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+const clamp100 = (x: number) => Math.max(0, Math.min(100, Math.round(x)));
+
+function top(counts: Map<string, { name: string; count: number }>, n: number) {
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, n);
+}
+
+export const inOrbit = (p: ProfilePerson) => p.isHuman && !p.hiddenAt;
+
+/**
+ * Each sent message answered: the first inbound message from that person after it, within REPLY_WINDOW_DAYS and
+ * before the student's next sent message to them. One reply per sent message.
+ */
+export function findReplies(sent: ProfileOutbound[], touchesByPerson: Map<string, ProfileTouch[]>): Reply[] {
+  const byPerson = new Map<string, { at: number; kind: MessageKind }[]>();
+  for (const o of sent) {
+    const at = ms(o.sentAt);
+    if (o.status !== 'sent' || !Number.isFinite(at)) continue;
+    const list = byPerson.get(o.personId) ?? [];
+    list.push({ at, kind: o.kind });
+    byPerson.set(o.personId, list);
+  }
+  const out: Reply[] = [];
+  for (const [personId, list] of byPerson) {
+    list.sort((a, b) => a.at - b.at);
+    const ins = (touchesByPerson.get(personId) ?? [])
+      .filter((t) => IN_KINDS.has(t.kind))
+      .map((t) => ms(t.occurredAt))
+      .filter(Number.isFinite)
+      .sort((a, b) => a - b);
+    let j = 0;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i]!;
+      const next = list[i + 1]?.at ?? Number.POSITIVE_INFINITY;
+      while (j < ins.length && ins[j]! <= s.at) j++;
+      const r = ins[j];
+      if (r !== undefined && r < next && r - s.at <= REPLY_WINDOW_DAYS * DAY) {
+        out.push({ personId, sentAt: s.at, at: r, kind: s.kind });
+      }
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** How far back messages written outside Orbit count: a year, so a decade of imported mail is not "outreach". */
+export const OUTSIDE_WINDOW_DAYS = 365;
+
+/**
+ * Messages the student wrote from their own Gmail or LinkedIn, not through Orbit (outbound touchpoints in the last
+ * OUTSIDE_WINDOW_DAYS that no Orbit send stands for, within 10 minutes): the first touch with someone, in either
+ * direction, written by the student is a first message ('outreach'); one written while still waiting on an answer is a
+ * follow-up ('bump'); one within a day after a finished coffee chat is a thank-you. Everything else is an ordinary
+ * conversation and counts for nothing here.
+ */
+export function sentOutsideOrbit(
+  input: ProfileInput,
+  orbitSent: ProfileOutbound[],
+  touchesByPerson: Map<string, ProfileTouch[]>,
+): ProfileOutbound[] {
+  const now = input.now.getTime();
+  const from = now - OUTSIDE_WINDOW_DAYS * DAY;
+  const orbitAt = new Map<string, number[]>();
+  for (const o of orbitSent) {
+    const list = orbitAt.get(o.personId) ?? [];
+    list.push(ms(o.sentAt));
+    orbitAt.set(o.personId, list);
+  }
+  const chatsAt = new Map<string, number[]>();
+  for (const c of input.chats) {
+    const at = ms(c.completedAt);
+    if (!Number.isFinite(at)) continue;
+    const list = chatsAt.get(c.personId) ?? [];
+    list.push(at);
+    chatsAt.set(c.personId, list);
+  }
+  const out: ProfileOutbound[] = [];
+  for (const [personId, touches] of touchesByPerson) {
+    const msgs = touches
+      .filter((t) => IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind))
+      .map((t) => ({ at: ms(t.occurredAt), out: OUT_KINDS.has(t.kind) }))
+      .filter((t) => Number.isFinite(t.at) && t.at <= now)
+      .sort((a, b) => a.at - b.at);
+    const mine = orbitAt.get(personId) ?? [];
+    const calls = chatsAt.get(personId) ?? [];
+    let waiting = false;
+    msgs.forEach((t, i) => {
+      if (!t.out) {
+        waiting = false;
+        return;
+      }
+      const kind: MessageKind | undefined =
+        i === 0
+          ? 'outreach'
+          : calls.some((c) => t.at >= c && t.at - c <= DAY)
+            ? 'thank_you'
+            : waiting
+              ? 'bump'
+              : undefined;
+      waiting = true;
+      if (!kind || t.at < from) return;
+      if (mine.some((m) => Math.abs(m - t.at) <= 10 * 60_000)) return;
+      out.push({ personId, kind, status: 'sent', sentAt: new Date(t.at).toISOString() });
+    });
+  }
+  return out;
+}
+
+/**
+ * Consecutive weeks, back from the latest, where first messages reached the target. The current week counts once
+ * it has reached the target, and does not break the streak while it is still under way.
+ */
+export function weeklyStreak(firstsByWeek: Map<number, number>, target: number, now: Date): number {
+  if (target <= 0) return 0;
+  let wk = weekStartOf(now.getTime());
+  let n = 0;
+  if ((firstsByWeek.get(wk) ?? 0) >= target) n++;
+  for (;;) {
+    wk = weekStartOf(wk - 3 * DAY);
+    if ((firstsByWeek.get(wk) ?? 0) >= target) n++;
+    else break;
+  }
+  return n;
+}
+
+// ---- the stats --------------------------------------------------------------------------------------------------
+
+export function profileStats(input: ProfileInput): ProfileStats {
+  const now = input.now.getTime();
+  const people = input.people.filter(inOrbit);
+  const peopleById = new Map(input.people.map((p) => [p.id, p]));
+  const touchesByPerson = new Map<string, ProfileTouch[]>();
+  for (const t of input.touchpoints) {
+    const list = touchesByPerson.get(t.personId);
+    if (list) list.push(t);
+    else touchesByPerson.set(t.personId, [t]);
+  }
+  const orbitSent = input.outbound.filter((o) => o.status === 'sent' && Number.isFinite(ms(o.sentAt)));
+  const sent = [...orbitSent, ...sentOutsideOrbit(input, orbitSent, touchesByPerson)];
+  const replies = findReplies(sent, touchesByPerson);
+
+  // first messages: the first first-touch per person
+  const firstByPerson = new Map<string, { personId: string; at: number; kind: MessageKind }>();
+  for (const o of sent) {
+    if (!FIRST_TOUCH_KINDS.has(o.kind)) continue;
+    const at = ms(o.sentAt);
+    const had = firstByPerson.get(o.personId);
+    if (!had || at < had.at) firstByPerson.set(o.personId, { personId: o.personId, at, kind: o.kind });
+  }
+  const firstSends = [...firstByPerson.values()].sort((a, b) => a.at - b.at);
+  const firstsByWeek = new Map<number, number>();
+  for (const f of firstSends) {
+    const wk = weekStartOf(f.at);
+    firstsByWeek.set(wk, (firstsByWeek.get(wk) ?? 0) + 1);
+  }
+  const repliedFirst = new Set<string>();
+  for (const r of replies) {
+    const f = firstByPerson.get(r.personId);
+    if (f && r.sentAt >= f.at) repliedFirst.add(r.personId);
+  }
+
+  const completedChats = input.chats
+    .map((c) => ({ personId: c.personId, at: ms(c.completedAt) }))
+    .filter((c) => Number.isFinite(c.at))
+    .sort((a, b) => a.at - b.at);
+
+  // headline
+  const closeTies = people.filter((p) => p.tieBand === 'strong' || p.tieBand === 'close').length;
+  const replyRate =
+    firstSends.length >= REPLY_RATE_MIN_SENT
+      ? Math.round((100 * repliedFirst.size) / firstSends.length)
+      : undefined;
+  const streak = weeklyStreak(firstsByWeek, input.weeklyTarget, input.now);
+  const introTargets = new Set<string>();
+  for (const t of input.touchpoints) if (t.kind === 'intro_observed') introTargets.add(t.personId);
+  let introsNoTarget = 0;
+  for (const r of input.introRequests) {
+    if (r.status !== 'intro_made' && r.status !== 'meeting') continue;
+    if (r.targetPersonId) introTargets.add(r.targetPersonId);
+    else introsNoTarget++;
+  }
+  const headline: HeadlineStats = {
+    people: people.length,
+    closeTies,
+    chatsDone: completedChats.length,
+    replyRate,
+    firstMessages: firstSends.length,
+    weeklyStreak: streak,
+    warmIntros: introTargets.size + introsNoTarget,
+  };
+
+  // makeup
+  const companies = new Map<string, { name: string; count: number }>();
+  const schools = new Map<string, { name: string; count: number }>();
+  const kinds = new Map<string, { name: string; count: number }>();
+  for (const p of people) {
+    const org = p.org?.trim();
+    if (org) {
+      const k = orgKey(org) || org.toLowerCase();
+      const c = companies.get(k);
+      if (c) c.count++;
+      else companies.set(k, { name: org, count: 1 });
+    }
+    const sc = p.school?.trim();
+    if (sc) {
+      const k = sc.toLowerCase();
+      const c = schools.get(k);
+      if (c) c.count++;
+      else schools.set(k, { name: sc, count: 1 });
+    }
+    if (org || p.title) {
+      const person = { title: p.title, org: p.org, industry: p.industry };
+      const kind = firmKindOf(person, sectorOf(person));
+      if (kind !== 'other') {
+        const c = kinds.get(kind);
+        if (c) c.count++;
+        else kinds.set(kind, { name: kind, count: 1 });
+      }
+    }
+  }
+  const makeup: Makeup = {
+    companies: top(companies, 5),
+    schools: top(schools, 5),
+    firmKinds: top(kinds, 6).map((k) => ({ kind: k.name as FirmKind, count: k.count })),
+    distinctCompanies: companies.size,
+  };
+
+  // heatmap and engaged weeks: replies and meetings; sent messages too on the heatmap (it is what the student did)
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - 363);
+  const days = new Map<string, number>();
+  const engagedWeeks = new Set<number>();
+  const busy = new Map<number, number>();
+  const humanIds = new Set(people.map((p) => p.id));
+  for (const t of input.touchpoints) {
+    if (!humanIds.has(t.personId)) continue;
+    const isIn = IN_KINDS.has(t.kind);
+    const isOut = OUT_KINDS.has(t.kind);
+    const isMeeting = t.kind === 'meeting';
+    if (!isIn && !isOut && !isMeeting) continue;
+    const at = ms(t.occurredAt);
+    if (!Number.isFinite(at) || at > now) continue;
+    const wk = weekStartOf(at);
+    if (isIn || isMeeting) engagedWeeks.add(wk);
+    busy.set(wk, (busy.get(wk) ?? 0) + 1);
+    if (at < start.getTime()) continue;
+    const k = dayKey(at);
+    days.set(k, (days.get(k) ?? 0) + 1);
+  }
+  const heatmap: { day: string; count: number }[] = [];
+  for (let i = 0; i < 364; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const k = dayKey(d.getTime());
+    heatmap.push({ day: k, count: days.get(k) ?? 0 });
+  }
+
+  // funnel
+  const reachedOut = new Set(firstSends.map((f) => f.personId));
+  const metPeople = new Set(completedChats.map((c) => c.personId));
+  const keptInTouch = new Set<string>();
+  for (const c of completedChats) {
+    const later = (touchesByPerson.get(c.personId) ?? []).some(
+      (t) => (IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind)) && ms(t.occurredAt) >= c.at + 30 * DAY,
+    );
+    if (later) keptInTouch.add(c.personId);
+  }
+  const funnel: Funnel = {
+    reachedOut: reachedOut.size,
+    replied: repliedFirst.size,
+    // everyone met, also when Orbit did not see the first message (a call from an intro)
+    met: metPeople.size,
+    keptInTouch: keptInTouch.size,
+  };
+
+  // records
+  const records: Records = {};
+  for (const r of replies) {
+    const min = Math.max(1, Math.round((r.at - r.sentAt) / 60_000));
+    if (records.fastestReplyMin === undefined || min < records.fastestReplyMin) records.fastestReplyMin = min;
+  }
+  for (const [wk, count] of busy)
+    if (!records.busiestWeek || count > records.busiestWeek.count)
+      records.busiestWeek = { start: dayKey(wk), count };
+  for (const p of people) {
+    const ts = touchesByPerson.get(p.id);
+    if (!ts?.some((t) => IN_KINDS.has(t.kind)) || !ts.some((t) => OUT_KINDS.has(t.kind))) continue;
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    for (const t of ts) {
+      if (!IN_KINDS.has(t.kind) && !OUT_KINDS.has(t.kind) && t.kind !== 'meeting') continue;
+      const at = ms(t.occurredAt);
+      if (!Number.isFinite(at)) continue;
+      lo = Math.min(lo, at);
+      hi = Math.max(hi, at);
+    }
+    const daysLong = Math.floor((hi - lo) / DAY);
+    if (daysLong > 0 && (!records.longestRelationship || daysLong > records.longestRelationship.days))
+      records.longestRelationship = { personId: p.id, name: p.name, days: daysLong };
+  }
+  const months = new Map<string, number>();
+  for (const c of completedChats) {
+    const k = dayKey(c.at).slice(0, 7);
+    months.set(k, (months.get(k) ?? 0) + 1);
+  }
+  for (const [month, count] of months)
+    if (!records.mostChatsInMonth || count > records.mostChatsInMonth.count)
+      records.mostChatsInMonth = { month, count };
+
+  // attributes, each 0-100
+  const scores = people
+    .map((p) => p.tieScore ?? 0)
+    .sort((a, b) => b - a)
+    .slice(0, 50);
+  const warmth = scores.length ? scores.reduce((a, b) => a + b, 0) / Math.max(50, scores.length) : 0;
+  const thisWeek = weekStartOf(now);
+  const lastWeeks = [1, 2, 3, 4].map((i) => weekStartOf(thisWeek - (i * 7 - 3) * DAY));
+  const target = Math.max(1, input.weeklyTarget);
+  const hustle =
+    (100 * lastWeeks.reduce((a, wk) => a + Math.min(target, firstsByWeek.get(wk) ?? 0), 0)) / (4 * target);
+  let thanked = 0;
+  for (const c of completedChats)
+    if (
+      sent.some(
+        (o) =>
+          o.personId === c.personId &&
+          (o.kind === 'thank_you' || o.kind === 'report_back') &&
+          ms(o.sentAt) >= c.at - DAY &&
+          ms(o.sentAt) <= c.at + 3 * DAY,
+      )
+    )
+      thanked++;
+  const bumps = sent.filter((o) => o.kind === 'bump');
+  const bumpShare = firstSends.length
+    ? Math.min(1, bumps.length / Math.max(1, firstSends.length - repliedFirst.size))
+    : 0;
+  // thank-yous after calls weigh most; follow-ups to people who have not answered yet the rest
+  const followThrough = (completedChats.length ? (70 * thanked) / completedChats.length : 0) + 30 * bumpShare;
+  const twelve = Array.from({ length: 12 }, (_, i) => weekStartOf(thisWeek - (i * 7 + 4) * DAY));
+  const weeksHit = twelve.filter(
+    (wk) => (firstsByWeek.get(wk) ?? 0) >= input.weeklyTarget && input.weeklyTarget > 0,
+  );
+  const reach =
+    60 * Math.min(1, Math.log10(people.length + 1) / Math.log10(1500)) +
+    40 * Math.min(1, makeup.distinctCompanies / 150);
+  const attributes: Attributes = {
+    reach: clamp100(reach),
+    warmth: clamp100(warmth),
+    hustle: clamp100(hustle),
+    charm: clamp100(replyRate ?? 0),
+    followThrough: clamp100(followThrough),
+    consistency: clamp100((100 * weeksHit.length) / 12),
+  };
+
+  return {
+    headline,
+    attributes,
+    heatmap,
+    funnel,
+    records,
+    makeup,
+    facts: { replies, firstSends, completedChats, firstsByWeek, engagedWeeks, peopleById, touchesByPerson },
+  };
+}

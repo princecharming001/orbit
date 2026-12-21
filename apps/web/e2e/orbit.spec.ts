@@ -1,6 +1,15 @@
 import { deflateRawSync } from 'node:zlib';
 import { expect, type Page, type TestInfo, test } from '@playwright/test';
-import { briefWritten, clippedLabels, injectPeople, loadDemo, openDrafts, prep, prepDeckTo } from './helpers';
+import {
+  briefWritten,
+  clippedLabels,
+  injectPeople,
+  loadDemo,
+  openDrafts,
+  openProfileForm,
+  prep,
+  prepDeckTo,
+} from './helpers';
 
 /** A message just opened in the mail app or LinkedIn: a row at the top of To send, open, with "I sent it". */
 const handedOff = (page: Page) => page.getByTestId('drafts-messages');
@@ -2090,15 +2099,17 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     page,
   }) => {
     await loadDemo(page);
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await page.locator('#profile-city').fill('Ann Arbor, MI');
     await expect(page.getByTestId('autosave')).toContainText(/save as you make them/i);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('profile-sheet')).toHaveCount(0);
     await page
       .getByRole('link', { name: /^people$/i })
       .first()
       .click();
     await page.reload();
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await expect(page.locator('#profile-city')).toHaveValue('Ann Arbor, MI');
     await page.goto('settings/goals');
     await expect(page.getByText('What kind of work')).toBeVisible();
@@ -2123,7 +2134,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await page.goto('settings/integrations');
     await expect(page.getByTestId('ai-feature-emailTriage')).toHaveCount(0);
     // the resume lives with the profile
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await expect(page.getByTestId('resume-file-name')).toBeVisible();
   });
 
@@ -2477,7 +2488,7 @@ test.describe('Usability round 5 on a phone', () => {
   });
   test('Settings is one menu on a phone, and nothing runs off the side', async ({ page }) => {
     await loadDemo(page);
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await page.getByTestId('settings-section-select').selectOption('privacy');
     await expect(page).toHaveURL(/settings\/privacy$/);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -2524,7 +2535,7 @@ test.describe('Usability round 6', () => {
   test('Settings reads a one-line resume entry cleanly, with every line it says', async ({ page }) => {
     // the resume is no longer a setup step: it is added in Settings (or when the chat asks for it)
     await newStudent(page);
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await page.locator('input[type="file"][accept=".pdf,.txt,.md,.docx"]').setInputFiles({
       name: 'resume.txt',
       mimeType: 'text/plain',

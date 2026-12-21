@@ -336,3 +336,10 @@ export async function prepDeckTo(page: Page, kind: string) {
   await expect(deck).toHaveAttribute('data-step', kind);
   return deck;
 }
+
+/** Settings → Profile, with the Edit profile sheet open on the form (the page itself shows the profile). */
+export async function openProfileForm(page: Page) {
+  await page.goto('settings/profile');
+  await page.getByTestId('profile-edit').click();
+  await expect(page.getByTestId('profile-sheet')).toBeVisible();
+}
