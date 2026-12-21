@@ -301,7 +301,8 @@ export function ConnectComposer({
     const shown = sendConnectRequestSoon(
       user as User,
       to,
-      { note, followUp },
+      // with the notes used up the note box is hidden, so whatever it was filled with is not the student's
+      { note: state?.outOfNotes ? '' : note, followUp },
       { first, outOfNotes: !!state?.outOfNotes },
       (r) => {
         if (r.personId && 'recommendationId' in to) onSaved?.(r.personId);

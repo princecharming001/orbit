@@ -274,7 +274,7 @@ test.describe('a free LinkedIn account out of notes', () => {
 
     await blank.click();
     await expect(
-      page.getByText('Request sent to Jane. Your follow up goes about 5 minutes after Jane accepts.'),
+      page.getByText('Request sent to Jane. Your message goes out soon after they accept.'),
     ).toBeVisible({
       timeout: 20_000,
     });

@@ -59,18 +59,18 @@ export type BlankRequestResult =
   /** `waiting`: the request went or one was out, the message waits; `ready`: they are connected, send it now */
   { ok: true; state: 'waiting' | 'ready'; text: string } | { ok: false; error: string };
 
-/** "Request sent. Your message goes about 5 minutes after Jane accepts." and the rest, for the toast and the card. */
+/** "Request sent to Jane. Your message goes out soon after they accept." and the rest, for the toast and the card. */
 export function blankRequestWords(
   first: string,
   outcome: 'sent' | 'already' | 'unconfirmed' | 'connected',
 ): string {
   switch (outcome) {
     case 'sent':
-      return `Request sent. Your message goes about 5 minutes after ${first} accepts.`;
+      return `Request sent to ${first}. Your message goes out soon after they accept.`;
     case 'already':
-      return `Your request to ${first} is still waiting. Your message goes about 5 minutes after they accept.`;
+      return `Your request to ${first} is still waiting. Your message goes out soon after they accept.`;
     case 'unconfirmed':
-      return `LinkedIn did not confirm the request. Your message goes about 5 minutes after ${first} accepts. Check their profile on LinkedIn.`;
+      return `LinkedIn did not confirm the request to ${first}. Check their profile. Your message goes out soon after they accept.`;
     case 'connected':
       return `You are already connected with ${first}. Your message is ready to send.`;
   }

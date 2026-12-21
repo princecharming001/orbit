@@ -133,7 +133,7 @@ describe('what LinkedIn said, told apart', () => {
     for (const o of ['sent', 'already', 'unconfirmed', 'connected'] as const)
       expect(blankRequestWords('Jane', o)).not.toMatch(/[—!]/);
     expect(blankRequestWords('Jane', 'sent')).toBe(
-      'Request sent. Your message goes about 5 minutes after Jane accepts.',
+      'Request sent to Jane. Your message goes out soon after they accept.',
     );
   });
 });
@@ -157,7 +157,7 @@ describe('Send a request without a note (no account)', () => {
     expect(r).toEqual({
       ok: true,
       state: 'waiting',
-      text: 'Request sent. Your message goes about 5 minutes after Jane accepts.',
+      text: 'Request sent to Jane. Your message goes out soon after they accept.',
     });
     expect(live.sends).toEqual([{ text: '', invite: true }]);
     const kept = await db.outbound.get(note.id);

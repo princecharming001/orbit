@@ -5,7 +5,7 @@
  *   rest       Not now, Do it
  *   ask        "Warm up first?" with Warm up and Send now, only when a warm-up makes sense for them
  *   composing  the note and the message for after they accept, written, with one Send request (ConnectComposer)
- *   sent       "Request sent to Lena. Your follow-up goes about 5 minutes after Lena accepts." and a quiet See it link,
+ *   sent       "Request sent to Lena. Your message goes out soon after they accept." and a quiet See it link,
  *              the moment Send request is pressed (with Undo beside it while the send waits out its short undo window;
  *              the tile never says "Sending")
  *   warming    "Warming up", and the tile leaves
@@ -129,7 +129,7 @@ export function ConnectDoIt({
    */
   const sendWritten = async (request: PreparedRequest, note: string, followUp: string, blank = false) => {
     written.current = { request, note, followUp };
-    const text = sentWords(request.first, !!followUp.trim(), blank || request.noteLimit);
+    const text = sentWords(request.first, !!followUp.trim());
     show({ kind: 'sent', text });
     leaveSoon();
     const r = await sendPreparedRequest(

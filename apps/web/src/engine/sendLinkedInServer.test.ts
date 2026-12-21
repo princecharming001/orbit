@@ -214,7 +214,7 @@ describe('the page sends LinkedIn behind', () => {
     expect(notices).toHaveLength(1);
     // said in words: out of notes, so the request went without one
     expect(notices[0]!.text).toMatch(
-      /out of connection notes on LinkedIn, so the request to Soham went without one/,
+      /^Request sent to Soham without the note, since LinkedIn limits those each month/,
     );
     expect(notices[0]!.tone).toBe('good');
     expect(api.calls.some((c) => c.route === '/source/connect')).toBe(true);

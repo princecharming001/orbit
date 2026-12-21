@@ -170,7 +170,7 @@ describe('a free LinkedIn account out of notes', () => {
     await until(
       () =>
         !!document.body.textContent?.includes(
-          'You are out of connection notes on LinkedIn, so the request to Jane went without one. Your follow up goes about 5 minutes after Jane accepts.',
+          'Request sent to Jane without the note, since LinkedIn limits those each month. Your message goes out soon after they accept.',
         ),
       'the line',
     );

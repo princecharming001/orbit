@@ -718,7 +718,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await composer.getByTestId('connect-send').dblclick();
       await expect(rhea.getByRole('link', { name: 'Request sent, open' })).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('toasts')).toContainText(
-        'Request sent to Rhea. Your follow up goes about 5 minutes after Rhea accepts.',
+        'Request sent to Rhea. Your message goes out soon after they accept.',
       );
       await expect(composer).toHaveCount(0);
       expect(api.calls.filter((c) => c.route === '/source/add').map((c) => c.body)).toEqual([

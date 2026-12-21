@@ -91,7 +91,7 @@ export type ConnectFix =
 export type ConnectOutcome =
   | {
       kind: 'sent';
-      /** "Request sent to Charlize. Your follow-up goes about 5 minutes after Charlize accepts." */
+      /** "Request sent to Charlize. Your message goes out soon after they accept." */
       text: string;
     }
   | { kind: 'undone' }
@@ -110,10 +110,10 @@ const connectFix = (block: LinkedInBlock = 'not_connected'): ConnectFix | undefi
     : undefined;
 };
 
-/** "Request sent to Charlize. Your follow-up goes about 5 minutes after Charlize accepts." */
+/** "Request sent to Charlize. Your message goes out soon after they accept." */
 export function requestSentWords(first: string, followUp: boolean): string {
   return followUp
-    ? `Request sent to ${first}. Your follow-up goes about 5 minutes after ${first} accepts.`
+    ? `Request sent to ${first}. Your message goes out soon after they accept.`
     : `Request sent to ${first}. Orbit writes your follow-up when ${first} accepts.`;
 }
 

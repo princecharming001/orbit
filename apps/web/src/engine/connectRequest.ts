@@ -277,12 +277,16 @@ export type ConnectResult =
     }
   | { ok: false; error: string; personId?: string };
 
-/** "Request sent to Jane. Your follow up goes about 5 minutes after she accepts." */
-export function sentWords(first: string, followUp: boolean, fellBack: boolean): string {
-  const lead = fellBack
-    ? `You are out of connection notes on LinkedIn, so the request to ${first} went without one.`
+/**
+ * "Request sent to Jane. Your message goes out soon after they accept." `noteLost`: the student wrote a note and
+ * LinkedIn's monthly limit kept it from going. With no note written (its box is hidden when the notes are used up)
+ * there is nothing to report, so notes are not mentioned.
+ */
+export function sentWords(first: string, followUp: boolean, noteLost = false): string {
+  const lead = noteLost
+    ? `Request sent to ${first} without the note, since LinkedIn limits those each month.`
     : `Request sent to ${first}.`;
-  return followUp ? `${lead} Your follow up goes about 5 minutes after ${first} accepts.` : lead;
+  return followUp ? `${lead} Your message goes out soon after they accept.` : lead;
 }
 
 /** A LinkedIn draft of the student's own, to this person, holding `body` (the note, or the follow-up to keep). */
@@ -427,7 +431,7 @@ export function sendConnectRequestSoon(
       sendingTo.delete(key);
       done(r);
     });
-  return { text: sentWords(shown.first, !!words.followUp.trim(), shown.outOfNotes) };
+  return { text: sentWords(shown.first, !!words.followUp.trim(), shown.outOfNotes && !!words.note.trim()) };
 }
 
 /**
@@ -487,7 +491,9 @@ export async function sendConnectRequest(
       sent: r.sent,
       requested: true,
       noteWent: false,
-      text: r.sent ? sentWords(first, !!followUp, outOfNotes) : `Your request to ${first} is still waiting.`,
+      text: r.sent
+        ? sentWords(first, !!followUp, outOfNotes && !!words.note.trim())
+        : `Your request to ${first} is still waiting.`,
     };
   }
 

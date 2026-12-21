@@ -325,7 +325,7 @@ describe('Do it on a connection request', () => {
     // the calm line, her page one quiet link away, no pop-up, nothing else sent
     const line = q('connect-sent')!;
     expect(line.textContent).toBe(
-      'Request sent to Charlize. Your follow-up goes about 5 minutes after Charlize accepts.See it',
+      'Request sent to Charlize. Your message goes out soon after they accept.See it',
     );
     expect(line.textContent).not.toMatch(BANNED);
     expect(q('connect-see-it')!.getAttribute('href')).toBe(`/people/${P}`);
@@ -480,6 +480,11 @@ describe('the two boxes in the card', () => {
     expect(q('connect-note-count')).toBeNull();
     await click(q('connect-send'));
     await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
+    // they were only ever offered the follow-up, so a note that did not go is not mentioned
+    expect(q('connect-sent')!.textContent).toContain(
+      'Request sent to Charlize. Your message goes out soon after they accept.',
+    );
+    expect(q('connect-sent')!.textContent).not.toMatch(/note/i);
     expect(noteApprovals()).toHaveLength(0);
     expect(api.calls.some((c) => c.route === '/source/connect')).toBe(true);
     expect(where.path).toBe('/inbox');

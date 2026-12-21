@@ -8,7 +8,13 @@ import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { followUpFor } from '../engine/afterAccept';
 import { noteLimitKnown, rememberNoteLimit } from '../engine/blankRequest';
-import { connectOrWrite, connectState, connectWords, sendConnectRequest } from '../engine/connectRequest';
+import {
+  connectOrWrite,
+  connectState,
+  connectWords,
+  sendConnectRequest,
+  sentWords,
+} from '../engine/connectRequest';
 import { refreshSyncStatus } from '../engine/serverSync';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
@@ -211,6 +217,22 @@ describe('sending', () => {
     expect(connects()[0]!.body).toMatchObject({ personId: PERSON, keep: { body: 'After you accept.' } });
   });
 
+  it('notes used up: a note they wrote is said not to have gone; with only a follow-up, notes are not mentioned', async () => {
+    await rememberNoteLimit(user.id);
+    const only = await sendConnectRequest(
+      user,
+      { personId: PERSON },
+      { note: '', followUp: 'After you accept.' },
+    );
+    expect(only).toMatchObject({
+      ok: true,
+      text: 'Request sent to Jane. Your message goes out soon after they accept.',
+    });
+    expect(sentWords('Jane', true, true)).toBe(
+      'Request sent to Jane without the note, since LinkedIn limits those each month. Your message goes out soon after they accept.',
+    );
+  });
+
   it('LinkedIn refuses the note for its limit: remembered, and the request goes once more with no note, the follow-up kept', async () => {
     api.state.linkedin.sendError = 'linkedin_note_limit';
     const r = await sendConnectRequest(
@@ -221,7 +243,7 @@ describe('sending', () => {
     expect(r).toMatchObject({ ok: true, noteWent: false, fellBack: true });
     if (r.ok)
       expect(r.text).toMatch(
-        /^You are out of connection notes on LinkedIn, so the request to Jane went without one\./,
+        /^Request sent to Jane without the note, since LinkedIn limits those each month\./,
       );
     expect(await noteLimitKnown(user.id)).toBe(true);
     // one try with the note, one request with none: never more
