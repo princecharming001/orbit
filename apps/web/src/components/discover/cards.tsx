@@ -344,7 +344,7 @@ function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; 
             className="h-[3px] w-[3px] shrink-0 -translate-y-[3px] rounded-full bg-ink-3/70"
             aria-hidden
           />
-          <span className="min-w-0 line-clamp-2" title={b}>
+          <span className="min-w-0 line-clamp-2 text-pretty" title={b}>
             {b}
           </span>
         </li>

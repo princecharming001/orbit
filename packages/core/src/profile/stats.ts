@@ -333,7 +333,9 @@ export function sentOutsideOrbit(
       .filter((t) => IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind))
       .map((t) => ({ at: ms(t.occurredAt), out: OUT_KINDS.has(t.kind), clock: t.clock }))
       .filter((t) => Number.isFinite(t.at) && t.at <= now)
-      .sort((a, b) => a.at - b.at);
+      // in the same second theirs comes first: LinkedIn stamps the note on a request and the answer to it together,
+      // when it is accepted, and the student did not reach out to someone who wrote to them
+      .sort((a, b) => a.at - b.at || Number(a.out) - Number(b.out));
     const mine = orbitAt.get(personId) ?? [];
     const calls = chatsAt.get(personId) ?? [];
     const known = contactAt.get(personId) ?? Number.NaN;
@@ -567,7 +569,8 @@ export function profileStats(input: ProfileInput): ProfileStats {
   const records: Records = {};
   for (const r of replies) {
     if (r.untimed) continue;
-    const min = Math.max(1, Math.round((r.at - r.sentAt) / 60_000));
+    // 0 is a reply within half a minute
+    const min = Math.round((r.at - r.sentAt) / 60_000);
     if (records.fastestReplyMin === undefined || min < records.fastestReplyMin) records.fastestReplyMin = min;
   }
   for (const [wk, count] of busy)

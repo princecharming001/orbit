@@ -34,6 +34,7 @@ import {
   junkProfile,
   keptOutOfSuggestions,
   linkedInSlug,
+  looksLikeSchool,
   newId,
   nextDiscoverQuery,
   normalizeCompany,
@@ -575,6 +576,10 @@ export interface FoundCard {
     /** when the student and this friend were last in touch */
     lastAt?: string;
   };
+  /** others in the student's network at their company: how many, and two names no other card on the page gives */
+  crew?: { count: number; names: string[] };
+  /** someone the student knows well in their city */
+  local?: { name: string; city: string };
   /** the student's own school, for the card's lines */
   mySchool?: string;
 }
@@ -758,6 +763,77 @@ function dedupe<T extends DiscoverCard>(cards: T[]): T[] {
   });
 }
 
+const COUNTRY = /^(united states|usa|us|united kingdom|uk|canada|india|china|germany|france|australia)$/i;
+/** "New York, New York, United States" is New York; a bare country is no city. */
+export function cityOf(location?: string): string | undefined {
+  const city = location
+    ?.split(',')[0]
+    ?.replace(/^greater\s+/i, '')
+    .replace(/\s+(?:city|metropolitan area|metro area|area|sar)$/i, '')
+    .trim();
+  return city && !COUNTRY.test(city) ? city : undefined;
+}
+
+/**
+ * Who in the student's network is at a company or in a city. Names are handed out once each while there are others,
+ * so two cards from one company do not say the same thing: people in the same line of work first, then those the
+ * student has been in touch with.
+ */
+export function networkAround(people: readonly Person[]) {
+  const orgs = new Map<string, Person[]>();
+  const cities = new Map<string, Person[]>();
+  const keys = new Map<string, string>();
+  const orgKey = (raw?: string) => {
+    if (!raw) return '';
+    let k = keys.get(raw);
+    if (k === undefined) {
+      k = looksLikeSchool(raw) ? '' : normalizeCompany(raw);
+      keys.set(raw, k);
+    }
+    return k;
+  };
+  const put = (m: Map<string, Person[]>, k: string | undefined, p: Person) => {
+    if (!k) return;
+    const l = m.get(k);
+    if (l) l.push(p);
+    else m.set(k, [p]);
+  };
+  for (const p of people) {
+    if (!p.isHuman || p.hiddenAt || keptOutOfSuggestions(p)) continue;
+    put(orgs, orgKey(p.currentOrganizationRaw), p);
+    if (knowsWell(p)) put(cities, cityOf(p.location)?.toLowerCase(), p);
+  }
+  const used = new Set<string>();
+  const words = (s?: string) => (s ?? '').toLowerCase().match(/[a-z]{4,}/g) ?? [];
+  const nameOf = (p: Person) => p.displayName || p.firstName;
+  return {
+    crew(company?: string, role?: string, except?: string) {
+      const all = (orgs.get(orgKey(company)) ?? []).filter((p) => p.id !== except);
+      if (!all.length) return undefined;
+      const does = new Set(words(role));
+      const rank = (p: Person) =>
+        (used.has(p.id) ? -4 : 0) +
+        (words(p.currentTitle).some((w) => does.has(w)) ? 2 : 0) +
+        (p.lastInteractionAt ? 1 : 0);
+      const two = all
+        .map((p) => ({ p, r: rank(p) }))
+        .sort((a, b) => b.r - a.r || (b.p.strength ?? 0) - (a.p.strength ?? 0))
+        .slice(0, 2)
+        .map((x) => x.p);
+      for (const p of two) used.add(p.id);
+      return { count: all.length, names: two.map(nameOf) };
+    },
+    local(location?: string, except?: string) {
+      const city = cityOf(location);
+      const all = (cities.get(city?.toLowerCase() ?? '') ?? []).filter((p) => p.id !== except);
+      const p = all.find((x) => !used.has(x.id)) ?? all[0];
+      if (!city || !p) return undefined;
+      used.add(p.id);
+      return { name: nameOf(p), city };
+    },
+  };
+}
+
 /**
  * Score every kept person and lay out the page. Only people with a specific reason to meet them are shown (core
  * worthSuggesting), with a Match and a rank above the floor: when that leaves few, the page says that's everyone
@@ -808,6 +884,7 @@ export async function discoverView(
     const k = normalizeCompany(p.currentOrganizationRaw);
     if (k) byOrg.set(k, [...(byOrg.get(k) ?? []), p]);
   }
+  const around = networkAround(people);
 
   // ---- new people ----
   const score = (e: FoundEntry, role: string | undefined, mate?: Person) =>
@@ -918,6 +995,10 @@ export async function discoverView(
   });
   found.length = 0;
   found.push(...mixed);
+  for (const c of found) {
+    c.crew = around.crew(c.entry.company, c.role, c.colleague?.personId);
+    c.local = around.local(c.entry.location, c.colleague?.personId);
+  }
 
   // ---- people in the network ----
   const byId = new Map(people.map((p) => [p.id, p]));

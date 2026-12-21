@@ -181,6 +181,16 @@ describe('only what is true', () => {
     expect(medal(base({ people: [person('a')], touchpoints: later }), 'the_bump').earned).toBe(true);
   });
 
+  it('someone who wrote in the same second wrote first, and a reply in seconds is under a minute', () => {
+    const both = [touch('a', 'linkedin_out', 20), touch('a', 'linkedin_in', 20)];
+    const s = profileStats(base({ people: [person('a')], touchpoints: both }));
+    expect(s.funnel.reachedOut).toBe(0);
+    const quick = [touch('a', 'linkedin_out', 20), touch('a', 'linkedin_in', 20, 5 / 3600)];
+    const q = profileStats(base({ people: [person('a')], touchpoints: quick }));
+    expect(q.funnel).toMatchObject({ reachedOut: 1, replied: 1 });
+    expect(q.records.fastestReplyMin).toBe(0);
+  });
+
   it('a connection note dated by its acceptance is outreach, but never a fast reply or an active day', () => {
     const note = { ...touch('a', 'linkedin_out', 20), clock: 'accepted' as const };
     const s = profileStats(

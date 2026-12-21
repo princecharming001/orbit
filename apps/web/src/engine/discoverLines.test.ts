@@ -1,6 +1,6 @@
-import type { WhyReason } from '@orbit/core';
+import type { Person, WhyReason } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
-import type { FoundCard, NetworkCard } from './discoverFeed';
+import { cityOf, type FoundCard, type NetworkCard, networkAround } from './discoverFeed';
 import { discoverLines, headlineFacts } from './discoverLines';
 
 const SCHOOL = 'University of California, Berkeley';
@@ -30,6 +30,8 @@ const found = (
     why: over.why ?? [alum(over.company ?? 'Google'), mutuals(38)],
     mySchool: SCHOOL,
     colleague: over.colleague,
+    crew: over.crew,
+    local: over.local,
   }) as unknown as FoundCard;
 
 const network = (person: object, why: WhyReason[], over: Partial<NetworkCard> = {}): NetworkCard =>
@@ -262,5 +264,66 @@ describe('discoverLines', () => {
       'Started as a PM at Ramp in October',
       'Ramp is on your target list',
     ]);
+  });
+});
+
+describe('who the student has there', () => {
+  const p = (id: string, org: string, over: object = {}) =>
+    ({
+      id,
+      displayName: id,
+      firstName: id,
+      isHuman: true,
+      currentOrganizationRaw: org,
+      strength: 5,
+      ...over,
+    }) as unknown as Person;
+
+  it('names different people on two cards from one company, the same line of work first', () => {
+    const a = networkAround([
+      p('Ann', 'Amazon'),
+      p('Ben', 'Amazon', { currentTitle: 'Product Manager' }),
+      p('Cy', 'Amazon.com'),
+      p('Di', 'Amazon', { lastInteractionAt: '2026-11-01T00:00:00Z' }),
+      p('Ed', 'UC Berkeley'),
+      p('Bot', 'Amazon', { isHuman: false }),
+    ]);
+    const one = a.crew('Amazon', 'Product Lead');
+    const two = a.crew('Amazon', 'Recruiter');
+    expect(one!.names).toEqual(['Ben', 'Di']);
+    expect(one!.names.some((n) => two!.names.includes(n))).toBe(false);
+    // half the student's network is at their school: that is no way in
+    expect(a.crew('UC Berkeley')).toBeUndefined();
+    expect(a.crew('Triumph')).toBeUndefined();
+  });
+
+  it('reads a city, never a country', () => {
+    expect(cityOf('New York, New York, United States')).toBe('New York');
+    expect(cityOf('Hong Kong SAR')).toBe('Hong Kong');
+    expect(cityOf('United States')).toBeUndefined();
+  });
+
+  it('says how many and who, and fills with the city only when there is room', () => {
+    const lines = discoverLines(
+      found({
+        company: 'Amazon',
+        crew: { count: 37, names: ['Ben', 'Di'] },
+        local: { name: 'Fay', city: 'Seattle' },
+      }),
+      NOW,
+    );
+    expect(lines).toContain('37 people in your network are at Amazon, including Ben and Di');
+    expect(lines).toContain('Fay, whom you know well, is in Seattle too');
+    expect(discoverLines(found({ company: 'Triumph', crew: { count: 1, names: ['Ben'] } }), NOW)).toContain(
+      'Ben from your network is at Triumph too',
+    );
+  });
+
+  it('does not read a job at a school as a degree', () => {
+    const f = headlineFacts('University Lecturer | Professor at Stanford University | Board member', {
+      school: SCHOOL,
+    });
+    expect(f.study).toBeUndefined();
+    expect(f.also).toEqual(['University Lecturer', 'Professor at Stanford University', 'Board member']);
   });
 });

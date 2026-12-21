@@ -31,6 +31,9 @@ export interface HeadlineFacts {
 }
 
 const BEFORE = /^(?:prev(?:iously)?|former(?:ly)?|ex)\b\.?[\s:@-]*(?:at\s+)?(.+)$/i;
+/** A job at a school, or one that has a school's word in it. */
+const JOB =
+  /\b(?:recruit|relations|program|lecturer|professor|instructor|teacher|teaching|faculty|research|dean\b|coach|advisor|adviser|director|manager|engineer\b|fellow\b|board\b)/i;
 /** Words that say nothing about what someone does. */
 const FLUFF =
   /\b(passionate|enthusiast|lover|aspiring|seeking|looking for|open to|opinions|views|bay area|always learning|incoming)\b/i;
@@ -44,9 +47,8 @@ export function headlineFacts(
   const company = normalizeCompany(known.company);
   const short = known.school ? schoolShort(known.school) : '';
   const mine = (s: string) => !!short && new RegExp(`\\b${escapeRe(short)}\\b`, 'i').test(s);
-  // "University Recruiter at Anthropic" is a job, not a school
-  const isSchool = (s: string) =>
-    (mine(s) || looksLikeSchool(s)) && !/\b(?:recruit|relations|program)/i.test(s);
+  // "University Recruiter at Anthropic" and "University Lecturer" are jobs, not schools
+  const isSchool = (s: string) => (mine(s) || looksLikeSchool(s)) && !JOB.test(s);
   const bare = new Set(
     [short, `UC ${short}`, `${short} University`, `University of ${short}`, known.school ?? ''].map(key),
   );
@@ -63,6 +65,8 @@ export function headlineFacts(
   };
   /** "EECS @ UC Berkeley": what they studied and where. Undefined when it is not a school. */
   const readStudy = (s: string): boolean => {
+    // "Professor at Stanford" works there: it is what they do, not what they studied
+    if (JOB.test(s)) return false;
     const [what, at] = s.split(/\s*@\s*|\s+at\s+/i);
     if (at && isSchool(at)) {
       if (what && !FLUFF.test(what) && what.split(' ').length <= 6)
@@ -255,6 +259,20 @@ export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_
       if (/ in the role, since /.test(p.text) && lines.some((l) => /^At .+ since /.test(l))) continue;
       add(p.text);
     }
+  // ---- who else the student has there ----
+  if (found && card.crew && company) {
+    const { count, names } = card.crew;
+    const more = count - names.length;
+    add(
+      card.colleague
+        ? `Also there: ${more > 0 ? `${names.join(', ')} and ${more} more` : list(names)}, from your network`
+        : more > 0
+          ? `${count} people in your network are at ${company}, including ${list(names)}`
+          : `${list(names)} from your network ${count === 1 ? 'is' : 'are'} at ${company} too`,
+    );
+  }
+  if (found && card.local && lines.length < FILL_TO)
+    add(`${card.local.name}, whom you know well, is in ${card.local.city} too`);
   // the general ones fill a card up to three lines, never past that
   return [...lines.slice(0, max), ...last.slice(0, Math.max(0, Math.min(max, FILL_TO) - lines.length))];
 }

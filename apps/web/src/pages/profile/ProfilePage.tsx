@@ -610,8 +610,8 @@ function Records({ stats }: { stats: ProfileView['stats'] }) {
       'Fastest reply',
       r.fastestReplyMin === undefined
         ? undefined
-        : r.fastestReplyMin <= 1
-          ? 'About a minute'
+        : r.fastestReplyMin < 1
+          ? 'Under a minute'
           : duration(r.fastestReplyMin),
       'from your message to their answer',
     ],
