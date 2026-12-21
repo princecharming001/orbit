@@ -474,6 +474,11 @@ export interface ApiRoutes {
       events: Record<string, unknown>[];
     },
   ];
+  /** every networking message and meeting, times only: [person id, first contact], [person index, code, seconds] */
+  '/profile/history': [
+    Record<string, never>,
+    { self: string[]; people: [string, number][]; touches: [number, number, number][] },
+  ];
   // the text of emails Orbit stored without it, read again from Gmail for the threads a page shows
   '/messages/fill': [MessagesFillRequest, MessagesFillResponse];
   '/goals/list': [Record<string, never>, GoalsListResponse];

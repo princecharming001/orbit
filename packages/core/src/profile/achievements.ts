@@ -7,7 +7,15 @@
  */
 import { orgKey } from '../search/companies';
 import { sameSchool } from '../text/school';
-import { inOrbit, ms, type ProfileInput, type ProfileStats, REPLY_RATE_MIN_SENT, weekStartOf } from './stats';
+import {
+  dayKey,
+  inOrbit,
+  ms,
+  type ProfileInput,
+  type ProfileStats,
+  REPLY_RATE_MIN_SENT,
+  weekStartOf,
+} from './stats';
 
 const DAY = 86_400_000;
 
@@ -241,7 +249,11 @@ export function achievements(
     ),
   );
   out.push(once('mission_set', input.goalsWritten ? now : undefined));
-  out.push(once('first_contact', sent[0] ? ms(sent[0].sentAt) : undefined));
+  {
+    const firsts = [sent[0] ? ms(sent[0].sentAt) : Number.NaN, f.firstSends[0]?.at ?? Number.NaN];
+    const at = firsts.filter(Number.isFinite);
+    out.push(once('first_contact', at.length ? Math.min(...at) : undefined));
+  }
   out.push(once('know_thyself', input.resumeOnFile ? now : undefined));
 
   // outreach
@@ -249,8 +261,8 @@ export function achievements(
   {
     // the reply rate as it stood each time a first message got its reply, once 20 were out
     const n = f.firstSends.length;
-    const replied = new Set(f.replies.map((r) => r.personId)).size;
-    const rate = n ? replied / n : 0;
+    // the same rate the page shows: first messages answered, not answers to anything else
+    const rate = n ? stats.funnel.replied / n : 0;
     const ok = n >= 20 && rate >= 0.4;
     out.push(
       once(
@@ -268,6 +280,7 @@ export function achievements(
     const cold = f.replies.find((r) => {
       const first = f.firstSends.find((s) => s.personId === r.personId);
       if (!first || r.sentAt < first.at) return false;
+      if (ms(f.peopleById.get(r.personId)?.firstContactAt) < first.at - 60_000) return false;
       return !(f.touchesByPerson.get(r.personId) ?? []).some(
         (t) => ms(t.occurredAt) < first.at - 60_000 && t.kind !== 'linkedin_connected',
       );
@@ -293,7 +306,8 @@ export function achievements(
     for (const e of [...input.events].sort((a, b) => ms(a.startAt) - ms(b.startAt))) {
       if (e.status === 'cancelled' || !(e.isCoffeeChat || e.chatId)) continue;
       const t = ms(e.startAt);
-      if (!Number.isFinite(t)) continue;
+      // a call still to come has not happened
+      if (!Number.isFinite(t) || t > now) continue;
       const wk = weekStartOf(t);
       const n = (byWeek.get(wk) ?? 0) + 1;
       byWeek.set(wk, n);
@@ -372,6 +386,9 @@ export function achievements(
         .filter((t) => t.kind === 'email_out' || t.kind === 'linkedin_out')
         .map((t) => ms(t.occurredAt));
       if (!ins.length || !outs.length) continue;
+      // two notes months apart are not staying in touch: messages in at least three different months
+      if (new Set([...ins, ...outs].filter(Number.isFinite).map((t) => dayKey(t).slice(0, 7))).size < 3)
+        continue;
       const lo = Math.min(...ins, ...outs);
       const hi = Math.max(...ins);
       const span = hi - lo;
@@ -429,7 +446,7 @@ export function achievements(
   // hidden
   out.push(once('full_circle', fullCircleAt(input)));
   {
-    const quick = f.replies.find((r) => r.at - r.sentAt <= 60 * 60_000);
+    const quick = f.replies.find((r) => !r.untimed && r.at - r.sentAt <= 60 * 60_000);
     out.push(once('same_day', quick?.at));
   }
   {

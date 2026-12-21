@@ -50,13 +50,17 @@ const shortDay = (iso?: string) =>
 export function ProfilePage({ onEdit }: { onEdit: () => void }) {
   const user = useSession().user!;
   const [view, setView] = useState<ProfileView>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const goals = useLiveQuery(() => db.goals.get(user.id), [user.id]);
   const marks = useLiveQuery(() => liveMarks(user.id), [user.id]);
   useEffect(() => {
     let stale = false;
     void (async () => {
-      const v = await loadProfile(user.id);
+      const v = await loadProfile(user.id).catch(() => undefined);
       if (stale) return;
+      setFailed(!v);
+      if (!v) return;
       setView(v);
       // opening the page records what is earned and counts it as seen: the dot on the nav goes out
       await recordEarned(user.id, v.medals);
@@ -65,7 +69,7 @@ export function ProfilePage({ onEdit }: { onEdit: () => void }) {
     return () => {
       stale = true;
     };
-  }, [user.id]);
+  }, [user.id, attempt]);
   // a big moment marked here changes the medals and XP at once, without reading every row again
   const summary = useMemo(
     () => (view && marks ? profileSummary(view.input, view.stats, momentsOf(marks)) : view),
@@ -86,6 +90,22 @@ export function ProfilePage({ onEdit }: { onEdit: () => void }) {
   const [open, setOpen] = useState<string>();
   const aim = goals ? ownWordsOf(goals).aim?.trim() : undefined;
 
+  if (failed && !view)
+    return (
+      <div className="mx-auto max-w-[720px] py-10 text-center" data-testid="profile-failed">
+        <p className="text-[14px] text-ink-2">
+          Your full history did not load, and numbers from part of it would be wrong.
+        </p>
+        <div className="mt-4 flex justify-center gap-2">
+          <Button size="sm" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onEdit} data-testid="profile-edit">
+            Edit profile
+          </Button>
+        </div>
+      </div>
+    );
   if (!view || !summary) return <ProfileLoading />;
   const { stats } = view;
   const { level, medals, next } = summary;
@@ -145,14 +165,19 @@ export function ProfilePage({ onEdit }: { onEdit: () => void }) {
           testId="stat-people"
         />
         <BigStat label="Close ties" value={fmt.format(stats.headline.closeTies)} testId="stat-close" />
-        <BigStat label="Coffee chats done" value={fmt.format(stats.headline.chatsDone)} testId="stat-chats" />
+        <BigStat
+          label="Coffee chats done"
+          value={fmt.format(stats.headline.chatsDone)}
+          hint="Logged in Orbit"
+          testId="stat-chats"
+        />
         <BigStat
           label="Reply rate"
           value={stats.headline.replyRate === undefined ? 'Not yet' : `${stats.headline.replyRate}%`}
           hint={
             stats.headline.replyRate === undefined
               ? `After ${REPLY_RATE_MIN_SENT} first messages`
-              : `${fmt.format(stats.headline.firstMessages)} first messages`
+              : `${fmt.format(stats.headline.firstMessages)} first messages, past year`
           }
           muted={stats.headline.replyRate === undefined}
           testId="stat-reply"
@@ -400,7 +425,11 @@ const AXES: [keyof Attributes, string, string][] = [
   ['warmth', 'Warmth', 'How close your closest ties are'],
   ['hustle', 'Hustle', 'First messages in the last 4 weeks, up to your weekly target'],
   ['charm', 'Charm', 'Your reply rate'],
-  ['followThrough', 'Follow-through', 'Thank-yous after calls and follow-ups that got answers'],
+  [
+    'followThrough',
+    'Follow-through',
+    'Thank-yous after calls, and follow-ups to people who had not answered',
+  ],
   ['consistency', 'Consistency', 'Weeks you hit your target in the last 12'],
 ];
 
@@ -481,8 +510,8 @@ function FunnelBars({ f }: { f: ProfileView['stats']['funnel'] }) {
   return (
     <ol className="flex flex-col gap-3" data-testid="funnel">
       {steps.map(([label, n], i) => {
-        const prev = i > 0 ? steps[i - 1]![1] : undefined;
-        const rate = prev ? Math.round((100 * n) / prev) : undefined;
+        // each step is a part of the people reached out to, so each share is of them
+        const rate = i > 0 && f.reachedOut ? Math.round((100 * n) / f.reachedOut) : undefined;
         return (
           <li key={label}>
             <div className="mb-1 flex items-baseline justify-between gap-2 text-[13px]">
@@ -550,7 +579,7 @@ function Heatmap({ days }: { days: { day: string; count: number }[] }) {
                   key={d?.day ?? `pad-${i}-${j}`}
                   className="h-[10px] w-[10px] rounded-[2px]"
                   style={{ background: d ? HEAT[level(d.count)] : 'transparent' }}
-                  title={d ? `${d.count} on ${shortDay(`${d.day}T12:00:00`)}` : undefined}
+                  title={d ? `${d.count} sent or met on ${shortDay(`${d.day}T12:00:00`)}` : undefined}
                 />
               ))}
             </div>
@@ -579,21 +608,25 @@ function Records({ stats }: { stats: ProfileView['stats'] }) {
   const rows: [string, string | undefined, string | undefined][] = [
     [
       'Fastest reply',
-      r.fastestReplyMin !== undefined ? duration(r.fastestReplyMin) : undefined,
+      r.fastestReplyMin === undefined
+        ? undefined
+        : r.fastestReplyMin <= 1
+          ? 'About a minute'
+          : duration(r.fastestReplyMin),
       'from your message to their answer',
     ],
     [
       'Busiest week',
-      r.busiestWeek ? `${r.busiestWeek.count} messages and calls` : undefined,
+      r.busiestWeek ? `${fmt.format(r.busiestWeek.count)} sent messages and calls` : undefined,
       r.busiestWeek ? `week of ${shortDay(`${r.busiestWeek.start}T12:00:00`)}` : undefined,
     ],
     [
       'Longest relationship',
       r.longestRelationship ? `${fmt.format(r.longestRelationship.days)} days` : undefined,
-      r.longestRelationship?.name,
+      r.longestRelationship?.name ? `${r.longestRelationship.name}, first message to latest` : undefined,
     ],
     [
-      'Most chats in a month',
+      'Most coffee chats in a month',
       r.mostChatsInMonth ? `${r.mostChatsInMonth.count}` : undefined,
       r.mostChatsInMonth ? monthYear(`${r.mostChatsInMonth.month}-15T12:00:00`) : undefined,
     ],

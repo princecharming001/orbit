@@ -20,6 +20,7 @@ import {
   sentOutsideOrbit,
   weeklyStreak,
   weekStartOf,
+  withoutSelf,
 } from './stats';
 
 const NOW = new Date('2026-12-16T15:00:00'); // a Wednesday, local time
@@ -131,6 +132,113 @@ describe('messages written outside Orbit', () => {
   });
 });
 
+describe('only what is true', () => {
+  it('drops the student’s own other addresses with everything attached to them', () => {
+    const input = base({
+      user: { name: 'Anish  Polakala' },
+      people: [
+        person('school', { name: 'anish polakala', tieBand: 'close', tieScore: 90 }),
+        person('alt', { name: 'ap99' }),
+        person('dad', { name: 'Kishore Polakala' }),
+      ],
+      chats: [{ id: 'k', personId: 'school', completedAt: at(5) }],
+      touchpoints: [
+        touch('school', 'email_out', 400),
+        touch('school', 'email_in', 200),
+        touch('school', 'email_in', 1),
+        touch('alt', 'email_out', 3),
+        touch('dad', 'email_out', 2),
+      ],
+    });
+    const s = profileStats(withoutSelf(input, ['alt']));
+    expect(s.headline).toMatchObject({ people: 1, closeTies: 0, chatsDone: 0, firstMessages: 1 });
+    expect(s.records.longestRelationship).toBeUndefined();
+    // one word is not a name to match on
+    const one = base({ user: { name: 'Anish' }, people: [person('x', { name: 'Anish' })] });
+    expect(withoutSelf(one).people).toHaveLength(1);
+  });
+
+  it('a message to someone already known from before is not a first message', () => {
+    const people = [person('old', { firstContactAt: at(500) }), person('new', { firstContactAt: at(20) })];
+    const touchpoints = [touch('old', 'linkedin_out', 20), touch('new', 'linkedin_out', 20)];
+    expect(profileStats(base({ people, touchpoints })).facts.firstSends.map((f) => f.personId)).toEqual([
+      'new',
+    ]);
+  });
+
+  it('a second message minutes later is not a follow-up; one a day later is', () => {
+    const quick = [
+      touch('a', 'linkedin_out', 20),
+      touch('a', 'linkedin_out', 20, 0.1),
+      touch('a', 'linkedin_in', 9),
+    ];
+    expect(medal(base({ people: [person('a')], touchpoints: quick }), 'the_bump').earned).toBe(false);
+    const later = [
+      touch('a', 'linkedin_out', 20),
+      touch('a', 'linkedin_out', 12),
+      touch('a', 'linkedin_in', 9),
+    ];
+    expect(medal(base({ people: [person('a')], touchpoints: later }), 'the_bump').earned).toBe(true);
+  });
+
+  it('a connection note dated by its acceptance is outreach, but never a fast reply or an active day', () => {
+    const note = { ...touch('a', 'linkedin_out', 20), clock: 'accepted' as const };
+    const s = profileStats(
+      base({ people: [person('a')], touchpoints: [note, touch('a', 'linkedin_in', 20, 0.01)] }),
+    );
+    expect(s.funnel).toMatchObject({ reachedOut: 1, replied: 1 });
+    expect(s.records.fastestReplyMin).toBeUndefined();
+    expect(s.records.busiestWeek).toBeUndefined();
+    expect(s.heatmap.every((d) => d.count === 0)).toBe(true);
+  });
+
+  it('messages others send never make an active day or a busy week', () => {
+    const touchpoints = [
+      ...Array.from({ length: 40 }, (_, i) => touch('a', 'linkedin_in', 30, i / 60)),
+      touch('a', 'linkedin_out', 10),
+      touch('a', 'meeting', 9),
+    ];
+    const s = profileStats(base({ people: [person('a')], touchpoints }));
+    expect(s.heatmap.filter((d) => d.count > 0)).toHaveLength(2);
+    expect(s.records.busiestWeek?.count).toBeLessThanOrEqual(2);
+  });
+
+  it('the path only follows people reached out to: a call with someone else is not on it', () => {
+    const s = profileStats(
+      base({
+        people: [person('a'), person('b')],
+        chats: [{ id: 'k', personId: 'b', completedAt: at(5) }],
+        touchpoints: [
+          touch('a', 'linkedin_out', 60),
+          touch('a', 'linkedin_in', 59),
+          touch('a', 'meeting', 50),
+        ],
+      }),
+    );
+    expect(s.headline.chatsDone).toBe(1);
+    expect(s.funnel).toEqual({ reachedOut: 1, replied: 1, met: 1, keptInTouch: 0 });
+  });
+
+  it('the longest relationship needs both sides and three different months', () => {
+    const touchpoints = [
+      touch('a', 'linkedin_out', 300),
+      touch('a', 'linkedin_in', 200),
+      touch('a', 'linkedin_out', 100),
+      touch('b', 'linkedin_out', 360),
+      touch('b', 'linkedin_in', 1),
+    ];
+    expect(
+      profileStats(base({ people: [person('a'), person('b')], touchpoints })).records.longestRelationship,
+    ).toMatchObject({ personId: 'a', days: 200 });
+  });
+
+  it('booked calls that have not happened do not fill a calendar', () => {
+    const ev = (d: number) => ({ startAt: at(d), status: 'confirmed' as const, isCoffeeChat: true });
+    expect(medal(base({ events: [ev(-0.1), ev(-0.2), ev(-0.3)] }), 'full_calendar').earned).toBe(false);
+    expect(medal(base({ events: [ev(0.1), ev(0.2), ev(0.3)] }), 'full_calendar').earned).toBe(true);
+  });
+});
+
 describe('replies', () => {
   it('pairs each sent message with the first inbound after it, before the next send and within 30 days', () => {
     const touches = new Map([
@@ -231,15 +339,16 @@ describe('attributes, heatmap, funnel, records, makeup', () => {
     expect(s.attributes.followThrough).toBeGreaterThanOrEqual(70);
   });
 
-  it('lays out 364 days ending today and counts messages and meetings', () => {
+  it('lays out 364 days ending today and counts what the student did, never what others sent them', () => {
     expect(s.heatmap).toHaveLength(364);
-    expect(s.heatmap.reduce((a, d) => a + d.count, 0)).toBe(4);
+    expect(s.heatmap.reduce((a, d) => a + d.count, 0)).toBe(2);
   });
 
   it('builds the funnel and the records', () => {
     expect(s.funnel).toEqual({ reachedOut: 3, replied: 1, met: 1, keptInTouch: 1 });
     expect(s.records.fastestReplyMin).toBe(120);
-    expect(s.records.longestRelationship).toMatchObject({ personId: 'a', days: 90 });
+    // two messages three months apart are not a relationship of three months
+    expect(s.records.longestRelationship).toBeUndefined();
     expect(s.records.mostChatsInMonth?.count).toBe(1);
   });
 
@@ -346,6 +455,7 @@ describe('medals', () => {
         touch('p1', 'email_out', 400),
         touch('p1', 'email_in', 4),
         touch('p3', 'email_out', 120),
+        touch('p3', 'email_out', 60),
         touch('p3', 'email_in', 10),
         touch('p4', 'intro_observed', 30),
       ],
@@ -369,7 +479,11 @@ describe('medals', () => {
     expect(medal(base({ people, outbound: burst }), 'streak').earned).toBe(false);
 
     const engaged = Array.from({ length: 8 }, (_, i) => touch('p0', 'email_in', 7 * (i + 1)));
-    expect(medal(base({ people, touchpoints: engaged }), 'steady_hand').earned).toBe(true);
+    // a stranger who keeps writing is not the student's consistency
+    expect(medal(base({ people, touchpoints: engaged }), 'steady_hand').earned).toBe(false);
+    expect(
+      medal(base({ people, touchpoints: [touch('p0', 'email_out', 90), ...engaged] }), 'steady_hand').earned,
+    ).toBe(true);
 
     const answered = [0, 2, 5].flatMap((d) => [
       touch(`p${d}`, 'email_in', 20 - d),

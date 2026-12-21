@@ -33322,8 +33322,82 @@ async function history(ctx) {
     events: shape2("calendar_events", events)
   });
 }
+var PROFILE_TOUCHES = 6e4;
+var CODE2 = {
+  gmailin: 0,
+  gmailout: 1,
+  linkedinin: 2,
+  linkedinout: 3,
+  meeting: 4,
+  note: 5,
+  maybenote: 6
+};
+async function profileHistory(ctx) {
+  const userId = ctx.userId;
+  const src = await sourcesFor(ctx.db, userId, ctx.offered);
+  const self = await ctx.db.sql`
+    select p.id from orbit.people p join orbit.users u on u.id = p.user_id
+     where p.user_id = ${userId}::uuid
+       and (p.is_self or lower(p.primary_email) = lower(u.email)
+            or (position(' ' in btrim(coalesce(u.full_name, ''))) > 0
+                and lower(btrim(p.display_name)) = lower(btrim(u.full_name))))`;
+  const selfIds = self.map((r) => r.id);
+  const rows = await ctx.db.query(
+    `with m as (
+       select m.provider, m.direction,
+              m.provider = 'linkedin' and m.direction = 'out'
+                and row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens, m.from_person_id, m.to_person_ids, m.sent_at,
+              coalesce(t.is_networking, false) and coalesce(cardinality(t.participant_person_ids), 0) <= 3 as counts
+         from orbit.messages m join orbit.threads t on t.id = m.thread_id
+        where m.user_id = $1::uuid and not coalesce(m.is_automated, false) and m.sent_at is not null
+          and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
+     ), x as (
+       select from_person_id as pid, provider || 'in' as code, sent_at, counts, false as opens from m
+        where direction = 'in' and from_person_id is not null
+       union all
+       select unnest(to_person_ids), provider || 'out', sent_at, counts, opens from m where direction = 'out'
+       union all
+       select unnest(e.attendee_person_ids), 'meeting', e.start_at, true, false
+         from orbit.calendar_events e
+        where e.user_id = $1::uuid and e.status <> 'cancelled' and coalesce(e.end_at, e.start_at) < now()
+          and cardinality(e.attendee_person_ids) between 1 and 3
+          and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
+                           where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
+          and (jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) = 0
+               or exists (select 1 from jsonb_array_elements(e.attendees) a
+                           where coalesce(a->>'self', 'false') <> 'true'
+                             and coalesce(a->>'responseStatus', '') <> 'declined'))
+     )
+     select x.pid,
+            case when x.opens and p.linkedin_connected_on is null then 'maybenote'
+                 when x.opens and abs(extract(epoch from x.sent_at - p.linkedin_connected_on)) <= 120 then 'note'
+                 else x.code end as code,
+            extract(epoch from x.sent_at)::float8 as at, x.counts
+       from x join orbit.people p on p.id = x.pid
+      where p.user_id = $1::uuid and p.deleted_at is null and p.id <> all($2::uuid[])
+        and orbit.person_in_use(p.sources, p.source_account, $4::text[])
+      order by x.sent_at desc limit $5`,
+    [userId, selfIds, src.excluded.providers, src.hidden, PROFILE_TOUCHES]
+  );
+  const index3 = /* @__PURE__ */ new Map();
+  const people = [];
+  const touches = [];
+  for (const r of rows) {
+    const at2 = Math.floor(Number(r.at));
+    let i = index3.get(r.pid);
+    if (i === void 0) {
+      i = people.length;
+      index3.set(r.pid, i);
+      people.push([r.pid, at2]);
+    }
+    if (r.code !== "meeting") people[i][1] = Math.min(people[i][1], at2);
+    if (r.counts) touches.push([i, CODE2[r.code], at2]);
+  }
+  return json(200, { self: selfIds, people, touches });
+}
 var historyRoutes = {
-  "/people/history": { method: "POST", auth: true, run: history }
+  "/people/history": { method: "POST", auth: true, run: history },
+  "/profile/history": { method: "POST", auth: true, run: profileHistory }
 };
 
 // supabase/functions/_shared/inbox/inbox.ts
