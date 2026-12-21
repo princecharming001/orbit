@@ -38,13 +38,20 @@ test.describe('Profile page', () => {
     await expect(page.getByTestId('hexagon')).toBeVisible();
     await expect(page.getByTestId('heatmap')).toBeVisible();
     await expect(page.getByTestId('funnel')).toContainText('Reached out');
-    await expect(page.getByTestId('medal-grid').locator('[data-earned="true"]').first()).toBeVisible();
+    await expect(page.getByTestId('shelf').locator('[data-earned="true"]').first()).toBeVisible();
     await expect(page.getByTestId('next-up').getByRole('button')).toHaveCount(3);
+    // the line above the year says what the day under the pointer held
+    await expect(page.getByTestId('active-days')).toContainText(/\d+ active days?/);
+    await page.getByTestId('heatmap').locator('[data-level]:not([data-level="0"])').last().hover();
+    await expect(page.getByTestId('active-days')).toContainText(/^[A-Z][a-z]{2} \d+ · \d+ (message|meeting)/);
+    await expect(page.getByTestId('medal-grid')).toHaveCount(0);
     // nothing runs off the side
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await shot(page, 'profile-mid');
 
-    // an earned medal pinned to the trophy case
+    // every medal is a click away, and one that is earned can be pinned to the front
+    await page.getByTestId('all-medals').click();
+    await shot(page, 'profile-all-medals');
     const earned = page.getByTestId('medal-grid').locator('button:has([data-earned="true"])').first();
     const id = (await earned.getAttribute('data-testid'))!.replace('medal-', '');
     await earned.click();
@@ -59,6 +66,19 @@ test.describe('Profile page', () => {
     await shot(page, 'profile-edit-sheet');
     await page.getByTestId('profile-sheet-close').click();
     await expect(page.getByTestId('profile-name-heading')).toHaveText('Jordan Demo-Lee');
+  });
+
+  test('fits a phone: nothing runs off the side', async ({ page }) => {
+    await loadDemo(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('settings/profile');
+    await expect(page.getByTestId('profile-page')).toBeVisible({ timeout: 15_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (SHOTS) {
+      await page.setViewportSize({ width: 390, height: 2400 });
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: `${SHOTS}/profile-phone.png` });
+    }
   });
 
   test('a student with nothing yet sees an honest empty page', async ({ page }) => {
@@ -83,8 +103,8 @@ test.describe('Profile page', () => {
     await page.goto('settings/profile');
     await expect(page.getByTestId('profile-page')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('stat-people')).toContainText(/^0/);
-    await expect(page.getByTestId('stat-reply')).toContainText('Not yet');
-    await expect(page.getByTestId('records')).toContainText('Not set yet');
+    await expect(page.getByTestId('stat-reply')).toContainText('–');
+    await expect(page.getByTestId('records')).toHaveCount(0);
     await shot(page, 'profile-empty');
   });
 

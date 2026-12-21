@@ -69,6 +69,29 @@ describe('loadProfile for an Orbit account', () => {
     expect(server.calls).toBe(1);
   });
 
+  it('lays the year out from what the student did, with a call only this browser knows of', async () => {
+    await touch('t1', 'a', 'meeting', 4);
+    server.answer = {
+      self: [],
+      people: [['a', sec(400)]],
+      touches: [[0, 3, sec(10)]],
+      // a mail in a thread that is not networking counts here, though it is no part of a relationship's story
+      activity: [
+        [0, sec(10)],
+        [0, sec(12)],
+        [1, sec(20)],
+      ],
+    };
+    const { stats } = await loadProfile('u', NOW);
+    expect(stats.heatmap.filter((d) => d.count).map((d) => [d.messages, d.meetings])).toEqual([
+      [0, 1],
+      [1, 0],
+      [1, 0],
+      [0, 1],
+    ]);
+    expect(stats.headline.meetings).toBe(2);
+  });
+
   it('says it could not load instead of counting from a part', async () => {
     await touch('t1', 'a', 'linkedin_out', 10);
     await expect(loadProfile('u', NOW)).rejects.toBeInstanceOf(ProfileHistoryError);

@@ -106,6 +106,11 @@ export interface ProfileInput {
   events: ProfileEvent[];
   outbound: ProfileOutbound[];
   touchpoints: ProfileTouch[];
+  /**
+   * What the student did, once each: messages they wrote and meetings they had, from the server's whole record.
+   * Without it the year is read from `touchpoints`.
+   */
+  activity?: { at: string; meeting?: boolean }[];
   stageEvents: ProfileStageEvent[];
   introRequests: ProfileIntroRequest[];
   /** account mode: asks from friends the student forwarded */
@@ -136,6 +141,8 @@ export interface HeadlineStats {
   people: number;
   closeTies: number;
   chatsDone: number;
+  /** meetings in the past year: the calendar's and the calls logged here */
+  meetings: number;
   /** 0-100, or undefined under REPLY_RATE_MIN_SENT first messages */
   replyRate?: number;
   firstMessages: number;
@@ -174,11 +181,20 @@ export interface Makeup {
   distinctCompanies: number;
 }
 
+export interface HeatDay {
+  day: string;
+  messages: number;
+  meetings: number;
+  count: number;
+  /** 0 nothing, then 1 to 4 by how the day compares with the student's other active days */
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
 export interface ProfileStats {
   headline: HeadlineStats;
   attributes: Attributes;
   /** 364 days ending today, oldest first: messages sent and meetings had per day (local date key YYYY-MM-DD) */
-  heatmap: { day: string; count: number }[];
+  heatmap: HeatDay[];
   funnel: Funnel;
   records: Records;
   makeup: Makeup;
@@ -256,6 +272,16 @@ export function withoutSelf(input: ProfileInput, selfIds: Iterable<string> = [])
     stageEvents: input.stageEvents.filter((e) => !chatIds.has(e.chatId)),
     introRequests: input.introRequests.filter((r) => !r.targetPersonId || !me.has(r.targetPersonId)),
   };
+}
+
+/**
+ * How dark each day is: its place among the student's own active days, a quarter to a shade. Measured against the
+ * busiest day alone, one day of 130 messages makes a day of 30 look like a day of 1.
+ */
+export function heatLevels(counts: number[]): HeatDay['level'][] {
+  const active = counts.filter((n) => n > 0).sort((a, b) => a - b);
+  const cut = [0.25, 0.5, 0.75].map((q) => active[Math.ceil(q * active.length) - 1] ?? 0);
+  return counts.map((n) => (n <= 0 ? 0 : ((1 + cut.filter((c) => n > c).length) as HeatDay['level'])));
 }
 
 export const inOrbit = (p: ProfilePerson) => p.isHuman && !p.hiddenAt;
@@ -450,6 +476,7 @@ export function profileStats(input: ProfileInput): ProfileStats {
     people: people.length,
     closeTies,
     chatsDone: completedChats.length,
+    meetings: 0,
     replyRate,
     firstMessages: firstSends.length,
     weeklyStreak: streak,
@@ -499,7 +526,7 @@ export function profileStats(input: ProfileInput): ProfileStats {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
   start.setDate(start.getDate() - 363);
-  const days = new Map<string, number>();
+  const days = new Map<string, { messages: number; meetings: number }>();
   const engagedWeeks = new Set<number>();
   const busy = new Map<number, number>();
   const humanIds = new Set(people.map((p) => p.id));
@@ -514,6 +541,12 @@ export function profileStats(input: ProfileInput): ProfileStats {
       if (OUT_KINDS.has(t.kind) && !(at >= (firstOut.get(id) ?? Number.POSITIVE_INFINITY)))
         firstOut.set(id, at);
     }
+  // one message to three people, or a meeting of three, is one thing the student did
+  const did = new Map<string, { at: number; meeting: boolean }>();
+  for (const a of input.activity ?? []) {
+    const at = ms(a.at);
+    if (at <= now) did.set(`${did.size}`, { at, meeting: !!a.meeting });
+  }
   for (const t of input.touchpoints) {
     if (!humanIds.has(t.personId)) continue;
     const isIn = IN_KINDS.has(t.kind);
@@ -525,19 +558,33 @@ export function profileStats(input: ProfileInput): ProfileStats {
     const wk = weekStartOf(at);
     if (isMeeting || (isIn && at > (firstOut.get(t.personId) ?? Number.POSITIVE_INFINITY)))
       engagedWeeks.add(wk);
-    if (isIn || t.clock === 'accepted') continue;
+    if (input.activity || isIn || t.clock === 'accepted') continue;
+    did.set(`${t.kind}|${t.occurredAt}`, { at, meeting: isMeeting });
+  }
+  for (const { at, meeting } of did.values()) {
+    const wk = weekStartOf(at);
     busy.set(wk, (busy.get(wk) ?? 0) + 1);
     if (at < start.getTime()) continue;
     const k = dayKey(at);
-    days.set(k, (days.get(k) ?? 0) + 1);
+    const day = days.get(k) ?? { messages: 0, meetings: 0 };
+    if (meeting) day.meetings++;
+    else day.messages++;
+    days.set(k, day);
   }
-  const heatmap: { day: string; count: number }[] = [];
-  for (let i = 0; i < 364; i++) {
+  const laid = Array.from({ length: 364 }, (_, i) => {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
-    const k = dayKey(d.getTime());
-    heatmap.push({ day: k, count: days.get(k) ?? 0 });
-  }
+    const day = dayKey(d.getTime());
+    const { messages, meetings } = days.get(day) ?? { messages: 0, meetings: 0 };
+    return { day, messages, meetings, count: messages + meetings };
+  });
+  const levels = heatLevels(laid.map((d) => d.count));
+  const heatmap: HeatDay[] = laid.map((d, i) => ({ ...d, level: levels[i]! }));
+  // a finished chat the calendar never had is a meeting too
+  headline.meetings = Math.max(
+    laid.reduce((n, d) => n + d.meetings, 0),
+    completedChats.filter((c) => c.at >= start.getTime()).length,
+  );
 
   // funnel
   const reachedOut = new Set(firstSends.map((f) => f.personId));

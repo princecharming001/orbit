@@ -12,6 +12,7 @@ import {
 } from './achievements';
 import {
   findReplies,
+  heatLevels,
   type ProfileInput,
   type ProfileOutbound,
   type ProfilePerson,
@@ -352,6 +353,43 @@ describe('attributes, heatmap, funnel, records, makeup', () => {
   it('lays out 364 days ending today and counts what the student did, never what others sent them', () => {
     expect(s.heatmap).toHaveLength(364);
     expect(s.heatmap.reduce((a, d) => a + d.count, 0)).toBe(2);
+  });
+
+  it('counts a message to three people, or a meeting of three, once', () => {
+    const people = [person('a'), person('b'), person('c')];
+    const y = profileStats(
+      base({
+        people,
+        touchpoints: people.flatMap((p) => [touch(p.id, 'linkedin_out', 5), touch(p.id, 'meeting', 6)]),
+      }),
+    );
+    expect(y.heatmap.filter((d) => d.count).map((d) => [d.meetings, d.messages])).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+    expect(y.records.busiestWeek?.count).toBeLessThanOrEqual(2);
+    expect(y.headline.meetings).toBe(1);
+  });
+
+  it("reads the year from the server's record of what the student did when there is one", () => {
+    const y = profileStats(
+      base({
+        people: [person('a')],
+        touchpoints: [touch('a', 'linkedin_out', 40)],
+        activity: [{ at: at(3) }, { at: at(3, 1) }, { at: at(3, 2), meeting: true }, { at: at(-2) }],
+      }),
+    );
+    // the touch 40 days ago is not in the record, and nothing ahead of today counts
+    expect(y.heatmap.filter((d) => d.count).map((d) => [d.messages, d.meetings, d.count])).toEqual([
+      [2, 1, 3],
+    ]);
+  });
+
+  it('shades a day by its place among the active days, not by the busiest one', () => {
+    // one day of 130 must not leave 30 looking like 1
+    expect(heatLevels([0, 1, 1, 3, 8, 30, 130])).toEqual([0, 1, 1, 2, 3, 3, 4]);
+    expect(heatLevels([1, 1, 0, 1])).toEqual([1, 1, 0, 1]);
+    expect(heatLevels([0, 0])).toEqual([0, 0]);
   });
 
   it('builds the funnel and the records', () => {

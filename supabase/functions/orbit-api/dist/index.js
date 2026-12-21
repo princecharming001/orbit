@@ -35684,6 +35684,14 @@ var CODE2 = {
   note: 5,
   maybenote: 6
 };
+var MET = `e.status <> 'cancelled' and coalesce(e.end_at, e.start_at) < now()
+          and cardinality(e.attendee_person_ids) between 1 and 3
+          and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
+                           where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
+          and (jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) = 0
+               or exists (select 1 from jsonb_array_elements(e.attendees) a
+                           where coalesce(a->>'self', 'false') <> 'true'
+                             and coalesce(a->>'responseStatus', '') <> 'declined'))`;
 async function profileHistory(ctx) {
   const userId = ctx.userId;
   const src = await sourcesFor(ctx.db, userId, ctx.offered);
@@ -35711,14 +35719,7 @@ async function profileHistory(ctx) {
        union all
        select unnest(e.attendee_person_ids), 'meeting', e.start_at, true, false
          from orbit.calendar_events e
-        where e.user_id = $1::uuid and e.status <> 'cancelled' and coalesce(e.end_at, e.start_at) < now()
-          and cardinality(e.attendee_person_ids) between 1 and 3
-          and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
-                           where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
-          and (jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) = 0
-               or exists (select 1 from jsonb_array_elements(e.attendees) a
-                           where coalesce(a->>'self', 'false') <> 'true'
-                             and coalesce(a->>'responseStatus', '') <> 'declined'))
+        where e.user_id = $1::uuid and ${MET}
      )
      select x.pid,
             case when x.opens and p.linkedin_connected_on is null then 'maybenote'
@@ -35730,6 +35731,27 @@ async function profileHistory(ctx) {
         and orbit.person_in_use(p.sources, p.source_account, $4::text[])
       order by x.sent_at desc limit $5`,
     [userId, selfIds, src.excluded.providers, src.hidden, PROFILE_TOUCHES]
+  );
+  const activity = await ctx.db.query(
+    `with m as (
+       select m.provider, m.to_person_ids, m.sent_at, t.category,
+              row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens
+         from orbit.messages m join orbit.threads t on t.id = m.thread_id
+        where m.user_id = $1::uuid and m.direction = 'out' and not coalesce(m.is_automated, false)
+          and m.sent_at is not null and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
+     )
+     select false as meeting, extract(epoch from m.sent_at)::float8 as at from m
+      where m.sent_at > now() - interval '366 days' and coalesce(m.category, '') <> 'transactional'
+        and exists (select 1 from unnest(m.to_person_ids) x where x <> all($2::uuid[]))
+        and not (m.provider = 'linkedin' and m.opens and exists (
+              select 1 from orbit.people p where p.id = any(m.to_person_ids)
+                 and abs(extract(epoch from m.sent_at - p.linkedin_connected_on)) <= 120))
+     union all
+     select true, extract(epoch from e.start_at)::float8 from orbit.calendar_events e
+      where e.user_id = $1::uuid and e.start_at > now() - interval '366 days' and ${MET}
+        and exists (select 1 from unnest(e.attendee_person_ids) x where x <> all($2::uuid[]))
+      order by 2 desc limit $4`,
+    [userId, selfIds, src.excluded.providers, PROFILE_TOUCHES]
   );
   const index3 = /* @__PURE__ */ new Map();
   const people = [];
@@ -35745,7 +35767,12 @@ async function profileHistory(ctx) {
     if (r.code !== "meeting") people[i][1] = Math.min(people[i][1], at2);
     if (r.counts) touches.push([i, CODE2[r.code], at2]);
   }
-  return json(200, { self: selfIds, people, touches });
+  return json(200, {
+    self: selfIds,
+    people,
+    touches,
+    activity: activity.map((a) => [a.meeting ? 1 : 0, Math.floor(Number(a.at))])
+  });
 }
 var historyRoutes = {
   "/people/history": { method: "POST", auth: true, run: history },

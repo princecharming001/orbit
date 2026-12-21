@@ -126,18 +126,18 @@ describe('/profile/history', () => {
       who: string,
       dir: 'in' | 'out',
       at: string,
-      o: { net?: boolean; auto?: boolean } = {},
+      o: { net?: boolean; auto?: boolean; also?: string[]; category?: string } = {},
     ) => {
       const [th] = await t.db.sql<{ id: string }>`
         insert into orbit.threads (user_id, provider, external_id, participant_person_ids, participant_count,
                                    first_at, last_at, message_count, category, is_networking)
         values (${userId}::uuid, 'linkedin', ${`x-${Math.random()}`}, ${[who]}::uuid[], 1, ${at}::timestamptz,
-                ${at}::timestamptz, 1, 'networking', ${o.net ?? true}) returning id`;
+                ${at}::timestamptz, 1, ${o.category ?? 'networking'}, ${o.net ?? true}) returning id`;
       await t.db.sql`
         insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id,
                                     to_person_ids, sent_at, body_text, is_automated)
         values (${userId}::uuid, ${th!.id}::uuid, 'linkedin', ${`m-${Math.random()}`}, ${dir},
-                ${dir === 'in' ? who : null}::uuid, ${dir === 'out' ? [who] : []}::uuid[],
+                ${dir === 'in' ? who : null}::uuid, ${dir === 'out' ? [who, ...(o.also ?? [])] : []}::uuid[],
                 ${at}::timestamptz, 'SECRET WORDS', ${o.auto ?? false})`;
     };
     await say(noted, 'out', '2026-10-04T10:00:00Z');
@@ -147,12 +147,19 @@ describe('/profile/history', () => {
     await say(bo, 'out', '2026-10-01T10:00:00Z');
     await say(recruiter, 'in', '2026-10-02T10:00:00Z', { auto: true });
     await say(me, 'out', '2026-10-03T10:00:00Z');
+    // the year grid: a mail to two people is one thing done, whatever the thread is about; a receipt is not one
+    const day = 86_400_000;
+    const ago = (d: number) => new Date(Math.floor(Date.now() / 1000) * 1000 - d * day).toISOString();
+    await say(eric, 'out', ago(9), { net: false, category: 'personal', also: [bo] });
+    await say(eric, 'out', ago(8), { net: false, category: 'transactional' });
+    await say(eric, 'out', ago(400), { net: false, category: 'personal' });
     const meet = (who: string[], start: string, status: string, attendees: unknown[]) => t.db.sql`
       insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees, attendee_person_ids)
       values (${userId}::uuid, ${`e-${Math.random()}`}, 'x', ${start}::timestamptz,
               ${start}::timestamptz + interval '30 minutes', ${status}, ${JSON.stringify(attendees)}::jsonb, ${who}::uuid[])`;
     const yes = { email: 'e@x.co', responseStatus: 'accepted' };
     await meet([eric], '2026-09-01T16:00:00Z', 'confirmed', [yes]);
+    await meet([eric, bo], ago(7), 'confirmed', [yes]);
     await meet([eric], '2026-09-02T16:00:00Z', 'cancelled', [yes]);
     await meet([eric], '2026-09-03T16:00:00Z', 'confirmed', [
       { email: 'e@x.co', responseStatus: 'declined' },
@@ -173,11 +180,26 @@ describe('/profile/history', () => {
     expect(r.status).toBe(200);
     const text = await r.text();
     expect(text).not.toContain('SECRET');
-    const h = JSON.parse(text) as { self: string[]; people: [string, number][]; touches: number[][] };
+    const h = JSON.parse(text) as {
+      self: string[];
+      people: [string, number][];
+      touches: number[][];
+      activity: number[][];
+    };
     const sec = (iso: string) => Date.parse(iso) / 1000;
     expect(h.self).toContain(me);
     expect(h.self).not.toContain(eric);
-    const readable = h.touches.map(([i, code, at]) => [h.people[i!]![0], code, at]);
+    const recent = h.activity.filter(([, at]) => at! >= sec(ago(9.5)));
+    expect(recent).toEqual([
+      [1, sec(ago(7))],
+      [0, sec(ago(9))],
+    ]);
+    expect(h.activity.some(([, at]) => at === sec(ago(400)))).toBe(false);
+    // the note on a connection request is dated by its acceptance: no day of the year is lit by it
+    expect(h.activity.some(([, at]) => at === sec('2026-10-04T10:00:00Z'))).toBe(false);
+    const readable = h.touches
+      .filter(([, , at]) => at! < sec(ago(9.5)))
+      .map(([i, code, at]) => [h.people[i!]![0], code, at]);
     expect(readable).toEqual([
       // the note on a connection request, dated by its acceptance; then a first message with no connection date
       [noted, 5, sec('2026-10-04T10:00:00Z')],

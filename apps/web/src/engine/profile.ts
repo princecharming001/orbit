@@ -38,6 +38,8 @@ export interface ProfileHistory {
   self: string[];
   people: [string, number][];
   touches: [number, number, number][];
+  /** what the student did this year, once each: [0 message | 1 meeting, seconds] */
+  activity?: [number, number][];
 }
 const TOUCH_KINDS: readonly TouchpointKind[] = [
   'email_in',
@@ -119,6 +121,7 @@ export async function loadProfileInput(
   const firstContact = new Map((history?.people ?? []).map(([id, sec]) => [id, sec]));
   const iso = (sec: number | undefined) =>
     sec === undefined ? undefined : new Date(sec * 1000).toISOString();
+  const touches = touchesFrom(touchpoints, history);
   const active = (p: string) => integrations.some((i) => i.provider === p && i.status === 'active');
   const input: ProfileInput = {
     now,
@@ -150,7 +153,15 @@ export async function loadProfileInput(
       status: m.status,
       sentAt: m.sentAt,
     })),
-    touchpoints: touchesFrom(touchpoints, history),
+    touchpoints: touches.all,
+    activity: history?.activity && [
+      ...history.activity.map(([meeting, sec]) => ({
+        at: new Date(sec * 1000).toISOString(),
+        meeting: meeting === 1,
+      })),
+      // a call only this browser knows of: a note about it, never on the calendar
+      ...touches.own.flatMap((t) => (t.kind === 'meeting' ? [{ at: t.occurredAt, meeting: true }] : [])),
+    ],
     stageEvents: stageEvents.map((e) => ({
       chatId: e.chatId,
       toStage: e.toStage,
@@ -181,9 +192,13 @@ export async function loadProfileInput(
  * of the same ones), and the browser adds what only it knows, such as a call the student wrote a note about that was
  * never on the calendar.
  */
-function touchesFrom(local: Touchpoint[], history: ProfileHistory | undefined): ProfileInput['touchpoints'] {
+function touchesFrom(
+  local: Touchpoint[],
+  history: ProfileHistory | undefined,
+): { all: ProfileInput['touchpoints']; own: ProfileInput['touchpoints'] } {
   const slim = (t: Touchpoint) => ({ personId: t.personId, kind: t.kind, occurredAt: t.occurredAt });
-  if (!history) return local.map(slim);
+  if (!history) return { all: local.map(slim), own: [] };
+  const own: ProfileInput['touchpoints'] = [];
   const met = new Map<string, number[]>();
   const out: ProfileInput['touchpoints'] = [];
   for (const [who, code, sec] of history.touches) {
@@ -200,9 +215,9 @@ function touchesFrom(local: Touchpoint[], history: ProfileHistory | undefined): 
       if (t.refTable === 'events' || met.get(t.personId)?.some((m) => Math.abs(m - at) < 86_400_000))
         continue;
     } else if (TOUCH_KINDS.includes(t.kind)) continue;
-    out.push(slim(t));
+    own.push(slim(t));
   }
-  return out;
+  return { all: [...out, ...own], own };
 }
 
 // ---- marks --------------------------------------------------------------------------------------------------------
