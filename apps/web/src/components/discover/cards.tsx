@@ -20,6 +20,9 @@ import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
 import { DegreeBadge, DismissMenu } from './parts';
 
+/** Someone the student has already been in touch with gets a message, not a first one. */
+const writeLabel = (p: { lastInteractionAt?: string }) =>
+  p.lastInteractionAt ? 'Write a message' : 'Write first message';
 const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 
 /** The words of a new person's main action. */
@@ -203,7 +206,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             data-testid="rec-start"
             data-channel={outreachChannelFor(p)}
           >
-            {card.action === 'warm_up' ? 'Warm up' : 'Write first message'}
+            {card.action === 'warm_up' ? 'Warm up' : writeLabel(card.person)}
           </Button>
         )}
         {cold && (
@@ -314,7 +317,7 @@ export function SuggestionCard({
               onClick={() => network.onStart(p.id)}
               data-testid="suggest-action"
             >
-              {card.action === 'warm_up' ? 'Warm up' : 'Write first message'}
+              {card.action === 'warm_up' ? 'Warm up' : writeLabel(card.person)}
             </Button>
           )}
         </div>

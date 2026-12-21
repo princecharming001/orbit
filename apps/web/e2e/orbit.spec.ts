@@ -2048,7 +2048,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
         has: page.locator('[data-testid="rec-start"][data-channel="gmail"]'),
       })
       .filter({
-        has: page.getByRole('button', { name: /^write first message$/i }),
+        has: page.getByRole('button', { name: /^write (first|a) message$/i }),
       })
       .first()
       .getByTestId('rec-start')

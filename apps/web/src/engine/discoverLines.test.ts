@@ -319,6 +319,15 @@ describe('who the student has there', () => {
     );
   });
 
+  it('does not take a year of study for a subject, or a stray word for a fact', () => {
+    const f = headlineFacts('Senior at UC Berkeley | building | Applied Math at UC Davis', {
+      school: SCHOOL,
+    });
+    expect(f.study).toMatchObject({ text: 'Applied Math at UC Davis' });
+    expect(f.also).toEqual([]);
+    expect(headlineFacts('senior @ UC Berkeley', { school: SCHOOL }).study).toBeUndefined();
+  });
+
   it('does not read a job at a school as a degree', () => {
     const f = headlineFacts('University Lecturer | Professor at Stanford University | Board member', {
       school: SCHOOL,

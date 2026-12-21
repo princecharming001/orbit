@@ -34,6 +34,9 @@ const BEFORE = /^(?:prev(?:iously)?|former(?:ly)?|ex)\b\.?[\s:@-]*(?:at\s+)?(.+)
 /** A job at a school, or one that has a school's word in it. */
 const JOB =
   /\b(?:recruit|relations|program|lecturer|professor|instructor|teacher|teaching|faculty|research|dean\b|coach|advisor|adviser|director|manager|engineer\b|fellow\b|board\b)/i;
+/** A year of study, not a subject: "Senior at UC Berkeley". */
+const YEAR =
+  /^(?:(?:rising|incoming)\s+)?(?:freshman|sophomore|junior|senior|undergrad(?:uate)?|student|1st|2nd|3rd|4th)(?:\s+year)?$/i;
 /** Words that say nothing about what someone does. */
 const FLUFF =
   /\b(passionate|enthusiast|lover|aspiring|seeking|looking for|open to|opinions|views|bay area|always learning|incoming)\b/i;
@@ -69,7 +72,7 @@ export function headlineFacts(
     if (JOB.test(s)) return false;
     const [what, at] = s.split(/\s*@\s*|\s+at\s+/i);
     if (at && isSchool(at)) {
-      if (what && !FLUFF.test(what) && what.split(' ').length <= 6)
+      if (what && !YEAR.test(clean(what)) && !FLUFF.test(what) && what.split(' ').length <= 6)
         study(`${clean(what)} at ${clean(at)}`, true);
       else study(clean(at), false);
       return true;
@@ -104,6 +107,8 @@ export function headlineFacts(
     if (known.title && (key(seg) === key(known.title) || key(seg).startsWith(`${key(known.title)} at `)))
       continue;
     if (FLUFF.test(seg) || seg.length < 4 || seg.length > 64) continue;
+    // "building" on its own says nothing
+    if (/^[a-z]+$/.test(seg)) continue;
     out.also.push(seg);
   }
   return out;
