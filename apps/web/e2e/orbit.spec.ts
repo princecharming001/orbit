@@ -3414,7 +3414,7 @@ test.describe('Chat memory (plan 17 §G)', () => {
     page,
   }) => {
     await newStudent(page);
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await page.locator('input[type="file"][accept=".pdf,.txt,.md,.docx"]').setInputFiles({
       name: 'resume.txt',
       mimeType: 'text/plain',
@@ -3431,7 +3431,7 @@ test.describe('Chat memory (plan 17 §G)', () => {
     await expect(offer).not.toContainText('Amma');
     await offer.getByTestId('resume-profile-accept').click();
     await expect(offer).toHaveCount(0);
-    await page.goto('settings/profile');
+    await openProfileForm(page);
     await expect(page.locator('#profile-school')).toHaveValue('Michigan State University');
   });
 });
