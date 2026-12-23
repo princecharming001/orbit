@@ -774,7 +774,9 @@ function MoveRow({
   // the company is already written under the name: "At Linear, on your list" says only "On your list"
   const org = person?.currentOrganizationRaw;
   const reason = (
-    org && m.short?.startsWith(`At ${org}`) ? m.short.slice(`At ${org}`.length).replace(/^[,\s]+/, '') : m.short
+    org && m.short?.startsWith(`At ${org}`)
+      ? m.short.slice(`At ${org}`.length).replace(/^[,\s]+/, '')
+      : m.short
   )?.replace(/^./, (c) => c.toUpperCase());
   if (column && !wide)
     return (
@@ -800,7 +802,10 @@ function MoveRow({
           )}
         </span>
         {person?.currentTitle && (
-          <span className="text-[14px] text-ink-2 mt-0.5 max-w-full line-clamp-2" data-testid="morning-move-role">
+          <span
+            className="text-[14px] text-ink-2 mt-0.5 max-w-full line-clamp-2"
+            data-testid="morning-move-role"
+          >
             {person.currentTitle}
           </span>
         )}
