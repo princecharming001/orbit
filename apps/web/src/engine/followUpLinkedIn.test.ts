@@ -4,7 +4,7 @@
  * follow-up (the max-bumps rule and the No response timer read that count).
  */
 import type { CoffeeChat, Person, Suggestion, User } from '@orbit/core';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { draftForSuggestion } from './brief';
 import { loadDemo } from './demo';
@@ -17,6 +17,9 @@ let chat: CoffeeChat;
 let card: Suggestion;
 
 beforeAll(async () => {
+  // a fixed school-term day: in the winter freeze (late December) no follow-up is due, so the demo would have none
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-10-06T10:00:00'));
   user = await loadDemo({ reset: true });
   const bumps = await db.suggestions
     .where('userId')
@@ -35,6 +38,10 @@ beforeAll(async () => {
   await draftForSuggestion(user, (await db.suggestions.get(card.id))!);
   card = (await db.suggestions.get(card.id))!;
 }, 90_000);
+
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 describe('a follow-up sent on LinkedIn instead of email (PP-08)', () => {
   it('keeps its kind, leaves To send once handed off, and counts as a follow-up', async () => {

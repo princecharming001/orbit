@@ -634,7 +634,10 @@ async function renderCard(
         ...host.querySelectorAll(
           'li, p, h3, tr, [data-testid$="-row"], div.flex.items-center.min-w-0.gap-2\\.5',
         ),
-      ].filter((el) => !el.closest('[data-testid="route-chain"]')).length +
+      ]
+        // a row's button inside its list item is the same row: counted once
+        .filter((el) => !(el.matches('[data-testid$="-row"]') && el.parentElement?.closest('li')))
+        .filter((el) => !el.closest('[data-testid="route-chain"]')).length +
       host.querySelectorAll('[data-testid="route-chain"]').length +
       [...host.querySelectorAll('textarea')].reduce((n, t) => n + Math.ceil((t.value.length || 1) / 80), 0) +
       (host.querySelector('[data-testid="next-steps"]') ? 1 : 0);
