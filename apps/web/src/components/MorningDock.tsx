@@ -6,14 +6,15 @@
  * - `link`: the brief was put away, or is due and was not opened because Orbit was opened on another page. Home only.
  * - `back`: a button in the deck led to another page. On that page only: "Back to your morning brief".
  *
- * The number is the Drafts badge's own (what waits on the student, counted live), so it falls the moment a card is
- * dismissed anywhere, and never differs from the badge (V-20).
+ * When people wrote back, their faces and names lead it ("Caleb, Hannah and Marcus wrote back · finish your morning
+ * brief"). The strip and its Resume pill are frosted glass, so nothing black sits on the page behind the brief.
  */
+import type { Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronRight, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useSyncExternalStore } from 'react';
-import { waitingCount } from '../engine/waiting';
-import { useSession } from '../state/session';
+import { db } from '../db/schema';
+import { Avatar } from '../ui';
 
 export interface MorningLine {
   kind: 'link' | 'back';
@@ -24,6 +25,8 @@ export interface MorningLine {
   steps?: number;
   /** the student has stepped past the first card: the steps count what is left */
   started?: boolean;
+  /** the people who wrote back and still wait on an answer: their faces and names lead the line */
+  replyIds?: string[];
 }
 
 let current: MorningLine | null = null;
@@ -51,35 +54,6 @@ export function leftWords(n: number): string {
   return n > 0 ? `${n} left` : '';
 }
 
-/** A small sun rising over a line: its rays turn slowly and it glows, so the line reads as "your morning". */
-function Sunrise() {
-  return (
-    <span
-      className="relative shrink-0 w-9 h-9 rounded-full bg-[#fdf1dc] inline-flex items-center justify-center mb-glow"
-      aria-hidden
-    >
-      <svg viewBox="0 0 36 36" width={36} height={36} className="absolute inset-0">
-        <g className="mb-rays" style={{ transformOrigin: '18px 18px' }}>
-          {Array.from({ length: 8 }, (_, k) => (
-            <line
-              key={k}
-              x1="18"
-              y1="5.5"
-              x2="18"
-              y2="8"
-              stroke="#e8a03c"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              transform={`rotate(${k * 45} 18 18)`}
-            />
-          ))}
-        </g>
-        <circle cx="18" cy="18" r="6" fill="#e8a03c" />
-      </svg>
-    </span>
-  );
-}
-
 /** "4 things, about 2 minutes" */
 export function stepsWords(steps: number): string {
   if (steps <= 0) return 'About a minute';
@@ -87,18 +61,33 @@ export function stepsWords(steps: number): string {
   return `${steps} ${steps === 1 ? 'thing' : 'things'}, about ${mins} ${mins === 1 ? 'minute' : 'minutes'}`;
 }
 
+/** Frosted glass: the strip itself, and the Resume pill on it (no black on the page behind the brief). */
+const GLASS =
+  'bg-white/55 backdrop-blur-[18px] backdrop-saturate-[1.8] border border-white/80 shadow-[0_10px_30px_rgba(15,30,20,0.12),inset_0_1px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(0,0,0,0.05)]';
+const GLASS_BUTTON =
+  'bg-[linear-gradient(180deg,rgba(255,255,255,0.9),rgba(255,255,255,0.55))] border border-white/90 shadow-[0_2px_8px_rgba(0,0,0,0.08),inset_0_1px_0_#fff] text-accent font-semibold';
+
+/** "Caleb", "Caleb and Hannah", "Caleb, Hannah and Marcus" */
+const names = (xs: string[]) =>
+  xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
+
 export function MorningDock() {
   const line = useMorningLine();
-  const { userId } = useSession();
-  const waiting = useLiveQuery(async () => (userId ? waitingCount(userId) : 0), [userId]) ?? 0;
+  const ids = line?.replyIds ?? [];
+  const people = useLiveQuery(async () => (ids.length ? db.people.bulkGet(ids) : []), [ids.join()]);
   if (!line) return null;
   const back = line.kind === 'back';
   // started and put away: the line says what is left, not that it is new
   const resume = back || !!line.started;
-  const left = leftWords(waiting);
+  const wrote = (people ?? []).filter((p): p is Person => !!p).slice(0, 3);
+  const what = back
+    ? 'back to your morning brief'
+    : resume
+      ? 'finish your morning brief'
+      : 'your morning brief is ready';
   return (
     <div className="shrink-0 px-3 md:px-6 pt-2.5 pb-1" data-testid="morning-pill" data-kind={line.kind}>
-      <div className="fade-up flex items-center gap-1 rounded-[16px] border border-[#f1dfc0] bg-[linear-gradient(100deg,#fff8ec_0%,#fdfcfb_70%)] pl-2 pr-1">
+      <div className={`fade-up flex items-center gap-1 rounded-[16px] pl-3 pr-1.5 ${GLASS}`}>
         <button
           type="button"
           onClick={line.onClick}
@@ -106,29 +95,46 @@ export function MorningDock() {
           data-testid="morning-resume"
           title={resume ? 'Open the morning brief where you left it' : 'Open the morning brief'}
         >
-          <Sunrise />
-          <span className="min-w-0 flex-1">
-            <span
-              className="block text-[13.5px] font-medium text-ink truncate"
-              data-testid="morning-resume-title"
-            >
-              {back
-                ? 'Back to your morning brief'
-                : resume
-                  ? 'Finish your morning brief'
-                  : 'Your morning brief is ready'}
+          {wrote.length > 0 && (
+            <span className="flex shrink-0" aria-hidden>
+              {wrote.map((p, k) => (
+                <span
+                  key={p.id}
+                  className="rounded-full ring-2 ring-white"
+                  style={{ marginLeft: k ? -8 : 0 }}
+                >
+                  <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={26} />
+                </span>
+              ))}
             </span>
-            <span className="block text-[12px] text-ink-3 truncate">
-              {back
-                ? 'Pick up where you left off'
-                : resume
-                  ? `${stepsWords(line.steps ?? 0).replace(/^(\d+ \w+),/, '$1 left,')}`
-                  : stepsWords(line.steps ?? 0)}
-              {left && <span className="tabular"> · {left} in Drafts</span>}
-            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-[13.5px]">
+            {wrote.length > 0 ? (
+              <span data-testid="morning-resume-title">
+                <span className="font-medium text-ink">{names(wrote.map((p) => p.firstName))}</span>
+                <span className="text-ink-2"> wrote back</span>
+                <span className="text-ink-3"> · {what}</span>
+              </span>
+            ) : (
+              <>
+                <span className="font-medium text-ink" data-testid="morning-resume-title">
+                  {what.replace(/^./, (c) => c.toUpperCase())}
+                </span>
+                {!back && (
+                  <span className="text-ink-3">
+                    {' · '}
+                    {resume
+                      ? stepsWords(line.steps ?? 0).replace(/^(\d+ \w+),/, '$1 left,')
+                      : stepsWords(line.steps ?? 0)}
+                  </span>
+                )}
+              </>
+            )}
           </span>
-          <span className="shrink-0 inline-flex items-center gap-0.5 h-8 px-3 rounded-full bg-ink text-[#fdfcfc] text-[12.5px] font-medium transition-transform group-hover:translate-x-0.5">
-            {resume ? 'Resume' : 'Open'} <ChevronRight size={14} aria-hidden />
+          <span
+            className={`shrink-0 inline-flex items-center h-8 px-4 rounded-full text-[12.5px] transition-transform group-hover:-translate-y-px ${GLASS_BUTTON}`}
+          >
+            {resume ? 'Resume' : 'Open'}
           </span>
         </button>
         {line.onClose && (
@@ -137,7 +143,7 @@ export function MorningDock() {
             onClick={line.onClose}
             aria-label="Put the morning brief away until tomorrow"
             title="Put it away until tomorrow"
-            className="h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            className="h-9 w-9 shrink-0 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-white/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
             data-testid="morning-pill-close"
           >
             <X size={14} aria-hidden />

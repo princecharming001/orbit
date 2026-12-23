@@ -8,8 +8,8 @@
  */
 import type { OutboundMessage, User } from '@orbit/core';
 import {
-  ELO_RULES,
   type EloDay,
+  type EloItem,
   eloItemLabel,
   MEDAL_BY_ID,
   type MedalProgress,
@@ -20,7 +20,7 @@ import { ArrowDown, ArrowUp, ArrowUpRight, Check, Flame, Minus } from 'lucide-re
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { db } from '../db/schema';
 import { composeDraft } from '../engine/drafts';
-import type { MorningReply } from '../engine/morningExtras';
+import type { MorningComing, MorningReply } from '../engine/morningExtras';
 import { MedalBadge, medalTitle } from '../pages/profile/medals';
 import { Avatar, Button, ChannelMark, cx, useToast } from '../ui';
 import { runApproval } from './approve';
@@ -54,167 +54,250 @@ function useCountUp(from: number, to: number, ms = 1100): number {
 
 const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
 
-function eloLine(e: PersonalElo): string {
-  const d = e.yesterday.delta;
-  if (d > 0 && e.streak >= 3) return `Up ${d} yesterday, ${e.streak} days in a row. You're on a roll.`;
-  if (d >= 20) return `Up ${d} yesterday. A big day.`;
-  if (d > 0) return `Up ${d} yesterday. Keep it going today.`;
-  if (d < 0) return `Down ${-d} after a quiet stretch. One message today turns it around.`;
-  return 'Held steady yesterday. One message today gets it moving.';
+/** The shades of green that split a gain by what earned it, biggest first: the same order everywhere in the brief. */
+export const ELO_SHADES = ['#2f7d5b', '#6fae8c', '#b4d6c2', '#d3e6da'];
+
+/** What earned points on a day, biggest first (a quiet day's loss is not a piece of the gain). */
+const gainsOf = (items: EloItem[]) => items.filter((it) => it.points > 0);
+
+/** "Wed, Sep 23" from a local YYYY-MM-DD. */
+function dayLabel(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  if (!y || !m || !d) return day;
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
-/** The last two weeks as a line that draws itself, today's point pulsing at its end. */
-function EloLine({ days }: { days: EloDay[] }) {
+/**
+ * The last two weeks as a line that draws itself. Move along it (mouse or finger): a dot follows the line and a small
+ * card says the day, the score that night, the change and what earned it.
+ */
+function EloChart({ days }: { days: EloDay[] }) {
   const pts = days.slice(-14);
+  const [hover, setHover] = useState<number>();
+  const box = useRef<HTMLDivElement>(null);
+  // drawn at its real size, so the line keeps one width and draws itself evenly end to end
+  const [size, setSize] = useState({ w: 480, h: 200 });
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth || 480, h: el.clientHeight || 200 }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const vals = pts.map((d) => d.elo);
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
   const span = Math.max(8, hi - lo);
-  const x = (i: number) => (pts.length === 1 ? 100 : (i / (pts.length - 1)) * 100);
-  const y = (v: number) => 88 - ((v - lo) / span) * 72;
-  const line = pts.map((d, i) => `${i ? 'L' : 'M'}${x(i).toFixed(2)},${y(d.elo).toFixed(2)}`).join(' ');
-  const area = `${line} L100,100 L0,100 Z`;
-  const last = pts[pts.length - 1]!;
-  const up = last.elo >= (pts[0]?.elo ?? last.elo);
-  const tone = up ? 'var(--color-good)' : 'var(--color-bad)';
+  const n = pts.length;
+  const pad = 6;
+  const px = (i: number) => (n === 1 ? size.w : pad + (i / (n - 1)) * (size.w - pad * 2));
+  const py = (v: number) => size.h - 4 - ((v - lo) / span) * (size.h - 16);
+  const x = (i: number) => (px(i) / size.w) * 100;
+  const y = (v: number) => (py(v) / size.h) * 100;
+  const line = pts.map((d, i) => `${i ? 'L' : 'M'}${px(i).toFixed(1)},${py(d.elo).toFixed(1)}`).join(' ');
+  const area = `${line} L${px(n - 1).toFixed(1)},${size.h} L${px(0).toFixed(1)},${size.h} Z`;
+  const at = (clientX: number) => {
+    const r = box.current?.getBoundingClientRect();
+    if (!r || n < 2) return;
+    setHover(
+      Math.max(0, Math.min(n - 1, Math.round(((clientX - r.left - pad) / (r.width - pad * 2)) * (n - 1)))),
+    );
+  };
+  const shown = hover ?? n - 1;
+  const day = pts[shown]!;
+  const right = x(shown) > 55;
   return (
-    <div className="relative h-[84px] mt-4" data-testid="morning-elo-line" aria-hidden>
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
-        <defs>
-          <linearGradient id="mb-elo-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor={tone} stopOpacity="0.16" />
-            <stop offset="1" stopColor={tone} stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <path d={area} fill="url(#mb-elo-fill)" className="mb-fade" />
-        <path
-          d={line}
-          fill="none"
-          stroke={tone}
-          strokeWidth={2.2}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          pathLength={1}
-          className="mb-draw"
-        />
-      </svg>
-      {/* the dot is drawn in HTML so it stays round however wide the line is */}
-      <svg
-        className="absolute -translate-x-1/2 -translate-y-1/2 overflow-visible"
-        style={{ left: `${x(pts.length - 1)}%`, top: `${y(last.elo)}%` }}
-        width={8}
-        height={8}
+    <div className="mt-6">
+      <div
+        ref={box}
+        className="relative h-[190px] md:h-[220px] touch-pan-y cursor-crosshair"
+        data-testid="morning-elo-line"
+        onPointerMove={(e) => at(e.clientX)}
+        onPointerDown={(e) => at(e.clientX)}
+        onPointerLeave={() => setHover(undefined)}
+        role="img"
+        aria-label={`ELO over the last two weeks, from ${pts[0]?.elo} to ${day.elo}`}
       >
-        <circle cx={4} cy={4} r={4} fill={tone} className="mb-pulse" />
-        <circle cx={4} cy={4} r={4} fill={tone} />
-      </svg>
-      <div className="absolute left-0 -bottom-4 text-[11px] text-ink-3">2 weeks ago</div>
-      <div className="absolute right-0 -bottom-4 text-[11px] text-ink-3">Today</div>
+        <svg
+          viewBox={`0 0 ${size.w} ${size.h}`}
+          className="absolute inset-0 w-full h-full overflow-visible"
+          aria-hidden
+        >
+          <path d={area} fill="color-mix(in srgb, var(--color-accent) 5%, transparent)" className="mb-fade" />
+          <path
+            d={line}
+            fill="none"
+            stroke="var(--color-accent)"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pathLength={1}
+            className="mb-draw"
+          />
+        </svg>
+        {hover !== undefined && (
+          <span
+            className="absolute top-0 bottom-0 border-l border-dashed border-ink/20 pointer-events-none"
+            style={{ left: `${x(hover)}%` }}
+            aria-hidden
+          />
+        )}
+        {/* the dot is drawn in HTML so it stays round however wide the line is */}
+        <span
+          className={cx(
+            'absolute -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none',
+            hover === undefined
+              ? 'w-[9px] h-[9px] bg-accent'
+              : 'w-3 h-3 bg-canvas border-[2.5px] border-accent',
+          )}
+          style={{ left: `${x(shown)}%`, top: `${y(day.elo)}%` }}
+          aria-hidden
+        />
+        {hover !== undefined && (
+          <div
+            className="absolute w-[184px] rounded-[12px] border border-line-2 bg-canvas shadow-[0_8px_24px_rgba(0,0,0,0.10)] px-3 py-2.5 text-[12.5px] pointer-events-none"
+            style={{
+              left: right ? `calc(${x(hover)}% - 198px)` : `calc(${x(hover)}% + 14px)`,
+              top: `clamp(0px, calc(${y(day.elo)}% - 44px), calc(100% - 120px))`,
+            }}
+            data-testid="morning-elo-tip"
+          >
+            <div className="text-[11.5px] text-ink-3">{dayLabel(day.day)}</div>
+            <div className="flex items-baseline gap-1.5 mt-0.5">
+              <span className="text-[17px] font-medium tabular tracking-[-0.01em]">
+                {day.elo.toLocaleString()}
+              </span>
+              <span className="text-[11.5px] text-ink-3">ELO</span>
+              <span
+                className={cx(
+                  'ml-auto font-medium tabular',
+                  day.delta > 0 ? 'text-good' : day.delta < 0 ? 'text-bad' : 'text-ink-3',
+                )}
+              >
+                {day.delta === 0 ? 'Even' : signed(day.delta)}
+              </span>
+            </div>
+            {day.items.length > 0 && (
+              <ul className="mt-2 pt-2 border-t border-line-2 flex flex-col gap-1">
+                {day.items.map((it, k) => (
+                  <li key={it.kind} className="flex items-center gap-2">
+                    <span
+                      className="w-[7px] h-[7px] rounded-full shrink-0"
+                      style={{ background: it.points > 0 ? ELO_SHADES[Math.min(k, 3)] : 'var(--color-bad)' }}
+                    />
+                    <span className="text-ink-2 truncate">{eloItemLabel(it)}</span>
+                    <span className="ml-auto font-medium tabular">{signed(it.points)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="flex justify-between mt-1.5 text-[11.5px] text-ink-3">
+        <span>{pts[0] ? dayLabel(pts[0].day) : ''}</span>
+        <span>Today</span>
+      </div>
+    </div>
+  );
+}
+
+/** The level bar, split: what was there before yesterday in the dark green, then a shade for each thing that earned. */
+function LevelBar({ elo }: { elo: PersonalElo }) {
+  const next = elo.level.next;
+  const floor = elo.level.floor;
+  const top = next?.at ?? elo.elo;
+  const range = Math.max(1, top - floor);
+  const gains = gainsOf(elo.yesterday.items);
+  const total = gains.reduce((a, g) => a + g.points, 0);
+  const base = Math.max(floor, Math.min(elo.elo, elo.elo - total));
+  const pct = (v: number) => `${Math.max(0, Math.min(100, (v / range) * 100))}%`;
+  // each piece of yesterday's gain, cut where it starts below this level's floor
+  let cursor = elo.elo - total;
+  const pieces = gains.map((g, k) => {
+    const from = Math.max(floor, cursor);
+    cursor += g.points;
+    return {
+      key: g.kind,
+      width: Math.max(0, Math.min(cursor, top) - from),
+      color: ELO_SHADES[Math.min(k, 3)]!,
+    };
+  });
+  return (
+    <div data-testid="morning-elo-next">
+      <div className="flex items-baseline text-[13px] mb-2">
+        <span className="font-medium" data-testid="morning-elo-level">
+          {elo.level.name}
+        </span>
+        {next && (
+          <span className="ml-auto text-ink-3 tabular">
+            {Math.max(0, next.at - elo.elo)} to <span className="text-ink font-medium">{next.name}</span>
+          </span>
+        )}
+      </div>
+      <div className="flex gap-[3px] h-3" aria-hidden>
+        <span className="h-full rounded-l-full bg-accent mb-fill" style={{ width: pct(base - floor) }} />
+        {pieces
+          .filter((p) => p.width > 0)
+          .map((p) => (
+            <span
+              key={p.key}
+              className="h-full rounded-[2px] mb-fill"
+              style={{ width: `max(5px, ${pct(p.width)})`, background: p.color }}
+            />
+          ))}
+        <span className="h-full flex-1 rounded-r-full bg-canvas-2" />
+      </div>
+      {gains.length > 0 && (
+        <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px]" data-testid="morning-elo-items">
+          {gains.map((g, k) => (
+            <li key={g.kind} className="inline-flex items-center gap-2 whitespace-nowrap">
+              <span
+                className="w-[7px] h-[7px] rounded-full"
+                style={{ background: ELO_SHADES[Math.min(k, 3)] }}
+              />
+              <span className="text-ink-2">{eloItemLabel(g)}</span>
+              <span className="font-medium tabular">{signed(g.points)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
 export function EloSlide({ elo }: { elo: PersonalElo }) {
   const d = elo.yesterday.delta;
-  const startOfToday = elo.yesterday.elo;
-  const shown = useCountUp(startOfToday - d, elo.elo);
-  const next = elo.level.next;
-  const toNext = next
-    ? Math.max(0, Math.min(1, (elo.elo - elo.level.floor) / (next.at - elo.level.floor)))
-    : 1;
-  const Arrow = d > 0 ? ArrowUp : d < 0 ? ArrowDown : Minus;
-  const items = elo.yesterday.items;
+  const shown = useCountUp(elo.elo - d, elo.elo);
   return (
-    <div data-testid="morning-elo" data-elo={elo.elo} data-delta={d}>
-      <div className="flex items-center gap-2 mt-2">
-        <span className="text-[12.5px] text-ink-3">Your ELO</span>
+    <div className="flex-1 flex flex-col" data-testid="morning-elo" data-elo={elo.elo} data-delta={d}>
+      <div className="flex items-baseline gap-2.5 mt-2">
         <span
-          className="rounded-full bg-accent-soft text-accent px-2 h-5 inline-flex items-center text-[11.5px] font-medium"
-          data-testid="morning-elo-level"
-        >
-          {elo.level.name}
-        </span>
-        {elo.streak >= 2 && (
-          <span
-            className="ml-auto inline-flex items-center gap-1 text-[12px] text-warn"
-            data-testid="morning-elo-streak"
-          >
-            <Flame size={13} aria-hidden /> {elo.streak} days
-          </span>
-        )}
-      </div>
-      <div className="flex items-end gap-3 mt-1">
-        <span
-          className="text-[56px] leading-none tracking-[-0.04em] tabular font-normal"
+          className="text-[60px] leading-none tracking-[-0.045em] tabular font-normal"
           data-testid="morning-elo-number"
         >
-          <span aria-hidden>{shown}</span>
-          <span className="sr-only">ELO {elo.elo}</span>
+          <span aria-hidden>{shown.toLocaleString()}</span>
+          <span className="sr-only">{elo.elo}</span>
         </span>
+        <span className="text-[19px] font-medium text-ink-3 tracking-[-0.01em]">ELO</span>
         <span
           className={cx(
-            'mb-2 inline-flex items-center gap-1 rounded-full h-7 px-2.5 text-[13px] font-medium tabular mb-pop',
-            d > 0 ? 'bg-good-soft text-good' : d < 0 ? 'bg-bad-soft text-bad' : 'bg-canvas-2 text-ink-2',
+            'ml-auto text-[15px] font-medium tabular mb-pop',
+            d > 0 ? 'text-good' : d < 0 ? 'text-bad' : 'text-ink-3',
           )}
           style={{ animationDelay: '0.9s' }}
           data-testid="morning-elo-delta"
         >
-          <Arrow size={14} className={d > 0 ? 'mb-nod-up' : d < 0 ? 'mb-nod-down' : undefined} aria-hidden />
-          {d === 0 ? 'Even' : signed(d)}
-          <span className="font-normal opacity-75">yesterday</span>
+          {d === 0 ? 'Even' : signed(d)} yesterday
         </span>
       </div>
-      <p className="text-[14px] text-ink-2 mt-2" data-testid="morning-elo-line-text">
-        {eloLine(elo)}
-      </p>
-      <EloLine days={elo.days} />
-      <div className="mt-8">
-        {items.length > 0 ? (
-          <ul className="flex flex-wrap gap-1.5" data-testid="morning-elo-items">
-            {items.map((it, k) => (
-              <li
-                key={it.kind}
-                className={cx(
-                  'mb-pop inline-flex items-center gap-1.5 rounded-full h-7 px-3 text-[12.5px]',
-                  it.points >= 0 ? 'bg-canvas-2 text-ink-2' : 'bg-bad-soft text-bad',
-                )}
-                style={{ animationDelay: `${1 + k * 0.08}s` }}
-              >
-                {eloItemLabel(it)}
-                <span className={cx('tabular font-medium', it.points >= 0 ? 'text-good' : 'text-bad')}>
-                  {signed(it.points)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {next && (
-          <div className="mt-4" data-testid="morning-elo-next">
-            <div className="flex justify-between text-[12px] text-ink-3">
-              <span>{elo.level.name}</span>
-              <span className="tabular">
-                {next.at - elo.elo} to {next.name}
-              </span>
-            </div>
-            <div className="mt-1 h-2 rounded-full bg-canvas-2 overflow-hidden">
-              <div className="h-full rounded-full bg-accent mb-fill" style={{ width: `${toNext * 100}%` }} />
-            </div>
-          </div>
-        )}
-        <details className="mt-3 text-[12px] text-ink-3">
-          <summary className="cursor-pointer select-none hover:text-ink-2">How ELO moves</summary>
-          <p className="mt-1.5 leading-relaxed">
-            Effort earns points: first messages (+{ELO_RULES.first_message.points}), follow-ups (+
-            {ELO_RULES.follow_up.points}), connection requests (+{ELO_RULES.connect.points}), replies you send
-            (+
-            {ELO_RULES.answered.points}). What it leads to earns more: a reply (+
-            {ELO_RULES.reply_earned.points}), a chat booked (+{ELO_RULES.chat_booked.points}) or had (+
-            {ELO_RULES.chat_done.points}), an intro made (+
-            {ELO_RULES.intro_made.points}). Days in a row add a bonus, and a few quiet days take a little off.
-            Each kind counts a few times a day, so quality beats volume.
-          </p>
-        </details>
+      <EloChart days={elo.days} />
+      <div className="mt-auto pt-6">
+        <LevelBar elo={elo} />
       </div>
     </div>
   );
@@ -429,81 +512,107 @@ export function RepliesSlide({
   );
 }
 
-/** The last step: the check in the middle, two planets going round it, and what got done. */
-export function EndSlide({
-  lines,
-  elo,
-  waitingInDrafts,
-  onDrafts,
-  onClose,
-}: {
-  lines: string[];
-  elo?: PersonalElo;
-  waitingInDrafts: number;
-  onDrafts: () => void;
-  onClose: () => void;
-}) {
+/** "Today 3 PM", "Tomorrow 11:30 AM", "Wed 9 AM"; with `dayOnly`, "Tomorrow", "Thursday" */
+export function whenLabel(iso: string, now = new Date(), dayOnly = false): string {
+  const t = new Date(iso);
+  const time = t.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(t) - day(now)) / 86_400_000);
+  const name =
+    diff === 0
+      ? 'Today'
+      : diff === 1
+        ? 'Tomorrow'
+        : t.toLocaleDateString('en-US', { weekday: dayOnly ? 'long' : 'short' });
+  return dayOnly ? name : `${name} ${time}`;
+}
+
+/** What a coming-up row says, after the face. */
+function comingText(c: MorningComing, p: { displayName: string; firstName: string }): string {
+  if (c.kind === 'call') return `Call with ${p.displayName}`;
+  if (c.kind === 'send') return `Message to ${p.firstName} goes out`;
+  return `Follow up with ${p.firstName}`;
+}
+
+/** The check that draws itself, for a last step with nothing lined up after it. */
+function DoneCheck() {
   return (
-    <div className="flex flex-col items-center text-center py-4" data-testid="morning-done">
-      <div className="relative w-[132px] h-[132px]" aria-hidden>
-        <span className="absolute inset-0 rounded-full border border-dashed border-line" />
-        <span className="absolute inset-[22px] rounded-full border border-line-2" />
-        <span className="mb-orbit absolute inset-0">
-          <span className="absolute -top-[5px] left-1/2 -ml-[5px] w-[10px] h-[10px] rounded-full bg-[#e8a03c]" />
-        </span>
-        <span className="mb-orbit-slow absolute inset-[22px]">
-          <span className="absolute top-1/2 -right-[4px] -mt-[4px] w-[8px] h-[8px] rounded-full bg-accent" />
-        </span>
-        <span
-          className="check-pop absolute inset-[42px] rounded-full bg-accent-soft text-accent inline-flex items-center justify-center"
-          data-testid="morning-done-check"
-        >
-          <svg viewBox="0 0 24 24" width={22} height={22} fill="none" aria-hidden>
-            <path
-              className="check-draw"
-              d="M5 12.5l4.5 4.5L19 7.5"
-              stroke="currentColor"
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              pathLength={1}
-            />
-          </svg>
-        </span>
+    <span
+      className="check-pop w-[84px] h-[84px] rounded-full bg-accent text-[#fdfcfc] inline-flex items-center justify-center"
+      data-testid="morning-done-check"
+      aria-hidden
+    >
+      <svg viewBox="0 0 24 24" width={34} height={34} fill="none">
+        <path
+          className="check-draw"
+          d="M5 12.5l4.5 4.5L19 7.5"
+          stroke="currentColor"
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pathLength={1}
+        />
+      </svg>
+    </span>
+  );
+}
+
+/**
+ * The last step: what is already lined up after today (calls on the calendar, messages set to go out), so the brief
+ * ends on what comes next. With nothing lined up, the check in the middle.
+ */
+export function EndSlide({ comingUp, onClose }: { comingUp: MorningComing[]; onClose: () => void }) {
+  const people = useLiveQuery(
+    () => db.people.bulkGet(comingUp.map((c) => c.personId)),
+    [comingUp.map((c) => c.personId).join()],
+  );
+  const rows = comingUp
+    .map((c, k) => ({ c, p: people?.[k] }))
+    .filter((r): r is { c: MorningComing; p: NonNullable<typeof r.p> } => !!r.p);
+  const finish = (
+    <Button
+      variant="primary"
+      className="w-full h-12 text-[15px]"
+      onClick={onClose}
+      data-testid="morning-finish"
+      data-primary="true"
+    >
+      Start the day
+    </Button>
+  );
+  if (!rows.length)
+    return (
+      <div
+        className="flex-1 flex flex-col items-center justify-center text-center py-4"
+        data-testid="morning-done"
+      >
+        <DoneCheck />
+        <h2 className="text-[28px] font-normal tracking-[-0.03em] mt-5">That's your morning</h2>
+        <div className="w-full mt-8">{finish}</div>
       </div>
-      <h2 className="text-[24px] font-normal tracking-[-0.02em] mt-4">That's your morning</h2>
-      <p className="text-[14px] text-ink-2 mt-1">
-        {elo && elo.streak >= 2
-          ? `${elo.streak} days in a row. Do one thing today to make it ${elo.streak + 1}.`
-          : 'Do one thing today and tomorrow starts higher.'}
-      </p>
-      {lines.length > 0 && (
-        <ul className="mt-4 flex flex-wrap justify-center gap-1.5" data-testid="morning-summary">
-          {lines.map((l, k) => (
+    );
+  return (
+    <div className="flex-1 flex flex-col justify-center py-2" data-testid="morning-done">
+      <h2 className="text-[28px] font-normal tracking-[-0.03em]">That's your morning</h2>
+      <div className="mt-6" data-testid="morning-coming">
+        <div className="text-[12.5px] text-ink-3 mb-1">Coming up</div>
+        <ul>
+          {rows.map(({ c, p }, k) => (
             <li
-              key={l}
-              className="mb-pop rounded-full bg-canvas-2 px-3 h-7 inline-flex items-center text-[12.5px] text-ink-2"
-              style={{ animationDelay: `${0.4 + k * 0.08}s` }}
+              key={c.personId}
+              className="mb-pop flex items-center gap-3.5 py-4 border-t border-line-2"
+              style={{ animationDelay: `${0.15 + k * 0.08}s` }}
             >
-              {l}
+              <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={42} />
+              <span className="min-w-0 flex-1 text-[15px] truncate">{comingText(c, p)}</span>
+              <span className="shrink-0 text-[13.5px] text-ink-3 tabular">
+                {whenLabel(c.at, new Date(), c.kind === 'follow_up')}
+              </span>
             </li>
           ))}
         </ul>
-      )}
-      <div className="mt-6 flex gap-2">
-        {waitingInDrafts > 0 && (
-          <Button
-            onClick={onDrafts}
-            data-testid="morning-drafts"
-            title="Opens Drafts and puts this brief away"
-          >
-            Open Drafts <ArrowUpRight size={14} />
-          </Button>
-        )}
-        <Button variant="primary" onClick={onClose} data-testid="morning-finish" data-primary="true">
-          Start the day
-        </Button>
       </div>
+      <div className="pt-6 border-t border-line-2">{finish}</div>
     </div>
   );
 }

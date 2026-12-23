@@ -86,6 +86,8 @@ export interface MorningMove {
   kind: 'prep' | 'warm_up' | 'write' | 'reach_out';
   text: string;
   sub?: string;
+  /** the reason in a few words, only what the name, title and company beside it do not say ("Knows Ines and Rhea") */
+  short?: string;
   /** the page this move is about, for the person's name and for prep */
   href: string;
   personId: string;
@@ -490,6 +492,7 @@ export async function morningDeck(
       kind: 'write',
       text: `Write to ${p.firstName}`,
       sub: 'You added them and have not written yet',
+      short: 'Added, not written to yet',
       href: `/people/${p.id}`,
       personId: p.id,
     });
@@ -532,6 +535,7 @@ export async function morningDeck(
       kind: 'reach_out',
       text: `Reach out to ${p.firstName}`,
       sub: (why && whySummary(why, p.firstName)) || reason?.text,
+      short: why?.find((x) => x.short)?.short || undefined,
       href: `/people/${p.id}`,
       personId: p.id,
       recommendationId: r.id,

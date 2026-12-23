@@ -3,7 +3,7 @@
  * medals earned since yesterday, and the replies the student has not answered yet. Read apart from the deck so a slow
  * or missing piece (the server's record behind the ELO) never holds the brief up: each part falls back to nothing.
  */
-import { classifyReply, keptOutOfSuggestions } from '@orbit/core';
+import { addBusinessDays, BUMP_AFTER_BUSINESS_DAYS, classifyReply, keptOutOfSuggestions } from '@orbit/core';
 import {
   achievements,
   type MedalProgress,
@@ -32,6 +32,16 @@ export interface MorningExtras {
   medals: MedalProgress[];
   /** people who wrote and are still waiting on an answer, newest first */
   replies: MorningReply[];
+  /** what is already lined up after today's brief: calls on the calendar and messages set to go out, soonest first */
+  comingUp: MorningComing[];
+}
+
+/** One thing already lined up: a call with someone, a message set to go out to them, or a follow-up coming due. */
+export interface MorningComing {
+  personId: string;
+  kind: 'call' | 'send' | 'follow_up';
+  /** when it happens */
+  at: string;
 }
 
 export const MORNING_MAX_REPLIES = 3;
@@ -40,14 +50,76 @@ const REPLY_DAYS = 14;
 /** an answer that needs no answer back */
 const NO_ANSWER_NEEDED = new Set(['unsubscribe', 'out_of_office', 'thanks', 'decline']);
 
-export const NO_EXTRAS: MorningExtras = { medals: [], replies: [] };
+export const NO_EXTRAS: MorningExtras = { medals: [], replies: [], comingUp: [] };
+/** the last step lists this many */
+export const MORNING_MAX_COMING = 3;
+const COMING_DAYS = 7;
 
 export async function morningExtras(userId: string, now = new Date()): Promise<MorningExtras> {
-  const [score, replies] = await Promise.all([
+  const [score, replies, comingUp] = await Promise.all([
     eloAndMedals(userId, now).catch(() => undefined),
     unansweredReplies(userId, now).catch(() => [] as MorningReply[]),
+    comingUpFor(userId, now).catch(() => [] as MorningComing[]),
   ]);
-  return { elo: score?.elo, medals: score?.medals ?? [], replies };
+  return { elo: score?.elo, medals: score?.medals ?? [], replies, comingUp };
+}
+
+/**
+ * What is already lined up for the week ahead, so the brief can end on what comes next: calls on the calendar with
+ * someone in Orbit, and messages the student approved to go out later. One line per person, soonest first.
+ */
+export async function comingUpFor(userId: string, now = new Date()): Promise<MorningComing[]> {
+  const from = now.toISOString();
+  const until = new Date(now.getTime() + COMING_DAYS * 86_400_000).toISOString();
+  const [events, sends, chats] = await Promise.all([
+    db.events
+      .where('startAt')
+      .between(from, until)
+      .filter((e) => e.userId === userId && e.status !== 'cancelled' && e.attendeePersonIds.length > 0)
+      .toArray(),
+    db.outbound
+      .where('userId')
+      .equals(userId)
+      .filter(
+        (o) =>
+          (o.status === 'queued' || o.status === 'approved') &&
+          !!o.sendAt &&
+          o.sendAt > from &&
+          o.sendAt < until,
+      )
+      .toArray(),
+    db.chats
+      .where('userId')
+      .equals(userId)
+      .filter((c) => c.stage === 'outreach_sent' && !!c.lastOutboundAt && c.bumpCount < 2)
+      .toArray(),
+  ]);
+  // a first message with no answer yet: the day its follow-up comes due (as bumpDue counts it), if that is this week
+  const follows: MorningComing[] = [];
+  for (const c of chats) {
+    if (c.lastInboundAt && c.lastInboundAt >= c.lastOutboundAt!) continue;
+    const steps = BUMP_AFTER_BUSINESS_DAYS[c.outreachChannel === 'linkedin' ? 'linkedin' : 'gmail'];
+    let due = addBusinessDays(new Date(c.lastOutboundAt!), steps[Math.min(c.bumpCount, steps.length - 1)]!);
+    if (c.bumpNotBefore && Date.parse(c.bumpNotBefore) > due.getTime()) due = new Date(c.bumpNotBefore);
+    const at = due.toISOString();
+    if (at > from && at < until) follows.push({ personId: c.personId, kind: 'follow_up', at });
+  }
+  const all: MorningComing[] = [
+    ...events.map((e) => ({ personId: e.attendeePersonIds[0]!, kind: 'call' as const, at: e.startAt })),
+    ...sends.map((o) => ({ personId: o.personId, kind: 'send' as const, at: o.sendAt! })),
+    ...follows,
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const seen = new Set<string>();
+  const out: MorningComing[] = [];
+  for (const c of all) {
+    if (seen.has(c.personId)) continue;
+    const person = await db.people.get(c.personId);
+    if (!person || person.userId !== userId || person.hiddenAt) continue;
+    seen.add(c.personId);
+    out.push(c);
+    if (out.length >= MORNING_MAX_COMING) break;
+  }
+  return out;
 }
 
 /** The day before `now` began, local time. */

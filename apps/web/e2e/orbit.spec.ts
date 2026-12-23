@@ -3032,7 +3032,9 @@ test.describe('Morning brief', () => {
     await expect(brief.getByTestId('morning-overview')).toContainText(
       /Good (morning|afternoon|evening), Alex/,
     );
-    await expect(brief.getByText('First messages this week')).toBeVisible();
+    // a sky over the greeting, and who wrote back or what the day holds under it
+    await expect(brief.getByTestId('morning-sky')).toBeVisible();
+    await expect(brief.getByTestId('morning-headline')).not.toBeEmpty();
     // Start: the personal ELO, a number with yesterday's change and the line behind it
     await brief.getByTestId('morning-next').click();
     await expect(brief).toHaveAttribute('data-step', 'elo');
@@ -3040,6 +3042,13 @@ test.describe('Morning brief', () => {
     expect(Number(await elo.getAttribute('data-elo'))).toBeGreaterThanOrEqual(800);
     await expect(elo.getByTestId('morning-elo-level')).not.toBeEmpty();
     await expect(elo.getByTestId('morning-elo-delta')).toContainText('yesterday');
+    // moving along the line shows that day's score and what earned it
+    const chart = elo.getByTestId('morning-elo-line');
+    const cb = (await chart.boundingBox())!;
+    await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.5);
+    await expect(elo.getByTestId('morning-elo-tip')).toContainText('ELO');
+    await page.mouse.move(cb.x + cb.width * 0.5, cb.y - 60);
+    await expect(elo.getByTestId('morning-elo-tip')).toHaveCount(0);
     // the arrow keys go back and forth
     await page.keyboard.press('ArrowLeft');
     await expect(brief).toHaveAttribute('data-step', 'overview');
@@ -3054,7 +3063,7 @@ test.describe('Morning brief', () => {
     expect(steps.map((x) => order.indexOf(x))).toEqual([...steps.map((x) => order.indexOf(x))].sort());
     expect(page.url()).toBe(url);
     const done = brief.getByTestId('morning-done');
-    await expect(done.getByTestId('morning-summary')).toContainText(/ELO \d+/);
+    await expect(done).toContainText("That's your morning");
     // the last button puts it away for the day: a reload does not bring it back
     await done.getByTestId('morning-finish').click();
     await expect(brief).toBeHidden();

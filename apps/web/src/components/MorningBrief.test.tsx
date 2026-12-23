@@ -147,7 +147,7 @@ async function walk(user: User, deck: MorningDeck) {
     }
     expect(seen).toEqual(expected);
     expect(where.path, 'nothing in the deck changes the page').toBe(start);
-    if (extras.elo) expect(q(dialog, 'morning-summary')?.textContent).toContain(`ELO ${extras.elo.elo}`);
+    expect(q(dialog, 'morning-done')).not.toBeNull();
     // the end closes it for the day
     await click(q(dialog, 'morning-finish')!);
     expect(q(document, 'morning-brief')).toBeNull();

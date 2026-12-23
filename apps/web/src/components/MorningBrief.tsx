@@ -18,20 +18,26 @@ import {
   morningDue,
   morningSummary,
 } from '../engine/morning';
-import { extrasHaveNews, type MorningExtras, morningExtras, NO_EXTRAS } from '../engine/morningExtras';
+import {
+  extrasHaveNews,
+  type MorningExtras,
+  type MorningReply,
+  morningExtras,
+  NO_EXTRAS,
+} from '../engine/morningExtras';
 import { photoWanted } from '../engine/photoSignals';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast } from '../ui';
 import { DeckLayer, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
 import { runApproval } from './approve';
+import { CompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
 import { PersonNameLink } from './MergePair';
 import { type MorningLine, publishMorningLine } from './MorningDock';
 import { EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
 import { useOpenPrep } from './people/PrepHost';
 import { useStartWarmUp } from './StartWarmUp';
-import { WeekPaceCard } from './WeekPaceCard';
 
 /** Anything can open the debrief again (Settings, the command palette): `openMorningBrief()`. */
 export const MORNING_EVENT = 'orbit:morning-brief';
@@ -115,8 +121,6 @@ export function MorningBrief() {
   const [brief, setBrief] = useState<Brief>();
   const [i, setI] = useState(0);
   // what got done inside the deck, for the last step
-  const [answered, setAnswered] = useState<string[]>([]);
-  const [written, setWritten] = useState<string[]>([]);
   // the student went to another page from the deck: the line says it brings them back
   const [away, setAway] = useState(false);
   const ready = !!user?.onboardingCompletedAt && !pathname.startsWith('/onboarding');
@@ -144,8 +148,6 @@ export function MorningBrief() {
         if (byItself) await markMorningSeen(user.id).catch(() => undefined);
         setBrief(built ?? (await buildBrief(user)));
         setI(0);
-        setAnswered([]);
-        setWritten([]);
         setAway(false);
         setAwayAt(undefined);
         setMode('open');
@@ -308,6 +310,7 @@ export function MorningBrief() {
   const stepsLeft = brief
     ? slides.filter((s, k) => s.kind !== 'overview' && s.kind !== 'done' && (!started || k >= i)).length
     : 0;
+  const replyKey = brief ? brief.extras.replies.map((r) => r.personId).join(',') : '';
   useEffect(() => {
     publishMorningLine(
       lineKind
@@ -317,22 +320,16 @@ export function MorningBrief() {
             onClose: lineKind === 'back' ? () => lineActs.current.close() : undefined,
             steps: stepsLeft,
             started,
+            replyIds: replyKey ? replyKey.split(',') : undefined,
           }
         : null,
     );
     return () => publishMorningLine(null);
-  }, [lineKind, stepsLeft, started]);
+  }, [lineKind, stepsLeft, started, replyKey]);
   if (!ready || !user || mode !== 'open' || !brief || !slide) return null;
   const { deck, extras } = brief;
   const summary = morningSummary(deck, {});
-  const lines = [
-    answered.length ? `${answered.length} ${answered.length === 1 ? 'reply' : 'replies'} sent` : '',
-    written.length ? `${written.length} ${written.length === 1 ? 'person' : 'people'} written to` : '',
-    extras.elo ? `ELO ${extras.elo.elo}` : '',
-    extras.medals.length
-      ? `${extras.medals.length} new ${extras.medals.length === 1 ? 'medal' : 'medals'}`
-      : '',
-  ].filter(Boolean);
+  const draftsReady = summary.waitingInDrafts + deck.decisions.length;
   return (
     <DeckLayer
       deckRef={ref}
@@ -344,7 +341,8 @@ export function MorningBrief() {
       onBackdrop={() => minimize()}
       swipe={swipe}
     >
-      <header className="px-4 md:px-5 pt-2.5 md:pt-4 pb-2 flex items-center gap-2">
+      {slide.kind === 'overview' && deck.peopleCount > 0 && <Sky />}
+      <header className="relative px-4 md:px-5 pt-2.5 md:pt-4 pb-2 flex items-center gap-2">
         <Progress slides={slides} i={i} />
         <button
           onClick={() => minimize()}
@@ -365,40 +363,30 @@ export function MorningBrief() {
           <X size={16} />
         </button>
       </header>
-      <div className="px-5 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin flex flex-col" key={i}>
-        {/* the last step stands in the middle of the panel, not at its top */}
-        <div className={cx('fade-up', slide.kind === 'done' && 'flex-1 flex flex-col justify-center')}>
-          {slide.kind === 'overview' && <Overview deck={deck} onLeave={leave} />}
+      <div
+        className="relative px-5 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin flex flex-col"
+        key={i}
+      >
+        {/* every step fills the panel, so its last line sits at the bottom rather than leaving a gap */}
+        <div className="fade-up flex-1 flex flex-col">
+          {slide.kind === 'overview' && (
+            <Overview
+              deck={deck}
+              replies={extras.replies}
+              toReach={peopleToReach(deck).length}
+              draftsReady={draftsReady}
+              onLeave={leave}
+            />
+          )}
           {slide.kind === 'elo' && extras.elo && <EloSlide elo={extras.elo} />}
           {slide.kind === 'medals' && <MedalsSlide medals={extras.medals} />}
           {slide.kind === 'replies' && (
-            <RepliesSlide
-              replies={extras.replies}
-              user={user}
-              onSent={(name) => setAnswered((x) => [...x, name])}
-              onLeave={leave}
-            />
+            <RepliesSlide replies={extras.replies} user={user} onSent={() => undefined} onLeave={leave} />
           )}
           {slide.kind === 'people' && (
-            <PeopleSlide
-              deck={deck}
-              user={user}
-              onLeave={leave}
-              onWritten={(name) => setWritten((x) => [...x, name])}
-            />
+            <PeopleSlide deck={deck} user={user} onLeave={leave} onWritten={() => undefined} />
           )}
-          {slide.kind === 'done' && (
-            <EndSlide
-              lines={lines}
-              elo={extras.elo}
-              waitingInDrafts={summary.waitingInDrafts + deck.decisions.length}
-              onDrafts={() => {
-                void close();
-                nav('/inbox');
-              }}
-              onClose={() => void close()}
-            />
-          )}
+          {slide.kind === 'done' && <EndSlide comingUp={extras.comingUp} onClose={() => void close()} />}
         </div>
       </div>
       <footer
@@ -471,7 +459,7 @@ function Progress({ slides, i }: { slides: Slide[]; i: number }) {
   );
 }
 
-/** Two people worth writing to today, each written to right there. */
+/** Two people worth writing to today, side by side, each written to right there. */
 function PeopleSlide({
   deck,
   user,
@@ -485,17 +473,13 @@ function PeopleSlide({
 }) {
   const picks = peopleToReach(deck);
   return (
-    <div data-testid="morning-people">
-      <div className="text-[12.5px] text-ink-3 mt-2">Reach out today</div>
-      <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-0.5">
-        {picks.length === 1 ? 'One person worth a message' : `${picks.length} people worth a message`}
+    <div className="flex-1 flex flex-col" data-testid="morning-people">
+      <h2 className="text-[26px] font-normal tracking-[-0.025em] leading-tight mt-2">
+        {picks.length === 1 ? 'One person to reach today' : `${picks.length} people to reach today`}
       </h2>
-      {deck.goal && (
-        <p className="text-[13.5px] text-ink-2 mt-1 line-clamp-2" data-testid="morning-people-goal">
-          Picked for your goal: {deck.goal}
-        </p>
-      )}
-      <ul className="mt-3 flex flex-col gap-2.5">
+      <ul
+        className={cx('flex-1 grid mt-4 content-stretch', picks.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}
+      >
         {picks.map((m, k) => (
           <MoveRow
             key={m.id}
@@ -505,6 +489,8 @@ function PeopleSlide({
             onLeave={onLeave}
             onWritten={onWritten}
             delay={k * 0.12}
+            column
+            leading={k === 0}
           />
         ))}
       </ul>
@@ -512,18 +498,64 @@ function PeopleSlide({
   );
 }
 
-function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: string }) {
+/** The first card's sky: it fades in from the white top of the panel, a sun rising behind two hills, and back to white. */
+function Sky() {
   return (
-    <div className="rounded-[14px] bg-canvas-2 px-3.5 py-3">
-      <div className="text-[12px] text-ink-3">{label}</div>
-      <div className="text-[22px] leading-tight tracking-[-0.02em] tabular mt-0.5">{value}</div>
-      {sub && <div className="text-[11.5px] text-ink-3 mt-0.5">{sub}</div>}
+    <div
+      className="pointer-events-none absolute inset-x-0 top-0 h-[300px] md:h-[330px] overflow-hidden rounded-t-[24px]"
+      style={{
+        background: 'linear-gradient(180deg,#fff 0%,#fbf6ee 30%,#f6eee1 72%,#fff 100%)',
+        // no edge where the sky meets the card: the last stretch fades out
+        maskImage: 'linear-gradient(180deg,#000 80%,transparent)',
+        WebkitMaskImage: 'linear-gradient(180deg,#000 80%,transparent)',
+      }}
+      data-testid="morning-sky"
+      aria-hidden
+    >
+      <svg
+        viewBox="0 0 560 330"
+        preserveAspectRatio="xMidYMax slice"
+        className="absolute inset-0 w-full h-full mb-fade"
+      >
+        <defs>
+          <linearGradient id="mb-sky-fade" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#fff" stopOpacity="0" />
+            <stop offset="1" stopColor="#fff" stopOpacity="1" />
+          </linearGradient>
+        </defs>
+        <g className="mb-rise">
+          <circle cx="410" cy="282" r="100" fill="#f3dcb0" opacity=".75" />
+          <circle cx="410" cy="282" r="66" fill="#eec27a" opacity=".85" />
+          <circle cx="410" cy="282" r="42" fill="#e8a03c" />
+        </g>
+        <path d="M0 284 Q140 246 280 268 T560 258 V330 H0Z" fill="#e3ebe3" />
+        <path d="M0 300 Q120 284 260 294 T560 290 V330 H0Z" fill="#d2e0d4" />
+        <rect x="0" y="262" width="560" height="68" fill="url(#mb-sky-fade)" />
+      </svg>
     </div>
   );
 }
 
-function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string) => void }) {
-  const { stats } = deck;
+/** "Caleb", "Caleb and Hannah", "Caleb, Hannah and Marcus" */
+const namesLine = (names: string[]) =>
+  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+function Overview({
+  deck,
+  replies,
+  toReach,
+  draftsReady,
+  onLeave,
+}: {
+  deck: MorningDeck;
+  replies: MorningReply[];
+  toReach: number;
+  draftsReady: number;
+  onLeave: (to?: string) => void;
+}) {
+  const ids = replies.map((r) => r.personId);
+  const people = useLiveQuery(() => db.people.bulkGet(ids), [ids.join()]);
+  const wrote = (people ?? []).filter((p): p is Person => !!p);
   // nobody in the account yet: no zeros to read, just what to do first, one button each
   if (deck.peopleCount === 0)
     return (
@@ -543,31 +575,47 @@ function Overview({ deck, onLeave }: { deck: MorningDeck; onLeave: (to?: string)
         </div>
       </div>
     );
+  const rest = [
+    toReach ? `${toReach} ${toReach === 1 ? 'person' : 'people'} to reach` : '',
+    draftsReady ? `${draftsReady} ${draftsReady === 1 ? 'draft' : 'drafts'} ready` : '',
+  ].filter(Boolean);
   return (
-    <div data-testid="morning-overview">
-      <div className="text-[12.5px] text-ink-3 mt-2">{deck.dateLabel}</div>
-      <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-0.5">{deck.greeting}</h2>
-      <p className="text-[14px] text-ink-2 mt-2" data-testid="morning-headline">
-        {deck.headline}
-      </p>
-      {deck.goal ? (
-        <p className="mt-3 text-[13px] leading-[1.5] text-ink-2" data-testid="morning-goal">
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-3 mr-2">
-            Working toward
-          </span>
-          {deck.goal}
-        </p>
-      ) : null}
-      <div className="mt-5">
-        <WeekPaceCard pace={stats.pace} line={stats.paceLine} target={stats.weeklyTarget} />
-      </div>
-      <div className="grid grid-cols-3 gap-2 mt-2">
-        <Stat label="Replies, last day" value={stats.replies} />
-        <Stat label="Conversations today" value={stats.chatsToday} />
-        {stats.replyRate === undefined ? (
-          <Stat label="Reply rate" value="Not yet" sub="After 3 first messages" />
+    <div className="flex-1 flex flex-col min-h-[440px]" data-testid="morning-overview">
+      <div className="text-[13px] text-ink-2 mt-1">{deck.dateLabel}</div>
+      <h2 className="text-[32px] md:text-[34px] font-normal tracking-[-0.03em] leading-tight mt-1">
+        {deck.greeting}
+      </h2>
+      <div className="flex-1 flex flex-col justify-end pb-3 pt-[150px] md:pt-[170px]">
+        {wrote.length > 0 ? (
+          <>
+            <span className="flex" data-testid="morning-wrote-faces">
+              {wrote.map((p, k) => (
+                <span
+                  key={p.id}
+                  className="mb-pop rounded-full ring-2 ring-canvas"
+                  style={{ marginLeft: k ? -16 : 0, animationDelay: `${0.2 + k * 0.08}s` }}
+                >
+                  <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={56} />
+                </span>
+              ))}
+            </span>
+            <p
+              className="text-[26px] md:text-[30px] tracking-[-0.03em] leading-[1.15] mt-4"
+              data-testid="morning-headline"
+            >
+              {namesLine(wrote.map((p) => p.firstName))} wrote back
+            </p>
+          </>
         ) : (
-          <Stat label="Reply rate" value={`${stats.replyRate}%`} sub="Last 30 days" />
+          <p
+            className="text-[26px] md:text-[30px] tracking-[-0.03em] leading-[1.15]"
+            data-testid="morning-headline"
+          >
+            {deck.headline}
+          </p>
+        )}
+        {rest.length > 0 && (
+          <p className="text-[15px] md:text-[16px] text-ink-2 mt-2.5">{rest.join(' · ')}</p>
         )}
       </div>
     </div>
@@ -582,6 +630,8 @@ function MoveRow({
   onLeave,
   onWritten,
   delay = 0,
+  column = false,
+  leading = false,
 }: {
   m: MorningMove;
   user: User;
@@ -589,6 +639,10 @@ function MoveRow({
   onLeave: (to?: string) => void;
   onWritten?: (name: string) => void;
   delay?: number;
+  /** one of two side by side: a big photo over the name, centered (a draft or a choice opens across both) */
+  column?: boolean;
+  /** the left one of the two: no line before it */
+  leading?: boolean;
 }) {
   const toast = useToast();
   const oneClick = useStartWarmUp();
@@ -716,9 +770,75 @@ function MoveRow({
         </Button>
       );
   }
+  const wide = phase === 'composing' || phase === 'choice';
+  // the company is already written under the name: "At Linear, on your list" says only "On your list"
+  const org = person?.currentOrganizationRaw;
+  const reason = (
+    org && m.short?.startsWith(`At ${org}`) ? m.short.slice(`At ${org}`.length).replace(/^[,\s]+/, '') : m.short
+  )?.replace(/^./, (c) => c.toUpperCase());
+  if (column && !wide)
+    return (
+      <li
+        className={cx(
+          'mb-pop flex flex-col items-center justify-center text-center px-3 py-6 min-w-0',
+          !leading && 'border-l border-line-2',
+        )}
+        style={{ animationDelay: `${delay}s` }}
+        data-testid="morning-move"
+        data-kind={m.kind}
+      >
+        {person ? (
+          <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={112} />
+        ) : (
+          <span className="w-28 h-28 rounded-full bg-canvas-2" />
+        )}
+        <span className="mt-4 text-[18px] md:text-[19px] font-medium tracking-[-0.01em] max-w-full truncate">
+          {person ? (
+            <PersonNameLink person={person} onNavigate={() => onLeave()} testId="morning-move-name" />
+          ) : (
+            m.text
+          )}
+        </span>
+        {person?.currentTitle && (
+          <span className="text-[14px] text-ink-2 mt-0.5 max-w-full line-clamp-2" data-testid="morning-move-role">
+            {person.currentTitle}
+          </span>
+        )}
+        {person?.currentOrganizationRaw && (
+          <span className="inline-flex items-center gap-1.5 text-[14px] text-ink-2 mt-0.5 max-w-full">
+            <CompanyLogo
+              name={person.currentOrganizationRaw}
+              orgId={person.currentOrganizationId}
+              size={16}
+              decorative
+            />
+            <span className="truncate">{person.currentOrganizationRaw}</span>
+          </span>
+        )}
+        {!person?.currentTitle && !person?.currentOrganizationRaw && role && (
+          <span className="text-[14px] text-ink-2 mt-0.5 line-clamp-2" data-testid="morning-move-role">
+            {role}
+          </span>
+        )}
+        {reason && (
+          <span className="text-[13px] leading-snug text-ink-3 mt-2.5 line-clamp-2" title={m.sub}>
+            {reason}
+          </span>
+        )}
+        <span className="mt-4">
+          {phase === 'done' ? (
+            <span className="inline-flex items-center gap-1.5 text-[13px] text-accent">
+              <Check size={15} aria-label="Done" /> {doneText}
+            </span>
+          ) : (
+            button
+          )}
+        </span>
+      </li>
+    );
   return (
     <li
-      className="mb-pop rounded-[16px] border border-line-2 p-3"
+      className={cx('mb-pop rounded-[16px] border border-line-2 p-3', column && 'col-span-full my-2')}
       style={{ animationDelay: `${delay}s` }}
       data-testid="morning-move"
       data-kind={m.kind}

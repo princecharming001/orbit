@@ -1308,7 +1308,18 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 .mb-rays {
   animation: mb-rays 18s linear infinite;
 }
+/* the morning brief's first card: the sun comes up behind the hills once */
+@keyframes mb-rise {
+  from {
+    transform: translateY(26px);
+    opacity: 0.4;
+  }
+}
+.mb-rise {
+  animation: mb-rise 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
 @media (prefers-reduced-motion: reduce) {
+  .mb-rise,
   .mb-nod-up,
   .mb-nod-down,
   .mb-draw,
