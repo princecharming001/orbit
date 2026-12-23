@@ -248,7 +248,7 @@ describe('one plain sentence for what a write did (CH-20)', () => {
     expect(said).toHaveLength(1);
     expect(said[0]!.textContent).toBe('Marked Omar as a mentor.');
     // their role reads "title, organization", not the title alone
-    expect(host.textContent).toContain('Associate, Lazard');
+    expect(host.textContent).toContain('Associate · Lazard');
     act(() => root.unmount());
     host.remove();
   });

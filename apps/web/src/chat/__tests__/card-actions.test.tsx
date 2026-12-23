@@ -456,30 +456,30 @@ describe('every kind of card of the day', () => {
 });
 
 describe('the brief card', () => {
-  it('opens the Needs you row to the answer box, the question said once, the conversation on hover', async () => {
+  it('opens a Needs you row under the faces: the question once, the answer box, the conversation on hover', async () => {
     const { block } = await run('get_today_brief', {});
     const m = await mountCard(block);
     const row = m.host.querySelector<HTMLElement>('[data-testid="suggestion-needs_you"]')!;
     expect(row).not.toBeNull();
+    // the row is the drafts list's row: who they are, and Open
+    expect(row.textContent).not.toMatch(/asks whether/);
+    await act(async () => row.querySelector<HTMLElement>('[data-testid="queue-row"]')!.click());
+    await settle();
+    const open = m.host.querySelector<HTMLElement>('[data-testid="queue-open"]')!;
     // the person's own words from their message, not the summary written about it
-    expect(row.querySelector('[data-testid="brief-asked"]')?.textContent).toBe(
+    expect(open.querySelector('[data-testid="brief-asked"]')?.textContent).toBe(
       'Asked: "How much is rent near the office?"',
     );
-    expect(row.textContent).not.toMatch(/asks whether/);
-    const open = row.querySelector<HTMLElement>('[data-testid="brief-open"]')!;
-    expect(open.textContent).toBe('Answer');
-    await act(async () => open.click());
-    await settle();
-    const body = row.querySelector<HTMLElement>('[data-testid="brief-body"]')!;
+    const body = open.querySelector<HTMLElement>('[data-testid="brief-body"]')!;
     expect(body.querySelector('[data-testid="needs-you-answer"]')).not.toBeNull();
-    // the question is said once, in the row; the body has no second copy and no link of its own
+    // the question is said once; the card under it has no second copy and no link of its own
     expect(body.querySelector('[data-testid="needs-you-question"]')).toBeNull();
     expect(body.querySelector('[data-testid="needs-you-conversation"]')).toBeNull();
-    expect(row.textContent!.split('How much is rent near the office?').length - 1).toBe(1);
+    expect(open.textContent!.split('How much is rent near the office?').length - 1).toBe(1);
     // no browser tooltip on the row: it showed another row's question
-    expect(row.querySelector('[title]')).toBeNull();
+    expect(body.querySelector('[title]')).toBeNull();
     // the conversation is a hover on the question; a press inside it opens the whole conversation
-    const line = row.querySelector<HTMLElement>('[data-testid="conversation-peek-anchor"]')!;
+    const line = open.querySelector<HTMLElement>('[data-testid="conversation-peek-anchor"]')!;
     await act(async () => {
       line.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
     });
@@ -496,7 +496,7 @@ describe('the brief card', () => {
     m.unmount();
   }, 60_000);
 
-  it('opens the Prep deck from the row on the first press, even before the person is read', async () => {
+  it('a prep row opens under the faces with the way into the deck, even before the person is read', async () => {
     const prep = (await db.suggestions.where('userId').equals(user.id).toArray()).find(
       (x) => x.status === 'pending' && x.kind === 'prep_brief' && x.personId,
     );
@@ -526,22 +526,22 @@ describe('the brief card', () => {
     try {
       const m = await mountCard(brief);
       const row = m.host.querySelector<HTMLElement>('[data-testid="suggestion-prep_brief"]')!;
-      const open = row.querySelector<HTMLElement>('[data-testid="brief-open"]')!;
-      expect(open.textContent).toBe('Prep');
+      await act(async () => row.querySelector<HTMLElement>('[data-testid="queue-row"]')!.click());
+      await settle(10);
+      const open = m.host.querySelector<HTMLElement>('[data-testid="brief-prep"]')!;
+      expect(open.textContent).toBe('Open the prep');
       const before = probe.key;
       await act(async () => open.click());
       await settle(10);
-      // the deck was asked for (a new entry on the same address), and the card did not open in place instead
+      // the deck was asked for (a new entry on the same address)
       expect(probe.key).not.toBe(before);
-      expect(row.querySelector('[data-testid="brief-body"]')).toBeNull();
-      expect(open.textContent).toBe('Prep');
       m.unmount();
     } finally {
       slow.mockRestore();
     }
   }, 60_000);
 
-  it('says the Drafts badge number, names the decisions once, and the rows plus the link add up (V-3)', async () => {
+  it('shows every message and every thing to decide as a row, adding up to the Drafts badge (V-3)', async () => {
     const { block, env } = await run('get_today_brief', {});
     const ui = (
       env.data as {
@@ -553,26 +553,22 @@ describe('the brief card', () => {
       }
     ).ui;
     const m = await mountCard(block);
-    const title = m.host.querySelector('[data-testid="brief-title"]')!.textContent!;
-    const messages = Number(title.match(/(\d+) messages? to send/)?.[1] ?? 0);
-    const decisions = Number(title.match(/(\d+) things? to decide/)?.[1] ?? 0);
-    // the Drafts badge's number, and the cards that are not messages named once beside it
+    // no header count, as the drafts list has none
+    expect(m.host.querySelector('[data-testid="brief-title"]')).toBeNull();
+    const { messages, decisions } = ui.toSend;
     expect(messages).toBe(ui.badge);
-    expect(messages).toBe(ui.toSend.messages);
-    expect(decisions).toBe(ui.toSend.decisions);
-    expect(title).not.toMatch(/things? for today/);
     const rows = [...m.host.querySelectorAll('[data-testid^="suggestion-"]')];
     // the questions come first, and every thing to decide is a row (Drafts does not list them)
     expect(rows[0]!.getAttribute('data-testid')).toBe('suggestion-needs_you');
     const isMessageRow = (r: Element) =>
-      !/(needs_you|confirm_|prep_brief|warm_up|schedule_confirm|book_call|action_item|new_person|intro)/.test(
+      !/(needs_you|-confirm_|prep_brief|warm_up|book_call|action_item|new_person|intro)/.test(
         r.getAttribute('data-testid') ?? '',
       );
     const messageRows = rows.filter(isMessageRow);
     expect(rows.length - messageRows.length).toBe(decisions);
     const more = m.host.querySelector('[data-testid="brief-more"]')?.textContent ?? '';
     const rest = Number(more.match(/^(\d+) more in Drafts/)?.[1] ?? 0);
-    // the message rows shown plus "more in Drafts" are the messages in the title; the ones that can wait are not
+    // the message rows shown plus "more in Drafts" are the Drafts badge's number; the ones that can wait are not
     expect(messageRows.length + rest).toBe(messages);
     m.unmount();
   }, 60_000);

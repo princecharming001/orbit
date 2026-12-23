@@ -117,20 +117,18 @@ describe('the pipeline reads as sentences (CH-39)', () => {
     expect(((await run({ stage: 'replied' })).data as { ui: { whole: boolean } }).ui.whole).toBe(false);
   });
 
-  it('the card of one stage is titled with that sentence and the whole pipeline with the counts', async () => {
+  it('a row opens to where the chat stands; the card has no counts and no stage chips', async () => {
     await person('p1', 'Priya Shah');
     await person('p2', 'Mei Silva');
     await chat('p1', 'replied');
     await chat('p2', 'outreach_sent');
-    const one = await execute('list_pipeline', { stage: 'replied' }, makeCtx(user, { toolUseId: 't1' }));
-    await mount(<ResultCard block={card(one, 'list_pipeline')} actions={actions} />);
-    expect(host.textContent).toContain('1 chat is in Replied');
-    expect($('[data-testid="pipeline-counts"]')).toBeNull();
-    await act(async () => root!.unmount());
-    host.remove();
     const whole = await execute('list_pipeline', {}, makeCtx(user, { toolUseId: 't2' }));
     await mount(<ResultCard block={card(whole, 'list_pipeline')} actions={actions} />);
-    expect($('[data-testid="pipeline-counts"]')?.textContent).toMatch(/1 replied/);
+    await act(() => new Promise((r) => setTimeout(r, 80)));
+    expect(host.textContent).toContain('Waiting on you');
+    expect(host.textContent).toContain('Waiting on them');
+    expect($('[data-testid="pipeline-counts"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/First message sent|Replied/);
   });
 
   it('a stage Orbit read from an email says what to do, with the name, not "Did this change?"', async () => {
@@ -143,6 +141,7 @@ describe('the pipeline reads as sentences (CH-39)', () => {
       chatId: 'c_p1',
       kind: 'confirm_stage',
       status: 'pending',
+      payload: {},
       createdAt: at,
       updatedAt: at,
     } as unknown as Suggestion);
@@ -150,6 +149,10 @@ describe('the pipeline reads as sentences (CH-39)', () => {
     const rows = (env.data as { ui: { rows: { nextCard?: { title?: string } }[] } }).ui.rows;
     expect(rows[0]!.nextCard?.title).toBe("Confirm Caleb's stage");
     await mount(<ResultCard block={card(env, 'list_pipeline')} actions={actions} />);
+    await act(() => new Promise((r) => setTimeout(r, 80)));
+    await act(async () => $('[data-testid="queue-row"]')!.click());
+    await act(() => new Promise((r) => setTimeout(r, 80)));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(host.textContent).toContain("Next: Confirm Caleb's stage");
     expect(host.textContent).not.toContain('Did this change');
   });

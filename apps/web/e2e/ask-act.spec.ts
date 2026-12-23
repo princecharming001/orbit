@@ -37,7 +37,7 @@ test.describe('Ask before guessing, act in place', () => {
     await expect(page.getByTestId('result-clarify').first()).toContainText('Juniper Health');
   });
 
-  test('Add to targets acts in place: no new turn, the chip says Target, and it stays done after a reload', async ({
+  test('Add to targets acts in place: no new turn, the pill says so, and it stays done after a reload', async ({
     page,
   }) => {
     await loadDemo(page);
@@ -50,7 +50,6 @@ test.describe('Ask before guessing, act in place', () => {
     await expect(card.getByTestId('next-step')).toHaveCount(0);
     await turn.getByTestId('next-step').filter({ hasText: 'Add Juniper Health to targets' }).click();
     await expect(turn.locator('[data-testid="next-step"][data-state="done"]')).toHaveText('Added to targets');
-    await expect(card).toContainText('Target');
     // nothing was said in the chat
     await page.waitForTimeout(500);
     expect(await page.getByTestId('turn-user').count()).toBe(turns);
@@ -62,6 +61,6 @@ test.describe('Ask before guessing, act in place', () => {
     await expect(
       page.getByTestId('turn-assistant').last().locator('[data-testid="next-step"][data-state="done"]'),
     ).toHaveText('Added to targets');
-    await expect(again).toContainText('Target');
+    await expect(again).toBeVisible();
   });
 });

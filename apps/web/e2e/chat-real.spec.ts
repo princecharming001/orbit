@@ -48,10 +48,9 @@ test.describe('Chat home on the real engine (no key)', () => {
     const brief = lastTurn(page).getByTestId('result-brief');
     await expect(brief).toBeVisible({ timeout: 20_000 });
     await expect(brief.getByTestId(/^suggestion-/).first()).toBeVisible();
-    // the brief says the messages to send (the Drafts badge's number) and what is coming up; the rest are in Drafts
-    await expect(brief).toContainText(/messages? to send/);
-    await expect(brief.getByTestId('brief-coming-up')).toContainText(/^Coming up: \S+/);
-    await expect(brief.getByTestId('brief-more')).toHaveText(/^\d+ more in Drafts$/);
+    // the brief is the drafts list's card: each person a row, the whole of Drafts one link away
+    await expect(brief.getByTestId('queue-row').first()).toBeVisible();
+    await expect(brief.getByTestId('brief-more')).toHaveText(/^(\d+ more in )?Drafts$/);
     await expect(brief.getByTestId('brief-more')).toHaveAttribute('href', /\/inbox$/);
 
     // typed: the pipeline card lists real people with their stages
@@ -59,7 +58,7 @@ test.describe('Chat home on the real engine (no key)', () => {
     const pipeline = lastTurn(page).getByTestId('result-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 20_000 });
     await expect(pipeline).toContainText('Daniel Okafor');
-    await expect(pipeline).toContainText(/First message sent/);
+    await expect(pipeline).toContainText(/Gone quiet/);
     await expect(pipeline.getByTestId('open-in-app')).toHaveAttribute('href', /\/people\?view=board/);
 
     // a request that needs judgement says so plainly, with the way to fix it

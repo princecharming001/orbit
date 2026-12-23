@@ -6,14 +6,7 @@
  * expect.
  */
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
-import {
-  CHANNEL_LABELS,
-  MEDIUM_TIE,
-  MESSAGE_KIND_LABELS,
-  normalizeCompany,
-  STAGE_LABELS,
-  STRONG_TIE,
-} from '@orbit/core';
+import { CHANNEL_LABELS, MEDIUM_TIE, MESSAGE_KIND_LABELS, STAGE_LABELS, STRONG_TIE } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowRight,
@@ -27,11 +20,11 @@ import {
   SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
-import { Fragment as Frag, type ReactNode, useContext, useMemo, useState } from 'react';
+import { Fragment as Frag, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
 import { InPanel } from '../../../components/BackLink';
-import { CompanyLogo, LogoText } from '../../../components/CompanyLogo';
+import { CompanyLogo } from '../../../components/CompanyLogo';
 import { CompanyPeopleFound } from '../../../components/CompanyPeopleFound';
 import { ConversationPeek } from '../../../components/ConversationPeek';
 import {
@@ -53,7 +46,6 @@ import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from
 import { connectionNoteFor } from '../../../engine/send';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
-import { waitingLine } from '../../../engine/waiting';
 import { introWay } from '../../../engine/warmIntros';
 import { useSession } from '../../../state/session';
 import { Avatar, Button, ChannelMark, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
@@ -64,12 +56,12 @@ import type { ToolBlock } from '../threadStore';
 import { Choices, ChoicesContext } from './Choices';
 import { ClarifyCard } from './Clarify';
 import { companyView } from './companyView';
+import { DraftQueue, type Group, type QueueItem } from './DraftQueue';
 import { ChatsCard, WeekCard } from './goalCards';
 import { MessagesCard, readMessages } from './MessagesCard';
 import { NeedsWayCard } from './NeedsWay';
-import { addPicked, type Picked } from './next';
+import { addPicked, type Picked, writeTo } from './next';
 import {
-  ClosenessSignal,
   closenessOf,
   FoundPeopleCard,
   FoundTableCard,
@@ -98,8 +90,10 @@ import { RolesCard } from './RolesCard';
 import { RoutesPlan, readSlots } from './RoutesPlan';
 import { SendList } from './SendList';
 import { SetupCard } from './Setup';
+import { CardSuggestions } from './Suggestions';
 import {
   type PersonView,
+  type PipelineItem,
   readBriefExtras,
   readChatsCard,
   readChoices,
@@ -127,7 +121,6 @@ import {
   readText,
   readWarmIntros,
   readWeekCard,
-  readWholePipeline,
   unpack,
   type WarmIntro,
 } from './shapes';
@@ -170,7 +163,7 @@ function firstSentence(s: string): string {
   return (m ? m[0] : s).replace(/\.$/, '');
 }
 
-function closeness(strength: number): string {
+function _closeness(strength: number): string {
   return strength >= STRONG_TIE ? 'Close' : strength >= MEDIUM_TIE ? 'Warm' : 'Weak tie';
 }
 
@@ -221,7 +214,7 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
       return <TextResult env={env} actions={actions} />;
     case 'person': {
       const r = readPerson(d);
-      return r ? <PersonCard env={env} r={r} actions={actions} /> : <Summary env={env} />;
+      return r ? <PersonResult env={env} r={r} actions={actions} /> : <Summary env={env} />;
     }
     case 'people':
       return readPeople(d).length ? <KnownPeople env={env} actions={actions} /> : <Summary env={env} />;
@@ -250,13 +243,13 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
     case 'drafts':
       return <DraftsCard env={env} block={block} actions={actions} />;
     case 'pipeline':
-      return <PipelineCard env={env} actions={actions} />;
+      return <PipelineCard env={env} block={block} actions={actions} />;
     case 'routes':
       return <RoutesCard env={env} actions={actions} />;
     case 'routes_many':
       return <RoutesManyCard env={env} actions={actions} />;
     case 'brief':
-      return <BriefCard env={env} />;
+      return <BriefCard env={env} block={block} actions={actions} />;
     case 'suggestion':
       return <OneSuggestion env={env} />;
     case 'note':
@@ -272,7 +265,7 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
     case 'import':
       return <ImportCard env={env} actions={actions} />;
     case 'prep':
-      return <PrepCard env={env} />;
+      return <PrepText env={env} />;
     case 'plan':
       return <PlanResult env={env} />;
     case 'roles':
@@ -351,45 +344,149 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
   // step that was done, else the day they connected on LinkedIn (never "last contact" from a connect date, NU-13)
   const touched = lastTouchOf(person);
   const step = lastWarmUpStep(chat);
-  const last = touched
-    ? `last touch ${relDate(touched)}`
-    : step
-      ? `${step.words.toLowerCase()} ${relDate(step.at)}`
-      : (linkedInConnectedWords(person) ?? (lastTouch ? `last touch ${lastTouch}` : undefined));
+  const connected = linkedInConnectedWords(person);
+  const when: [string, string] = r.nextMeeting
+    ? ['Meeting', r.nextMeeting]
+    : touched
+      ? ['Last talked', relDate(touched)]
+      : step
+        ? [step.words, relDate(step.at)]
+        : connected
+          ? ['LinkedIn', connected]
+          : ['Last talked', lastTouch ?? 'Not yet'];
+  const where: [string, string] | undefined = person.school
+    ? ['School', person.school]
+    : person.location
+      ? ['Location', person.location]
+      : undefined;
+  const strip: [string, string][] = [['Stage', stage ?? 'No chat yet'], when, ...(where ? [where] : [])];
   const role =
     person.currentTitle && person.currentOrganizationRaw
-      ? `${person.currentTitle}, ${person.currentOrganizationRaw}`
+      ? `${person.currentTitle} · ${person.currentOrganizationRaw}`
       : (person.currentTitle ?? person.headline ?? person.currentOrganizationRaw);
-  const factFold = useFold(facts, 3);
+  const [allFacts, setAllFacts] = useState(false);
   const timeFold = useFold(timeline, 3);
   const whoFold = useFold(connections, 4);
   const noteFold = useFold(notes, 2);
   const steps = cardSteps('get_person', env);
+  const score = closenessOf(person);
+  const linkedin =
+    person.linkedinUrl ??
+    (person.linkedinSlug ? `https://www.linkedin.com/in/${person.linkedinSlug}` : undefined);
+  const email = person.primaryEmail ?? person.emails?.[0];
+  const link =
+    'inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-line px-3 text-[12.5px] font-medium hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
   return (
     <GlassCard kind="person">
-      <CardHead
-        lead={<Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={36} />}
-        title={person.displayName}
-        chip={<Chip tone={stage ? 'accent' : 'neutral'}>{stage ?? closeness(person.strength)}</Chip>}
-        sub={
-          <LogoText person={person} size={13}>
-            {[role, r.nextMeeting ? `meeting ${r.nextMeeting}` : last].filter(Boolean).join(' · ')}
-          </LogoText>
-        }
-        href={env.href ?? `/people/${person.id}`}
-        className="mb-1"
-      />
+      <div className="flex items-center gap-4">
+        {/* how close they are, as a ring around their face with the number under it */}
+        <span
+          className="relative inline-flex h-[72px] w-[72px] shrink-0 items-center justify-center"
+          role="img"
+          aria-label={`${knowsWord(score)}: ${score} of 100`}
+          data-testid="person-ring"
+        >
+          <svg viewBox="0 0 36 36" className="absolute inset-0 -rotate-90" aria-hidden>
+            <circle cx="18" cy="18" r="17" fill="none" className="stroke-line-2" strokeWidth="2" />
+            <circle
+              cx="18"
+              cy="18"
+              r="17"
+              fill="none"
+              className="stroke-accent"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeDasharray={`${(score / 100) * 106.8} 106.8`}
+            />
+          </svg>
+          <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={60} />
+          {score > 0 && (
+            <span className="absolute -bottom-1.5 rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white tabular">
+              {score}
+            </span>
+          )}
+        </span>
+        <div className="min-w-0 flex-1 leading-tight">
+          <Link
+            to={env.href ?? `/people/${person.id}`}
+            className="block truncate text-[17px] font-semibold hover:underline underline-offset-2"
+            data-testid="open-in-app"
+          >
+            {person.displayName}
+          </Link>
+          {role && <div className="mt-1 truncate text-[13px] text-ink-2">{role}</div>}
+          {(linkedin || email) && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {linkedin && (
+                <a
+                  href={linkedin}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={link}
+                  data-testid="person-linkedin"
+                >
+                  <ChannelMark channel="linkedin" size={15} />
+                  LinkedIn
+                </a>
+              )}
+              {email && (
+                <a
+                  href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={link}
+                  data-testid="person-gmail"
+                >
+                  <ChannelMark channel="gmail" size={15} />
+                  Gmail
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+        {person.currentOrganizationRaw && (
+          <CompanyLogo name={person.currentOrganizationRaw} size={40} className="shrink-0" />
+        )}
+      </div>
+      <dl
+        className="mt-4 grid divide-x divide-line-2 border-y border-line-2 py-2.5 text-center"
+        style={{ gridTemplateColumns: `repeat(${strip.length}, minmax(0, 1fr))` }}
+        data-testid="person-strip"
+      >
+        {strip.map(([label, value]) => (
+          <div key={label} className="min-w-0 px-2 flex flex-col-reverse">
+            <dt className="text-[11px] text-ink-3">{label}</dt>
+            <dd className="truncate text-[13.5px] font-semibold" title={value}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
       {facts.length > 0 ? (
-        <>
-          <ul className="mt-1.5 text-[13px] text-ink-2 space-y-0.5 list-disc pl-4 marker:text-ink-3">
-            {factFold.shown.map((f) => (
-              <li key={f}>{f}</li>
+        <div className="mt-3 space-y-1.5">
+          <ul className="space-y-1.5">
+            {(allFacts ? facts : facts.slice(0, 2)).map((f) => (
+              <li key={f} className="border-l-2 border-line pl-2.5 text-[13px] text-ink-2">
+                {f}
+              </li>
             ))}
           </ul>
-          {factFold.more}
-        </>
+          {facts.length > 2 && (
+            <button
+              type="button"
+              onClick={() => setAllFacts((v) => !v)}
+              aria-expanded={allFacts}
+              className="pl-3 text-[12.5px] text-ink-3 hover:text-ink rounded-[4px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              data-testid="person-more-notes"
+            >
+              {allFacts
+                ? 'Show fewer'
+                : `${facts.length - 2} more ${facts.length - 2 === 1 ? 'note' : 'notes'}`}
+            </button>
+          )}
+        </div>
       ) : (
-        summary && <p className="mt-1.5 text-[13px] text-ink-2 line-clamp-2">{summary}</p>
+        summary && <p className="mt-3 text-[13px] text-ink-2 line-clamp-2">{summary}</p>
       )}
       {questions.length > 0 && (
         <Section title="Questions to ask">
@@ -479,17 +576,6 @@ function usePicked() {
 
 // ---------- drafts ----------
 
-const DRAFT_STATUS: Record<string, string> = {
-  draft: 'Draft',
-  // to the student a message is sent the moment it is approved (the undo window, or LinkedIn's call finishing behind)
-  queued: 'Sent',
-  sending: 'Sent',
-  sent: 'Sent',
-  handed_off: 'Waiting for I sent it',
-  failed: 'Not sent',
-  cancelled: 'Discarded',
-};
-
 /** The draft as stored now, so a card shows what happened to it since (edited, handed off, sent). */
 function useLiveDraft(draftId: string | undefined, given?: OutboundMessage): OutboundMessage | undefined {
   const live = useLiveQuery(
@@ -520,7 +606,6 @@ function DraftsCard({
   const skipped = readSkipped(env.data);
   const waiting = readWaiting(env.data);
   const inPanel = useContext(InPanel);
-  const fold = useFold(drafts);
   // asked in words to send them all ("send them all"): the same list, with the plan for all of them already open
   const askedAll = !!(unpack(env.data) as { sendAll?: unknown } | undefined)?.sendAll;
   // the drafts still here: one the student removed no longer counts in the title, and brought back counts again
@@ -580,33 +665,19 @@ function DraftsCard({
         <NextSteps steps={steps} send={actions.send} />
       </GlassCard>
     );
+  // the drafts waiting, grouped by who is waiting on whom; one opens with everyone's face above it
   return (
-    <GlassCard kind="drafts">
-      <CardHead title={title} href={env.href} />
-      <ul className="divide-y divide-line-2 -mx-1.5">
-        {fold.shown.map((r) => (
-          <li key={r.id}>
-            <Link
-              to={`/inbox?draft=${r.id}`}
-              className="flex items-baseline gap-2 min-w-0 px-1.5 py-1.5 rounded-[8px] hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-              data-testid="drafts-row"
-            >
-              <span className="font-medium shrink-0 max-w-[45%] truncate">{r.personName ?? 'Someone'}</span>
-              {r.kindLabel && <span className="text-[12.5px] text-ink-3 shrink-0">{r.kindLabel}</span>}
-              <span className="text-[12.5px] text-ink-3 truncate min-w-0 flex-1">{r.text}</span>
-              {r.status && r.status !== 'draft' && (
-                <Chip tone={r.status === 'sent' ? 'good' : 'warn'} className="self-center">
-                  {DRAFT_STATUS[r.status] ?? r.status}
-                </Chip>
-              )}
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {fold.more}
+    <>
+      <DraftQueue
+        kind="drafts"
+        items={drafts.map((d) => ({ id: d.id, testId: 'drafts-row' }))}
+        origin={block.toolUseId}
+        actions={actions}
+        aside={<OpenInApp href={env.href} className="-my-1 -mr-1.5" />}
+      />
       {skippedLine}
       <NextSteps steps={steps} send={actions.send} />
-    </GlassCard>
+    </>
   );
 }
 
@@ -784,51 +855,110 @@ function DraftCard({ block, env, actions }: { block: ToolBlock; env: ResultEnvel
 
 // ---------- pipeline ----------
 
-function PipelineCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { items, counts } = readPipeline(env.data);
-  const fold = useFold(items);
-  if (!items.length && !Object.keys(counts).length) return <Summary env={env} />;
+/** The chats' headings, in the drafts list's style: who is waiting on whom, by stage. */
+const CHAT_GROUPS = [
+  'Gone quiet',
+  'Waiting on you',
+  'Booked',
+  'Waiting on them',
+  'Warming up',
+  'Keep warm',
+  'Closed',
+];
+function chatGroup(stage: string | undefined, quiet: boolean | undefined): string {
+  if (quiet) return 'Gone quiet';
+  if (stage === 'replied' || stage === 'scheduling') return 'Waiting on you';
+  if (stage === 'scheduled') return 'Booked';
+  if (stage === 'outreach_sent') return 'Waiting on them';
+  if (stage === 'identified' || stage === 'warming') return 'Warming up';
+  if (stage === 'declined' || stage === 'no_response' || stage === 'archived') return 'Closed';
+  return 'Keep warm';
+}
+
+/** The chats (all of them, one stage, or the quiet ones) in the drafts list's own card: a row opens under the faces. */
+function PipelineCard({
+  env,
+  block,
+  actions,
+}: {
+  env: ResultEnvelope;
+  block: ToolBlock;
+  actions: CardActions;
+}) {
+  const { items } = readPipeline(env.data);
+  // the chats with a message already written open as that draft, exactly as in the drafts list
+  const ids = items.map((x) => x.person.id);
+  const written = useLiveQuery(async () => {
+    const wanted = new Set(ids);
+    const cards = await db.suggestions
+      .filter(
+        (x) => x.status === 'pending' && !!x.outboundMessageId && !!x.personId && wanted.has(x.personId),
+      )
+      .toArray();
+    return new Map(cards.map((x) => [x.personId!, x.outboundMessageId!]));
+  }, [ids.join(',')]);
+  if (!items.length) return <Summary env={env} />;
   const steps = cardSteps('list_pipeline', env);
-  // the stage counts are of every chat: they belong on the whole pipeline, not on a stage or the quiet ones
-  const whole =
-    readWholePipeline(env.data) ??
-    !/ in | went quiet|gone quiet/.test(env.summary.replace(/ in your pipeline/, ''));
-  const stageCounts = whole ? Object.entries(counts).sort((a, b) => b[1] - a[1]) : [];
   return (
-    <GlassCard kind="pipeline">
-      <CardHead
-        title={stageCounts.length || readSaid(env.data) ? 'Your chats' : firstSentence(env.summary)}
-        href={env.href ?? '/people?view=board'}
+    <>
+      <DraftQueue
+        kind="pipeline"
+        groups={CHAT_GROUPS}
+        items={items.map((x) => {
+          const draft = written?.get(x.person.id);
+          const group = chatGroup(x.stage, x.quiet);
+          if (draft) return { id: draft, testId: 'pipeline-row', group };
+          return {
+            id: x.person.id,
+            testId: 'pipeline-row',
+            other: {
+              personId: x.person.id,
+              person: x.person,
+              name: x.person.displayName,
+              group,
+              label: stageText(x.stage, x.stageLabel),
+              body: <ChatOpen item={x} actions={actions} />,
+            },
+          };
+        })}
+        origin={block.toolUseId}
+        actions={actions}
+        aside={<OpenInApp href={env.href ?? '/people?view=board'} className="-my-1 -mr-1.5" />}
       />
-      {stageCounts.length > 0 && (
-        <p className="text-[12.5px] text-ink-3 line-clamp-2 mb-0.5" data-testid="pipeline-counts">
-          {stageCounts.map(([stage, n], i) => (
-            <span key={stage}>
-              {i > 0 && ' · '}
-              <span className="tabular text-ink-2 font-medium">{n}</span> {stageText(stage)?.toLowerCase()}
-            </span>
-          ))}
-        </p>
-      )}
-      <div className="divide-y divide-line-2">
-        {fold.shown.map(({ person, stage, stageLabel, nextStep, quiet: q, youWroteOn }) => (
-          <PersonRow
-            key={person.id}
-            person={person}
-            sub={
-              nextStep ? `Next: ${nextStep}` : q && youWroteOn ? `No reply since ${youWroteOn}` : undefined
-            }
-            aside={
-              stage || stageLabel ? (
-                <Chip tone={q ? 'warn' : 'neutral'}>{stageText(stage, stageLabel)}</Chip>
-              ) : undefined
-            }
-          />
-        ))}
-      </div>
-      {fold.more}
       <NextSteps steps={steps} send={actions.send} />
-    </GlassCard>
+    </>
+  );
+}
+
+/** What an open chat has: where it stands, then its card for today (the draft included), or the way to write. */
+function ChatOpen({ item, actions }: { item: PipelineItem; actions: CardActions }) {
+  const { person, nextStep, quiet, youWroteOn } = item;
+  // null once read and nothing is waiting, so the write button never flashes before the card
+  const card = useLiveQuery(
+    async () =>
+      (await db.suggestions.filter((x) => x.personId === person.id && x.status === 'pending').toArray()).find(
+        (x) => !RETIRED_CARD_KINDS.has(x.kind),
+      ) ?? null,
+    [person.id],
+  );
+  const line =
+    quiet && youWroteOn ? `No reply since ${youWroteOn}` : nextStep ? `Next: ${nextStep}` : undefined;
+  return (
+    <div data-testid="chat-open">
+      {line && <p className="text-[13.5px] text-ink-2">{line}</p>}
+      {card ? (
+        <div className="mt-2">
+          <BriefOpen s={card} />
+        </div>
+      ) : (
+        card === null && (
+          <CardSuggestions
+            steps={[writeTo(person.displayName, quiet ? 'bump' : undefined, person.id)]}
+            send={actions.send}
+          />
+        )
+      )}
+    </div>
   );
 }
 
@@ -1041,43 +1171,25 @@ export function WarmIntros({
 
 // ---------- brief ----------
 
-/** A brief row's button: what opening the card does. */
-function openLabel(s: Suggestion): string {
-  if (s.outboundMessageId) return 'Review';
-  if (s.kind === 'prep_brief') return 'Prep';
-  if (s.kind.startsWith('confirm_')) return 'Answer';
-  if (s.kind === 'needs_you') return 'Answer';
-  return 'Open';
-}
-
-/** A row's second line: what the card is about; a question someone asked, in their words. */
-function BriefReason({ s }: { s: Suggestion }) {
-  if (s.kind === 'needs_you') return <AskedLine s={s} />;
-  return (
-    // a phone gives the line a second row before it is cut: the date at its end is the part that matters (CA-23)
-    <div
-      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5"
-      title={s.reasonText}
-    >
-      {s.reasonText}
-    </div>
-  );
+/** Where a card of the day sits in Today's list: the same groups the drafts are sorted into. */
+function briefGroup(kind: Suggestion['kind']): Group {
+  if (kind === 'needs_you' || kind === 'schedule_confirm' || kind.startsWith('confirm_'))
+    return 'Waiting on you';
+  if (kind === 'prep_brief') return 'Prep';
+  if (kind === 'new_outreach') return 'New people';
+  return 'Keep warm';
 }
 
 /**
- * The question, once: the row's second line. Hover (a tap on a phone) shows the last few messages with them, and a
- * press inside opens the conversation. No title attribute: the browser's own tooltip lagged behind the pointer and
- * showed another row's question.
+ * The question someone asked, in their words. Hover (a tap on a phone) shows the last few messages with them, and a
+ * press inside opens the conversation. No title attribute: the browser's own tooltip lagged behind the pointer.
  */
 function AskedLine({ s }: { s: Suggestion }) {
   const q = useAskedQuestion(s);
   const line = (
-    <div
-      className="text-[12.5px] text-ink-3 truncate max-sm:whitespace-normal max-sm:line-clamp-2 mt-0.5 cursor-default"
-      data-testid="brief-asked"
-    >
+    <p className="mb-2 text-[13.5px] text-ink cursor-default" data-testid="brief-asked">
       Asked: "{q}"
-    </div>
+    </p>
   );
   return s.personId ? (
     <ConversationPeek personId={s.personId} className="min-w-0">
@@ -1088,95 +1200,51 @@ function AskedLine({ s }: { s: Suggestion }) {
   );
 }
 
-/** What a row opens to in place: the full card, or for a question someone asked, the answer box and the conversation. */
-function BriefBody({ s }: { s: Suggestion }) {
-  if (s.kind === 'needs_you' && !s.payload.closed) return <NeedsYouCard s={s} compact bare />;
-  return <SuggestionCard s={s} defaultOpen />;
-}
-
-function BriefRow({ s, open, onToggle }: { s: Suggestion; open: boolean; onToggle: () => void }) {
-  // undefined while the person is being read, null once the read says there is no such person
-  const read = useLiveQuery(
-    async () => (s.personId ? ((await db.people.get(s.personId)) ?? null) : null),
-    [s.personId],
-  );
-  const person = read ?? undefined;
-  const meta = KIND_LABEL[s.kind];
+/** What a card of the day with no draft opens to, under the faces: the prep, the question, or the card itself. */
+function BriefOpen({ s }: { s: Suggestion }) {
   const openPrep = useOpenPrep();
-  // a card with one thing to do does it from the row: Prep opens the deck over the conversation. It does so from
-  // the first moment, before the person's row is read: a press then must not open the card in place instead
-  const prepId = s.kind === 'prep_brief' && s.personId && read !== null ? s.personId : undefined;
-  const name = person?.displayName ?? (s.payload.personName as string | undefined);
   return (
-    <li data-testid={`suggestion-${s.kind}`} className="min-w-0">
-      <div className="flex items-center gap-2.5 py-1.5 min-w-0">
-        {person ? (
-          <Link to={`/people/${person.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
-            <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={28} />
-          </Link>
-        ) : (
-          <span className="w-7 h-7 rounded-full bg-accent-soft shrink-0" aria-hidden />
-        )}
-        <div className="min-w-0 flex-1 leading-tight">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {person ? (
-              <Link to={`/people/${person.id}`} className="font-medium hover:underline truncate">
-                {person.displayName}
-              </Link>
-            ) : (
-              name && <span className="font-medium truncate">{name}</span>
-            )}
-            {meta && <span className="shrink-0 text-[12px] text-ink-3">{meta.label}</span>}
-          </div>
-          <BriefReason s={s} />
-        </div>
-        <Button
-          size="sm"
-          variant={open ? 'ghost' : 'secondary'}
-          className="!h-7 !px-2.5 !text-[12.5px]"
-          aria-expanded={prepId ? undefined : open}
-          onClick={
-            prepId
-              ? async () => {
-                  await markPrepOpened(s.id);
-                  openPrep(prepId);
-                }
-              : onToggle
-          }
-          data-testid="brief-open"
-        >
-          {open ? 'Close' : openLabel(s)}
-        </Button>
-      </div>
-      {open && (
-        <div className="pb-2" data-testid="brief-body">
-          <BriefBody s={s} />
-        </div>
+    <div data-testid="brief-body">
+      {s.kind === 'prep_brief' && s.personId ? (
+        <>
+          <p className="text-[13.5px] text-ink-2">{s.reasonText}</p>
+          <Button
+            size="sm"
+            variant="primary"
+            className="mt-2"
+            data-testid="brief-prep"
+            onClick={async () => {
+              await markPrepOpened(s.id);
+              openPrep(s.personId!);
+            }}
+          >
+            Open the prep
+          </Button>
+        </>
+      ) : s.kind === 'needs_you' && !s.payload.closed ? (
+        <>
+          <AskedLine s={s} />
+          <NeedsYouCard s={s} compact bare />
+        </>
+      ) : (
+        <SuggestionCard s={s} defaultOpen />
       )}
-    </li>
+    </div>
   );
-}
-
-/** The title's count, kept to the rows the card still lists ("66 things for today" while the student works). */
-function briefTitle(summary: string, left: number): string {
-  const head = firstSentence(summary).replace(/, most urgent first$/, '');
-  return /^\d+ things? for today$/.test(head) ? `${left} thing${left === 1 ? '' : 's'} for today` : head;
 }
 
 /**
- * The day's cards as one compact list, read live from the database; a row opens the full card in place. The title
- * says what the Drafts badge, the Home line and the morning brief say, from the same count: "6 messages to send, 4
- * things to decide" (engine/waiting.ts). A thing to decide (a stage to confirm, a question someone asked, a chat to
- * prep) is not in Drafts, so those rows come first and all show; of the messages the first few show and the link says
- * how many more are in Drafts: the message rows shown plus the link add up to the messages in the title.
+ * The day's cards in the drafts list's own card (DraftQueue), read live from the database: the drafted messages, and
+ * beside them what to decide and what to prep. It works as the drafts list does: a row opens under a row of faces.
  */
-function BriefCard({ env }: { env: ResultEnvelope }) {
-  const { suggestions, ids, todayIds, summary } = readSuggestions(env.data);
+function BriefCard({ env, block, actions }: { env: ResultEnvelope; block: ToolBlock; actions: CardActions }) {
+  const { suggestions, ids, todayIds } = readSuggestions(env.data);
   const live = useLiveQuery(
     async () => (ids.length ? (await db.suggestions.bulkGet(ids)).filter((x): x is Suggestion => !!x) : []),
     [ids.join(',')],
   );
-  const [openId, setOpenId] = useState<string>();
+  // the messages shown with their draft: one stays after it is sent, saying so, instead of vanishing
+  const shownDrafts = useRef<string[]>([]);
   // the cards as the result carried them, each replaced by its live row once read: one row per card, never both
   const byId = new Map<string, Suggestion>();
   for (const x of [...suggestions, ...(live ?? [])]) byId.set(x.id, x);
@@ -1184,75 +1252,49 @@ function BriefCard({ env }: { env: ResultEnvelope }) {
   const pending = [...byId.values()].filter(
     (x) => x.status === 'pending' && (!todayIds.length || today.has(x.id)) && !RETIRED_CARD_KINDS.has(x.kind),
   );
-  const asks = pending.filter((x) => x.kind === 'needs_you');
-  const decisions = [
-    ...asks,
-    ...pending.filter((x) => x.kind !== 'needs_you' && !isMessageSuggestion(x.kind)),
-  ];
-  const messages = pending.filter((x) => isMessageSuggestion(x.kind));
-  const { nextUp, toSend } = readBriefExtras(env.data);
-  // messages with no card here (one started, one opened, a batch) are in the title's count and in Drafts, not in rows
-  const messageCount = messages.length + (toSend?.extra ?? 0);
-  const shownMessages = messages.slice(0, Math.max(2, 3 - decisions.length));
-  const shown = [...decisions, ...shownMessages];
-  const rest = messageCount - shownMessages.length;
-  if (!pending.length) return <Summary env={env} />;
-  // first messages and nothing else: Today names who to start with (the summary says it), not how many are waiting
-  const startsWithWho =
-    !decisions.length &&
-    messages.length > 0 &&
-    messages.every((x) => x.kind === 'new_outreach' && !!x.signals?.firstStep) &&
-    /^(Start with|Next:) /.test(summary ?? env.summary);
-  const title =
-    toSend && !startsWithWho
-      ? waitingLine({ messages: messageCount, batches: toSend.batches, decisions: decisions.length }).replace(
-          /^./,
-          (c) => c.toUpperCase(),
-        )
-      : briefTitle(summary ?? env.summary, pending.length);
+  const hasDraft = (x: Suggestion) => isMessageSuggestion(x.kind) && !!x.outboundMessageId;
+  for (const x of pending)
+    if (hasDraft(x) && !shownDrafts.current.includes(x.id)) shownDrafts.current.push(x.id);
+  const drafted = shownDrafts.current.map((id) => byId.get(id)).filter((x): x is Suggestion => !!x);
+  const others = pending.filter((x) => !hasDraft(x) && !shownDrafts.current.includes(x.id));
+  if (!drafted.length && !others.length) return <Summary env={env} />;
+  // the questions someone asked lead their group
+  const items: QueueItem[] = [
+    ...others.filter((x) => x.kind === 'needs_you'),
+    ...others.filter((x) => x.kind !== 'needs_you'),
+  ].map((x) => ({
+    id: x.id,
+    testId: `suggestion-${x.kind}`,
+    other: {
+      personId: x.personId,
+      name: x.payload.personName as string | undefined,
+      group: briefGroup(x.kind),
+      label: KIND_LABEL[x.kind]?.label,
+      body: <BriefOpen s={x} />,
+    },
+  }));
+  items.push(...drafted.map((x) => ({ id: x.outboundMessageId!, testId: `suggestion-${x.kind}` })));
+  // messages with no card here (one started, one opened, a batch) are in Drafts
+  const rest = readBriefExtras(env.data).toSend?.extra ?? 0;
   return (
-    <GlassCard kind="brief">
-      <CardHead
-        wrap
-        title={<span data-testid="brief-title">{title}</span>}
+    <div data-testid="result-brief">
+      <DraftQueue
+        kind="brief-list"
+        items={items}
+        origin={block.toolUseId}
+        actions={actions}
         aside={
-          rest > 0 ? (
-            <Link
-              to="/inbox"
-              className="inline-flex items-center gap-0.5 h-7 px-2 -mr-1.5 rounded-[6px] text-[12.5px] font-medium text-ink-3 hover:text-ink hover:bg-canvas-2 shrink-0"
-              data-testid="brief-more"
-            >
-              {rest} more in Drafts
-              <ArrowUpRight size={13} aria-hidden />
-            </Link>
-          ) : (
-            <OpenInApp href={env.href} className="shrink-0 -mr-1.5" />
-          )
+          <Link
+            to="/inbox"
+            className="inline-flex items-center gap-0.5 h-7 px-2 -my-1 -mr-1.5 rounded-[6px] text-[12.5px] font-medium text-ink-3 hover:text-ink hover:bg-canvas-2 shrink-0"
+            data-testid="brief-more"
+          >
+            {rest > 0 ? `${rest} more in Drafts` : 'Drafts'}
+            <ArrowUpRight size={13} aria-hidden />
+          </Link>
         }
       />
-      <ul className="divide-y divide-line-2">
-        {shown.map((x) => (
-          <BriefRow
-            key={x.id}
-            s={x}
-            open={openId === x.id}
-            onToggle={() => setOpenId((v) => (v === x.id ? undefined : x.id))}
-          />
-        ))}
-      </ul>
-      {nextUp && (
-        <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="brief-extras">
-          <span data-testid="brief-coming-up">
-            Coming up: <span className="text-ink-2">{nextUp.person ?? nextUp.title ?? 'A chat'}</span>,{' '}
-            {new Date(nextUp.startAt).toLocaleString('en-US', {
-              weekday: 'short',
-              hour: 'numeric',
-              minute: '2-digit',
-            })}
-          </span>
-        </p>
-      )}
-    </GlassCard>
+    </div>
   );
 }
 
@@ -1425,254 +1467,216 @@ export function FaceStack({
  * numbers that matter (people you know, alumni, ways in), then the people: someone the student knows with how close,
  * someone reached through others with the faces of everyone they could go through. The warm intros keep their paths.
  */
+/** One person on the company card, and who the student would go through to reach them. */
+interface CompanyRow {
+  p: Person;
+  via?: { name: string; id?: string };
+  cold?: boolean;
+}
+
+/** The rows the card shows before the faces of the rest. */
+const COMPANY_SHOWN = 3;
+
 function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const {
-    name,
-    industry,
-    people: peopleSaid,
-    former,
-    saved,
-    target: wasTarget,
-    via: viaSaid,
-    focus,
-    known: companyKnown,
-    ways,
-  } = readCompany(env.data);
-  // each person once, under the closest tie, and the numbers count what is drawn (CH-15)
+  const { name, people: peopleSaid, via: viaSaid, focus, known: companyKnown, ways } = readCompany(env.data);
+  // each person once, under the closest tie (CH-15)
   const {
     known: people,
     reached,
     warm,
-    waysIn,
   } = useMemo(() => companyView(peopleSaid, viaSaid, readWarmIntros(env.data), name), [env.data]);
-  // the targets as they are now: "Add to targets" tapped on this card turns the chip to Target at once (plan 37 §4)
-  const {
-    organizationId,
-    waysIn: pathStrength,
-    longShots,
-  } = (unpack(env.data) as { organizationId?: string; waysIn?: string; longShots?: string[] } | undefined) ??
-  {};
-  const liveTarget = useLiveQuery(async () => {
-    if (!name) return false;
-    const key = normalizeCompany(name);
-    const all = await db.targetCompanies.toArray();
-    return all.some(
-      (t) => (!!organizationId && t.organizationId === organizationId) || normalizeCompany(t.nameRaw) === key,
-    );
-  }, [name, organizationId]);
-  const target = liveTarget ?? wasTarget;
-  // the people as Orbit has them now (photo, headline, closeness), and the ones a route goes through, by name
-  const throughNames = [...new Set(reached.flatMap((r) => r.throughs))];
-  const live = useLiveQuery(async () => {
-    const rows = await db.people.bulkGet(people.map((p) => p.id));
-    const byId = new Map(rows.filter((x): x is Person => !!x).map((x) => [x.id, x]));
-    const byName = new Map<string, Person>();
-    if (throughNames.length) {
-      const wanted = new Set(throughNames);
-      const all = await db.people.filter((p) => wanted.has(p.displayName)).toArray();
-      for (const p of all) if (!byName.has(p.displayName)) byName.set(p.displayName, p);
-    }
-    return { byId, byName };
-  }, [people.map((p) => p.id).join(','), throughNames.join(',')]);
-  const rows = [
-    ...people.map((p) => ({ kind: 'known' as const, p })),
-    ...reached.map((r) => ({ kind: 'via' as const, p: r.target, throughs: r.throughs })),
-  ];
-  const fold = useFold(rows, 5);
-  const waysFold = useFold(ways, 5);
-  if (!name) return <Summary env={env} />;
-  // Orbit has nothing on this name: said so, with no numbers and no way to put a slip on the targets
-  const unknown = companyKnown === false;
-  // an ask for a way in leads with the best ways in and how to get to each, not with who the student knows
+  const { waysIn: pathStrength, longShots } =
+    (unpack(env.data) as { waysIn?: string; longShots?: string[] } | undefined) ?? {};
+  // an ask for a way in leads with the best ways in, strongest first
   const intro = focus === 'intro' && ways.length > 0;
+  const rows: CompanyRow[] = intro
+    ? ways.map((w) => ({
+        p: w.person,
+        via: w.kind === 'warm' && w.via ? w.via : undefined,
+        cold: w.kind === 'cold',
+      }))
+    : [
+        ...people.map((p) => ({ p })),
+        ...reached.map((r) => ({ p: r.target, via: r.throughs[0] ? { name: r.throughs[0] } : undefined })),
+      ];
+  const [all, setAll] = useState(false);
+  // the people as Orbit has them now (photo, title), and the ones a path goes through, by id or name
+  const throughNames = [...new Set(rows.flatMap((r) => (r.via ? [r.via.name] : [])))];
+  const live = useLiveQuery(async () => {
+    const found = await db.people.bulkGet(rows.map((r) => r.p.id));
+    const byId = new Map(found.filter((x): x is Person => !!x).map((x) => [x.id, x]));
+    const wanted = new Set(throughNames);
+    const byName = new Map<string, Person>();
+    if (wanted.size)
+      for (const p of await db.people.filter((p) => wanted.has(p.displayName)).toArray())
+        if (!byName.has(p.displayName)) byName.set(p.displayName, p);
+    return { byId, byName };
+  }, [rows.map((r) => r.p.id).join(','), throughNames.join(',')]);
+  if (!name) return <Summary env={env} />;
+  // Orbit has nothing on this name: said in words, with no card to put a slip on
+  if (companyKnown === false)
+    return (
+      <p className="my-2" data-testid="company-unknown">
+        {env.summary}
+      </p>
+    );
   const me = (p: Person) => ({ ...p, ...(live?.byId.get(p.id) ?? {}) }) as Person;
-  const alumni = people.filter((p) => me(p).isAlumni).length;
-  // everyone known here is known only slightly and the card says so once above the list: the rows keep the bars, not the
-  // same word on each row (audit F-21)
-  const faintOnce =
-    pathStrength === 'weak' &&
-    people.length > 1 &&
-    people.every((p) => !me(p).isAlumni && knowsWord(closenessOf(me(p))) === 'Barely');
-  // a number that is zero says nothing (the first stays: it answers the question)
-  const stats = [
-    { n: people.length, label: people.length === 1 ? 'person you know' : 'people you know' },
-    { n: alumni, label: alumni === 1 ? 'alum' : 'alumni' },
-    { n: waysIn, label: waysIn === 1 ? 'way in through others' : 'ways in through others' },
-  ].filter((s, i) => i === 0 || s.n > 0);
-  // the answer line leads, then the people, then where else to look: an ask for a way in names who to start with first.
-  // What the answer line already says (the faint ties, once) is not said again under it
-  const longShotsLeft = intro ? longShots?.filter((l) => !env.summary.includes(l)) : longShots;
-  const weakPeople =
+  const through = (r: CompanyRow) => r.via && (live?.byName.get(r.via.name) ?? undefined);
+  const throughs = rows.filter((r) => r.via).length;
+  const counted =
+    throughs === rows.length && throughs > 0
+      ? `${throughs} warm ${throughs === 1 ? 'path' : 'paths'}`
+      : throughs > 0
+        ? `${rows.length} ways in`
+        : `${rows.length} you know`;
+  const shown = all ? rows : rows.slice(0, COMPANY_SHOWN);
+  const rest = rows.slice(COMPANY_SHOWN);
+  // the other places to look, when every way in is faint or there is none
+  const elsewhere =
     pathStrength === 'weak' ? (
       <CompanyPeopleFound
         company={name}
         search={false}
-        longShots={longShotsLeft}
+        longShots={longShots}
         weak
         className="mt-4"
         testId="chat-company-people"
       />
+    ) : !rows.length && !warm.length ? (
+      <CompanyPeopleFound company={name} search={false} className="mt-3" testId="chat-company-people" />
     ) : null;
   const steps = cardSteps('find_routes', env);
-  const subline = [
-    industry,
-    saved.length ? `${saved.length} saved to contact` : '',
-    former.length ? `${former.length} used to work there` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
   return (
     <GlassCard kind="company">
       <div className="flex items-center gap-3">
-        <CompanyLogo name={name} size={44} decorative />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[16.5px] font-semibold tracking-[-0.01em] truncate">{name}</span>
-            {target && <Chip tone="accent">Target</Chip>}
-          </div>
-          {/* a phone wraps the line to a second one before it cuts any of its words (CA-23) */}
-          {subline && <div className="text-[13px] text-ink-3 sm:truncate">{subline}</div>}
-        </div>
-        {env.href && <OpenInApp href={env.href} className="shrink-0 self-start" />}
-      </div>
-      {!unknown && !intro && (
-        <dl className="mt-4 grid grid-cols-3 gap-3" data-testid="company-stats">
-          {stats.map((s) => (
-            <div key={s.label} className="min-w-0">
-              <dt className="sr-only">{s.label}</dt>
-              <dd className="text-[22px] font-semibold leading-none tabular">{s.n}</dd>
-              <div className="mt-1 text-[12.5px] leading-snug text-ink-3 sm:truncate">{s.label}</div>
-            </div>
-          ))}
-        </dl>
-      )}
-      {/* every way in is faint: the best people there to write to directly lead (from the lookup the answer ran) */}
-      {!intro && weakPeople}
-      {unknown ? (
-        <p className="mt-3 text-ink-2" data-testid="company-unknown">
-          {env.summary}
-        </p>
-      ) : intro ? (
-        <>
-          <p className="mt-3 text-[14px] text-ink" data-testid="company-intro-line">
-            {env.summary}
-          </p>
-          <ul className="mt-3 divide-y divide-line-2 border-t border-line-2 -mx-1" data-testid="company-ways">
-            {waysFold.shown.map((w) => {
-              const p = me(w.person);
-              // "via Kenji (a strong tie)" with the person to ask made a link to their page
-              const rest = w.how.replace(/^via \S+\s*/, '');
-              // "You know Chloé only slightly" on every row says what the line above already said once
-              const saidAbove =
-                w.kind !== 'warm' && /only slightly$/.test(w.how) && /only slightly/.test(env.summary);
-              return (
-                <li
-                  key={p.id}
-                  className="flex items-center gap-3 px-1 py-2.5"
-                  data-testid={w.kind === 'warm' ? 'company-via' : 'company-known'}
-                >
-                  <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
-                  <span className="min-w-0 flex-1">
-                    <Link to={`/people/${p.id}`} className="text-[14px] font-medium hover:underline">
-                      {p.displayName}
-                    </Link>
-                    {(p.headline || p.currentTitle) && (
-                      <span className="text-[13px] text-ink-3" data-testid="company-known-line">
-                        {' '}
-                        {taglineOf({ headline: p.headline, title: p.currentTitle })}
-                      </span>
-                    )}
-                    {!saidAbove && (
-                      <span className="block text-[12.5px] text-ink-3" data-testid="company-way-how">
-                        {w.kind === 'warm' && w.via ? (
-                          <>
-                            Through{' '}
-                            <Link to={`/people/${w.via.id}`} className="hover:underline">
-                              {w.via.name}
-                            </Link>
-                            {rest ? ` ${rest}` : ''}
-                          </>
-                        ) : (
-                          w.how
-                        )}
-                      </span>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          {waysFold.more}
-          {weakPeople}
-        </>
-      ) : rows.length > 0 ? (
-        <>
-          <ul
-            className="mt-4 divide-y divide-line-2 border-t border-line-2 -mx-1"
-            data-testid="company-people"
+        <CompanyLogo name={name} size={28} decorative />
+        {env.href ? (
+          <Link
+            to={env.href}
+            className="min-w-0 flex-1 truncate text-[16px] font-semibold hover:underline underline-offset-2"
+            data-testid="open-in-app"
           >
-            {fold.shown.map((r) => {
-              const p = me(r.p);
-              return (
-                <li
-                  key={`${r.kind}:${p.id}`}
-                  className="flex items-center gap-3 px-1 py-2.5"
-                  data-testid={r.kind === 'via' ? 'company-via' : 'company-known'}
-                >
-                  <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
-                  <span className="min-w-0 flex-1">
-                    <Link
-                      to={`/people/${p.id}`}
-                      className="text-[14px] font-medium hover:underline"
-                      data-testid="company-person-link"
-                    >
-                      {p.displayName}
-                    </Link>
-                    {/* who they say they are: everyone here works at the company, so the company is not the news */}
-                    {(p.headline || p.currentTitle) && (
-                      <span className="text-[13px] text-ink-3" data-testid="company-known-line">
-                        {' '}
-                        {taglineOf({ headline: p.headline, title: p.currentTitle })}
-                      </span>
-                    )}
-                  </span>
-                  <span>
-                    {r.kind === 'via' ? (
-                      <FaceStack
-                        people={r.throughs.map((t) => {
-                          const k = live?.byName.get(t);
-                          return { name: t, id: k?.id, photoUrl: k?.photoUrl };
-                        })}
-                      />
-                    ) : p.isAlumni ? (
-                      <span className="text-[12.5px] text-ink-2">Alum</span>
-                    ) : (
-                      <ClosenessSignal value={closenessOf(p)} bare={faintOnce} />
-                    )}
-                  </span>
+            {name}
+          </Link>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-[16px] font-semibold">{name}</span>
+        )}
+        {rows.length > 0 && (
+          <span className="shrink-0 text-[13.5px] text-ink-3" data-testid="company-count">
+            {counted}
+          </span>
+        )}
+      </div>
+      {rows.length > 0 ? (
+        <ul className="mt-2" data-testid="company-people">
+          {shown.map((r) => {
+            const p = me(r.p);
+            const hop = through(r);
+            const role = p.currentTitle
+              ? `${p.currentTitle} at ${name}`
+              : p.headline
+                ? taglineOf({ headline: p.headline })
+                : name;
+            return (
+              <li
+                key={p.id}
+                className="flex items-center gap-3 py-2"
+                data-testid={r.via ? 'company-via' : 'company-known'}
+              >
+                <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={48} />
+                <span className="min-w-0 flex-1 leading-snug">
                   <Link
-                    to={`/map?reach=${encodeURIComponent(p.id)}`}
-                    className="shrink-0 text-[12.5px] text-ink-3 hover:text-ink hover:underline"
-                    aria-label={`The ways to ${p.displayName}`}
-                    data-testid="company-ways-in"
+                    to={`/people/${p.id}`}
+                    className="block truncate text-[15.5px] font-medium hover:underline underline-offset-2"
+                    data-testid="company-person-link"
                   >
-                    Ways in
+                    {p.displayName}
                   </Link>
-                </li>
-              );
-            })}
-          </ul>
-          {fold.more}
-        </>
+                  <span className="block truncate text-[13.5px] text-ink-3" data-testid="company-known-line">
+                    {role}
+                  </span>
+                </span>
+                {r.via ? (
+                  <span
+                    className="flex shrink-0 items-center gap-2 text-[13.5px]"
+                    data-testid="company-through"
+                  >
+                    <span className="text-ink-3">via</span>
+                    <Avatar
+                      name={r.via.name}
+                      src={hop?.photoUrl}
+                      id={hop?.id ?? r.via.id ?? r.via.name}
+                      size={28}
+                    />
+                    {(hop?.id ?? r.via.id) ? (
+                      <Link to={`/people/${hop?.id ?? r.via.id}`} className="font-medium hover:underline">
+                        {r.via.name.split(' ')[0]}
+                      </Link>
+                    ) : (
+                      <span className="font-medium">{r.via.name.split(' ')[0]}</span>
+                    )}
+                  </span>
+                ) : (
+                  <span className="shrink-0 text-[13px] text-ink-3">
+                    {r.cold
+                      ? 'No tie yet'
+                      : p.isAlumni
+                        ? 'Alum'
+                        : throughs > 0
+                          ? 'You know them'
+                          : knowsWord(closenessOf(p))}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       ) : (
-        <>
-          <p className="mt-3 text-ink-2">{env.summary}</p>
-          {/* no warm path: who Orbit found there on LinkedIn, from the lookup the answer already ran (never a second) */}
-          {!warm.length && pathStrength !== 'weak' && (
-            <CompanyPeopleFound company={name} search={false} className="mt-3" testId="chat-company-people" />
-          )}
-        </>
+        <p className="mt-3 text-ink-2">{env.summary}</p>
       )}
+      {rows.length > 0 && (
+        <div className="mt-2 border-t border-line-2 pt-2.5 flex items-center gap-3">
+          {rest.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAll((v) => !v)}
+              aria-expanded={all}
+              className="flex min-w-0 items-center gap-3 rounded-[8px] text-[13.5px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              data-testid="company-more"
+            >
+              {all ? (
+                'Show fewer'
+              ) : (
+                <>
+                  <span className="flex shrink-0" aria-hidden>
+                    {rest.slice(0, 4).map((r, i) => {
+                      const p = me(r.p);
+                      return (
+                        <span
+                          key={p.id}
+                          className="rounded-full ring-2 ring-white"
+                          style={{ marginLeft: i ? -8 : 0 }}
+                        >
+                          <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />
+                        </span>
+                      );
+                    })}
+                  </span>
+                  <span className="truncate">{rest.length} more you can reach</span>
+                </>
+              )}
+            </button>
+          )}
+          <Link
+            to={`/map?reach=1&company=${encodeURIComponent(name)}`}
+            className="ml-auto shrink-0 text-[12.5px] text-ink-3 underline-offset-2 hover:text-ink hover:underline"
+            data-testid="company-see-all"
+          >
+            Map
+          </Link>
+        </div>
+      )}
+      {elsewhere}
       <WarmIntros
         intros={warm}
         title="Intros you could ask for"
@@ -1680,20 +1684,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
         mapHref={`/map?reach=1&company=${encodeURIComponent(name)}`}
         divided
       />
-      {/* the steps are what the student came for (write to the closest, ask for the intro); the Map is a quiet way
-          to see them all, so it never sits above them as the one dark button that leaves the chat */}
       <NextSteps steps={steps} send={actions.send} />
-      {(rows.length > 0 || intro) && !unknown && (
-        <div className="mt-2.5">
-          <Link
-            to={`/map?reach=1&company=${encodeURIComponent(name)}`}
-            className="text-[12.5px] text-ink-3 underline-offset-2 hover:text-ink hover:underline"
-            data-testid="company-see-all"
-          >
-            See them on the map
-          </Link>
-        </div>
-      )}
     </GlassCard>
   );
 }
@@ -1810,49 +1801,71 @@ function ImportCard({ env, actions }: { env: ResultEnvelope; actions: CardAction
   );
 }
 
-function PrepCard({ env }: { env: ResultEnvelope }) {
-  const { person, when, summary, questions, facts } = readPrep(env.data);
-  if (!person && !summary && !questions.length) return <Summary env={env} />;
+/** An ask to get ready for a chat: "prep me for …", "what should I ask …", "questions for …". */
+const PREP_ASK = /\bprep(?:are)?\b|\bwhat (?:should|do|can) i ask\b|\bquestions? (?:to ask|for)\b/i;
+
+/** A person looked up to prep for a chat is answered in words; asked about anyway, they are a card. */
+function PersonResult({ env, r, actions }: { env: ResultEnvelope; r: PersonView; actions: CardActions }) {
+  const { askText } = useContext(ChoicesContext);
+  if (!r.questions.length || !PREP_ASK.test(askText ?? ''))
+    return <PersonCard env={env} r={r} actions={actions} />;
   return (
-    <GlassCard kind="prep">
-      <CardHead
-        lead={
-          person ? (
-            <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={24} />
-          ) : undefined
-        }
-        title={person ? `Prep for ${person.displayName}` : 'Prep'}
-        chip={
-          when ? (
-            <Chip tone="good">
-              {new Date(when).toLocaleDateString('en-US', {
-                weekday: 'short',
-                month: 'short',
-                day: 'numeric',
-              })}
-            </Chip>
-          ) : undefined
-        }
-        href={env.href}
-      />
-      {summary && <p className="text-[13px] text-ink-2">{summary}</p>}
-      {facts.length > 0 && (
-        <ul className="mt-1.5 text-[13px] text-ink-2 list-disc pl-4 space-y-0.5 marker:text-ink-3">
-          {facts.slice(0, 4).map((f) => (
-            <li key={f}>{f}</li>
-          ))}
-        </ul>
-      )}
+    <PrepAnswer
+      name={r.person.firstName}
+      intro={r.summary ?? r.facts[0]}
+      questions={r.questions}
+      steps={cardSteps('get_person', env)}
+      send={actions.send}
+    />
+  );
+}
+
+/** Prep in the chat is plain text, like anything else Orbit says: who they are, then what to ask. No card. */
+function PrepAnswer({
+  name,
+  intro,
+  questions,
+  steps,
+  send,
+}: {
+  name?: string;
+  intro?: string;
+  questions: string[];
+  steps: NextStep[];
+  send: CardActions['send'];
+}) {
+  return (
+    <div className="my-2 space-y-2" data-testid="prep-answer">
+      {intro && <p>{intro}</p>}
       {questions.length > 0 && (
-        <Section title="Questions to ask">
-          <ol className="text-[13px] list-decimal pl-5 space-y-0.5 marker:text-ink-3">
+        <>
+          <p>{name ? `Questions to ask ${name}:` : 'Questions to ask:'}</p>
+          <ol className="list-decimal pl-5 space-y-1 marker:text-ink-3">
             {questions.map((q) => (
               <li key={q}>{q}</li>
             ))}
           </ol>
-        </Section>
+        </>
       )}
-    </GlassCard>
+      <NextSteps steps={steps} send={send} />
+    </div>
+  );
+}
+
+/** The questions the assistant picked, in words. */
+function PrepText({ env }: { env: ResultEnvelope }) {
+  const { person, summary, questions } = readPrep(env.data);
+  if (!summary && !questions.length) return <Summary env={env} />;
+  return (
+    <div data-testid="result-prep">
+      <PrepAnswer
+        name={person?.firstName}
+        intro={summary}
+        questions={questions}
+        steps={[]}
+        send={async () => {}}
+      />
+    </div>
   );
 }
 
@@ -2022,7 +2035,15 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
         </Link>
       </GlassCard>
     );
-  if (!quote && !file && !env.href) return <Markdown text={env.summary} className="my-2" />;
+  // a short answer is chat text, not a card: "You already thanked Maya…", "No goals yet…", where a setting lives.
+  // Its page, when it has one, is a quiet link after the words.
+  if (!quote && !file)
+    return (
+      <div className="my-2 flex flex-wrap items-baseline gap-x-1" data-testid="text-answer">
+        <Markdown text={env.summary} className="min-w-0" />
+        <OpenInApp href={env.href} className="-my-1 -ml-1" />
+      </div>
+    );
   return (
     <GlassCard kind="text">
       <div className="flex items-start gap-2">

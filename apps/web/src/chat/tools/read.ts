@@ -853,7 +853,7 @@ export const getPerson = defineTool({
   name: 'get_person',
   kind: 'read',
   description:
-    'Call this when the student asks about one person: who they are, what Orbit knows about them, when they last talked, their chat stage and booked time, what they wrote and what the student wrote back (conversation: the latest email and LinkedIn messages, for drafting; to show the student what someone said, "what did she say?", use show_conversation instead), their drafts, who they know, their warm-up, their promises, or prep for a chat with them (goal, ask, questions, logistics, a 30 second intro, and with prep what their research brief says they did lately and its openers). Needs a personId from search_people. Choose the sections you need; facts and prep are the most useful for writing.',
+    'Call this when the student asks about one person: who they are, what Orbit knows about them, when they last talked, their chat stage and booked time, what they wrote and what the student wrote back (conversation: the latest email and LinkedIn messages, for drafting; to show the student what someone said, "what did she say?", use show_conversation instead), their drafts, who they know, their warm-up, their promises, or prep for a chat with them (goal, ask, questions, logistics, a 30 second intro, and with prep what their research brief says they did lately and its openers). Needs a personId from search_people. Facts and prep help most with writing. Prep asks: the app prints the questions; never list.',
   input: z.object({
     personId: z.string().describe('The person id (from search_people).'),
     include: z

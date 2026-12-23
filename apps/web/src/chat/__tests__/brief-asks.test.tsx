@@ -276,18 +276,18 @@ describe('the brief card', () => {
     const text = m.host.textContent ?? '';
     for (const name of SALES) expect(text).not.toContain(name);
     expect(text).not.toMatch(/payroll|SEO|product discovery/);
-    expect(m.host.querySelector('[data-testid="brief-title"]')?.textContent).toMatch(/^4 things to decide/);
     // no native tooltips on these rows
     for (const r of rows) expect(r.querySelector('[title]')).toBeNull();
 
     // opened, the question is said once and there is no separate conversation link
     const sam = rows.find((r) => r.textContent?.includes('Sam Ortiz'))!;
-    await act(async () => sam.querySelector<HTMLElement>('[data-testid="brief-open"]')!.click());
+    await act(async () => sam.querySelector<HTMLElement>('[data-testid="queue-row"]')!.click());
     await settle();
-    expect(sam.querySelector('[data-testid="brief-body"]')).not.toBeNull();
-    expect(sam.querySelector('[data-testid="needs-you-question"]')).toBeNull();
-    expect(sam.querySelector('[data-testid="needs-you-conversation"]')).toBeNull();
-    expect((sam.textContent ?? '').split("how's it going?").length - 1).toBe(1);
+    const open = m.host.querySelector<HTMLElement>('[data-testid="queue-open"]')!;
+    expect(open.querySelector('[data-testid="brief-body"]')).not.toBeNull();
+    expect(open.querySelector('[data-testid="needs-you-question"]')).toBeNull();
+    expect(open.querySelector('[data-testid="needs-you-conversation"]')).toBeNull();
+    expect((open.textContent ?? '').split("how's it going?").length - 1).toBe(1);
 
     // no sales line and no weekly count at the foot of the card
     expect(m.host.querySelector('[data-testid="brief-sales"]')).toBeNull();
@@ -302,10 +302,13 @@ describe('the brief card', () => {
     const ravi = [...m.host.querySelectorAll<HTMLElement>('[data-testid="suggestion-needs_you"]')].find((r) =>
       r.textContent?.includes('Ravi Shah'),
     )!;
-    expect(ravi.querySelector('[data-testid="brief-asked"]')?.textContent).toBe(
+    await act(async () => ravi.querySelector<HTMLElement>('[data-testid="queue-row"]')!.click());
+    await settle();
+    const open = m.host.querySelector<HTMLElement>('[data-testid="queue-open"]')!;
+    expect(open.querySelector('[data-testid="brief-asked"]')?.textContent).toBe(
       'Asked: "And when do you graduate?"',
     );
-    const line = ravi.querySelector<HTMLElement>('[data-testid="conversation-peek-anchor"]')!;
+    const line = open.querySelector<HTMLElement>('[data-testid="conversation-peek-anchor"]')!;
     await act(async () => {
       line.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
     });

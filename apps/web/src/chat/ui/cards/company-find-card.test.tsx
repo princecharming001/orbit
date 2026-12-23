@@ -81,87 +81,34 @@ const company = (
 });
 
 describe('who the student knows at a company', () => {
-  it('each name opens the profile, and a small link goes to the map', async () => {
+  it('each name opens the profile, with their title here and how the student reaches them', async () => {
     await render(company({}));
     const links = $$('[data-testid="company-person-link"]');
     expect(links.map((a) => a.textContent)).toEqual(['Sofia Rossi', 'Kai Ito']);
     expect(links.map((a) => a.getAttribute('href'))).toEqual(['/people/p1', '/people/p2']);
-    const ways = $$('[data-testid="company-ways-in"]');
-    expect(ways.map((a) => a.getAttribute('href'))).toEqual(['/map?reach=p1', '/map?reach=p2']);
-    expect(ways[0]!.getAttribute('aria-label')).toBe('The ways to Sofia Rossi');
-    // the numbers are there for the usual card
-    expect($('[data-testid="company-stats"]')).not.toBeNull();
-  });
-});
-
-describe('everyone known only slightly (F-21)', () => {
-  const faint = (id: string, name: string, strength = 0.1) => ({
-    ...person(id, name, 'Software Engineer'),
-    strength,
+    expect($$('[data-testid="company-known-line"]')[0]!.textContent).toMatch(/ at Jane Street$/);
+    expect($('[data-testid="company-count"]')!.textContent).toBe('2 you know');
+    expect($('[data-testid="company-stats"]')).toBeNull();
+    // two people fit: no "more" line
+    expect($('[data-testid="company-more"]')).toBeNull();
   });
 
-  it('keeps the bars on each row and the word off them: the card says it once above', async () => {
+  it('shows three, the rest as faces that open the whole list, with the map beside them', async () => {
     await render(
-      company(
-        {
-          waysIn: 'weak',
-          thereNow: [faint('p1', 'Priya Natarajan'), faint('p2', 'Ines Garcia'), faint('p3', 'Sam Lee')],
-        },
-        'Google: you know 3 people there.',
-      ),
+      company({
+        thereNow: ['Ana Diaz', 'Ben Ode', 'Cy Lam', 'Di Fox', 'Ed Poe'].map((n, i) =>
+          person(`p${i + 1}`, n, 'Trader'),
+        ),
+      }),
     );
-    expect($$('[data-testid="closeness-signal"]')).toHaveLength(3);
-    expect(host.textContent).not.toContain('Barely');
-  });
-
-  it('an ask for a way in says it once, in the answer line, with no repeat on the rows', async () => {
-    const ways = ['Sofia Rossi', 'Kai Ito', 'Mei Chen'].map((n, i) => ({
-      ...faint(`p${i + 1}`, n),
-      route: 'direct',
-      how: `You know ${n.split(' ')[0]} only slightly`,
-    }));
-    await render(
-      company(
-        { focus: 'intro', bestWaysIn: ways, waysIn: 'weak', longShots: ['You know all three only slightly'] },
-        'You know all three only slightly. Start with Sofia Rossi: Sofia recruits at Jane Street.',
-      ),
+    expect($$('[data-testid="company-known"]')).toHaveLength(3);
+    const more = $('[data-testid="company-more"]')!;
+    expect(more.textContent).toContain('2 more you can reach');
+    await act(async () => more.click());
+    expect($$('[data-testid="company-known"]')).toHaveLength(5);
+    expect($('[data-testid="company-see-all"]')!.getAttribute('href')).toBe(
+      '/map?reach=1&company=Jane%20Street',
     );
-    expect(host.textContent?.match(/only slightly/g)).toHaveLength(1);
-    expect($$('[data-testid="company-ways"] li')).toHaveLength(3);
-    expect($$('[data-testid="company-way-how"]')).toHaveLength(0);
-    expect($('[data-testid="company-intro-line"]')?.textContent).toMatch(
-      /^You know all three only slightly\./,
-    );
-  });
-
-  it('a way in that is not faint keeps its line', async () => {
-    const ways = [
-      { ...faint('p1', 'Sofia Rossi', 0.7), route: 'direct', how: 'You know Sofia well' },
-      { ...faint('p2', 'Kai Ito'), route: 'direct', how: 'You know Kai only slightly' },
-    ];
-    await render(
-      company(
-        { focus: 'intro', bestWaysIn: ways },
-        'You know 2 people at Jane Street. The warmest way in is Sofia Rossi: write to Sofia first.',
-      ),
-    );
-    expect($$('[data-testid="company-way-how"]').map((n) => n.textContent)).toEqual([
-      'You know Sofia well',
-      'You know Kai only slightly',
-    ]);
-  });
-
-  it('a card where someone is known better keeps each row its own word', async () => {
-    await render(
-      company(
-        {
-          waysIn: 'weak',
-          thereNow: [faint('p1', 'Priya Natarajan'), faint('p2', 'Ines Garcia', 0.7)],
-        },
-        'Google: you know 2 people there.',
-      ),
-    );
-    expect($$('[data-testid="closeness-signal"]').map((s) => s.textContent)).toEqual(['Barely', 'Close']);
   });
 });
 
@@ -180,53 +127,20 @@ describe('a way in to a company', () => {
     },
   ];
 
-  it('leads with the answer and the ways in, each name a profile link, the stats left out', async () => {
+  it('keeps the strongest first and says who each path goes through, both names profile links', async () => {
     const env = company(
       { focus: 'intro', bestWaysIn: ways },
       'You know 2 people at Jane Street. The warmest way in is Sofia Rossi: write to Sofia first.',
     );
     await render(env);
-    expect($('[data-testid="company-intro-line"]')?.textContent).toContain(
-      'The warmest way in is Sofia Rossi',
-    );
-    const rows = $$('[data-testid="company-ways"] li');
+    const rows = $$('[data-testid="company-people"] li');
     expect(rows).toHaveLength(2);
-    expect(rows[0]!.querySelector('a[href="/people/p1"]')).not.toBeNull();
-    expect(rows[1]!.querySelector('a[href="/people/p3"]')).not.toBeNull();
-    // through whom: the introducer is a profile link too
+    expect(rows[0]!.textContent).toContain('You know them');
+    // "via", their face (initials without a photo), their first name
+    expect(rows[1]!.querySelector('[data-testid="company-through"]')!.textContent).toMatch(/^via.*Maya$/);
     expect(rows[1]!.querySelector('a[href="/people/p9"]')).not.toBeNull();
-    expect($('[data-testid="company-stats"]')).toBeNull();
-  });
-
-  it('the steps are to write to the person known, or to ask the one who can introduce', () => {
-    const steps = cardSteps(
-      'find_routes',
-      company({ focus: 'intro', bestWaysIn: ways }, 'Jane Street ways in.'),
-    );
-    expect(steps.map((s) => s.label)).toEqual([
-      expect.stringContaining('Sofia'),
-      expect.stringContaining('Maya'),
-      'Add Jane Street to targets',
-    ]);
-  });
-});
-
-describe('a company Orbit has nothing on', () => {
-  const env = company(
-    { company: 'Zorptech', thereNow: [], known: false },
-    'Orbit does not know a company called Zorptech. Nobody you know works there and it is not one of your targets. Check the spelling.',
-  );
-
-  it('says so and shows no numbers or people', async () => {
-    await render(env);
-    expect($('[data-testid="company-unknown"]')?.textContent).toMatch(
-      /does not know a company called Zorptech/,
-    );
-    expect($('[data-testid="company-stats"]')).toBeNull();
-    expect($$('[data-testid="company-person-link"]')).toHaveLength(0);
-  });
-
-  it('offers no step: a slip would never become a target company', () => {
-    expect(cardSteps('find_routes', env)).toEqual([]);
+    expect($('[data-testid="company-count"]')!.textContent).toBe('2 ways in');
+    // the card says it: no sentence about it above the rows
+    expect($('[data-testid="company-intro-line"]')).toBeNull();
   });
 });

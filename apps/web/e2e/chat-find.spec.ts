@@ -107,9 +107,7 @@ test.describe('the people table in the chat column (CA-17)', () => {
 });
 
 test.describe('company cards', () => {
-  test('who do I know at a company: names open profiles, a small link opens the ways in', async ({
-    page,
-  }) => {
+  test('who do I know at a company: names open profiles, a small link opens the map', async ({ page }) => {
     test.setTimeout(150_000);
     await home(page);
     await ask(page, 'who do I know at Jane Street');
@@ -117,7 +115,7 @@ test.describe('company cards', () => {
     await expect(card).toBeVisible({ timeout: 60_000 });
     const names = card.getByTestId('company-person-link');
     await expect(names.first()).toHaveAttribute('href', /\/people\/[^/?]+$/);
-    await expect(card.getByTestId('company-ways-in').first()).toHaveAttribute('href', /\/map\?reach=/);
+    await expect(card.getByTestId('company-see-all')).toHaveAttribute('href', /\/map\?reach=1&company=/);
     await shot(page, 'company-1280');
     // the name opens the profile in the side panel
     await names.first().click();
@@ -130,9 +128,8 @@ test.describe('company cards', () => {
     await home(page);
     await ask(page, 'warm intro to jane street');
     const card = page.getByTestId('result-company').last();
-    await expect(card.getByTestId('company-intro-line')).toBeVisible({ timeout: 60_000 });
-    await expect(card.getByTestId('company-stats')).toHaveCount(0);
-    await expect(card.getByTestId('company-ways').locator('li').first()).toBeVisible();
+    await expect(card.getByTestId('company-people').locator('li').first()).toBeVisible({ timeout: 60_000 });
+    await expect(card.getByTestId('company-count')).toHaveText(/(warm paths?|ways in|you know)$/);
     await shot(page, 'intro-1280');
   });
 
@@ -146,15 +143,17 @@ test.describe('company cards', () => {
     await expect(page.getByTestId('result-company')).toHaveCount(0);
     await shot(page, 'unknown-1280');
     await turn.getByRole('button', { name: 'Look it up anyway' }).click();
-    const card = page.getByTestId('result-company').last();
-    await expect(card.getByTestId('company-unknown')).toContainText(
+    await expect(page.getByTestId('company-unknown')).toContainText(
       'does not know a company called Zorptech',
-      {
-        timeout: 60_000,
-      },
+      { timeout: 60_000 },
     );
     // nothing to add as a target
-    await expect(card.getByRole('button', { name: /targets/i })).toHaveCount(0);
+    await expect(
+      page
+        .getByTestId('turn-assistant')
+        .last()
+        .getByRole('button', { name: /targets/i }),
+    ).toHaveCount(0);
   });
 });
 

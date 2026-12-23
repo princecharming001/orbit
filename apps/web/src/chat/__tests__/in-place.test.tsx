@@ -172,7 +172,7 @@ describe('Add to targets on a company card', () => {
     });
   }
 
-  it('adds the target in place: no message, the button and the chip say it is done, and a reload agrees', async () => {
+  it('adds the target in place: no message, the button says it is done, and a reload agrees', async () => {
     const engine = createChatEngine({
       registry,
       execute,
@@ -218,7 +218,6 @@ describe('Add to targets on a company card', () => {
     expect(targets.some((t) => t.nameRaw === 'Juniper Health')).toBe(true);
     const done = host.querySelector<HTMLElement>('[data-testid="next-step"][data-state="done"]');
     expect(done?.textContent).toBe('Added to targets');
-    expect(host.textContent).toMatch(/Target/);
     // nothing was said in the conversation; the tap is one action row under the card
     expect(await new ChatStore().messages(c.id)).toEqual([]);
     const rows = await new ChatStore().actions(c.id);

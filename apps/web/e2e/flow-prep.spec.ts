@@ -81,7 +81,8 @@ test.describe('Prep closes to the page underneath', () => {
     await page.getByTestId('chip-who-today').click();
     const brief = page.getByTestId('result-brief');
     await expect(brief).toBeVisible({ timeout: 30_000 });
-    await brief.getByTestId('brief-open').filter({ hasText: 'Prep' }).first().click();
+    await brief.getByTestId('suggestion-prep_brief').first().getByTestId('queue-row').click();
+    await brief.getByTestId('brief-prep').click();
     await expect(deck(page)).toBeVisible();
     // Escape reaches the deck once it has built its first card and taken the focus
     await expect(deck(page)).toHaveAttribute('data-step', /^[a-z_]+$/);

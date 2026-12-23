@@ -80,13 +80,15 @@ export interface Suggestion<C = unknown> {
   card?: C;
 }
 
-/** The most pills one turn shows. */
-export const SUGGESTIONS_MAX = 4;
+/** The most pills one turn shows: three, the most a person takes in at a glance (docs/SUGGESTIONS.md). */
+export const SUGGESTIONS_MAX = 3;
+/** With a card's own step to show, the model keeps this many of its suggestions, so the step has a place. */
+const CHOICES_BESIDE_STEPS = 2;
 /** The most steps one card adds, as a card always showed. */
 const CARD_STEPS_MAX = 3;
 
 /** Words as they compare: case, accents and punctuation aside. */
-const plain = (s: string) =>
+export const plain = (s: string) =>
   s
     .toLowerCase()
     .normalize('NFKD')
@@ -189,6 +191,79 @@ export function mergeSuggestions<C extends { steps: NextStep[] }>(
       add({ label: step.label, message: step.message, step, card }, i);
   });
   return kept.map((k) => k.s);
+}
+
+/**
+ * What a turn knows that decides its suggestions (ui/suggestFacts.ts reads it from the thread). The rules, and where
+ * each comes from, are in docs/SUGGESTIONS.md.
+ */
+export interface TurnFacts {
+  /** the answer did not finish (an error, a lost connection): the way on is Retry or Continue, nothing else */
+  failed?: boolean;
+  /** an approval is waiting on a card: Approve or Cancel is the one thing to press */
+  awaiting?: boolean;
+  /** a card asks which one was meant: its own options are the answer */
+  clarifying?: boolean;
+  /** the reply ends by asking the student something */
+  asked?: boolean;
+  /** who has a draft open in this turn: nothing offers to write to them again */
+  drafting?: { id?: string; name?: string }[];
+  /** pills the answers just before showed, by their plain words, and for how many answers in a row */
+  passed?: ReadonlyMap<string, number>;
+}
+
+/** A way back ("Undo", "Show again") is always offered: it is the only place it lives. */
+const TAKES_BACK = /^(?:undo|show again)\b/i;
+
+/** Writing to someone whose draft is already open in this turn. */
+function draftOpenFor(s: Suggestion, drafting: NonNullable<TurnFacts['drafting']>): boolean {
+  if (!drafting.length) return false;
+  const run = s.step?.run;
+  if (run?.tool === 'create_draft') {
+    const id = (run.input as { personId?: unknown }).personId;
+    if (typeof id === 'string' && drafting.some((d) => d.id === id)) return true;
+  }
+  const about = aboutOf(s.label, s.message);
+  if (about?.action !== 'reach') return false;
+  return drafting.some((d) => {
+    const who = d.name ? plain(d.name).split(' ').filter(Boolean) : [];
+    return who.length > 0 && sameWho(about.who, who);
+  });
+}
+
+/**
+ * The suggestions a turn shows, or none: the one set of rules for the row of pills.
+ *
+ * 1. None when the answer failed, an approval is waiting, or a card is asking which one was meant.
+ * 2. A reply that ends in a question shows the answers to it (the model's or the router's options) and nothing else.
+ * 3. Otherwise next steps, most likely first: the model's own, then the last card's steps, then earlier cards'. A
+ *    card's step keeps a place beside the model's (it acts on what is on screen, in one tap).
+ * 4. One pill per thing to do (mergeSuggestions), and never what the turn already shows: no "Write to Maya" under
+ *    Maya's open draft.
+ * 5. A pill the last answer showed and the student passed over goes to the back; passed over twice in a row, it is
+ *    not offered a third time. A way back (Undo) is exempt, and a turn that is only options keeps them.
+ * 6. Three at most.
+ */
+export function planSuggestions<C extends { steps: NextStep[] }>(
+  choices: ChoiceOption[],
+  cards: C[],
+  facts: TurnFacts = {},
+  max = SUGGESTIONS_MAX,
+): Suggestion<C>[] {
+  if (facts.failed || facts.awaiting || facts.clarifying) return [];
+  if (facts.asked && choices.length) return mergeSuggestions(choices, [], max);
+  const hasSteps = cards.some((c) => c.steps.length > 0);
+  const all = mergeSuggestions(
+    hasSteps ? choices.slice(0, CHOICES_BESIDE_STEPS) : choices,
+    cards,
+    Number.POSITIVE_INFINITY,
+  ).filter((s) => !draftOpenFor(s, facts.drafting ?? []));
+  const streak = (s: Suggestion<C>) =>
+    TAKES_BACK.test(s.label) ? 0 : (facts.passed?.get(plain(s.label)) ?? 0);
+  const ranked = [...all.filter((s) => streak(s) === 0), ...all.filter((s) => streak(s) === 1)];
+  // a turn that is only options (Orbit did not follow, and says "tap one") never ends up with none to tap
+  if (!ranked.length && !hasSteps) return all.slice(0, max);
+  return ranked.slice(0, max);
 }
 
 const ROW = 'flex flex-wrap gap-2';
@@ -307,6 +382,7 @@ export function TurnSuggestions({
   running,
   live,
   laterUserText,
+  facts,
 }: {
   /** the model's own suggestions for this turn */
   choices: ChoiceOption[];
@@ -319,10 +395,15 @@ export function TurnSuggestions({
   live: boolean;
   /** the first thing the student said after this turn */
   laterUserText?: string;
+  /** what the turn knows that decides its live pills (the newest answer only) */
+  facts?: TurnFacts;
 }) {
   // a second tap before the thread reports "running" must not send twice
   const sent = useRef(false);
-  const list = mergeSuggestions(choices, offers);
+  // an older turn shows what was chosen or done, from everything it offered; the newest shows what the rules allow
+  const list = live
+    ? planSuggestions(choices, offers, facts)
+    : mergeSuggestions(choices, offers, Number.POSITIVE_INFINITY);
   if (!list.length) return null;
   const asStep = (s: Suggestion<StepOffer>, trace?: boolean) => (
     <StepRunnerContext.Provider key={s.label} value={s.card!.runner}>

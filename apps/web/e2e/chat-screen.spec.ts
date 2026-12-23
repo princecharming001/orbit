@@ -133,30 +133,18 @@ test.describe('a company card (CH-15)', () => {
       const card = page.getByTestId('result-company').last();
       await expect(card).toBeVisible({ timeout: 60_000 });
       await expect(page.getByTestId('composer-stop')).toHaveCount(0);
-      const more = card.getByRole('button', { name: /^Show all/ });
+      const more = card.getByTestId('company-more');
       if (await more.count()) await more.click();
-      const people = card.getByTestId('company-people');
-      const names = await people
-        .locator('a[aria-label]')
-        .evaluateAll((els) =>
-          els.map((e) => (e.getAttribute('aria-label') ?? '').replace('The ways to ', '')),
-        );
+      const names = await card.getByTestId('company-person-link').allInnerTexts();
       expect(names.length, company).toBeGreaterThan(0);
       // nobody twice, in the list or again under "Warm intros"
       expect(new Set(names).size, company).toBe(names.length);
       const warm = await card.getByTestId('warm-intros').allInnerTexts();
       for (const n of names)
         expect(warm.join(' '), `${company}: ${n} again under Warm intros`).not.toContain(n);
-      // the numbers are the rows: people you know, and the ways in through others
-      const via = await card.getByTestId('company-via').count();
-      const known = await card.getByTestId('company-known').count();
-      const stats = await card.locator('[data-testid="company-stats"] > div').allInnerTexts();
-      const num = (re: RegExp) => Number(/\d+/.exec(stats.find((s) => re.test(s)) ?? '0')?.[0] ?? 0);
-      expect(num(/know/), company).toBe(known);
-      const warmRows = await card.getByTestId('warm-intros').locator('li').count();
-      expect(num(/way/), company).toBe(via + warmRows);
-      // no count on the map button: the Map counts its own way
-      await expect(card.getByTestId('company-see-all')).toHaveText('See them on the map');
+      // the number at the top is the rows
+      await expect(card.getByTestId('company-count')).toHaveText(new RegExp(`^${names.length} `));
+      await expect(card.getByTestId('company-see-all')).toHaveText('Map');
       if (company === 'Stripe') await shot(page, 'ch15-after-stripe-1280');
       await page.getByTestId('new-chat').click();
       await expect(page.getByTestId('greeting')).toBeVisible();
@@ -342,10 +330,10 @@ test.describe('the phone layout (CH-28)', () => {
 
 /** The people a company card lists: each row is a link that opens the ways to them (the Map) in the side panel. */
 const firstPerson = (page: Page) =>
-  page.getByTestId('result-company').last().locator('a[aria-label^="The ways to"]');
+  page.getByTestId('result-company').last().getByTestId('company-person-link');
+const mapLink = (page: Page) => page.getByTestId('result-company').last().getByTestId('company-see-all');
 /** The card's own link to the company page, a second page for the panel to hold. */
-const companyPage = (page: Page) =>
-  page.getByTestId('result-company').last().getByRole('link', { name: 'Company', exact: true });
+const companyPage = (page: Page) => page.getByTestId('result-company').last().getByTestId('open-in-app');
 
 test.describe('the side panel and its sheet (CH-34)', () => {
   test('closing gives focus back to the link, and the tab strip is only this chat and this opening', async ({
@@ -396,7 +384,7 @@ test.describe('the side panel and its sheet (CH-34)', () => {
       await ask(page, 'who do I know at Stripe');
       await expect(page.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
       await expect(page.getByTestId('composer-stop')).toHaveCount(0);
-      const opener = firstPerson(page).nth(0);
+      const opener = mapLink(page);
       await opener.click();
       const sheet = page.getByRole('dialog').filter({ has: page.getByTestId('panel-body') });
       await expect(sheet).toBeVisible();
@@ -426,7 +414,7 @@ test.describe('the side panel and its sheet (CH-34)', () => {
       await ask(page, 'who do I know at Stripe');
       await expect(page.getByTestId('result-company')).toBeVisible({ timeout: 60_000 });
       await expect(page.getByTestId('composer-stop')).toHaveCount(0);
-      const opener = firstPerson(page).nth(0);
+      const opener = mapLink(page);
       const sheet = page.getByRole('dialog').filter({ has: page.getByTestId('panel-body') });
       // the controls Tab can land on depend on how much of the Map has loaded; name them instead of counting Tabs.
       // The Map stands down while the sheet (a dialog) is open, so a key these kept for themselves did nothing.

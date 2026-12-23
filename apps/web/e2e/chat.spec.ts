@@ -149,7 +149,10 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('chat-home')).toHaveCount(0);
     const card = page.getByTestId('result-pipeline');
     await expect(card).toBeVisible();
-    await expect(card).toContainText('Next: Send the thank-you');
+    // a row opens under the faces with where that chat stands; the ringed face goes back to the list
+    await card.getByTestId('queue-row').filter({ hasText: 'Zara' }).click();
+    await expect(card.getByTestId('chat-open')).toContainText('Next: Send the thank-you');
+    await card.getByTestId('queue-face').and(card.locator('[aria-pressed="true"]')).click();
     await expect(page.getByTestId('turn-assistant')).toContainText('Here is where things stand.');
     expect((await calls(page)).some((c) => c.method === 'runChip' && c.args[1] === 'pipeline')).toBe(true);
     // the hover row on the turn

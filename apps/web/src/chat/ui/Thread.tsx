@@ -31,12 +31,14 @@ import { type CardActions, editingDraftId, ResultCard } from './cards/ResultCard
 import {
   type StepOffer,
   type SuggestionCollector,
+  type TurnFacts,
   TurnSuggestions,
   TurnSuggestionsContext,
 } from './cards/Suggestions';
-import { readChoices, readDraft, readPerson } from './cards/shapes';
+import { readChoices, readCompany, readDraft, readPerson } from './cards/shapes';
 import { Markdown } from './Markdown';
 import { cardNames, type NamedPerson, namedPeople } from './names';
+import { turnFacts } from './suggestFacts';
 import type { AssistantTurn, Block, ErrorKind, ToolBlock, Turn } from './threadStore';
 
 export interface ThreadActions extends CardActions {
@@ -103,6 +105,15 @@ export function Thread({
           }
     return m;
   }, [turns]);
+  // what decides the newest answer's suggestions (ui/suggestFacts.ts): read once it is in, not on every word
+  const lastAnswer = turns.map((t) => t.role).lastIndexOf('assistant');
+  const lastTurn = turns[lastAnswer];
+  const settled = lastTurn?.role === 'assistant' && lastTurn.status !== 'streaming';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the turns are read when the answer settles
+  const facts = useMemo(
+    () => (settled ? turnFacts(turns, lastAnswer) : undefined),
+    [settled, lastAnswer, lastTurn, turns.length],
+  );
   return (
     <DraftOwnersContext.Provider value={owners}>
       <div className="type-body" data-testid="thread">
@@ -135,6 +146,7 @@ export function Thread({
                   last={i === turns.length - 1}
                   laterUserText={turns.slice(i + 1).find((x) => x.role === 'user')?.text}
                   answeredAgain={turns.slice(i + 1).some((x) => x.role === 'assistant')}
+                  facts={i === lastAnswer ? facts : undefined}
                   askText={
                     turns
                       .slice(0, i)
@@ -207,6 +219,8 @@ const SHOWCASE_KINDS = new Set([
 ]);
 /** The most found-things cards one folded turn shows beside its answer. */
 export const SHOWCASE_MAX = 2;
+/** The most companies one answer keeps out of the fold. */
+const COMPANIES_MAX = 4;
 
 /** A card of people or companies found: one of SHOWCASE_KINDS, or a list whose rows are people. */
 function isShowcase(b: Block): boolean {
@@ -239,7 +253,14 @@ export function showcaseCards(ordered: { b: Block; i: number }[]): Set<number> {
     .filter((c) => c.hits > 0)
     .sort((a, b) => b.hits - a.hits || b.i - a.i)
     .slice(0, SHOWCASE_MAX);
-  return new Set(scored.length ? scored.map((c) => c.i) : [cards.at(-1)!.i]);
+  const shown = new Set(scored.length ? scored.map((c) => c.i) : [cards.at(-1)!.i]);
+  // asked about two companies, the student gets two company cards: a company is never folded away (one card each)
+  const companies = new Map<string, number>();
+  for (const { b, i } of cards)
+    if (b.type === 'tool' && b.envelope?.kind === 'company')
+      companies.set(readCompany(b.envelope.data).name ?? `${i}`, i);
+  for (const i of [...companies.values()].slice(0, COMPANIES_MAX)) shown.add(i);
+  return shown;
 }
 
 export type TurnPiece =
@@ -350,8 +371,11 @@ function Assistant({
   askText,
   conversation,
   ordinal = 0,
+  facts,
 }: {
   turn: AssistantTurn;
+  /** what decides this answer's suggestions; only the newest answer has live ones */
+  facts?: TurnFacts;
   actions: ThreadActions;
   running: boolean;
   conversation?: ThreadConversation;
@@ -529,6 +553,7 @@ function Assistant({
             running={running}
             live={laterUserText === undefined && !answeredAgain}
             laterUserText={laterUserText}
+            facts={facts}
           />
         </ChoicesContext.Provider>
       )}

@@ -103,6 +103,9 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
           message: `Undo that change for ${person.displayName}`,
           run: { tool: back.tool, input: back.input, done: 'Put back' },
         });
+      // prepping: the whole prep deck is the next thing, beside the chat
+      if (questions.length)
+        steps.push({ ...prepFor(person.displayName, person.id), label: 'Open the full prep' });
       if (!r.nextMessage?.wait) steps.push(writeTo(person.displayName, r.nextMessage?.kind, person.id));
       if ((chat?.stage === 'scheduled' || chat?.stage === 'scheduling') && !questions.length)
         steps.push(prepFor(person.displayName, person.id));

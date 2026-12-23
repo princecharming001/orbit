@@ -19,6 +19,7 @@ import type {
   TurnEvent,
 } from '../types';
 import { tapActionId } from '../types';
+import { readPipeline, readSuggestions } from '../ui/cards/shapes';
 import { recordToolAction } from './actions';
 import { acceptLearnedOffer, learnAfterTurn, takeLearnedOffer } from './afterTurn';
 import { isTyped, typedSaid, unusableFile } from './attachFile';
@@ -664,7 +665,7 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
       // drafts names the one to send, and it must be one of that card's own.
       const sendable =
         action.status === 'done' && !action.id.startsWith('conf_') && action.toolName !== 'send_draft';
-      if (sendable && opts?.draftId && !draftIdsOf(action.envelope).includes(opts.draftId))
+      if (sendable && opts?.draftId && !(await heldDrafts(action.envelope)).includes(opts.draftId))
         return gone('That draft is not on this card.');
       const draftId = sendable ? (opts?.draftId ?? draftIdOf(action.envelope)) : undefined;
       if (draftId && deps.registry.has('send_draft')) {
@@ -773,6 +774,20 @@ export function draftIdsOf(env: ResultEnvelope | undefined): string[] {
     const id = o.draft?.id ?? o.id;
     return typeof id === 'string' ? [id] : [];
   });
+}
+
+/** The drafts a card can send: its own, and for Today's list the drafts its cards of the day carry. */
+async function heldDrafts(env: ResultEnvelope | undefined): Promise<string[]> {
+  if (env?.kind === 'pipeline') {
+    // the chats card opens the draft of each chat it lists
+    const people = new Set(readPipeline(env.data).items.map((x) => x.person.id));
+    const cards = await db.suggestions.filter((x) => !!x.personId && people.has(x.personId)).toArray();
+    return cards.flatMap((x) => (x.outboundMessageId ? [x.outboundMessageId] : []));
+  }
+  if (env?.kind !== 'brief') return draftIdsOf(env);
+  const { suggestions, ids } = readSuggestions(env.data);
+  const stored = (await db.suggestions.bulkGet(ids)).filter((x) => !!x);
+  return [...suggestions, ...stored].flatMap((x) => (x?.outboundMessageId ? [x.outboundMessageId] : []));
 }
 
 /** The file's text; some runtimes (and jsdom) have no `File.text()`. */

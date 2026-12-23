@@ -14,25 +14,6 @@ export const KNOWN: Known[] = [
     why: 'a topic, not a person: recall shows each memory with its own delete (forget needs a memory id)',
     match: 'wanted forget, ran recall',
   },
-  // list_goals (chat/tools/network.ts, goals are being reworked on ws/memory): with no plan-16 goals its reply is a
-  // line written for the model, "No goals yet. Ask what they are working toward, then track it with set_goal.", and
-  // the card shows it to the student, tool name and all. The sample student also has a recruiting goal in Settings
-  // (the v1 goals row) that list_goals does not count.
-  {
-    id: 'cap:goal_list:',
-    why: 'list_goals shows "track it with set_goal" to the student (goals owner, ws/memory)',
-    match: 'set_goal',
-  },
-  {
-    id: 'cap:goal_update:',
-    why: 'list_goals shows "track it with set_goal" to the student (goals owner, ws/memory)',
-    match: 'set_goal',
-  },
-  {
-    id: 'cap:goal_archive:',
-    why: 'list_goals shows "track it with set_goal" to the student (goals owner, ws/memory)',
-    match: 'set_goal',
-  },
   // add_sourced with a next step reads the picked people from the search card above it in the thread ("[rec li:1]"
   // names a row of that card). On its own, with no search in the thread, the honest answer is to search again; the
   // picking flow is covered end to end in e2e/chat-pick.spec.ts and pick.test.tsx.

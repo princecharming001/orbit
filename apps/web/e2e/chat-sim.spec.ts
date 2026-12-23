@@ -62,13 +62,12 @@ for (const size of [
     test('prep for the next chat, then what to ask him', async ({ page }) => {
       await home(page);
       await ask(page, 'prep me for my next chat');
-      const person = lastTurn(page).getByTestId('result-person');
-      await expect(person).toBeVisible({ timeout: 20_000 });
-      await expect(person).toContainText('Ethan Park');
+      // prep is plain words in the chat: who they are, then what to ask
+      const prep = lastTurn(page).getByTestId('prep-answer');
+      await expect(prep).toBeVisible({ timeout: 20_000 });
+      await expect(prep).toContainText('Questions to ask Ethan');
       await ask(page, 'what should I ask him');
-      await expect(lastTurn(page).getByTestId('result-person')).toContainText('Ethan Park', {
-        timeout: 20_000,
-      });
+      await expect(lastTurn(page).getByTestId('prep-answer')).toContainText('Ethan', { timeout: 20_000 });
       await expect(lastTurn(page)).not.toContainText(/needs (a Claude key|the AI)/);
       await shot(page, `${size.name}-prep`);
     });

@@ -365,7 +365,7 @@ export const listGoalsTool = defineTool({
         'text',
         { goals: [] },
         { goals: [] },
-        'No goals yet. Ask what they are working toward, then track it with set_goal.',
+        "No goals yet. Tell me what you're working toward, like a summer internship in product, and I'll keep track of it.",
         '/settings/goals',
       );
     return list(

@@ -138,19 +138,18 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     // The five are the ones that fit what the student wants (F-3): Maya, who they know directly and who went to their
     // school, then the people she reaches who are alums (Priya Ahmed, Elena Garcia, Yuki Lopez) and Felix Garcia through
     // Ines. Amara, a product designer who is not an alum, is a warm intro on the map, not one of the five.
-    await expect(company.getByTestId('company-intro-line')).toContainText(/way in/);
-    const showAll = company.getByRole('button', { name: /^Show all/ });
-    if (await showAll.count()) await showAll.click();
-    const rows = company.getByTestId('company-ways').locator('li');
-    const names = await rows.evaluateAll((els) => els.map((e) => e.querySelector('a')?.textContent ?? ''));
+    const more = company.getByTestId('company-more');
+    if (await more.count()) await more.click();
+    const rows = company.getByTestId('company-people').locator('li');
+    const names = await company.getByTestId('company-person-link').allInnerTexts();
     expect(new Set(names).size).toBe(names.length);
     expect(names[0]).toBe('Maya Chen');
     for (const name of ['Maya Chen', 'Priya Ahmed', 'Elena Garcia', 'Yuki Lopez', 'Felix Garcia'])
       expect(names).toContain(name);
-    // each name opens the profile, and the tie is on the row: how the student reaches them
+    // each name opens the profile, and the row says how the student reaches them
     for (const row of await rows.all()) {
-      await expect(row.locator('a').first()).toHaveAttribute('href', /\/people\/p/);
-      await expect(row.getByTestId('company-way-how')).not.toBeEmpty();
+      await expect(row.getByTestId('company-person-link')).toHaveAttribute('href', /\/people\/p/);
+      await expect(row.getByTestId('company-known-line')).not.toBeEmpty();
     }
     // what is left under Warm intros repeats nobody above, and its path is drawn as faces joined by arrows,
     // ending at the company

@@ -14,8 +14,14 @@ import { fixturePerson } from '../testing/fixtures';
 import { type ResultEnvelope, type StepRun, tapActionId } from '../types';
 import { addTarget, writeTo } from './cards/next';
 import { ResultCard } from './cards/ResultCard';
-import { mergeSuggestions, SUGGESTIONS_MAX, TurnSuggestionsContext } from './cards/Suggestions';
-import { Thread } from './Thread';
+import {
+  mergeSuggestions,
+  planSuggestions,
+  SUGGESTIONS_MAX,
+  TurnSuggestionsContext,
+} from './cards/Suggestions';
+import { passedOver, turnFacts } from './suggestFacts';
+import { showcaseCards, Thread } from './Thread';
 import type { AssistantTurn, Block, ToolBlock, Turn } from './threadStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -132,7 +138,7 @@ describe('one row of suggestions for a turn', () => {
   const step = (label: string, message = label) => ({ label, message });
   const labels = (row: { label: string }[]) => row.map((s) => s.label);
 
-  it('puts the model first, then the last card, then the cards before it, four at most', () => {
+  it('puts the model first, then the last card, then the cards before it, three at most', () => {
     const row = mergeSuggestions(
       [step('Show my drafts')],
       [
@@ -140,7 +146,7 @@ describe('one row of suggestions for a turn', () => {
         { steps: [step('Write to Priya'), step('Add Ramp to targets'), step('Who went quiet')] },
       ],
     );
-    expect(labels(row)).toEqual(['Show my drafts', 'Write to Omar', 'Find a warm intro', 'Write to Priya']);
+    expect(labels(row)).toEqual(['Show my drafts', 'Write to Omar', 'Find a warm intro']);
     expect(row).toHaveLength(SUGGESTIONS_MAX);
     // a card never adds more than the three it always showed
     expect(
@@ -197,6 +203,134 @@ describe('one row of suggestions for a turn', () => {
   });
 });
 
+describe('when and which suggestions a turn shows (docs/SUGGESTIONS.md)', () => {
+  const step = (label: string, message = label) => ({ label, message });
+  const labels = (row: { label: string }[]) => row.map((s) => s.label);
+  const card = { steps: [writeTo('Priya Patel', undefined, 'p1'), addTarget('Ramp')] };
+
+  it('shows none when the answer failed, an approval is waiting, or a card asks which one', () => {
+    for (const facts of [{ failed: true }, { awaiting: true }, { clarifying: true }])
+      expect(planSuggestions([step('Show my drafts')], [card], facts)).toEqual([]);
+  });
+
+  it('a reply that ends in a question shows its answers and nothing else', () => {
+    const answers = [step('Yes, track it', 'Track it'), step('Not now', 'Not now, thanks.')];
+    expect(labels(planSuggestions(answers, [card], { asked: true }))).toEqual(['Yes, track it', 'Not now']);
+    // a question with no answers to tap leaves the cards' steps as they are
+    expect(labels(planSuggestions([], [card], { asked: true }))).toEqual([
+      'Write to Priya',
+      'Add Ramp to targets',
+    ]);
+  });
+
+  it("a card's step keeps a place beside the model's three", () => {
+    const three = [step('Show my drafts'), step('Who went quiet'), step('What is on today')];
+    expect(labels(planSuggestions(three, [card]))).toEqual([
+      'Show my drafts',
+      'Who went quiet',
+      'Write to Priya',
+    ]);
+    expect(labels(planSuggestions(three, []))).toEqual([
+      'Show my drafts',
+      'Who went quiet',
+      'What is on today',
+    ]);
+  });
+
+  it('never offers to write to someone whose draft is open in the turn', () => {
+    const drafting = [{ id: 'p1', name: 'Priya Patel' }];
+    expect(labels(planSuggestions([], [card], { drafting }))).toEqual(['Add Ramp to targets']);
+    // the model's own wording for the same thing goes too; another person, or another thing to do, stays
+    expect(
+      labels(
+        planSuggestions([step('Draft a note to Priya'), step('Write to Omar'), step('Prep for Priya')], [], {
+          drafting: [{ name: 'Priya Patel' }],
+        }),
+      ),
+    ).toEqual(['Write to Omar', 'Prep for Priya']);
+  });
+
+  it('a pill passed over once goes last; passed over twice it is not offered again, except a way back', () => {
+    const steps = { steps: [step('Undo'), step('Write to Priya'), step('Add Ramp to targets')] };
+    const once = new Map([['write to priya', 1]]);
+    expect(labels(planSuggestions([], [steps], { passed: once }))).toEqual([
+      'Undo',
+      'Add Ramp to targets',
+      'Write to Priya',
+    ]);
+    const twice = new Map([
+      ['write to priya', 2],
+      ['undo', 2],
+    ]);
+    expect(labels(planSuggestions([], [steps], { passed: twice }))).toEqual(['Undo', 'Add Ramp to targets']);
+    // a turn that is only options (Orbit did not follow, and says "tap one") keeps them
+    const options = [step('Show my pipeline'), step('Who went quiet')];
+    const ignored = new Map([
+      ['show my pipeline', 2],
+      ['who went quiet', 2],
+    ]);
+    expect(labels(planSuggestions(options, [], { passed: ignored }))).toEqual([
+      'Show my pipeline',
+      'Who went quiet',
+    ]);
+  });
+
+  it('reads the facts from the thread', () => {
+    const turns: Turn[] = [
+      user('u1', 'who do I know at Ramp'),
+      answer('a1', [company, words]),
+      user('u2', 'and again'),
+      answer('a2', [company, words]),
+      user('u3', 'track that as a goal'),
+      answer('a3', [
+        company,
+        { type: 'text', text: 'Want me to track this as a goal? **Recruiting: Ramp.**' },
+        choices([{ label: 'Yes, track it', message: 'Track it' }]),
+      ]),
+    ];
+    expect([...passedOver(turns, 3)]).toEqual([
+      ['write to priya', 1],
+      ['add ramp to targets', 1],
+    ]);
+    expect(passedOver(turns, 5).get('write to priya')).toBe(2);
+    expect(turnFacts(turns, 3).asked).toBe(false);
+    // a question in the last paragraph, with what it is about after it
+    expect(turnFacts(turns, 5).asked).toBe(true);
+    expect(
+      turnFacts([user('u', 'x'), answer('a', [{ type: 'text', text: 'Which one do you mean?' }])], 1).asked,
+    ).toBe(true);
+    expect(turnFacts([user('u', 'x'), { ...answer('a', [company]), status: 'error' }], 1).failed).toBe(true);
+    const pending: Block = {
+      ...tool('toolu_confirm', 'send_draft', { kind: 'needs_confirmation', data: {}, summary: '' }),
+      status: 'pending',
+    };
+    expect(turnFacts([user('u', 'x'), answer('a', [pending])], 1).awaiting).toBe(true);
+  });
+
+  it('in the thread: the third time in a row a card comes up, its passed-over pills are gone', async () => {
+    const ask = (n: number): Turn[] => [
+      user(`u${n}`, 'who do I know at Ramp'),
+      answer(`a${n}`, [company, words]),
+    ];
+    await thread([...ask(1), ...ask(2)]);
+    expect(pills($$('[data-testid="turn-assistant"]').at(-1)!)).toEqual([
+      'Write to Priya',
+      'Add Ramp to targets',
+    ]);
+    await unmount();
+    await thread([...ask(1), ...ask(2), ...ask(3)]);
+    expect(pills($$('[data-testid="turn-assistant"]').at(-1)!)).toEqual([]);
+  });
+
+  it('in the thread: an answer that failed shows no pills', async () => {
+    await thread([
+      user('u1', 'who do I know at Ramp'),
+      { ...answer('a1', [company, words]), status: 'error' },
+    ]);
+    expect($$('button[data-suggestion]')).toHaveLength(0);
+  });
+});
+
 describe('a card hands its steps to the turn', () => {
   it('shows them as pills under the answer, above the copy row, and not inside the card', async () => {
     await thread([user('u1', 'who do I know at Ramp'), answer('a1', [company, person, words])]);
@@ -204,13 +338,8 @@ describe('a card hands its steps to the turn', () => {
     const row = turn.querySelector<HTMLElement>('[data-testid="result-choices"]')!;
     expect(row.getAttribute('role')).toBe('group');
     expect(row.getAttribute('aria-label')).toBe('Suggestions');
-    // the last card's steps first, then the card before it
-    expect(pills(row)).toEqual([
-      'Write to Omar',
-      'Find a warm intro',
-      'Write to Priya',
-      'Add Ramp to targets',
-    ]);
+    // the last card's steps first, then the card before it, three in all
+    expect(pills(row)).toEqual(['Write to Omar', 'Find a warm intro', 'Write to Priya']);
     // real buttons, the same look as the model's own pills
     for (const p of row.querySelectorAll<HTMLElement>('[data-suggestion]')) {
       expect(p.tagName).toBe('BUTTON');
@@ -230,7 +359,7 @@ describe('a card hands its steps to the turn', () => {
     expect(follows(row, turn.querySelector('[data-testid="turn-actions"]')!)).toBe(true);
   });
 
-  it('one row with the model suggestions: its wording wins a duplicate, and four is the most', async () => {
+  it('one row with the model suggestions: its wording wins a duplicate, and three is the most', async () => {
     await thread([
       user('u1', 'who do I know at Ramp'),
       answer('a1', [
@@ -244,7 +373,7 @@ describe('a card hands its steps to the turn', () => {
       ]),
     ]);
     expect($$('[data-testid="result-choices"]')).toHaveLength(1);
-    expect(pills()).toEqual(['Draft to Priya P', 'Show my drafts', 'Write to Omar', 'Find a warm intro']);
+    expect(pills()).toEqual(['Draft to Priya P', 'Show my drafts', 'Write to Omar']);
     expect(pills()).not.toContain('Write to Priya');
     await unmount();
     // the model's pill sends its own message
@@ -424,5 +553,20 @@ describe('a card outside a chat turn', () => {
     expect(pills(group)).toEqual(['Write to Priya', 'Add Ramp to targets']);
     expect(group.querySelector('button')!.className).toMatch(/glass glass-hover type-chip/);
     expect(host.textContent).not.toMatch(/next steps/i);
+  });
+});
+
+describe('asked about several companies', () => {
+  const at = (id: string, name: string) =>
+    tool(id, 'find_routes', {
+      kind: 'company',
+      data: { company: name, people: [priya], target: false },
+      summary: `You know 1 person at ${name}.`,
+    });
+
+  it('keeps every company card out of the fold, one for each company', () => {
+    const blocks = [at('t1', 'Stripe'), at('t2', 'Datadog'), at('t3', 'Ramp'), at('t4', 'Ramp')];
+    const shown = showcaseCards(blocks.map((b, i) => ({ b, i })));
+    expect([...shown].sort()).toEqual([0, 1, 3]);
   });
 });

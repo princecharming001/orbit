@@ -66,7 +66,8 @@ test.describe('Side panel (laptop)', () => {
     // Drafts opens at the side, the chat stays in view; a person opened after it fills the middle (it never sits at the side)
     await brief.getByTestId('brief-more').click();
     await expect(title(page)).toHaveText('Drafts');
-    await brief.locator('a[href*="/people/"]').first().click();
+    await brief.getByTestId('queue-row').first().click();
+    await brief.getByTestId('draft-to').click();
     // the title resolves from the database, so wait for a real name before reading it
     await expect(title(page)).not.toHaveText(/^(Drafts|Profile)$/);
     await expect(panel(page)).toHaveAttribute('data-centred', 'true');
