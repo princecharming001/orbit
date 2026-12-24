@@ -96,6 +96,7 @@ import {
   type VillageUser,
 } from '../_shared/providers/village';
 import { ACTION_TTL_MS, SENDS_PAUSED_TAP_TEXT } from '../_shared/switches.ts';
+import { isTimeout, TimedOut, timedFetch } from '../_shared/timedFetch.ts';
 import {
   aliases,
   type CallCount,
@@ -1045,8 +1046,11 @@ const ACCOUNT_ROUTES = new Set([
   '/ledger',
 ]);
 
+/** The most one call to a provider may take (LinkedIn reads through Unipile answer in one to ten seconds). */
+const PROVIDER_MS = 25_000;
+
 export function makeHandler(deps: ConnectorDeps): (req: Request) => Promise<Response> {
-  const doFetch = deps.fetch ?? fetch;
+  const doFetch = timedFetch(deps.fetch ?? ((...a) => fetch(...a)), PROVIDER_MS, 'LinkedIn');
   // which accounts a browser linked, from Orbit's record of its own sign-ins; one cache per handler, shared by every
   // route that checks an account token
   const links = deps.links;
@@ -1306,6 +1310,7 @@ export function makeHandler(deps: ConnectorDeps): (req: Request) => Promise<Resp
       return json(200, await unipileDisconnect(deps, body, doFetch), h);
     } catch (e) {
       if (e instanceof StoreDown) return json(503, { error: 'unavailable right now' }, h);
+      if (isTimeout(e)) return json(504, { error: new TimedOut('LinkedIn').message, code: 'timeout' }, h);
       return json(502, { error: e instanceof Error ? e.message : 'upstream error' }, h);
     }
   };

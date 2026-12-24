@@ -255,6 +255,12 @@ export interface StructuredRequest<S extends z.ZodType> {
 
 type Safe<T> = { ok: true; value: T } | { ok: false; error: string };
 
+/** Above this many tokens of answer (a research brief), a call is work nobody waits on and may take its time. */
+const LONG_ANSWER_TOKENS = 4000;
+/** One attempt's limit, and the limit for all of them together, in milliseconds. */
+const SHORT_ANSWER_MS = [75_000, 140_000] as const;
+const LONG_ANSWER_MS = [180_000, 300_000] as const;
+
 export function makeClaude(deps: ClaudeDeps) {
   const client = deps.apiKey
     ? (deps.client ?? new Anthropic({ apiKey: deps.apiKey, fetch: deps.fetch, maxRetries: 2 }))
@@ -354,10 +360,13 @@ export function makeClaude(deps: ClaudeDeps) {
       };
       // a caller with a deadline gets one attempt within it, never a retry that runs past it
       if (req.timeoutMs) return client!.messages.parse(params, { timeout: req.timeoutMs, maxRetries: 0 });
+      // the rest get this long an attempt and in all, the SDK's own retries included (it would wait ten minutes each)
+      const [timeout, all] = max > LONG_ANSWER_TOKENS ? LONG_ANSWER_MS : SHORT_ANSWER_MS;
+      const limits = { timeout, signal: AbortSignal.timeout(all) };
       const { onText } = req;
-      if (!onText) return client!.messages.parse(params);
+      if (!onText) return client!.messages.parse(params, limits);
       return client!.messages
-        .stream(params)
+        .stream(params, limits)
         .on('text', (_new, soFar) => onText(soFar))
         .finalMessage();
     }
