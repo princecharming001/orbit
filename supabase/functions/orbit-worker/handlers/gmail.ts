@@ -7,8 +7,13 @@
  *   Chained jobs over messages.list: phase `recent` (newer_than:90d), then `deep` (after 2 years ago, before 90 days
  *   ago, stopped at 50,000 messages), then `complete`. Each job reads one page of up to 250 ids, ingests the new
  *   ones (metadata first, full threads for networking candidates), then saves {phase, pageToken, done, total} in
- *   sync_state.gmail.backfill and queues the next page 5 s later. State is saved only after the page is stored, so a
- *   job that dies mid-page is simply run again from the same pageToken. The first job also saves the starting
+ *   sync_state.gmail.backfill and queues the next page 5 s later. The place is saved only after what a job took is
+ *   stored, so a job that dies is simply run again from the same place. A job that dies with the isolate (a page
+ *   whose mail costs more CPU than one isolate is allowed) is run again on half as many messages, down to one, and
+ *   a single message that kills two jobs by itself is left out (counted in `skipped`): {offset, at, chunk, tries}
+ *   say how far into the page it is, the piece size carried on and how many jobs died on this piece. Until
+ *   2026-12-24 such a page was read again whole each time and the import never moved past it.
+ *   The first job also saves the starting
  *   historyId, attaches the send-as aliases to the self person, registers the Gmail watch (when GMAIL_PUBSUB_TOPIC is
  *   set) and queues the first calendar and contacts syncs. The end of the backfill queues score.user.
  *   Google's "too many requests" (a 429, or a 403 rateLimitExceeded / userRateLimitExceeded) after the client's own
@@ -106,6 +111,35 @@ export interface BackfillState {
   /** an unfinished backfill to resume after a recovery pass */
   then?: BackfillState;
   capped?: boolean;
+  /** how many messages of the current page (`pageToken`) are done already, when a page is taken in pieces */
+  offset?: number;
+  /** the id of the first message of the page not done yet: the place survives mail arriving or going meanwhile */
+  at?: string;
+  /** the piece size carried on, once a job died on a whole page: kept for the rest of the import */
+  chunk?: number;
+  /** jobs that started on the current piece and did not finish (they died with the isolate) */
+  tries?: number;
+  /** the job that started the current piece: its own rerun does not start the import over */
+  startedBy?: number;
+  /** messages left out because a job on that one message alone died twice */
+  skipped?: number;
+}
+
+/** The piece size carried on is never under this (a single heavy message does not slow the rest of the import). */
+export const MIN_PIECE = 25;
+
+/**
+ * How many messages one job takes: a whole page, halved for each job on this piece that died before finishing, down
+ * to one message; `skip` once two jobs on that one message alone have died.
+ *
+ * A piece is parsed in memory and stored at its end, so a page whose mail costs more CPU than one isolate is allowed
+ * (long threads read in full) died every time and was read again whole, for good. Half as many is half the work,
+ * and what a piece stores is kept.
+ */
+export function pieceSize(chunk: number | undefined, tries: number): { size: number; skip: boolean } {
+  const base = Math.min(PAGE_SIZE, Math.max(MIN_PIECE, Math.floor(chunk ?? PAGE_SIZE)));
+  const raw = base / 2 ** Math.min(Math.max(0, tries), 30);
+  return { size: Math.max(1, Math.floor(raw)), skip: raw < 0.5 };
 }
 
 /** The one-time body fill's place (sync_state.gmail.bodyFill). */
@@ -240,7 +274,8 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     let bf = gm.backfill as BackfillState | undefined;
     if (bf?.phase === 'complete' && !job.payload.restart) return;
     const first = !bf && !gm.historyId;
-    if (!bf || job.payload.restart)
+    // a restart begins the import again, but not when this same job already began it and died: it carries on
+    if (!bf || (job.payload.restart && bf.startedBy !== job.msgId))
       bf = {
         phase: job.payload.phase === 'deep' ? 'deep' : 'recent',
         pageToken: null,
@@ -260,42 +295,90 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     }
     if (first) await firstRun(api, userId, acct.id, ctx);
 
-    const page = await api.list(phaseQuery(bf, now), {
-      pageToken: bf.pageToken ?? undefined,
-      maxResults: PAGE_SIZE,
-    });
-    const refs = page.messages ?? [];
-    await ingestGmail(
-      {
-        db: ctx.db,
-        queue: ctx.queue,
-        api,
+    // said before the work: a job that dies with the isolate leaves this count behind, and the next one on this
+    // piece takes half as many. A job that fails with an error takes it back (below): only a death halves.
+    const { tries: died = 0, startedBy: _job, ...place } = bf;
+    const { size, skip } = pieceSize(bf.chunk, died);
+    const saveTries = (tries: number) =>
+      patchSyncState(
+        ctx.db,
         userId,
-        accountId: acct.id,
-        now,
-        jobKey: `gmail:${job.msgId}`,
-        history: true,
-        embed,
-      },
-      refs,
-    );
-    const done = bf.done + refs.length;
+        'google',
+        'gmail',
+        { backfill: { ...place, tries, startedBy: job.msgId } satisfies BackfillState },
+        { accountId: acct.id },
+      );
+    await saveTries(died + 1);
+    let page: Awaited<ReturnType<GmailApi['list']>>;
+    let taken: number;
+    let offset: number;
+    let rest: { id: string }[];
+    try {
+      page = await api.list(phaseQuery(bf, now), {
+        pageToken: bf.pageToken ?? undefined,
+        maxResults: PAGE_SIZE,
+      });
+      const all = page.messages ?? [];
+      const found = bf.at ? all.findIndex((m) => m.id === bf.at) : -1;
+      offset = found >= 0 ? found : Math.min(bf.offset ?? 0, all.length);
+      const refs = all.slice(offset, offset + size);
+      taken = refs.length;
+      rest = all.slice(offset + taken);
+      // one message that killed two jobs by itself is left out, so the import goes on past it
+      if (!skip)
+        await ingestGmail(
+          {
+            db: ctx.db,
+            queue: ctx.queue,
+            api,
+            userId,
+            accountId: acct.id,
+            now,
+            jobKey: `gmail:${job.msgId}`,
+            history: true,
+            embed,
+          },
+          refs,
+        );
+    } catch (e) {
+      await saveTries(died).catch(() => undefined);
+      throw e;
+    }
+    const done = bf.done + taken;
     const estimate = page.resultSizeEstimate ?? null;
     const total =
       bf.total ?? (estimate === null ? null : bf.phase === 'deep' ? Math.min(estimate, DEEP_CAP) : estimate);
+    // a piece under a whole page is carried on for the rest of this mailbox's import: its mail is the heavy kind
+    const carry = {
+      ...(size < PAGE_SIZE ? { chunk: Math.max(size, MIN_PIECE) } : {}),
+      ...(skip && taken ? { skipped: (bf.skipped ?? 0) + taken } : {}),
+    };
+    const { offset: _o, at: _a, ...onPage } = place;
     let next: BackfillState;
-    const more = !!page.nextPageToken && !(bf.phase === 'deep' && done >= DEEP_CAP);
-    if (more) next = { ...bf, pageToken: page.nextPageToken!, done, total };
-    else if (bf.phase === 'recent' && !bf.recovery)
-      next = { phase: 'deep', pageToken: null, done: 0, total: null };
-    else if (bf.recovery && bf.then) next = bf.then;
+    const capped = bf.phase === 'deep' && done >= DEEP_CAP;
+    const more = (rest.length > 0 || !!page.nextPageToken) && !capped;
+    if (more && rest.length)
+      next = { ...onPage, done, total, offset: offset + taken, at: rest[0]!.id, ...carry };
+    else if (more) next = { ...onPage, pageToken: page.nextPageToken!, done, total, ...carry };
+    else if (bf.phase === 'recent' && !bf.recovery) {
+      const { chunk, skipped } = { ...onPage, ...carry };
+      next = {
+        phase: 'deep',
+        pageToken: null,
+        done: 0,
+        total: null,
+        ...(chunk ? { chunk } : {}),
+        ...(skipped ? { skipped } : {}),
+      };
+    } else if (bf.recovery && bf.then) next = bf.then;
     else
       next = {
         phase: 'complete',
         pageToken: null,
         done,
         total: total === null ? done : Math.max(total, done),
-        ...(bf.phase === 'deep' && page.nextPageToken ? { capped: true } : {}),
+        ...(bf.phase === 'deep' && (page.nextPageToken || rest.length) ? { capped: true } : {}),
+        ...(carry.skipped || bf.skipped ? { skipped: carry.skipped ?? bf.skipped } : {}),
       };
     await patchSyncState(
       ctx.db,

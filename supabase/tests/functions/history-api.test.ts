@@ -149,7 +149,9 @@ describe('/profile/history', () => {
     await say(me, 'out', '2026-10-03T10:00:00Z');
     // the year grid: a mail to two people is one thing done, whatever the thread is about; a receipt is not one
     const day = 86_400_000;
-    const ago = (d: number) => new Date(Math.floor(Date.now() / 1000) * 1000 - d * day).toISOString();
+    // read once: a second ticking over before the checks below would move every one of these
+    const today = Math.floor(Date.now() / 1000) * 1000;
+    const ago = (d: number) => new Date(today - d * day).toISOString();
     await say(eric, 'out', ago(9), { net: false, category: 'personal', also: [bo] });
     await say(eric, 'out', ago(8), { net: false, category: 'transactional' });
     await say(eric, 'out', ago(400), { net: false, category: 'personal' });

@@ -325,7 +325,9 @@ export function CompactResults({
     return () => watch?.disconnect();
   }, []);
   const under = width !== undefined && width < UNDER;
-  const checks = !under && criteria.length > 0 ? Math.min(criteria.length, CHECKS_SHOWN + 1) * 24 : 0;
+  // never narrower than its heading, which one check alone would be
+  const checks =
+    !under && criteria.length > 0 ? Math.max(40, Math.min(criteria.length, CHECKS_SHOWN + 1) * 24) : 0;
   // box, person, way in, the small answers, closeness, button
   const columns = [
     '20px',
@@ -449,7 +451,8 @@ export function CompactResults({
           return (
             <li
               key={r.key}
-              className={cx('grid items-center gap-x-3 py-1.5', on && 'bg-canvas-2')}
+              // the tick says who is picked: a fill on every row made one grey slab, as most start picked
+              className="grid items-center gap-x-3 py-1.5"
               style={grid}
               data-testid="find-result"
               data-own={r.personId ? 'true' : 'false'}
@@ -479,7 +482,7 @@ export function CompactResults({
                   // how well they match stays out of the way until their photo is rested on (or tapped)
                   <button
                     type="button"
-                    className="group/face relative shrink-0 cursor-default rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    className="group/face relative flex shrink-0 cursor-default rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                     aria-label={`${r.name}: ${r.match}% match`}
                     title={`${r.match}% match to what you asked`}
                   >

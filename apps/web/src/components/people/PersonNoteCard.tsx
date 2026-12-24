@@ -3,13 +3,14 @@
  * timeline, or after a chat opens this note with the call's day as a heading at the end, so what was said on every
  * call lives in one place on the person, and drafts read it. Saved as it is typed (`people.notes`, which syncs).
  */
-import type { Person, User } from '@orbit/core';
+import { newId, type Person, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import { instant } from '../../engine/instant';
-import { ingestNote, movedWords, refileNoteAsMention } from '../../engine/notes';
+import { type CaptureInput, ingestNote, movedWords, refileNoteAsMention } from '../../engine/notes';
 import { updatePersonDetails } from '../../engine/people';
+import { finishPressed, keepPressed, type Pressed } from '../../engine/pressed';
 import { useInstantKeys } from '../../state/useLive';
 import { Button, Card, cx, useToast } from '../../ui';
 
@@ -90,15 +91,7 @@ export function PersonNoteCard({
   const readNote = async () => {
     const part = fresh;
     if (!part) return;
-    await updatePersonDetails(person.id, { notes: text });
-    const stageOf = async () =>
-      (await db.chats.where('personId').equals(person.id).toArray()).sort((a, b) =>
-        b.updatedAt.localeCompare(a.updatedAt),
-      )[0]?.stage;
-    const before = await stageOf();
-    // Orbit reads the new part the way it reads any note (facts, promises, the chat moved on, a thank-you), and
-    // keeps it with the person: the student only ever sees this one note
-    const n = await ingestNote(user, {
+    const input: CaptureInput = {
       text: part,
       source: 'manual',
       personIds: [person.id],
@@ -106,8 +99,30 @@ export function PersonNoteCard({
       // (engine/notes.ts, THE RULE)
       ...(callAt ? { talked: true } : {}),
       ...(callAt && !Number.isNaN(Date.parse(callAt)) ? { occurredAt: new Date(callAt).toISOString() } : {}),
+    };
+    // kept until Orbit has read it, so a page closed in the middle finishes it at the next start
+    const press: Pressed = {
+      kind: 'note',
+      id: newId('n'),
+      userId: user.id,
+      at: new Date().toISOString(),
+      who: first,
+      input,
+      running: { personId: person.id, key: readKey(person.id), text: text.trim() },
+    };
+    await Promise.all([keepPressed(press), updatePersonDetails(person.id, { notes: text })]);
+    const stageOf = async () =>
+      (await db.chats.where('personId').equals(person.id).toArray()).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      )[0]?.stage;
+    const before = await stageOf();
+    // Orbit reads the new part the way it reads any note (facts, promises, the chat moved on, a thank-you), and
+    // keeps it with the person: the student only ever sees this one note
+    const n = await finishPressed(press, async () => {
+      const read = await ingestNote(user, { ...input, id: press.id });
+      await db.kv.put({ key: readKey(person.id), value: text.trim() });
+      return read;
     });
-    await db.kv.put({ key: readKey(person.id), value: text.trim() });
     const [facts, thanks] = await Promise.all([
       db.facts
         .where('personId')

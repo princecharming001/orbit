@@ -31,6 +31,10 @@ import { evaluateTrigger, retireSuggestions } from './stages';
 const NOTE_OPENED_CHAT = 'note:met';
 
 export interface CaptureInput {
+  /**
+   * The note's own id, chosen at the press (engine/pressed.ts): saving it again after a reload finishes the first try.
+   */
+  id?: string;
   text: string;
   source: NoteSource;
   personIds?: string[];
@@ -285,6 +289,9 @@ function dayLabel(iso: string, timeZone: string): string {
 }
 
 export async function ingestNote(user: User, inp: CaptureInput, now = new Date()): Promise<MeetingNote> {
+  // a first try cut short: what it had written goes first (a chat it opened too), and the note is read again
+  const cut = inp.id ? await db.notes.get(inp.id) : undefined;
+  if (cut) await retireNoteEffects(cut, now);
   const parsed =
     inp.source.startsWith('granola') || looksLikeNotetakerText(inp.text)
       ? parseGranolaText(inp.text)
@@ -437,7 +444,7 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
   // their page but does not mark the booked chat done, so the chat stays under Coming up
   const bookedLater = !!primary && (await bookedAfter(user.id, primary.id, occurredAt));
   const note: MeetingNote = {
-    id: newId('n'),
+    id: inp.id ?? newId('n'),
     userId: user.id,
     source: inp.source,
     externalId: inp.externalId,
@@ -466,7 +473,7 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
     const dup = await db.notes.where('[source+externalId]').equals([inp.source, inp.externalId]).first();
     if (dup) return dup;
   }
-  await db.notes.add(note);
+  await db.notes.put(note);
   await processNote(user, note, now);
   if (note.matchStatus === 'unmatched')
     await upsertSuggestions(user.id, [await noteMatchCandidate(user, note, [...candidates])], now);
