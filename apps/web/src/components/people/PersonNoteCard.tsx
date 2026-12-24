@@ -198,7 +198,8 @@ export function PersonNoteCard({
     const el = box.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 420)}px`;
+    // the border sits outside scrollHeight: without it the box comes up a hair short and shows a scrollbar
+    el.style.height = `${Math.min(el.scrollHeight + el.offsetHeight - el.clientHeight, 420)}px`;
   }, [text]);
 
   return (
@@ -221,8 +222,9 @@ export function PersonNoteCard({
         placeholder={`What you talked about with ${first}, what they offered, what to do next.`}
         title={`Only you see this, and Orbit uses it when it drafts to ${first}.`}
         className={cx(
-          'w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3',
-          'focus:outline-none',
+          // its own box, so what is written does not run into the page around it
+          'block min-h-[96px] w-full resize-none rounded-[10px] border border-line bg-canvas px-3.5 py-3 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3',
+          'transition-[border-color,box-shadow] duration-150 hover:border-[#d6d3cf] focus:border-[#8f8a83] focus:outline-none focus:ring-4 focus:ring-ink/[0.05]',
         )}
         aria-label={`Your notes on ${first}`}
         data-testid="person-note-text"
