@@ -1,3 +1,4 @@
+import { dateText } from '../util/memo';
 /**
  * Time helpers for drafts. Everything is resolved in the student's timezone (`user.timezone`), windows carry the
  * weekday and the date, the zone label is computed for the window's own date (so a November window says EST even
@@ -77,7 +78,7 @@ export function fmtTime(d: Date, tz: string): string {
 /** "Thursday, Oct 8 at 10am" (no zone; see fmtWindows). */
 export function fmtWindow(w: Window, tz: string): string {
   const d = new Date(w.startIso);
-  const day = d.toLocaleDateString('en-US', {
+  const day = dateText(d, 'en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
@@ -199,7 +200,7 @@ export function calendarWeeksBetween(from: Date, to: Date, tz: string): number {
 
 function monthDay(d: Date, now: Date, zone: string): string {
   const sameYear = partsIn(d, zone).y === partsIn(now, zone).y;
-  return d.toLocaleDateString('en-US', {
+  return dateText(d, 'en-US', {
     month: 'long',
     day: 'numeric',
     ...(sameYear ? {} : { year: 'numeric' }),
@@ -223,7 +224,7 @@ export function whenLabel(iso: string | undefined, now: Date, tz: string): strin
     return h < 12 ? 'this morning' : h < 17 ? 'this afternoon' : 'this evening';
   }
   if (days === 1) return 'yesterday';
-  if (days < 7) return `on ${d.toLocaleDateString('en-US', { weekday: 'long', timeZone: zone })}`;
+  if (days < 7) return `on ${dateText(d, 'en-US', { weekday: 'long', timeZone: zone })}`;
   if (calendarWeeksBetween(d, now, zone) === 1) return 'last week';
   return `on ${monthDay(d, now, zone)}`;
 }
@@ -245,7 +246,7 @@ export function sinceLabel(iso: string | undefined, now: Date, tz: string): stri
   if (weeks === 2) return 'a couple of weeks ago';
   if (days < 35) return 'a few weeks ago';
   const sameYear = partsIn(d, zone).y === partsIn(now, zone).y;
-  return `in ${d.toLocaleDateString('en-US', { month: 'long', ...(sameYear ? {} : { year: 'numeric' }), timeZone: zone })}`;
+  return `in ${dateText(d, 'en-US', { month: 'long', ...(sameYear ? {} : { year: 'numeric' }), timeZone: zone })}`;
 }
 
 export function overlapsBusy(

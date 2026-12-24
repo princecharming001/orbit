@@ -19,7 +19,24 @@ export async function sha256Hex(text: string): Promise<string> {
   return h.toString(16);
 }
 
+/** Days already worked out, by zone and quarter hour (every zone's midnight falls on one): lists ask for everyone's. */
+const days = new Map<string, string>();
+const QUARTER = 15 * 60_000;
+
 export function todayKey(d: Date, tz?: string): string {
+  // no zone means the device's, which can change under an open page
+  if (!tz) return dayOf(d, tz);
+  const key = `${tz}|${Math.floor(d.getTime() / QUARTER)}`;
+  let day = days.get(key);
+  if (day === undefined) {
+    day = dayOf(d, tz);
+    if (days.size > 5_000) days.clear();
+    days.set(key, day);
+  }
+  return day;
+}
+
+function dayOf(d: Date, tz?: string): string {
   try {
     const parts = dateFormat('en-CA', {
       timeZone: tz,

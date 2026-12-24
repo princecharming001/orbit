@@ -127,6 +127,18 @@ const GOAL_ANCHORS = new Set([
  * hid, or who asked not to be contacted; never a profile without a real name or with neither title nor company.
  */
 export function recommendPeople(inp: RecommendInput): Recommendation[] {
+  const steps = recommendSteps(inp);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * The same ranking one person at a time, for a page that must not stand still while a big network is ranked: it may be
+ * put down at every `yield` and carried on later.
+ */
+export function* recommendSteps(inp: RecommendInput): Generator<undefined, Recommendation[]> {
   const batchDate = inp.now.toISOString().slice(0, 10);
   const inChat = new Set(inp.chats.map((c) => c.personId));
   const resumeKeywords = inp.resumeFacets.flatMap((f) => f.keywords);
@@ -142,6 +154,7 @@ export function recommendPeople(inp: RecommendInput): Recommendation[] {
   });
   const out: Recommendation[] = [];
   for (const p of inp.people) {
+    yield;
     if (
       !p.isHuman ||
       keptOutOfSuggestions(p) ||

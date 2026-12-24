@@ -24,6 +24,7 @@ import type {
   UserSettings,
 } from '../types';
 import { todayKey } from '../util/ids';
+import { dateText } from '../util/memo';
 import { businessDaysBetween } from './calendar';
 import { BUMP_AFTER_BUSINESS_DAYS, THANK_YOU_WINDOW_DAYS } from './rules';
 
@@ -210,9 +211,9 @@ function dayWord(iso: string, now: Date, tz?: string): string {
   if (days === 1) return 'yesterday';
   if (days < 7) {
     try {
-      return new Date(iso).toLocaleDateString('en-US', { weekday: 'short', timeZone: tz || undefined });
+      return dateText(new Date(iso), 'en-US', { weekday: 'short', timeZone: tz || undefined });
     } catch {
-      return new Date(iso).toLocaleDateString('en-US', { weekday: 'short' });
+      return dateText(new Date(iso), 'en-US', { weekday: 'short' });
     }
   }
   return shortDate(iso, tz);
@@ -431,23 +432,27 @@ export function nextActions(inp: NextActionInput): NextAction[] {
     !!p && p.isHuman && !keptOutOfSuggestions(p) && !isColdPitch(p) && !p.doNotContact;
   const hold = now.getTime() - DISMISS_HOLD_DAYS * DAY;
   /** a card of these kinds for this person (and chat) is pending, snoozed, or was dismissed lately */
+  const cards = new Map<string, NextActionInput['suggestions']>();
+  for (const s of inp.suggestions)
+    if (s.personId) cards.set(s.personId, [...(cards.get(s.personId) ?? []), s]);
   const covered = (personId: string, kinds: Suggestion['kind'][], chatId?: string) =>
-    inp.suggestions.some(
-      (s) =>
-        s.personId === personId &&
-        kinds.includes(s.kind) &&
-        (!chatId || !s.chatId || s.chatId === chatId) &&
-        (s.status === 'pending' ||
-          s.status === 'snoozed' ||
-          (s.status === 'dismissed' && Date.parse(s.decidedAt ?? s.createdAt) >= hold)),
-    );
+    !!cards
+      .get(personId)
+      ?.some(
+        (s) =>
+          kinds.includes(s.kind) &&
+          (!chatId || !s.chatId || s.chatId === chatId) &&
+          (s.status === 'pending' ||
+            s.status === 'snoozed' ||
+            (s.status === 'dismissed' && Date.parse(s.decidedAt ?? s.createdAt) >= hold)),
+      );
   const live = (o: Pick<OutboundMessage, 'status'>) => o.status !== 'cancelled';
-  const inFlight = (personId: string) =>
-    inp.outbound.some(
-      (o) =>
-        o.personId === personId &&
-        ['draft', 'queued', 'sending', 'handed_off', 'approved'].includes(o.status),
-    );
+  const going = new Set(
+    inp.outbound
+      .filter((o) => ['draft', 'queued', 'sending', 'handed_off', 'approved'].includes(o.status))
+      .map((o) => o.personId),
+  );
+  const inFlight = (personId: string) => going.has(personId);
   const out: NextAction[] = [];
   const seen = new Set<string>();
   const push = (a: NextAction | undefined) => {
@@ -488,7 +493,10 @@ export function nextActions(inp: NextActionInput): NextAction[] {
         now.getTime() - Date.parse(p.createdAt) < NEW_PERSON_ACTION_DAYS * DAY,
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  // newest first, so the strip is full once it has its few: nobody after them can be on it
+  const limit = inp.limit ?? 10;
   for (const p of fresh) {
+    if (out.length >= limit) break;
     const viaId = introducerOf(recs.get(p.id));
     const via = viaId ? byId.get(viaId) : undefined;
     push(
@@ -501,5 +509,5 @@ export function nextActions(inp: NextActionInput): NextAction[] {
       }),
     );
   }
-  return out.slice(0, inp.limit ?? 10);
+  return out.slice(0, limit);
 }

@@ -24,7 +24,9 @@ describe('remembered', () => {
 describe('dateFormat', () => {
   it('is one formatter per set of options', () => {
     expect(dateFormat('en-US', { timeZone: 'UTC' })).toBe(dateFormat('en-US', { timeZone: 'UTC' }));
-    expect(dateFormat('en-US', { timeZone: 'UTC' })).not.toBe(dateFormat('en-US', { timeZone: 'Asia/Tokyo' }));
+    expect(dateFormat('en-US', { timeZone: 'UTC' })).not.toBe(
+      dateFormat('en-US', { timeZone: 'Asia/Tokyo' }),
+    );
   });
   it('still throws for a zone nobody knows, so its callers fall back', () => {
     expect(() => dateFormat('en-US', { timeZone: 'Not/AZone' })).toThrow();

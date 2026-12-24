@@ -225,6 +225,15 @@ function acronymForms(name: string): string[] {
 }
 
 export function buildSchoolIndex(rows: readonly SchoolRow[]): SchoolIndex {
+  const steps = schoolIndexSteps(rows);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** The same index a school at a time: a page may put it down at every `yield` and answer the student in between. */
+export function* schoolIndexSteps(rows: readonly SchoolRow[]): Generator<undefined, SchoolIndex> {
   const exact = new Map<string, string>();
   const claims = new Map<string, Set<string>>();
   const names = new Map<string, Set<string>>();
@@ -236,6 +245,7 @@ export function buildSchoolIndex(rows: readonly SchoolRow[]): SchoolIndex {
     set.add(school);
   };
   for (const r of rows) {
+    yield;
     exact.set(foldSchoolText(r.name), r.name);
     names.set(r.name, new Set([r.name, ...r.aliases]));
     for (const a of r.aliases) claim(foldSchoolText(a), r.name);

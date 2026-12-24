@@ -106,6 +106,15 @@ export interface EdgeInput {
 }
 
 export function inferEdges(input: EdgeInput): Edge[] {
+  const steps = inferEdgeSteps(input);
+  for (;;) {
+    const r = steps.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** The same ties worked out a person and a company at a time: it may be put down at every `yield`. */
+export function* inferEdgeSteps(input: EdgeInput): Generator<undefined, Edge[]> {
   const now = input.now ?? new Date();
   const people = input.people.filter((p) => p.isHuman && !p.hiddenAt);
   const peopleIds = new Set(people.map((p) => p.id));
@@ -136,6 +145,7 @@ export function inferEdges(input: EdgeInput): Edge[] {
   // all, or one left behind under another name); with neither, the company their headline names ("Co-founder at
   // Clean")
   for (const p of people) {
+    yield;
     const arr = byPerson.get(p.id) ?? [];
     const current = arr.filter((a) => a.kind === 'employment' && a.isCurrent);
     const name = p.currentOrganizationRaw || orgName(p.currentOrganizationId);
@@ -200,6 +210,7 @@ export function inferEdges(input: EdgeInput): Edge[] {
   // by the organisation's key, else the normalized name
   const groups = new Map<string, { personId: string; aff: Affiliation }[]>();
   for (const [pid, affs] of byPerson) {
+    yield;
     for (const a of affs) {
       const org = a.organizationId ? input.organizations.get(a.organizationId) : undefined;
       const norm =
@@ -214,6 +225,7 @@ export function inferEdges(input: EdgeInput): Edge[] {
     }
   }
   for (const [key, members] of groups) {
+    yield;
     if (members.length < 2) continue;
     const isEmployment = key.startsWith('employment:');
     const pairs = groupPairs(members, strengthOf);

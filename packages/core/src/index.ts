@@ -104,6 +104,7 @@ export * from './text/school';
 export * from './text/schoolGroups';
 export * from './types';
 export * from './util/ids';
+export { dateText } from './util/memo';
 export * from './util/strictSchema';
 export * from './warmup/activity';
 export * from './warmup/auto';
