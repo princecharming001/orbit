@@ -1,8 +1,12 @@
+import { whenOnline } from '../state/useOnline';
 import type { ChatEngineDeps } from './agent';
 import { CHIPS } from './agent/chipList';
 import { ChatStore } from './agent/store';
 import { chatThreads } from './agent/threads';
 import type { ChatEngine } from './types';
+
+// with no connection it waits for one: a download tried without is remembered as failed
+const parts = whenOnline(() => Promise.all([import('./agent'), import('./registry')]), 'registry');
 
 /**
  * The chat's engine without its weight. The home page and the sidebar need the list of chats, the mode line and the
@@ -17,17 +21,16 @@ export function lazyChatEngine(deps: Omit<ChatEngineDeps, 'registry' | 'execute'
   let real: ChatEngine | undefined;
   let loading: Promise<ChatEngine> | undefined;
   const load = (): Promise<ChatEngine> => {
-    loading ??= Promise.all([import('./agent'), import('./registry')]).then(
-      ([{ createChatEngine }, { registry, execute }]) => {
+    loading ??= parts()
+      .then(([{ createChatEngine }, { registry, execute }]) => {
         real = createChatEngine({ ...deps, registry, execute, store });
         return real;
-      },
-      (e) => {
-        // no connection, or a new version was put up: the next ask tries again
+      })
+      .catch((e) => {
+        // a new version was put up, or the connection dropped half way: the next ask tries again
         loading = undefined;
         throw e;
-      },
-    );
+      });
     return loading;
   };
   return {

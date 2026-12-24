@@ -48,6 +48,7 @@ import { holdMaintenance } from '../engine/maintenance';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
+import { arrives } from '../lib/arrives';
 import { markOpening } from '../lib/openMarks';
 import { PageLoading, preloadPages, preloadPointedAt } from '../pages/lazyPages';
 import { useSession } from '../state/session';
@@ -106,21 +107,24 @@ const PHONE_MORE = [
 const SIDEBAR_KEY = 'orbit:sidebar';
 
 // opened from the search ("Add a person") and from nowhere else in the shell, so its code waits until it is asked for
-const AddPersonDialog = lazy(() => import('./AddPerson').then((m) => ({ default: m.AddPersonDialog })));
+const loadAdd = arrives(() => import('./AddPerson'), 'AddPerson');
+const AddPersonDialog = lazy(() => loadAdd().then((m) => ({ default: m.AddPersonDialog })));
 
 // Not on the first page, so not in its download: the search (fetched once the page is up, so it is there when it is
 // pressed), what opens over a page, and the quiet work behind it all
-const loadPalette = () => import('./CommandPalette');
+const loadPalette = arrives(() => import('./CommandPalette'), 'CommandPalette');
 const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
-const loadHosts = () => import('./ShellHosts');
+const loadHosts = arrives(() => import('./ShellHosts'), 'ShellHosts');
 const ShellHosts = lazy(loadHosts);
-const loadWatchers = () => import('./ShellWatchers');
+const loadWatchers = arrives(() => import('./ShellWatchers'), 'ShellWatchers');
 const ShellWatchers = lazy(loadWatchers);
-const loadFoot = () =>
-  Promise.all([import('./ActivityLine'), import('./tour/GetStarted'), import('./MedalDot')]);
-const ActivityLine = lazy(() => import('./ActivityLine').then((m) => ({ default: m.ActivityLine })));
-const GetStarted = lazy(() => import('./tour/GetStarted').then((m) => ({ default: m.GetStarted })));
-const MedalDot = lazy(() => import('./MedalDot'));
+const loadActivity = arrives(() => import('./ActivityLine'), 'ActivityLine');
+const loadStarted = arrives(() => import('./tour/GetStarted'), 'GetStarted');
+const loadMedal = arrives(() => import('./MedalDot'), 'MedalDot');
+const loadFoot = () => Promise.all([loadActivity(), loadStarted(), loadMedal()]);
+const ActivityLine = lazy(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
+const GetStarted = lazy(() => loadStarted().then((m) => ({ default: m.GetStarted })));
+const MedalDot = lazy(loadMedal);
 
 /** The address asks for a card over the page (Prep): what draws it cannot wait for an idle moment. */
 const asksForCard = () => typeof window !== 'undefined' && /[?&]prep=/.test(window.location.search);

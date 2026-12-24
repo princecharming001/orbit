@@ -15,6 +15,7 @@ import { db } from '../../db/schema';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { subscribePrefs } from '../../integrations/prefs';
 import { afterOpen } from '../../lib/afterOpen';
+import { arrives } from '../../lib/arrives';
 import { useSession } from '../../state/session';
 import { cx, useToast } from '../../ui';
 import { chipRows, homeChips } from '../agent/chipList';
@@ -27,14 +28,12 @@ import { lastAsk, useThreadScroll } from './useThreadScroll';
 
 // the thread carries every card the chat can show, and a new chat shows none of them: it is downloaded once the home is
 // up (or at once when a chat opens on one), with the plan for a pasted job and the phone's status line
-const loadThread = () => import('./Thread');
+const loadThread = arrives(() => import('./Thread'), 'Thread');
 const Thread = lazy(() => loadThread().then((m) => ({ default: m.Thread })));
-const CurrentJobPlan = lazy(() =>
-  import('../../components/CurrentJobPlan').then((m) => ({ default: m.CurrentJobPlan })),
-);
-const ActivityLine = lazy(() =>
-  import('../../components/ActivityLine').then((m) => ({ default: m.ActivityLine })),
-);
+const loadPlan = arrives(() => import('../../components/CurrentJobPlan'), 'CurrentJobPlan');
+const CurrentJobPlan = lazy(() => loadPlan().then((m) => ({ default: m.CurrentJobPlan })));
+const loadActivity = arrives(() => import('../../components/ActivityLine'), 'ActivityLine');
+const ActivityLine = lazy(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
 
 export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
 export const TEMPORARY_LINE =
