@@ -1957,6 +1957,8 @@ export interface OutreachSplitPerson {
   company?: string;
   school?: string;
   headline?: string;
+  /** past jobs, the company's industry and other facts known about them, at most 400 characters */
+  more?: string;
   connected?: boolean;
 }
 export interface OutreachSplitResponse {
