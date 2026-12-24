@@ -17,6 +17,8 @@ import { StepDrawers, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { PersonRow } from '../components/PersonRow';
 import { useOpenNextStep } from '../components/people/NextStep';
 import { PrepLink } from '../components/people/PrepHost';
+import { eventsFrom, pendingSuggestions } from '../db/reads';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { connectedCallApps } from '../engine/callNotes';
 import { callsBetween } from '../engine/callsWeek';
@@ -44,31 +46,25 @@ export function useChatsView() {
     const t = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(t);
   }, []);
+  const everyone = usePeople(userId ?? undefined);
   return useLiveQuery(async () => {
-    if (!userId) return undefined;
+    if (!userId || !everyone) return undefined;
     const t = Date.now();
-    const [events, chats, people, notes, facts, suggestions, messages, taker, callApps] = await Promise.all([
-      db.events
-        .where('userId')
-        .equals(userId)
-        .filter((e) => {
+    const [events, chats, notes, facts, suggestions, messages, taker, callApps] = await Promise.all([
+      eventsFrom(userId, new Date(t - CHATS_BACK_MS), new Date(t + CHATS_AHEAD_MS)).then((all) =>
+        all.filter((e) => {
           const s = Date.parse(e.startAt);
           return s >= t - CHATS_BACK_MS && s <= t + CHATS_AHEAD_MS;
-        })
-        .toArray(),
+        }),
+      ),
       db.chats.where('userId').equals(userId).toArray(),
-      db.people.where('userId').equals(userId).toArray(),
       db.notes
         .where('userId')
         .equals(userId)
         .filter((n) => Date.parse(n.occurredAt) >= t - 3 * CHATS_BACK_MS)
         .toArray(),
       db.facts.where('userId').equals(userId).toArray(),
-      db.suggestions
-        .where('userId')
-        .equals(userId)
-        .filter((s) => s.status === 'pending')
-        .toArray(),
+      pendingSuggestions(userId),
       db.messages
         .where('userId')
         .equals(userId)
@@ -78,11 +74,21 @@ export function useChatsView() {
       connectedCallApps(userId),
     ]);
     return upcomingChats(
-      { events, chats, people, notes, facts, suggestions, messages, notetaker: taker?.name, callApps },
+      {
+        events,
+        chats,
+        people: everyone.list,
+        notes,
+        facts,
+        suggestions,
+        messages,
+        notetaker: taker?.name,
+        callApps,
+      },
       new Date(Math.max(t, now.getTime())),
       tz,
     );
-  }, [userId, tz, now]);
+  }, [userId, tz, now, everyone]);
 }
 
 export function ChatsPage() {

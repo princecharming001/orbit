@@ -447,13 +447,16 @@ function useAddressPhotos(emails: string[]): Record<string, string> {
   const key = emails.join('|');
   return (
     useLiveQuery(async () => {
+      const asked = [...new Set(emails.map((e) => e.trim().toLowerCase()))];
+      const known = await db.people.where('emails').anyOf(asked).toArray();
+      const photos = await Promise.all(
+        asked.map(
+          async (e) =>
+            [e, known.find((p) => p.emails.includes(e))?.photoUrl ?? (await gravatarUrl(e))] as const,
+        ),
+      );
       const out: Record<string, string> = {};
-      for (const e of emails) {
-        const lower = e.trim().toLowerCase();
-        const known = await db.people.where('emails').equals(lower).first();
-        const photo = known?.photoUrl ?? (await gravatarUrl(lower));
-        if (photo) out[lower] = photo;
-      }
+      for (const [e, photo] of photos) if (photo) out[e] = photo;
       return out;
     }, [key]) ?? {}
   );

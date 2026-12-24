@@ -18,7 +18,7 @@ import type {
   ProposedTime,
   Suggestion,
 } from '@orbit/core';
-import { callAppOfUrl } from '@orbit/core';
+import { callAppOfUrl, dateText } from '@orbit/core';
 import { isOwnFact } from './ownFacts';
 
 const HOUR = 3_600_000;
@@ -96,7 +96,7 @@ export interface ChatsInput {
 const CALL_APP_NAMES: Record<CallApp, string> = { zoom: 'Zoom', google_meet: 'Google Meet' };
 
 export function dayKey(d: Date | string, tz: string): string {
-  return new Date(d).toLocaleDateString('en-CA', { timeZone: tz });
+  return dateText(new Date(d), 'en-CA', { timeZone: tz });
 }
 
 /** "Today", "Tomorrow", a weekday this week, or "Mon, Oct 19" for the day with this key */
@@ -107,14 +107,14 @@ export function dayLabel(key: string, now: Date, tz: string): string {
   if (key === tomorrow) return 'Tomorrow';
   const d = new Date(`${key}T12:00:00Z`);
   const days = Math.round((Date.parse(`${key}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY);
-  if (days > 0 && days < 7) return d.toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
-  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  if (days > 0 && days < 7) return dateText(d, 'en-US', { weekday: 'long', timeZone: 'UTC' });
+  return dateText(d, 'en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
 /** "Thursday 2pm", "Thursday 2:30pm": a time said the way a student would say it, in their zone. */
 export function timeWords(iso: string, tz: string): string {
   const d = new Date(iso);
-  const day = d.toLocaleDateString('en-US', { weekday: 'long', timeZone: tz });
+  const day = dateText(d, 'en-US', { weekday: 'long', timeZone: tz });
   const parts = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })
     .formatToParts(d)
     .reduce<Record<string, string>>((o, p) => ({ ...o, [p.type]: p.value }), {});
@@ -297,9 +297,10 @@ export function upcomingChats(input: ChatsInput, now: Date, tz: string): ChatsVi
 
 /** "3:00 pm" in the student's zone */
 export function clockOf(iso: string, tz: string): string {
-  return new Date(iso)
-    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz })
-    .replace(/\s?([AP])M$/i, (_, x: string) => ` ${x.toLowerCase()}m`);
+  return dateText(new Date(iso), 'en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }).replace(
+    /\s?([AP])M$/i,
+    (_, x: string) => ` ${x.toLowerCase()}m`,
+  );
 }
 
 /** What came back, in the row's words: "Notes in · 3 facts · Thank-you ready". */

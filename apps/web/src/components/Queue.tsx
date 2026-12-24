@@ -32,7 +32,7 @@ export function Queue({
 }: {
   user: User;
   rows: OutboundMessage[];
-  byId: Map<string, Person>;
+  byId: ReadonlyMap<string, Person>;
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string>();

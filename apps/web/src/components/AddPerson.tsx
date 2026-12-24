@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../data/companies';
 import { hasLink, linkedInLinkProblem } from '../data/profileInput';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { addLinkedInFound, type FoundView, lookUpLinkedInPeople } from '../engine/linkedinSearch';
 import { addPersonByHand } from '../engine/people';
@@ -140,21 +141,21 @@ export function AddPersonDialog({
       return;
     }
     let live = true;
-    void db.people
-      .where('userId')
-      .equals(user.id)
-      .filter(
-        (p) =>
-          p.isHuman &&
-          !p.hiddenAt &&
-          ((p.displayName ?? '').toLowerCase().includes(t) ||
-            (p.headline ?? '').toLowerCase().includes(t) ||
-            // an address typed in the box finds the person who has it (some rows have no address at all)
-            (t.includes('@') &&
-              [p.primaryEmail, ...(p.emails ?? [])].some((e) => (e ?? '').toLowerCase().includes(t)))),
+    void allPeople(user.id)
+      .then((all) =>
+        all
+          .filter(
+            (p) =>
+              p.isHuman &&
+              !p.hiddenAt &&
+              ((p.displayName ?? '').toLowerCase().includes(t) ||
+                (p.headline ?? '').toLowerCase().includes(t) ||
+                // an address typed in the box finds the person who has it (some rows have no address at all)
+                (t.includes('@') &&
+                  [p.primaryEmail, ...(p.emails ?? [])].some((e) => (e ?? '').toLowerCase().includes(t)))),
+          )
+          .slice(0, 4),
       )
-      .limit(4)
-      .toArray()
       .then((ps) => live && setLocal(ps));
     return () => {
       live = false;

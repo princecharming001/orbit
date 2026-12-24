@@ -13,7 +13,14 @@
  * Opened from Find people's pick menu (`?batch=id&via=linkedin|email`), People (Select), a company page, the chat's
  * drafts card, or Drafts: `?people=a,b`, `?drafts=x,y`, `?batch=id`.
  */
-import { type OutboundMessage, PACING_ENABLED, type Person, SEND_CAPS, type User } from '@orbit/core';
+import {
+  dateText,
+  type OutboundMessage,
+  PACING_ENABLED,
+  type Person,
+  SEND_CAPS,
+  type User,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Check, ChevronRight, X } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
@@ -134,8 +141,7 @@ export function wentWords(
 }
 
 const clockWords = (d: Date): string =>
-  d
-    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  dateText(d, 'en-US', { hour: 'numeric', minute: '2-digit' })
     .replace(/\s?AM$/, ' am')
     .replace(/\s?PM$/, ' pm');
 

@@ -9,7 +9,7 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlarmClock, CalendarDays, Check, ChevronDown, PenLine, Send } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
@@ -24,6 +24,8 @@ import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { warmUpStatusLine } from '../components/WarmUpTimeline';
 import { openWeekReview } from '../components/WeekReview';
+import { eventsFrom } from '../db/reads';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
@@ -59,6 +61,9 @@ import {
   useWorking,
   Working,
 } from '../ui';
+import { Growing } from '../ui/Growing';
+
+const NOBODY: ReadonlyMap<string, Person> = new Map();
 
 const IN_FLIGHT: OutboundMessage['status'][] = ['queued', 'sending', 'handed_off', 'failed'];
 
@@ -180,14 +185,9 @@ export function InboxPage() {
     [userId],
   );
   const outbound = outboundQ ?? [];
-  const peopleQ = useLiveQuery(
-    async () => ({
-      for: userId,
-      rows: userId ? await db.people.where('userId').equals(userId).toArray() : [],
-    }),
-    [userId],
-  );
-  const people = peopleQ?.rows ?? [];
+  // from memory (db/rows.ts): a photo or a score written in the background does not read everyone again
+  const peopleQ = usePeople(userId ?? undefined);
+  const byId = peopleQ?.byId ?? NOBODY;
   const chatsQ = useLiveQuery(
     () => (userId ? db.chats.where('userId').equals(userId).toArray() : []),
     [userId],
@@ -197,17 +197,16 @@ export function InboxPage() {
     useLiveQuery(
       () =>
         userId
-          ? db.events
-              .where('userId')
-              .equals(userId)
-              .filter(
-                (e) =>
-                  e.status !== 'cancelled' &&
-                  new Date(e.startAt) > new Date(Date.now() - 3_600_000) &&
-                  new Date(e.startAt).getTime() - Date.now() < 7 * 86_400_000 &&
-                  e.attendeePersonIds.length > 0,
+          ? eventsFrom(userId, new Date(Date.now() - 3_600_000), new Date(Date.now() + 7 * 86_400_000))
+              .then((all) =>
+                all.filter(
+                  (e) =>
+                    e.status !== 'cancelled' &&
+                    new Date(e.startAt) > new Date(Date.now() - 3_600_000) &&
+                    new Date(e.startAt).getTime() - Date.now() < 7 * 86_400_000 &&
+                    e.attendeePersonIds.length > 0,
+                ),
               )
-              .toArray()
               // the same chat on two calendars (or with two Meet links) is one chat: once per person and start time
               .then((rows) => {
                 const seen = new Set<string>();
@@ -225,7 +224,6 @@ export function InboxPage() {
     () => (userId ? db.integrations.where('userId').equals(userId).toArray() : []),
     [userId],
   );
-  const byId = new Map(people.map((p) => [p.id, p]));
   // when each person last answered, for the Sent list's quiet "Replied" mark
   const answers = useLiveQuery(async () => {
     if (!userId) return new Map<string, string[]>();
@@ -355,10 +353,11 @@ export function InboxPage() {
   // (someone whose warm-up is listed just below is said once, there: its line says the request is out, and it opens
   // the plan with the follow-up)
   const warmingPeople = new Set(warming.map((w) => w.chat.personId));
+  const asked = new Set<string>();
   const requests = outbound
     .filter((o) => afterAcceptState(o, byId.get(o.personId)) === 'waiting' && byId.get(o.personId))
     .filter((o) => !warmingPeople.has(o.personId))
-    .filter((o, i, all) => all.findIndex((x) => x.personId === o.personId) === i);
+    .filter((o) => !asked.has(o.personId) && asked.add(o.personId));
   // without Google, Orbit cannot see replies: the student tells it, so the words say so
   const googleOn = (integrations ?? []).some((i) => i.provider === 'google' && i.status === 'active');
   const problems = (integrations ?? []).filter((i) => i.status === 'needs_reauth' || i.status === 'error');
@@ -624,15 +623,17 @@ export function InboxPage() {
           {shown === 'sent' &&
             (sent.length ? (
               <ul className="divide-y divide-line border border-line rounded-[var(--radius-card)]">
-                {sent.map((o) => (
-                  <SentRow
-                    key={o.id}
-                    o={o}
-                    person={byId.get(o.personId)}
-                    cardKind={o.suggestionId ? kindOfCard.get(o.suggestionId) : undefined}
-                    repliedAt={firstAnswerAfter(answers?.get(o.personId), o.sentAt)}
-                  />
-                ))}
+                <Growing items={sent}>
+                  {(o) => (
+                    <SentRow
+                      key={o.id}
+                      o={o}
+                      person={byId.get(o.personId)}
+                      cardKind={o.suggestionId ? kindOfCard.get(o.suggestionId) : undefined}
+                      repliedAt={firstAnswerAfter(answers?.get(o.personId), o.sentAt)}
+                    />
+                  )}
+                </Growing>
               </ul>
             ) : (
               <EmptyState icon={Send} title="Nothing sent yet" />
@@ -716,7 +717,7 @@ function ComingUp({
   warming: { chat: CoffeeChat; next?: { dueAt: string } }[];
   /** messages kept for after a LinkedIn request, one per person: "Request sent" until they accept */
   requests?: OutboundMessage[];
-  byId: Map<string, Person>;
+  byId: ReadonlyMap<string, Person>;
   now: Date;
 }) {
   const { stop, stopping } = useStopWarmUp(user);
@@ -1063,7 +1064,7 @@ export function firstAnswerAfter(
   return times.filter((t) => t > sentAt).sort()[0];
 }
 
-export function SentRow({
+export const SentRow = memo(function SentRow({
   o,
   person: p,
   cardKind,
@@ -1156,4 +1157,4 @@ export function SentRow({
       </div>
     </li>
   );
-}
+});

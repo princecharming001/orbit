@@ -1,4 +1,4 @@
-import { isColdPitch, normalizeCompany } from '@orbit/core';
+import { isColdPitch, normalizeCompany, type Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Compass, Link2, type LucideIcon, Plus, RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -24,6 +24,7 @@ import { ProfileLinkCard } from '../components/ProfileLink';
 import { StrengthDots } from '../components/people/shared';
 import { useStartWarmUp } from '../components/StartWarmUp';
 import { TargetPlanCard } from '../components/TargetPlanCard';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { recommendationsRefresh, startWarmUpOrOutreach } from '../engine/brief';
 import {
@@ -126,6 +127,7 @@ function cardsKey(v: Pick<DiscoverView, 'found' | 'network'>): string {
 
 /** How many network people the page asks the ranker for each time it opens (the feed mixes them in). */
 const NETWORK_BATCH = 20;
+const NOBODY: Person[] = [];
 
 function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const { user, userId, goals } = useSession();
@@ -230,17 +232,18 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const [frozen, setFrozen] = useState<DiscoverView>();
   // what the last Refresh said, kept under the header until the next one
   const [refreshNote, setRefreshNote] = useState<string>();
+  const peopleQ = usePeople(userId ?? undefined);
   const liveView = useLiveQuery(
     () =>
-      user
+      user && peopleQ
         ? discoverView(
             user,
             new Date(),
             // a failed read is made again inside the view, so the cards still come
-            ctxFailed ? {} : { pointCtx, readContext: false },
+            { people: peopleQ.list, ...(ctxFailed ? {} : { pointCtx, readContext: false }) },
           )
         : undefined,
-    [user?.id, pointCtx, ctxFailed],
+    [user?.id, pointCtx, ctxFailed, peopleQ],
   );
   const view = frozen ?? liveView;
   // after a Refresh that brought new people the new set is held whole until the live list shows the same people (its
@@ -261,8 +264,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     const timer = setTimeout(thaw, Math.max(0, t + 8000 - Date.now()));
     return () => clearTimeout(timer);
   }, [frozen, liveView, refreshing.busy]);
-  const people =
-    useLiveQuery(() => (userId ? db.people.where('userId').equals(userId).toArray() : []), [userId]) ?? [];
+  const people = peopleQ?.list ?? NOBODY;
   const tcCount =
     useLiveQuery(() => (userId ? db.targetCompanies.where('userId').equals(userId).count() : 0), [userId]) ??
     0;
@@ -353,12 +355,13 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         .first();
       return org?.name ?? tc?.nameRaw ?? (term === linkedQ.trim() ? term : '');
     }, [q, linkedQ, userId]) ?? '';
-  const nobodyThere =
-    !!companyQ &&
-    !people.some(
-      (p) =>
-        p.isHuman && !p.hiddenAt && normalizeCompany(p.currentOrganizationRaw) === normalizeCompany(companyQ),
+  const nobodyThere = useMemo(() => {
+    const at = normalizeCompany(companyQ);
+    return (
+      !!companyQ &&
+      !people.some((p) => p.isHuman && !p.hiddenAt && normalizeCompany(p.currentOrganizationRaw) === at)
     );
+  }, [companyQ, people]);
   if (!user) return null;
 
   const start = (personId: string, opts: { skipWarmUp?: boolean } = {}) => {

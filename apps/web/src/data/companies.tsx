@@ -4,6 +4,7 @@
  */
 import { COMPANY_BANK, normalizeCompany } from '@orbit/core';
 import { CompanyLogo } from '../components/CompanyLogo';
+import { peopleNow } from '../db/rows';
 import { db } from '../db/schema';
 import type { Suggestion } from '../ui/Suggest';
 
@@ -125,17 +126,32 @@ export async function suggestCompanies(
     .map(({ rank: _r, ...s }) => s);
 }
 
+type AtCompany = Map<string, { name: string; n: number }>;
+let counted: { byId: unknown; counts: AtCompany } | undefined;
+
+/** The student's people, from memory; everyone in this browser before it is known whose it is. */
+async function everyoneHere() {
+  const who = (await db.kv.get('currentUserId'))?.value;
+  if (typeof who === 'string') return peopleNow(who);
+  const list = await db.people.toArray();
+  return { list, byId: list as unknown };
+}
+
 /** The companies in the student's network, with how many people they know at each. */
-async function networkCompanies(): Promise<Map<string, { name: string; n: number }>> {
-  const people = await db.people.filter((p) => !!p.currentOrganizationRaw && !p.hiddenAt).toArray();
-  const counts = new Map<string, { name: string; n: number }>();
-  for (const p of people) {
+async function networkCompanies(): Promise<AtCompany> {
+  // asked for on every letter typed: counted once per state of the network, from the people in memory
+  const { list, byId } = await everyoneHere();
+  if (counted && counted.byId === byId) return counted.counts;
+  const counts: AtCompany = new Map();
+  for (const p of list) {
+    if (!p.currentOrganizationRaw || p.hiddenAt) continue;
     const key = normalizeCompany(p.currentOrganizationRaw);
     if (!key) continue;
     const c = counts.get(key) ?? { name: p.currentOrganizationRaw!, n: 0 };
     c.n++;
     counts.set(key, c);
   }
+  counted = { byId, counts };
   return counts;
 }
 

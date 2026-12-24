@@ -32,6 +32,7 @@ import { RoleCards, RoleCardsSkeleton, RolesEmpty } from '../components/roles/Ro
 import { RoleFiltersBar } from '../components/roles/RoleFilters';
 import { RolePanel, RolePanelSkeleton } from '../components/roles/RolePanel';
 import { RolesCoverage } from '../components/roles/RolesCoverage';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { useFeature } from '../engine/features';
 import { useRolePlaces } from '../engine/rolePlaces';
@@ -239,7 +240,11 @@ function RolesBody({ user }: { user: User }) {
     [listedAll, saved, targets, watchList],
   );
   const companiesKey = companies.map((c) => normalizeCompany(c)).join('|');
-  const paths = useLiveQuery(() => pathsFor(userId, companies), [userId, companiesKey]);
+  const everyone = usePeople(userId);
+  const paths = useLiveQuery(
+    () => everyone && pathsFor(userId, companies, everyone.list),
+    [userId, companiesKey, everyone],
+  );
   // intros through friends, read in the background for the companies listed, best fits first (plan 45 §3)
   const [intros, setIntros] = useState<Map<string, RoleIntro[]>>(() => new Map());
   const introOrder = useMemo(

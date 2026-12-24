@@ -1,4 +1,4 @@
-import { FUNCTION_LABELS, initials } from '@orbit/core';
+import { dateText, FUNCTION_LABELS, initials } from '@orbit/core';
 import { Check, ChevronLeft, CircleAlert, Compass, Info, type LucideIcon, X } from 'lucide-react';
 import {
   type ButtonHTMLAttributes,
@@ -1413,7 +1413,7 @@ export function relDate(iso: string | undefined, now = new Date()): string {
   if (days === 0) return `${Math.round(diff / 3_600_000)} h ago`;
   if (days === 1) return 'yesterday';
   if (days < 30) return `${days} days ago`;
-  return d.toLocaleDateString('en-US', {
+  return dateText(d, 'en-US', {
     month: 'short',
     day: 'numeric',
     year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric',

@@ -50,6 +50,7 @@ import {
   worthSuggesting,
 } from '@orbit/core';
 import { feedback } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import type { LinkedInFound } from '../integrations/unipile';
@@ -263,13 +264,13 @@ export function entryFrom(
 }
 
 /** Everything the feed scores with: the student's profile for Discover, and who is already in Orbit. */
-async function loadContext(user: User, now = new Date()) {
+async function loadContext(user: User, now = new Date(), listed?: Person[]) {
   const [goals, userGoals, targetCompanies, resumeFacets, people, state] = await Promise.all([
     db.goals.get(user.id),
     db.userGoals.where('userId').equals(user.id).toArray(),
     db.targetCompanies.where('userId').equals(user.id).toArray(),
     currentResumeFacets(user.id),
-    db.people.where('userId').equals(user.id).toArray(),
+    listed ?? allPeople(user.id),
     readFeedState(user.id, now),
   ]);
   const foundDismissed: DismissSignal[] = state.dismissed.map((d) => ({
@@ -835,12 +836,14 @@ export async function discoverView(
     hide?: Iterable<string>;
     /** false: no filling a short page past the per-company cap (a Refresh counts who is really new and mixed) */
     fill?: boolean;
+    /** everyone in the network, when the page already has them: the big read, made again on every change otherwise */
+    people?: Person[];
     /** new people shown from one company at most (FOUND_PER_COMPANY); Infinity reads everyone who clears the floor */
     perCompany?: number;
   } = {},
 ): Promise<DiscoverView> {
   const [ctx, connected, settings, recs, chats] = await Promise.all([
-    loadContext(user, now),
+    loadContext(user, now, opts.people),
     linkedInSearchReady(user),
     db.settings.get(user.id),
     db.recommendations

@@ -1,7 +1,9 @@
 import type {
+  ChatStage,
   ExternalCandidate,
   IntroWeb,
   OrbitNode,
+  Organization,
   Person,
   ReachPath,
   TargetCompany,
@@ -10,6 +12,7 @@ import type {
 import {
   buildIntroWeb,
   combinedPairWeights,
+  dateText,
   describeIntroChain,
   hasRealName,
   introStories,
@@ -27,6 +30,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, X } from 'lucide-react';
 import {
   type CSSProperties,
+  type RefObject,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -65,6 +69,8 @@ import { ResizeHandle, useResizableWidth } from '../components/ResizeHandle';
 import { TargetPlanCard } from '../components/TargetPlanCard';
 import { useWarmIntros, WarmIntrosPanel } from '../components/WarmIntrosPanel';
 import { loadSchoolIndex } from '../data/schoolMatch';
+import { pendingSuggestions } from '../db/reads';
+import { allCompanies, allPeople as everyoneNow, useOrgs, usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { draftMessage } from '../engine/brief';
@@ -148,8 +154,7 @@ const LIST_SHOWN = 4;
 const RIPPLE_TOP = 3;
 
 /** "Oct 3": the day someone was last in touch, for the Last 90 days list. */
-const shortDay = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const shortDay = (iso: string) => dateText(new Date(iso), undefined, { month: 'short', day: 'numeric' });
 /** On a touch screen every control on the map page is at least 44 px tall, so a thumb lands on it. */
 const TAP = 'pointer-coarse:min-h-11';
 /** The first letter in capitals: "major" is Major. */
@@ -158,6 +163,11 @@ const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
 const MAINTENANCE_WAIT_MS = 2500;
 /** How long the legend line keeps the news of someone joining or a chat booked. */
 const NEWS_MS = 6000;
+
+const NOBODY: Person[] = [];
+const NOBODY_BY_ID: ReadonlyMap<string, Person> = new Map();
+const NO_ORGS: Organization[] = [];
+const NO_ORG_MAP: ReadonlyMap<string, Organization> = new Map();
 
 /** How many of each person's direct connections the map draws on hover. */
 const HOVER_LINKS = 12;
@@ -252,9 +262,10 @@ export function MapPage() {
     () => (job?.state === 'plan' ? db.targetPlans.get(job.planId) : undefined),
     [job?.state === 'plan' ? job.planId : ''],
   );
+  // the person under the pointer, only while the introductions view lights their chain. The card beside the dot keeps
+  // its own place (HoverCard below), so moving over the map draws one small card and never the whole page
   const [hover, setHover] = useState<string>();
-  // where the person card goes: beside the dot, or at the top or bottom of a narrow map (the map picks it)
-  const [hoverPlace, setHoverPlace] = useState<CardPlace>({ at: 'bottom', y: 0 });
+  const showCard = useRef<ShowCard | undefined>(undefined);
   // what the last search answered when it was not a person or a company: no one (one card in the panel, and the
   // search box shakes once), or the people a role or alumni search matched (listed in the panel, lit on the map).
   // `n` counts searches, so each miss replays the shake.
@@ -281,24 +292,15 @@ export function MapPage() {
   // a search inside the introductions view: a person or a company the map turns to
   const [webFocus, setWebFocus] = useState<{ id?: string; group?: string; label: string }>();
   const [storyHover, setStoryHover] = useState<string>();
-  const peopleQ = useLiveQuery(
-    () => (userId ? db.people.where('userId').equals(userId).toArray() : []),
-    [userId],
-  );
-  const orgsQ = useLiveQuery(() => db.organizations.toArray(), []);
+  // from memory (db/rows.ts): coming back to the map reads nothing, and a photo or a logo arriving moves nobody
+  const peopleQ = usePeople(userId ?? undefined);
+  const orgsQ = useOrgs();
   const chatsQ = useLiveQuery(
     () => (userId ? db.chats.where('userId').equals(userId).toArray() : []),
     [userId],
   );
   const pendingQ = useLiveQuery(
-    () =>
-      userId
-        ? db.suggestions
-            .where('userId')
-            .equals(userId)
-            .filter((s) => s.status === 'pending' && !!s.personId)
-            .toArray()
-        : [],
+    () => (userId ? pendingSuggestions(userId).then((all) => all.filter((s) => !!s.personId)) : []),
     [userId],
   );
   const tcsQ = useLiveQuery(
@@ -349,10 +351,10 @@ export function MapPage() {
     [peopleQ, orgsQ, chatsQ, pendingQ, tcsQ, edges, introThreads, suggestedFacts].some(
       (q) => q === undefined,
     );
-  const people = useMemo(() => peopleQ ?? [], [peopleQ]);
-  const orgs = useMemo(() => orgsQ ?? [], [orgsQ]);
+  const people = peopleQ?.list ?? NOBODY;
+  const orgs = orgsQ?.list ?? NO_ORGS;
   const chats = useMemo(() => chatsQ ?? [], [chatsQ]);
-  const orgMap = useMemo(() => new Map(orgs.map((o) => [o.id, o])), [orgs]);
+  const orgMap = (orgsQ?.byId ?? NO_ORG_MAP) as Map<string, Organization>;
   const stages = useMemo(
     () =>
       new Map(
@@ -382,7 +384,7 @@ export function MapPage() {
   );
   const byId = useMemo(() => new Map(visible.map((p) => [p.id, p])), [visible]);
   // everyone the search can name (a target need not be someone the student already knows)
-  const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
+  const peopleById = peopleQ?.byId ?? NOBODY_BY_ID;
   // the school list loads once, so "UC Berkeley" in a headline and "University of California, Berkeley" are one school.
   // It is large: it loads when Your school is opened, or once the map has arrived and the browser is idle, never while
   // the map animates in
@@ -649,7 +651,7 @@ export function MapPage() {
         );
     }
     // people Orbit can name: an address handle or an initial is no one to reach
-    return rankReachTargets(q, peopleQ.filter(named), orgsQ).slice(0, 6);
+    return rankReachTargets(q, peopleQ.list.filter(named), orgsQ.list).slice(0, 6);
   }, [query, peopleQ, orgsQ, webMode, web, byId]);
   // the full school list, so "math majors at lehigh" knows Lehigh (well-known short names work before it loads)
   const [schools, setSchools] = useState<Awaited<ReturnType<typeof schoolIndex>>>();
@@ -1053,8 +1055,8 @@ export function MapPage() {
     // what the map already holds; a search typed before the map finished loading reads the database
     const [allPeople, allOrgs] =
       peopleQ && orgsQ
-        ? [peopleQ, orgsQ]
-        : await Promise.all([db.people.where('userId').equals(userId).toArray(), db.organizations.toArray()]);
+        ? [peopleQ.list, orgsQ.list]
+        : await Promise.all([everyoneNow(userId), allCompanies()]);
     if (viewReq.current !== req) return;
     const known = allPeople.filter(named);
     const cands = rankReachTargets(q, known, allOrgs);
@@ -1178,7 +1180,6 @@ export function MapPage() {
   // where each intro request stands, so the button that made it says so, and "Write to" opens the draft here
   const asks = useIntroAsks(user?.id);
   const { write: writeHere } = useWriteHere(user, working);
-  const hovered = hover ? byId.get(hover) : undefined;
   const current = paths?.[pathIdx];
   // Village's warm intros to the target: shown on the route through the same person, or as a route of their own
   const targetIntros = useWarmIntros(user ?? undefined, target ?? undefined, undefined, pool);
@@ -1543,35 +1544,17 @@ export function MapPage() {
               personCard
               question={webFocus}
               onHover={(id, place) => {
-                setHover(id);
-                if (place) setHoverPlace(place);
+                showCard.current?.(id, place);
+                setHover(webMode ? id : undefined);
               }}
             />
-            {hovered && (
-              // one card that follows the focus from dot to dot: it fades in when it first shows, not again with
-              // each arrow key
-              <div
-                className={cx(
-                  'absolute bg-canvas border border-line rounded-[12px] p-3 shadow-[var(--shadow-card)] fade-up',
-                  // the map puts the card next to the dot on a wide map and at the top or bottom of a narrow one, never
-                  // over the person (on a phone the bottom only when it is clear of the tab bar); with a mouse the card
-                  // lets the pointer through
-                  'at' in hoverPlace ? 'left-3 right-3' : 'w-[260px]',
-                  touch ? '' : 'pointer-events-none',
-                )}
-                style={'at' in hoverPlace ? { top: hoverPlace.y } : { left: hoverPlace.x, top: hoverPlace.y }}
-                data-place={'at' in hoverPlace ? hoverPlace.at : 'beside'}
-                data-testid="map-tooltip"
-              >
-                <MapPersonCard
-                  person={hovered}
-                  stage={stages.get(hovered.id)}
-                  route={reachMode ? current : undefined}
-                  nameOf={(id) => byId.get(id)?.firstName ?? 'them'}
-                  touch={touch}
-                />
-              </div>
-            )}
+            <HoverCard
+              show={showCard}
+              byId={byId}
+              stages={stages}
+              route={reachMode ? current : undefined}
+              touch={touch}
+            />
           </div>
         </div>
         <ResizeHandle
@@ -2304,4 +2287,63 @@ export async function draftIntro(userId: string, personId: string) {
   const user = await db.users.get(userId);
   if (!user) return;
   return draftMessage(user, personId, 'intro_request', 'gmail');
+}
+
+type ShowCard = (id: string | undefined, place?: CardPlace) => void;
+
+/**
+ * The card of the person under the pointer. It holds who and where by itself, told through `show`, so sweeping the
+ * pointer over the map draws this card and leaves the page, its lists and the map's own data alone.
+ */
+function HoverCard({
+  show,
+  byId,
+  stages,
+  route,
+  touch,
+}: {
+  show: RefObject<ShowCard | undefined>;
+  byId: ReadonlyMap<string, Person>;
+  stages: ReadonlyMap<string, ChatStage>;
+  route?: ReachPath;
+  touch: boolean;
+}) {
+  const [hover, setHover] = useState<string>();
+  // where the card goes: beside the dot, or at the top or bottom of a narrow map (the map picks it)
+  const [place, setPlace] = useState<CardPlace>({ at: 'bottom', y: 0 });
+  useLayoutEffect(() => {
+    show.current = (id, at) => {
+      setHover(id);
+      if (at) setPlace(at);
+    };
+    return () => {
+      show.current = undefined;
+    };
+  }, [show]);
+  const hovered = hover ? byId.get(hover) : undefined;
+  if (!hovered) return null;
+  return (
+    // one card that follows the focus from dot to dot: it fades in when it first shows, not again with each arrow key
+    <div
+      className={cx(
+        'absolute bg-canvas border border-line rounded-[12px] p-3 shadow-[var(--shadow-card)] fade-up',
+        // the map puts the card next to the dot on a wide map and at the top or bottom of a narrow one, never
+        // over the person (on a phone the bottom only when it is clear of the tab bar); with a mouse the card
+        // lets the pointer through
+        'at' in place ? 'left-3 right-3' : 'w-[260px]',
+        touch ? '' : 'pointer-events-none',
+      )}
+      style={'at' in place ? { top: place.y } : { left: place.x, top: place.y }}
+      data-place={'at' in place ? place.at : 'beside'}
+      data-testid="map-tooltip"
+    >
+      <MapPersonCard
+        person={hovered}
+        stage={stages.get(hovered.id)}
+        route={route}
+        nameOf={(id) => byId.get(id)?.firstName ?? 'them'}
+        touch={touch}
+      />
+    </div>
+  );
 }

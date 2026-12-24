@@ -3,6 +3,7 @@ import { ACTIVE_STAGES, CLOSED_STAGES, STAGE_HELP, STAGE_LABELS } from '@orbit/c
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
 import {
+  memo,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useId,
@@ -21,6 +22,7 @@ import { byHandWarmUps, followUpAfterRequest } from '../../engine/warmupSend';
 import { useSession } from '../../state/session';
 import { readView, writeView } from '../../state/viewState';
 import { Avatar, cx, relDate, Select, useToast } from '../../ui';
+import { useSteady } from '../../ui/useSteady';
 import { LogoText } from '../CompanyLogo';
 import { chatTimeLabel } from '../ScheduleChat';
 import { useAutoWarmUp } from '../WarmUpCard';
@@ -34,8 +36,9 @@ export type ChatRow = { chat: CoffeeChat; person: Person };
 /** A card being dragged: it follows the pointer, and the column under it lights up. */
 type Drag = {
   row: ChatRow;
-  x: number;
-  y: number;
+  /** where the press began */
+  fromX: number;
+  fromY: number;
   /** where on the card it was picked up, so it does not jump under the pointer */
   dx: number;
   dy: number;
@@ -45,6 +48,8 @@ type Drag = {
   live: boolean;
 };
 
+const ghostAt = (p: { x: number; y: number }) => `translate3d(${p.x}px, ${p.y}px, 0) rotate(1.5deg)`;
+
 /** A press becomes a drag once the pointer moves this far, so a click still opens the person. */
 const DRAG_START_PX = 6;
 
@@ -53,39 +58,56 @@ const DRAG_START_PX = 6;
  * Dropping on another column moves the chat there (with the usual undo); the board scrolls sideways near its edges.
  */
 function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
+  // what the board draws of a drag: the card, whether it has begun, the column under it. Where the card is on screen
+  // is not state: it is written on the card itself, once a frame, so moving it never draws the board again.
   const [drag, setDrag] = useState<Drag>();
   const dragRef = useRef<Drag | undefined>(undefined);
   dragRef.current = drag;
+  const at = useRef({ x: 0, y: 0 });
+  const ghost = useRef<HTMLDivElement>(null);
   /** set after a drag, so the click that ends it does not open the person */
   const justDragged = useRef(false);
   useEffect(() => {
     if (!drag) return;
-    const onMove = (e: PointerEvent) => {
+    let frame = 0;
+    let last: { x: number; y: number } | undefined;
+    // the newest place of the pointer, taken in: measured at most once a frame, however often it moves
+    const follow = () => {
+      frame = 0;
       const d = dragRef.current;
-      if (!d) return;
-      const live = d.live || Math.hypot(e.clientX - (d.x + d.dx), e.clientY - (d.y + d.dy)) > DRAG_START_PX;
-      if (!live) return;
-      e.preventDefault();
+      const p = last;
+      last = undefined;
+      if (!d || !p) return;
+      at.current = { x: p.x - d.dx, y: p.y - d.dy };
+      if (ghost.current) ghost.current.style.transform = ghostAt(at.current);
       const col = document
-        .elementsFromPoint(e.clientX, e.clientY)
+        .elementsFromPoint(p.x, p.y)
         .map((el) => (el as HTMLElement).closest<HTMLElement>('[data-stage]'))
         .find(Boolean);
       // near the board's sides, it scrolls to the stages off screen
       const board = document.querySelector<HTMLElement>('[data-testid="pipeline-board"]');
       if (board) {
         const r = board.getBoundingClientRect();
-        if (e.clientX > r.right - 48) board.scrollBy({ left: 18 });
-        else if (e.clientX < r.left + 48) board.scrollBy({ left: -18 });
+        if (p.x > r.right - 48) board.scrollBy({ left: 18 });
+        else if (p.x < r.left + 48) board.scrollBy({ left: -18 });
       }
-      setDrag({
-        ...d,
-        live: true,
-        x: e.clientX - d.dx,
-        y: e.clientY - d.dy,
-        over: (col?.dataset.stage as ChatStage | undefined) ?? undefined,
-      });
+      const over = (col?.dataset.stage as ChatStage | undefined) ?? undefined;
+      if (d.live && d.over === over) return;
+      dragRef.current = { ...d, live: true, over };
+      setDrag(dragRef.current);
+    };
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      if (!d.live && !last && Math.hypot(e.clientX - d.fromX, e.clientY - d.fromY) <= DRAG_START_PX) return;
+      e.preventDefault();
+      last = { x: e.clientX, y: e.clientY };
+      frame ||= requestAnimationFrame(follow);
     };
     const onUp = () => {
+      // a drop right after a move lands where the pointer is, not where it was a frame ago
+      if (frame) cancelAnimationFrame(frame);
+      follow();
       const d = dragRef.current;
       setDrag(undefined);
       if (!d?.live) return;
@@ -100,6 +122,7 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -123,17 +146,18 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
     )
       return;
     const r = e.currentTarget.getBoundingClientRect();
+    at.current = { x: r.left, y: r.top };
     setDrag({
       row,
-      x: r.left,
-      y: r.top,
+      fromX: e.clientX,
+      fromY: e.clientY,
       dx: e.clientX - r.left,
       dy: e.clientY - r.top,
       width: r.width,
       live: false,
     });
   };
-  return { drag, start, justDragged };
+  return { drag, start, justDragged, ghost, at };
 }
 
 /**
@@ -168,7 +192,11 @@ export function PipelineBoard({
   const { user } = useSession();
   // asked once for the board, not once per card
   const canAuto = useAutoWarmUp(user);
-  const { drag, start, justDragged } = useCardDrag(move);
+  // a card is drawn again only when something on it changes, so what every card is given stays the same
+  const moveCard = useSteady(move);
+  const removeCard = useSteady(remove);
+  const setCardTime = useSteady(setTime);
+  const { drag, start, justDragged, ghost, at } = useCardDrag(moveCard);
   const dragging = drag?.live ? drag : undefined;
   // the stages the student opened up to every card
   const [opened, setOpened] = useState<ReadonlySet<ChatStage>>(new Set());
@@ -180,6 +208,15 @@ export function PipelineBoard({
     anchor.current = el ? { el, top: el.getBoundingClientRect().top } : undefined;
     setExpanded((cur) => ({ ...cur, [stage]: cur[stage] === chatId ? undefined : chatId }));
   };
+  const toggleCard = useSteady((chat: CoffeeChat, el?: HTMLElement | null) =>
+    toggle(chat.stage, chat.id, el),
+  );
+  const lift = useSteady(start);
+  const swallow = useSteady((e: React.MouseEvent) => {
+    if (!justDragged.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
   useLayoutEffect(() => {
     const a = anchor.current;
     anchor.current = undefined;
@@ -258,20 +295,16 @@ export function PipelineBoard({
                       chat={chat}
                       person={person}
                       lifted={dragging?.row.chat.id === chat.id}
-                      onPointerDown={(e) => start(e, { chat, person })}
-                      onClickCapture={(e) => {
-                        if (!justDragged.current) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                      }}
+                      lift={lift}
+                      onClickCapture={swallow}
                       next={nextFor(chat.id, person.id)}
                       canAuto={canAuto}
                       expanded={expanded[stage] === chat.id}
-                      onToggle={(el) => toggle(stage, chat.id, el)}
+                      toggle={toggleCard}
                       meetingAt={meetingFor(chat)?.startAt}
-                      move={move}
-                      remove={remove}
-                      setTime={setTime}
+                      move={moveCard}
+                      remove={removeCard}
+                      setTime={setCardTime}
                     />
                   ))}
                   {drawn.length < items.length && (
@@ -295,10 +328,11 @@ export function PipelineBoard({
         // parent can clip it while it is between columns)
         createPortal(
           <div
+            ref={ghost}
             className="pointer-events-none fixed left-0 top-0 z-[100] rounded-[10px] border border-line bg-canvas p-3 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.28)] will-change-transform"
             style={{
               width: dragging.width,
-              transform: `translate3d(${dragging.x}px, ${dragging.y}px, 0) rotate(1.5deg)`,
+              transform: ghostAt(at.current),
             }}
             aria-hidden
             data-testid="board-drag-ghost"
@@ -353,7 +387,7 @@ export function BoardSkeleton() {
   );
 }
 
-function BoardCard({
+const BoardCard = memo(function BoardCard({
   chat,
   person,
   canAuto,
@@ -363,16 +397,16 @@ function BoardCard({
   remove,
   setTime,
   lifted,
-  onPointerDown,
+  lift,
   onClickCapture,
   expanded,
-  onToggle,
+  toggle,
 }: {
   chat: CoffeeChat;
   person: Person;
   /** this card is being dragged: its place stays, faded */
   lifted?: boolean;
-  onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void;
+  lift: (e: ReactPointerEvent<HTMLElement>, row: ChatRow) => void;
   onClickCapture: (e: React.MouseEvent) => void;
   next?: Suggestion;
   meetingAt?: string;
@@ -383,14 +417,15 @@ function BoardCard({
   canAuto: boolean;
   /** this card's warm-up is opened in place */
   expanded: boolean;
-  onToggle: (el?: HTMLElement | null) => void;
+  toggle: (chat: CoffeeChat, el?: HTMLElement | null) => void;
 }) {
+  const onToggle = (el?: HTMLElement | null) => toggle(chat, el);
   const stage = chat.stage;
   // a warm-up card: where it stands is its one line, and what is queued up opens in place
   const warm = !!chat.warmUp && stage === 'warming';
   return (
     <div
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => lift(e, { chat, person })}
       onClickCapture={onClickCapture}
       onKeyDown={(e) => {
         // Escape closes the opened warm-up and puts the focus back on its line
@@ -513,7 +548,7 @@ function BoardCard({
       </div>
     </div>
   );
-}
+});
 
 /** The card menu's last choice, which is no stage. */
 const REMOVE = 'remove';

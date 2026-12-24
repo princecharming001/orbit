@@ -8,6 +8,7 @@ import {
   composeKindFor,
   composeKinds,
   conflictingFacts,
+  dateText,
   FACT_TYPE_LABELS,
   keepTouch,
   linkedInProfileUrl,
@@ -156,7 +157,7 @@ function lastTouchLabel(
 }
 
 const shortDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  dateText(new Date(iso), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 /** A date to show only when it is one ("2026" or "earlier in 2026" from a source reads as Invalid Date). */
 const realDate = (iso: string | undefined) =>
   iso && !Number.isNaN(Date.parse(iso)) ? shortDate(iso) : undefined;
@@ -176,7 +177,7 @@ const TP_ICON: Record<string, string> = {
 };
 
 const timelineWhen = (at: string) =>
-  new Date(at).toLocaleString('en-US', {
+  dateText(new Date(at), 'en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -185,7 +186,7 @@ const timelineWhen = (at: string) =>
   });
 
 const dayWords = (at: string) =>
-  new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  dateText(new Date(at), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** A back-and-forth on one channel as one row: when, how many each way, every message one click away. */
 function ConversationRow({
@@ -863,9 +864,9 @@ export function PersonPage() {
                   toast.push({
                     text:
                       next.wait.reason === 'away' && next.wait.until
-                        ? `${person.firstName} is away. A follow-up fits from ${new Date(next.wait.until).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, once they have had a couple of days back, and Orbit will suggest it then.`
+                        ? `${person.firstName} is away. A follow-up fits from ${dateText(new Date(next.wait.until), 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, once they have had a couple of days back, and Orbit will suggest it then.`
                         : next.wait.reason === 'too_soon' && next.wait.until
-                          ? `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A follow-up fits from ${new Date(next.wait.until).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, and Orbit will suggest it then.`
+                          ? `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A follow-up fits from ${dateText(new Date(next.wait.until), 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, and Orbit will suggest it then.`
                           : `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A check-in fits in a few weeks, and Orbit will suggest one.`,
                     tone: 'neutral',
                     ttl: 6000,

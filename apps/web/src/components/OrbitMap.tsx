@@ -233,6 +233,18 @@ function place(scene: OrbitScene, el: HTMLElement) {
  */
 let lastWedges: OrbitLayout['groups'] | undefined;
 
+/**
+ * The last map worked out, kept for the visit. A big network's layout takes a second or more on a slow laptop, and
+ * coming back to the map used to pay it again for the very same people: the rows are shared (db/rows.ts), so the same
+ * rows and companies mean the same map.
+ */
+let lastPlaced: { people: Person[]; orgs: Map<string, Organization>; layout: OrbitLayout } | undefined;
+function placedAlready(people: Person[], orgs: Map<string, Organization>): OrbitLayout | undefined {
+  const l = lastPlaced;
+  if (!l || l.orgs !== orgs || l.people.length !== people.length) return undefined;
+  return l.people === people || l.people.every((p, i) => p === people[i]) ? l.layout : undefined;
+}
+
 let recorder: FrameRecorder | undefined;
 /** `?perf=1` records every animated frame's rAF delta and script time on window.__orbitPerf. */
 function perfRecorder(): FrameRecorder | undefined {
@@ -294,7 +306,8 @@ export function OrbitMap({
   // page and a line saying what is happening ("Placing 1,700 people...") are on screen before the thread is busy
   // (NU-21). Small networks are placed at once, with no line.
   const [waited, setWaited] = useState(false);
-  const placing = !loading && !waited && people.length >= PLACE_LATER_FROM;
+  const kept = loading ? undefined : placedAlready(people, orgs);
+  const placing = !loading && !waited && !kept && people.length >= PLACE_LATER_FROM;
   useEffect(() => {
     if (!placing) return;
     let later = 0;
@@ -310,10 +323,12 @@ export function OrbitMap({
   // network is still loading: people can arrive before their companies, and a big network's layout is costly, so
   // it is worked out once, when everything it needs is there.
   const layout: OrbitLayout = useMemo(() => {
+    if (kept) return kept;
     const l = orbitLayout(loading || placing ? [] : people, orgs, { previous: lastWedges });
     if (l.groups.length) lastWedges = l.groups;
+    if (!loading && !placing) lastPlaced = { people, orgs, layout: l };
     return l;
-  }, [people, orgs, loading, placing]);
+  }, [people, orgs, loading, placing, kept]);
   const overlaps = useMemo(() => countOverlaps(layout.nodes), [layout]);
   const outsideWedges = useMemo(() => countOutsideWedges(layout), [layout]);
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);

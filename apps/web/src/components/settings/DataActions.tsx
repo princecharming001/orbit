@@ -4,9 +4,9 @@
  * here inside the demo, where it starts the made-up student again; for a real student it would replace their own
  * people with a made-up one, so it is not offered.
  */
-import { useLiveQuery } from 'dexie-react-hooks';
 import { type ReactNode, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { usePeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { deleteAllData, exportAllData, exportFilename } from '../../engine/account';
 import { DEMO_USER_ID, loadDemo } from '../../engine/demo';
@@ -27,18 +27,8 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
   const toast = useToast();
   const working = useWorking();
   const [asking, setAsking] = useState<'delete' | 'demo'>();
-  const people =
-    useLiveQuery(
-      async () =>
-        user
-          ? db.people
-              .where('userId')
-              .equals(user.id)
-              .filter((p) => p.isHuman && !p.hiddenAt)
-              .count()
-          : 0,
-      [user?.id],
-    ) ?? 0;
+  const everyone = usePeople(user?.id);
+  const people = everyone?.list.filter((p) => p.isHuman && !p.hiddenAt).length ?? 0;
   if (!user) return null;
   const isDemo = user.id === DEMO_USER_ID;
   const downloadAll = async () => {

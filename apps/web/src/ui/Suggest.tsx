@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cx, Input } from './index';
+import { perFrame } from './perFrame';
 
 export interface Suggestion {
   /** what goes into the field when picked */
@@ -111,12 +112,14 @@ export function Suggest({
   useLayoutEffect(() => {
     if (!open) return;
     place();
-    const on = () => place();
+    // measured once a frame, however many scroll events that frame holds
+    const on = perFrame(place);
     window.addEventListener('resize', on);
     window.addEventListener('scroll', on, true);
     return () => {
       window.removeEventListener('resize', on);
       window.removeEventListener('scroll', on, true);
+      on.cancel();
     };
   }, [open]);
   useEffect(() => {

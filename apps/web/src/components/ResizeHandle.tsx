@@ -1,5 +1,7 @@
-import { type CSSProperties, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cx } from '../ui';
+import { perFrame } from '../ui/perFrame';
+import { useSteady } from '../ui/useSteady';
 
 /**
  * A side panel's width that the student sets by dragging its edge, remembered in this browser. `max` is worked out
@@ -34,17 +36,40 @@ export function useResizableWidth(
     ro.observe(el);
     return () => ro.disconnect();
   }, [container, clamp]);
+  // the width is written down once it rests: storage is written in line with the drag, and a drag moves many times a
+  // second
+  const resting = useRef<{ timer: number; save: () => void } | null>(null);
   const set = useCallback(
     (w: number) => {
       const next = clamp(w);
       setWidth(next);
-      try {
-        localStorage.setItem(storageKey, String(next));
-      } catch {}
+      if (resting.current) clearTimeout(resting.current.timer);
+      const save = () => {
+        resting.current = null;
+        try {
+          localStorage.setItem(storageKey, String(next));
+        } catch {}
+      };
+      resting.current = { save, timer: window.setTimeout(save, 200) };
     },
     [clamp, storageKey],
   );
+  // a page left, or closed, right after a drag still keeps the width
+  useEffect(() => {
+    const now = () => {
+      if (!resting.current) return;
+      clearTimeout(resting.current.timer);
+      resting.current.save();
+    };
+    window.addEventListener('pagehide', now);
+    return () => {
+      window.removeEventListener('pagehide', now);
+      now();
+    };
+  }, []);
   const reset = useCallback(() => {
+    if (resting.current) clearTimeout(resting.current.timer);
+    resting.current = null;
     setWidth(clamp(opts.initial));
     try {
       localStorage.removeItem(storageKey);
@@ -76,6 +101,9 @@ export function ResizeHandle({
 }) {
   const drag = useRef<{ x: number; w: number } | null>(null);
   const [active, setActive] = useState(false);
+  const resize = useSteady(onResize);
+  const move = useMemo(() => perFrame(resize), [resize]);
+  useEffect(() => move.cancel, [move]);
   const sign = side === 'right' ? -1 : 1;
   return (
     <div
@@ -100,14 +128,16 @@ export function ResizeHandle({
       }}
       onPointerMove={(e) => {
         if (!drag.current) return;
-        onResize(drag.current.w + sign * (e.clientX - drag.current.x));
+        move(drag.current.w + sign * (e.clientX - drag.current.x));
       }}
       onPointerUp={() => {
+        move.flush();
         drag.current = null;
         setActive(false);
         document.body.style.cursor = '';
       }}
       onPointerCancel={() => {
+        move.flush();
         drag.current = null;
         setActive(false);
         document.body.style.cursor = '';

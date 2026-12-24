@@ -1,4 +1,4 @@
-import type { CoffeeChat, Person } from '@orbit/core';
+import type { CalendarEvent, CoffeeChat, Person, Suggestion, TargetCompany } from '@orbit/core';
 import {
   ACTIVE_STAGES,
   CLOSED_STAGES,
@@ -11,7 +11,7 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, EyeOff, Info, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
@@ -24,6 +24,8 @@ import { useChatMove } from '../components/people/useChatMove';
 import { type PeopleFilter, type PeopleView, peopleFilterOf, peopleViewOf } from '../components/people/view';
 import { CheckNowButton, RepliesChecked } from '../components/RepliesChecked';
 import { loadSchoolIndex } from '../data/schoolMatch';
+import { eventsFrom, pendingSuggestions } from '../db/reads';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { batchReach, createBatch, leftOutLine, linkedInBatchReady } from '../engine/batch';
@@ -44,10 +46,18 @@ import {
   StateCard,
   useToast,
 } from '../ui';
+import { useSteady } from '../ui/useSteady';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** How many people the list draws at once; "Show more" adds as many again. */
 const PAGE = 100;
+
+const NOBODY: Person[] = [];
+const NOBODY_BY_ID: ReadonlyMap<string, Person> = new Map();
+const NO_CHATS: CoffeeChat[] = [];
+const NO_CARDS: Suggestion[] = [];
+const NO_MEETINGS: CalendarEvent[] = [];
+const NO_TARGETS: TargetCompany[] = [];
 
 const VIEWS: { value: PeopleView; label: string }[] = [
   { value: 'board', label: 'Board' },
@@ -65,7 +75,7 @@ export function People() {
   const toast = useToast();
   const nav = useNavigate();
   // the school list, so "UC Berkeley" in a headline and the student's "University of California, Berkeley" match
-  const [, setSchoolsReady] = useState(false);
+  const [schoolsReady, setSchoolsReady] = useState(false);
   useEffect(() => {
     void loadSchoolIndex()
       .catch(() => undefined)
@@ -87,18 +97,17 @@ export function People() {
   const [limit, setLimit] = useViewState(`people:limit:${userId ?? ''}`, PAGE);
   // the legend of the stages, open on the student's say (it is a block under the controls, not part of their row)
   const [stagesOpen, setStagesOpen] = useState(false);
-  const peopleQ = useLiveQuery(
-    () => (userId ? db.people.where('userId').equals(userId).toArray() : []),
-    [userId],
-  );
-  const people = peopleQ ?? [];
+  // from memory (db/rows.ts): coming back to the page reads nothing, and a photo arriving draws no list again
+  const everyone = usePeople(userId ?? undefined);
+  const people = everyone?.list ?? NOBODY;
+  const byId = everyone?.byId ?? NOBODY_BY_ID;
   const chatRows = useLiveQuery(
     () => (userId ? db.chats.where('userId').equals(userId).toArray() : []),
     [userId],
   );
-  const chats = chatRows ?? [];
+  const chats = chatRows ?? NO_CHATS;
   // still reading: the page shows its shape (rows or the board), never "No one here yet"
-  const loading = peopleQ === undefined || chatRows === undefined;
+  const loading = everyone === undefined || chatRows === undefined;
   // the board opens by default, but with no chat yet it would be empty: a plain /people then shows the list of
   // everyone, so a student who just imported their connections sees them. Derived, never written to the address, so
   // adding a first person (which moves on to their page) is never pulled back here.
@@ -107,41 +116,26 @@ export function People() {
     : chatRows && people.length > 0 && !chats.some((c) => !c.archivedAt)
       ? 'list'
       : 'board';
-  const suggestions =
-    useLiveQuery(
-      () =>
-        userId
-          ? db.suggestions
-              .where('userId')
-              .equals(userId)
-              .filter((s) => s.status === 'pending')
-              .toArray()
-          : [],
-      [userId],
-    ) ?? [];
+  const suggestions = useLiveQuery(() => (userId ? pendingSuggestions(userId) : []), [userId]) ?? NO_CARDS;
   // booked chats still ahead, so a Scheduled card says when, not how long it has sat there
   const meetings =
-    useLiveQuery(
-      () =>
-        userId
-          ? db.events
-              .where('userId')
-              .equals(userId)
-              .filter((e) => e.status !== 'cancelled' && new Date(e.endAt).getTime() > Date.now())
-              .toArray()
-          : [],
-      [userId],
-    ) ?? [];
+    useLiveQuery(async () => {
+      if (!userId) return [];
+      const now = Date.now();
+      // one under way may have begun a while ago: nothing that started two months back is still ahead
+      return (await eventsFrom(userId, new Date(now - 60 * 86_400_000))).filter(
+        (e) => e.status !== 'cancelled' && new Date(e.endAt).getTime() > now,
+      );
+    }, [userId]) ?? NO_MEETINGS;
   const tcs =
     useLiveQuery(
       () => (userId ? db.targetCompanies.where('userId').equals(userId).toArray() : []),
       [userId],
-    ) ?? [];
+    ) ?? NO_TARGETS;
   const meetingFor = (chat: CoffeeChat) =>
     meetings
       .filter((e) => e.chatId === chat.id || e.attendeePersonIds.includes(chat.personId))
       .sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
-  const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   // matched on the normalized name: a target typed as "McKinsey" covers "McKinsey & Company"
   const targetNames = useMemo(
     () => new Set(tcs.flatMap((t) => [normalizeCompany(t.nameRaw), t.nameRaw.toLowerCase()])),
@@ -160,43 +154,62 @@ export function People() {
     return m;
   }, [chats]);
   const { move, remove, setTime, dialogs } = useChatMove({ byId, meetingFor });
+  // the rows are drawn again only when their own person, chat or card changes, so what they are given stays the same
+  const moveRow = useSteady(move);
+  const chatFor = useCallback((id: string) => chatByPerson.get(id), [chatByPerson]);
   const [narrow, rootRef] = useNarrow();
-  const nextFor = (chatId: string, personId: string) =>
-    suggestions.find((s) => s.chatId === chatId || (s.personId === personId && !s.chatId));
+  // a chat's next step: the first card about the chat, or about its person with no chat named
+  const nextSteps = useMemo(() => {
+    const byChat = new Map<string, number>();
+    const byPerson = new Map<string, number>();
+    suggestions.forEach((s, i) => {
+      if (s.chatId) {
+        if (!byChat.has(s.chatId)) byChat.set(s.chatId, i);
+      } else if (s.personId && !byPerson.has(s.personId)) byPerson.set(s.personId, i);
+    });
+    return (chatId: string, personId: string) => {
+      const i = Math.min(byChat.get(chatId) ?? Infinity, byPerson.get(personId) ?? Infinity);
+      return Number.isFinite(i) ? suggestions[i] : undefined;
+    };
+  }, [suggestions]);
+  const nextFor = nextSteps;
   // typing stays instant: the box shows every key at once, and the board and the list catch up when React has a moment
   const searched = useDeferredValue(q);
   const s = searched.trim().toLowerCase();
-  const matches = (p: Person) => matchesQuery(p, searched);
   // the board and the companies: one row per chat, the newest activity first
-  const rows: ChatRow[] = oneCardEach(chats)
-    .map((c) => ({ chat: c, person: byId.get(c.personId) }))
-    .filter(
-      (r): r is ChatRow =>
-        !!r.person &&
-        r.person.isHuman &&
-        (filter === 'hidden' ? !!r.person.hiddenAt : !keptOutOfSuggestions(r.person)),
-    )
-    .filter((r) => matches(r.person))
-    .filter((r) =>
-      filter === 'alumni'
-        ? !!schoolLink(r.person, user)
-        : filter === 'strong'
-          ? r.person.strength >= 0.6
-          : filter === 'targets'
-            ? isTarget(r.person)
-            : filter === 'recruiters'
-              ? r.person.relationshipType === 'recruiter' ||
-                isRecruiter(r.person.currentTitle ?? r.person.headline ?? undefined)
-              : filter === 'quiet'
-                ? wentQuiet(r.chat)
-                : true,
-    )
-    .sort((a, b) => b.chat.updatedAt.localeCompare(a.chat.updatedAt));
+  const rows: ChatRow[] = useMemo(
+    () =>
+      oneCardEach(chats)
+        .map((c) => ({ chat: c, person: byId.get(c.personId) }))
+        .filter(
+          (r): r is ChatRow =>
+            !!r.person &&
+            r.person.isHuman &&
+            (filter === 'hidden' ? !!r.person.hiddenAt : !keptOutOfSuggestions(r.person)),
+        )
+        .filter((r) => matchesQuery(r.person, searched))
+        .filter((r) =>
+          filter === 'alumni'
+            ? !!schoolLink(r.person, user)
+            : filter === 'strong'
+              ? r.person.strength >= 0.6
+              : filter === 'targets'
+                ? isTarget(r.person)
+                : filter === 'recruiters'
+                  ? r.person.relationshipType === 'recruiter' ||
+                    isRecruiter(r.person.currentTitle ?? r.person.headline ?? undefined)
+                  : filter === 'quiet'
+                    ? wentQuiet(r.chat)
+                    : true,
+        )
+        .sort((a, b) => b.chat.updatedAt.localeCompare(a.chat.updatedAt)),
+    [chats, byId, filter, searched, user, targetNames, schoolsReady],
+  );
   // a cold pitch's card stays off the board (core text/coldPitch.ts)
   const visibleChats = chats.filter(
     (c) => byId.get(c.personId) && !keptOutOfSuggestions(byId.get(c.personId)),
   );
-  const hiddenCount = people.filter((p) => p.hiddenAt).length;
+  const hiddenCount = useMemo(() => people.reduce((n, p) => n + (p.hiddenAt ? 1 : 0), 0), [people]);
   // the list holds people the student really knows: named, with history both ways or a chat; a brand's account, a
   // newsletter or someone who only ever wrote in is left out
   const chatted = useMemo(() => new Set(chats.map((c) => c.personId)), [chats]);
@@ -245,12 +258,14 @@ export function People() {
   const [selected, setSelected] = useViewState<Set<string>>(`people:selected:${userId ?? ''}`, new Set());
   // "Start a chat" on a row: the first message opens over the list
   const { write: writeHere } = useWriteHere(user);
+  const startChat = useSteady((id: string) => void writeHere(id));
   // the people shown first, in the list's order, then the picks a search or a filter is hiding: every pick is counted
   const shownIds = useMemo(() => new Set(list.map((p) => p.id)), [list]);
   const pickedIds = () => [
     ...list.map((p) => p.id).filter((id) => selected.has(id)),
     ...[...selected].filter((id) => !shownIds.has(id)),
   ];
+  const shownList = useMemo(() => list.slice(0, limit), [list, limit]);
   const hiddenPicks = [...selected].filter((id) => !shownIds.has(id)).length;
   // who among the picks can get a message from Send to many, and why the rest cannot: said here before the page opens
   const [reach, setReach] = useState<{ ready: number; line?: string }>();
@@ -547,11 +562,11 @@ export function People() {
         list.length ? (
           <>
             <PeopleList
-              people={list.slice(0, limit)}
-              chatFor={(id) => chatByPerson.get(id)}
+              people={shownList}
+              chatFor={chatFor}
               nextFor={nextFor}
-              move={move}
-              onStartChat={(id) => void writeHere(id)}
+              move={moveRow}
+              onStartChat={startChat}
               selection={
                 selecting
                   ? {

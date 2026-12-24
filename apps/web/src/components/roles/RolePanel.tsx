@@ -28,8 +28,9 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Bookmark, BookmarkCheck, Check, ChevronDown, ExternalLink, TriangleAlert } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { usePeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import {
   type AppliedNote,
@@ -653,16 +654,17 @@ function WayIn({
   const { start: startWarmUp } = useStartWarmUp();
   // who LinkedIn found there (one empty list for none, so the query below is not asked again on each render)
   const found = look.phase === 'done' ? look.people : NO_FINDS;
-  const joined = useLiveQuery(async () => {
+  const everyone = usePeople(found.length ? user.id : undefined);
+  const joined = useMemo(() => {
+    if (!found.length) return new Map<string, string>();
+    if (!everyone) return undefined;
     const ids = new Set(found.map((f) => f.find.memberId));
-    if (!ids.size) return new Map<string, string>();
-    const mine = await db.people
-      .where('userId')
-      .equals(user.id)
-      .filter((p) => !!p.linkedinMemberId && ids.has(p.linkedinMemberId))
-      .toArray();
-    return new Map(mine.map((p) => [p.linkedinMemberId!, p.id]));
-  }, [user.id, found]);
+    return new Map(
+      everyone.list.flatMap((p) =>
+        p.linkedinMemberId && ids.has(p.linkedinMemberId) ? [[p.linkedinMemberId, p.id] as const] : [],
+      ),
+    );
+  }, [everyone, found]);
   const target = useLiveQuery(
     () =>
       db.targetCompanies

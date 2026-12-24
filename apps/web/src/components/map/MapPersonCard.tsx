@@ -1,5 +1,5 @@
 import type { Person, ReachPath } from '@orbit/core';
-import { RELATIONSHIP_LABELS, STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
+import { dateText, RELATIONSHIP_LABELS, STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Link } from 'react-router-dom';
 import { Avatar, Chip, cx } from '../../ui';
 import { LogoText } from '../CompanyLogo';
@@ -7,7 +7,7 @@ import { StrengthDots } from '../people/shared';
 
 /** "Mar 2023": when a tie began or was last touched, said at the grain a glance needs. */
 function monthYear(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  return dateText(new Date(iso), 'en-US', { month: 'short', year: 'numeric' });
 }
 
 /** "today", "3 days ago", "5 weeks ago", "Mar 2023": how long since the student last heard from or wrote to them. */

@@ -10,6 +10,7 @@
  */
 import {
   type CoffeeChat,
+  dateText,
   WARMUP_STEP_NOTE_WORDS,
   type WarmUpAction,
   type WarmUpStepNote,
@@ -55,17 +56,17 @@ const noteOf = (words: string | undefined): WarmUpStepNote | undefined =>
 function dayWord(iso: string, now: Date, tz?: string, upcoming = false): string {
   const key = (d: Date) => {
     try {
-      return d.toLocaleDateString('en-CA', { timeZone: tz || undefined });
+      return dateText(d, 'en-CA', { timeZone: tz || undefined });
     } catch {
-      return d.toLocaleDateString('en-CA');
+      return dateText(d, 'en-CA', {});
     }
   };
   const d = new Date(iso);
   if (upcoming && key(d) <= key(now)) return 'today';
   try {
-    return d.toLocaleDateString('en-US', { weekday: 'short', timeZone: tz || undefined });
+    return dateText(d, 'en-US', { weekday: 'short', timeZone: tz || undefined });
   } catch {
-    return d.toLocaleDateString('en-US', { weekday: 'short' });
+    return dateText(d, 'en-US', { weekday: 'short' });
   }
 }
 

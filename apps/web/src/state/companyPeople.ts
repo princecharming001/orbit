@@ -1,6 +1,7 @@
 import { normalizeCompany } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePeople } from '../db/rows';
 import {
   type CompanyFind,
   type CompanyFindsRecord,
@@ -115,9 +116,10 @@ export function useCompanyPeople(
     );
     await take(r, key);
   }, [on, user, norm, name, take]);
+  const everyone = usePeople(record ? user?.id : undefined);
   const people = useLiveQuery(
-    async () => (record && user ? companyFindsView(user, record) : []),
-    [record, user?.id, user?.school],
+    async () => (record && user && everyone ? companyFindsView(user, record, everyone.list) : []),
+    [record, user?.id, user?.school, everyone],
   );
   return {
     status,

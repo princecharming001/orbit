@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonDialog } from '../components/AddPerson';
 import { chatTimeLabel } from '../components/ScheduleChat';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import {
   ingestNote,
@@ -56,18 +57,8 @@ export function NotesNew() {
   const [source, setSource] = useState<'manual' | 'wispr_capture' | 'granola_email' | 'upload'>('manual');
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
-  const people =
-    useLiveQuery(
-      () =>
-        userId
-          ? db.people
-              .where('userId')
-              .equals(userId)
-              .filter((p) => p.isHuman && !p.hiddenAt)
-              .toArray()
-          : [],
-      [userId],
-    ) ?? [];
+  const everyone = usePeople(userId ?? undefined);
+  const people = useMemo(() => everyone?.list.filter((p) => p.isHuman && !p.hiddenAt) ?? [], [everyone]);
   const existing = useLiveQuery(() => (noteId ? db.notes.get(noteId) : undefined), [noteId]);
   // people the note mentions, from the match card: offered first
   const matchCard = useLiveQuery(
@@ -89,10 +80,11 @@ export function NotesNew() {
       () =>
         userId
           ? db.events
-              .where('userId')
-              .equals(userId)
+              .where('startAt')
+              .aboveOrEqual(new Date(Date.now() - 4 * 86_400_000).toISOString())
               .filter(
                 (e) =>
+                  e.userId === userId &&
                   e.status !== 'cancelled' &&
                   e.attendeePersonIds.length > 0 &&
                   new Date(e.startAt).getTime() <= Date.now() &&
@@ -177,12 +169,12 @@ export function NotesNew() {
     () =>
       userId && filedWith
         ? db.events
-            .where('userId')
-            .equals(userId)
+            .where('attendeePersonIds')
+            .equals(filedWith)
             .filter(
               (e) =>
+                e.userId === userId &&
                 e.status !== 'cancelled' &&
-                e.attendeePersonIds.includes(filedWith) &&
                 new Date(e.startAt).getTime() > new Date(when).getTime() + 15 * 60_000,
             )
             .first()
@@ -275,9 +267,9 @@ export function NotesNew() {
       ]);
       const thanks = n.personIds[0]
         ? await db.suggestions
-            .where('userId')
-            .equals(user.id)
-            .filter((x) => x.status === 'pending' && x.kind === 'thank_you' && x.personId === n.personIds[0])
+            .where('personId')
+            .equals(n.personIds[0])
+            .filter((x) => x.userId === user.id && x.status === 'pending' && x.kind === 'thank_you')
             .first()
         : undefined;
       const found = [

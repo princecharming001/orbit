@@ -5,7 +5,9 @@
  * student for them (a time to suggest, a thank-you, a follow-up), its draft fills that box, ready to edit and send,
  * with Dismiss beside it: the reply is written where the conversation is.
  */
+
 import type { Person, Suggestion } from '@orbit/core';
+import { dateText } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { MessagesSquare, Send } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -46,14 +48,13 @@ export const composesHere = (s: Pick<Suggestion, 'kind' | 'status'>) =>
 const bareSubject = (s: string | undefined) => (s ?? '').replace(/^\s*((re|fwd?)\s*:\s*)+/i, '').trim();
 
 const when = (iso: string) =>
-  new Date(iso).toLocaleString('en-US', {
+  dateText(new Date(iso), 'en-US', {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
   });
-const clock = (iso: string) =>
-  new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const clock = (iso: string) => dateText(new Date(iso), 'en-US', { hour: 'numeric', minute: '2-digit' });
 const dayOf = (iso: string) => new Date(iso).toDateString();
 /** "Today", "Yesterday", "Thu, May 15", with the year when it is not this one */
 function dayLabel(iso: string, now = new Date()): string {
@@ -63,7 +64,7 @@ function dayLabel(iso: string, now = new Date()): string {
   );
   if (days === 0) return 'Today';
   if (days === 1) return 'Yesterday';
-  return d.toLocaleDateString('en-US', {
+  return dateText(d, 'en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',

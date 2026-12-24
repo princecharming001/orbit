@@ -33,7 +33,7 @@ export function DraftsSplit({
   groups: DraftGroup[];
   selectedId?: string;
   onSelect: (id: string) => void;
-  byId: Map<string, Person>;
+  byId: ReadonlyMap<string, Person>;
 }) {
   // every row in order, a message or a card, by id
   const all: { id: string; o?: OutboundMessage; s?: Suggestion }[] = groups.flatMap((g) => [

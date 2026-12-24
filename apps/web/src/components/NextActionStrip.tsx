@@ -58,7 +58,7 @@ export function shortAction(a: NextAction, _p?: unknown): string {
 function useStepBullets(
   user: User | undefined,
   actions: readonly NextAction[],
-  byId: Map<string, Person>,
+  byId: ReadonlyMap<string, Person>,
 ): Map<string, StripBullet[]> | undefined {
   const [bullets, setBullets] = useState<Map<string, StripBullet[]>>();
   const now = useRef(actions);
@@ -78,7 +78,13 @@ function useStepBullets(
   return bullets;
 }
 
-export function NextActionStrip({ actions, byId }: { actions: NextAction[]; byId: Map<string, Person> }) {
+export function NextActionStrip({
+  actions,
+  byId,
+}: {
+  actions: NextAction[];
+  byId: ReadonlyMap<string, Person>;
+}) {
   const { user } = useSession();
   const toast = useToast();
   const nav = useNavigate();

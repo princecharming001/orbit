@@ -8,7 +8,7 @@
  * Private: nothing here is shown to anyone else.
  */
 
-import { ownWordsOf } from '@orbit/core';
+import { dateText, ownWordsOf } from '@orbit/core';
 import {
   type Attributes,
   type HeatDay,
@@ -42,11 +42,9 @@ import { MedalBadge, medalTitle, TIER_COLOR, TIER_LABEL } from './medals';
 
 const fmt = new Intl.NumberFormat('en-US');
 const monthYear = (iso?: string) =>
-  iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : undefined;
+  iso ? dateText(new Date(iso), 'en-US', { month: 'short', year: 'numeric' }) : undefined;
 const shortDay = (iso?: string) =>
-  iso
-    ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-    : undefined;
+  iso ? dateText(new Date(iso), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : undefined;
 
 export function ProfilePage({ onEdit }: { onEdit: () => void }) {
   const user = useSession().user!;
@@ -558,7 +556,7 @@ function Heatmap({ days }: { days: HeatDay[] }) {
     const d = w.find(Boolean);
     if (!d) return;
     const dt = new Date(`${d.day}T12:00:00`);
-    if (dt.getDate() <= 7) months.push({ at: i, label: dt.toLocaleDateString('en-US', { month: 'short' }) });
+    if (dt.getDate() <= 7) months.push({ at: i, label: dateText(dt, 'en-US', { month: 'short' }) });
   });
   return (
     <div className="overflow-x-auto scroll-thin" data-testid="heatmap">
@@ -832,9 +830,7 @@ function MedalSheet({
   const [day, setDay] = useState('');
   useEffect(() => {
     setDay(
-      medal?.earnedAt && def?.selfReported
-        ? medal.earnedAt.slice(0, 10)
-        : new Date().toLocaleDateString('en-CA'),
+      medal?.earnedAt && def?.selfReported ? medal.earnedAt.slice(0, 10) : dateText(new Date(), 'en-CA', {}),
     );
   }, [medal?.id]);
   if (!medal || !def) return null;
@@ -899,7 +895,7 @@ function MedalSheet({
             type="date"
             value={day}
             onChange={(e) => setDay(e.target.value)}
-            max={new Date().toLocaleDateString('en-CA')}
+            max={dateText(new Date(), 'en-CA', {})}
           />
           <div className="mt-3 flex gap-2">
             <Button

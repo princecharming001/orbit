@@ -1,6 +1,15 @@
 import type { RecruitingGoals, User, UserSettings } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { getCurrentUserId, setCurrentUserId } from '../db/currentUser';
 import { db } from '../db/schema';
 
@@ -15,6 +24,13 @@ interface Session {
 }
 
 const Ctx = createContext<Session>({ loading: true, setUserId: async () => {}, signOut: async () => {} });
+
+/** The row as it was while nothing in it changed: a write that says the same again draws nothing. */
+function useSameRow<T>(row: T | undefined): T | undefined {
+  const last = useRef(row);
+  if (last.current !== row && JSON.stringify(last.current) !== JSON.stringify(row)) last.current = row;
+  return last.current;
+}
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [userId, setUid] = useState<string | undefined>();
@@ -31,9 +47,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       gone = true;
     };
   }, []);
-  const user = useLiveQuery(() => (userId ? db.users.get(userId) : undefined), [userId]);
-  const settings = useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]);
-  const goals = useLiveQuery(() => (userId ? db.goals.get(userId) : undefined), [userId]);
+  const user = useSameRow(useLiveQuery(() => (userId ? db.users.get(userId) : undefined), [userId]));
+  const settings = useSameRow(useLiveQuery(() => (userId ? db.settings.get(userId) : undefined), [userId]));
+  const goals = useSameRow(useLiveQuery(() => (userId ? db.goals.get(userId) : undefined), [userId]));
   const setUserId = useCallback(async (id: string) => {
     await setCurrentUserId(id);
     setUid(id);

@@ -1,8 +1,7 @@
 import type { Person } from '@orbit/core';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { db } from '../db/schema';
+import { usePeople } from '../db/rows';
 import { featureOn } from '../engine/features';
 import { rankPeople } from '../engine/search';
 import { taglineOf } from '../engine/tagline';
@@ -11,6 +10,8 @@ import { Avatar, cx, Modal } from '../ui';
 import { matchActions, type PaletteAction, paletteActions } from './commandActions';
 import { openMorningBrief } from './MorningBrief';
 import { startTour } from './tour/Tour';
+
+const NOBODY: Person[] = [];
 
 /** In an empty box, the people nearest to you come after the pages, so the pages are never pushed out of sight. */
 const IDLE_PEOPLE = 3;
@@ -33,19 +34,11 @@ export function CommandPalette({
   const [idx, setIdx] = useState(0);
   const nav = useNavigate();
   const ref = useRef<HTMLInputElement>(null);
-  const people =
-    useLiveQuery(
-      () =>
-        userId
-          ? db.people
-              .where('userId')
-              .equals(userId)
-              .filter((p) => p.isHuman && !p.hiddenAt)
-              .toArray()
-          : [],
-      [userId],
-    ) ?? [];
+  // from memory (db/rows.ts): the box is always on the page, and used to read everyone again after each write
+  const people = usePeople(userId ?? undefined)?.list ?? NOBODY;
   const results = useMemo(() => {
+    // closed, there is nothing to rank
+    if (!open) return [];
     const s = q.trim().toLowerCase();
     // every page and settings section, found by the words a student would type (plan 44: Roles only while it is on)
     const actions = matchActions(
@@ -81,7 +74,7 @@ export function CommandPalette({
     // a person at Chats Inc); any other word is a person first
     const pagesFirst = !s || actions.some((a) => a.label.toLowerCase().includes(s));
     return pagesFirst ? [...actionRows, ...personRows] : [...personRows, ...actionRows];
-  }, [q, people, userId, account]);
+  }, [q, people, userId, account, open]);
   // where the student was before the palette opened: Escape, or choosing a page, gives that place back
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {

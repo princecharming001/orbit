@@ -143,7 +143,7 @@ export function ReachSearch({
   query: string;
   onQuery: (q: string) => void;
   network: ReachCandidate[];
-  byId: Map<string, Person>;
+  byId: ReadonlyMap<string, Person>;
   onPick: (c: ReachCandidate) => void;
   onPickLinkedIn: (f: FoundView) => void;
   onSubmit: (q: string) => void;

@@ -4,8 +4,9 @@
  * what the check does for each kind. Nothing here sends: the check opens the message to review, or the intro ask's
  * card in Drafts.
  */
-import { type NextAction, newId, nextActions, type User } from '@orbit/core';
+import { type NextAction, newId, nextActions, type Person, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { allPeople, usePeople } from '../db/rows';
 import { type ActionDismissalRow, db } from '../db/schema';
 import { requestIntro } from './drafts';
 import { messageableAmong } from './linkedinReach';
@@ -24,10 +25,17 @@ export async function dismissedKeys(userId: string): Promise<Set<string>> {
   return keys;
 }
 
-/** Every action worth a tile for this student now, read live from the database. */
-export async function loadNextActions(userId: string, now = new Date()): Promise<NextAction[]> {
+/**
+ * Every action worth a tile for this student now, read live from the database. `known`: the people, when the page
+ * already has them (they are the big read, and a photo landing on one of them changes no action).
+ */
+export async function loadNextActions(
+  userId: string,
+  now = new Date(),
+  known?: readonly Person[],
+): Promise<NextAction[]> {
   const [
-    people,
+    everyone,
     chats,
     suggestions,
     outbound,
@@ -38,7 +46,7 @@ export async function loadNextActions(userId: string, now = new Date()): Promise
     user,
     dismissed,
   ] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
+    known ?? allPeople(userId),
     db.chats.where('userId').equals(userId).toArray(),
     db.suggestions.where('userId').equals(userId).toArray(),
     db.outbound.where('userId').equals(userId).toArray(),
@@ -49,6 +57,7 @@ export async function loadNextActions(userId: string, now = new Date()): Promise
     db.users.get(userId),
     dismissedKeys(userId),
   ]);
+  const people = [...everyone];
   const subjects = new Map<string, string>();
   const threadIds = chats.filter((c) => c.stage === 'outreach_sent' && c.threadId).map((c) => c.threadId!);
   if (threadIds.length) {
@@ -82,7 +91,12 @@ export async function loadNextActions(userId: string, now = new Date()): Promise
 }
 
 export function useNextActions(userId: string | undefined): NextAction[] | undefined {
-  return useLiveQuery(async () => (userId ? loadNextActions(userId) : []), [userId]);
+  const everyone = usePeople(userId);
+  return useLiveQuery(async () => {
+    if (!userId) return [];
+    // undefined until the people are read: the page waits for the strip, so it never pushes the cards down
+    return everyone && loadNextActions(userId, new Date(), everyone.list);
+  }, [userId, everyone]);
 }
 
 /** Put one action away; returns the row's id, for Undo. */

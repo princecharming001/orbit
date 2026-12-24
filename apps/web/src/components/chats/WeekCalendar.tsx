@@ -4,7 +4,9 @@
  * with arrows to the weeks or months around. Above them, the outreach in three numbers: written to, replied, booked.
  * On a phone the week reads as a list of the days that have calls.
  */
+
 import type { Person } from '@orbit/core';
+import { dateText } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, ChevronRight, Video } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -94,7 +96,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const end = new Date(start.getTime() + 6 * DAY);
-  const range = `${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} to ${end.toLocaleDateString('en-US', start.getMonth() === end.getMonth() ? { day: 'numeric' } : { month: 'short', day: 'numeric' })}`;
+  const range = `${dateText(start, 'en-US', { month: 'short', day: 'numeric' })} to ${dateText(end, 'en-US', start.getMonth() === end.getMonth() ? { day: 'numeric' } : { month: 'short', day: 'numeric' })}`;
   return (
     <section className="mb-10" data-testid="chats-week">
       {funnel && funnel.wrote > 0 && (
@@ -127,7 +129,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
             {view === 'list'
               ? 'Your calls'
               : view === 'month'
-                ? month.toLocaleDateString('en-US', {
+                ? dateText(month, 'en-US', {
                     month: 'long',
                     ...(month.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
                   })
@@ -222,7 +224,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
                         isToday ? 'text-ink font-semibold' : 'text-ink-3',
                       )}
                     >
-                      {d.date.toLocaleDateString('en-US', { weekday: 'short' })}
+                      {dateText(d.date, 'en-US', { weekday: 'short' })}
                     </span>
                     <span
                       className={cx(
@@ -293,7 +295,7 @@ export function WeekCalendar({ userId }: { userId: string }) {
               .map((d) => (
                 <li key={d.date.toISOString()} className="py-2.5">
                   <div className="text-[12px] text-ink-3 mb-1">
-                    {d.date.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
+                    {dateText(d.date, 'en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
                   </div>
                   {d.calls.map((c) => {
                     const p = c.personId ? people.get(c.personId) : undefined;
@@ -473,7 +475,7 @@ function CallList({
               const key = dayKey(at);
               const first = key !== lastDay;
               lastDay = key;
-              const month = at.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+              const month = dateText(at, 'en-US', { month: 'long', year: 'numeric' });
               const newMonth = month !== lastMonth;
               lastMonth = month;
               const length = callLength(c);
@@ -513,7 +515,7 @@ function CallList({
                               {at.getDate()}
                             </span>
                             <span className="text-[11px] uppercase tracking-wide text-ink-3">
-                              {at.toLocaleDateString('en-US', { weekday: 'short' })}
+                              {dateText(at, 'en-US', { weekday: 'short' })}
                             </span>
                           </span>
                         ))}
@@ -542,7 +544,7 @@ function CallList({
                           className="block truncate text-[12px] tabular text-ink-3 sm:hidden"
                           data-testid="chats-list-time-phone"
                         >
-                          {at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                          {dateText(at, 'en-US', { hour: 'numeric', minute: '2-digit' })}
                           {length && ` · ${length}`}
                         </span>
                       </span>
@@ -555,7 +557,7 @@ function CallList({
                       )}
                       data-testid="chats-list-time"
                     >
-                      {at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                      {dateText(at, 'en-US', { hour: 'numeric', minute: '2-digit' })}
                       {length && <span className="text-ink-3"> · {length}</span>}
                     </div>
                     <div className="flex items-center gap-1">

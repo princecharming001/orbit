@@ -1,10 +1,11 @@
 import type { OutboundStatus, Person, Suggestion } from '@orbit/core';
-import { draftWarmUpComment, STAGE_LABELS, warmUpProgress, warmUpSendStep } from '@orbit/core';
+import { dateText, draftWarmUpComment, STAGE_LABELS, warmUpProgress, warmUpSendStep } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronUp, Copy, ExternalLink, UserRound } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { feedback } from '../db/repo';
+import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import {
   ensureDrafts,
@@ -131,9 +132,13 @@ export function SuggestionCard({
     ) ?? false;
   // a first message: why this person, as their Discover card says it (the same sentence and reasons)
   const recId = s.kind === 'new_outreach' ? (s.payload.recommendationId as string | undefined) : undefined;
+  const everyone = usePeople(recId ? user?.id : undefined);
   const why = useLiveQuery(
-    async () => (recId && person && user ? whyForRecommendation(user, person, recId) : undefined),
-    [recId, person?.id, user?.id],
+    async () =>
+      recId && person && user && everyone
+        ? whyForRecommendation(user, person, recId, new Date(), everyone.byId)
+        : undefined,
+    [recId, person?.id, user?.id, everyone],
   );
   const other = useOther(s.payload.otherPersonId as string | undefined);
   const introducer = useOther(s.payload.introducerId as string | undefined);
@@ -321,7 +326,7 @@ export function SuggestionCard({
     const after = await db.chats.get(s.chatId);
     const next = after?.warmUp?.actions.find((a) => !a.doneAt && !a.skippedAt);
     const day = (iso: string) =>
-      new Date(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      dateText(new Date(iso), 'en-US', { weekday: 'long', month: 'short', day: 'numeric' });
     const nextDue = next ? new Date(next.dueAt) : undefined;
     const when = next
       ? nextDue && nextDue.getTime() > Date.now()
@@ -767,10 +772,11 @@ export function SuggestionCard({
         evidence &&
         quote(
           'intro-evidence',
-          `${introducer?.firstName ?? 'They'} wrote to you both ${new Date(evidence.at).toLocaleDateString(
-            'en-US',
-            { weekday: 'short', month: 'short', day: 'numeric' },
-          )}:`,
+          `${introducer?.firstName ?? 'They'} wrote to you both ${dateText(new Date(evidence.at), 'en-US', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+          })}:`,
           evidence.text,
           2,
         )}
@@ -840,7 +846,7 @@ const WARM_STEP: Record<string, string> = {
   comment_post: 'Comment on one of their posts',
 };
 const shortDay = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  dateText(new Date(iso), 'en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
 /** The first missing line of a draft, as a short label ("One real update since you last spoke"), if any. */
 export function gapLabel(text: string): string | undefined {

@@ -10,6 +10,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../../data/companies';
 import { hasLink, isEmailShape, linkedInLinkProblem } from '../../data/profileInput';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { tieScoreOf } from '../../engine/graph';
 import {
@@ -468,11 +469,8 @@ function MergeDuplicates({
     if (!user) return;
     let live = true;
     void possibleDuplicatesOf(user.id, person.id).then((ps) => live && setLikely(ps));
-    void db.people
-      .where('userId')
-      .equals(user.id)
-      .filter((p) => p.isHuman && p.id !== person.id)
-      .toArray()
+    void allPeople(user.id)
+      .then((all) => all.filter((p) => p.isHuman && p.id !== person.id))
       .then((ps) => live && setEveryone(ps));
     return () => {
       live = false;

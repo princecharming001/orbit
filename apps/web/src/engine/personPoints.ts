@@ -38,6 +38,8 @@ import {
   whyThem,
   withoutRetiredTies,
 } from '@orbit/core';
+import { threadsWith } from '../db/reads';
+import { peopleNow } from '../db/rows';
 import { db } from '../db/schema';
 import { displayTitle, headlineParts } from './headlineParts';
 import { dossierView } from './research';
@@ -63,7 +65,7 @@ export interface PointContext {
   targetCompanies: Pick<TargetCompany, 'organizationId' | 'nameRaw' | 'priority' | 'status'>[];
   /** the student's own experience and interests, from their resume */
   mine: ResumeFacet[];
-  people: Map<string, Person>;
+  people: ReadonlyMap<string, Person>;
   affiliations: Affiliation[];
   facts: PersonFact[];
   edges: Edge[];
@@ -497,10 +499,12 @@ export async function whyForRecommendation(
   person: Person,
   recommendationId: string,
   now = new Date(),
+  /** the student's people when the page has them already */
+  known?: ReadonlyMap<string, Person>,
 ): Promise<WhyReason[]> {
   const rec = await db.recommendations.get(recommendationId);
   if (!rec || rec.personId !== person.id) return [];
-  const ctx = await loadPointContext(user, [person.id], now);
+  const ctx = await loadPointContext(user, [person.id], now, known);
   const hops = rec.bestPath?.hops ?? [];
   const introducer = hops.length >= 2 ? ctx.people.get(hops[0]!.toId) : undefined;
   return whyThem(whySignalsFor(person, rec, { ...ctx, dossier: ctx.dossiers.get(person.id) }, introducer), {
@@ -604,16 +608,24 @@ export function personPoints(
   return [...firsts, ...out.filter((p) => !firsts.includes(p))].slice(0, 7);
 }
 
+/** Up to this many people are read through the indexes; past it one read of the whole table is cheaper. */
+const FEW_PEOPLE = 60;
+
 /** Everything the reasons and points need for a set of people, read once for the whole page. */
 export async function loadPointContext(
   user: PointContext['user'],
   personIds: string[],
   now = new Date(),
   /** the student's people when the caller has them already (Discover's view reads them once) */
-  known?: Person[],
+  known?: readonly Person[] | ReadonlyMap<string, Person>,
 ): Promise<LoadedPointContext> {
   const ids = new Set(personIds);
   const list = [...ids];
+  // one card's person, or a page of them: only the ties and threads they are on, in the order the whole table gives.
+  // Reading every tie and thread of a big network for each card on Drafts was most of what opening it cost
+  const few = list.length > 0 && list.length <= FEW_PEOPLE;
+  const inOrder = <T extends { id: string }>(rows: T[]) =>
+    rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const [
     people,
     affiliations,
@@ -626,13 +638,23 @@ export async function loadPointContext(
     targetCompanies,
     touchpoints,
   ] = await Promise.all([
-    known ?? db.people.where('userId').equals(user.id).toArray(),
+    known ?? peopleNow(user.id).then((x) => x.byId),
     db.affiliations.where('personId').anyOf(list).toArray(),
     db.facts.where('personId').anyOf(list).toArray(),
-    db.edges.where('userId').equals(user.id).toArray().then(withoutRetiredTies),
+    (few
+      ? db.edges
+          .where('personAId')
+          .anyOf(list)
+          .or('personBId')
+          .anyOf(list)
+          .filter((e) => e.userId === user.id)
+          .toArray()
+          .then(inOrder)
+      : db.edges.where('userId').equals(user.id).toArray()
+    ).then(withoutRetiredTies),
     db.dossiers.where('personId').anyOf(list).toArray(),
     db.resumes.where('userId').equals(user.id).toArray(),
-    db.threads.where('userId').equals(user.id).toArray(),
+    few ? threadsWith(user.id, list).then(inOrder) : db.threads.where('userId').equals(user.id).toArray(),
     db.goals.get(user.id),
     db.targetCompanies.where('userId').equals(user.id).toArray(),
     db.touchpoints.where('personId').anyOf(list).toArray(),
@@ -666,7 +688,7 @@ export async function loadPointContext(
     goals: goals ?? undefined,
     targetCompanies,
     mine,
-    people: new Map(people.map((p) => [p.id, p])),
+    people: people instanceof Map ? people : new Map((people as readonly Person[]).map((p) => [p.id, p])),
     affiliations,
     facts: facts.filter((f) => !f.deletedAt),
     edges: edges.filter((e) => ids.has(e.personAId) || ids.has(e.personBId)),

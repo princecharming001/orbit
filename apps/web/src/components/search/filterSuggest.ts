@@ -7,7 +7,7 @@ import type { Person } from '@orbit/core';
 import { suggestCompanies } from '../../data/companies';
 import { INDUSTRY_OPTIONS, LOCATION_OPTIONS, ROLE_OPTIONS } from '../../data/options';
 import { suggestSchools } from '../../data/schools';
-import { db } from '../../db/schema';
+import { allPeople } from '../../db/rows';
 import type { Suggestion } from '../../ui/Suggest';
 
 export type FilterField = 'titles' | 'places' | 'companies' | 'schools' | 'keywords';
@@ -23,11 +23,8 @@ const kept = new Map<string, { at: number; rows: Promise<Person[]> }>();
 function peopleOf(userId: string): Promise<Person[]> {
   const hit = kept.get(userId);
   if (hit && Date.now() - hit.at < KEPT_MS) return hit.rows;
-  const rows = db.people
-    .where('userId')
-    .equals(userId)
-    .filter((p) => !p.hiddenAt)
-    .toArray()
+  const rows = allPeople(userId)
+    .then((all) => all.filter((p) => !p.hiddenAt))
     .catch(() => [] as Person[]);
   kept.set(userId, { at: Date.now(), rows });
   return rows;

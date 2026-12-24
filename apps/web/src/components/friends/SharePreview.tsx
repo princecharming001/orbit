@@ -13,6 +13,7 @@
 import type { Friend, FriendPreviewShare, FriendShare, FriendShareMode, User } from '@orbit/core';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { CLOSENESS_WORDS, markSharedPrivate, previewShares } from '../../engine/friends';
 import { Avatar, Button, Chip, Input, LinkedInMark } from '../../ui';
@@ -206,11 +207,8 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
     setRange(ANY_CLOSENESS);
     setAsked({ q: '', range: ANY_CLOSENESS });
     setState(undefined);
-    void db.people
-      .where('userId')
-      .equals(user.id)
-      .filter((p) => !!p.private)
-      .toArray()
+    void allPeople(user.id)
+      .then((all) => all.filter((p) => !!p.private))
       .then((rows) => {
         if (live) setHidden(rows.map((p) => ({ id: p.id, name: p.displayName })));
       })

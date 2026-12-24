@@ -19,7 +19,7 @@ export function useChatMove({
   byId,
   meetingFor,
 }: {
-  byId: Map<string, Person>;
+  byId: ReadonlyMap<string, Person>;
   meetingFor: (chat: CoffeeChat) => CalendarEvent | undefined;
 }): {
   move: (chat: CoffeeChat, to: ChatStage, sure?: boolean) => Promise<void>;
