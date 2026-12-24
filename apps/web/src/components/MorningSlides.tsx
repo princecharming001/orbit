@@ -20,12 +20,16 @@ import { ArrowDown, ArrowUp, ArrowUpRight, Check, Flame, Minus } from 'lucide-re
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { db } from '../db/schema';
 import { composeDraft } from '../engine/drafts';
+import { type Dropped, type DropReason, dropPerson, undoDrop } from '../engine/dropPerson';
 import type { MorningComing, MorningReply } from '../engine/morningExtras';
 import { MedalBadge, medalTitle } from '../pages/profile/medals';
 import { Avatar, Button, ChannelMark, cx, useToast } from '../ui';
+import { RowMenu } from '../ui/RowMenu';
 import { runApproval } from './approve';
+import { bubbleClass } from './Conversation';
 import { DraftEditor } from './DraftEditor';
 import { PersonNameLink } from './MergePair';
+import { ThreadContext } from './ThreadContext';
 
 const reduced = () =>
   typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -364,6 +368,46 @@ const ago = (iso: string, now = Date.now()) => {
   return d === 1 ? 'yesterday' : `${d} days ago`;
 };
 
+/** Who was dropped from this step, kept while the page is open: moving between steps keeps the Undo. */
+const droppedHere = new Map<string, Dropped>();
+
+/** Someone the student wants nothing more from: one line in place of their card, with the way back. */
+function DroppedRow({
+  name,
+  reason,
+  busy,
+  onUndo,
+}: {
+  name: string;
+  reason?: DropReason;
+  busy: boolean;
+  onUndo?: () => void;
+}) {
+  return (
+    <li
+      className="fade-up flex items-center gap-3 rounded-[16px] border border-line-2 px-3.5 py-2.5 text-[13px]"
+      data-testid="morning-reply"
+      data-phase="dropped"
+    >
+      <span className="min-w-0 flex-1 text-ink-3" role="status">
+        <span className="text-ink-2">{name} is off your pipeline and lists.</span>{' '}
+        {reason === 'selling' ? 'Marked as selling to you.' : 'Orbit won\u2019t bring them up again.'}
+      </span>
+      {onUndo && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onUndo}
+          className="shrink-0 rounded-sm font-medium text-ink-2 hover:text-ink disabled:opacity-50 pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          data-testid="morning-reply-undo"
+        >
+          Undo
+        </button>
+      )}
+    </li>
+  );
+}
+
 /** One person who wrote back: what they said, and the answer Orbit wrote, ready to send or change. */
 function ReplyRow({
   r,
@@ -383,8 +427,10 @@ function ReplyRow({
   const [busy, setBusy] = useState(false);
   const draft = useLiveQuery(() => (draftId ? db.outbound.get(draftId) : undefined), [draftId]);
   const asked = useRef(false);
+  // nothing is written to someone the student is done with, until an Undo brings them back
+  const wanted = !!person && !person.hiddenAt;
   useEffect(() => {
-    if (asked.current) return;
+    if (asked.current || !wanted) return;
     asked.current = true;
     void composeDraft(user, r.personId, 'reply', { channel: r.channel })
       .then((o) => {
@@ -394,7 +440,7 @@ function ReplyRow({
         } else setPhase('none');
       })
       .catch(() => setPhase('none'));
-  }, [user, r.personId, r.channel]);
+  }, [user, r.personId, r.channel, wanted]);
   const first = person?.firstName ?? 'them';
   const approve = async (d: OutboundMessage, body: string, subject?: string) => {
     setBusy(true);
@@ -409,6 +455,34 @@ function ReplyRow({
       setBusy(false);
     }
   };
+  const drop = async (reason: DropReason) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const o = await dropPerson(user, r.personId, reason);
+      if (o.ok) droppedHere.set(r.personId, o.dropped);
+      else toast.push({ text: o.message, tone: 'bad' });
+    } catch {
+      toast.push({ text: 'That did not go through. Try again.', tone: 'bad' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const undo = async (d: Dropped) => {
+    setBusy(true);
+    try {
+      await undoDrop(user, d);
+      droppedHere.delete(r.personId);
+    } catch {
+      toast.push({ text: 'That did not go through. Try again.', tone: 'bad' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (person?.hiddenAt) {
+    const d = droppedHere.get(r.personId);
+    return <DroppedRow name={first} reason={d?.reason} busy={busy} onUndo={d && (() => void undo(d))} />;
+  }
   return (
     <li
       className="mb-pop rounded-[16px] border border-line-2 p-3"
@@ -431,14 +505,44 @@ function ReplyRow({
         <span className="shrink-0 inline-flex items-center gap-1 text-[12px] text-ink-3">
           <ChannelMark channel={r.channel} size={12} /> {ago(r.at)}
         </span>
+        {person && phase !== 'sent' && (
+          <RowMenu
+            className="-ml-1 -mr-1.5"
+            label={`Not interested in ${first}?`}
+            testId="morning-reply-menu"
+            disabled={busy}
+            items={[
+              {
+                label: 'Not interested',
+                title: `Take ${first} off your pipeline and lists. You can undo it`,
+                testId: 'morning-reply-drop',
+                onSelect: () => void drop('not_interested'),
+              },
+              {
+                label: 'A bot or selling to me',
+                title: `Take ${first} off your pipeline and lists, and mark them as selling. You can undo it`,
+                testId: 'morning-reply-selling',
+                onSelect: () => void drop('selling'),
+              },
+            ]}
+          />
+        )}
       </div>
-      {/* what they said, as a chat bubble on their side */}
-      <p
-        className="mt-2 mr-8 rounded-[14px] rounded-tl-[4px] bg-canvas-2 px-3 py-2 text-[13px] leading-snug text-ink-2 line-clamp-4"
-        data-testid="morning-reply-theirs"
-      >
-        {r.snippet || 'Wrote back to you.'}
-      </p>
+      {/* what they said, on the messages before it: a tap opens the conversation, as in the chat and on their page */}
+      <div className="mt-2" data-testid="morning-reply-theirs">
+        <ThreadContext
+          userId={user.id}
+          personId={r.personId}
+          firstName={first}
+          undated
+          clamp
+          fallback={
+            <p className={cx(bubbleClass(false, true), 'w-fit max-w-[86%] text-[13.5px]')}>
+              <span className="line-clamp-4">{r.snippet || 'Wrote back to you.'}</span>
+            </p>
+          }
+        />
+      </div>
       {phase === 'drafting' && (
         <div className="mt-2 ml-8 flex justify-end" data-testid="morning-reply-typing">
           <span className="rounded-[14px] rounded-tr-[4px] bg-accent-soft px-3 h-8 inline-flex items-center gap-2 text-[12px] text-accent">

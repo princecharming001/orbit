@@ -29,18 +29,12 @@ export type RemoveOutcome =
     }
   | { ok: false; message: string };
 
-export async function takeOffPipeline(user: User, chatId: string, now = new Date()): Promise<RemoveOutcome> {
-  let chat = await db.chats.get(chatId);
-  if (!chat || chat.userId !== user.id || chat.stage === 'archived')
-    return { ok: false, message: 'That card is already off your pipeline.' };
-
-  // what would still reach them goes first: a card is not taken off while Orbit goes on writing to them
-  const stopped = chat.warmUp?.auto?.status === 'running';
-  if (stopped) {
-    const r = await stopWarmUp(user, chat.id, now);
-    if (!r.ok) return { ok: false, message: r.message };
-  }
-  const { personId } = chat;
+/** Hold back what is waiting for its time to go to them; one that cannot be stopped is said, not passed over. */
+export async function holdWaiting(
+  user: User,
+  personId: string,
+  now = new Date(),
+): Promise<{ ok: true; held: number } | { ok: false; message: string }> {
   const waiting = await db.outbound
     .where('personId')
     .equals(personId)
@@ -63,6 +57,24 @@ export async function takeOffPipeline(user: User, chatId: string, now = new Date
         };
     }
   }
+  return { ok: true, held };
+}
+
+export async function takeOffPipeline(user: User, chatId: string, now = new Date()): Promise<RemoveOutcome> {
+  let chat = await db.chats.get(chatId);
+  if (!chat || chat.userId !== user.id || chat.stage === 'archived')
+    return { ok: false, message: 'That card is already off your pipeline.' };
+
+  // what would still reach them goes first: a card is not taken off while Orbit goes on writing to them
+  const stopped = chat.warmUp?.auto?.status === 'running';
+  if (stopped) {
+    const r = await stopWarmUp(user, chat.id, now);
+    if (!r.ok) return { ok: false, message: r.message };
+  }
+  const { personId } = chat;
+  const waiting = await holdWaiting(user, personId, now);
+  if (!waiting.ok) return waiting;
+  const { held } = waiting;
 
   // stopping the warm-up moved the chat: Undo goes back to where it stands now
   chat = (await db.chats.get(chatId)) ?? chat;
