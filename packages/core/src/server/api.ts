@@ -1940,3 +1940,28 @@ export interface TextDaysResponse {
   /** people made for texts alone */
   created: number;
 }
+
+/** POST /outreach/split: sorts the people of a mass outreach batch into groups by the student's own words. */
+export interface OutreachSplitRequest {
+  /** `message`: the whole /email or /linkedin message, which may name groups and what each gets; `split`: how to split everyone; `group`: one new group, who belongs in it */
+  use: 'message' | 'split' | 'group';
+  /** the student's words, at most 600 characters */
+  words: string;
+  /** at most 60 */
+  people: OutreachSplitPerson[];
+}
+export interface OutreachSplitPerson {
+  id: string;
+  name: string;
+  title?: string;
+  company?: string;
+  school?: string;
+  headline?: string;
+  connected?: boolean;
+}
+export interface OutreachSplitResponse {
+  /** none when the words name no groups; `say` only when the student said what that group gets */
+  groups: { name: string; say?: string; personIds: string[] }[];
+  /** people the facts could not place; they are in no group above */
+  unsure: string[];
+}

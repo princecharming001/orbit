@@ -65,6 +65,7 @@ import { isMember, membershipRoutes } from './routes/membership.ts';
 import { memoryRoutes } from './routes/memory.ts';
 import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
+import { outreachRoutes } from './routes/outreach.ts';
 import { pathRoutes } from './routes/paths.ts';
 import { replyRoutes } from './routes/replies.ts';
 import { researchRoutes } from './routes/research.ts';
@@ -226,6 +227,7 @@ const ROUTES: Record<string, Route> = {
   ...discoverRoutes,
   ...pathRoutes,
   ...draftRoutes,
+  ...outreachRoutes,
   ...replyRoutes,
   ...inboxRoutes,
   ...calendarRoutes,
