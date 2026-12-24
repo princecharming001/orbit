@@ -743,7 +743,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       });
       await expect(lena.getByRole('link', { name: 'Saved, open' })).toBeVisible();
       expect(api.calls.filter((c) => c.route === '/source/connect').map((c) => c.body)).toEqual([
-        { recommendationId: 'rec_b' },
+        { recommendationId: 'rec_b', background: true },
       ]);
       if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/find-connect.png` });
       // Save sends nothing
