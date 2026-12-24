@@ -1571,7 +1571,10 @@ test.describe('Setup without Google', () => {
     await page.getByTestId('capture-save').click();
     await expect(page).toHaveURL(/\/people\//, { timeout: 15_000 });
     await page.goto('inbox');
-    await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: 'Sarah Lin' })).toBeVisible();
+    // the page was reloaded while Orbit was still reading the note: it is finished at this start
+    await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: 'Sarah Lin' })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByTestId('suggestion-new_outreach').filter({ hasText: 'Sarah Lin' })).toHaveCount(0);
     // a note that only mentions someone goes on their page, but is no meeting: no chat, no thank-you
     await page.goto('notes/new');

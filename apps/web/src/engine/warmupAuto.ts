@@ -49,6 +49,7 @@ import {
   unsentDraftOf,
 } from './brief';
 import { moveChat } from './move';
+import { finishPressed, keepPressed, type Pressed } from './pressed';
 import { freshLinkedinStatus, pushOutbox, serverIdOf } from './serverSync';
 import { retireSuggestions } from './stages';
 import { applyWarmUpRuns } from './warmupMirror';
@@ -421,6 +422,26 @@ export async function goAutoWarmUp(
     if (!pre.ok) return pre;
     return startAutoWarmUp(user, pre.preview, undefined, source, now);
   }
+  // kept until the server has answered, so a page reloaded in the middle still starts it (engine/pressed.ts)
+  const press: Pressed = {
+    kind: 'warmup',
+    id: `warmup:${person.id}`,
+    userId: user.id,
+    at: now.toISOString(),
+    who: person.firstName,
+    personId: person.id,
+    source,
+  };
+  await keepPressed(press);
+  return finishPressed(press, () => askServer(user, person, source, now));
+}
+
+async function askServer(
+  user: User,
+  person: Person,
+  source: CoffeeChat['source'],
+  now: Date,
+): Promise<StartOutcome> {
   // how it ends (a request, or a message to someone they can already write to) and the words that go with the
   // request: written here from templates, sent with the press, which approves them
   const needsRequest = await personNeedsRequest(person.id);

@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
 import { resetSearchSetsForTests } from '../../engine/networkSearch';
+import { setLlmClientFactoryForTests } from '../../integrations/anthropic';
 import { clearPrefs, writePrefs } from '../../integrations/prefs';
 import { createChatEngine } from '../agent';
 import { makeChatClient, setChatClientFactoryForTests } from '../agent/client';
@@ -29,6 +30,16 @@ import { makeCtx, NOW } from './helpers';
 /** The owner's message, as typed: a slipped letter and a stray quote included. */
 const ASK =
   "draft linkedin messagqes to people in my network who would be best to talk to land me a 2028 ib internship'";
+
+/** Writes nothing, at once: every draft keeps its template words. */
+const noWriter = () =>
+  ({
+    messages: {
+      parse: async () => {
+        throw new Error('no writer in this test');
+      },
+    },
+  }) as never;
 
 describe('reading a draft ask', () => {
   it('the screenshot ask: LinkedIn, the people in investment banking, no count, nothing the student did not say', () => {
@@ -385,10 +396,13 @@ describe('with the model: the same answer, and no way to show a search for a dra
     writePrefs({ anthropicApiKey: 'sk-ant-test' });
     fake = scriptedFetch();
     setChatClientFactoryForTests((key) => makeChatClient(key, { fetch: fake.fetch, maxRetries: 0 }));
+    // the drafts are written from templates: the real service is never asked (its retries took seconds a draft)
+    setLlmClientFactoryForTests(noWriter);
     engine = createChatEngine({ registry, execute, user: () => user, now: () => NOW });
   }, 90_000);
   afterAll(async () => {
     setChatClientFactoryForTests(undefined);
+    setLlmClientFactoryForTests(undefined);
     await clearPrefs();
   });
 

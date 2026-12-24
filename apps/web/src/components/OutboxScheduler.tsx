@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { db } from '../db/schema';
+import { resumePressed } from '../engine/pressed';
 import { resumeApprovals, sendDueQueued } from '../engine/send';
 import { useSession } from '../state/session';
 import { useToast } from '../ui';
@@ -21,6 +22,8 @@ export function OutboxScheduler() {
     let stopped = false;
     // an email whose approval was still on its way when Orbit was closed
     if (userRef.current) void resumeApprovals(userRef.current).catch(() => undefined);
+    // a note or a warm-up pressed just before the page went away
+    if (userRef.current) void resumePressed(userRef.current).catch(() => undefined);
     const tick = async () => {
       const u = userRef.current;
       if (!u || stopped) return;
