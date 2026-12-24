@@ -132,6 +132,8 @@ export function DeckLayer({
   step,
   onBackdrop,
   swipe,
+  fit,
+  className,
   children,
 }: {
   deckRef: RefObject<HTMLElement | null>;
@@ -143,6 +145,9 @@ export function DeckLayer({
   step?: string;
   onBackdrop: () => void;
   swipe: ReturnType<typeof useDeckSwipe>;
+  /** as tall as its card, no taller (the Prep deck): no empty band under a short card */
+  fit?: boolean;
+  className?: string;
   children: ReactNode;
 }) {
   // on the body, so a page's own transforms (an animation on a card) never pin the layer to that card instead of the
@@ -166,8 +171,10 @@ export function DeckLayer({
         tabIndex={-1}
         className={cx(
           'relative flex flex-col bg-canvas border border-line shadow-[0_32px_80px_-24px_rgba(0,0,0,0.45)] sheet-in focus:outline-none',
-          'w-full min-h-[min(560px,calc(100dvh-28px))] max-h-[calc(100dvh-28px)] rounded-t-[24px] pb-[env(safe-area-inset-bottom)]',
-          'md:w-[560px] md:min-h-[min(500px,calc(100dvh-48px))] md:max-h-[min(780px,calc(100dvh-48px))] md:rounded-[24px] md:pb-0',
+          'w-full max-h-[calc(100dvh-28px)] rounded-t-[24px] pb-[env(safe-area-inset-bottom)]',
+          'md:w-[560px] md:max-h-[min(780px,calc(100dvh-48px))] md:rounded-[24px] md:pb-0',
+          !fit && 'min-h-[min(560px,calc(100dvh-28px))] md:min-h-[min(500px,calc(100dvh-48px))]',
+          className,
         )}
         data-testid={testId}
         data-step={step}

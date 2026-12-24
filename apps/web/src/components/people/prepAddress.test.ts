@@ -6,8 +6,8 @@ describe('Prep in the address (audit F-13)', () => {
     expect(withPrep('', 'p_ethan', 'questions')).toBe('?prep=p_ethan&step=questions');
     expect(withPrep('?view=list&q=ma', 'p_ethan')).toBe('?view=list&q=ma&prep=p_ethan');
     // turning to another card changes the step and nothing else
-    expect(withPrep('?view=list&prep=p_ethan&step=who', 'p_ethan', 'openers')).toBe(
-      '?view=list&prep=p_ethan&step=openers',
+    expect(withPrep('?view=list&prep=p_ethan&step=who', 'p_ethan', 'intro')).toBe(
+      '?view=list&prep=p_ethan&step=intro',
     );
   });
 
@@ -27,6 +27,9 @@ describe('Prep in the address (audit F-13)', () => {
     for (const k of PREP_STEPS) expect(stepFromAddress(k)).toBe(k);
     expect(stepFromAddress('questions')).toBe('questions');
     expect(stepFromAddress('nonsense')).toBeUndefined();
+    // a card an older deck had lands on the card that holds it now
+    expect(stepFromAddress('openers')).toBe('questions');
+    expect(stepFromAddress('lately')).toBe('who');
     expect(stepFromAddress(null)).toBeUndefined();
   });
 });

@@ -3,25 +3,15 @@
  * `?prep=1` on that person's own page, and the card it is showing is `&step=<card>` ("questions", "openers"), so a
  * reload, Back and a copied link land on the same card instead of on the page with the deck gone.
  */
-import type { PrepCardKind } from '../../engine/prepDeck';
+import { PREP_RENAMED, type PrepCardKind } from '../../engine/prepDeck';
 
 /** The cards a deck can be on, as the address spells them. */
-export const PREP_STEPS: readonly PrepCardKind[] = [
-  'call',
-  'who',
-  'lately',
-  'shared',
-  'left_off',
-  'intro',
-  'openers',
-  'questions',
-  'careful',
-  'after',
-];
+export const PREP_STEPS: readonly PrepCardKind[] = ['call', 'who', 'left_off', 'intro', 'questions', 'after'];
 
 /** The card an address names, when it names one the deck has. */
 export function stepFromAddress(value: string | null | undefined): PrepCardKind | undefined {
-  return PREP_STEPS.find((k) => k === value);
+  // a card an older deck had ("openers") lands on the card that holds it now
+  return PREP_STEPS.find((k) => k === value) ?? (value ? PREP_RENAMED[value] : undefined);
 }
 
 /** This search with the deck open for `personId` (`1` is "this page's person"), on `step` when there is one. */

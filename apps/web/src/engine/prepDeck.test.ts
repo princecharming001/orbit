@@ -1,7 +1,7 @@
 import type { Affiliation } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import type { PrepPlan } from './prep';
-import { buildPrepDeck, type PrepDeckInput } from './prepDeck';
+import { buildPrepDeck, countdown, messageGist, type PrepCard, type PrepDeckInput } from './prepDeck';
 import type { DossierView } from './research';
 
 const NOW = new Date('2026-10-25T15:00:00Z');
@@ -13,7 +13,10 @@ const plan: PrepPlan = {
   intro: "I'm Ravi, a junior at Michigan studying Computer Science.",
   logistics: { when: 'Tuesday, Oct 27, 3:00 PM', link: 'https://meet.google.com/abc' },
   logisticsTips: ['Join two minutes early.'],
-  research: [{ label: 'Their LinkedIn', url: 'https://www.linkedin.com/in/dana' }],
+  research: [
+    { label: "Read Dana's LinkedIn profile and recent posts", url: 'https://www.linkedin.com/in/dana' },
+    { label: 'Open with your shared University of Michigan connection' },
+  ],
   questions: ['What drew you to Stripe?', 'What does a good intern do in week one?'],
   closing: "Is there anyone else you'd suggest I talk to?",
   followUps: ['Send a thank-you within a day.'],
@@ -50,51 +53,74 @@ const base = (over: Partial<PrepDeckInput> = {}): PrepDeckInput => ({
 });
 
 const kinds = (d: ReturnType<typeof buildPrepDeck>) => d.cards.map((c) => c.kind);
-const allText = (d: ReturnType<typeof buildPrepDeck>) =>
-  d.cards
-    .flatMap((c) => [
-      c.title,
-      c.lead ?? '',
-      ...c.lines.map((l) => `${l.label ?? ''} ${l.text} ${l.detail ?? ''}`),
-    ])
-    .concat(d.cards.flatMap((c) => c.more?.lines.map((l) => l.text) ?? []))
-    .join('\n');
+const card = <K extends PrepCard['kind']>(d: ReturnType<typeof buildPrepDeck>, k: K) =>
+  d.cards.find((c) => c.kind === k) as Extract<PrepCard, { kind: K }>;
 
 describe('the Prep deck', () => {
-  it('always has the cover, who they are, lately, the intro, questions and after the call, in the order of a call', () => {
+  it('is six cards at most, in the order of a call, and leaves out a card with nothing of its own', () => {
     const d = buildPrepDeck(base());
-    expect(kinds(d)).toEqual([
-      'call',
-      'who',
-      'lately',
-      'shared',
-      'intro',
-      'openers',
-      'questions',
-      'careful',
-      'after',
-    ]);
+    // no path, no messages: no story and no thread; the cover, the intro, the game plan and after the call stay
+    expect(kinds(d)).toEqual(['call', 'intro', 'questions', 'after']);
     expect(d.start).toBe(0);
-    expect(d.cards[0]!.lead).toBe('Tuesday, Oct 27, 3:00 PM');
-    expect(d.cards[0]!.lines.map((l) => l.label)).toEqual(['Your goal', 'Your one ask']);
+    const full = buildPrepDeck(
+      base({
+        affiliations: [aff({ title: 'Engineer', startDate: '2024-07', isCurrent: true })],
+        messages: [{ at: '2026-10-20T10:00:00Z', mine: false, text: 'Sounds good, talk Tuesday.' }],
+      }),
+    );
+    expect(kinds(full)).toEqual(['call', 'who', 'left_off', 'intro', 'questions', 'after']);
   });
 
-  it('leaves out a card with nothing to say, and says what to do when there is no research', () => {
-    const d = buildPrepDeck(base({ plan: { ...plan, research: [], logisticsTips: [] } }));
-    expect(kinds(d)).not.toContain('openers');
-    expect(kinds(d)).not.toContain('careful');
-    expect(kinds(d)).not.toContain('left_off');
-    expect(d.cards.find((c) => c.kind === 'lately')!.lead).toMatch(/Deep research on their About tab/);
+  it('the cover: when for you and for them, how soon, the join link, the ask, and the common ground as chips', () => {
+    const d = buildPrepDeck(
+      base({
+        user: { school: 'University of Michigan', timezone: 'America/New_York' },
+        event: {
+          startAt: '2026-10-27T19:00:00Z',
+          endAt: '2026-10-27T19:30:00Z',
+          conferenceUrl: 'https://meet.google.com/abc',
+        },
+        affiliations: [
+          aff({ title: 'Software Engineer', nameRaw: 'Stripe', startDate: '2024-07', isCurrent: true }),
+        ],
+        mutuals: [{ personId: 'k', name: 'Kenji Ito', phrase: 'worked with Dana' }],
+      }),
+    );
+    const c = card(d, 'call');
+    expect(c).toMatchObject({
+      title: 'Dana Lee',
+      day: 'Tuesday, Oct 27',
+      time: '3:00 PM',
+      minutes: 30,
+      countdown: 'in 2 days',
+      theirTime: '12:00 PM for Dana',
+      join: 'https://meet.google.com/abc',
+      role: 'Software Engineer',
+      org: { name: 'Stripe' },
+      tenure: '2 yrs 4 mos in',
+      ask: plan.ask,
+    });
+    expect(c.chips.map((x) => x.text)).toEqual(['University of Michigan alum', '1 mutual knows them']);
+    // the homework is one row of small links; the opener waits on the game plan
+    expect(c.links).toEqual([{ label: 'LinkedIn', href: 'https://www.linkedin.com/in/dana' }]);
   });
 
-  it('who they are: the last three roles, current first, with their dates, and the school marked as yours', () => {
+  it('says how soon in words a student reads at a glance', () => {
+    const now = new Date('2026-10-25T15:00:00Z');
+    expect(countdown('2026-10-25T15:20:00Z', undefined, now)).toBe('in 20 min');
+    expect(countdown('2026-10-25T18:00:00Z', undefined, now)).toBe('in 3 hrs');
+    expect(countdown('2026-10-26T15:00:00Z', undefined, now)).toBe('tomorrow');
+    expect(countdown('2026-10-25T14:50:00Z', '2026-10-25T15:20:00Z', now)).toBe('now');
+    expect(countdown('2026-10-25T14:00:00Z', '2026-10-25T14:30:00Z', now)).toBe('ended');
+  });
+
+  it('their story: the path current first with how long, the shared school and employer marked, the mutuals', () => {
     const d = buildPrepDeck(
       base({
         affiliations: [
           aff({ title: 'Intern', nameRaw: 'Lazard', startDate: '2022-06', endDate: '2022-08' }),
           aff({ title: 'Software Engineer', nameRaw: 'Stripe', startDate: '2024-07', isCurrent: true }),
           aff({ title: 'Analyst', nameRaw: 'Evercore', startDate: '2023-01', endDate: '2024-06' }),
-          aff({ title: 'Tutor', nameRaw: 'Kumon', startDate: '2019-01', endDate: '2020-01' }),
           aff({
             kind: 'education',
             nameRaw: 'University of Michigan',
@@ -102,27 +128,35 @@ describe('the Prep deck', () => {
             field: 'Computer Science',
           }),
         ],
+        mine: { orgs: ['Evercore'] },
+        mutuals: [{ personId: 'k', name: 'Kenji Ito', phrase: 'worked with Dana (2022 to 2025)' }],
       }),
     );
-    const who = d.cards.find((c) => c.kind === 'who')!;
-    expect(who.lines.map((l) => l.text)).toEqual([
-      'Software Engineer, Stripe',
-      'Analyst, Evercore',
-      'Intern, Lazard',
+    const who = card(d, 'who');
+    expect(who.title).toBe("Dana's story");
+    expect(who.roles.map((r) => [r.org, r.now, r.mine])).toEqual([
+      ['Stripe', true, false],
+      ['Evercore', false, true],
+      ['Lazard', false, false],
     ]);
-    expect(who.lines[0]).toMatchObject({ label: 'Now', detail: 'Jul 2024 to Present' });
-    expect(who.lines[1]!.detail).toBe('Jan 2023 to Jun 2024');
-    expect(who.more?.lines[0]).toMatchObject({
-      text: 'University of Michigan · BS, Computer Science',
-      label: 'You went here too',
+    expect(who.roles[1]).toMatchObject({ dates: 'Jan 2023 to Jun 2024', length: '1 yr 6 mos' });
+    expect(who.schools[0]).toMatchObject({
+      name: 'University of Michigan',
+      detail: 'BS, Computer Science',
+      mine: true,
     });
+    expect(who.mutuals[0]!.name).toBe('Kenji Ito');
+    expect(card(d, 'call').chips.map((c) => c.text)).toContain('You both worked at Evercore');
   });
 
-  it('lately, shared and openers come from the brief with their sources; a partly supported opener never shows', () => {
+  it('lately and common ground come from the brief with their sources; what the path marks is not said twice', () => {
     const brief = {
       who: 'A payments engineer who writes about reliability.',
       recently: [{ text: 'Spoke at a payments meetup.', sources: [2], date: 'Sep 2026' }],
-      inCommon: [{ text: 'Both did FIRST Robotics.', sources: [3] }],
+      inCommon: [
+        { text: 'Both did FIRST Robotics.', sources: [3] },
+        { text: 'Both went to University of Michigan.', sources: [3] },
+      ],
       openers: [
         { text: 'Your meetup talk on retries', sources: [2], support: 'full' },
         { text: 'Your move to the risk team', sources: [4], support: 'partial' },
@@ -132,22 +166,25 @@ describe('the Prep deck', () => {
       sources: [{ n: 2, url: 'https://example.com/talk' }],
     } as unknown as DossierView;
     const d = buildPrepDeck(base({ brief }));
-    expect(d.cards.find((c) => c.kind === 'lately')!.lines[0]).toMatchObject({
-      sources: [2],
-      label: 'Sep 2026',
-    });
-    expect(d.cards.find((c) => c.kind === 'shared')!.lines.map((l) => l.text)).toEqual([
-      'Both did FIRST Robotics.',
-      'You both went to University of Michigan.',
-    ]);
-    const openers = d.cards.find((c) => c.kind === 'openers')!.lines.map((l) => l.text);
-    expect(openers).toContain('“Your meetup talk on retries”');
-    expect(openers.join(' ')).not.toMatch(/risk team/);
-    expect(d.cards.find((c) => c.kind === 'careful')!.lines[0]).toMatchObject({ sources: [5] });
+    const who = card(d, 'who');
+    expect(who.summary?.text).toMatch(/payments engineer/);
+    expect(who.lately[0]).toMatchObject({ sources: [2], label: 'Sep 2026' });
+    expect(who.inCommon.map((l) => l.text)).toEqual(['Both did FIRST Robotics.']);
+    const game = card(d, 'questions');
+    expect(game.openers.map((o) => o.text)).toEqual(['Your meetup talk on retries']);
+    expect(game.avoid[0]).toMatchObject({ sources: [5] });
     expect(d.sources).toHaveLength(1);
   });
 
-  it('lately also says a job change and links their latest posts, newest first, without reading anything new', () => {
+  it('with no brief, the game plan opens with the common ground and asks the questions, closing with the referral', () => {
+    const game = card(buildPrepDeck(base()), 'questions');
+    expect(game.openers.map((o) => o.text)).toEqual(['Your shared University of Michigan connection']);
+    expect(game.questions).toEqual(plan.questions);
+    expect(game.close).toBe(plan.closing);
+    expect(game.avoid).toEqual([]);
+  });
+
+  it('a job change and their latest posts, newest first, without reading anything new', () => {
     const d = buildPrepDeck(
       base({
         jobChange: {
@@ -159,48 +196,32 @@ describe('the Prep deck', () => {
         posts: [{ id: '7001', at: '2026-09-01' }, { id: '7003', at: '2026-10-20' }, { id: '7002' }],
       }),
     );
-    const lately = d.cards.find((c) => c.kind === 'lately')!;
-    expect(lately.lines[0]).toMatchObject({
+    const who = card(d, 'who');
+    expect(who.lately[0]).toMatchObject({
       label: 'Aug 2026',
       text: 'Moved to Stripe as Software Engineer, from Plaid.',
     });
-    expect(lately.more?.lines.map((l) => l.text)).toEqual(['Posted 2026-10-20', 'Posted 2026-09-01']);
-    expect(lately.more?.lines[0]?.href).toBe('https://www.linkedin.com/feed/update/urn:li:activity:7003/');
+    expect(who.posts.map((l) => l.text)).toEqual(['Posted 2026-10-20', 'Posted 2026-09-01']);
+    expect(who.posts[0]?.href).toBe('https://www.linkedin.com/feed/update/urn:li:activity:7003/');
   });
 
-  it('what you share names past employers in common and the mutuals who know them best', () => {
+  it('where you left off quotes the messages, oldest first, each once, and says when they last wrote', () => {
     const d = buildPrepDeck(
       base({
-        person: { firstName: 'Dana', displayName: 'Dana Lee' },
-        affiliations: [aff({ nameRaw: 'Evercore', startDate: '2023-01' })],
-        mine: { orgs: ['evercore'] },
-        mutuals: [
-          { personId: 'k', name: 'Kenji Ito', phrase: 'worked with Dana (2022 to 2025)' },
-          { personId: 'm', name: 'Mia Chen', phrase: 'comments on her posts' },
-          { personId: 'n', name: 'Noah Kim', phrase: 'connected' },
-          { personId: 'o', name: 'Omar Haddad', phrase: 'connected' },
+        messages: [
+          {
+            at: '2026-10-20T10:00:00Z',
+            mine: false,
+            text: 'Hi Ravi,\n\nTuesday at 3 works. Talk then.\n\nDana',
+          },
+          {
+            at: '2026-10-19T10:00:00Z',
+            mine: true,
+            text: 'Hi Dana, would Tuesday work for a quick chat?\n\nThanks,\nRavi',
+          },
+          { at: '2026-10-19T10:01:00Z', mine: true, text: 'Hi Dana, would Tuesday work for a quick chat?' },
         ],
-      }),
-    );
-    const shared = d.cards.find((c) => c.kind === 'shared')!;
-    expect(shared.lines[0]!.text).toBe('You both worked at Evercore.');
-    expect(shared.lines.filter((l) => l.label === 'Mutual')).toHaveLength(3);
-    expect(shared.lines[1]).toMatchObject({
-      personId: 'k',
-      text: 'Kenji Ito worked with Dana (2022 to 2025)',
-    });
-  });
-
-  it('where you left off: the last three things once each, what you owe them and what they told you', () => {
-    const d = buildPrepDeck(
-      base({
-        timeline: [
-          { at: '2026-10-20', text: 'Email: Coffee next week?' },
-          { at: '2026-10-19', text: 'Email: Coffee next week?' },
-          { at: '2026-10-10', text: 'Met at the career fair' },
-          { at: '2026-10-01', text: 'Connected on LinkedIn' },
-          { at: '2026-09-01', text: 'Older thing' },
-        ],
+        timeline: [{ at: '2026-10-19', text: 'Email to Dana: Coffee?' }],
         openItems: [{ text: 'Send her your resume' }],
         facts: [
           { type: 'advice', text: 'Apply early, the payments team fills by November.' },
@@ -208,39 +229,74 @@ describe('the Prep deck', () => {
         ],
       }),
     );
-    const left = d.cards.find((c) => c.kind === 'left_off')!;
-    expect(left.lines.map((l) => l.text)).toEqual([
-      'Email: Coffee next week?',
-      'Met at the career fair',
-      'Connected on LinkedIn',
-      'Send her your resume',
-      'Apply early, the payments team fills by November.',
+    const left = card(d, 'left_off');
+    expect(left.thread.map((m) => [m.mine, m.text])).toEqual([
+      [true, 'would Tuesday work for a quick chat?'],
+      [false, 'Tuesday at 3 works. Talk then.'],
     ]);
-    expect(left.lines[3]!.label).toBe('You owe them');
+    expect(left.lastHeard).toBe('5 days ago');
+    expect(left.owe).toEqual(['Send her your resume']);
+    expect(left.told).toEqual([
+      { label: 'Their advice', text: 'Apply early, the payments team fills by November.' },
+    ]);
+  });
+
+  it('with no messages, the other things that happened, each once: three emails with one subject are one line', () => {
+    const d = buildPrepDeck(
+      base({
+        timeline: [
+          { at: '2026-10-02', text: 'Email to Dana: Re: Coffee next week?' },
+          { at: '2026-10-02', text: 'Email from Dana: Re: Coffee next week?' },
+          { at: '2026-09-25', text: 'Email to Dana: Coffee next week?' },
+          { at: '2026-09-01', text: 'Connected on LinkedIn' },
+        ],
+      }),
+    );
+    expect(card(d, 'left_off').thread.map((m) => m.text)).toEqual([
+      'Connected on LinkedIn',
+      'Email to Dana: Re: Coffee next week?',
+    ]);
+  });
+
+  it('a message is its gist: no greeting, no sign-off, at most a few sentences', () => {
+    expect(messageGist('Hi Alex, Thanks for the note. Good luck with the search. Caleb')).toBe(
+      'Thanks for the note. Good luck with the search.',
+    );
+    expect(messageGist('Hey Sam,\n\nSure, Thursday works.\n\nBest,\nMaya')).toBe('Sure, Thursday works.');
+    expect(messageGist('word '.repeat(80)).length).toBeLessThanOrEqual(181);
+  });
+
+  it('the intro says how long it takes out loud', () => {
+    const intro = card(buildPrepDeck(base()), 'intro');
+    expect(intro.words).toBe(9);
+    expect(intro.seconds).toBe(4);
   });
 
   it('opens on After the call once the chat happened or its time has passed', () => {
-    expect(buildPrepDeck(base({ chat: { stage: 'completed', completedAt: '2026-10-24' } })).start).toBe(8);
-    expect(
-      buildPrepDeck(base({ event: { startAt: '2026-10-25T13:00:00Z', endAt: '2026-10-25T13:30:00Z' } }))
-        .start,
-    ).toBe(8);
+    const last = (d: ReturnType<typeof buildPrepDeck>) => d.cards.length - 1;
+    const done = buildPrepDeck(base({ chat: { stage: 'completed', completedAt: '2026-10-24' } }));
+    expect(done.start).toBe(last(done));
+    // after the chat the last card is After the call; before it, You're ready (with the join link)
+    expect(card(done, 'after')).toMatchObject({ title: 'After the call', happened: true });
+    expect(card(buildPrepDeck(base()), 'after')).toMatchObject({ title: "You're ready", happened: false });
+    const ended = buildPrepDeck(
+      base({ event: { startAt: '2026-10-25T13:00:00Z', endAt: '2026-10-25T13:30:00Z' } }),
+    );
+    expect(ended.start).toBe(last(ended));
     expect(
       buildPrepDeck(base({ event: { startAt: '2026-10-26T13:00:00Z', endAt: '2026-10-26T13:30:00Z' } }))
         .start,
     ).toBe(0);
   });
 
-  it('a person marked do not contact says so; no line anywhere has an em or en dash', () => {
+  it('a person marked do not contact is a warning on the cover; no line anywhere has an em or en dash', () => {
     const d = buildPrepDeck(
       base({
         person: { firstName: 'Dana', displayName: 'Dana Lee', doNotContact: true },
         affiliations: [aff({ title: 'Engineer', startDate: '2021-03', endDate: '2023-04' })],
       }),
     );
-    expect(d.cards.find((c) => c.kind === 'careful')!.lines[0]!.text).toBe(
-      'You marked Dana as do not contact.',
-    );
-    expect(allText(d)).not.toMatch(/[–—]/);
+    expect(card(d, 'call').chips[0]).toEqual({ text: 'You marked Dana do not contact', tone: 'warn' });
+    expect(JSON.stringify(d.cards)).not.toMatch(/[–—]/);
   });
 });

@@ -110,11 +110,12 @@ test.describe('Research', () => {
     // Go deeper upgrades the same brief: not another one of the month's
     await expect(debrief.getByTestId('research-allowance')).toHaveText('Research · 14 left this month');
 
-    // the Prep deck shows what they did lately and the openers, with their sources (an old Prep link opens it)
+    // the Prep deck shows what they did lately on their story, and the openers on the game plan, with their sources (an
+    // old Prep link opens it)
     await page.goto('people/p5?tab=prep');
-    const lately = await prepDeckTo(page, 'lately');
-    await expect(lately).toContainText('new-grad program');
-    const openers = await prepDeckTo(page, 'openers');
+    const lately = await prepDeckTo(page, 'who');
+    await expect(lately.getByTestId('prep-lately')).toContainText('new-grad program');
+    const openers = await prepDeckTo(page, 'questions');
     await expect(openers).toContainText('new grads should ship in week one');
     // the research policy line is not repeated under the prep cards
     await expect(openers).not.toContainText('Public professional sources only');
