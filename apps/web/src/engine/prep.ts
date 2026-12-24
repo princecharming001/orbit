@@ -212,6 +212,18 @@ export function personSummary(args: {
           ? `You've been in touch ${n} in the last three months.`
           : `You've written to ${first} ${n} in the last three months.`,
       );
+  } else if (person.contact?.lastAt && person.contact.state !== 'none' && person.contact.via !== 'request') {
+    // further back than the messages kept here (plan 48)
+    const when = sayWhen(person.contact.lastAt, now, tz);
+    parts.push(
+      person.contact.state === 'reached_out'
+        ? `You last wrote to ${first} ${when}.`
+        : person.contact.state === 'they_wrote'
+          ? `${first} last wrote to you ${when}.`
+          : person.contact.via === 'meeting'
+            ? `You last met ${when}.`
+            : `You were last in touch ${when}.`,
+    );
   } else if (connected)
     parts.push(
       `You're connected on LinkedIn (since ${new Date(connected.occurredAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: tz })}) but haven't talked yet.`,

@@ -57,6 +57,21 @@ async function show(people: Person[]) {
 }
 
 describe('hidden people in the list', () => {
+  it('an empty profile says so, with what is missing on hover', async () => {
+    await show([
+      person('e', 'Bare Shell', {
+        hiddenAt: at,
+        hiddenReason: 'empty_profile',
+        linkedinProfile: { verdict: 'empty', signs: ['no_headline', 'no_photo', 'no_role'], at },
+      }),
+    ]);
+    const chip = [...host.querySelectorAll('table tbody tr [title]')].find(
+      (x) => x.textContent === 'Empty profile',
+    );
+    expect(chip?.getAttribute('title')).toBe('No headline, no photo');
+    expect(host.querySelector('[data-testid="list-bring-back"]')).toBeTruthy();
+  });
+
   it('a marketer says so; someone hidden by hand, and someone not hidden, do not', async () => {
     await show([
       person('m', 'Grow Fast', { hiddenAt: at, hiddenReason: 'marketer' }),

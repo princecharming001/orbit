@@ -11,6 +11,7 @@
  * run.ts loads the student's context and their warm contacts once per search.
  */
 // a relative path: the browser also compiles this file, outside the server's @orbit/core mapping
+import type { ContactState } from '../../../../packages/core/src/scoring/contact.ts';
 import { isPlaceholderCompany, normalizeCompany } from '../../../../packages/core/src/text/normalize.ts';
 import { norm, normOrg } from '../research/guards';
 import type { Candidate } from './search';
@@ -406,7 +407,7 @@ function recentGrad(text: string, year: number): boolean {
 export interface WarmthInput {
   student: StudentContext;
   /** the person when Orbit already knows them, with their tie score */
-  known?: { personId: string; score?: number } | null;
+  known?: { personId: string; score?: number; contact?: ContactState } | null;
   /** the student's warm contacts (score >= WARM_SCORE), best first */
   warm: WarmContact[];
   /** the candidate's company domains (their email, their page, the ask's domains), for contacts by email domain */
@@ -448,7 +449,10 @@ export function warmthOf(c: Candidate, input: WarmthInput): Warmth {
 
   // 1. already in the student's world: someone they really know (a request waiting or a warm-up is not)
   if (known && (known.score ?? 0) >= KNOWN_SCORE && knows(known.personId))
-    return { tier: 1, why: `You've talked with ${name} before` };
+    return {
+      tier: 1,
+      why: known.contact === 'talked' ? `You've talked with ${name} before` : `You know ${name}`,
+    };
 
   // 2. one hop: a warm contact at the same company or school, by org name or by work email domain
   const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));

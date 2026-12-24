@@ -214,6 +214,7 @@ describe('the foot of About', () => {
       'Edit details',
       'Merge duplicates',
       'Hide from my lists',
+      'I’ve talked to them',
       'Selling to me',
       'Remove',
     ]);
@@ -261,6 +262,46 @@ describe('the foot of About', () => {
     await click(q('person-show-again'));
     await until(async () => !(await db.people.get('lena'))!.hiddenAt, 'Lena to be shown again');
     await until(() => !q('person-hidden'), 'the Hidden mark to go');
+  });
+
+  it('someone set aside for an empty profile says what is missing, and Show again brings them back', async () => {
+    await mount();
+    await act(async () => {
+      await db.people.update('lena', {
+        hiddenAt: '2026-12-23T00:00:00.000Z',
+        hiddenReason: 'empty_profile',
+        linkedinProfile: {
+          verdict: 'thin',
+          signs: ['no_about', 'no_photo'],
+          at: '2026-12-23T00:00:00.000Z',
+        },
+      });
+    });
+    await until(() => !!q('person-hidden-why'), 'the reason');
+    expect(q('person-hidden-why')!.textContent).toBe('Empty LinkedIn profile: nothing under About, no photo');
+    await click(q('person-show-again'));
+    await until(async () => !(await db.people.get('lena'))!.hiddenAt, 'Lena to be shown again');
+  });
+
+  it('I’ve talked to them is kept with Undo, and the menu then offers the way back', async () => {
+    await db.people.update('lena', { contact: { state: 'reached_out', lastAt: '2026-10-03T00:00:00.000Z' } });
+    await mount();
+    await openMenu();
+    await click(q('person-mark-talked'));
+    await until(async () => (await db.people.get('lena'))?.contactMark?.verdict === 'talked', 'the mark');
+    expect(toastText()).toContain('You’ve talked to Lena.');
+    await openMenu();
+    expect(q('person-mark-talked')).toBeNull();
+    // back to what Orbit sees by itself, not a second mark
+    await click(q('person-mark-not-talked'));
+    await until(async () => !(await db.people.get('lena'))?.contactMark, 'the mark to go');
+    // the newer of the two toasts on screen
+    const undo = [...q('toasts')!.querySelectorAll('button')].filter((b) => b.textContent?.trim() === 'Undo');
+    await click(undo.at(-1));
+    await until(
+      async () => (await db.people.get('lena'))?.contactMark?.verdict === 'talked',
+      'the mark back',
+    );
   });
 
   it('Selling to me keeps them out of suggestions and says so', async () => {

@@ -39,6 +39,7 @@ import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
 import { db } from '../../../db/schema';
 import { isMessageSuggestion } from '../../../engine/brief';
+import { contactOf } from '../../../engine/contact';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { mailAddress } from '../../../engine/mailAddress';
@@ -343,8 +344,15 @@ function Summary({ env }: { env: ResultEnvelope }) {
 
 // ---------- person ----------
 
+/** What the last touch was, when it only went one way. */
+const LAST_WORDS: Record<string, string> = {
+  reached_out: 'You wrote',
+  they_wrote: 'They wrote',
+  group: 'In a group',
+};
+
 function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; actions: CardActions }) {
-  const { person, chat, facts, lastTouch, stageLabel, questions, summary, timeline, connections, notes } = r;
+  const { person, chat, facts, stageLabel, questions, summary, timeline, connections, notes } = r;
   const stage = chat ? STAGE_LABELS[chat.stage] : stageLabel;
   // the same words as the People list and the person page: a last touch only when one was logged, else the warm-up
   // step that was done, else the day they connected on LinkedIn (never "last contact" from a connect date, NU-13)
@@ -354,12 +362,15 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
   const when: [string, string] = r.nextMeeting
     ? ['Meeting', r.nextMeeting]
     : touched
-      ? ['Last talked', relDate(touched)]
+      ? [
+          LAST_WORDS[contactOf(person, chat ?? undefined).state ?? 'talked'] ?? 'Last talked',
+          relDate(touched),
+        ]
       : step
         ? [step.words, relDate(step.at)]
         : connected
           ? ['LinkedIn', connected]
-          : ['Last talked', lastTouch ?? 'Not yet'];
+          : ['Last talked', 'Not yet'];
   const where: [string, string] | undefined = person.school
     ? ['School', person.school]
     : person.location

@@ -27,6 +27,7 @@ beforeEach(async () => {
     'orbit_classify',
     'orbit_sync',
     'orbit_cadence',
+    'orbit_import',
     'orbit_score',
     'orbit_enrich',
   ])
@@ -100,8 +101,9 @@ describe('runTick', () => {
     await send('orbit_score', { kind: 'x', userId: null, payload: {} });
     await send('orbit_send', { kind: 'x', userId: null, payload: {} });
     await send('orbit_sync', { kind: 'x', userId: null, payload: {} });
+    await send('orbit_import', { kind: 'x', userId: null, payload: {} });
     await runTick({ db: t.db, handlers: { x: rec } });
-    expect(order).toEqual(['orbit_send', 'orbit_sync', 'orbit_score', 'orbit_enrich']);
+    expect(order).toEqual(['orbit_send', 'orbit_sync', 'orbit_import', 'orbit_score', 'orbit_enrich']);
   });
 
   it('skips the kinds later phases implement, without retrying them', async () => {
@@ -117,6 +119,7 @@ describe('runTick', () => {
       'orbit_classify',
       'orbit_sync',
       'orbit_cadence',
+      'orbit_import',
       'orbit_score',
       'orbit_enrich',
     ])
@@ -356,7 +359,7 @@ describe('runTick', () => {
     await runTick({ db: t.db, handlers: defaultHandlers() });
     const rows = await t.db.sql<{ details: { queues: unknown[] } }>`
       select details from orbit.audit_log where action = 'health.snapshot' and actor = 'system'`;
-    expect(rows.at(-1)!.details.queues).toHaveLength(6);
+    expect(rows.at(-1)!.details.queues).toHaveLength(7);
   });
 });
 

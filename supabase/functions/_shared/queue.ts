@@ -4,12 +4,18 @@
  */
 import type { Db } from './db.ts';
 
-/** In priority order: the worker drains them top to bottom. */
+/**
+ * In priority order: a run drains its queues top to bottom. A run is given a lane, a few of these queues with their
+ * own share of the runs at once (plan 50; the lanes are rows of orbit_private.worker_lanes, sent with each call), so a
+ * student's first mail import never holds up an email, a reply being read or anyone's everyday sync.
+ */
 export const QUEUES = [
   'orbit_send',
   'orbit_classify',
   'orbit_sync',
   'orbit_cadence',
+  // the first import of a mailbox: 30 to 200 jobs of about a minute each, on their own so nothing waits behind them
+  'orbit_import',
   'orbit_score',
   'orbit_enrich',
 ] as const;
@@ -20,10 +26,10 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'send.draft': 'orbit_send',
   'classify.message': 'orbit_classify',
   'rapport.backfill': 'orbit_classify',
-  'sync.gmail.backfill': 'orbit_sync',
+  'sync.gmail.backfill': 'orbit_import',
   'sync.gmail.incremental': 'orbit_sync',
   // the text of Gmail messages in networking threads stored without it (ingest/fillBodies.ts)
-  'sync.gmail.fill_bodies': 'orbit_sync',
+  'sync.gmail.fill_bodies': 'orbit_import',
   'sync.calendar': 'orbit_sync',
   'sync.contacts': 'orbit_sync',
   'sync.linkedin': 'orbit_sync',
@@ -106,6 +112,13 @@ export interface Queue {
   delete(queue: QueueName, msgId: number): Promise<void>;
   archive(queue: QueueName, msgId: number): Promise<void>;
   setVt(queue: QueueName, msgId: number, vtSec: number): Promise<void>;
+}
+
+/** The queues among `names` that exist, in the order given, each once. */
+export function knownQueues(names: unknown): QueueName[] {
+  if (!Array.isArray(names)) return [];
+  const known = new Set<string>(QUEUES);
+  return [...new Set(names)].filter((q): q is QueueName => typeof q === 'string' && known.has(q));
 }
 
 export function queueFor(kind: string): QueueName {

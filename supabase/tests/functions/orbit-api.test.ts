@@ -247,7 +247,7 @@ describe('Google sign-in (§12.1)', () => {
       select name, orbit.vault_get(id) as v from vault.secrets where id = ${acct!.token_secret_id}::uuid`;
     expect(secret).toEqual({ name: `google_refresh:${user!.id}`, v: 'refresh-placeholder' });
     const jobs = await t.db.sql<{ kind: string }>`
-      select message->>'kind' as kind from pgmq.q_orbit_sync where message->>'userId' = ${user!.id}`;
+      select message->>'kind' as kind from pgmq.q_orbit_import where message->>'userId' = ${user!.id}`;
     expect(jobs.map((j) => j.kind)).toContain('sync.gmail.backfill');
 
     // the code is good once

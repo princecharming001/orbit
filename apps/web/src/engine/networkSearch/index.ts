@@ -3,7 +3,7 @@
  * documents, run the structured checks, let the judge settle what data could not, relax only on real nos, and keep
  * the result set so "more", "why her" and "only the ones in SF" work on it.
  */
-import type { Person, User } from '@orbit/core';
+import { contactLine, isNotFilter, type Person, type User } from '@orbit/core';
 import {
   compileSpec,
   evaluateDoc,
@@ -39,6 +39,8 @@ export interface SearchRowView {
   missing?: string;
   warmth: string;
   lastTalk?: string;
+  /** what Orbit has with them, dated, when the search asks about contact ("You wrote Oct 3. No reply seen") */
+  contact?: string;
   /** the per-check detail for "why" */
   checks: { label: string; answer: string; evidence?: string }[];
 }
@@ -160,6 +162,9 @@ export function rowView(r: Row, people: Map<string, Person>, world: SearchWorld)
     missing,
     warmth: rel?.band ?? 'faint',
     lastTalk: lastTalkText(r.lastConversationAt, world.ctx.now),
+    ...(r.checks.some((c) => c.key === 'rel:contact')
+      ? { contact: contactLine(r.contact, new Date(world.ctx.now)) || undefined }
+      : {}),
     checks: r.checks.map((c) => ({ label: c.label, answer: c.answer, evidence: c.evidence?.slice(0, 160) })),
   };
 }
@@ -375,6 +380,23 @@ function ownSchoolNotes(spec: QuerySpec, ctx: SearchWorld['ctx']): { model: stri
   };
 }
 
+/**
+ * What the contact filter could not see, or left out, in one line each: no mail or LinkedIn read yet, or people who
+ * fit everything else and were left out for it ("3 only shared a group thread or meeting with you").
+ */
+function contactNotes(spec: QuerySpec, result: RunResult, world: SearchWorld): string[] {
+  const filter = spec.relationship?.contact;
+  if (!filter) return [];
+  const out: string[] = [];
+  if (!Object.values(world.ctx.channels).some((c) => c.connected))
+    out.push(
+      isNotFilter(filter)
+        ? 'Orbit has not read your email, calendar or LinkedIn yet, so it can only leave out people on your pipeline.'
+        : 'Orbit has not read your email, calendar or LinkedIn yet, so it can’t tell who you have talked to.',
+    );
+  return out;
+}
+
 /** The student's own school, named: alumOfMySchool becomes a school by its name when Orbit knows which. */
 function withOwnSchools(spec: QuerySpec, ctx: SearchWorld['ctx']): QuerySpec {
   const rel = spec.relationship;
@@ -477,7 +499,8 @@ export async function runNetworkSearch(
     }
   }
   // relax only when the network really said no (not when it is merely unchecked)
-  if (shouldRelax(set.result)) {
+  // and never when the contact filter alone left everyone out: the answer then is that the student has talked to them
+  if (shouldRelax(set.result) && !set.result.contactOut?.length) {
     for (const step of relaxSteps(spec)) {
       const r = runSpec(step.spec, world.docs, world.ctx, { lexical, onlyIds });
       if (r.counts.strong + r.counts.likely > 0) {
@@ -494,6 +517,7 @@ export async function runNetworkSearch(
     await judgeMore(set, world, first, opts.signal, only);
     rerun(set, world, lexical, onlyIds);
   }
+  set.say.push(...contactNotes(set.spec, set.result, world));
   keep(set);
   worlds.set(set.id, { world, lexical, onlyIds });
   return {

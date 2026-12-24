@@ -6,6 +6,7 @@
  * when a model can read: with none, the search drops it and says so, and lists who fits the rest.
  */
 import { INDUSTRY_WORDS, type PositionSpec, type QuerySpec, type TitleFamily } from '@orbit/core/search';
+import { contactIn } from './contactAsk';
 
 const ROLE_WORDS: [RegExp, { families?: TitleFamily[]; founder?: boolean; titles?: string[] }][] = [
   [/\b(co-?founders?|founders?|founding team)\b/i, { founder: true }],
@@ -90,18 +91,25 @@ export function whoTraits(criteria: readonly string[]): string {
  * AI is off): that it was not checked, and what is shown instead. Never a list that looks like it was checked.
  */
 export function unreadWhoLine(criteria: readonly string[]): string {
+  // "Works at good firms" is a judgement, not something read from a name
+  const judged = criteria.filter((c) => /^works at /i.test(c)).map((c) => c.replace(/^works at /i, ''));
+  if (judged.length && judged.length === criteria.length)
+    return `I can't check which are ${judged[0]} right now, so this is everyone who fits the rest of your ask.`;
+  criteria = criteria.filter((c) => !/^works at /i.test(c));
   const who = whoTraits(criteria);
   return `I can't tell who is ${who} from names right now, so this is everyone who fits the rest of your ask.`;
 }
 
 const NETWORK =
-  /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|i'?m connected (?:with|to)|i am connected (?:with|to)|alums?|alumni|y ?c\b|y combinator|(?:not|haven'?t|have not|never)(?: i)? (?:talked|spoken|reached out)|(?:went to|go to|from|at|attended) my (?:high ?school|hs|secondary school|college|university|uni|school|alma mater))\b/i;
+  /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|i'?m connected (?:with|to)|i am connected (?:with|to)|alums?|alumni|y ?c\b|y combinator|(?:went to|go to|from|at|attended) my (?:high ?school|hs|secondary school|college|university|uni|school|alma mater))\b/i;
+
+/** "at good firms", "from top funds": a word of praise and a kind of company, read as something to check, not a name. */
+const QUALITY_PLACE =
+  /\b(?:at|from|with)\s+((?:(?:some|any|the|a|an)\s+)?(?:(?:really|very)\s+)?(?:good|great|top|best|reputable|well[- ]known|leading|prestigious|solid|strong|elite|respected|high[- ]quality|top[- ]tier|tier[- ](?:1|one))(?:\s+(?:vc|venture|venture capital|investment|investing|consulting|law|tech|trading|quant|pe|private equity|finance|ai))?\s+(?:firms?|companies|company|funds?|startups?|banks?|places?|shops?|vcs?))\b/i;
 
 const BATCH =
   /\b(?:yc\s*)?([wsfx])\s?'?(\d{2})\b|\b(winter|summer|fall|spring)\s+(?:of\s+)?'?(\d{2}|\d{4})\b/gi;
 const SEASON: Record<string, string> = { winter: 'W', summer: 'S', fall: 'F', spring: 'X' };
-
-const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
 
 function batchesIn(text: string): string[] {
   const out = new Set<string>();
@@ -270,7 +278,16 @@ export function fieldIn(t: string): string | undefined {
  * network" and a company or a role alone is enough; undefined only when nothing in it could be read.
  */
 export function compileSearch(text: string, opts: { any?: boolean } = {}): QuerySpec | undefined {
-  const said = text.trim().replace(/\s+/g, ' ');
+  const typed = text.trim().replace(/\s+/g, ' ');
+  // "I haven't talked to", "who never replied to me": read first and taken out, so the rest reads as it would alone
+  const contact = contactIn(typed);
+  // "at good firms": a judgement about the company, not a company called Good
+  const quality = QUALITY_PLACE.exec(contact?.rest ?? typed);
+  const said = quality
+    ? `${(contact?.rest ?? typed).slice(0, quality.index)} ${(contact?.rest ?? typed).slice(quality.index + quality[0].length)}`
+        .replace(/\s+/g, ' ')
+        .trim()
+    : (contact?.rest ?? typed);
   // "PMs at Stripe", "people in Austin", "alumni": a search for the student's own people on its face, like the box
   const open = !!opts.any || peopleAskShape(said);
   const t = open ? capitalizeTargets(said) : said;
@@ -279,9 +296,16 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
   const kindOfPerson =
     who.length > 0 &&
     (ROLE_WORDS.some(([re]) => re.test(t)) || schoolsIn(t).length > 0 || companiesIn(t).length > 0);
-  if (!open && !NETWORK.test(t) && !kindOfPerson) return undefined;
+  if (!open && !NETWORK.test(t) && !kindOfPerson && !contact) return undefined;
   // other screens' words: the map, prep questions, friends' reach, routes into one company
   if (!open && /\b(map|question|through (?:a |my )?friends?|routes? into|intro(?:duction)?s? to)\b/i.test(t))
+    return undefined;
+  // "draft a note to PMs I haven't talked to": the list is part of another request
+  if (
+    !open &&
+    contact &&
+    /^(?:please\s+)?(?:draft|write|message|email|dm|text|send|note|add|move|remind|ask|thank)\b/i.test(t)
+  )
     return undefined;
   const lower = t.toLowerCase();
   // a bare batch ("W25 founders") is YC too; the case-sensitive capital keeps "s23" in prose out
@@ -302,7 +326,7 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
         )?.[1]
       : undefined;
   const companies = yc ? [] : companiesIn(t).length ? companiesIn(t) : lowerAt ? [lowerAt] : [];
-  const spec: QuerySpec = { ask: said };
+  const spec: QuerySpec = { ask: typed };
   const hasRole = !!role.founder || !!role.families?.length || !!role.titles?.length;
   if (yc || hasRole || companies.length) {
     const position: PositionSpec = {};
@@ -372,19 +396,14 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
     if (w && WORK_FIELD.test(w.trim()) && !spec.positions?.some((p) => p.role?.families?.length))
       spec.keywords = { terms: [w.trim().toLowerCase()] };
   }
-  if (who.length) spec.criteria = who.map((text) => ({ text }));
+  if (who.length || quality)
+    spec.criteria = [...who, ...(quality ? [`Works at ${quality[1]!.toLowerCase()}`] : [])]
+      .slice(0, 3)
+      .map((text) => ({ text }));
   // "give me 10 ...": how many to show
   const count = /\b(?:give|show|find|get|list)\s+(?:me\s+)?(\d{1,2})\b/i.exec(t)?.[1];
   if (count && Number(count) >= 1) spec.limit = Math.min(50, Number(count));
-  const quiet =
-    /\b(?:not|haven'?t|have not|never)(?:\s+i)?\s+(?:talked|spoken)(?: to)?(?: (?:them|in|for))*\s+(?:(a|an|one|\d+)\s+)?(day|week|month|year)s?\b/i.exec(
-      t,
-    );
-  if (quiet) {
-    const n = !quiet[1] || /^(a|an|one)$/i.test(quiet[1]) ? 1 : Number(quiet[1]);
-    spec.relationship = { ...spec.relationship, quietForDays: n * UNIT_DAYS[quiet[2]!.toLowerCase()]! };
-  } else if (/\b(?:never|haven'?t ever)\s+(?:talked|spoken)\b/i.test(t))
-    spec.relationship = { ...spec.relationship, everTalked: false };
+  if (contact) spec.relationship = { ...spec.relationship, ...contact.rel };
   if (/\b(close|know well|closest)\b/.test(lower))
     spec.relationship = { ...spec.relationship, warmthAtLeast: 'strong' };
   // "who do I know at Stripe" alone is a company question (routes into it); a search needs a kind of person, YC, a
@@ -396,8 +415,8 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
     hasRole ||
     schools.length > 0 ||
     !!spec.relationship?.alumOfMySchool ||
-    !!spec.relationship?.quietForDays ||
-    spec.relationship?.everTalked === false;
+    // in the chat, "who never replied" alone is the pipeline's question (who went quiet)
+    (!!contact && (!!opts.any || contact.rel.contact !== 'no_reply'));
   if (!kind && !(open && (companies.length > 0 || places.length > 0))) return undefined;
   return spec;
 }

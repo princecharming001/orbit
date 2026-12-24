@@ -19,6 +19,7 @@ import type {
   CadencePerson,
 } from '@orbit/core/pipeline/cadence';
 import { cadenceActions } from '@orbit/core/pipeline/cadence';
+import type { ContactState } from '@orbit/core/scoring/contact';
 import type { DueItem } from '@orbit/core/server/api';
 import { chatFromRow, goalFromRow, type Row } from '@orbit/core/server/mappers';
 import type { CoffeeChat, ColdPitchMark, Goal, MessageKind } from '@orbit/core/types';
@@ -150,13 +151,14 @@ export async function loadCadence(
     timezone: string | null;
     last_interaction_at: Date | null;
     score: number | null;
+    contact_state: string | null;
     recently: { text: string; date?: string | null }[] | null;
     dossier_at: Date | null;
     fact: string | null;
   }>`
     select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.cold_pitch,
            p.timezone,
-           p.last_interaction_at, ts.score::int as score,
+           p.last_interaction_at, ts.score::int as score, ts.contact_state,
            d.content->'recently' as recently, d.updated_at as dossier_at,
            (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
                and f.created_at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz
@@ -184,6 +186,7 @@ export async function loadCadence(
       },
       score: p.score ?? 0,
       lastContactAt: iso(p.last_interaction_at) ?? undefined,
+      contact: (p.contact_state as ContactState | null) ?? undefined,
       nurtureReason: recent ?? p.fact ?? undefined,
       timeZone: validZone(p.timezone),
     });

@@ -8,6 +8,7 @@
 
 import Anthropic from '@anthropic-ai/sdk';
 import { responsePrior } from '@orbit/core/recommend/score';
+import type { ContactState } from '@orbit/core/scoring/contact';
 import type {
   SourceAddResponse,
   SourcedCandidate,
@@ -43,7 +44,7 @@ import {
   ownSiteDomain,
   withDeadline,
 } from './email';
-import { indexKnown, type KnownRow, matchKnown } from './known';
+import { indexKnown, type KnownRow, knownContact, matchKnown } from './known';
 import { cachedTemplate, domainTemplate, emailLookup } from './lookup';
 import {
   ADD_LOOKUPS,
@@ -57,6 +58,7 @@ import { tidyFilters } from './people';
 import { activeLinkedIn, photoAfterSave } from './photos';
 import {
   type Candidate,
+  type KnownPerson,
   LOOKUP_CONCURRENCY,
   mapLimit,
   type RecommendationRow,
@@ -64,6 +66,7 @@ import {
   type SourcingGoal,
   sourcePeople,
 } from './search';
+import { candidateMark, emptyCandidates } from './substance';
 import {
   bridgeUse,
   connectionsByOrg,
@@ -154,7 +157,7 @@ export function sourcingGoal(
   };
 }
 
-const toSourced = (id: string, r: RecommendationRow): SourcedCandidate => {
+const toSourced = (id: string, r: RecommendationRow, contact?: ContactState): SourcedCandidate => {
   const c = r.candidate;
   return {
     id,
@@ -190,6 +193,7 @@ const toSourced = (id: string, r: RecommendationRow): SourcedCandidate => {
     responsiveness: r.responsiveness,
     reasons: r.reasons,
     ...(r.person_id ? { knownPersonId: r.person_id } : {}),
+    ...(contact ? { contactState: contact } : {}),
     ...(c.photoUrl ? { photoUrl: c.photoUrl } : {}),
     ...(c.networkDistance ? { degree: c.networkDistance } : {}),
     ...(c.checks?.length ? { checks: c.checks } : {}),
@@ -228,8 +232,10 @@ export async function runSourcing(
       majors: string[];
       current_org: string | null;
       grad_year: number | null;
+      hide_empty: boolean;
     }>`
-      select first_name, full_name, email, school, majors, current_org, grad_year from orbit.users
+      select first_name, full_name, email, school, majors, current_org, grad_year,
+             coalesce((settings->>'hide_empty_profiles')::boolean, true) as hide_empty from orbit.users
        where id = ${userId}::uuid`,
     db.sql<{ external_account_id: string | null }>`
       select external_account_id from orbit.integration_accounts
@@ -243,7 +249,7 @@ export async function runSourcing(
   // plan 43 §3.2: the graph leaves out the optional sources out of use, and the people only they know
   const src = await sourcesFor(db, userId, offeredOf(s.env));
   const g = () => (graph ??= loadGraph(db, userId, now, { sources: src }));
-  const known = new Map<string, { personId: string; score?: number } | null>();
+  const known = new Map<string, KnownPerson | null>();
   const knownOf = async (c: Candidate) => {
     if (known.has(c.key)) return known.get(c.key)!;
     let id = await resolvePersonRef(db, userId, {
@@ -290,6 +296,8 @@ export async function runSourcing(
   const slugOf = (c: Candidate) => linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl)) ?? undefined;
   const uniq = (xs: (string | undefined | null)[]) => [...new Set(xs.filter((x): x is string => !!x))];
   // every candidate against the student's people in one query, instead of two or three per candidate
+  /** whether the student has talked to each known person, for the search's own filter in the browser (plan 48) */
+  const contactOf = new Map<string, ContactState>();
   const knownBatch = async (todo: Candidate[]) => {
     if (!todo.length) return;
     const slugs = uniq(todo.map((c) => slugOf(c)?.toLowerCase()));
@@ -301,8 +309,12 @@ export async function runSourcing(
              coalesce((select array_agg(i.value_norm) from orbit.person_identities i
                         where i.person_id = p.id and i.kind = 'email'), '{}') as emails,
              coalesce((select array_agg(i.value_norm) from orbit.person_identities i
-                        where i.person_id = p.id and i.kind in ('linkedin_slug', 'linkedin_member')), '{}') as linkedin_ids
+                        where i.person_id = p.id and i.kind in ('linkedin_slug', 'linkedin_member')), '{}') as linkedin_ids,
+             p.merged_into, ts.contact_state, ts.last_contact_at,
+             coalesce(m.contact_mark, p.contact_mark) as contact_mark
         from orbit.people p
+        left join orbit.people m on m.id = p.merged_into
+        left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = coalesce(p.merged_into, p.id)
        where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
          and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
          and (lower(p.linkedin_slug) = any(${slugs}::text[]) or p.linkedin_member_id = any(${members}::text[])
@@ -320,7 +332,14 @@ export async function runSourcing(
         email: c.email ? normalizeEmail(c.email) : undefined,
         orgDomain: orgDomainsOf(c, ctx.orgDomains)[0],
       });
-      known.set(c.key, hit ? { personId: hit.id, score: gr?.people.get(hit.id)?.score } : null);
+      if (!hit) {
+        known.set(c.key, null);
+        continue;
+      }
+      const personId = hit.merged_into ?? hit.id;
+      const contact = knownContact(hit);
+      if (contact) contactOf.set(personId, contact);
+      known.set(c.key, { personId, score: gr?.people.get(personId)?.score, ...(contact ? { contact } : {}) });
     }
   };
   // the domain of a candidate's company from the company facts Orbit already holds (YC, LinkedIn pages), so a
@@ -425,9 +444,11 @@ export async function runSourcing(
             ),
             currentTitle: c.title,
             headline: c.headline,
+            linkedinProfile: candidateMark(c, now),
           } as Person,
           user,
         ),
+      ...(u?.hide_empty === false ? {} : { empty: (cands) => emptyCandidates(db, userId, cands, now) }),
       prefetch: async (cands) => {
         await ready();
         const todo = cands.filter((c) => !known.has(c.key));
@@ -488,6 +509,7 @@ export async function runSourcing(
       duration_ms: result.timings.total,
       timings: result.timings,
       results: result.results.length,
+      empty_profiles: result.emptyProfiles ?? 0,
       provider_errors: result.errors.map((e) => e.slice(0, 120)),
       unconfigured: result.unconfigured,
       relaxed: result.relaxed,
@@ -502,7 +524,7 @@ export async function runSourcing(
               ${r.external_id}, ${r.rank}::real, ${r.fit}::real, ${r.reach}::real, ${r.responsiveness}::real,
               ${r.reasons}::text[], 'new', ${result.batchId}::uuid)
       returning id`;
-    return toSourced(row!.id, r);
+    return toSourced(row!.id, r, r.person_id ? contactOf.get(r.person_id) : undefined);
   });
   return {
     batchId: result.batchId,
@@ -511,6 +533,7 @@ export async function runSourcing(
     relaxed: result.relaxed,
     ...(result.assumedPlace ? { assumedPlace: result.assumedPlace } : {}),
     ...(result.notes.length ? { notes: result.notes } : {}),
+    ...(result.emptyProfiles ? { emptyProfiles: result.emptyProfiles } : {}),
     ...(limitsOf(result.errors).length ? { limits: limitsOf(result.errors) } : {}),
   };
 }

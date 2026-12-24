@@ -24,6 +24,7 @@
 import { isUuid } from '../../_shared/crypto.ts';
 import { hasActiveFriend, shareRefreshKey } from '../../_shared/friends/shares.ts';
 import { markColdPitches } from '../../_shared/ingest/coldPitch.ts';
+import { setAsideEmptyProfiles } from '../../_shared/ingest/emptyProfiles.ts';
 import { setAsideMarketers } from '../../_shared/ingest/marketers.ts';
 import { setAsideNonPeople } from '../../_shared/ingest/notPeople.ts';
 import { settleSameCompanies } from '../../_shared/ingest/orgs.ts';
@@ -94,6 +95,10 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       await setAsideMarketers(ctx.db, job.userId, now).catch((e) =>
         console.warn('[orbit score.user] marketers', e instanceof Error ? e.message : e),
       );
+      // and people with nothing on their LinkedIn profile, whom the student has had nothing to do with (plan 49)
+      await setAsideEmptyProfiles(ctx.db, job.userId, now).catch((e) =>
+        console.warn('[orbit score.user] empty profiles', e instanceof Error ? e.message : e),
+      );
       // and people who cold-pitched (answered or not): kept out of every suggestion, their open cards put away
       await markColdPitches(ctx.db, job.userId, now).catch((e) =>
         console.warn('[orbit score.user] cold pitches', e instanceof Error ? e.message : e),
@@ -111,7 +116,10 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         const r = await scorePeople(ctx.db, job.userId, { now, personIds: labelled, fit: true, sources });
         refit = r.calibration?.a !== before?.a || r.calibration?.c !== before?.c;
       }
-      const full = job.payload.full === true || refit || (await fullRescoreDue(ctx.db, job.userId));
+      const full =
+        job.payload.full === true ||
+        refit ||
+        (await fullRescoreDue(ctx.db, job.userId, (await sourcesFor(ctx.db, job.userId, offered)).hidden));
       const runKey = job.dedupeKey ?? `score.user:${job.userId}:${now.toISOString()}`;
       // the warm-connector pool: built in full when the rule changed since (or it never was), or the student's own
       // jobs changed (every coworker test reads differently); a person's own changes reach it through their score

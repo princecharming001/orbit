@@ -130,6 +130,27 @@ describe('with an account', () => {
     });
   });
 
+  it('"investors I haven’t talked to": who never answered is listed with the reason and only picked by hand', async () => {
+    api.state.status.google.scopes = ['https://www.googleapis.com/auth/gmail.send'];
+    await refreshSyncStatus();
+    const [ana, bo, cy] = await addPeople(['Ana One', 'Bo Two', 'Cy Three'], { userId: user.id });
+    const job = { currentTitle: 'Investor', headline: 'Investor at Accel', currentOrganizationRaw: 'Accel' };
+    const at = '2026-10-03T12:00:00.000Z';
+    await db.people.update(ana!.id, { ...job, contact: { state: 'none' } });
+    await db.people.update(bo!.id, { ...job, contact: { state: 'reached_out', lastAt: at, via: 'email' } });
+    await db.people.update(cy!.id, { ...job, contact: { state: 'talked', lastAt: at, via: 'email' } });
+    const r = await sourceOutreach(user, {
+      channel: 'email',
+      purpose: 'investors',
+      query: 'investors i havent talked to',
+    });
+    if (!r.ok) throw new Error(r.error);
+    expect(r.people.map((p) => [p.name, p.picked, p.reason])).toEqual([
+      ['Ana One', true, undefined],
+      ['Bo Two', false, 'You wrote, no reply yet'],
+    ]);
+  });
+
   it('leaves out someone already talking or asked not to be contacted, with the reason', async () => {
     api.state.status.google.scopes = ['https://www.googleapis.com/auth/gmail.send'];
     await refreshSyncStatus();

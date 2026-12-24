@@ -4,6 +4,7 @@
  *
  * Booleans: OR inside an array, AND across blocks, `anyOf` for OR between position blocks.
  */
+import type { ContactFilter } from '../scoring/contact';
 import type { RelationshipType } from '../types';
 import type { CompanyKind, Stage } from './companies';
 import type { SearchSeniority, TitleFamily } from './titles';
@@ -90,6 +91,11 @@ export interface TouchSpec {
 export interface RelationshipSpec {
   warmthAtLeast?: WarmthBand;
   types?: RelationshipType[];
+  /** whether the student has talked to them (plan 48, scoring/contact.ts) */
+  contact?: ContactFilter;
+  /** under a "haven't" filter, also the people they only shared a group thread or meeting with */
+  withGroup?: boolean;
+  /** the older form of `contact`, still read: true is `talked`, false is `not_talked` */
   everTalked?: boolean;
   talkedWithinDays?: number;
   quietForDays?: number;

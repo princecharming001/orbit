@@ -112,6 +112,7 @@ test.describe('Pipeline QA fixes', () => {
       'Edit details',
       'Merge duplicates',
       'Hide from my lists',
+      'I’ve talked to them',
       'Selling to me',
       'Remove',
     ]);

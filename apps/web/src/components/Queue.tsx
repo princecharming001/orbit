@@ -15,11 +15,13 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
+import { inTouchAt } from '../engine/contact';
 import { liveValue } from '../engine/instant';
 import { dailyLinkedInCap } from '../engine/linkedinPace';
 import { whenWords } from '../engine/pickTime';
 import { cancelSend, moveToNextDay, queueDays, reschedule, sendNow, waitsForYou } from '../engine/queue';
 import { lastTouch } from '../engine/search';
+import { sendAbout } from '../engine/send';
 import { useLive } from '../state/useLive';
 import { Avatar, Button, ButtonLink, ChannelMark, EmptyState, useToast } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
@@ -124,8 +126,12 @@ export function Queue({
     if (!todo.length) return;
     const ids = todo.map((o) => o.id);
     leave(ids, true);
-    const said = toast.push({ text: done, tone: 'good' });
-    const kept = await Promise.all(todo.map((o) => cancelSend(user, o).catch(() => false)));
+    // for one message, a later "it already went out" takes this one's place
+    const about = todo.length === 1 ? { about: sendAbout(todo[0]!.id) } : {};
+    const said = toast.push({ text: done, tone: 'good', ...about });
+    const kept = await Promise.all(
+      todo.map((o) => cancelSend(user, o, { background: true }).catch(() => false)),
+    );
     leave(ids, false);
     const missed = todo.filter((_, i) => !kept[i]);
     if (!missed.length) return;
@@ -212,7 +218,7 @@ export function Queue({
                         {o.channel === 'linkedin' && <ChannelMark channel="linkedin" size={13} />}
                         {!sendsAfterAccept(o) && (
                           <span className="text-[12px] text-ink-3 truncate">
-                            {draftKindLabel(o.kind, p && lastTouch(p))}
+                            {draftKindLabel(o.kind, p && inTouchAt(p, lastTouch(p)))}
                           </span>
                         )}
                       </div>

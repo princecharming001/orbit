@@ -72,6 +72,9 @@ export type PersonRow = {
   do_not_contact: boolean;
   hidden_at: Date | null;
   last_interaction_at: Date | null;
+  /** whether they have talked and when they were last in touch directly (plan 48); null before they are scored */
+  contact_state?: string | null;
+  last_contact_at?: Date | null;
   score: number | null;
   emails: string[];
 };
@@ -92,7 +95,7 @@ export async function loadPerson(
     select p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.primary_email, p.headline,
            p.title, p.org_raw, o.name as org_name, p.location, p.timezone, p.school, p.is_alumni, p.linkedin_url,
            p.linkedin_slug, p.linkedin_member_id, p.do_not_contact, p.hidden_at, p.last_interaction_at,
-           ts.score::int as score,
+           ts.score::int as score, ts.contact_state, ts.last_contact_at,
            coalesce((select array_agg(i.value_norm order by i.created_at) from orbit.person_identities i
                       where i.person_id = p.id and i.kind = 'email'), '{}') as emails
       from orbit.people p
@@ -403,6 +406,14 @@ export async function loadResearch(db: Db, userId: string, personId: string): Pr
   };
 }
 
+/**
+ * When the student and they were last in touch directly: from the contact state once there is one, so a CC or a
+ * LinkedIn connection is never said as contact. Before it, the last touch of any kind, as it was.
+ */
+function lastContactOf(p: PersonRow): string | null | undefined {
+  return iso(p.contact_state ? p.last_contact_at : p.last_interaction_at);
+}
+
 export function recipientText(p: PersonRow): string {
   return [
     `name: ${p.display_name}`,
@@ -412,7 +423,7 @@ export function recipientText(p: PersonRow): string {
     p.location ? `location: ${p.location}` : '',
     p.school ? `school: ${p.school}${p.is_alumni ? ' (same school as the user)' : ''}` : '',
     p.score !== null && p.score !== undefined ? `relationship score: ${p.score}/100` : '',
-    p.last_interaction_at ? `last contact: ${iso(p.last_interaction_at)!.slice(0, 10)}` : '',
+    lastContactOf(p) ? `last contact: ${lastContactOf(p)!.slice(0, 10)}` : '',
   ]
     .filter(Boolean)
     .join('\n');

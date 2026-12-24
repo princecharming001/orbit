@@ -1,4 +1,5 @@
 import {
+  contactViewOf,
   interactionCount,
   isColdPitch,
   isRecruiter,
@@ -57,6 +58,7 @@ function badgeWords(p: Person): string {
   if (p.isAlumni) w.push('alum', 'alumni');
   if (p.hiddenAt && p.hiddenReason === 'marketer') w.push('marketer');
   if (p.hiddenAt && p.hiddenReason === 'not_person') w.push('not a person');
+  if (p.hiddenAt && p.hiddenReason === 'empty_profile') w.push('empty profile');
   if (p.hiddenAt) w.push('hidden');
   if (isColdPitch(p)) w.push('cold pitch');
   if (p.relationshipType !== 'unknown') w.push(plain(RELATIONSHIP_LABELS[p.relationshipType]));
@@ -150,6 +152,12 @@ export function rankPeople<P extends Person>(people: P[], query: string, limit =
  * date in the LinkedIn file) or sharing a CC line is not a touch.
  */
 export function lastTouch(p: Person): string | undefined {
+  // worked out from the whole mailbox (plan 48): the last direct contact either way, or none at all
+  // (a connection request is not a message: the first one is still to be written)
+  if (p.contact) {
+    const v = contactViewOf(p);
+    return v.via === 'request' ? undefined : v.lastAt;
+  }
   const b = p.strengthBreakdown;
   if (!b) {
     // before closeness is worked out, the connect date can sit in "last interaction": it is the one thing on that day
@@ -207,6 +215,8 @@ export type PeopleFilter =
   | 'targets'
   | 'recruiters'
   | 'quiet'
+  | 'talked'
+  | 'not_talked'
   | 'hidden';
 /**
  * How many people each choice of the People filter holds, so every choice says so and not one alone (audit PL-37).
@@ -215,7 +225,13 @@ export type PeopleFilter =
 export function filterCounts<P extends Person>(
   known: P[],
   everyone: P[],
-  opts: { activeChat: Set<string>; targetNames: Set<string>; quiet?: Set<string> },
+  opts: {
+    activeChat: Set<string>;
+    targetNames: Set<string>;
+    quiet?: Set<string>;
+    talked?: Set<string>;
+    notTalked?: Set<string>;
+  },
 ): Record<PeopleFilter, number> {
   const n = (filter: PeopleFilter) =>
     filterPeople(filter === 'hidden' ? everyone : known, { ...opts, filter }).length;
@@ -227,6 +243,8 @@ export function filterCounts<P extends Person>(
     targets: n('targets'),
     recruiters: n('recruiters'),
     quiet: n('quiet'),
+    talked: n('talked'),
+    not_talked: n('not_talked'),
     hidden: n('hidden'),
   };
 }
@@ -250,6 +268,9 @@ export function filterPeople<P extends Person>(
     activeChat: Set<string>;
     targetNames: Set<string>;
     quiet?: Set<string>;
+    /** engine/contact `talkedSets` */
+    talked?: Set<string>;
+    notTalked?: Set<string>;
     stageRank?: Map<string, number>;
   },
 ): P[] {
@@ -282,7 +303,11 @@ export function filterPeople<P extends Person>(
                 ? p.relationshipType === 'recruiter' || isRecruiter(p.currentTitle ?? p.headline ?? undefined)
                 : filter === 'quiet'
                   ? !!opts.quiet?.has(p.id)
-                  : true,
+                  : filter === 'talked'
+                    ? !!opts.talked?.has(p.id)
+                    : filter === 'not_talked'
+                      ? !!opts.notTalked?.has(p.id)
+                      : true,
     )
     .sort(
       (a, b) =>

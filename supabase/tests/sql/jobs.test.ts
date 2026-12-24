@@ -541,6 +541,7 @@ describe('orbit.health (§16)', () => {
       'orbit_classify',
       'orbit_sync',
       'orbit_cadence',
+      'orbit_import',
       'orbit_score',
       'orbit_enrich',
     ]);
@@ -555,7 +556,7 @@ describe('orbit.health (§16)', () => {
     const rows = await t.db.sql<{ actor: string; details: { queues: unknown[] } }>`
       select actor, details from orbit.audit_log where action = 'health.snapshot'`;
     expect(rows.at(-1)!.actor).toBe('system');
-    expect(rows.at(-1)!.details.queues).toHaveLength(6);
+    expect(rows.at(-1)!.details.queues).toHaveLength(7);
   });
 
   it('the dashboard views answer', async () => {
@@ -577,6 +578,6 @@ describe('orbit.health (§16)', () => {
       select sent::int, replied::int, replied_positive::int from orbit.v_reply_rates where variant = 'A'`;
     expect(rates[0]).toEqual({ sent: 2, replied: 1, replied_positive: 1 });
     const depth = await t.db.sql`select * from orbit.v_queue_depth`;
-    expect(depth).toHaveLength(6);
+    expect(depth).toHaveLength(7);
   });
 });

@@ -385,7 +385,8 @@ describe('sourcing (§6)', () => {
     });
     const leo = r.body.results.find((x) => x.name === 'Leo Grant')!;
     expect(leo.knownPersonId).toBe(known);
-    expect(leo.reasons[0]).toBe("You've talked with Leo before");
+    // close, and nothing says they have talked (plan 48): known, no more
+    expect(leo.reasons[0]).toBe('You know Leo');
     expect(leo.tier).toBe(1);
     await t.db
       .sql`select orbit.enqueue('orbit_enrich', ${JSON.stringify({ kind: 'source.search', userId, payload: { purpose: 'fundraising', query: 'climate' } })}::jsonb, 0)`;

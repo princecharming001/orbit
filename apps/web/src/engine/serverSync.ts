@@ -36,6 +36,7 @@ import {
   linkedInProfileUrl,
   normalizeCompany,
   noteToRow,
+  PACING_ENABLED,
   stageEventToRow,
 } from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
@@ -55,7 +56,8 @@ import {
 import { afterOpen } from '../lib/afterOpen';
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activityLog';
-import { staysAsPressed } from './approving';
+import { heldAsPressed } from './approving';
+import { contactFromScore } from './contact';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { type LiveChannel, openLiveChannel } from './liveChannel';
 import { linkedInImageExpired } from './photos';
@@ -235,6 +237,9 @@ function localize(row: Record<string, unknown>, map: Record<string, string>): Re
     out.personIds = out.personIds.map((v) => (typeof v === 'string' && map[v]) || v);
   return out;
 }
+
+/** Fields of a person this browser fills from their tie_scores row. */
+const FROM_TIE_SCORE = ['tieScore', 'tieBand', 'tieExplanation', 'contact'] as const;
 
 // ---- writes from the server ----------------------------------------------------------------------------------------
 
@@ -501,6 +506,7 @@ export async function writeFromServer(
     for (const r of ready) if (isRetiredTieKind(r.type ?? r.kind)) gone.push(String(r.id));
     ready = ready.filter((r) => !isRetiredTieKind(r.type ?? r.kind));
   }
+  const held = table === 'drafts' && ready.length ? await heldAsPressed(userId) : undefined;
   const tables = [t, ...(table === 'tie_scores' ? [db.people] : [])];
   await db.transaction('rw', tables, async (tx) => {
     serverTx.add(tx);
@@ -520,7 +526,16 @@ export async function writeFromServer(
     if (table === 'people' && ready.length) {
       const had = await t.bulkGet(ready.map((r) => String(r.id)));
       ready = ready.map((r, i) => {
-        const mine = had[i]?.photoUrl;
+        // the score and the contact state come with tie_scores, not with the person: a newer row of the person (a new
+        // title) keeps them, or they would be blank until the next score
+        const old = had[i];
+        if (old) {
+          const kept: Record<string, unknown> = {};
+          for (const k of FROM_TIE_SCORE) if (r[k] === undefined && old[k] !== undefined) kept[k] = old[k];
+          if (r.tieScore === undefined && old.tieScore !== undefined) kept.strength = old.strength;
+          r = { ...r, ...kept };
+        }
+        const mine = old?.photoUrl;
         const theirs = r.photoUrl;
         if (typeof mine !== 'string' || mine === theirs || linkedInImageExpired(mine)) return r;
         return typeof theirs !== 'string' || linkedInImageExpired(theirs) ? { ...r, photoUrl: mine } : r;
@@ -533,9 +548,21 @@ export async function writeFromServer(
         const old = had[i];
         if (!old) return r;
         // sent or taken back here a moment ago, and the server had not heard when it answered
-        if (staysAsPressed(String(r.id), r.status)) return old;
+        if (held?.(String(r.id), r)) return old;
         // a message the student wrote here: this browser's row is the one they see, the server holds a copy to send
         if (serverIdOf(String(r.id)) !== r.id) return ownDraftAfterServer(old, r);
+        // the student stopped it themselves (Cancel, Undo): their draft again here, as the page said, and the server
+        // takes it when they send it again
+        if (
+          !PACING_ENABLED &&
+          r.status === 'cancelled' &&
+          (!r.cancelReason || r.cancelReason === 'user') &&
+          (old.status === 'draft' || old.status === 'approved')
+        ) {
+          // with the words as they are here, which may have changed since
+          const { sendAt: _s, approvedAt: _a, pickedTime: _p, error: _e, ...mine } = old;
+          return { ...mine, status: 'draft' };
+        }
         return old.attachments ? { ...r, attachments: old.attachments } : r;
       });
     }
@@ -562,6 +589,7 @@ export async function writeFromServer(
           tieBand: s.band as Person['tieBand'],
           tieExplanation: Array.isArray(s.explanation) ? (s.explanation as string[]) : undefined,
           strength: score / 100,
+          ...contactFromScore(s),
         });
       }
   });
@@ -1062,6 +1090,8 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
         'private',
         // the student's "Not a cold pitch" or "This is a cold pitch" (core text/coldPitch.ts)
         'coldPitch',
+        // the student's "I've talked to them" (plan 48, engine/contact.ts)
+        'contactMark',
       ]);
       // a photo this browser fetched (an expired LinkedIn link renewed, a missing one found) goes up while it works,
       // so the next pull, and every other device, shows it instead of initials
@@ -1179,6 +1209,16 @@ const STUCK_RETRY_MAX_MS = 6 * 3_600_000;
 
 export function stuckRetryDelay(attempts: number): number {
   return Math.min(STUCK_RETRY_MS * 2 ** Math.max(0, attempts - MAX_ATTEMPTS), STUCK_RETRY_MAX_MS);
+}
+
+/**
+ * A message taken back (Cancel, Undo) is a draft here, while the server keeps it as stopped, or as waiting until it has
+ * heard, and takes no edits to it. Its words stay in this browser and go up with the approval when it is sent again.
+ */
+async function stoppedDraft(entry: OutboxRow, e: { code: string; message: string }): Promise<boolean> {
+  if (entry.table !== 'drafts' || e.code !== 'conflict') return false;
+  if (!/already (cancelled|approved|scheduled)/.test(e.message)) return false;
+  return (await db.outbound.get(entry.id))?.status === 'draft';
 }
 
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
@@ -1428,7 +1468,9 @@ export function pushOutbox(opts: { stuck?: boolean; only?: string[] } = {}): Pro
       } else if (res?.error && PERMANENT.has(res.error.code)) {
         // already gone on the server, or bookkeeping: nothing of the student's is lost
         const nothingLost =
-          (entry.op === 'delete' && res.error.code === 'not_found') || QUIET_TABLES.has(entry.table);
+          (entry.op === 'delete' && res.error.code === 'not_found') ||
+          QUIET_TABLES.has(entry.table) ||
+          (await stoppedDraft(entry, res.error));
         if (nothingLost) {
           dropped++;
           if (same) await db.outbox.delete(entry.key);

@@ -1,5 +1,6 @@
-import type { DraftWrite, OutboundStatus } from '@orbit/core';
+import type { DraftWrite, OutboundMessage, OutboundStatus } from '@orbit/core';
 import { db } from '../db/schema';
+import { keptSendNows } from './pressed';
 
 /**
  * Emails the student has pressed Send on whose approval is still on its way to the server. The page already reads as
@@ -25,6 +26,12 @@ export interface Approving {
   undoMs: number;
   /** the time they picked (Schedule send) */
   sendAt?: string;
+  /** a message that was waiting for its time, taken back: when it goes all the same if the server never hears */
+  goesAt?: string;
+  /** the student has been told the server could not be reached to stop it */
+  told?: boolean;
+  /** a LinkedIn message taken back (approvals kept here are emails) */
+  channel?: OutboundMessage['channel'];
   write?: DraftWrite;
   /** their first name, for what is said when it does not go */
   who: string;
@@ -60,6 +67,24 @@ export function staysAsPressed(id: string, serverStatus: unknown): boolean {
   if (!job) return false;
   if (job.undone) return serverStatus === 'approved' || serverStatus === 'scheduled';
   return !job.landed && ['draft', 'failed', 'cancelled'].includes(String(serverStatus));
+}
+
+/**
+ * The same after a reload, read from what is kept: a message taken back (Cancel, Undo) or sent early (Send now) whose
+ * press the server has not heard yet still says there that it waits for its time. Asked for each server row written.
+ */
+export async function heldAsPressed(
+  userId: string,
+): Promise<(id: string, server: { status?: unknown; sendAt?: unknown }) => boolean> {
+  const [kept, early] = await Promise.all([keptApprovals(userId), keptSendNows(userId)]);
+  const stopped = new Set(kept.filter((a) => a.step === 'cancel').map((a) => a.id));
+  const going = new Map(early.map((p) => [p.draftId, Date.parse(p.sendAt)]));
+  return (id, server) => {
+    if (staysAsPressed(id, server.status)) return true;
+    if (server.status !== 'approved' && server.status !== 'scheduled') return false;
+    // sent early: its old time is what the server says until it hears; any other time is the server's own news
+    return stopped.has(id) || going.get(id) === Date.parse(String(server.sendAt));
+  };
 }
 
 const locks = (): LockManager | undefined =>

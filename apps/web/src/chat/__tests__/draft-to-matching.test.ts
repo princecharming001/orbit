@@ -339,6 +339,25 @@ describe('the kind of each draft comes from the history with that person', () =>
     expect(drafts.every((d) => !d.subject || d.kind === 'outreach')).toBe(true);
   });
 
+  it('"the bankers I haven’t talked to": only first messages, never a second one to who has not answered', async () => {
+    const [diego, lucas, mei] = await Promise.all(
+      ['Diego Silva', 'Lucas Khan', 'Mei Volkov'].map(personNamed),
+    );
+    await db.people.update(diego!.id, {
+      contact: { state: 'talked', lastAt: '2026-05-01T00:00:00.000Z', via: 'email' },
+    });
+    await db.people.update(lucas!.id, {
+      contact: { state: 'reached_out', lastAt: '2026-05-01T00:00:00.000Z', via: 'email' },
+    });
+    await db.people.update(mei!.id, { contact: { state: 'none' } });
+    await db.chats.where('personId').anyOf([diego!.id, lucas!.id, mei!.id]).delete();
+    resetSearchSetsForTests();
+    engine = createChatEngine({ registry, execute, user: () => user, now: () => NOW });
+    const t = await say('draft linkedin messages to the bankers i havent talked to');
+    expect(t.envs.map((e) => e.kind)).toEqual(['drafts']);
+    expect(readDrafts(t.envs[0]!.data).map((r) => r.personName)).toEqual(['Mei Volkov']);
+  });
+
   it('someone written to two days ago is left out, and named with the reason', async () => {
     const lucas = await personNamed('Lucas Khan');
     await chatWith(lucas.id, 'outreach_sent', { out: 2 });

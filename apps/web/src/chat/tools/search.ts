@@ -6,7 +6,7 @@
  *                         (or is not) in it
  */
 
-import type { Person } from '@orbit/core';
+import { CONTACT_FILTERS, type ContactFilter, type Person } from '@orbit/core';
 import { COMPANY_KINDS, type QuerySpec, SENIORITIES, STAGES, TITLE_FAMILIES } from '@orbit/core/search';
 import { db } from '../../db/schema';
 import { resolveCompanyRef } from '../../engine/companyRef';
@@ -22,6 +22,7 @@ import { isNameRead } from '../../engine/networkSearch/judge';
 import { climbLadder, type Ladder } from '../../engine/networkSearch/ladder';
 import { tableOfSet } from '../../engine/peopleSearch';
 import { z } from '../../zod';
+import { contactIn } from '../agent/contactAsk';
 import { whoTraits, whoWord } from '../agent/searchCompile';
 import { clarifyResult } from '../clarify';
 import type { ResultEnvelope, ToolContext } from '../types';
@@ -38,6 +39,9 @@ export const WHO_RULE =
 
 export const UNSUPPORTED_RULE =
   'Only age, salary, religion, sexuality, health, politics: said back, never guessed.';
+
+/** The student's own contact with someone, worked out from email, LinkedIn, meetings and the pipeline (plan 48). */
+const CONTACT_RULE = '"Haven\'t talked to" is not_talked: it includes those who never replied.';
 
 const need = z
   .enum(['must', 'nice'])
@@ -209,10 +213,8 @@ const spec = z
           )
           .optional()
           .describe('How the student knows them.'),
-        everTalked: z
-          .boolean()
-          .optional()
-          .describe('true: they have emailed, met or messaged. false: never.'),
+        contact: z.enum(CONTACT_FILTERS).optional().describe(CONTACT_RULE),
+        withGroup: z.boolean().optional().describe('not_talked: also those only in a group thread.'),
         talkedWithinDays: z.number().int().optional().describe('Talked within this many days.'),
         quietForDays: z
           .number()
@@ -423,6 +425,14 @@ async function tableData(o: Outcome, ladder?: Ladder) {
 
 const nameWord = whoWord;
 
+const CONTACT_APPLIED: Record<ContactFilter, string> = {
+  not_talked: 'Only people you have not had a conversation with.',
+  not_contacted: 'Only people you have never messaged.',
+  talked: 'Only people you have talked to.',
+  contacted: 'Only people you have messaged.',
+  no_reply: 'Only people you wrote to who have not answered.',
+};
+
 /** What a filter on the student's own contact did to the list, said once under the heading so it is never a guess. */
 function appliedLine(spec: QuerySpec): string | undefined {
   const quiet = spec.relationship?.quietForDays;
@@ -430,7 +440,8 @@ function appliedLine(spec: QuerySpec): string | undefined {
     const span = quiet >= 365 ? 'a year' : quiet >= 60 ? `${Math.round(quiet / 30)} months` : `${quiet} days`;
     return `Only people you have not talked to in ${span}.`;
   }
-  if (spec.relationship?.everTalked === false) return 'Only people you have never talked to.';
+  const contact = spec.relationship?.contact;
+  if (contact) return CONTACT_APPLIED[contact];
   return undefined;
 }
 
@@ -678,7 +689,7 @@ const flat = z
       .describe('At least this close ("know well": strong).'),
     talkedWithinDays: z.number().int().optional().describe('Talked within this many days.'),
     quietForDays: z.number().int().optional().describe('Not talked for this many days or more.'),
-    neverTalked: z.boolean().optional().describe('true: never emailed, met or messaged.'),
+    contact: z.enum(CONTACT_FILTERS).optional().describe(CONTACT_RULE),
     alumOfMySchool: z
       .boolean()
       .optional()
@@ -740,7 +751,9 @@ export function specOfFlat(f: FlatSearch): QuerySpec {
   if (f.warmthAtLeast) rel.warmthAtLeast = f.warmthAtLeast;
   if (f.talkedWithinDays) rel.talkedWithinDays = f.talkedWithinDays;
   if (f.quietForDays) rel.quietForDays = f.quietForDays;
-  if (f.neverTalked) rel.everTalked = false;
+  // the model names the filter; when it only left the words in the sentence, the same rules as the search box read it
+  const contact = f.contact ?? contactIn(f.ask)?.rel.contact;
+  if (contact) rel.contact = contact;
   if (f.alumOfMySchool || f.mySchoolLevel) rel.alumOfMySchool = true;
   if (f.mySchoolLevel) rel.mySchoolLevel = f.mySchoolLevel;
   if (Object.keys(rel).length) spec.relationship = rel;

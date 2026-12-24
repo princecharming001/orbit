@@ -13,11 +13,14 @@ import {
   type FilterForm,
   interpretAsk,
   isReadSoFarNote,
+  onlyWidensContact,
+  ownPeopleOnly,
   type PeopleSearchResult,
   type ResultRow,
   resultsCsv,
   runPeopleSearch,
   type SearchForm,
+  widenContact,
 } from '../../engine/peopleSearch';
 import { removeFromPipeline } from '../../engine/pipelineAdd';
 import { addSourced, canConnectOnLinkedIn, findEmail, requestsWaiting } from '../../engine/sourcing';
@@ -39,6 +42,7 @@ import {
   writeEmailTo,
 } from '../search/actOnPicked';
 import { CompactResults } from '../search/CompactResults';
+import { ContactChip, ContactNotes, pickable } from '../search/ContactBits';
 import { CriteriaDialog } from '../search/CriteriaDialog';
 import { FiltersDialog } from '../search/FiltersDialog';
 import { ResultsTable, type RowAction } from '../search/ResultsTable';
@@ -207,7 +211,11 @@ export function FindPeople({
     const ctl = new AbortController();
     runningSearches.set(key, ctl);
     try {
-      const r = await runPeopleSearch(who, next, { signal: ctl.signal });
+      const before = now().result;
+      const r =
+        before && onlyWidensContact(before.form.filters, next.filters) && !more
+          ? await widenContact(who, before, next.filters, { signal: ctl.signal })
+          : await runPeopleSearch(who, next, { signal: ctl.signal });
       if (mine !== now().run || ctl.signal.aborted) return;
       change({ form: r.form, result: r });
     } catch (e) {
@@ -517,6 +525,40 @@ export function FindPeople({
     if (!form) return;
     void search({ ...form, filters });
   };
+  // the contact filter (plan 48), changed from its chip or from a line under the table
+  const setContact = (part: Pick<FilterForm, 'contact' | 'contactGroup'>) => {
+    if (!form || busy) return;
+    const { contact: was, contactGroup: _g, ...rest } = form.filters;
+    // "talked to" keeps the search to people they know; taken off, it is everyone again
+    const reach = ownPeopleOnly(was) && !ownPeopleOnly(part.contact) ? 'everyone' : rest.reach;
+    void search({ ...form, filters: { ...rest, reach, ...part } });
+  };
+  /** Off the list without a second search: the people who have not answered are the ones marked so. */
+  const hideWrote = () =>
+    change((s) => {
+      if (!s.result || !s.form) return {};
+      const form = { ...s.form, filters: { ...s.form.filters, contact: 'not_contacted' as const } };
+      const rows = s.result.rows.filter((r) => !r.wrote);
+      const gone = s.result.rows.length - rows.length;
+      const own = s.result.rows.filter((r) => r.wrote && r.personId && !r.recommendationId).length;
+      return {
+        form,
+        picked: new Set([...s.picked].filter((k) => rows.some((r) => r.key === k))),
+        result: {
+          ...s.result,
+          form,
+          rows,
+          counts: {
+            network: Math.max(0, s.result.counts.network - own),
+            outside: Math.max(0, s.result.counts.outside - (gone - own)),
+          },
+          leftOut: {
+            group: s.result.leftOut?.group ?? 0,
+            talked: (s.result.leftOut?.talked ?? 0) + gone,
+          },
+        },
+      };
+    });
   const saveCriteria = (criteria: CriterionForm[]) => {
     setDialog(undefined);
     if (!form) return;
@@ -825,6 +867,15 @@ export function FindPeople({
         </div>
       </div>
 
+      {form?.filters.contact && (result || busy) ? (
+        <div className={cx('flex flex-wrap gap-1.5', heading ? 'mt-2' : 'mt-3')}>
+          <ContactChip
+            filter={form.filters.contact}
+            disabled={busy}
+            onRemove={() => setContact({ contact: undefined, contactGroup: undefined })}
+          />
+        </div>
+      ) : null}
       {busy && rows.length === 0 && (
         <p
           className="mt-4 flex items-center gap-2 text-[13px] text-ink-3"
@@ -863,6 +914,9 @@ export function FindPeople({
             title="No one found yet"
             body={
               quietNotes[0] ??
+              (form?.filters.contact && result.leftOut?.talked
+                ? 'Everyone who fits is someone you have been in touch with.'
+                : undefined) ??
               (nFilters + (form?.criteria.length ?? 0) > 1
                 ? 'Open the filters or the criteria and switch one to nice to have, or remove it.'
                 : 'Try fewer words, or a broader role or place.')
@@ -881,7 +935,7 @@ export function FindPeople({
               picked={picked}
               onPick={pick}
               onPickAll={(on) => {
-                setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
+                setPicked(on ? new Set(pickable(rows).map((r) => r.key)) : new Set());
                 anchor.current = undefined;
               }}
               added={added}
@@ -903,7 +957,7 @@ export function FindPeople({
               picked={picked}
               onPick={pick}
               onPickAll={(on) => {
-                setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
+                setPicked(on ? new Set(pickable(rows).map((r) => r.key)) : new Set());
                 anchor.current = undefined;
               }}
               added={added}
@@ -984,6 +1038,16 @@ export function FindPeople({
               Orbit could not read each person against the criteria just now, so those columns show what is
               not known.
             </p>
+          )}
+          {form?.filters.contact && (
+            <ContactNotes
+              filter={form.filters.contact}
+              withGroup={form.filters.contactGroup}
+              result={result}
+              onHideWrote={hideWrote}
+              onShowGroup={() => setContact({ contact: form.filters.contact, contactGroup: true })}
+              onShowTalked={() => setContact({ contact: 'talked' })}
+            />
           )}
           {extras.length > 0 && <p data-testid="find-extra">Also asked: {extras.join('; ')}.</p>}
           {quietNotes.map((n) => (

@@ -1,4 +1,5 @@
 // Domain types for Orbit. Mirrors docs/orbit/03-data-model.md, trimmed to what the client-side v1 stores.
+import type { ContactFact, ContactMark } from './scoring/contact';
 import type { RapportReading } from './scoring/rapport';
 export type ID = string;
 
@@ -353,6 +354,10 @@ export interface UserSettings {
   readReplyTone?: boolean;
   /** set aside people who only ever pitched the student (they go to People, Hidden); on unless turned off */
   hideMarketers?: boolean;
+  /** set aside people whose LinkedIn profile is empty, and leave them out of searches; on unless turned off */
+  hideEmptyProfiles?: boolean;
+  /** Find people shows only those who posted on LinkedIn in the last year; off unless turned on */
+  onlyActiveOnLinkedIn?: boolean;
   /**
    * What the student shares with friends by default (plan 29 §A1): everyone they know, only people at some companies,
    * or nothing yet; the server's copy is users.settings.friend_share_mode. A friend can have their own setting.
@@ -598,6 +603,30 @@ export interface LinkedinActivityMark {
   posts?: number;
   /** their newest post of their own, when LinkedIn gave a date */
   newestAt?: string;
+  /** the same read showed no post of their own in the last year (linkedin/substance.ts) */
+  yearQuiet?: true;
+}
+
+/** Something missing from a LinkedIn profile that a source which would have shown it did not (linkedin/substance.ts). */
+export type ProfileSign =
+  | 'no_photo'
+  /** no photo for someone the student is not connected to: it may only be hidden from strangers */
+  | 'no_photo_seen'
+  | 'no_headline'
+  | 'no_role'
+  | 'no_about'
+  | 'no_jobs'
+  /** a read came back with neither an About nor jobs, and LinkedIn did not say whether it left anything out */
+  | 'nothing_read'
+  | 'few_connections'
+  | 'some_connections'
+  | 'silent';
+
+/** A profile with little or nothing on it, as the last look found it; absent for one that is fine or unseen. */
+export interface LinkedinProfileMark {
+  verdict: 'empty' | 'thin';
+  signs: ProfileSign[];
+  at: string;
 }
 
 /** Whether someone cold-pitched the student, and who said so (text/coldPitch.ts). */
@@ -679,15 +708,25 @@ export interface Person {
   hiddenAt?: string;
   /**
    * why Orbit hid them ('marketer': they only ever pitched the student; 'not_person': an organisation, an event, a
-   * team or a system, entity/notPerson.ts), or that the student brought them back
+   * team or a system, entity/notPerson.ts; 'empty_profile': nothing on their LinkedIn, linkedin/substance.ts), or that
+   * the student brought them back
    */
-  hiddenReason?: 'marketer' | 'not_person' | 'kept';
+  hiddenReason?: 'marketer' | 'not_person' | 'empty_profile' | 'kept';
+  /** what is missing from their LinkedIn profile, when that is most of it (linkedin/substance.ts) */
+  linkedinProfile?: LinkedinProfileMark;
   /**
    * Cold pitch (text/coldPitch.ts): someone who wrote to sell the student something. `pitch` keeps them out of every
    * suggestion (follow-ups, drafts, the brief, Discover, warm paths, Send to many); they stay findable by name. Orbit
    * sets it from their messages; the student's own word (`by: 'student'`) is final either way.
    */
   coldPitch?: ColdPitchMark;
+  /**
+   * Whether the student has talked to them, from their mail, meetings and LinkedIn (scoring/contact.ts, plan 48).
+   * Read it with `contactViewOf`, which adds their pipeline cards and the student's own mark. Absent until worked out.
+   */
+  contact?: ContactFact;
+  /** the student's own word on it, for a call or a meeting Orbit cannot see */
+  contactMark?: ContactMark;
   /**
    * How active they are on LinkedIn, from the last time Orbit read their posts (warmup/activity.ts): a warm-up is
    * only worth it for someone who posts often and lately. Read it with `linkedinActivityOf`, which forgets a verdict

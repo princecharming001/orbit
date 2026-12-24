@@ -51,7 +51,15 @@ export function fakeTokens(): TokenSource & { invalidated: number; minted: numbe
   return t;
 }
 
-const QUEUES = ['orbit_send', 'orbit_classify', 'orbit_sync', 'orbit_cadence', 'orbit_score', 'orbit_enrich'];
+const QUEUES = [
+  'orbit_send',
+  'orbit_classify',
+  'orbit_sync',
+  'orbit_cadence',
+  'orbit_import',
+  'orbit_score',
+  'orbit_enrich',
+];
 
 /** Makes every queued message visible now (delays and backoffs are real time in the pgmq stub). */
 export async function releaseAll(t: TestDb) {

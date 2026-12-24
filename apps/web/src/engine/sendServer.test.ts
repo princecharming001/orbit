@@ -132,7 +132,8 @@ describe('an account approves email on the server (plan 29 §B2.1)', () => {
     expect(wait).toBeLessThanOrEqual(10_500);
     expect(await undoQueued(user, DRAFT_ID)).toBe(true);
     expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('cancelled');
-    expect((await db.outbound.get(DRAFT_ID))!.status).toBe('cancelled');
+    // the student's draft again here, as the page says; the server takes it when they send it again
+    expect((await db.outbound.get(DRAFT_ID))!.status).toBe('draft');
   });
 
   it('without a server Gmail that may send, the browser path is unchanged', async () => {

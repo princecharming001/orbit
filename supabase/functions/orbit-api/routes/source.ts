@@ -11,6 +11,9 @@
  *   POST /source/email {recommendationId} | {personId}                → {email?, emailConfidence?, emailStatus}
  *        one person's address looked up on demand (plan 35 C3): a search no longer pays for everyone's. Answers
  *        within EMAIL_LOOKUP_DEADLINE_MS, under the browser's own wait: 'could not check' when the providers are slow
+ *   POST /source/active {recommendationIds?, personIds?}              → {quiet: ids, unread}
+ *        "Only people active on LinkedIn" (plan 49): who among them has posted nothing in a year (active.ts); nothing
+ *        is read unless the student turned the setting on
  *   POST /actions/result {jobId}  → {status: 'pending'} | {status: 'done', result} | {status: 'failed', error}
  *
  * `background: true` on /source/search and /source/connect (and /warmups/go): answered at once with `pending: true` and
@@ -22,6 +25,7 @@ import { GOAL_KINDS, type MessageKind } from '@orbit/core/types';
 import { actionResult, startAction } from '../../_shared/actions.ts';
 import { behindOf } from '../../_shared/behind.ts';
 import { badRequest, json } from '../../_shared/http.ts';
+import { ACTIVE_MAX, quietAmong } from '../../_shared/sourcing/active.ts';
 import { connectSourced } from '../../_shared/sourcing/connect.ts';
 import {
   lookupPersonEmail,
@@ -177,10 +181,26 @@ async function email(ctx: Ctx): Promise<Response> {
   );
 }
 
+async function active(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const ids = (key: string): string[] => {
+    const v = b[key];
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && UUID.test(x)))
+      throw badRequest(`${key} must be a list of ids`);
+    return [...new Set(v as string[])];
+  };
+  const ask = { recommendationIds: ids('recommendationIds'), personIds: ids('personIds') };
+  if (ask.recommendationIds.length + ask.personIds.length > ACTIVE_MAX)
+    throw badRequest(`at most ${ACTIVE_MAX} people at once`);
+  return json(200, await quietAmong(ctx.services(), ctx.userId!, ask));
+}
+
 export const sourceRoutes: Record<string, Route> = {
   '/source/search': { method: 'POST', auth: true, run: search },
   '/source/add': { method: 'POST', auth: true, run: add },
   '/source/connect': { method: 'POST', auth: true, run: connect },
+  '/source/active': { method: 'POST', auth: true, run: active },
   '/source/email': { method: 'POST', auth: true, run: email },
   '/actions/result': { method: 'POST', auth: true, run: result },
 };

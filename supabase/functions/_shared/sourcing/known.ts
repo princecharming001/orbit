@@ -4,6 +4,11 @@
  * id, by email, else by name together with where they work. A name on its own is never enough, two people can share
  * one; and a shared university is too big to tell them apart.
  */
+import {
+  type ContactMark,
+  type ContactState,
+  contactViewOf,
+} from '../../../../packages/core/src/scoring/contact.ts';
 import type { Candidate } from './search';
 import { headlineOrgs, isSchoolOrg, orgNames, orgsOf, sameOrg, siteDomain, workDomain } from './warmth';
 
@@ -20,7 +25,26 @@ export type KnownRow = {
   emails: string[];
   /** linkedin_slug and linkedin_member identities */
   linkedin_ids: string[];
+  /** the record this one was folded into: the person a match on it is */
+  merged_into?: string | null;
+  /** whether the student has talked to them (tie_scores), and the student's own word on it (plan 48) */
+  contact_state?: string | null;
+  last_contact_at?: unknown;
+  contact_mark?: ContactMark | null;
 };
+
+/** What Orbit has with a known person, with the student's own word on it; undefined before they are scored. */
+export function knownContact(r: KnownRow): ContactState | undefined {
+  const state = r.contact_state as ContactState | null | undefined;
+  const last = r.last_contact_at ? new Date(r.last_contact_at as string | Date).toISOString() : undefined;
+  return contactViewOf(
+    {
+      ...(state ? { contact: { state, ...(last ? { lastAt: last } : {}) } } : {}),
+      ...(r.contact_mark ? { contactMark: r.contact_mark } : {}),
+    },
+    [],
+  ).state;
+}
 
 export interface KnownIndex {
   bySlug: Map<string, KnownRow>;

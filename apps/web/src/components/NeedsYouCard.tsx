@@ -41,8 +41,12 @@ export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: bo
   const nav = useNavigate();
   // kept outside the card: it leaves the screen on the press, and comes back with the answer in it if that did not go
   const [answer, setAnswer] = useViewState(`needs-you:${s.id}`, '');
+  // answered, and on its way: the box is gone, but the card is not marked done until the answer is in, so a page loaded again in
+  // the middle still asks
+  const [sent, setSent] = useViewState(`needs-you:sent:${s.id}`, false);
   const question = useAskedQuestion(s);
   if (!user) return null;
+  if (sent) return <p className="text-[13px] text-ink-2">Answered.</p>;
   const name = (s.payload.personName as string | undefined) ?? 'They';
   const send = async () => {
     if (!answer.trim()) return;
@@ -50,17 +54,16 @@ export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: bo
     const about = `needs-you:${s.id}`;
     await instant({
       key: about,
-      apply: async () => {
+      apply: () => {
         toast.push({ text: `Answered. Orbit is writing the reply to ${first}.`, about });
-        await db.suggestions.update(s.id, { status: 'done', decidedAt: new Date().toISOString() });
-        return async () => {
-          await db.suggestions.update(s.id, { status: s.status, decidedAt: s.decidedAt });
-        };
+        setSent(true);
+        return () => setSent(false);
       },
       run: () => answerReply(user, { suggestionId: s.id, answer }),
       refused: (r) => (r.ok ? undefined : r.message),
       settle: () => {
         setAnswer('');
+        setSent(false);
         toast.push({
           text: `Drafted the reply to ${first} around your answer. It waits for your approval.`,
           about,

@@ -18,7 +18,7 @@ import {
   type SearchForm,
 } from '../../engine/peopleSearch';
 
-const search = vi.hoisted(() => ({ interpretAsk: vi.fn(), runPeopleSearch: vi.fn() }));
+const search = vi.hoisted(() => ({ interpretAsk: vi.fn(), runPeopleSearch: vi.fn(), widenContact: vi.fn() }));
 const sourcing = vi.hoisted(() => ({
   findEmail: vi.fn(),
   addSourced: vi.fn(),
@@ -1617,5 +1617,87 @@ describe('Find people: under the table, and while it loads', () => {
     expect($('find-busy')).toBeNull();
     expect($('find-results')!.parentElement!.className).not.toContain('opacity-70');
     expect($('find-count')!.textContent).toBe('3 matches');
+  });
+});
+
+describe('Find people: who the student has talked to (plan 48)', () => {
+  const asked: SearchForm = { ...FORM, filters: { ...FORM.filters, contact: 'not_talked' } };
+  const wrote: ResultRow = {
+    ...own,
+    key: 'p:p2',
+    personId: 'p2',
+    name: 'Omar Quiet',
+    contact: 'You wrote Oct 3. No reply seen',
+    wrote: true,
+  };
+  const open = (over: Partial<PeopleSearchResult> = {}, rows = [own, fresh, wrote]) =>
+    searchFor(rows, { form: asked, ...over });
+
+  it('a chip says the filter; people who have not answered sit under their own heading, with the date', async () => {
+    await open();
+    expect($('find-contact-chip')!.textContent).toBe('Haven’t talked to');
+    const table = $('find-results')!;
+    expect($$('find-wrote-heading', table)).toHaveLength(1);
+    expect($$('find-name', table).map((n) => n.textContent)).toEqual(['Ana Own', 'Maya Chen', 'Omar Quiet']);
+    expect($('find-contact', table)!.textContent).toBe('You wrote Oct 3. No reply seen');
+  });
+
+  it('picking everyone leaves out who has not answered; one of them can still be picked by hand', async () => {
+    await open();
+    await click($('find-pick-all'));
+    expect($('find-act')!.textContent).toContain('2');
+    await click($$('find-pick')[2]!);
+    expect($('find-act')!.textContent).toContain('3');
+  });
+
+  it('Hide them takes the ones who have not answered off the list with no second search', async () => {
+    await open();
+    search.runPeopleSearch.mockClear();
+    await click($('find-hide-wrote'));
+    expect($$('find-name').map((n) => n.textContent)).toEqual(['Ana Own', 'Maya Chen']);
+    expect($('find-contact-chip')!.textContent).toBe('Never messaged');
+    expect(search.runPeopleSearch).not.toHaveBeenCalled();
+    expect(search.widenContact).not.toHaveBeenCalled();
+  });
+
+  it('taking the chip off, or showing group threads, reads only the student’s own people again', async () => {
+    await open({ leftOut: { group: 2, talked: 0 } });
+    search.runPeopleSearch.mockClear();
+    search.widenContact.mockResolvedValue(result([own, fresh, wrote], { form: asked }));
+    await click($('find-show-group'));
+    expect(search.widenContact.mock.calls[0]![2]).toMatchObject({
+      contact: 'not_talked',
+      contactGroup: true,
+    });
+    await click($('find-contact-remove'));
+    expect(search.widenContact.mock.calls[1]![2].contact).toBeUndefined();
+    expect(search.runPeopleSearch).not.toHaveBeenCalled();
+  });
+
+  it('nobody left because the student has talked to all of them: says so, and Show them lists them', async () => {
+    await open({ leftOut: { group: 0, talked: 7 } }, []);
+    expect($('find-talked-note')!.textContent).toContain('7 people');
+    search.runPeopleSearch.mockClear();
+    await click($('find-show-talked'));
+    expect((search.runPeopleSearch.mock.calls[0]![1] as SearchForm).filters.contact).toBe('talked');
+  });
+
+  it('Filters: "Talked to" keeps the search to people they know, and Any opens it again', async () => {
+    await searchFor([own, fresh]);
+    await click($('find-filters'));
+    const dialog = $('filters-dialog')!;
+    await click($('filters-section-advanced', dialog));
+    await click($('filter-contact-talked', dialog));
+    expect($('filter-reach-mine', dialog)!.getAttribute('aria-pressed')).toBe('true');
+    expect(($('filter-reach-everyone', dialog) as HTMLButtonElement).disabled).toBe(true);
+    await click($('filter-contact-any', dialog));
+    expect($('filter-reach-everyone', dialog)!.getAttribute('aria-pressed')).toBe('true');
+    await click($('filter-contact-not_talked', dialog));
+    search.runPeopleSearch.mockClear();
+    await click($('filters-save', dialog));
+    expect((search.runPeopleSearch.mock.calls[0]![1] as SearchForm).filters).toMatchObject({
+      contact: 'not_talked',
+      reach: 'everyone',
+    });
   });
 });
