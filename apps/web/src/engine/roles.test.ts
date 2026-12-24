@@ -569,7 +569,8 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     await saveProfile(user, await built(), { search: false });
     await runSearch(user);
     const [a] = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
-    const statusHere = async () => (await keptMatches(user.id)).find((m) => m.id === a!.id)!.status;
+    const statusHere = async () =>
+      (await keptMatches(user.id)).find((r) => r.match.id === a!.id)!.match.status;
     const first = actOnMatch(user, a!, 'saved');
     const second = actOnMatch(user, a!, 'applied');
     expect((await first).ok).toBe(true);

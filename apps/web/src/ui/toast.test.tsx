@@ -10,6 +10,8 @@ import {
   toastLife,
   UNDO_MIN_MS,
   useToast,
+  useWorking,
+  type WorkingState,
 } from './index';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -17,9 +19,11 @@ import {
 let host: HTMLDivElement;
 let root: Root;
 let toast: ReturnType<typeof useToast>;
+let working: WorkingState;
 
 function Grab() {
   toast = useToast();
+  working = useWorking();
   return null;
 }
 
@@ -292,5 +296,39 @@ describe('the time of one toast (ToastTimer)', () => {
     t.stop();
     await wait(60_000);
     expect(done).not.toHaveBeenCalled();
+  });
+});
+
+describe('useWorking', () => {
+  it('two buttons work side by side; the same one pressed twice runs once', async () => {
+    const ran: string[] = [];
+    const ends: Record<string, () => void> = {};
+    const press = (key: string) =>
+      working.run(key, `Working on ${key}`, () => {
+        ran.push(key);
+        return new Promise<void>((r) => {
+          ends[key] = r;
+        });
+      });
+    act(() => {
+      void press('a');
+      void press('a');
+      void press('b');
+    });
+    expect(ran).toEqual(['a', 'b']);
+    expect([working.isBusy('a'), working.isBusy('b')]).toEqual([true, true]);
+    await act(async () => ends.a!());
+    expect([working.isBusy('a'), working.isBusy('b')]).toEqual([false, true]);
+    // done, so it can be pressed again
+    act(() => void press('a'));
+    expect(ran).toEqual(['a', 'b', 'a']);
+  });
+
+  it('a failure is said, and the button is free again', async () => {
+    await act(async () => {
+      await working.run('a', 'Working', () => Promise.reject(new Error('That did not go through.')));
+    });
+    expect(shown()).toEqual(['That did not go through.']);
+    expect(working.isBusy('a')).toBe(false);
   });
 });
