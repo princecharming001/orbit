@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { BEHIND, callBehind } from './behind';
 import { setOrbitApiFetchForTests } from './orbitApi';
+
+const news = vi.hoisted(() => ({ asked: 0 }));
+vi.mock('../engine/newsSoon', () => ({ newsSoon: () => void news.asked++ }));
 
 /** A long action asked for in the background: the answer comes at once, the ending is looked for behind. */
 let api: FakeOrbitApi;
@@ -35,6 +38,7 @@ const body = { personId: 'p1', source: 'manual', needsRequest: true } as never;
 
 beforeEach(async () => {
   api = (await signInToFakeApi()).api;
+  news.asked = 0;
   Object.assign(BEHIND, { firstMs: 1, everyMs: 1, giveUpMs: 2000 });
 });
 afterEach(async () => {
@@ -57,6 +61,8 @@ describe('callBehind', () => {
       value: { ok: true, run: { id: 'r1' } },
     });
     expect(seen[0]!.body.background).toBe(true);
+    // what it changed on the server is looked for soon
+    expect(news.asked).toBe(1);
     expect(seen.filter((s) => s.body.jobId === 'j1')).toHaveLength(3);
     // asked for once, whatever happens to the looks after it
     expect(seen.filter((s) => s.body.background)).toHaveLength(1);

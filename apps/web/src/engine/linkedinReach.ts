@@ -93,6 +93,17 @@ export async function messageableOnLinkedIn(person: ReachPerson): Promise<boolea
 }
 
 /**
+ * They have written back and forth on LinkedIn, or have an open conversation there: not a stranger, however low the
+ * tie reads, so nobody is offered a warm-up to them. A connection never written to is still one.
+ */
+export async function talkedOnLinkedIn(person: ReachPerson): Promise<boolean> {
+  const facts = await linkedinFactsFor(person);
+  if ((facts.threads ?? []).some((t) => !t.group && (t.inbound ?? 0) > 0 && (t.outbound ?? 0) > 0))
+    return true;
+  return !person.linkedinConnectedOn && canMessageOnLinkedIn(person, facts);
+}
+
+/**
  * The same answer for a screen, kept up to date as conversations arrive. A connection is known at once; anyone else
  * reads as not yet messageable for the moment the store takes to answer.
  */
