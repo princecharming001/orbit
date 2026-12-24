@@ -120,6 +120,30 @@ function PrepFor({
         .anyOf(current.map((r) => r.id))
         .toArray();
     }, [userId]) ?? [];
+  // the messages themselves, theirs and the student's: what Where you left off quotes (never just a subject line)
+  const messagesQ = useLiveQuery(async () => {
+    const ids = (tpsQ ?? []).filter((t) => t.refTable === 'messages').map((t) => t.refId);
+    const linked = ids.length ? await db.messages.bulkGet(ids) : [];
+    const theirs = await db.messages.where('fromPersonId').equals(personId).toArray();
+    const byId = new Map([...linked, ...theirs].filter((m) => !!m).map((m) => [m!.id, m!]));
+    return [...byId.values()].filter((m) => !m.isAutomated);
+  }, [tpsQ, personId]);
+  const messages = useMemo(() => {
+    const rows = (messagesQ ?? []).map((m) => ({
+      at: m.sentAt,
+      mine: m.direction === 'outbound',
+      text: m.bodyText,
+    }));
+    // a message Orbit sent that has not come back from the mailbox yet
+    for (const d of drafts)
+      if (
+        d.status === 'sent' &&
+        d.sentAt &&
+        !rows.some((r) => r.mine && Math.abs(Date.parse(r.at) - Date.parse(d.sentAt!)) < 120_000)
+      )
+        rows.push({ at: d.sentAt, mine: true, text: d.bodyFinal ?? d.bodyDraft });
+    return rows;
+  }, [messagesQ, drafts]);
   // wait for the calendar too: without it the first card says "No time set yet." for a moment before the time arrives
   if (!person || eventsQ === undefined) return null;
   const chat = chats.find((c) => c.stage !== 'archived') ?? chats[0];
@@ -149,6 +173,7 @@ function PrepFor({
       event={nextEvent ?? pastEvent}
       facts={facts}
       timeline={timeline}
+      messages={messages}
       items={items}
       resumeFacets={resumeFacets}
       step={step}

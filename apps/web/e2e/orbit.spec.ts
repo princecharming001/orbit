@@ -223,11 +223,11 @@ test.describe('Orbit demo flow', () => {
     await expect(deck).toHaveAttribute('data-step', 'after');
     await prepDeckTo(page, 'call');
     await expect(deck.getByTestId('prep-counter')).toHaveText(/^1 of \d+$/);
-    await expect(deck).toContainText(/your goal/i);
+    await expect(deck.getByTestId('prep-when')).toBeVisible();
     await page.keyboard.press('ArrowRight');
     await expect(deck).toHaveAttribute('data-step', 'who');
     await prepDeckTo(page, 'questions');
-    await expect(deck.getByTestId('prep-card-title')).toHaveText('Questions to ask');
+    await expect(deck.getByTestId('prep-card-title')).toHaveText('Your game plan');
     await expect(deck).toContainText(/anyone else you'd suggest I talk to/i);
     await expect(deck).not.toHaveText(/[–—]/);
     await page.keyboard.press('Escape');

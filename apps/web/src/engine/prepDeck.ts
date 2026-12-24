@@ -1,52 +1,128 @@
 // The Prep deck (docs/plan/22-prep-deck.md): everything for a call, one card at a time, in the order the call runs.
-// Pure: the person page gathers the rows, this decides which cards exist, what each says and where the deck opens.
-// It never invents a line: every line comes from a stored row, the research brief (with its source numbers) or
-// buildPrep, and a card with nothing to say is left out, except the few every call needs.
-import type { Affiliation, Person } from '@orbit/core';
+// Pure: the host gathers the rows, this decides which cards exist and what each holds. Six cards at most: the call,
+// their story, where you left off, your intro, your game plan, after the call. It never invents a line: every line
+// comes from a stored row, the research brief (with its source numbers) or buildPrep, and a card with nothing of its
+// own to say is left out (only the call, the game plan and after the call are always there).
+import { type Affiliation, type Person, zoneFromPlace } from '@orbit/core';
 import type { JobChange } from './enrichment/store';
 import type { PrepPlan } from './prep';
 import type { DossierView } from './research';
-import { byRecency, monthYear, roleDates } from './roleDates';
+import { byRecency, monthYear, roleDates, stintLength } from './roleDates';
 
-export type PrepCardKind =
-  | 'call'
-  | 'who'
-  | 'lately'
-  | 'shared'
-  | 'left_off'
-  | 'intro'
-  | 'openers'
-  | 'questions'
-  | 'careful'
-  | 'after';
+export type PrepCardKind = 'call' | 'who' | 'left_off' | 'intro' | 'questions' | 'after';
+
+/** Cards an older deck had, and the card that holds what they said now (an old link still lands somewhere). */
+export const PREP_RENAMED: Record<string, PrepCardKind> = {
+  lately: 'who',
+  shared: 'who',
+  openers: 'questions',
+  careful: 'questions',
+};
 
 export interface PrepLine {
   text: string;
-  /** a small grey label before the text ("Now", "Oct 12") */
+  /** a small grey label before the text ("Sep 2026") */
   label?: string;
   /** the research brief's source numbers it came from */
   sources?: number[];
-  /** a link the line opens (a post, their LinkedIn, the join link) */
+  /** a link the line opens (a post, their LinkedIn) */
   href?: string;
   /** a person in Orbit the line names, whose page it opens */
   personId?: string;
-  /** a company or school logo beside the line */
-  org?: { name: string; id?: string };
-  /** grey and smaller: context rather than content */
-  muted?: boolean;
-  /** grey text after the line (a role's dates) */
-  detail?: string;
 }
 
-export interface PrepCard {
-  kind: PrepCardKind;
-  title: string;
-  /** one line under the title that frames the card */
-  lead?: string;
-  lines: PrepLine[];
-  /** a second group under its own small heading (Lately's posts, Who's schools) */
-  more?: { heading: string; lines: PrepLine[] };
+/** A short fact on the cover: what makes this person easy to talk to, or a warning. */
+export interface PrepChip {
+  text: string;
+  tone: 'school' | 'work' | 'mutual' | 'warn';
 }
+
+export interface PrepRole {
+  title?: string;
+  org: string;
+  orgId?: string;
+  dates?: string;
+  /** "2 yrs 3 mos" */
+  length?: string;
+  now: boolean;
+  /** the student worked there too */
+  mine: boolean;
+}
+
+export interface PrepMessage {
+  at: string;
+  /** "Oct 2" */
+  day: string;
+  mine: boolean;
+  text: string;
+}
+
+export type PrepCard =
+  | {
+      kind: 'call';
+      title: string;
+      /** "Wednesday, Oct 7" */
+      day?: string;
+      /** "11:30 AM" */
+      time?: string;
+      minutes?: number;
+      /** "in 2 days", "in 40 min", "now", "ended" */
+      countdown?: string;
+      /** their own clock when they live in another zone: "8:30 AM for Ethan" */
+      theirTime?: string;
+      join?: string;
+      role?: string;
+      org?: { name: string; id?: string };
+      /** "1 yr 4 mos in" */
+      tenure?: string;
+      place?: string;
+      ask: string;
+      chips: PrepChip[];
+      /** read before: their LinkedIn, their company's news and team page */
+      links: { label: string; href: string }[];
+    }
+  | {
+      kind: 'who';
+      title: string;
+      /** the brief's one line about them */
+      summary?: PrepLine;
+      roles: PrepRole[];
+      schools: { name: string; detail?: string; orgId?: string; mine: boolean }[];
+      /** a job change Orbit saw and the brief's recent items */
+      lately: PrepLine[];
+      posts: PrepLine[];
+      /** the brief's common ground (school and employers are marked on the path instead) */
+      inCommon: PrepLine[];
+      mutuals: { personId: string; name: string; phrase: string }[];
+    }
+  | {
+      kind: 'left_off';
+      title: string;
+      /** oldest first, at most four, each said once */
+      thread: PrepMessage[];
+      /** "5 days ago": when they last wrote */
+      lastHeard?: string;
+      owe: string[];
+      told: { label: string; text: string }[];
+    }
+  | {
+      kind: 'intro';
+      title: string;
+      text?: string;
+      missing?: string;
+      words: number;
+      /** said out loud, at about 150 words a minute */
+      seconds: number;
+    }
+  | {
+      kind: 'questions';
+      title: string;
+      openers: PrepLine[];
+      questions: string[];
+      close: string;
+      avoid: PrepLine[];
+    }
+  | { kind: 'after'; title: string; followUps: string[]; happened: boolean };
 
 export interface PrepDeck {
   cards: PrepCard[];
@@ -70,7 +146,7 @@ export interface PrepDeckInput {
     | 'linkedinUrl'
     | 'doNotContact'
   >;
-  user: { school?: string };
+  user: { school?: string; timezone?: string };
   plan: PrepPlan;
   now: Date;
   /** the next calendar event with them, or the one that just ended */
@@ -85,9 +161,11 @@ export interface PrepDeckInput {
   jobChange?: JobChange;
   /** the mutuals who know them best, strongest first */
   mutuals?: { personId: string; name: string; phrase: string }[];
-  /** the student's own past employers and schools, to say what they share */
+  /** the student's own past employers, to say what they share */
   mine?: { orgs: string[] };
-  /** everything that happened between them, newest first */
+  /** the messages between them, any order */
+  messages?: { at: string; mine: boolean; text: string }[];
+  /** everything else that happened between them, newest first (used when there are no messages) */
   timeline: { at: string; text: string }[];
   openItems: { text: string }[];
   facts: { type: string; text: string }[];
@@ -104,59 +182,128 @@ const norm = (s: string) =>
 const postUrl = (id: string) =>
   /^\d+$/.test(id) ? `https://www.linkedin.com/feed/update/urn:li:activity:${id}/` : undefined;
 
+/** "in 2 days", "in 3 hrs", "in 40 min", "now", "ended" */
+export function countdown(startAt: string, endAt: string | undefined, now: Date): string {
+  const start = new Date(startAt).getTime();
+  const end = endAt ? new Date(endAt).getTime() : start + 30 * 60_000;
+  const t = now.getTime();
+  if (t >= end) return 'ended';
+  if (t >= start) return 'now';
+  const min = Math.round((start - t) / 60_000);
+  if (min < 60) return `in ${Math.max(1, min)} min`;
+  const hrs = Math.round(min / 60);
+  if (hrs < 24) return `in ${hrs} ${hrs === 1 ? 'hr' : 'hrs'}`;
+  const days = Math.round(hrs / 24);
+  return days === 1 ? 'tomorrow' : `in ${days} days`;
+}
+
+/** "5 days ago", "today", "yesterday" */
+function ago(iso: string, now: Date): string {
+  const days = Math.floor((now.getTime() - new Date(iso).getTime()) / 86_400_000);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.round(days / 7)} weeks ago`;
+  return `${Math.round(days / 30)} months ago`;
+}
+
+/** A message as a line in the thread: the first few sentences, without the greeting or the sign-off. */
+export function messageGist(text: string): string {
+  const lines = text
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((l) => !/^(hi|hey|hello|dear)\b[^.!?]{0,30},?$/i.test(l))
+    .filter((l) => !/^(thanks|thank you|best|cheers|regards|sincerely)[,!.]?$/i.test(l));
+  // a closing name on its own line
+  if (lines.length > 1 && /^[A-Z][a-z]+$/.test(lines[lines.length - 1]!)) lines.pop();
+  const flat = lines
+    .join(' ')
+    .replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+[,!.]\s*/i, '')
+    // a sign-off and name run into the end of one line ("Good luck. Caleb")
+    .replace(/\s+(thanks|best|cheers),?\s+[A-Z][a-z]+\.?$/i, '')
+    .replace(/(?<=[.!?])\s+[A-Z][a-z]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (flat.length <= 180) return flat;
+  const cut = flat.slice(0, 180);
+  const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+  return stop > 80 ? cut.slice(0, stop + 1) : `${cut.replace(/\s+\S*$/, '')}…`;
+}
+
 /** The deck for a call with this person. */
 export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
   const { person, plan, brief } = x;
   const first = person.firstName || person.displayName;
   const cards: PrepCard[] = [];
-
-  // 1. The call: when, the goal and the one ask
-  const ev = x.event;
-  cards.push({
-    kind: 'call',
-    title: `Your chat with ${first}`,
-    lead: plan.logistics ? plan.logistics.when : 'No time set yet.',
-    lines: [
-      ...(ev?.conferenceUrl ? [{ text: 'Join link', href: ev.conferenceUrl, label: 'Call' }] : []),
-      { label: 'Your goal', text: plan.goal },
-      { label: 'Your one ask', text: plan.ask },
-    ],
-  });
-
-  // 2. Who they are: the headline, the last three roles with years, school, city, the brief's one line
   const work = x.affiliations.filter((a) => a.kind === 'employment').sort(byRecency);
   const schools = x.affiliations.filter((a) => a.kind === 'education').sort(byRecency);
-  const position =
-    person.headline ?? [person.currentTitle, person.currentOrganizationRaw].filter(Boolean).join(' at ');
+  const mineOrgs = new Set((x.mine?.orgs ?? []).map(norm));
+  const mySchool = x.user.school ? norm(x.user.school) : undefined;
+  const isMySchool = (name: string) => !!mySchool && norm(name) === mySchool;
+  const current = work.find((a) => a.isCurrent);
+
+  // 1. The call: when (and when for them), the join link, who they are in one line, the ask, the common ground
+  const ev = x.event;
+  const tz = x.user.timezone || undefined;
+  const theirZone = zoneFromPlace(person.location);
+  const fmt = (iso: string, zone: string | undefined, o: Intl.DateTimeFormatOptions) =>
+    new Date(iso).toLocaleString('en-US', { ...o, timeZone: zone });
+  let theirTime: string | undefined;
+  if (ev && theirZone) {
+    const mine = fmt(ev.startAt, tz, { hour: 'numeric', minute: '2-digit' });
+    const theirs = fmt(ev.startAt, theirZone, { hour: 'numeric', minute: '2-digit' });
+    if (mine !== theirs) theirTime = `${theirs} for ${first}`;
+  }
+  const chips: PrepChip[] = [];
+  if (person.doNotContact) chips.push({ text: `You marked ${first} do not contact`, tone: 'warn' });
+  const sharedSchool = schools.find((a) => isMySchool(a.nameRaw));
+  if (sharedSchool || (person.isAlumni && x.user.school))
+    chips.push({ text: `${sharedSchool?.nameRaw ?? x.user.school} alum`, tone: 'school' });
+  for (const a of work)
+    if (mineOrgs.has(norm(a.nameRaw)) && !chips.some((c) => c.text.endsWith(a.nameRaw)))
+      chips.push({ text: `You both worked at ${a.nameRaw}`, tone: 'work' });
+  const nMutuals = x.mutuals?.length ?? 0;
+  if (nMutuals)
+    chips.push({
+      text: `${nMutuals} ${nMutuals === 1 ? 'mutual knows' : 'mutuals know'} them`,
+      tone: 'mutual',
+    });
+  const org = current?.nameRaw ?? person.currentOrganizationRaw;
+  const role = current?.title ?? person.currentTitle ?? (org ? undefined : person.headline);
   cards.push({
-    kind: 'who',
-    title: 'Who they are',
-    lead: [position, person.location].filter(Boolean).join(' · ') || undefined,
-    lines: [
-      ...(brief?.who ? [{ text: brief.who }] : []),
-      ...work.slice(0, 3).map((a) => ({
-        text: [a.title, a.nameRaw].filter(Boolean).join(', '),
-        detail: roleDates(a),
-        label: a.isCurrent ? 'Now' : undefined,
-        org: { name: a.nameRaw, id: a.organizationId },
-      })),
-    ],
-    more: schools.length
-      ? {
-          heading: 'School',
-          lines: schools.slice(0, 2).map((a) => ({
-            text: [a.nameRaw, [a.degree, a.field].filter(Boolean).join(', ')].filter(Boolean).join(' · '),
-            org: { name: a.nameRaw, id: a.organizationId },
-            label:
-              person.isAlumni && x.user.school && norm(a.nameRaw) === norm(x.user.school)
-                ? 'You went here too'
-                : undefined,
-          })),
-        }
+    kind: 'call',
+    title: person.displayName,
+    day: ev ? fmt(ev.startAt, tz, { weekday: 'long', month: 'short', day: 'numeric' }) : undefined,
+    time: ev ? fmt(ev.startAt, tz, { hour: 'numeric', minute: '2-digit' }) : undefined,
+    minutes: ev?.endAt
+      ? Math.max(5, Math.round((new Date(ev.endAt).getTime() - new Date(ev.startAt).getTime()) / 60_000))
       : undefined,
+    countdown: ev ? countdown(ev.startAt, ev.endAt, x.now) : undefined,
+    theirTime,
+    join: ev?.conferenceUrl,
+    role,
+    org: org ? { name: org, id: current?.organizationId ?? person.currentOrganizationId } : undefined,
+    tenure: current?.startDate ? `${stintLength(current.startDate, undefined, x.now)} in` : undefined,
+    place: person.location,
+    ask: plan.ask,
+    chips,
+    // the homework links, as one row of small buttons (the "Open with..." line is an opener, on the game plan)
+    links: plan.research
+      .filter((r) => r.url)
+      .map((r) => ({
+        label: /linkedin/i.test(r.label)
+          ? 'LinkedIn'
+          : /news/i.test(r.label)
+            ? 'News'
+            : /careers/i.test(r.label)
+              ? 'Careers'
+              : 'Team page',
+        href: r.url!,
+      })),
   });
 
-  // 3. Lately: the brief's recent items, a job change Orbit saw, their latest posts
+  // 2. Their story: the brief's one line, their path (current first, with how long), school, lately, mutuals
   const lately: PrepLine[] = [
     ...(x.jobChange?.to.company
       ? [
@@ -171,103 +318,130 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
   const posts = (x.posts ?? [])
     .filter((p) => p.at)
     .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
-    .slice(0, 3);
-  cards.push({
-    kind: 'lately',
-    title: 'Lately',
-    lead:
-      lately.length || posts.length
-        ? undefined
-        : brief
-          ? 'Nothing public lately; the call leans on what they tell you.'
-          : `No research on ${first} yet. Deep research on their About tab looks them up on the web.`,
-    lines: lately,
-    more: posts.length
-      ? {
-          heading: 'Their posts on LinkedIn',
-          lines: posts.map((p) => ({ text: `Posted ${x.when(p.at!)}`, href: postUrl(p.id) })),
-        }
-      : undefined,
-  });
-
-  // 4. What you share: the brief's common ground, school, past employers, the mutuals who know them best
-  const shared: PrepLine[] = [...(brief?.inCommon ?? []).map((c) => ({ text: c.text, sources: c.sources }))];
-  if (person.isAlumni && x.user.school && !shared.some((l) => l.text.includes(x.user.school!)))
-    shared.push({ text: `You both went to ${x.user.school}.` });
-  const mine = new Set((x.mine?.orgs ?? []).map(norm));
-  for (const a of work) {
-    if (mine.has(norm(a.nameRaw)) && !shared.some((l) => l.text.includes(a.nameRaw)))
-      shared.push({
-        text: `You both worked at ${a.nameRaw}.`,
-        org: { name: a.nameRaw, id: a.organizationId },
-      });
-  }
-  for (const m of (x.mutuals ?? []).slice(0, 3))
-    shared.push({ text: `${m.name} ${m.phrase}`, personId: m.personId, label: 'Mutual' });
-  if (shared.length) cards.push({ kind: 'shared', title: 'What you share', lines: shared });
-
-  // 5. Where you left off: the last three things, what you owe them, what they told you
-  const seen = new Set<string>();
-  const last = x.timeline.filter((t) => !seen.has(t.text) && seen.add(t.text)).slice(0, 3);
-  const told = x.facts.filter((f) => f.type === 'advice' || f.type === 'personal').slice(0, 4);
-  const leftOff: PrepLine[] = [
-    ...last.map((t) => ({ label: x.when(t.at), text: t.text })),
-    ...x.openItems.slice(0, 3).map((i) => ({ label: 'You owe them', text: i.text })),
-    ...told.map((f) => ({ label: f.type === 'advice' ? 'Their advice' : 'They told you', text: f.text })),
-  ];
-  if (leftOff.length) cards.push({ kind: 'left_off', title: 'Where you left off', lines: leftOff });
-
-  // 6. The 30-second intro
-  cards.push({
-    kind: 'intro',
-    title: 'Your 30-second intro',
-    lead: plan.intro ? 'Say it out loud once before the call.' : undefined,
-    lines: [
-      ...(plan.intro ? [{ text: plan.intro }] : []),
-      ...(plan.introMissing ? [{ text: plan.introMissing, muted: true }] : []),
-    ],
-  });
-
-  // 7. Openers: the brief's, fully supported only, then what to read first
-  const openers: PrepLine[] = (brief?.openers ?? [])
-    .filter((o) => o.support !== 'partial')
-    .map((o) => ({ text: `“${o.text}”`, sources: o.sources }));
-  const reading = plan.research.map((r) => ({ text: r.label, href: r.url, label: 'Read' }));
-  if (openers.length || reading.length)
+    .slice(0, 3)
+    .map((p) => ({ text: `Posted ${x.when(p.at!)}`, href: postUrl(p.id) }));
+  const roles: PrepRole[] = work.slice(0, 4).map((a) => ({
+    title: a.title,
+    org: a.nameRaw,
+    orgId: a.organizationId,
+    dates: roleDates(a),
+    length: stintLength(a.startDate, a.isCurrent ? undefined : a.endDate, x.now),
+    now: a.isCurrent,
+    mine: mineOrgs.has(norm(a.nameRaw)),
+  }));
+  const schoolRows = schools.slice(0, 2).map((a) => ({
+    name: a.nameRaw,
+    detail: [a.degree, a.field].filter(Boolean).join(', ') || undefined,
+    orgId: a.organizationId,
+    mine: isMySchool(a.nameRaw) || (!!person.isAlumni && schools.length === 1),
+  }));
+  // the brief's common ground, less what the path already marks (the school, a shared employer)
+  const marked = [x.user.school, ...work.filter((a) => mineOrgs.has(norm(a.nameRaw))).map((a) => a.nameRaw)]
+    .filter((s): s is string => !!s)
+    .map(norm);
+  const inCommon = (brief?.inCommon ?? [])
+    .filter((c) => !marked.some((m) => norm(c.text).includes(m)))
+    .map((c) => ({ text: c.text, sources: c.sources }));
+  const mutuals = (x.mutuals ?? []).slice(0, 3);
+  if (brief?.who || roles.length || schoolRows.length || lately.length || posts.length || mutuals.length)
     cards.push({
-      kind: 'openers',
-      title: 'Openers',
-      lead: openers.length ? undefined : 'No openers yet. Read these first and pick one that fits you.',
-      lines: [...openers, ...reading],
+      kind: 'who',
+      title: `${first}'s story`,
+      summary: brief?.who ? { text: brief.who } : undefined,
+      roles,
+      schools: schoolRows,
+      lately,
+      posts,
+      inCommon,
+      mutuals,
     });
 
-  // 8. Questions: picked on the card itself (the renderer keeps the picks on the chat)
+  // 3. Where you left off: the messages themselves (each said once), when they last wrote, what you owe them
+  const said = new Set<string>();
+  const thread: PrepMessage[] = (x.messages ?? [])
+    .filter((m) => m.text.trim())
+    .sort((a, b) => a.at.localeCompare(b.at))
+    .map((m) => ({ at: m.at, day: x.when(m.at), mine: m.mine, text: messageGist(m.text) }))
+    .filter((m) => {
+      const key = norm(m.text);
+      if (!key || said.has(key)) return false;
+      said.add(key);
+      return true;
+    })
+    .slice(-6);
+  // no messages: the other things that happened, each once (three emails with one subject are one line)
+  if (!thread.length) {
+    const seen = new Set<string>();
+    for (const t of x.timeline) {
+      const key = norm(t.text.replace(/^[^:]*:\s*(re:\s*)?/i, ''));
+      if (seen.has(key)) continue;
+      seen.add(key);
+      thread.unshift({ at: t.at, day: x.when(t.at), mine: true, text: t.text });
+      if (thread.length >= 3) break;
+    }
+  }
+  const lastTheirs = (x.messages ?? []).filter((m) => !m.mine).sort((a, b) => b.at.localeCompare(a.at))[0];
+  const owe = x.openItems.slice(0, 3).map((i) => i.text);
+  const told = x.facts
+    .filter((f) => f.type === 'advice' || f.type === 'personal')
+    .slice(0, 3)
+    .map((f) => ({ label: f.type === 'advice' ? 'Their advice' : 'They told you', text: f.text }));
+  if (thread.length || owe.length || told.length)
+    cards.push({
+      kind: 'left_off',
+      title: 'Where you left off',
+      thread,
+      lastHeard: lastTheirs ? ago(lastTheirs.at, x.now) : undefined,
+      owe,
+      told,
+    });
+
+  // 4. Your intro, with how long it takes to say
+  if (plan.intro || plan.introMissing) {
+    const words = plan.intro ? plan.intro.split(/\s+/).filter(Boolean).length : 0;
+    cards.push({
+      kind: 'intro',
+      title: 'Your intro',
+      text: plan.intro,
+      missing: plan.introMissing,
+      words,
+      seconds: Math.round((words / 150) * 60),
+    });
+  }
+
+  // 5. The game plan: how to open (the brief's fully supported openers, else the common ground), what to ask, what to
+  // steer clear of
+  const openers: PrepLine[] = (brief?.openers ?? [])
+    .filter((o) => o.support !== 'partial')
+    .slice(0, 2)
+    .map((o) => ({ text: o.text, sources: o.sources }));
+  if (!openers.length)
+    for (const r of plan.research.filter((r) => !r.url))
+      openers.push({ text: r.label.replace(/^Open with your /, 'Your ') });
+  const avoid: PrepLine[] = brief?.carefulClaims.length
+    ? brief.carefulClaims.map((c) => ({ text: c.text, sources: c.sources }))
+    : (brief?.careful ?? []).map((t) => ({ text: t }));
   cards.push({
     kind: 'questions',
-    title: 'Questions to ask',
-    lines: plan.questions.map((q) => ({ text: q })),
+    title: 'Your game plan',
+    openers,
+    questions: plan.questions,
+    close: plan.closing,
+    avoid,
   });
 
-  // 9. Careful: company context from the brief, how to pitch it to this person, a do-not-contact flag
-  const careful: PrepLine[] = [
-    ...(person.doNotContact ? [{ text: `You marked ${first} as do not contact.`, label: 'Note' }] : []),
-    ...(brief?.carefulClaims.length
-      ? brief.carefulClaims.map((c) => ({ text: c.text, sources: c.sources }))
-      : (brief?.careful ?? []).map((t) => ({ text: t }))),
-    ...plan.logisticsTips.map((t) => ({ text: t, muted: true })),
-  ];
-  if (careful.length) cards.push({ kind: 'careful', title: 'Keep in mind', lines: careful });
-
-  // 10. After the call
+  // 6. The last card. Before the chat: you're ready, the join link and a cheat sheet to keep open on the call.
+  // After it: log it, what they offered, and who they suggested (drawn by the screen)
+  const ended = !!ev?.endAt && new Date(ev.endAt).getTime() < x.now.getTime();
+  const happened = !!x.chat?.completedAt || STAGES_AFTER.has(x.chat?.stage ?? '') || ended;
   cards.push({
     kind: 'after',
-    title: 'After the call',
-    lines: plan.followUps.map((f) => ({ text: f })),
+    title: happened ? 'After the call' : "You're ready",
+    followUps: plan.followUps,
+    happened,
   });
 
   // the chat has happened (or its time has passed): the deck opens on what to do now
-  const ended = !!ev?.endAt && new Date(ev.endAt).getTime() < x.now.getTime();
-  const happened = !!x.chat?.completedAt || STAGES_AFTER.has(x.chat?.stage ?? '') || ended;
   return {
     cards,
     start: happened ? cards.length - 1 : 0,

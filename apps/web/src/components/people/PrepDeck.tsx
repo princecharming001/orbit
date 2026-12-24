@@ -8,8 +8,8 @@
 import type { ActionItem, CalendarEvent, CoffeeChat, FactType, Person, ResumeFacet } from '@orbit/core';
 import { withoutRetiredTies } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Mic, Video, X } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { readRecord } from '../../engine/enrichment/store';
@@ -27,7 +27,7 @@ import { buildPrepDeck, type PrepCard, type PrepCardKind, type PrepLine } from '
 import { dossierView } from '../../engine/research';
 import { uniqueAffiliations } from '../../engine/roleDates';
 import { useSession } from '../../state/session';
-import { Avatar, Button, cx, useToast, useWorking } from '../../ui';
+import { Avatar, Button, cx, LinkedInGlyph, useToast, useWorking } from '../../ui';
 import { DeckLayer, DeckProgress, useDeckFocus, useDeckKeys, useDeckSwipe } from '../../ui/Deck';
 import { CompanyLogo } from '../CompanyLogo';
 
@@ -65,6 +65,7 @@ export function PrepDeck({
   event,
   facts,
   timeline,
+  messages,
   items,
   resumeFacets,
   step,
@@ -78,6 +79,8 @@ export function PrepDeck({
   event?: CalendarEvent;
   facts: { type: string; text: string }[];
   timeline: { at: string; text: string }[];
+  /** the messages between them, theirs and the student's */
+  messages?: { at: string; mine: boolean; text: string }[];
   items: Pick<ActionItem, 'text' | 'status'>[];
   resumeFacets: ResumeFacet[];
   /** the card the address names (`&step=questions`): a link, a reload or Back puts the deck there */
@@ -152,7 +155,7 @@ export function PrepDeck({
     const linkedin = affs.filter((a) => a.source === 'linkedin_profile');
     return buildPrepDeck({
       person,
-      user: { school: user.school },
+      user: { school: user.school, timezone: user.timezone || undefined },
       plan,
       now: new Date(),
       event,
@@ -168,6 +171,7 @@ export function PrepDeck({
           .map((f) => f.organizationName!),
       },
       timeline,
+      messages,
       openItems: items.filter((i) => i.status === 'open'),
       facts,
       when: (iso) => shortDate(iso, user.timezone || undefined),
@@ -187,6 +191,7 @@ export function PrepDeck({
     mutuals,
     chat,
     timeline,
+    messages,
     items,
   ]);
 
@@ -240,6 +245,10 @@ export function PrepDeck({
 
   const card = deck?.cards[at];
   const isLast = at === count - 1;
+  const nextCard = deck?.cards[at + 1];
+  const first = person.firstName || person.displayName;
+  const story = deck?.cards.find((c): c is Story => c.kind === 'who');
+  const call = deck?.cards.find((c): c is Call => c.kind === 'call');
   return (
     <DeckLayer
       deckRef={ref}
@@ -248,15 +257,17 @@ export function PrepDeck({
       step={card?.kind}
       onBackdrop={onClose}
       swipe={swipe}
+      fit
+      className="!bg-white !border-black/[0.06] h-[min(720px,calc(100dvh-28px))] md:h-[min(620px,calc(100dvh-48px))]"
     >
-      <header className="px-4 md:px-5 pt-2.5 md:pt-4 pb-2 flex items-center gap-2">
+      <header className="relative px-4 md:px-6 pt-2.5 md:pt-4 pb-2 flex items-center gap-2">
         <DeckProgress count={Math.max(count, 1)} i={at} label="Prep progress" testId="prep-progress" />
-        <span className="text-[12px] text-ink-3 tabular shrink-0" data-testid="prep-counter">
+        <span className="text-[12px] text-ink-2 tabular shrink-0" data-testid="prep-counter">
           {count ? `${at + 1} of ${count}` : ''}
         </span>
         <button
           onClick={onClose}
-          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-2 hover:bg-black/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           aria-label="Close prep"
           title="Close (Esc)"
           data-testid="prep-close"
@@ -264,62 +275,65 @@ export function PrepDeck({
           <X size={16} />
         </button>
       </header>
-      <div className="px-5 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin" key={card?.kind}>
+      <div
+        className="relative px-4 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin flex flex-col"
+        key={card?.kind}
+      >
         {!deck || !card ? (
           <p className="text-[13px] text-ink-3 pt-6">Getting your prep ready…</p>
         ) : (
-          <div className="fade-up">
-            <div className="flex items-center gap-2 text-[12px] text-ink-3 mb-2">
-              <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={20} />
-              <span className="truncate">{person.displayName}</span>
-            </div>
-            <h2
-              className="text-[22px] leading-tight font-medium tracking-[-0.01em]"
-              data-testid="prep-card-title"
-            >
-              {card.title}
-            </h2>
-            {card.lead && <p className="mt-1.5 text-[14px] text-ink-2">{card.lead}</p>}
-            {card.kind === 'questions' ? (
-              <Questions card={card} chat={chat} personFirst={person.firstName} />
+          <div className="fade-up flex-1 flex flex-col">
+            {card.kind === 'call' ? (
+              <Cover card={card} person={person} story={story} />
             ) : (
-              <Lines lines={card.lines} sources={deck.sources} big={card.kind === 'intro'} />
+              <>
+                <h2
+                  className={cx(
+                    'mt-2 mb-3.5 text-[22px] leading-tight font-semibold tracking-[-0.02em] shrink-0',
+                    card.kind === 'after' && !card.happened && 'sr-only',
+                  )}
+                  data-testid="prep-card-title"
+                >
+                  {card.title}
+                </h2>
+                {card.kind === 'who' && (
+                  <StorySlide card={card} first={first} sources={deck.sources} onLeave={onClose} />
+                )}
+                {card.kind === 'left_off' && <Thread card={card} person={person} call={call} />}
+                {card.kind === 'intro' && <Intro card={card} story={story} first={first} />}
+                {card.kind === 'questions' && (
+                  <Plan
+                    card={card}
+                    chat={chat}
+                    minutes={call?.minutes}
+                    ask={call?.ask}
+                    sources={deck.sources}
+                  />
+                )}
+                {card.kind === 'after' &&
+                  (card.happened ? (
+                    <After person={person} chat={chat} userId={userId} followUps={card.followUps} />
+                  ) : (
+                    <Ready person={person} call={call} />
+                  ))}
+              </>
             )}
-            {card.more && (
-              <div className="mt-4">
-                <div className="text-[11.5px] uppercase tracking-wide text-ink-3 mb-1.5">
-                  {card.more.heading}
-                </div>
-                <Lines lines={card.more.lines} sources={deck.sources} />
-              </div>
-            )}
-            {card.kind === 'lately' && !dossier && (
-              <Link
-                to={`/people/${person.id}?tab=facts`}
-                onClick={onClose}
-                className="mt-3 inline-block text-[13px] underline underline-offset-4 text-ink-2 hover:text-ink"
-                data-testid="prep-research-link"
-              >
-                Go to Deep research
-              </Link>
-            )}
-            {card.kind === 'after' && <After person={person} chat={chat} userId={userId} />}
           </div>
         )}
       </div>
-      <footer className="px-3 md:px-4 py-3 border-t border-line-2 flex items-center gap-2 min-h-[60px]">
+      <footer className="relative px-3 md:px-5 py-3 border-t border-black/[0.07] bg-white flex items-center gap-2 min-h-[62px] md:rounded-b-[24px]">
         <button
           onClick={() => go(at - 1)}
           disabled={at === 0}
-          className="w-9 h-9 shrink-0 rounded-full inline-flex items-center justify-center text-ink-2 hover:bg-canvas-2 disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="w-9 h-9 shrink-0 rounded-full inline-flex items-center justify-center text-ink-2 hover:bg-black/[0.04] disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           aria-label="Back"
           title="Back (←)"
           data-testid="prep-back"
         >
           <ChevronLeft size={17} />
         </button>
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-ink-3 hidden md:block" aria-hidden>
-          ← → to move · Esc to close
+        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3 hidden md:block" aria-hidden>
+          {nextCard ? `Next: ${shortTitle(nextCard)}` : 'Esc to close'}
         </span>
         <span className="flex-1 md:hidden" />
         <Button
@@ -339,123 +353,673 @@ export function PrepDeck({
   );
 }
 
-/** A card's lines: a small label, the text, a logo, a link, and the research brief's [n] marks. */
-function Lines({
-  lines,
-  sources,
-  big,
-}: {
-  lines: PrepLine[];
-  sources: { n: number; url?: string; demo?: boolean }[];
-  big?: boolean;
-}) {
-  if (!lines.length) return null;
+const shortTitle = (c: PrepCard) =>
+  c.kind === 'call'
+    ? 'The call'
+    : c.kind === 'who'
+      ? 'Their story'
+      : c.title.replace(/^Your 30-second /, 'Your ');
+
+type Story = Extract<PrepCard, { kind: 'who' }>;
+type Call = Extract<PrepCard, { kind: 'call' }>;
+
+/** "Mar 2024 to now" → "2024 to now" */
+const years = (d?: string) => d?.replace(/\b[A-Z][a-z]{2,8}\.? (\d{4})/g, '$1').replace(/\bPresent\b/, 'now');
+/** "Wednesday, Oct 7" → "Wed, Oct 7" */
+const shortDay = (d?: string) => d?.replace(/^(\w{3})\w*/, '$1');
+const HAIR = 'border-t border-black/[0.07]';
+
+function Label({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cx('text-[12px] text-ink-3', className)}>{children}</div>;
+}
+
+function TextLink({ href, children, testId }: { href: string; children: ReactNode; testId?: string }) {
   return (
-    <ul className={cx('mt-4 space-y-3', big && 'space-y-2')} data-testid="prep-lines">
-      {lines.map((l, k) => (
-        <li key={k} className="flex items-start gap-2.5">
-          {l.org && (
-            <span className="mt-0.5 shrink-0">
-              <CompanyLogo name={l.org.name} orgId={l.org.id} size={22} decorative />
-            </span>
-          )}
-          <div className="min-w-0">
-            {l.label && <div className="text-[11.5px] uppercase tracking-wide text-ink-3">{l.label}</div>}
-            <div
-              className={cx(
-                l.muted
-                  ? 'text-[12.5px] text-ink-3'
-                  : big
-                    ? 'text-[17px] leading-relaxed text-ink'
-                    : 'text-[14px] text-ink',
-              )}
-            >
-              {l.href ? (
-                <a
-                  href={l.href}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="underline underline-offset-4"
-                >
-                  {l.text}
-                </a>
-              ) : l.personId ? (
-                <Link to={`/people/${l.personId}`} className="hover:underline underline-offset-4">
-                  {l.text}
-                </Link>
-              ) : (
-                l.text
-              )}
-              {l.sources?.map((n) => {
-                const s = sources.find((x) => x.n === n);
-                return s?.url && !s.demo ? (
-                  <a
-                    key={n}
-                    href={s.url}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="ml-0.5 align-super text-[10px] text-ink-3 hover:text-ink"
-                  >
-                    [{n}]
-                  </a>
-                ) : (
-                  <span key={n} className="ml-0.5 align-super text-[10px] text-ink-3">
-                    [{n}]
-                  </span>
-                );
-              })}
-            </div>
-            {l.detail && <div className="text-[12.5px] text-ink-3">{l.detail}</div>}
-          </div>
-        </li>
-      ))}
-    </ul>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="inline-flex items-center gap-1.5 whitespace-nowrap text-accent font-medium underline decoration-accent/30 underline-offset-[3px] hover:decoration-accent"
+      data-testid={testId}
+    >
+      {children}
+    </a>
   );
 }
 
-/** Questions: tick up to three, kept on the chat; the closing question always last. */
-function Questions({ card, chat, personFirst }: { card: PrepCard; chat?: CoffeeChat; personFirst: string }) {
-  const picked = chat?.prepQuestions ?? [];
+/** A few plain sentences about them, from what the deck already holds: the brief's own line when there is one. */
+function coverBrief(story: Story | undefined, first: string): string | undefined {
+  if (!story) return undefined;
+  if (story.summary?.text) return story.summary.text;
+  const now = story.roles.find((r) => r.now);
+  const prev = story.roles.find((r) => !r.now && r.org !== now?.org);
+  const out: string[] = [];
+  if (now)
+    out.push(
+      `${first} has been at ${now.org}${now.length ? ` for ${now.length}` : ''}${
+        prev ? `, after ${prev.length ? `${prev.length} at ` : ''}${prev.org}` : ''
+      }.`,
+    );
+  const school = story.schools.find((s) => s.mine);
+  if (school) out.push(`You both went to ${school.name}.`);
+  const m = story.mutuals[0];
+  if (m) out.push(`${m.name} ${m.phrase}.`);
+  return out.join(' ') || undefined;
+}
+
+/** Card 1: their photo on the left edge with the name and links beside it, when, a short read on them, what to read. */
+function Cover({ card, person, story }: { card: Call; person: Person; story?: Story }) {
+  const first = person.firstName || person.displayName;
+  const linkedin = card.links.find((l) => l.label === 'LinkedIn');
+  const reads = card.links.filter((l) => l.label !== 'LinkedIn');
+  const prev = story?.roles.find((r) => !r.now && r.org !== card.org?.name);
+  const school = story?.schools[0];
+  const second = [prev && `ex-${prev.org}`, school?.name].filter(Boolean).join(' · ');
+  const brief = coverBrief(story, first);
+  const warn = card.chips.filter((c) => c.tone === 'warn');
+  return (
+    <div className="flex-1 flex flex-col" data-testid="prep-cover">
+      <div className="-mx-4 md:-mx-6 -mt-1 grid grid-cols-[124px_1fr] md:grid-cols-[200px_1fr] h-[124px] md:h-[200px] border-b border-black/[0.07]">
+        {person.photoUrl ? (
+          <img src={person.photoUrl} alt="" className="w-full h-full object-cover" />
+        ) : (
+          <span className="w-full h-full bg-[#eef0ec] inline-flex items-center justify-center text-[40px] md:text-[56px] font-semibold text-ink-3">
+            {person.displayName
+              .split(/\s+/)
+              .map((w) => w[0])
+              .slice(0, 2)
+              .join('')}
+          </span>
+        )}
+        <div className="min-w-0 px-4 md:px-6 flex flex-col justify-center">
+          <h2
+            className="text-[22px] md:text-[28px] leading-[1.05] font-semibold tracking-[-0.03em] truncate"
+            data-testid="prep-card-title"
+          >
+            {card.title}
+          </h2>
+          {(card.role || card.org) && (
+            <p className="mt-1.5 text-[13px] md:text-[14px] leading-snug text-ink-2 line-clamp-2">
+              {[card.role, card.org?.name].filter(Boolean).join(' at ')}
+              {second && <span className="block truncate">{second}</span>}
+            </p>
+          )}
+          {linkedin && (
+            <div className="mt-2.5 md:mt-3.5 text-[13.5px]">
+              <TextLink href={linkedin.href} testId="prep-link">
+                <LinkedInGlyph size={14} /> LinkedIn
+              </TextLink>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="pt-4 flex flex-wrap items-baseline gap-x-2.5 gap-y-1" data-testid="prep-when">
+        {card.time ? (
+          <>
+            <span className="text-[24px] md:text-[26px] leading-none font-semibold tracking-[-0.03em] tabular whitespace-nowrap">
+              {card.time}
+            </span>
+            <span className="text-[13.5px] md:text-[14px] text-ink-2">
+              {[shortDay(card.day), card.theirTime, card.minutes && `${card.minutes} min`]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+          </>
+        ) : (
+          <span className="text-[15px] text-ink-2">Not on your calendar yet</span>
+        )}
+        {card.countdown && (
+          <span
+            className={cx(
+              'ml-auto text-[14px] font-semibold whitespace-nowrap',
+              card.countdown === 'ended' ? 'text-ink-3' : 'text-accent',
+            )}
+            data-testid="prep-countdown"
+          >
+            {card.countdown}
+          </span>
+        )}
+      </div>
+      {card.theirTime && <span hidden data-testid="prep-their-time" />}
+      <div className={cx(HAIR, 'mt-3.5')} />
+      {brief && <p className="pt-3.5 text-[16px] md:text-[17px] leading-[1.65] text-ink">{brief}</p>}
+      {warn.map((w) => (
+        <p
+          key={w.text}
+          className="mt-2 text-[14px] text-[#9a3412] flex items-center gap-1.5"
+          data-tone="warn"
+        >
+          <AlertTriangle size={14} aria-hidden /> {w.text}
+        </p>
+      ))}
+      {reads.length > 0 && (
+        <div className="mt-auto pt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13.5px]">
+          <span className="text-ink-3">Read first</span>
+          {reads.map((l) => (
+            <TextLink key={l.href} href={l.href} testId="prep-link">
+              {card.org?.name && l.label !== 'News' ? `${card.org.name} ${l.label.toLowerCase()}` : l.label}
+            </TextLink>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Source marks after a line: [2] links to the page it came from. */
+function Marks({
+  line,
+  sources,
+}: {
+  line: PrepLine;
+  sources: { n: number; url?: string; demo?: boolean }[];
+}) {
   return (
     <>
-      <p className="mt-1.5 text-[13px] text-ink-3">
-        {chat ? 'Tick up to three you most want answered.' : 'Pick three to lead with.'}
-      </p>
-      <ol className="mt-3 space-y-2.5" data-testid="prep-questions">
-        {card.lines.map((l, k) => (
-          <li key={l.text} className="flex items-start gap-2.5 text-[14px]">
-            {chat ? (
-              <input
-                type="checkbox"
-                className="mt-1 shrink-0"
-                checked={picked.includes(l.text)}
-                // three is the point: more than that and nothing gets asked properly
-                disabled={!picked.includes(l.text) && picked.length >= 3}
-                onChange={() => void togglePrepQuestion(chat.id, l.text)}
-                aria-label={`Pick question ${k + 1}`}
-              />
-            ) : (
-              <span className="text-ink-3 tabular w-4 shrink-0">{k + 1}.</span>
-            )}
-            <span>{l.text}</span>
-          </li>
-        ))}
-        <li className="flex items-start gap-2.5 text-[14px] pt-1 border-t border-line-2">
-          <span className="text-ink-3 w-4 shrink-0" aria-hidden>
-            ↳
+      {line.sources?.map((n) => {
+        const s = sources.find((x) => x.n === n);
+        return s?.url && !s.demo ? (
+          <a
+            key={n}
+            href={s.url}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="ml-0.5 align-super text-[10px] text-ink-3 hover:text-ink"
+          >
+            [{n}]
+          </a>
+        ) : (
+          <span key={n} className="ml-0.5 align-super text-[10px] text-ink-3">
+            [{n}]
           </span>
-          <span>
-            <span className="font-medium">Always close with:</span> Is there anyone else you'd suggest I talk
-            to?
-          </span>
-        </li>
-      </ol>
-      {picked.length > 0 && (
-        <p className="text-[12px] text-ink-3 mt-2" data-testid="prep-picked">
-          {picked.length} picked for this chat with {personFirst}.
+        );
+      })}
+    </>
+  );
+}
+
+/** Card 2: their path as LinkedIn's experience list, what is new, and who knows them. */
+function StorySlide({
+  card,
+  first,
+  sources,
+  onLeave,
+}: {
+  card: Story;
+  first: string;
+  sources: { n: number; url?: string; demo?: boolean }[];
+  onLeave: () => void;
+}) {
+  const rows = [
+    ...card.roles.map((r) => ({
+      key: `${r.org}-${r.dates}`,
+      logo: <CompanyLogo name={r.org} orgId={r.orgId} size={36} decorative />,
+      main: r.title ?? r.org,
+      sub: [r.title ? r.org : undefined, years(r.dates), r.length].filter(Boolean).join(' · '),
+      tag: r.now ? 'Now' : r.mine ? 'You too' : undefined,
+    })),
+    ...card.schools.map((sc) => ({
+      key: sc.name,
+      logo: <CompanyLogo name={sc.name} orgId={sc.orgId} size={36} decorative />,
+      main: sc.name,
+      sub: sc.detail,
+      tag: sc.mine ? 'You too' : undefined,
+    })),
+  ];
+  const lately = [...card.lately, ...card.inCommon];
+  return (
+    <div className="flex-1 flex flex-col" data-testid="prep-story">
+      {rows.length > 0 && (
+        <>
+          <Label>Path</Label>
+          <ol className="flex-[1.2] flex flex-col" data-testid="prep-path">
+            {rows.map((row, k) => (
+              <li
+                key={row.key}
+                className={cx('flex-1 min-h-[54px] flex items-center gap-3.5 py-2.5', k > 0 && HAIR)}
+                data-testid="prep-path-row"
+              >
+                <span className="shrink-0">{row.logo}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold text-ink truncate">{row.main}</span>
+                  {row.sub && <span className="block text-[13px] text-ink-3 truncate">{row.sub}</span>}
+                </span>
+                {row.tag && <span className="shrink-0 text-[13px] font-semibold text-accent">{row.tag}</span>}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      {(lately.length > 0 || card.posts.length > 0) && (
+        <div className="mt-3" data-testid="prep-lately">
+          <Label>Lately</Label>
+          {lately.map((l, k) => (
+            <p key={l.text} className={cx('py-2 text-[14px] leading-snug', k > 0 && HAIR)}>
+              {l.label && <span className="text-ink-3 mr-2">{l.label}</span>}
+              {l.text}
+              <Marks line={l} sources={sources} />
+            </p>
+          ))}
+          {card.posts.length > 0 && (
+            <div className="pt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13.5px]">
+              {card.posts.map((p) =>
+                p.href ? (
+                  <TextLink key={p.text} href={p.href}>
+                    <LinkedInGlyph size={13} /> {p.text}
+                  </TextLink>
+                ) : (
+                  <span key={p.text}>{p.text}</span>
+                ),
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {card.mutuals.length > 0 && (
+        <div className="mt-3 flex-1 flex flex-col" data-testid="prep-mutuals">
+          <Label>Who knows {first}</Label>
+          {card.mutuals.map((m, k) => (
+            <Link
+              key={m.personId}
+              to={`/people/${m.personId}`}
+              onClick={onLeave}
+              className={cx(
+                'flex-1 min-h-[46px] flex items-center gap-3 py-2 hover:bg-black/[0.02]',
+                k > 0 && HAIR,
+              )}
+            >
+              <Avatar name={m.name} id={m.personId} size={30} />
+              <span className="min-w-0 text-[14px] leading-snug">
+                <span className="font-semibold text-ink">{m.name}</span>{' '}
+                <span className="text-ink-3">{m.phrase}</span>
+              </span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Card 3: the thread as message bubbles, with one line on top saying where it stands. */
+function Thread({
+  card,
+  person,
+  call,
+}: {
+  card: Extract<PrepCard, { kind: 'left_off' }>;
+  person: Person;
+  call?: Call;
+}) {
+  const booked =
+    call?.time && call.countdown !== 'ended'
+      ? `Booked for ${shortDay(call.day)?.split(',')[0]} ${call.time}`
+      : undefined;
+  return (
+    <div className="flex-1 flex flex-col" data-testid="prep-thread">
+      {(booked || card.lastHeard) && (
+        <p className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
+          {booked && <span className="text-[14px] font-semibold text-accent">{booked}</span>}
+          {card.lastHeard && (
+            <span className="text-ink-3">
+              {booked ? '· ' : ''}last heard {card.lastHeard}
+            </span>
+          )}
         </p>
       )}
-    </>
+      {card.thread.length > 0 && (
+        <ol className="flex-1 flex flex-col justify-end gap-2.5 pt-3">
+          {card.thread.map((m) => (
+            <li
+              key={`${m.at}-${m.text.slice(0, 20)}`}
+              className={cx('flex flex-col', m.mine && 'items-end')}
+              data-testid="prep-message"
+              data-mine={m.mine}
+            >
+              <div
+                className={cx(
+                  'max-w-[84%] px-3 py-2 text-[14px] leading-[1.42]',
+                  m.mine
+                    ? 'rounded-[16px] rounded-br-[5px] bg-[#15181a] text-[#fdfcfc]'
+                    : 'rounded-[16px] rounded-bl-[5px] bg-[#eef0ec] text-ink',
+                )}
+              >
+                {m.text}
+              </div>
+              <div className="mt-[3px] mx-1.5 text-[11px] text-ink-3">
+                {m.mine ? 'You' : person.firstName}, {m.day}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {(card.owe.length > 0 || card.told.length > 0) && (
+        <div className={cx('mt-3', card.thread.length > 0 && HAIR)}>
+          {card.owe.map((o) => (
+            <p key={o} className="pt-2.5 text-[14px] leading-snug" data-testid="prep-owe">
+              <span className="block text-[12px] text-[#b45309]">You owe them</span>
+              {o}
+            </p>
+          ))}
+          {card.told.map((t) => (
+            <p key={t.text} className="pt-2.5 text-[14px] leading-snug">
+              <span className="block text-[12px] text-ink-3">{t.label}</span>
+              {t.text}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The intro cut into the beats you say it in, each with the second it starts at (150 words a minute). */
+function introBeats(text: string): { label: string; text: string; at: number }[] {
+  const parts = (text.match(/[^.!?]+[.!?]+["')]*|[^.!?]+$/g) ?? [text])
+    // the hand-off is its own beat even when it rides on the last sentence ("..., and I'd love to hear how")
+    .flatMap((p) => p.split(/,\s*(?=and I(?:'d| would) love\b)/i))
+    .map((p) => p.trim())
+    .filter(Boolean);
+  let words = 0;
+  return parts.map((p, k) => {
+    const at = Math.round((words / 150) * 60);
+    words += p.split(/\s+/).filter(Boolean).length;
+    const label =
+      k === 0
+        ? 'Who you are'
+        : k === parts.length - 1 && /\?|love to|curious|hear/i.test(p)
+          ? 'Hand it to them'
+          : /\b(recruiting|looking|hoping|interested in|want to|applying)\b/i.test(p)
+            ? 'What you want'
+            : 'What you have done';
+    return { label, text: p, at };
+  });
+}
+
+/** A sentence of the intro as short notes: "I interned at Brex ..., and I built ..." → two bullets, no "I". */
+export function introNotes(sentence: string): string[] {
+  return sentence
+    .replace(/[.!]+["')]*$/, '')
+    .split(/,\s*and\s+|;\s*|\s+and\s+(?=I\b)/)
+    .map((p) =>
+      p
+        .trim()
+        .replace(/^and\s+/i, '')
+        .replace(/^I(?:'m|’m| am) [A-Z][\w-]*[.,]?\s*/, '')
+        .replace(/^I(?:'m|’m| am) (?:an?\s+)?/i, '')
+        .replace(/^I\s+/, '')
+        .replace(/^(?:an?)\s+(?=\w)/i, ''),
+    )
+    .filter((p) => p.split(/\s+/).length > 1)
+    .map((p) => `${p.charAt(0).toUpperCase()}${p.slice(1)}`);
+}
+
+/** Card 4: the intro as grouped notes in the order you say them, and a 30-second practice timer. */
+function Intro({
+  card,
+  story,
+  first,
+}: {
+  card: Extract<PrepCard, { kind: 'intro' }>;
+  story?: Story;
+  first: string;
+}) {
+  const [left, setLeft] = useState<number>();
+  useEffect(() => {
+    if (left === undefined || left <= 0) return;
+    const t = setTimeout(() => setLeft((s) => (s ?? 0) - 1), 1000);
+    return () => clearTimeout(t);
+  }, [left]);
+  const fits = card.seconds <= 32;
+  const running = !!left && left > 0;
+  const elapsed = left === undefined ? 0 : 30 - left;
+  const beats = card.text ? introBeats(card.text) : [];
+  const hand = beats.find((b) => b.label === 'Hand it to them');
+  const now = story?.roles.find((r) => r.now);
+  const prev = story?.roles.find((r) => !r.now && r.org !== now?.org);
+  const school = story?.schools.find((s) => s.mine);
+  const why = [
+    now && prev ? `Went from ${prev.org} to ${now.org}` : undefined,
+    school ? `You both went to ${school.name}` : undefined,
+  ].filter((x): x is string => !!x);
+  const groups: { label: string; notes: string[] }[] = [
+    { label: 'Open', notes: ['Thanks for making the time'] },
+    { label: 'About you', notes: beats.filter((b) => b !== hand).flatMap((b) => introNotes(b.text)) },
+    { label: `Why ${first}`, notes: why },
+    {
+      label: 'Hand it off',
+      notes: hand ? [`"${hand.text.replace(/^and\s+/i, '').replace(/^\w/, (c) => c.toUpperCase())}"`] : [],
+    },
+  ].filter((g) => g.notes.length > 0);
+  return (
+    <div className="flex-1 flex flex-col" data-testid="prep-intro">
+      {card.text && (
+        <div className="flex-1 flex flex-col justify-between gap-3 pb-3" data-testid="prep-intro-text">
+          {groups.map((g) => (
+            <div key={g.label}>
+              <Label className="text-[12.5px] mb-1">{g.label}</Label>
+              <ul>
+                {g.notes.map((n) => (
+                  <li key={n} className="flex gap-2.5 text-[15.5px] md:text-[16px] leading-normal text-ink">
+                    <span className="mt-[0.62em] w-[5px] h-[5px] shrink-0 rounded-full bg-ink" aria-hidden />
+                    <span className="min-w-0">{n}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+      {card.missing && <p className="text-[13px] text-ink-3 pb-3">{card.missing}</p>}
+      {card.text && (
+        <div className={cx(HAIR, 'pt-3.5 flex items-center gap-3.5')}>
+          <span className="min-w-0 flex-1 leading-snug">
+            <span className="block text-[14.5px] font-semibold text-ink">
+              {left === 0
+                ? 'Time. How did it feel?'
+                : running
+                  ? 'Say it out loud now'
+                  : 'Practice once out loud'}
+            </span>
+            <span className={cx('block text-[13px]', fits ? 'text-ink-3' : 'text-[#b45309]')}>
+              {fits
+                ? 'Aim for about 30 seconds. Use your own words.'
+                : `About ${card.seconds} seconds now. Trim a line.`}
+            </span>
+          </span>
+          <span className="text-[16px] tabular text-ink shrink-0">0:{String(elapsed).padStart(2, '0')}</span>
+          <button
+            type="button"
+            onClick={() => setLeft(running ? undefined : 30)}
+            className={cx(
+              'w-11 h-11 shrink-0 rounded-full inline-flex items-center justify-center text-[#fdfcfc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+              running ? 'bg-[#b42318]' : 'bg-[#15181a] hover:bg-ink/90',
+            )}
+            aria-label={running ? 'Stop the timer' : 'Practice it: a 30-second timer'}
+            data-testid="prep-practice"
+          >
+            {running ? (
+              <span className="w-3.5 h-3.5 rounded-[3px] bg-[#fdfcfc]" />
+            ) : (
+              <Mic size={18} aria-hidden />
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AgendaRow({
+  name,
+  when,
+  grow,
+  children,
+  testId,
+}: {
+  name: string;
+  when?: string;
+  grow?: boolean;
+  children: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <div
+      className={cx(
+        'grid grid-cols-[72px_1fr] md:grid-cols-[96px_1fr] gap-3 md:gap-3.5 py-2.5 first:pt-0.5',
+        HAIR,
+        'first:border-t-0',
+        grow && 'flex-1',
+      )}
+      data-testid={testId}
+    >
+      <div>
+        <div className="text-[15px] font-semibold text-ink">{name}</div>
+        {when && (
+          <div className="mt-0.5 text-[11.5px] md:text-[12.5px] text-ink-3 tabular whitespace-nowrap">
+            {when}
+          </div>
+        )}
+      </div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+/** Card 5: the call as an agenda: open, ask (tick three, kept on the chat), close, and anything to steer clear of. */
+function Plan({
+  card,
+  chat,
+  minutes = 30,
+  ask,
+  sources,
+}: {
+  card: Extract<PrepCard, { kind: 'questions' }>;
+  chat?: CoffeeChat;
+  minutes?: number;
+  ask?: string;
+  sources: { n: number; url?: string; demo?: boolean }[];
+}) {
+  const picked = chat?.prepQuestions ?? [];
+  const openEnd = minutes >= 20 ? 3 : 2;
+  const closeAt = minutes - (minutes >= 20 ? 5 : 3);
+  return (
+    <div className="flex-1 flex flex-col" data-testid="prep-plan">
+      {card.openers.length > 0 && (
+        <AgendaRow name="Open" when={`0 to ${openEnd} min`} testId="prep-openers">
+          {card.openers.map((o) => (
+            <p key={o.text} className="text-[15px] leading-snug text-ink">
+              {o.text}
+              <Marks line={o} sources={sources} />
+            </p>
+          ))}
+        </AgendaRow>
+      )}
+      <AgendaRow name="Ask" when={`${card.openers.length ? openEnd : 0} to ${closeAt} min`} grow>
+        <ol className="flex flex-col" data-testid="prep-questions">
+          {card.questions.map((q, k) => {
+            const on = picked.includes(q);
+            const full = !on && picked.length >= 3;
+            return (
+              <li key={q} className={cx(k > 0 && 'border-t border-black/[0.06]')}>
+                <label
+                  className={cx(
+                    'flex items-start gap-2.5 py-[7px] text-[14.5px] leading-[1.4]',
+                    chat && !full && 'cursor-pointer',
+                    full && 'opacity-50',
+                  )}
+                >
+                  {chat ? (
+                    <input
+                      type="checkbox"
+                      className="sr-only peer"
+                      checked={on}
+                      // three is the point: more than that and nothing gets asked properly
+                      disabled={full}
+                      onChange={() => void togglePrepQuestion(chat.id, q)}
+                      aria-label={`Pick question ${k + 1}`}
+                    />
+                  ) : null}
+                  <span
+                    className={cx(
+                      'mt-px w-5 h-5 shrink-0 rounded-full inline-flex items-center justify-center peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40',
+                      on ? 'bg-accent text-[#fdfcfc]' : 'border-[1.5px] border-black/[0.22]',
+                    )}
+                    aria-hidden
+                  >
+                    {on && <Check size={12} strokeWidth={3} />}
+                  </span>
+                  <span className="min-w-0">{q}</span>
+                </label>
+              </li>
+            );
+          })}
+        </ol>
+        {chat && (
+          <div className="mt-1 text-[12.5px] font-semibold text-accent tabular" data-testid="prep-picked">
+            {picked.length} of 3 picked
+          </div>
+        )}
+      </AgendaRow>
+      <AgendaRow name="Close" when={`${closeAt} to ${minutes} min`}>
+        <p className="text-[15px] leading-snug text-ink">{card.close}</p>
+        {ask && !/^A pointer to one more person/.test(ask) && (
+          <p className="mt-1 text-[13.5px] leading-snug text-ink-3" data-testid="prep-ask">
+            Your one ask: {ask}
+          </p>
+        )}
+      </AgendaRow>
+      {card.avoid.length > 0 && (
+        <AgendaRow name="Steer clear" testId="prep-avoid">
+          {card.avoid.map((a) => (
+            <p key={a.text} className="text-[14.5px] leading-snug text-[#9a3412]">
+              {a.text}
+              <Marks line={a} sources={sources} />
+            </p>
+          ))}
+        </AgendaRow>
+      )}
+    </div>
+  );
+}
+
+/** Card 6, before the chat: just them, the time and Join, in the middle of the card. After it, After the call. */
+function Ready({ person, call }: { person: Person; call?: Call }) {
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center text-center" data-testid="prep-ready">
+      <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={104} />
+      <div className="mt-4 text-[28px] md:text-[30px] leading-none font-semibold tracking-[-0.03em]">
+        {person.displayName}
+      </div>
+      <div className="mt-2 text-[16px] text-ink-2">
+        {call?.time ? `${shortDay(call.day)} · ${call.time}` : 'No time on your calendar yet'}
+      </div>
+      {call?.countdown && (
+        <div
+          className={cx(
+            'mt-1 text-[15px] font-semibold',
+            call.countdown === 'ended' ? 'text-ink-3' : 'text-accent',
+          )}
+        >
+          {call.countdown}
+        </div>
+      )}
+      {call?.join ? (
+        <a
+          href={call.join}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="mt-7 w-full h-[50px] rounded-[12px] bg-[#15181a] text-[#fdfcfc] flex items-center justify-center gap-2.5 text-[15.5px] font-semibold hover:bg-ink/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          data-testid="prep-join"
+        >
+          <Video size={18} aria-hidden /> Join the call
+        </a>
+      ) : (
+        call?.time && (
+          <p className="mt-6 text-[13.5px] text-ink-3">The join link is in your calendar invite.</p>
+        )
+      )}
+    </div>
   );
 }
 
@@ -463,7 +1027,18 @@ function Questions({ card, chat, personFirst }: { card: PrepCard; chat?: CoffeeC
  * After the call: Log this chat (it moves to Completed and Orbit drafts the thank-you), and who they suggested you talk
  * to. Clear names are saved; names Orbit is not sure are people wait for a yes; what is not a name stays in the field.
  */
-function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; userId: string }) {
+function After({
+  person,
+  chat,
+  userId,
+  followUps,
+}: {
+  person: Person;
+  chat?: CoffeeChat;
+  userId: string;
+  /** what they offered or a hook to follow up on, from the facts Orbit kept */
+  followUps: string[];
+}) {
   const { user } = useSession();
   const toast = useToast();
   // logging waits on Claude writing the thank-you: the button spins and a working toast says so meanwhile
@@ -479,11 +1054,25 @@ function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; us
   const label = (s: SuggestedName) => (s.org ? `${s.name} at ${s.org}` : s.name);
   const done = !!chat?.completedAt || ['completed', 'followed_up', 'nurturing'].includes(chat?.stage ?? '');
   return (
-    <div className="mt-5 space-y-4 text-[13.5px]">
+    <div className="flex-1 flex flex-col text-[13.5px]">
       {chat && !done && (
-        <div className="rounded-[14px] border border-line p-3">
+        <div
+          className="flex-1 py-5 flex flex-col items-center justify-center text-center gap-3"
+          data-testid="prep-log"
+        >
+          <span className="w-12 h-12 rounded-full bg-accent/10 inline-flex items-center justify-center text-accent">
+            <Check size={22} aria-hidden />
+          </span>
+          <span className="leading-snug">
+            <span className="block text-[17px] text-ink">Had the chat?</span>
+            <span className="block text-[13px] text-ink-3 mt-0.5">
+              Log it and Orbit writes your thank-you to {person.firstName}.
+            </span>
+          </span>
           <Button
             size="sm"
+            variant="primary"
+            className="shrink-0"
             data-testid="prep-log-chat"
             loading={busy === 'log'}
             onClick={() => {
@@ -502,8 +1091,19 @@ function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; us
           </Button>
         </div>
       )}
-      <div>
-        <label className="block text-ink-2" htmlFor="prep-suggested">
+      {followUps.length > 0 && (
+        <div className="py-3 border-t border-black/[0.07] first:border-t-0" data-testid="prep-followups">
+          <div className="text-[12px] text-ink-2 mb-1">Follow up on</div>
+          {followUps.map((f) => (
+            <p key={f} className="text-[14px] leading-snug flex gap-2">
+              <span className="mt-[7px] w-1.5 h-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+              {f}
+            </p>
+          ))}
+        </div>
+      )}
+      <div className={cx('py-3 border-t border-black/[0.07] first:border-t-0', (!chat || done) && 'flex-1')}>
+        <label className="block text-[14px] text-ink" htmlFor="prep-suggested">
           Who did {person.firstName} suggest you talk to?
         </label>
         <input
@@ -512,7 +1112,7 @@ function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; us
           value={suggested}
           onChange={(e) => setSuggested(e.target.value)}
           placeholder="Priya Shah at Stripe, Tom Lee"
-          className="mt-1 w-full h-9 rounded-lg border border-line px-2.5 text-[13.5px] bg-canvas"
+          className="mt-2 w-full h-10 rounded-[10px] border border-black/[0.12] px-3 text-[14px] bg-white focus:outline-none focus:ring-2 focus:ring-accent/30"
           onKeyDown={async (e) => {
             if (e.key !== 'Enter' || !suggested.trim()) return;
             e.preventDefault();
@@ -531,7 +1131,7 @@ function After({ person, chat, userId }: { person: Person; chat?: CoffeeChat; us
         <p className="mt-1 text-[12px] text-ink-3">Press Enter to add them to To contact.</p>
       </div>
       {unsure.length > 0 && (
-        <div className="rounded-lg border border-line p-2.5" data-testid="prep-suggested-confirm">
+        <div className="py-3 border-t border-black/[0.07]" data-testid="prep-suggested-confirm">
           <p className="text-ink-2">
             Are these people {person.firstName} suggested? Nothing is saved until you say yes.
           </p>
