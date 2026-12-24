@@ -49,12 +49,22 @@ about its recipient), `outreach?: boolean` (rule 2 above). `DraftApproveRequest.
 One card in the chat, with a step line in its header: People, Who gets what, Samples, Send.
 
 1. **People.** The existing results table. Everyone starts ticked except people with no email. Button "Choose who gets what".
+   **Look (owner, 2026-12-23: "dont like curved rectangle look").** No outlined boxes inside the card. Fields, choices and row
+   actions are plain text; one row is 68px (photos, name, count, then the text, then the choice); hairlines between rows;
+   only the row being edited is tinted, with its suggestions under it. Group tabs are underlined words. Filled pills only
+   for changes. The main button stays.
 2. **Who gets what.** "Split by" Role, Connection, School, Company or One group: `/email` starts on Role, `/linkedin` on
    Connection ("Connected", sent now; "Not connected", sent once they accept). Each group: name, count, faces, one text
    field, and Personal / Same for all / I write it. `say` starts **empty**; suggestion chips show only under the focused
    field. "Write 3 samples" is off until every group has something. Opening a group shows its people, a note for each, and
    "Move 2 to".
+   The student decides the groups: the split menu ends in a free text line ("What they invest in"); "Add a group" takes who
+   belongs in it and Orbit moves the people who fit; a group can be renamed; and groups named in the `/email` or
+   `/linkedin` message, with what each gets, are used as they are ("Split by Your message"). Route: `POST
+   /outreach/split` (`message`, `split`, `group`). Anyone it cannot place goes to "Everyone else".
 3. **Samples.** One real person per group: edit, "Try someone else", "Tell Orbit what to change", "Use for all 5".
+   Each change entered becomes a filled pill with a remove cross, up to 6; all of them apply to the sample and to everyone
+   after it, and removing one undoes it (`changes` on the group and in compose).
 4. **Send.** People by group, each with a tick. The safe number starts ticked; the others stay in Drafts. Ticking more shows
    "7 over the safe 15. Some may land in spam." beside "Send 22": one press, no second confirm. LinkedIn: "Send 6 messages,
    8 requests", then "7 of 14" with Stop.
