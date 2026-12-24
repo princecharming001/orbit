@@ -78,7 +78,7 @@ const TITLES = [
 ];
 const WHY = [
   'You both went to Cornell University and worked at Stripe',
-  'Same student club: Cornell Venture Capital',
+  'Also worked at Cornell Venture Capital',
   'Open to talking with students about product careers',
 ];
 

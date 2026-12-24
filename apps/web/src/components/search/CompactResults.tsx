@@ -341,7 +341,6 @@ export function CompactResults({
           onChange={onPickAll}
           label="Pick everyone on this list"
           size={16}
-          square
           testId="find-pick-all"
         />
         <span>Person</span>
@@ -449,7 +448,6 @@ export function CompactResults({
                 }}
                 label={`Pick ${r.name}`}
                 size={16}
-                square
                 testId="find-pick"
               />
               <span className="flex min-w-0 items-center gap-2.5">

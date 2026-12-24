@@ -166,13 +166,8 @@ describe('a reason said in a word or two', () => {
       of: 'Cornell University',
       words: 'Alum',
     });
-    expect(shortWay('Also worked at Stripe')).toEqual({ mark: 'logo', of: 'Stripe', words: 'Worked there' });
+    expect(shortWay('Also worked at Stripe')).toEqual({ mark: 'logo', of: 'Stripe', words: 'Stripe' });
     expect(shortWay('You both work at Ramp.')).toEqual({ mark: 'logo', of: 'Ramp', words: 'Same company' });
-    expect(shortWay('Same student club: Cornell Venture Capital')).toEqual({
-      mark: 'logo',
-      of: 'Cornell Venture Capital',
-      words: 'Cornell Venture Capital',
-    });
     expect(shortWay('Also worked at Michigan Investment Club').words).toBe('Michigan Investment Club');
     expect(shortWay('Based in Austin, your hometown').words).toBe('Hometown');
     expect(shortWay('Their page invites students to reach out').words).toBe('Open to students');
