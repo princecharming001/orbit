@@ -91,6 +91,7 @@ import {
 import { IconButton } from '../ui/IconButton';
 import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { useSteady } from '../ui/useSteady';
 import { copyText, openHandoff, runApproval, sentLine } from './approve';
 import { ConnectFields } from './ConnectComposer';
 import { DraftFiles } from './DraftFiles';
@@ -103,6 +104,8 @@ import { useFitHeight } from './useFitHeight';
 
 type PromptNeed = Exclude<DraftNeed, 'post' | 'resume'>;
 /** Messages that ask a favour: two of them to one person at once is too much. */
+/** How long the student stops typing before the draft is written down. */
+const SAVE_PAUSE_MS = 800;
 const ASK_KINDS = new Set<OutboundMessage['kind']>(['referral_ask', 'intro_request']);
 const INPUT_PROMPT: Record<PromptNeed, { label: string; hint: string; placeholder: string }> = {
   connection: {
@@ -355,20 +358,21 @@ export function DraftEditor({
   const [confirmingRedraft, setConfirmingRedraft] = useState(false);
   const [showAllLines, setShowAllLines] = useState(false);
   const [copying, setCopying] = useState(false);
-  // edits are kept as they are typed, so leaving the page (to check LinkedIn) and coming back loses nothing; the
+  // edits are kept on a pause in the typing (each save is news to every list of drafts) and at once when the box is
+  // left, so leaving the page (to check LinkedIn) and coming back loses nothing; the
   // latest text is also written when the editor closes, so a change made just before leaving is never dropped
   const latest = useRef({ body, subject, draft });
   latest.current = { ...latest.current, body, subject, draft };
   useEffect(() => {
     if (draft.status !== 'draft') return;
-    const t = setTimeout(() => saveEdits(draft, body, subject), 400);
+    const t = setTimeout(() => saveEdits(draft, body, subject), SAVE_PAUSE_MS);
     return () => clearTimeout(t);
   }, [body, subject, draft]);
+  const flush = useSteady(() => {
+    const l = latest.current;
+    if (l.draft.status === 'draft') saveEdits(l.draft, l.body, l.subject);
+  });
   useEffect(() => {
-    const flush = () => {
-      const l = latest.current;
-      if (l.draft.status === 'draft') saveEdits(l.draft, l.body, l.subject);
-    };
     // the tab closing or going to the background (a phone switching apps) also saves what was typed
     const hidden = () => document.visibilityState === 'hidden' && flush();
     window.addEventListener('pagehide', flush);
@@ -1047,7 +1051,7 @@ export function DraftEditor({
     const shownLines = showAllLines ? lines : lines.slice(0, 1);
     const note = isLinkedIn && connectionNote;
     return (
-      <div className="text-[13.5px]">
+      <div className="text-[13.5px]" onBlur={flush}>
         {draft.channel !== 'gmail' && whereNote}
         {thread && user && (
           <ThreadContext userId={user.id} personId={draft.personId} firstName={first} className="mb-2" />
@@ -1328,7 +1332,7 @@ export function DraftEditor({
   // the card's side gutter, for each part of it (the head, the message, the row of buttons, the lines under it)
   const gutter = card ? 'px-4 sm:px-5' : undefined;
   return (
-    <div>
+    <div onBlur={flush}>
       {card && (
         <CardHead
           draft={draft}
