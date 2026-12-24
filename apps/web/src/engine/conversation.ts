@@ -21,7 +21,7 @@ import type {
 } from '@orbit/core';
 import { decodeEntities, heuristicSignal, newId } from '@orbit/core';
 import { db } from '../db/schema';
-import { isScheduled } from './queue';
+import { isScheduled } from './heldForTime';
 import { readReply } from './rapport';
 
 export const LINKEDIN_THREAD_PREFIX = 'linkedin:';

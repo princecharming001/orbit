@@ -994,7 +994,7 @@ export function PersonPage() {
             <Button
               variant="primary"
               disabled={busy || oneClick.isBusy(person.id)}
-              loading={drafting.isBusy('warmup') || oneClick.isBusy(person.id)}
+              loading={drafting.isBusy('warmup')}
               onClick={async () => {
                 // Orbit can run it: it starts here in one click; the comment waits for the student's OK on the plan
                 if (canAutoWarmUp) {

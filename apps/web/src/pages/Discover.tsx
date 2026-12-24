@@ -402,6 +402,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   };
   const networkH: NetworkHandlers = {
     isBusy,
+    isWarming: oneClick.isBusy,
     onStart: (id, opts) => void start(id, opts),
     // the card already names who would introduce them: the request to that person is written here, over the list
     onIntro: (card) =>

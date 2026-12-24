@@ -139,6 +139,8 @@ export interface NetworkHandlers {
   onIntro?: (card: NetworkCard) => void;
   /** whether this start is being worked on: actionKey(personId, 'start' or 'write') */
   isBusy?: (key: string) => boolean;
+  /** their warm-up was started a moment ago and Orbit is planning it */
+  isWarming?: (personId: string) => boolean;
 }
 
 /** Someone already in the student's network, worth reaching now. */
@@ -146,7 +148,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
   const { rec: r, person: p, introducer } = card;
   // known from LinkedIn only: a warm-up or an intro first, and Write now for a student who knows them anyway
   const cold = isColdRecommendation(p, r);
-  const busy = cardBusy(h, p.id);
+  const busy = cardBusy(h, p.id) || !!h.isWarming?.(p.id);
   return (
     <div
       // every card has the same skeleton, so a row of them lines up: who, why, how strong, how to reach them, and
@@ -226,7 +228,11 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             data-testid="rec-start"
             data-channel={outreachChannelFor(p)}
           >
-            {card.action === 'warm_up' ? 'Warm up' : writeLabel(card.person)}
+            {h.isWarming?.(p.id)
+              ? 'Warming up'
+              : card.action === 'warm_up'
+                ? 'Warm up'
+                : writeLabel(card.person)}
           </Button>
         )}
         {cold && (
@@ -332,12 +338,16 @@ export function SuggestionCard({
             <Button
               size="sm"
               variant="primary"
-              disabled={cardBusy(network, p.id)}
+              disabled={cardBusy(network, p.id) || !!network.isWarming?.(p.id)}
               loading={!!network.isBusy?.(actionKey(p.id, 'start'))}
               onClick={() => network.onStart(p.id)}
               data-testid="suggest-action"
             >
-              {card.action === 'warm_up' ? 'Warm up' : writeLabel(card.person)}
+              {network.isWarming?.(p.id)
+                ? 'Warming up'
+                : card.action === 'warm_up'
+                  ? 'Warm up'
+                  : writeLabel(card.person)}
             </Button>
           )}
         </div>

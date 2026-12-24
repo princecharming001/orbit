@@ -229,8 +229,13 @@ describe('Do it on a connection request', () => {
     await click(q('connect-warm-up'));
     await until(() => !!q('connect-warming'), 'the warming line');
     expect(q('connect-warming')!.textContent).toBe('Warming up');
-    const chat = (await db.chats.where('personId').equals(P).first())!;
-    expect(chat.stage).toBe('warming');
+    // the card says so on the press; the server's plan follows behind it
+    let stage: string | undefined;
+    for (let i = 0; i < 100 && stage !== 'warming'; i++) {
+      await settle(5);
+      stage = (await db.chats.where('personId').equals(P).first())?.stage;
+    }
+    expect(stage).toBe('warming');
     expect(approvals()).toHaveLength(0);
     expect(where.path).toBe('/inbox');
   });

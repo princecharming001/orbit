@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { instant, isRunning, limiter, liveValue, whyFailed } from './instant';
+import { instant, isRunning, limiter, liveValue, saveLatest, whyFailed } from './instant';
 import { type LateNotice, onLateNotice } from './lateNotice';
 
 /** A call the test answers by hand. */
@@ -13,6 +13,7 @@ function held<T>() {
   return { promise, ok, no };
 }
 
+const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 let stop: (() => void) | undefined;
 afterEach(() => stop?.());
 function notices(): LateNotice[] {
@@ -176,5 +177,51 @@ describe('limiter', () => {
     );
     expect(most).toBe(4);
     expect(order).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+});
+
+describe('saveLatest', () => {
+  it('shows every press, sends only the newest after the one on its way, and never two side by side', async () => {
+    const shown: number[] = [];
+    const sent: number[] = [];
+    let open: (() => void) | undefined;
+    const press = (value: number, was: number) =>
+      saveLatest({
+        key: 'tone',
+        value,
+        was,
+        show: (v) => void shown.push(v),
+        save: async (v) => {
+          sent.push(v);
+          await new Promise<void>((r) => {
+            open = r;
+          });
+          return undefined;
+        },
+        failed: 'Not saved.',
+      });
+    const first = press(1, 0);
+    await tick();
+    void press(2, 1);
+    void press(3, 2);
+    await tick();
+    expect(shown).toEqual([1, 2, 3]);
+    expect(sent).toEqual([1]);
+    open!();
+    await tick();
+    expect(sent).toEqual([1, 3]);
+    open!();
+    expect(await first).toBe(true);
+    expect(shown).toEqual([1, 2, 3]);
+  });
+
+  it('a failed save goes back to what was last saved, and says so', async () => {
+    const shown: number[] = [];
+    let n = 0;
+    const save = async () => (n++ === 0 ? undefined : 'The server said no.');
+    const a = { key: 'tone', show: (v: number) => void shown.push(v), save, failed: 'Not saved.' };
+    expect(await saveLatest({ ...a, value: 1, was: 0 })).toBe(true);
+    expect(await saveLatest({ ...a, value: 2, was: 1 })).toBe(false);
+    expect(shown).toEqual([1, 2, 1]);
   });
 });

@@ -15,24 +15,13 @@ import { DRAFT_ACCEPTED, nextPaceDaytime, PACING_ENABLED, sendsAfterAccept } fro
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { nextBatchOpen, seeded, studentDay } from './batchTime';
+import { isScheduled } from './heldForTime';
 import { studentZone } from './linkedinPace';
 import { cancelScheduled } from './scheduledSends';
 import { approveAndSend, undoQueued } from './send';
 import { personZone } from './timezone';
 
-/** Whether a row is waiting for its time: queued here with a time, or held by the server for one. */
-export function isScheduled(
-  o: Pick<OutboundMessage, 'status' | 'sendAt' | 'autopilot'> & Partial<Pick<OutboundMessage, 'channel'>>,
-  now = Date.now(),
-): boolean {
-  if (!o.sendAt) return false;
-  if (o.status === 'queued') return !!o.autopilot;
-  if (o.status !== 'approved') return false;
-  // a LinkedIn message the server holds waits for its paced time, however near
-  if (o.channel === 'linkedin') return Date.parse(o.sendAt) > now;
-  // an account's email approved on the server: the undo window's few seconds are not "scheduled"
-  return Date.parse(o.sendAt) - now > 90_000;
-}
+export { isScheduled };
 
 /** A scheduled row whose time the student picked themselves (Schedule send). */
 export function isPicked(

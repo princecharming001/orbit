@@ -146,3 +146,68 @@ export function limiter(n: number): <T>(task: () => Promise<T>) => Promise<T> {
 
 /** AI drafts written side by side when several are asked for at once, whichever page asks. */
 export const DRAFTS_AT_ONCE = 4;
+
+// ---- settings: the last press wins ----------------------------------------------------------------------------------
+
+interface Saving {
+  /** what the server holds, as far as this browser knows: what is shown again when the last save fails */
+  saved: unknown;
+  next?: LatestSave<unknown>;
+}
+const saving = new Map<string, Saving>();
+
+export interface LatestSave<V> {
+  /** what is being set ("friends:share:42") */
+  key: string;
+  value: V;
+  /** what it was before the press, shown again when nothing could be saved */
+  was: V;
+  /** Puts a value on screen: called at once with the new one, and with the last saved one after a failure. */
+  show: (v: V) => void | Promise<unknown>;
+  /** The real save. Answers why it was refused, or nothing when it went through; throwing is a refusal too. */
+  save: (v: V) => Promise<string | undefined>;
+  failed: string;
+}
+
+/**
+ * A choice that is saved as it is made, where the student may change their mind while the last save is still on its
+ * way. Every press shows at once. The saves go one after another, never side by side, so an earlier one can not land
+ * on top of a later one, and presses in between are skipped: only the newest is sent. Resolves true when what is on
+ * screen is what was saved.
+ */
+export async function saveLatest<V>(a: LatestSave<V>): Promise<boolean> {
+  await a.show(a.value);
+  const open = saving.get(a.key);
+  if (open) {
+    open.next = a as LatestSave<unknown>;
+    return true;
+  }
+  const mine: Saving = { saved: a.was };
+  saving.set(a.key, mine);
+  let cur = a as LatestSave<unknown>;
+  for (;;) {
+    let reason: string | undefined;
+    try {
+      reason = await cur.save(cur.value);
+    } catch (e) {
+      reason = whyFailed(e);
+    }
+    if (reason === undefined) mine.saved = cur.value;
+    if (mine.next) {
+      cur = mine.next;
+      mine.next = undefined;
+      continue;
+    }
+    saving.delete(a.key);
+    if (reason === undefined) return true;
+    const last = cur;
+    const back = mine.saved;
+    await Promise.resolve(last.show(back)).catch(() => undefined);
+    lateNotice({
+      text: `${last.failed} ${reason}`.trim(),
+      tone: 'bad',
+      action: { label: 'Retry', run: () => void saveLatest({ ...last, was: back }) },
+    });
+    return false;
+  }
+}

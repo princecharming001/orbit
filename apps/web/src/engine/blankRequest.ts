@@ -29,6 +29,7 @@ import {
 } from '@orbit/core';
 import { audit, notify } from '../db/repo';
 import { db } from '../db/schema';
+import { callBehind } from '../integrations/behind';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { followUpFor, saveFollowUp, watchingForAccepts } from './afterAccept';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
@@ -152,7 +153,7 @@ async function onServer(
   } else await sync.flushQueue().catch(() => undefined);
   const personId = sync.serverIdOf(person.id);
   if (!personId) return { ok: false, error: 'Orbit has not saved them to your account yet.' };
-  const r = await callApi('/source/connect', {
+  const r = await callBehind('/source/connect', {
     personId,
     keep: { draftId: serverId, body, kind: draft.kind },
   });

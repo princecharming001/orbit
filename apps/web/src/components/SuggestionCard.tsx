@@ -451,7 +451,7 @@ export function SuggestionCard({
           <Button
             size={sm}
             variant="ghost"
-            loading={oneClick.isBusy(person.id)}
+            disabled={oneClick.isBusy(person.id)}
             onClick={() => void oneClick.start(person.id, chat.source)}
             data-testid="warmup-hand-over"
           >
