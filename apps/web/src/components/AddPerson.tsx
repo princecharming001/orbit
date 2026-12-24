@@ -28,17 +28,25 @@ export function AddPersonButton({
   variant = 'secondary',
   company,
   className,
+  onPress,
 }: {
   label?: string;
   variant?: 'primary' | 'secondary' | 'ghost';
   /** prefill the company (an "Add someone at Evercore" shortcut) */
   company?: string;
   className?: string;
+  /** the page opens the dialog itself: for a button that can go away under an open dialog, and would take it along */
+  onPress?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant={variant} onClick={() => setOpen(true)} className={className} data-testid="add-person">
+      <Button
+        variant={variant}
+        onClick={onPress ?? (() => setOpen(true))}
+        className={className}
+        data-testid="add-person"
+      >
         <UserPlus size={14} /> {label}
       </Button>
       {open && <AddPersonDialog onClose={() => setOpen(false)} company={company} />}

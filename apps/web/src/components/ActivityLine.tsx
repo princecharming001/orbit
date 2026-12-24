@@ -47,7 +47,9 @@ function useActivity() {
   const shownAt = useRef(0);
   const key = `${line.state}|${line.text}`;
   useEffect(() => {
-    const wait = shownAt.current + LINE_EVERY_MS - Date.now();
+    // the hold is for words on the line: with nothing on it there is nothing to flicker, and work shorter than the hold
+    // would come and go unseen
+    const wait = shown.state === 'idle' ? 0 : shownAt.current + LINE_EVERY_MS - Date.now();
     if (wait <= 0) {
       shownAt.current = Date.now();
       setShown(line);

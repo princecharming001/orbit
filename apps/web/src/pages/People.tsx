@@ -13,7 +13,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, EyeOff, Info, MessagesSquare, Search, SearchX, Trash2, Users } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AddPersonButton } from '../components/AddPerson';
+import { AddPersonButton, AddPersonDialog } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { boardColumns, columnOf } from '../components/people/boardColumns';
@@ -98,6 +98,10 @@ export function People() {
   // the people the student is talking to come first; the rest by closeness (audit PP-26)
   const [sort, setSort] = useViewState<PeopleSort>(`people:sort:${userId ?? ''}`, 'open');
   const [limit, setLimit] = useViewState(`people:limit:${userId ?? ''}`, PAGE);
+  // "Add a person" is in the header or in the empty page, and the page changes from one to the other the moment it knows
+  // there is no one yet: the dialog is the page's own, so one opened just before that stays open
+  const [adding, setAdding] = useState(false);
+  const openAdd = () => setAdding(true);
   // the legend of the stages, open on the student's say (it is a block under the controls, not part of their row)
   const [stagesOpen, setStagesOpen] = useState(false);
   // from memory (db/rows.ts): coming back to the page reads nothing, and a photo arriving draws no list again
@@ -436,7 +440,7 @@ export function People() {
               )}
               {/* reads Gmail, the calendar and LinkedIn again, then builds today's cards again (Drafts shows them) */}
               <CheckNowButton onChecked={rebuildToday} />
-              <AddPersonButton />
+              <AddPersonButton onPress={openAdd} />
             </>
           )
         }
@@ -605,7 +609,7 @@ export function People() {
             body="Add the people you want to talk to, or import your LinkedIn connections."
             action={
               <>
-                <AddPersonButton variant="primary" />
+                <AddPersonButton variant="primary" onPress={openAdd} />
                 <LinkedInImportButton variant="ghost" label="Import from LinkedIn" />
               </>
             }
@@ -702,7 +706,7 @@ export function People() {
           body="A chat starts when you send someone a first message or start a warm-up. Add the people you want to talk to, or pick someone Orbit recommends."
           action={
             <div className="flex flex-wrap justify-center gap-2">
-              <AddPersonButton variant="primary" />
+              <AddPersonButton variant="primary" onPress={openAdd} />
               <ButtonLink to="/discover">Find people to meet</ButtonLink>
             </div>
           }
@@ -804,6 +808,7 @@ export function People() {
         />
       )}
       {dialogs}
+      {adding && <AddPersonDialog onClose={() => setAdding(false)} />}
       {/* a next step's pill (on a board card or a list row) opens here, over the page, not in Drafts */}
       <StepDrawers />
     </div>

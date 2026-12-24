@@ -205,4 +205,28 @@ describe('the dot', () => {
     expect(host.querySelector('[data-testid="activity-line"]')?.getAttribute('data-state')).toBe('idle');
     await act(async () => root.unmount());
   });
+
+  it('work that starts and ends within the hold still shows, for as long as any line does', async () => {
+    resetActivityForTests();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const said = () => host.querySelector('[data-testid="activity-text"]')?.textContent;
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <ActivityLine />
+        </MemoryRouter>,
+      );
+    });
+    expect(said()).toBeUndefined();
+    // the line has only just come up with nothing to say: that is no reason to keep the work waiting
+    await act(async () => startActivity('linkedin-sync', 'Reading your LinkedIn'));
+    expect(said()).toBe('Reading your LinkedIn');
+    await act(async () => endActivity('linkedin-sync'));
+    expect(said()).toBe('Reading your LinkedIn');
+    await act(() => new Promise((r) => setTimeout(r, 2100)));
+    expect(said()).toBeUndefined();
+    await act(async () => root.unmount());
+  });
 });
