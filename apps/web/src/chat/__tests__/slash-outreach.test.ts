@@ -37,7 +37,8 @@ describe('a command in the message box', () => {
     expect(data.people.filter((p) => p.picked)).toHaveLength(6);
     expect(r.events.at(-1)?.type).toBe('done');
     expect(await Promise.all([db.people.count(), db.outbound.count(), db.batches.count()])).toEqual(before);
-  });
+    // the first search of a session reads everyone, which the tests' database is slow at
+  }, 60_000);
 
   it('keeps the turn as typed, and names the chat without a slash', async () => {
     const r = await say('/email 10 founders in New York');

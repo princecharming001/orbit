@@ -36,9 +36,7 @@ function useTie(row: ResultRow) {
 /** The sign that leads a way in, all one size so the words after them line up. */
 function WayMark({ way }: { way: ShortWay }) {
   if (way.mark === 'logo') return <CompanyLogo name={way.of} size={18} decorative />;
-  const Sign = { club: Users, home: Home, open: Hand, grad: GraduationCap, degree: Waypoints, other: Users }[
-    way.mark
-  ];
+  const Sign = { home: Home, open: Hand, grad: GraduationCap, degree: Waypoints, other: Users }[way.mark];
   return <Sign size={14} aria-hidden />;
 }
 
@@ -331,7 +329,7 @@ export function CompactResults({
   // box, person, way in, the small answers, closeness, button
   const columns = [
     '20px',
-    'minmax(0,1.6fr)',
+    'minmax(0,2.1fr)',
     under ? undefined : 'minmax(0,1fr)',
     checks ? `${checks}px` : undefined,
     '56px',
@@ -356,7 +354,6 @@ export function CompactResults({
           onChange={onPickAll}
           label="Pick everyone on this list"
           size={16}
-          square
           testId="find-pick-all"
         />
         <span>Person</span>
@@ -477,7 +474,6 @@ export function CompactResults({
                   }}
                   label={`Pick ${r.name}`}
                   size={16}
-                  square
                   testId="find-pick"
                 />
               )}
