@@ -33,6 +33,7 @@ import {
   newId,
   nextPaceMorning,
   normalizeEmail,
+  OVER_CAPS,
   PACING_ENABLED,
   paceDay,
   pacedApprovalHolds,
@@ -176,24 +177,24 @@ async function declineWindowPassed(chat: CoffeeChat, now: Date): Promise<boolean
  * Whether a message may go at `now`. A refusal that only means "not today" (`daily_cap`) or "not yet" (`cooldown`,
  * with `retryAt`) carries a code, so the caller can offer the next time it can go instead of a no.
  */
-/** The day's limit for a channel: the provider's own (the cap table). */
-export function dailyCapFor(channel: OutboundMessage['channel']): number {
+/** The day's limit for a channel: the provider's own (the cap table), or the most a press past the safe amount sends. */
+export function dailyCapFor(channel: OutboundMessage['channel'], pastSafe = false): number {
+  if (pastSafe) return channel === 'linkedin' ? OVER_CAPS.linkedinPerDay : OVER_CAPS.gmailPerDay;
   return channel === 'linkedin' ? SEND_CAPS.linkedinPerDay : SEND_CAPS.gmailPerDay;
 }
 
 /**
  * How many more messages on this channel fit in the student's day, counted the way `checkSendAllowed` counts them
- * (everything sent or on its way today).
+ * (everything sent or on its way today). `pastSafe`: against OVER_CAPS and the last 24 hours, so two presses around
+ * midnight never double it.
  */
 export async function roomToday(
   userId: string,
   channel: OutboundMessage['channel'],
   now = new Date(),
+  opts: { pastSafe?: boolean } = {},
 ): Promise<number> {
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(dayStart);
-  dayEnd.setDate(dayEnd.getDate() + 1);
+  const { dayStart, dayEnd } = countedDay(now, opts.pastSafe);
   const used = await db.outbound
     .where('userId')
     .equals(userId)
@@ -208,7 +209,18 @@ export async function roomToday(
       );
     })
     .count();
-  return Math.max(0, dailyCapFor(channel) - used);
+  return Math.max(0, dailyCapFor(channel, opts.pastSafe) - used);
+}
+
+/** The sends a limit counts: the student's day, or for a press past the safe amount the 24 hours before it. */
+function countedDay(now: Date, pastSafe = false): { dayStart: Date; dayEnd: Date } {
+  if (pastSafe)
+    return { dayStart: new Date(now.getTime() - 24 * HOUR), dayEnd: new Date(now.getTime() + 5 * 60_000) };
+  const dayStart = new Date(now);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  return { dayStart, dayEnd };
 }
 
 export interface SendAllowed {
@@ -230,16 +242,13 @@ export async function checkSendAllowed(
     goalId?: string;
     /** they accepted the connection request this message follows, then: the accept answers the request */
     acceptedAt?: string;
+    /** the student chose, on this press, to go past the safe daily amount: lifts that number and nothing else */
+    pastSafe?: boolean;
   } = {},
 ): Promise<SendAllowed> {
   const settings = await db.settings.get(userId);
   const person = await db.people.get(personId);
   if (!person || person.hiddenAt) return { allowed: false, reason: 'This person is hidden.' };
-  // the day the message goes, in the student's own time: a send planned for Thursday counts against Thursday alone
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(dayStart);
-  dayEnd.setDate(dayEnd.getDate() + 1);
   // a sales goal's first touches by email have their own, larger day (the cap table, plan 29 §B2.1)
   const salesFirstTouch =
     channel === 'gmail' &&
@@ -253,6 +262,10 @@ export async function checkSendAllowed(
           .map((g) => g.id),
       )
     : undefined;
+  // the sales limit is never lifted
+  const past = !!opts.pastSafe && !salesGoalIds;
+  // the day the message goes, in the student's own time: a send planned for Thursday counts against Thursday alone
+  const { dayStart, dayEnd } = countedDay(now, past);
   const sentToday = await db.outbound
     .where('userId')
     .equals(userId)
@@ -267,22 +280,26 @@ export async function checkSendAllowed(
   // the cap table, or (with pacing on) the student's own lower limit, which only pacing's controls set
   const cap = salesGoalIds
     ? SEND_CAPS.gmailSalesFirstTouchesPerDay
-    : channel === 'linkedin'
-      ? Math.min(
-          (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
-          SEND_CAPS.linkedinPerDay,
-        )
-      : Math.min(
-          (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
-          SEND_CAPS.gmailPerDay,
-        );
+    : past
+      ? dailyCapFor(channel, true)
+      : channel === 'linkedin'
+        ? Math.min(
+            (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
+            SEND_CAPS.linkedinPerDay,
+          )
+        : Math.min(
+            (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
+            SEND_CAPS.gmailPerDay,
+          );
   if (sentToday >= cap)
     return {
       allowed: false,
       code: 'daily_cap',
       reason: salesGoalIds
         ? `Daily limit reached: ${cap} first sales emails today. It resets at midnight.`
-        : `Daily limit reached: ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} today. It resets at midnight.`,
+        : past
+          ? `Orbit sends at most ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} in 24 hours.`
+          : `Daily limit reached: ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} today. It resets at midnight.`,
     };
   const chat = await chatFor(personId, kind, opts.chatId);
   if (
@@ -713,6 +730,8 @@ async function approveOnServer(
   write?: DraftWrite,
   /** `sendAt` is a time the student picked themselves (Schedule send) */
   pickedTime = false,
+  /** the student chose, on this press, to go past the safe daily amount: never with a `sendAt` */
+  pastSafe = false,
 ): Promise<ApproveResult | undefined> {
   const sync = await import('./serverSync');
   // a draft made in this browser goes up first
@@ -733,6 +752,7 @@ async function approveOnServer(
     ...(sendAt && pickedTime ? { pickedTime: true } : {}),
     ...(confirm ? { confirm: true } : {}),
     ...(write ? { write } : {}),
+    ...(pastSafe && !sendAt ? { pastSafe: true } : {}),
   });
   if (!r.ok) {
     // a draft the server never had, with nothing to say who it is for: this browser sends it as before
@@ -800,6 +820,8 @@ async function sendLinkedInOnServer(
    * behind; a refusal then puts the draft back and is told through lateNotice. `who`: their first name, for that line.
    */
   background?: { who: string; request?: boolean; askOnNoteLimit?: boolean },
+  /** the student chose, on this press, to go past the safe daily amount */
+  pastSafe = false,
 ): Promise<ApproveResult> {
   const sync = await import('./serverSync');
   // made in this browser: the server learns of it now, and its copy comes back onto this same row
@@ -894,6 +916,7 @@ async function sendLinkedInOnServer(
       body,
       confirm: true,
       ...(personId ? { write: { personId, kind: msg.kind, channel: 'linkedin' as const } } : {}),
+      ...(pastSafe ? { pastSafe: true } : {}),
     });
     if (!r.ok) {
       await back();
@@ -1182,6 +1205,11 @@ export async function approveAndSend(
     paced?: { clickedAt: Date };
     /** `scheduleAt` is a time the student picked themselves (Schedule send): email only */
     pickedTime?: boolean;
+    /**
+     * The student chose, on this press, to go past the safe daily amount (core OVER_CAPS). Only for a message that
+     * goes now; every other check holds. Nothing in the background, and no chat tool, ever sets it.
+     */
+    pastSafe?: boolean;
   } = {},
 ): Promise<ApproveResult> {
   const msg = await db.outbound.get(messageId);
@@ -1192,6 +1220,8 @@ export async function approveAndSend(
   if (!person) return { ok: false, error: 'Person not found' };
   if (!sendsHere(msg.channel)) return { ok: false, error: ONLY_EMAIL_AND_LINKEDIN };
   if (!bodyFinal.trim()) return { ok: false, error: 'The message is empty.' };
+  if (opts.pastSafe && opts.scheduleAt)
+    return { ok: false, error: 'Only messages that go now can go past the safe amount.' };
   // a message kept for after a request waits for them to accept: sent now it would go as a second request. Opening
   // LinkedIn to paste it is still the student's own choice (they may have accepted before Orbit has heard).
   if (afterAcceptState(msg, person) === 'waiting' && opts.via !== 'handoff')
@@ -1230,6 +1260,7 @@ export async function approveAndSend(
       excludeMessageId: msg.id,
       goalId: msg.goalId,
       ...(msg.acceptedAt ? { acceptedAt: msg.acceptedAt } : {}),
+      ...(opts.pastSafe ? { pastSafe: true } : {}),
     },
   );
   if (!allowed.allowed)
@@ -1297,6 +1328,7 @@ export async function approveAndSend(
             askOnNoteLimit: opts.askOnNoteLimit,
           }
         : undefined,
+      !!opts.pastSafe,
     );
   }
   // a text is never sent by the server (it answers 409 handoff_only): Messages opens, and the student says it went
@@ -1334,6 +1366,7 @@ export async function approveAndSend(
         false,
         write,
         !!opts.pickedTime,
+        !!opts.pastSafe,
       );
       if (viaServer) return viaServer;
     }
@@ -1860,11 +1893,14 @@ export async function sendDueQueued(
           continue;
         }
         // checked again now: a reply since, a cooldown, a limit, a hidden person
-        const still = await checkSendAllowed(user.id, o.personId, o.channel, o.kind, now, {
-          chatId: o.chatId,
-          excludeMessageId: o.id,
-          goalId: o.goalId,
-        });
+        const wrote = await wroteSince(o);
+        const still: SendAllowed = wrote
+          ? { allowed: false, reason: wrote }
+          : await checkSendAllowed(user.id, o.personId, o.channel, o.kind, now, {
+              chatId: o.chatId,
+              excludeMessageId: o.id,
+              goalId: o.goalId,
+            });
         if (!still.allowed) {
           const m = await transition(o.id, ['queued'], {
             status: 'draft',
@@ -1924,6 +1960,18 @@ export async function sendDueQueued(
   } finally {
     draining = undefined;
   }
+}
+
+/**
+ * They wrote after the student set this email's time, so it is held back for the student to read theirs first (an
+ * account's server does the same). Undefined when they have not.
+ */
+async function wroteSince(o: OutboundMessage): Promise<string | undefined> {
+  const since = o.approvedAt ?? o.createdAt;
+  const chats = await db.chats.where('personId').equals(o.personId).toArray();
+  if (!chats.some((c) => !!c.lastInboundAt && c.lastInboundAt > since)) return undefined;
+  const person = await db.people.get(o.personId);
+  return `${person?.firstName || 'They'} wrote back since. Read their message first.`;
 }
 
 /** The student's LinkedIn sends just before `now` (the last few hours, and any under way), newest first. */
