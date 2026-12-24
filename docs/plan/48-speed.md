@@ -108,6 +108,19 @@ memory (`db/memoryStage.ts`): closeness and the duplicate search are worked out 
 is written once, behind the opened page. `memoryStage.test.ts` compares the result with the old way, row for row. A
 reload within about the first second, before that write is done, shows the landing page again.
 
-The walk changes too much from run to run on that machine to compare step by step, so CI reports it and does not fail on
-it. The long freezes it still finds with 5,000 people come from ranking the whole network (Discover's suggestions and
-the next steps), whichever page is open when that runs.
+The walk with 5,000 people, processor slowed 4x, on CI: the longest single freeze in milliseconds, over the last eleven
+builds before people were kept in memory and the first two after. CI reports these and does not fail on them.
+
+| | Before | After |
+| --- | --- | --- |
+| People | 323 to 648 | 197 to 303 |
+| Drafts | 61 to 3,987 | 86 to 217 |
+| Discover | 151 to 4,999 | 62 to 88 |
+| Discover, second visit | 3,127 to 6,863 | 52 to 62 |
+| Map | 189 to 279 | 94 to 96 |
+| Settings | 103 to 180 | 75 to 112 |
+| Open a person | 482 to 846 | under 50 |
+
+The multi-second freeze came from ranking the whole network, and landed on whichever page was open when it ran. It now
+runs in short steps. Not better: opening Orbit takes as long as before, Drafts goes still later with 5,000 people (the
+same work is spread out), and People still freezes, for 0.2 to 0.5 seconds.

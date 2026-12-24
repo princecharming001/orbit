@@ -236,7 +236,8 @@ jobs:
         run: pnpm --filter @orbit/web exec playwright install --with-deps chromium
       # the map's frame times, and the speed walk: a day's presses and pages at demo size and with 5,000 people
       - name: Map frame times and the speed walk (reported)
-        run: pnpm --filter @orbit/web exec playwright test --project=perf --no-deps
+        # one at a time: a frame time taken beside another heavy test measures the other test
+        run: pnpm --filter @orbit/web exec playwright test --project=perf --no-deps --workers=1
         env:
           ORBIT_BASE: /${{ github.event.repository.name }}/
       - name: Keep the speed numbers

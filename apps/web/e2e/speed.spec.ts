@@ -27,18 +27,17 @@ interface Limit {
   worst: number;
 }
 /**
- * The limits, all in one place. They are coarse on purpose: about twice what this walk measured before the speed work
- * (docs/plan/48-speed.md says what was measured), so they catch a step that falls apart and not a slow afternoon on a shared
- * machine. Tighten them as steps get faster; the aim is 200 ms for a page and no freeze over 50 ms (on a processor
- * that is not slowed).
+ * The limits, all in one place: about twice the worst this walk measured once the speed work was done
+ * (docs/plan/48-speed.md), so they catch a step that falls apart and not a slow afternoon on a shared machine. The aim is
+ * 200 ms for a page and no freeze over 50 ms (on a processor that is not slowed).
  */
 const LIMITS: Record<string, Record<Size, Limit>> = {
-  open: { demo: { settle: 8_000, worst: 1_500 }, '5000': { settle: 8_000, worst: 3_000 } },
-  page: { demo: { settle: 5_000, worst: 1_500 }, '5000': { settle: 6_000, worst: 9_000 } },
-  again: { demo: { settle: 5_000, worst: 800 }, '5000': { settle: 6_000, worst: 6_000 } },
-  type: { demo: { settle: 1_500, worst: 400 }, '5000': { settle: 2_000, worst: 600 } },
-  open_one: { demo: { settle: 4_000, worst: 600 }, '5000': { settle: 5_000, worst: 1_200 } },
-  small: { demo: { settle: 3_000, worst: 600 }, '5000': { settle: 3_000, worst: 1_000 } },
+  open: { demo: { settle: 8_000, worst: 1_500 }, '5000': { settle: 8_000, worst: 1_000 } },
+  page: { demo: { settle: 5_000, worst: 700 }, '5000': { settle: 6_000, worst: 800 } },
+  again: { demo: { settle: 5_000, worst: 600 }, '5000': { settle: 5_000, worst: 1_000 } },
+  type: { demo: { settle: 1_000, worst: 300 }, '5000': { settle: 1_000, worst: 400 } },
+  open_one: { demo: { settle: 3_500, worst: 400 }, '5000': { settle: 4_000, worst: 500 } },
+  small: { demo: { settle: 1_000, worst: 300 }, '5000': { settle: 1_000, worst: 300 } },
 };
 
 interface Step {
