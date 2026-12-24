@@ -1,6 +1,8 @@
-import type { Person, ReachPath } from '@orbit/core';
+import type { ContactState, Person, ReachPath } from '@orbit/core';
 import { dateText, RELATIONSHIP_LABELS, STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Link } from 'react-router-dom';
+import { contactOf } from '../../engine/contact';
+import { lastTouch } from '../../engine/search';
 import { Avatar, Chip, cx } from '../../ui';
 import { LogoText } from '../CompanyLogo';
 import { StrengthDots } from '../people/shared';
@@ -19,6 +21,15 @@ export function lastTouchText(iso: string, now = Date.now()): string {
   if (days < 60) return `${Math.round(days / 7)} weeks ago`;
   return monthYear(iso);
 }
+
+/** What the last touch was, so a message nobody answered never reads "last talked". */
+const LAST_WORD: Record<ContactState, string> = {
+  talked: 'last talked',
+  group: 'in a group with you',
+  reached_out: 'you wrote',
+  they_wrote: 'they wrote',
+  none: 'last talked',
+};
 
 /** A tie's last word is old after this many days: the card says so beside the tie's own word. */
 export const QUIET_AFTER_DAYS = 90;
@@ -72,7 +83,8 @@ export function MapPersonCard({
   now?: number;
 }) {
   const score = person.tieScore ?? Math.round(person.strength * 100);
-  const quiet = quietWord(person.lastInteractionAt, now);
+  const last = lastTouch(person);
+  const quiet = quietWord(last, now);
   const band = person.tieBand ?? tieBand(score);
   // the headline is worth a line only when it says more than the title already does
   const headline =
@@ -134,11 +146,11 @@ export function MapPersonCard({
           <Chip>{STAGE_LABELS[stage as keyof typeof STAGE_LABELS] ?? stage}</Chip>
         ) : null}
       </div>
-      {(how.length > 0 || person.lastInteractionAt) && (
+      {(how.length > 0 || last) && (
         <div className="mt-1 text-[12px] text-ink-3 line-clamp-2">
           {[
             ...how,
-            person.lastInteractionAt ? `last talked ${lastTouchText(person.lastInteractionAt)}` : undefined,
+            last ? `${LAST_WORD[contactOf(person).state ?? 'talked']} ${lastTouchText(last)}` : undefined,
           ]
             .filter(Boolean)
             .join(' · ')}

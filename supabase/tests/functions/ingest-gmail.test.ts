@@ -56,7 +56,7 @@ function setup(o: { topic?: string } = {}) {
 }
 
 async function startBackfill(userId: string) {
-  await t.db.sql`select orbit.enqueue('orbit_sync', ${{
+  await t.db.sql`select orbit.enqueue('orbit_import', ${{
     kind: 'sync.gmail.backfill',
     userId,
     payload: { phase: 'recent' },
@@ -355,7 +355,7 @@ describe('a backfill page that kills its job (the import stuck since 2026-12-12)
         select count(*)::int as n from orbit.messages where user_id = ${u}::uuid`
     )[0]!.n;
   const job = (u: string, msgId: number, payload: Record<string, unknown> = { phase: 'deep' }): Job => ({
-    queue: 'orbit_sync',
+    queue: 'orbit_import',
     msgId,
     readCt: 1,
     kind: 'sync.gmail.backfill',
@@ -524,7 +524,7 @@ describe("Google's rate limit during the backfill (the 2026-12-08 dead letter)",
     )[0]!.s.gmail;
   const queuedBackfills = () =>
     t.db.sql<{ payload: Record<string, unknown>; delayed: boolean }>`
-      select message->'payload' as payload, vt > now() + interval '60 seconds' as delayed from pgmq.q_orbit_sync
+      select message->'payload' as payload, vt > now() + interval '60 seconds' as delayed from pgmq.q_orbit_import
        where message->>'kind' = 'sync.gmail.backfill'`;
 
   it('a page Google refuses for its rate limit is queued again later, not failed, and nothing is lost', async () => {

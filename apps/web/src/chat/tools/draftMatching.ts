@@ -9,7 +9,7 @@
  * out and named. The result is one drafts card, each draft in full with its own Send. Nothing is sent.
  */
 import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
-import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
+import { CHANNEL_LABELS, isNotFilter, MESSAGE_KIND_LABELS } from '@orbit/core';
 import type { QuerySpec } from '@orbit/core/search';
 import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
@@ -140,7 +140,23 @@ export const draftToMatching = defineTool({
     const everyone = await allPeople(ctx.user.id);
     const people = new Map(everyone.map((p) => [p.id, p]));
     const who = whoFor(stated, out.set.spec);
-    let candidates: Candidate[] = ranked(out.set.result.rows, people).map((personId) => ({ personId }));
+    // "the investors I haven't talked to" is for first messages: someone who never answered one is not sent another
+    const fit = ranked(out.set.result.rows, people);
+    const states = new Map(out.set.result.rows.map((r) => [r.id, r.contact?.state]));
+    const fresh = isNotFilter(out.set.spec.relationship?.contact)
+      ? fit.filter((id) => states.get(id) !== 'reached_out')
+      : fit;
+    if (fit.length && !fresh.length) {
+      const none = { drafts: [], skipped: [], nobody: true, who };
+      const line = `You have already written to ${fit.length === 1 ? 'the one person' : `all ${fit.length}`} who fit${fit.length === 1 ? 's' : ''}, with no reply seen.`;
+      return ok(
+        'text',
+        none,
+        { ...none, nextStep: `Say this in one line: ${line} Offer to write follow-ups. Draft nothing yet.` },
+        line,
+      );
+    }
+    let candidates: Candidate[] = fresh.map((personId) => ({ personId }));
     // nobody fits exactly: the people nearest to it (a related field, used to work there), said as that
     let near = false;
     if (!candidates.length) {

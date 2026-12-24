@@ -11,7 +11,9 @@ import { cleanLinkedInUrl, cleanName, hasLink, isEmailShape } from '../data/prof
 import { recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { bringEmptyBack, setAsideEmptyProfiles } from './emptyProfiles';
 import { inferredZone, isUnsetZone } from './profileZone';
+import { pullNow } from './serverSync';
 import { learnStyle } from './style';
 
 // ---------- what the server reads ----------
@@ -337,6 +339,26 @@ export async function forgetLearnedStyle(userId: string): Promise<boolean> {
 export async function setHideMarketers(userId: string, on: boolean): Promise<void> {
   await db.settings.update(userId, { hideMarketers: on });
   if (isServerUser(userId)) await pushProfileSettings(userId, { hideMarketers: on });
+}
+
+/**
+ * Set aside people with nothing on their LinkedIn profile (plan 49), on unless turned off. The server hides them and
+ * brings them back; an account kept in this browser does the same here.
+ */
+export async function setHideEmptyProfiles(userId: string, on: boolean): Promise<void> {
+  await db.settings.update(userId, { hideEmptyProfiles: on });
+  if (isServerUser(userId)) {
+    await pushProfileSettings(userId, { hideEmptyProfiles: on });
+    // who was hidden or brought back is on the server: shown now, not at the next sync
+    await pullNow(userId).catch(() => undefined);
+  } else if (on) await setAsideEmptyProfiles(userId);
+  else await bringEmptyBack(userId);
+}
+
+/** "Only people active on LinkedIn": a search leaves out anyone with no post in a year. Off unless turned on. */
+export async function setOnlyActiveOnLinkedIn(userId: string, on: boolean): Promise<void> {
+  await db.settings.update(userId, { onlyActiveOnLinkedIn: on });
+  if (isServerUser(userId)) await pushProfileSettings(userId, { onlyActiveOnLinkedIn: on });
 }
 
 export async function setReadReplyTone(userId: string, on: boolean): Promise<void> {

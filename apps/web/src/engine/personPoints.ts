@@ -464,6 +464,15 @@ export function whySignalsFor(
       lastFrom: INBOUND.includes(talk[0]!.kind) ? 'them' : 'you',
       ...(subject ? { subject } : {}),
     };
+  // nothing kept here, but the whole mailbox knows (plan 48): only what it dates for certain is said
+  if (!inbound && !outbound && !metAt && person.contact?.lastAt) {
+    const { state, via, lastAt } = person.contact;
+    if (state === 'talked') {
+      if (via === 'meeting') history.metAt = lastAt;
+      else history.knownALittle = true;
+    } else if (state === 'reached_out' && via !== 'request') history.wroteAt = lastAt;
+    else if (state === 'they_wrote') history.theyWroteAt = lastAt;
+  }
   const meetings = mine.filter((t) => t.kind === 'meeting').length;
   if (meetings) history.meetings = meetings;
   if (touches.what.length) {

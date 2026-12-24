@@ -3,12 +3,14 @@ import {
   ACTIVE_STAGES,
   CLOSED_STAGES,
   companyDisplayName,
+  profileSignWords,
   RELATIONSHIP_LABELS,
   STAGE_LABELS,
 } from '@orbit/core';
 import { Send } from 'lucide-react';
 import { memo, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { contactOf } from '../../engine/contact';
 import { unhidePerson } from '../../engine/people';
 import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../../engine/search';
 import { Avatar, Button, Chip, cx, LinkedInMark, PickCircle, relDate, Select } from '../../ui';
@@ -29,7 +31,15 @@ const role = (p: Person) =>
  */
 export function lastTouchWords(person: Person, chat?: CoffeeChat): string {
   const t = lastTouch(person);
-  if (t) return relDate(t);
+  if (t) {
+    // who wrote, when it only went one way: a date alone would read as a conversation
+    const state = person.contact && contactOf(person, chat).state;
+    return state === 'reached_out'
+      ? `You wrote ${relDate(t)}`
+      : state === 'they_wrote'
+        ? `They wrote ${relDate(t)}`
+        : relDate(t);
+  }
   const step = lastWarmUpStep(chat);
   if (step) return `${step.words} ${relDate(step.at)}`;
   return linkedInConnectedWords(person) ?? 'Not in touch yet';
@@ -480,6 +490,15 @@ const TableRow = memo(function TableRow({
                 title="An organisation, an event or a system, not someone you know"
               >
                 Not a person
+              </Chip>
+            )}
+            {/* nothing on their LinkedIn profile: what is missing is in the title */}
+            {p.hiddenAt && p.hiddenReason === 'empty_profile' && (
+              <Chip
+                className="h-5 shrink-0"
+                title={profileSignWords(p.linkedinProfile?.signs ?? []) || undefined}
+              >
+                Empty profile
               </Chip>
             )}
             {p.isAlumni && (

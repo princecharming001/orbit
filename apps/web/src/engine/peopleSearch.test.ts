@@ -172,12 +172,13 @@ describe('the form as a spec', () => {
       relationship: { everTalked: false },
     };
     const f = formOf(spec);
-    expect(f.filters).toEqual(EMPTY_FILTERS);
-    expect(extraWords(f)).toEqual(['founders at YC W26', 'not Google', 'never talked']);
+    // whether they have talked is a filter of its own now, and the older word for it still reads
+    expect(f.filters).toEqual({ ...EMPTY_FILTERS, contact: 'not_talked' });
+    expect(extraWords(f)).toEqual(['founders at YC W26', 'not Google']);
     expect(formIsEmpty(f)).toBe(false);
     const again = specOf(f);
     expect(again.positions).toEqual(spec.positions);
-    expect(again.relationship).toEqual(spec.relationship);
+    expect(again.relationship).toEqual({ contact: 'not_talked' });
   });
 
   it('a second job block with a role is kept as read, never merged into the first', () => {
@@ -819,6 +820,17 @@ describe('one run: the network and beyond, as one list', () => {
       'You have used today’s LinkedIn searches, so people one connection away are not listed. It resets tomorrow.',
     ]);
     for (const n of r.notes) expect(n).not.toMatch(/[—!]/);
+  });
+
+  it('says how many were left out for an empty profile, and nothing when nobody was', async () => {
+    network([]);
+    const value = { batchId: 'b', relaxed: [], unconfigured: [], results: [] };
+    src.searchPeople.mockResolvedValue({ ok: true, value: { ...value, emptyProfiles: 3 } });
+    expect((await runPeopleSearch({ id: 'u1', school: '' }, asked)).notes).toEqual([
+      'Orbit left out 3 people with an empty LinkedIn profile.',
+    ]);
+    src.searchPeople.mockResolvedValue({ ok: true, value });
+    expect((await runPeopleSearch({ id: 'u1', school: '' }, asked)).notes).toEqual([]);
   });
 
   it('a search for a job never lists someone with no sign of that job, whatever else about them fits', async () => {

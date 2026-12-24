@@ -18,6 +18,7 @@ import {
   startWarmUpOrOutreach,
   unsentDraftOf,
 } from './brief';
+import { inTouchAt } from './contact';
 import { latestReply, newer } from './conversation';
 import { settledDraft } from './draftLater';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
@@ -189,7 +190,7 @@ export async function nextMessageKind(
   const next = composeKindFor(chat, now, {
     lastInbound: await lastInboundOf(chat),
     timezone: user.timezone,
-    talkedAt: person && lastTouch(person),
+    talkedAt: person && inTouchAt(person, lastTouch(person)),
   });
   return { ...next, chat };
 }

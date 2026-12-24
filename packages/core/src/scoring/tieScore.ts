@@ -19,6 +19,7 @@ import type {
   StrengthBreakdown,
   Touchpoint,
 } from '../types';
+import { type ContactFact, contactFactOf, isAlwaysTalked } from './contact';
 import { asRapportReading, type RapportCue, type RapportReading } from './rapport';
 import { computeStrength } from './strength';
 
@@ -72,6 +73,8 @@ export interface TieMeeting {
   at: string;
   /** everyone invited and not declined, the student included (a 1:1 has 2) */
   attendees: number;
+  /** the student declined it: not time together, so it never counts as talking (scoring/contact.ts) */
+  declined?: boolean;
 }
 
 export interface TieShared {
@@ -1234,6 +1237,8 @@ export interface TieStrength {
   tie: TieScore;
   /** in the warm-connector pool (graph/connectors.ts), and why; undefined when they are only a connection */
   connector?: WarmConnector;
+  /** whether the student has talked to them (scoring/contact.ts) */
+  contact: ContactFact;
 }
 
 /**
@@ -1281,6 +1286,7 @@ export function tieStrength(
   return {
     strength: exists ? tie.score / 100 : 0,
     ...(connector ? { connector } : {}),
+    contact: contactFactOf(history, now, { close: isAlwaysTalked(input.person.relationshipType) }),
     breakdown: {
       ...legacy.breakdown,
       tieScore: {

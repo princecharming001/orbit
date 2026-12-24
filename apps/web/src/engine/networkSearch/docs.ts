@@ -17,6 +17,7 @@ import {
 } from '@orbit/core/search';
 import { allCompanies, allPeople } from '../../db/rows';
 import { db, type FacetRow } from '../../db/schema';
+import { contactsFrom } from '../contact';
 import { aboutMe, schoolsOf } from '../selfProfile';
 import { companyFacts, facetsByPerson, placeIndex, profilesByPerson, schoolIndex } from './data';
 import { loadScans } from './lookup';
@@ -76,22 +77,35 @@ export async function loadWorld(
   opts: { touches?: boolean } = {},
 ): Promise<SearchWorld> {
   const userId = user.id;
-  const [people, affiliations, orgs, chats, facts, schools, places, facets, touches, scans, profiles] =
-    await Promise.all([
-      allPeople(userId),
-      db.affiliations.where('userId').equals(userId).toArray(),
-      allCompanies(),
-      db.chats.where('userId').equals(userId).toArray(),
-      companyFacts(userId),
-      schoolIndex(),
-      placeIndex(),
-      facetsByPerson(userId),
-      opts.touches
-        ? db.touchpoints.where('userId').equals(userId).toArray()
-        : Promise.resolve([] as Touchpoint[]),
-      loadScans(userId),
-      profilesByPerson(userId),
-    ]);
+  const [
+    people,
+    affiliations,
+    orgs,
+    chats,
+    facts,
+    schools,
+    places,
+    facets,
+    touches,
+    scans,
+    profiles,
+    merges,
+  ] = await Promise.all([
+    allPeople(userId),
+    db.affiliations.where('userId').equals(userId).toArray(),
+    allCompanies(),
+    db.chats.where('userId').equals(userId).toArray(),
+    companyFacts(userId),
+    schoolIndex(),
+    placeIndex(),
+    facetsByPerson(userId),
+    opts.touches
+      ? db.touchpoints.where('userId').equals(userId).toArray()
+      : Promise.resolve([] as Touchpoint[]),
+    loadScans(userId),
+    profilesByPerson(userId),
+    db.merges.where('userId').equals(userId).toArray(),
+  ]);
   // a complete LinkedIn lookup: a connection it did not list lacks the facet (for people Orbit knows by LinkedIn id)
   const scanSig = scans.map((x) => `${x.kind}:${x.value}:${x.at}`).join('|');
   const orgName = new Map(orgs.map((o) => [o.id, o.name]));
@@ -140,6 +154,8 @@ export async function loadWorld(
 
   // the tie, joined at query time
   const chatOf = new Set(chats.filter((c: CoffeeChat) => c.stage !== 'archived').map((c) => c.personId));
+  // whether the student has talked to them (engine/contact.ts): one pass over rows already loaded here
+  const contacts = contactsFrom(people, chats, merges);
   const touchBy = new Map<string, RelInfo['touches']>();
   const channelSince: Partial<Record<Channel, string>> = {};
   for (const t of touches) {
@@ -171,6 +187,12 @@ export async function loadWorld(
       }
       if (p.linkedinConnectedOn && channelSince.linkedin === undefined) channelSince.linkedin = '';
     }
+  // an Orbit account keeps no counts here: a source is seen when the server found contact through it with anyone
+  for (const p of people) {
+    const via = p.contact && p.contact.state !== 'none' ? p.contact.via : undefined;
+    const ch = via === 'email' || via === 'meeting' || via === 'linkedin' ? via : undefined;
+    if (ch && channelSince[ch] === undefined) channelSince[ch] = '';
+  }
   const relCache = new Map<string, RelInfo>();
   const rel = (id: string): RelInfo | undefined => {
     const hit = relCache.get(id);
@@ -181,6 +203,7 @@ export async function loadWorld(
       band: BAND_OF(p),
       type: p.relationshipType === 'unknown' ? undefined : p.relationshipType,
       lastConversationAt: p.strengthBreakdown?.lastConversationAt,
+      contact: contacts.get(id),
       touches: touchBy.get(id) ?? {},
       connectedOn: p.linkedinConnectedOn,
       hasChat: chatOf.has(id),

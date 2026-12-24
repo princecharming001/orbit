@@ -31,6 +31,7 @@ import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { batchReach, createBatch, leftOutLine, linkedInBatchReady } from '../engine/batch';
 import { generateBrief } from '../engine/brief';
+import { contactsFrom, talkedSets } from '../engine/contact';
 import { oneCardEach } from '../engine/pipelineAdd';
 import { filterCounts, filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
 import { useSession } from '../state/session';
@@ -174,6 +175,8 @@ export function People() {
     };
   }, [suggestions]);
   const nextFor = nextSteps;
+  // who the student has talked to, from rows this page already holds (plan 48)
+  const { talked, notTalked } = useMemo(() => talkedSets(contactsFrom(people, chats)), [people, chats]);
   // typing stays instant: the box shows every key at once, and the board and the list catch up when React has a moment
   const searched = useDeferredValue(q);
   const s = searched.trim().toLowerCase();
@@ -201,10 +204,14 @@ export function People() {
                     isRecruiter(r.person.currentTitle ?? r.person.headline ?? undefined)
                   : filter === 'quiet'
                     ? wentQuiet(r.chat)
-                    : true,
+                    : filter === 'talked'
+                      ? talked.has(r.person.id)
+                      : filter === 'not_talked'
+                        ? notTalked.has(r.person.id)
+                        : true,
         )
         .sort((a, b) => b.chat.updatedAt.localeCompare(a.chat.updatedAt)),
-    [chats, byId, filter, searched, user, targetNames, schoolsReady],
+    [chats, byId, filter, searched, user, targetNames, schoolsReady, talked, notTalked],
   );
   // a cold pitch's card stays off the board (core text/coldPitch.ts)
   const visibleChats = chats.filter(
@@ -238,9 +245,23 @@ export function People() {
       activeChat: withChat,
       targetNames,
       quiet,
+      talked,
+      notTalked,
       stageRank,
     });
-  }, [people, known, chats, chatByPerson, searched, filter, sort, showClosed, targetNames]);
+  }, [
+    people,
+    known,
+    chats,
+    chatByPerson,
+    searched,
+    filter,
+    sort,
+    showClosed,
+    targetNames,
+    talked,
+    notTalked,
+  ]);
   // every choice of the filter says how many people it holds (audit PL-37)
   const counts = useMemo(
     () =>
@@ -250,8 +271,10 @@ export function People() {
         ),
         targetNames,
         quiet: new Set(chats.filter((c) => wentQuiet(c)).map((c) => c.personId)),
+        talked,
+        notTalked,
       }),
-    [people, known, chats, showClosed, targetNames],
+    [people, known, chats, showClosed, targetNames, talked, notTalked],
   );
   // plan 38: pick many people and write to them all from Send to many
   // kept while the student is away (state/viewState): a profile opened part way through costs no picks
@@ -488,6 +511,10 @@ export function People() {
               title={`You wrote last, ${QUIET_DAYS} or more days ago, and they have not answered`}
             >
               Went quiet ({counts.quiet})
+            </option>
+            <option value="talked">Talked to ({counts.talked})</option>
+            <option value="not_talked" title="Includes people you wrote to who have not answered">
+              Haven’t talked to ({counts.not_talked})
             </option>
             <option value="hidden">Hidden ({counts.hidden})</option>
           </Select>

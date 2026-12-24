@@ -6,6 +6,7 @@ import { setOrbitApiFetchForTests } from '../integrations/orbitApi';
 import { resetOnlineForTests } from '../state/useOnline';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
+import { markContact } from './contact';
 import {
   autoRetryStuck,
   describeChange,
@@ -111,6 +112,60 @@ describe('pull', () => {
     api.calls.length = 0;
     await pullNow(user.id);
     expect(api.calls[0]).toMatchObject({ route: '/sync/pull', body: { cursor: 'c2' } });
+  });
+
+  describe('whether the student has talked to them (plan 48)', () => {
+    const score = (contactState: string | null, extra: Record<string, unknown> = {}) => ({
+      personId: P1,
+      userId: user.id,
+      score: 42,
+      band: 'warm',
+      contactState,
+      ...extra,
+    });
+
+    it('lands on the person, and a later copy of the person keeps it', async () => {
+      api.state.pages.push({
+        changes: {
+          people: [personRow(P1, 'Priya Shah')],
+          tie_scores: [score('talked', { lastContactAt: at, contactVia: 'email' })],
+        },
+      });
+      await pullNow(user.id);
+      const fact = { state: 'talked', lastAt: at, via: 'email' };
+      expect((await db.people.get(P1))?.contact).toEqual(fact);
+      api.state.pages.push({ changes: { people: [personRow(P1, 'Priya S.')] } });
+      await pullNow(user.id);
+      expect(await db.people.get(P1)).toMatchObject({ displayName: 'Priya S.', contact: fact, tieScore: 42 });
+    });
+
+    it('a newer answer replaces it, also downwards, and nothing is queued to go back up', async () => {
+      api.state.pages.push({
+        changes: {
+          people: [personRow(P1, 'Priya Shah')],
+          tie_scores: [score('talked', { lastContactAt: at, contactVia: 'email' })],
+        },
+      });
+      await pullNow(user.id);
+      api.state.pages.push({
+        changes: { tie_scores: [score('none', { lastContactAt: null, contactVia: null })] },
+      });
+      await pullNow(user.id);
+      expect((await db.people.get(P1))?.contact).toEqual({ state: 'none' });
+      await flushQueue();
+      expect(await db.outbox.count()).toBe(0);
+    });
+
+    it('what the student says goes up with the person', async () => {
+      api.state.pages.push({ changes: { people: [personRow(P1, 'Priya Shah')] } });
+      await pullNow(user.id);
+      expect(await markContact(P1, 'talked', new Date(at))).toBeUndefined();
+      await flushQueue();
+      api.calls.length = 0;
+      await pushOutbox();
+      const sent = JSON.stringify(api.calls.filter((c) => c.route === '/sync/push').map((c) => c.body));
+      expect(sent).toContain('"contactMark":{"verdict":"talked","by":"student"');
+    });
   });
 
   it('deletes the ids the server says are gone', async () => {

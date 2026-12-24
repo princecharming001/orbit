@@ -84,6 +84,7 @@ import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from '.
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
 import { keepWords, writeLater } from './draftLater';
+import { refreshEmptyProfiles } from './emptyProfiles';
 import { withKeptResume } from './files';
 import { firstStepCount, leadText, withFirstSteps } from './firstStep';
 import { goalRegisterDraft } from './goalDrafts';
@@ -501,6 +502,7 @@ const SCOPE_GLOBAL_KINDS = new Set<SuggestionKind>([
 /** Re-check everything pending against the current data without building a new brief (Today runs this on open). */
 export async function revalidatePending(userId: string, now = new Date()): Promise<number> {
   await refreshColdPitches(userId, now);
+  await refreshEmptyProfiles(userId, now);
   const inp = await ruleInput(userId, now);
   const retired = await revalidateSuggestions(userId, withFirstSteps(inp, generateCandidates(inp)), now);
   await retireMovedOnConfirmations(userId, now);
@@ -891,8 +893,11 @@ export async function buildDraftContext(
         lastAt: last.sentAt,
         lastInbound: last.direction === 'inbound',
         // a real exchange: they wrote to the student and the student wrote to them, each directly
+        // (or, further back than the messages kept here, the whole mailbox says so)
         repliedEver:
-          msgs.some((m) => m.direction === 'inbound') && msgs.some((m) => m.direction === 'outbound'),
+          (msgs.some((m) => m.direction === 'inbound') && msgs.some((m) => m.direction === 'outbound')) ||
+          (person.contact?.state === 'talked' &&
+            (person.contact.via === 'email' || person.contact.via === 'linkedin')),
         threadId: recent && lastThread?.externalThreadId ? lastThread.id : undefined,
         // where it last passed, so the draft says "your message", not "your email", about a LinkedIn chat
         channel: last.channel === 'linkedin' ? 'linkedin' : 'email',
@@ -2263,6 +2268,7 @@ export async function generateBrief(user: User, kind: Brief['kind'], now = new D
   await recomputeAllStrengths(user.id, now);
   // people who only pitched the student are marked first: the rules below skip them, and their cards are put away
   await refreshColdPitches(user.id, now);
+  await refreshEmptyProfiles(user.id, now);
   const inp = await ruleInput(user.id, now);
   const cands = withFirstSteps(inp, generateCandidates(inp));
   // validity pass first: nothing stale survives into (or next to) the new brief

@@ -431,7 +431,8 @@ describe('google', () => {
 describe('queue', () => {
   it('routes kinds to queues and runs the pgmq calls', async () => {
     expect(queueFor('send.draft')).toBe('orbit_send');
-    expect(queueFor('sync.gmail.backfill')).toBe('orbit_sync');
+    expect(queueFor('sync.gmail.backfill')).toBe('orbit_import');
+    expect(queueFor('sync.gmail.incremental')).toBe('orbit_sync');
     expect(() => queueFor('mystery')).toThrow();
     const q = sqlQueue(t.db);
     const id = await q.enqueue({ kind: 'noop', userId: null, payload: {}, dedupeKey: 'queue-test' });

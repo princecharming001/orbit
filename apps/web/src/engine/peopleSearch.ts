@@ -8,8 +8,16 @@
  * titles, title groups and seniority are one job block, companies are the same job or any job ever, then schools,
  * places, keywords and criteria. Must-haves decide who fits; nice-to-haves rank people higher.
  */
-import type { GoalKind, Person, SourcedCandidate, User } from '@orbit/core';
-import { normalizeCompany, reallyKnows, unnamedProfile } from '@orbit/core';
+import type { ContactFilter, ContactView, GoalKind, Person, SourcedCandidate, User } from '@orbit/core';
+import {
+  CONTACT_FILTERS,
+  contactAnswer,
+  contactLine,
+  isNotFilter,
+  normalizeCompany,
+  reallyKnows,
+  unnamedProfile,
+} from '@orbit/core';
 import {
   type Answer,
   type Need,
@@ -21,11 +29,13 @@ import {
   TITLE_FAMILIES,
   type TitleFamily,
 } from '@orbit/core/search';
+import { CONTACT_SAID, contactIn } from '../chat/agent/contactAsk';
 import { compileSearch } from '../chat/agent/searchCompile';
 import { db } from '../db/schema';
 import { claudeReachable, llmSearchJudge } from '../integrations/anthropic';
 import { isServerUser } from '../integrations/orbitApi';
 import { z } from '../zod';
+import { onlyActiveRows } from './emptyProfiles';
 import { activeGoals } from './goals';
 import { mailAddress } from './mailAddress';
 import { runNetworkSearch, type SearchSet, worldOfSet } from './networkSearch';
@@ -55,7 +65,14 @@ export interface FilterForm {
   keywordsNeed: Need;
   /** everyone Orbit can find, or only people the student already has */
   reach: Reach;
+  /** whether the student has talked to them (plan 48); absent is any */
+  contact?: ContactFilter;
+  /** under "haven't talked to", also people they only shared a group thread or meeting with */
+  contactGroup?: boolean;
 }
+
+/** Filters only the student's own people can meet ("people I've talked to"): nobody is looked for outside. */
+export const ownPeopleOnly = (c: ContactFilter | undefined): boolean => !!c && !isNotFilter(c);
 
 export interface CriterionForm {
   id: string;
@@ -156,6 +173,7 @@ export function tidyForm(f: SearchForm): SearchForm {
       companies: clean(x.companies),
       schools: clean(x.schools),
       keywords: clean(x.keywords),
+      ...(ownPeopleOnly(x.contact) ? { reach: 'mine' as const } : {}),
     },
     criteria: f.criteria
       .map((c) => ({ ...c, text: c.text.replace(/\s+/g, ' ').trim().slice(0, 200) }))
@@ -175,7 +193,9 @@ export function countFilters(f: FilterForm): number {
     f.companies.length > 0,
     f.schools.length > 0,
     f.keywords.length > 0,
-    f.reach !== 'everyone',
+    !!f.contact,
+    // "talked to" is about the student's own people by itself: the reach it sets is not a second filter
+    f.reach !== 'everyone' && !ownPeopleOnly(f.contact),
   ].filter(Boolean).length;
 }
 
@@ -223,8 +243,12 @@ export function specOf(form: SearchForm): QuerySpec {
     spec.places = [{ names: x.places, ...(x.placesNeed === 'nice' ? { need: 'nice' as const } : {}) }];
   if (x.keywords.length)
     spec.keywords = { terms: x.keywords, ...(x.keywordsNeed === 'nice' ? { need: 'nice' as const } : {}) };
-  if (f.extra?.relationship && Object.keys(f.extra.relationship).length)
-    spec.relationship = f.extra.relationship;
+  const rel = {
+    ...f.extra?.relationship,
+    ...(x.contact ? { contact: x.contact } : {}),
+    ...(x.contact && x.contactGroup ? { withGroup: true } : {}),
+  };
+  if (Object.keys(rel).length) spec.relationship = rel;
   if (f.extra?.unsupported?.length) spec.unsupported = f.extra.unsupported;
   if (f.criteria.length) spec.criteria = f.criteria.map((c) => ({ text: c.text, need: c.need }));
   return spec;
@@ -281,11 +305,13 @@ export function formOf(spec: QuerySpec): SearchForm {
     filters.keywords = clean(spec.keywords.terms);
     filters.keywordsNeed = spec.keywords.need ?? 'must';
   }
+  const { contact, withGroup, everTalked, ...rel } = spec.relationship ?? {};
+  const asked = contact ?? (everTalked === undefined ? undefined : everTalked ? 'talked' : 'not_talked');
+  if (asked) filters.contact = asked;
+  if (asked && withGroup) filters.contactGroup = true;
   const extra: SearchForm['extra'] = {
     ...(rest.length ? { positions: rest } : {}),
-    ...(spec.relationship && Object.keys(spec.relationship).length
-      ? { relationship: spec.relationship }
-      : {}),
+    ...(Object.keys(rel).length ? { relationship: rel } : {}),
     ...(spec.unsupported?.length ? { unsupported: spec.unsupported } : {}),
   };
   return {
@@ -315,7 +341,6 @@ export function extraWords(form: SearchForm): string[] {
   const r = form.extra?.relationship;
   if (r?.alumOfMySchool) out.push('went to your school');
   if (r?.warmthAtLeast) out.push(`at least ${r.warmthAtLeast} with you`);
-  if (r?.everTalked === false) out.push('never talked');
   if (r?.quietForDays) out.push(`quiet for ${r.quietForDays} days`);
   if (r?.talkedWithinDays) out.push(`talked in the last ${r.talkedWithinDays} days`);
   return out;
@@ -365,6 +390,12 @@ export const interpretSchema = z.object({
     .describe(
       'true only when the sentence says "in my network", "I know", "who do I know", "my connections", "I\'m connected with".',
     ),
+  contact: z
+    .enum(CONTACT_FILTERS)
+    .nullish()
+    .describe(
+      'Only when the sentence says whether the student ("I", "we") has been in contact with these people: not_talked (no conversation yet), not_contacted (never wrote to them), talked, contacted (wrote to them), no_reply (they never answered). Otherwise null. Never also a criterion or a keyword.',
+    ),
 });
 
 export const INTERPRET_SYSTEM = [
@@ -384,14 +415,32 @@ export const INTERPRET_SYSTEM = [
 const MINE =
   /\b(in my network|my network|i know|do i know|people i know|my connections|my contacts|i'?m connected (?:with|to)|i am connected (?:with|to))\b/i;
 
+/** A sentence that names nobody in particular once the contact words are out of it. */
+const ANYONE =
+  /^(?:(?:and|but|ok|okay|now|then|so|please|can you)\s+)*(?:(?:only|just)\s+)*(?:(?:show|find|list|get|give|see|keep|search(?: for)?|filter(?: it| them)?(?: to| for| by)?|limit(?: it)? to)(?: me)?\s+)?(?:(?:only|just)\s+)*(?:(?:all|the|my|any|every|other|new)\s+(?:of\s+)?(?:the\s+|my\s+)?)?(?:people|persons?|everyone|everybody|anyone|anybody|someone|folks|contacts?|connections?|who|network|ones?|those|them)?(?:\s+(?:that |who )?(?:i know|in my network|from my network|i'?m connected (?:with|to)))?[?.!]*$/i;
+
 /** The rules' reading, with no model: roles, companies, schools and places the sentence names; else its words. */
 export function ruleForm(ask: string): SearchForm {
   const t = ask.replace(/\s+/g, ' ').trim();
+  const contact = contactIn(t);
   const spec = compileSearch(t, { any: true });
-  const reach: Reach = MINE.test(t) ? 'mine' : 'everyone';
+  // "people I haven't talked to" and nothing else is about the student's own people
+  const onlyContact = !!contact && ANYONE.test(contact.rest);
+  const reach: Reach = MINE.test(t) || onlyContact ? 'mine' : 'everyone';
   if (spec) {
     const form = formOf(spec);
-    return { ...form, filters: { ...form.filters, reach } };
+    // the phrase was read and the rest was not ("climate people I haven't talked to"): the rest is searched as words
+    const read = spec.positions || spec.schools || spec.places || spec.keywords || spec.criteria;
+    const words =
+      contact && !read && !onlyContact && !spec.relationship?.alumOfMySchool ? [contact.rest] : undefined;
+    return {
+      ...form,
+      filters: {
+        ...form.filters,
+        reach,
+        ...(words ? { keywords: words, keywordsNeed: 'must' as const } : {}),
+      },
+    };
   }
   return {
     ask: t,
@@ -524,6 +573,12 @@ export function restatesJob(text: string, titles: string[], families: TitleFamil
   return left.length === 0;
 }
 
+/** A criterion that says the contact filter again: nothing on a profile could answer it. */
+export const restatesContact = (text: string): boolean =>
+  /\b(?:talked|spoken|spoke|contacted|messaged|emailed|reached out|been in touch|in contact|met|replied|responded)\b.*\b(?:the student|student|you|user|me|them|yet|before)\b|\bnot (?:yet )?(?:been )?(?:contacted|messaged|emailed|talked to)\b|^(?:has|have) (?:not |never )?(?:been )?(?:contacted|messaged|replied|talked)/i.test(
+    text,
+  );
+
 /**
  * A sentence as a form: read by the model when it can be reached (titles with their usual forms, keywords, and the
  * criteria each person is checked against), by the rules otherwise. Never throws.
@@ -532,9 +587,18 @@ export async function interpretAsk(ask: string): Promise<{ form: SearchForm; by:
   const t = ask.replace(/\s+/g, ' ').trim();
   const rules = ruleForm(t);
   if (!t || !claudeReachable('chat', 'judge')) return { form: rules, by: 'rules' };
+  // "I haven't talked to" is read by the rules and cut out: the model reads who they are, and nothing else is left
+  // of it to turn into a criterion every profile would be read against
+  const contact = contactIn(t);
+  const rest = contact?.rest ?? t;
+  if (contact && ANYONE.test(rest)) return { form: rules, by: 'rules' };
   try {
-    const r = await llmSearchJudge(INTERPRET_SYSTEM, (wrap) => wrap('sentence', t), interpretSchema, 900);
+    const r = await llmSearchJudge(INTERPRET_SYSTEM, (wrap) => wrap('sentence', rest), interpretSchema, 900);
     if (!r) return { form: rules, by: 'rules' };
+    // a wording the rules do not know: kept only when the sentence does speak of the student's own contact, because
+    // this filter can leave everyone outside the network out
+    const byModel = !contact && r.contact && CONTACT_SAID.test(t) ? r.contact : undefined;
+    const filter = rules.filters.contact ?? byModel;
     // a reading with nothing in it is no reading: the rules' own stands
     const said =
       r.titles.length +
@@ -545,7 +609,7 @@ export async function interpretAsk(ask: string): Promise<{ form: SearchForm; by:
       r.keywords.length +
       r.criteria.length;
     if (!said) return { form: rules, by: 'rules' };
-    const read = tidyReading(r, t, rules.filters.families.length > 0);
+    const read = tidyReading(r, rest, rules.filters.families.length > 0);
     const form = tidyForm({
       ask: t,
       filters: {
@@ -559,12 +623,18 @@ export async function interpretAsk(ask: string): Promise<{ form: SearchForm; by:
         schools: r.schools,
         places: r.places,
         // "venture capital" beside the job "investor" is the job again, not a topic to rank by
-        keywords: read.keywords.filter((k) => !restatesJob(k, read.titles, rules.filters.families)),
+        keywords: read.keywords.filter(
+          (k) => !restatesJob(k, read.titles, rules.filters.families) && !(filter && restatesContact(k)),
+        ),
         keywordsNeed: r.keywordsNeed,
         reach: r.mineOnly || rules.filters.reach === 'mine' ? 'mine' : 'everyone',
+        ...(filter ? { contact: filter } : {}),
       },
       criteria: r.criteria
-        .filter((c) => !restatesJob(c.text, read.titles, rules.filters.families))
+        .filter(
+          (c) =>
+            !restatesJob(c.text, read.titles, rules.filters.families) && !(filter && restatesContact(c.text)),
+        )
         .slice(0, 3)
         .map((c) => newCriterion(c.text, c.need)),
       ...(rules.extra ? { extra: rules.extra } : {}),
@@ -628,6 +698,10 @@ export interface ResultRow {
   url?: string;
   /** someone found outside who is already a 1st-degree LinkedIn connection: there is nothing to request */
   connected?: boolean;
+  /** what Orbit has with one of the student's own people, dated, when the search asks about contact */
+  contact?: string;
+  /** the student wrote to them and nothing came back: listed after the people nobody has written to */
+  wrote?: boolean;
 }
 
 export interface PeopleSearchResult {
@@ -641,6 +715,8 @@ export interface PeopleSearchResult {
   /** the criteria could not be read against people (no model): their columns say so */
   unchecked: boolean;
   setId?: string;
+  /** people who fit and were left out by the contact filter alone: only in a group with the student, or talked to */
+  leftOut?: { group: number; talked: number };
   /**
    * How many of the student's people who pass the filters Orbit has not read against the criteria yet: the same
    * search run again reads more of them, so the table offers "Show more".
@@ -774,6 +850,17 @@ function heldBack(set: SearchSet): { nothing: number; unread: number } {
   return { nothing, unread };
 }
 
+function contactOfRow(
+  v: ContactView | undefined,
+  filter: ContactFilter,
+): Pick<ResultRow, 'contact' | 'wrote'> {
+  const line = contactLine(v);
+  return {
+    ...(line ? { contact: line } : {}),
+    ...(filter === 'not_talked' && v?.state === 'reached_out' ? { wrote: true } : {}),
+  };
+}
+
 function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow[] {
   const world = worldOfSet(set.id);
   const docs = new Map((world?.docs ?? []).map((d) => [d.id, d]));
@@ -816,7 +903,7 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
       // "You know them" only for someone the student really knows (a connection, a reply, a meeting): someone saved,
       // on the pipeline or being warmed up is in People, and still a stranger
       path:
-        p && reallyKnows(p) && !(level === 0 && friend)
+        p && (reallyKnows(p) || rel?.contact?.state === 'talked') && !(level === 0 && friend)
           ? { kind: 'direct', label: 'You know them', level: Math.max(1, level) }
           : friend
             ? { kind: 'friend', label: friend, level: 2 }
@@ -839,14 +926,23 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
       }),
       evidence: best?.evidence?.slice(0, 200),
       email: mailAddress(p),
+      ...(form.filters.contact ? contactOfRow(rel?.contact, form.filters.contact) : {}),
     };
   });
 }
 
-function outsideRows(found: SourcedCandidate[], form: SearchForm, have: Set<string>): ResultRow[] {
+function outsideRows(
+  found: SourcedCandidate[],
+  form: SearchForm,
+  have: Set<string>,
+  /** whether someone meets the contact filter, and what Orbit has with them when it has anything */
+  meets: (c: SourcedCandidate) => { ok: boolean; view?: ContactView } = () => ({ ok: true }),
+): ResultRow[] {
   const out: ResultRow[] = [];
   for (const c of found) {
     if (c.knownPersonId && have.has(c.knownPersonId)) continue;
+    const contact = meets(c);
+    if (!contact.ok) continue;
     // "LinkedIn Member" and other unnamed profiles: nothing to write to and a profile address that does not open
     if (!c.knownPersonId && unnamedProfile(c.name)) continue;
     const path = pathOfSourced(c);
@@ -877,6 +973,7 @@ function outsideRows(found: SourcedCandidate[], form: SearchForm, have: Set<stri
       emailStatus: c.emailStatus,
       url: c.url,
       ...(c.degree === 1 ? { connected: true } : {}),
+      ...(contact.view && form.filters.contact ? contactOfRow(contact.view, form.filters.contact) : {}),
     });
   }
   return out;
@@ -908,6 +1005,7 @@ export function tableOfSet(set: SearchSet): PeopleSearchResult {
     counts: { network: rows.length, outside: 0 },
     notes: [...new Set(set.say ?? [])],
     unchecked: rows.length > 0 && form.criteria.length > 0 && !judged,
+    ...(leftOutOf(set) ? { leftOut: leftOutOf(set) } : {}),
   };
 }
 
@@ -994,6 +1092,8 @@ export function compareRows(a: ResultRow, b: ResultRow): number {
   const band = (r: ResultRow) => (r.match >= 100 ? 10 : Math.min(9, Math.floor(r.match / 10)));
   const own = (r: ResultRow) => (r.personId ? 1 : 0);
   return (
+    // "haven't talked to": the people nobody has written to, then the ones who have not answered
+    (a.wrote ? 1 : 0) - (b.wrote ? 1 : 0) ||
     band(b) - band(a) ||
     own(b) - own(a) ||
     (b.path?.level ?? -1) - (a.path?.level ?? -1) ||
@@ -1038,7 +1138,7 @@ export async function runPeopleSearch(
             searchPeople(user, {
               purpose,
               goalId,
-              query: form.ask,
+              query: outsideQuery(form),
               limit: 30,
               filters: outsideFilters(form),
               criteria: form.criteria.map((c) => ({ text: c.text, need: c.need })),
@@ -1061,8 +1161,10 @@ export async function runPeopleSearch(
   let unchecked = false;
   let setId: string | undefined;
   let unread = 0;
+  let leftOut: PeopleSearchResult['leftOut'];
   if (net?.ok) {
     setId = net.set.id;
+    leftOut = leftOutOf(net.set);
     // was a reader there to read people against the criteria? With none, the filters decide and the columns say so
     const read = !(net.set.judgeUnavailable || !claudeReachable('chat', 'judge'));
     rows = networkRows(net.set, form, read);
@@ -1100,9 +1202,19 @@ export async function runPeopleSearch(
   let found = 0;
   if (out) {
     if (out.ok) {
-      const more = outsideRows(out.value.results, form, new Set(rows.map((r) => r.personId ?? '')));
+      const more = outsideRows(
+        out.value.results,
+        form,
+        new Set(rows.map((r) => r.personId ?? '')),
+        await meetsContact(user.id, form, setId),
+      );
       found = more.length;
       rows = [...rows, ...more];
+      const empty = out.value.emptyProfiles ?? 0;
+      if (empty)
+        notes.push(
+          `Orbit left out ${empty} ${empty === 1 ? 'person' : 'people'} with an empty LinkedIn profile.`,
+        );
       if (out.value.relaxed?.length)
         notes.push(
           `To find more people outside your network, Orbit left out: ${out.value.relaxed.join(', ')}.`,
@@ -1121,16 +1233,126 @@ export async function runPeopleSearch(
     } else outsideMessage = out.message;
   }
   rows.sort(compareRows);
+  const active = await onlyActiveRows(user.id, rows).catch(() => ({ rows, quiet: 0 }));
+  if (active.quiet) {
+    rows = active.rows;
+    notes.push(
+      `Orbit left out ${active.quiet} ${active.quiet === 1 ? 'person' : 'people'} with no LinkedIn post in a year.`,
+    );
+  }
   await linkCompanies(rows).catch(() => undefined);
   return {
     form,
     rows,
-    counts: { network, outside: found },
+    counts: active.quiet
+      ? {
+          network: rows.filter((r) => r.key.startsWith('p:')).length,
+          outside: rows.filter((r) => r.key.startsWith('r:')).length,
+        }
+      : { network, outside: found },
     notes: [...new Set(notes)],
     outsideMessage,
     unchecked,
     setId,
+    ...(leftOut ? { leftOut } : {}),
     ...(unread ? { unread } : {}),
+  };
+}
+
+/**
+ * The same search with its contact filter opened up ("show the ones I only met in a group", or the filter taken off):
+ * the student's own people are read again, which is free, and the people already found outside stay as they are. The
+ * outside search never had the filter, so asking it again would spend a search to get the same people.
+ */
+export async function widenContact(
+  user: Pick<User, 'id' | 'school'>,
+  before: PeopleSearchResult,
+  filters: FilterForm,
+  opts: { signal?: AbortSignal } = {},
+): Promise<PeopleSearchResult> {
+  const form = tidyForm({ ...before.form, filters });
+  const mine = await runPeopleSearch(user, { ...form, filters: { ...form.filters, reach: 'mine' } }, opts);
+  const have = new Set(mine.rows.map((r) => r.personId ?? ''));
+  const found = before.rows.filter((r) => r.recommendationId && !(r.personId && have.has(r.personId)));
+  return {
+    ...mine,
+    form,
+    rows: [...mine.rows, ...found].sort(compareRows),
+    counts: { network: mine.counts.network, outside: found.length },
+    outsideMessage: before.outsideMessage,
+  };
+}
+
+/** Whether a change of filters only opens the contact filter up, so `widenContact` answers it. */
+export function onlyWidensContact(before: FilterForm, after: FilterForm): boolean {
+  const rest = ({ contact: _c, contactGroup: _g, ...x }: FilterForm) => JSON.stringify(x);
+  if (!isNotFilter(before.contact) || rest(before) !== rest(after)) return false;
+  // "Hide them" makes it "never messaged": back to "haven't talked to", or off, only opens it up again
+  if (!after.contact || before.contact !== after.contact)
+    return !after.contact || after.contact === 'not_talked';
+  return after.contact === 'not_talked' && !!after.contactGroup && !before.contactGroup;
+}
+
+/** Who the contact filter alone left out, when that is anyone. */
+function leftOutOf(set: SearchSet): PeopleSearchResult['leftOut'] {
+  const out = set.result.contactOut ?? [];
+  const group = out.filter((x) => x.state === 'group').length;
+  return out.length ? { group, talked: out.length - group } : undefined;
+}
+
+/**
+ * The words the outside search gets: the sentence without the contact phrase, which says nothing about a stranger
+ * and would only split the results students share between "investors" and "investors I haven't talked to".
+ */
+export function outsideQuery(form: SearchForm): string {
+  const read = contactIn(form.ask);
+  if (read) return read.rest;
+  if (!form.filters.contact || !CONTACT_SAID.test(form.ask)) return form.ask;
+  // the model read the phrase, so it cannot be cut out: the filters' own words stand for the sentence
+  const x = form.filters;
+  return [...x.titles, ...x.currentCompanies, ...x.companies, ...x.schools, ...x.places, ...x.keywords].join(
+    ' ',
+  );
+}
+
+const linkedinSlug = (url: string | undefined) =>
+  /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? '')?.[1]?.toLowerCase();
+
+/**
+ * Whether someone the outside search found passes the contact filter. Someone the student has is judged by this
+ * browser's own copy of them (it knows their pipeline card), else by what the server said; one with neither is left
+ * out, since Orbit already has them for a reason. A stranger passes, unless Orbit wrote to that address or profile.
+ */
+async function meetsContact(
+  userId: string,
+  form: SearchForm,
+  setId: string | undefined,
+): Promise<(c: SourcedCandidate) => { ok: boolean; view?: ContactView }> {
+  const { contact: filter, contactGroup } = form.filters;
+  if (!filter) return () => ({ ok: true });
+  const world = setId ? worldOfSet(setId) : undefined;
+  const sent = await db.outbound
+    .where('userId')
+    .equals(userId)
+    .filter((m) => m.status === 'sent' || m.status === 'handed_off')
+    .toArray()
+    .catch(() => []);
+  const wrote = new Set(
+    sent
+      .flatMap((m) => [m.toEmail?.toLowerCase(), linkedinSlug(m.toLinkedinUrl)])
+      .filter((x): x is string => !!x),
+  );
+  const passes = (view: ContactView) => contactAnswer(view, filter, true, contactGroup) === 'yes';
+  return (c) => {
+    if (c.knownPersonId) {
+      const mine = world?.ctx.rel(c.knownPersonId)?.contact;
+      const view: ContactView | undefined = mine ?? (c.contactState ? { state: c.contactState } : undefined);
+      return view ? { ok: passes(view), view } : { ok: false };
+    }
+    const slug = linkedinSlug(c.linkedinUrl);
+    if (!((c.email && wrote.has(c.email.toLowerCase())) || (slug && wrote.has(slug)))) return { ok: true };
+    const view: ContactView = { state: 'reached_out' };
+    return { ok: passes(view), view };
   };
 }
 
@@ -1156,6 +1378,8 @@ const csvCell = (v: string | number | undefined) => {
 
 /** The table as a CSV: the columns the student sees, one criterion a column. */
 export function resultsCsv(result: Pick<PeopleSearchResult, 'rows' | 'form'>): string {
+  // the line the table shows under each name when the search asks about contact
+  const contact = result.rows.some((r) => r.contact);
   const head = [
     'Name',
     'LinkedIn',
@@ -1163,6 +1387,7 @@ export function resultsCsv(result: Pick<PeopleSearchResult, 'rows' | 'form'>): s
     'Title',
     'Company',
     'Match',
+    ...(contact ? ['Contact with you'] : []),
     ...result.form.criteria.map((c) => c.text),
   ];
   const lines = result.rows.map((r) =>
@@ -1173,6 +1398,7 @@ export function resultsCsv(result: Pick<PeopleSearchResult, 'rows' | 'form'>): s
       r.title,
       r.company,
       `${r.match}%`,
+      ...(contact ? [r.contact ?? ''] : []),
       ...r.checks.map((c) => c.answer),
     ]
       .map(csvCell)

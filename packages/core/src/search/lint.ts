@@ -79,6 +79,11 @@ export function lintSpec(input: QuerySpec, opts: { router?: boolean } = {}): Lin
   const spec: QuerySpec = structuredClone(input);
   spec.positions = (spec.positions ?? []).map((p, i) => lintPosition(p, i, notes));
   if (!spec.positions.length) delete spec.positions;
+  // the older words for the contact filter (a stored search, a router line)
+  if (spec.relationship?.everTalked !== undefined) {
+    const { everTalked, ...rel } = spec.relationship;
+    spec.relationship = { ...rel, contact: rel.contact ?? (everTalked ? 'talked' : 'not_talked') };
+  }
 
   // criteria that only restate a block
   if (spec.criteria?.length) {

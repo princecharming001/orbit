@@ -52,6 +52,26 @@ select jobname, schedule, active from cron.job where jobname like 'orbit-%' orde
 
 Jobs wait in their queues while the worker is paused and run when it resumes. Nothing is lost.
 
+### Worker lanes
+
+Background work runs in five lanes, each with its own runs (plan 50): `fast` (sends, replies being read, steps whose
+time has come), `sync` (everyday syncing), `import` (a mailbox's first import), `score` and `enrich`. A lane's runs at
+once are a number in a table, changed with an update and no deploy. Each run holds at most two database connections.
+
+```sql
+-- what the lanes are, and what is running now
+select lane, queues, slots from orbit_private.worker_lanes order by pos;
+select lane, count(*) from orbit_private.worker_ticks group by 1;
+-- how far behind each queue is (also in the hourly health snapshot)
+select queue, visible, oldest_age_sec from orbit.v_queue_depth;
+-- more first imports side by side (a wave of new students): at most 4
+update orbit_private.worker_lanes set slots = 2 where lane = 'import';
+-- go back to how it was before lanes: every call reads every queue, three runs at most
+update orbit_private.worker_lanes set slots = 0;
+-- lanes on again
+update orbit_private.worker_lanes set slots = 1;
+```
+
 ## 3. Roll back a function
 
 Supabase has no undo button for a function. Rolling back means deploying the bundle from an earlier commit.

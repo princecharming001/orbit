@@ -75,6 +75,7 @@ import {
   canInviteFor,
   sendCalendarInvite,
 } from '../engine/calendarInvite';
+import { contactOf, contactWords, inTouchAt } from '../engine/contact';
 import { conversationWith } from '../engine/conversation';
 import { composeDraft, discardDraft as discardDraftRow, lastInboundOf, restoreDraft } from '../engine/drafts';
 import { emailDraftFor } from '../engine/emailDraft';
@@ -145,13 +146,17 @@ function positionLine(
  * on LinkedIn in March 2024" when accepting a connection is all there has been: a connection is not a conversation, and
  * the People list and the chat say it in the same words (engine/search.ts, audit NU-13, PL-24).
  */
-function lastTouchLabel(
-  person: Pick<Person, 'lastInteractionAt' | 'linkedinConnectedOn'>,
-  tps: { kind: string }[],
-  chat?: Parameters<typeof lastWarmUpStep>[0],
-): string {
-  const talked = tps.some((t) => t.kind !== 'linkedin_connected' && t.kind !== 'linkedin_engaged');
-  if (talked) return `Last touch ${relDate(person.lastInteractionAt)}`;
+function lastTouchLabel(person: Person, tps: { kind: string }[], chat?: CoffeeChat): string {
+  // what the whole mailbox says (plan 48), when it was worked out: the page itself holds the last months only
+  if (person.contact || person.contactMark) {
+    const v = contactOf(person, chat);
+    const day = v.lastAt && relDate(v.lastAt);
+    if (v.state === 'talked') return day ? `Last touch ${day}` : (contactWords(v) ?? 'You’ve talked');
+    if (v.state === 'reached_out' && v.via !== 'request' && day) return `You wrote ${day}, no reply seen`;
+    if (v.state === 'they_wrote' && day) return `They wrote ${day}`;
+    if (v.state === 'group' && day) return `In a group with you ${day}`;
+  } else if (tps.some((t) => t.kind !== 'linkedin_connected' && t.kind !== 'linkedin_engaged'))
+    return `Last touch ${relDate(person.lastInteractionAt)}`;
   const step = lastWarmUpStep(chat);
   if (step) return `${step.words} ${relDate(step.at)}`;
   return linkedInConnectedWords(person) ?? 'Not in touch yet';
@@ -841,7 +846,7 @@ export function PersonPage() {
                 const next = composeKindFor(chat, new Date(), {
                   lastInbound: lastInbound ?? undefined,
                   timezone: user?.timezone,
-                  talkedAt: lastTouch(person),
+                  talkedAt: inTouchAt(person, lastTouch(person)),
                 });
                 if ('wait' in next)
                   toast.push({

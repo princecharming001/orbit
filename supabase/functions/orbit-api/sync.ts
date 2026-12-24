@@ -616,6 +616,12 @@ export const PUSH: Record<string, PushSpec> = {
           })
           .nullable(),
       ),
+      // the student's own word on whether they have talked (plan 48): a call or a meeting Orbit cannot see
+      contactMark: f(
+        'contact_mark',
+        'jsonb',
+        z.object({ verdict: z.enum(['talked', 'not']), by: z.literal('student'), at: tsS }).nullable(),
+      ),
       // a fresh LinkedIn photo (or a Gravatar) the browser fetched for someone whose link had expired or was missing:
       // only those hosts, so a person's picture is never an arbitrary address (another is left out, not the person)
       photoUrl: lenient(

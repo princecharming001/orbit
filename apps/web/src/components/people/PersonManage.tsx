@@ -5,7 +5,8 @@
  * from my lists, selling to me) and Remove with Undo (audit PL-13, PL-35). There is no More menu.
  */
 import type { Person } from '@orbit/core';
-import { DIRECT_TIE_SCORE, RELATIONSHIP_LABELS } from '@orbit/core';
+import { DIRECT_TIE_SCORE, profileSignWords, RELATIONSHIP_LABELS } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../../data/companies';
@@ -31,15 +32,28 @@ import { RowMenu } from '../../ui/RowMenu';
 import { Suggest } from '../../ui/Suggest';
 import { MergePair } from '../MergePair';
 import { useColdPitchItem } from './ColdPitchLine';
+import { useContactMarkItem } from './ContactMarkItem';
 import { MergedRow, useMerged } from './Duplicates';
 
 /** "Hidden" beside the name, with the way back right there. */
-export function HiddenMark({ person }: { person: Pick<Person, 'id' | 'firstName' | 'hiddenAt'> }) {
+export function HiddenMark({
+  person,
+}: {
+  person: Pick<Person, 'id' | 'firstName' | 'hiddenAt' | 'hiddenReason' | 'linkedinProfile'>;
+}) {
   const toast = useToast();
   if (!person.hiddenAt) return null;
+  // Orbit hid them itself: what it saw is said beside it
+  const why =
+    person.hiddenReason === 'empty_profile' ? profileSignWords(person.linkedinProfile?.signs ?? []) : '';
   return (
     <span className="inline-flex items-center gap-2 text-[12.5px] text-ink-3" data-testid="person-hidden">
       <span className="rounded-full bg-warn-soft px-2 py-0.5 text-[12px] font-medium text-warn">Hidden</span>
+      {why && (
+        <span data-testid="person-hidden-why">
+          Empty LinkedIn profile: {why.toLowerCase().replace('about', 'About')}
+        </span>
+      )}
       <button
         type="button"
         className="underline underline-offset-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded-sm"
@@ -99,6 +113,8 @@ export function PersonManage({ person }: { person: Person }) {
   const { merged, drop } = useMerged(userId);
   const mine = merged.filter((m) => m.personId === person.id);
   const coldPitch = useColdPitchItem(person);
+  const cards = useLiveQuery(() => db.chats.where('personId').equals(person.id).toArray(), [person.id]);
+  const contactMark = useContactMarkItem(person, cards);
   const menuItems: RowMenuItem[] = [
     { label: 'Edit details', onSelect: () => setDialog('edit'), testId: 'person-edit' },
     { label: 'Merge duplicates', onSelect: () => setDialog('merge'), testId: 'person-merge' },
@@ -127,6 +143,7 @@ export function PersonManage({ person }: { person: Person }) {
             );
           },
         },
+    contactMark,
     ...(coldPitch ? [coldPitch] : []),
     {
       label: 'Remove',

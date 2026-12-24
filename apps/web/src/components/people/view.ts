@@ -17,6 +17,8 @@ const FILTERS: PeopleFilter[] = [
   'targets',
   'recruiters',
   'quiet',
+  'talked',
+  'not_talked',
   'hidden',
 ];
 

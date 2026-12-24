@@ -72,6 +72,7 @@ async function stranger(over: Partial<Person> = {}): Promise<Person> {
     hiddenAt: undefined,
     doNotContact: false,
     lastInteractionAt: undefined,
+    contact: undefined,
     strengthBreakdown: undefined,
     coldPitch: undefined,
     ...over,

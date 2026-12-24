@@ -90,11 +90,13 @@ Deno.serve(
   makeWorkerHandler({
     cronSecret,
     db,
-    tick: (db) =>
+    tick: (db, lane) =>
       runTick({
         db,
         log,
         handlers,
+        // plan 50: a call that names a lane reads that lane's queues only
+        queues: lane?.queues,
         budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS,
         // a student's jobs run only while they are a member; the owner always is
         ownerId,

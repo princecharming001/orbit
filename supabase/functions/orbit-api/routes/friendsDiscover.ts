@@ -198,6 +198,9 @@ type InviteRow = {
   is_alumni: boolean | null;
   relationship_type: string | null;
   last_interaction_at: Date | string | null;
+  /** whether they have talked (plan 48); null before they are scored */
+  contact_state?: string | null;
+  last_contact_at?: Date | string | null;
   closeness: number | null;
   has_email: boolean;
   linkedin_member_id: string | null;
@@ -205,9 +208,13 @@ type InviteRow = {
 
 /** Why someone in the student's People is worth inviting, in a few words. */
 export function inviteReason(r: InviteRow, school: string | null, now: Date): string {
-  const days = r.last_interaction_at
-    ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS
-    : null;
+  // a message only one of them wrote is not talking
+  const last = r.contact_state
+    ? r.contact_state === 'talked'
+      ? r.last_contact_at
+      : null
+    : r.last_interaction_at;
+  const days = last ? (now.getTime() - new Date(last).getTime()) / DAY_MS : null;
   if ((r.closeness ?? 0) >= 60) return 'You know them well';
   if (r.is_alumni && school) return `${school} alum`;
   if (days !== null && days <= 45) return 'You talked recently';
@@ -235,10 +242,11 @@ async function toInvite(
   const rows = await db.sql<InviteRow>`
     select p.id, p.display_name, p.photo_url, p.title, p.org_raw, p.is_alumni, p.relationship_type,
            p.last_interaction_at, p.primary_email is not null as has_email, p.linkedin_member_id,
-           coalesce(ts.score, round(coalesce(p.strength, 0) * 100))::int as closeness
+           coalesce(ts.score, round(coalesce(p.strength, 0) * 100))::int as closeness, ts.contact_state,
+           ts.last_contact_at
       from orbit.people p
-      left join (select person_id, max(score) as score from orbit.tie_scores
-                  where user_id = ${me}::uuid group by 1) ts on ts.person_id = p.id
+      left join (select person_id, score, contact_state, last_contact_at from orbit.tie_scores
+                  where user_id = ${me}::uuid) ts on ts.person_id = p.id
      where p.user_id = ${me}::uuid and p.deleted_at is null and p.merged_into is null and p.hidden_at is null
        and not p.do_not_contact and not coalesce(p.is_self, false) and not coalesce(p.private, false)
        and p.listed and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])

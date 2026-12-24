@@ -70,8 +70,9 @@ const post = (path: string, token: string, body: unknown = {}) =>
 
 const queued = (userId: string) =>
   t.db.sql<{ kind: string; payload: Record<string, unknown> }>`
-    select message->>'kind' as kind, message->'payload' as payload from pgmq.q_orbit_sync
-     where message->>'userId' = ${userId} order by msg_id`;
+    select message->>'kind' as kind, message->'payload' as payload
+      from (select * from pgmq.q_orbit_sync union all select * from pgmq.q_orbit_import) q
+     where message->>'userId' = ${userId} order by enqueued_at, msg_id`;
 
 describe('/google/sync', () => {
   it('queues an incremental sync (and the calendar), once per window', async () => {
@@ -80,7 +81,7 @@ describe('/google/sync', () => {
       'https://www.googleapis.com/auth/gmail.readonly',
       'https://www.googleapis.com/auth/calendar.readonly',
     ]);
-    await t.db.sql`delete from pgmq.q_orbit_sync`;
+    await t.pg.exec('delete from pgmq.q_orbit_sync; delete from pgmq.q_orbit_import;');
     const r = await handler(post('/google/sync', token, { mode: 'incremental' }));
     expect(await r.json()).toEqual({ queued: true } satisfies QueuedResponse);
     expect((await queued(userId)).map((j) => j.kind)).toEqual(['sync.gmail.incremental', 'sync.calendar']);
@@ -112,7 +113,7 @@ describe('/google/sync', () => {
   it('an import that stopped goes on from where it stopped, and /sync/status says it stopped until then', async () => {
     const { handler } = api();
     const { userId, token } = await signedIn(['https://www.googleapis.com/auth/gmail.readonly']);
-    await t.db.sql`delete from pgmq.q_orbit_sync`;
+    await t.pg.exec('delete from pgmq.q_orbit_sync; delete from pgmq.q_orbit_import;');
     await t.db.sql`update orbit.integration_accounts
       set sync_state = '{"gmail":{"backfill":{"phase":"deep","pageToken":"p7","done":4750,"total":251},
                                   "backfillStopped":{"at":"2026-12-08T12:18:45Z","error":"google 403 rateLimitExceeded"}}}'::jsonb

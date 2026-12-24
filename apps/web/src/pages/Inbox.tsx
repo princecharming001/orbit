@@ -29,6 +29,7 @@ import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
+import { inTouchAt } from '../engine/contact';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { mailAddress } from '../engine/mailAddress';
 import { moveChat } from '../engine/move';
@@ -951,7 +952,7 @@ export function OutboxItem({
         <Link to={person ? `/people/${person.id}` : '#'} className="font-medium">
           {person?.displayName ?? 'Unknown'}
         </Link>
-        <Chip>{draftKindLabel(o.kind, person && lastTouch(person))}</Chip>
+        <Chip>{draftKindLabel(o.kind, person && inTouchAt(person, lastTouch(person)))}</Chip>
         {failed && <Chip tone="bad">Not sent</Chip>}
       </div>
       {failed ? (

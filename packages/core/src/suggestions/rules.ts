@@ -494,7 +494,8 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
         now.getTime() - new Date(chat.followedUpAt).getTime() > 14 * DAY)
     ) {
       // the last real conversation: a meeting, note, email or message either way, or the chat itself
-      const convIso = [inp.lastConversationByPerson?.get(person.id), chat.completedAt]
+      const seen = person.contact?.state === 'talked' ? person.contact.lastAt : undefined;
+      const convIso = [inp.lastConversationByPerson?.get(person.id), chat.completedAt, seen]
         .filter((x): x is string => !!x)
         .sort()
         .pop();
