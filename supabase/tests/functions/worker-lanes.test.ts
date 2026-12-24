@@ -282,6 +282,38 @@ describe('the next run', () => {
     expect(await calls()).toEqual([]);
   });
 
+  it('of a lane whose work is CPU waits for the minute while another lane is at work, so their isolate is not used up', async () => {
+    const [cpu] = await t.db.sql<{ lanes: string[] }>`
+      select array_agg(lane order by pos) as lanes from orbit_private.worker_lanes where cpu`;
+    expect(cpu!.lanes).toEqual(['sync', 'score']);
+    const score = { reason: 'queue', lane: 'score', queues: ['orbit_score'], slots: 1 };
+    await send('orbit_score', noop('next heavy job'));
+    // a mail import is running
+    await t.pg.exec(`insert into orbit_private.worker_ticks (lane) values ('import')`);
+    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), score);
+    expect(await calls()).toEqual([]);
+    // the minute's call still comes
+    await t.db.sql`select orbit.cron_call_worker()`;
+    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['queue', 'score']]);
+
+    // nothing else at work: back to back
+    await t.pg.exec('delete from orbit_private.worker_ticks; delete from net.http_request_queue;');
+    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), score);
+    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['chain', 'score']]);
+  });
+
+  it('of a lane that waits on providers is not held back by the others', async () => {
+    await send('orbit_import', noop('next page'));
+    await t.pg.exec(`insert into orbit_private.worker_ticks (lane) values ('score'), ('sync')`);
+    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'budget' })), {
+      reason: 'queue',
+      lane: 'import',
+      queues: ['orbit_import'],
+      slots: 1,
+    });
+    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['chain', 'import']]);
+  });
+
   it('is not called after a call without a lane', async () => {
     await send('orbit_sync', noop('waiting'));
     await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), { reason: 'queue' });
@@ -407,8 +439,10 @@ describe('the minute’s call', () => {
 
 describe('a day at 100 students', () => {
   // The two kinds a run does one of (plan 50 §2): 37 LinkedIn syncs and 37 heavy scoring jobs a student a day is 2.6
-  // of each a minute. One certain run a minute did 1; runs that follow each other do them all.
-  it('ten minutes of LinkedIn syncs and heavy scoring are done in those ten minutes, each in its own run', async () => {
+  // of each a minute. One certain run a minute did 1; runs that follow each other do them all. This is each lane
+  // while no other lane is at work (the calls here go one at a time): a CPU lane beside a busy one waits for the
+  // minute, as the test above says.
+  it('ten minutes of LinkedIn syncs and of heavy scoring are done well inside ten minutes, each job in its own run', async () => {
     const q = sqlQueue(t.db);
     await t.pg.exec(`update orbit_private.worker_lanes set woken_at = now() + interval '1 hour'`);
     const each = 26;
