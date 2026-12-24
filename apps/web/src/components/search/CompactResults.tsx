@@ -36,9 +36,7 @@ function useTie(row: ResultRow) {
 /** The sign that leads a way in, all one size so the words after them line up. */
 function WayMark({ way }: { way: ShortWay }) {
   if (way.mark === 'logo') return <CompanyLogo name={way.of} size={18} decorative />;
-  const Sign = { club: Users, home: Home, open: Hand, grad: GraduationCap, degree: Waypoints, other: Users }[
-    way.mark
-  ];
+  const Sign = { home: Home, open: Hand, grad: GraduationCap, degree: Waypoints, other: Users }[way.mark];
   return <Sign size={14} aria-hidden />;
 }
 
