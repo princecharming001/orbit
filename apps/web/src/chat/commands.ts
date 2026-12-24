@@ -5,6 +5,7 @@
  */
 import { type GoalKind, normalizeEmail } from '@orbit/core';
 import type { BatchOutreach } from '../db/schema';
+import { namesGroups, whoPart } from '../engine/outreachAsks';
 import { nameFromHandle } from '../engine/people';
 
 /** What a command may use of the screen it was typed in. */
@@ -44,6 +45,11 @@ export interface OutreachAsk {
   count?: number;
   list?: 'to_contact' | 'targets';
   pasted?: PastedPerson[];
+  /**
+   * the whole message, only when it may name groups and what each gets: for `groupsFromMessage` once the batch is
+   * made. `query` then has none of it.
+   */
+  message?: string;
   /** the conversation's name: no slash and nothing pasted in it */
   title: string;
   /** the turn as it is kept: as typed, but never the pasted addresses */
@@ -218,26 +224,31 @@ export function readOutreach(
     const around = text
       .split(/\r?\n/)
       .filter((l) => !ADDRESS.test(l))
-      .join(' ');
+      .join(' ')
+      .trim();
     return {
       channel,
       // the words around the list say why, never the addresses in it ("vc@firm.com")
       purpose: guessPurpose(around, goalKinds),
       query: '',
       pasted,
+      ...(namesGroups(around) ? { message: around } : {}),
       title: `${name}: ${who}`,
       turn: `/${channel} ${who}`,
     };
   }
-  const { count, rest } = readCount(text);
+  const grouped = namesGroups(text);
+  const { count, rest: words } = readCount(text);
+  const rest = grouped ? whoPart(words) : words;
   const list = readList(rest);
   const query = rest.replace(/\s+/g, ' ');
   return {
     channel,
-    purpose: guessPurpose(rest, goalKinds),
+    purpose: guessPurpose(words, goalKinds),
     query: list ? '' : query,
     ...(count ? { count } : {}),
     ...(list ? { list } : {}),
+    ...(grouped ? { message: text } : {}),
     title: `${name}: ${query.slice(0, 80).trimEnd()}`,
     turn: `/${channel} ${text}`,
   };

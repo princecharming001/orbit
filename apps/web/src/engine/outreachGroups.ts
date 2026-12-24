@@ -6,17 +6,19 @@
  * changes a saved batch. A message the student edited, one that went, one whose request is out and one that was there
  * before the batch are never rewritten or set aside by a change here.
  */
-import { newId, type OutboundMessage, type Person, reallyKnows, schoolShort, shortOrg } from '@orbit/core';
+import { newId, type OutboundMessage, type Person, schoolShort, shortOrg } from '@orbit/core';
 import { readTitle, type TitleFamily } from '@orbit/core/search';
-import { type BatchGroup, type BatchRow, db, type GroupMode } from '../db/schema';
+import { type BatchGroup, type BatchOutreach, type BatchRow, db, type GroupMode } from '../db/schema';
 import { changeBatch, outreachFrozen } from './batch';
 import { fillTemplate, type TemplateField } from './batchText';
-import { discardDraft } from './drafts';
+import { discardDraft, restoreDraft } from './drafts';
 import { messageableAmong } from './linkedinReach';
+import { REST } from './outreachAsks';
 
 export type { BatchGroup, GroupMode };
 
-export type GroupBy = 'connection' | 'role' | 'closeness' | 'company' | 'school' | 'none';
+/** The splits Orbit makes itself, with no model; the student's own words are the other one (engine/outreachSplit.ts). */
+export type GroupBy = Exclude<NonNullable<BatchOutreach['by']>, 'own'>;
 
 /** What the groups are made from: someone saved, or a row a search found. */
 export interface GroupablePerson {
@@ -25,16 +27,14 @@ export interface GroupablePerson {
   headline?: string;
   company?: string;
   school?: string;
-  /** the student really knows them (a connection, mail both ways) */
-  known?: boolean;
-  /** they went to the student's school */
-  alumni?: boolean;
   /** the student can write to them on LinkedIn now: a 1st-degree connection, or a conversation already open */
   connected?: boolean;
 }
 
 export interface SuggestedGroup {
   name: string;
+  /** what the student said this group gets, when their message did */
+  say?: string;
   personIds: string[];
 }
 
@@ -53,8 +53,6 @@ export async function groupablesOf(people: Person[]): Promise<GroupablePerson[]>
     headline: p.headline,
     company: p.currentOrganizationRaw,
     school: p.school,
-    known: reallyKnows(p),
-    alumni: p.isAlumni,
     connected: connected.has(p.id),
   }));
 }
@@ -90,7 +88,8 @@ const ROLE_NAMES: [TitleFamily, string][] = [
   ['student', 'Students'],
 ];
 
-const roleOf = (p: GroupablePerson): string | undefined => {
+/** What they do, in the words a group is named with: "Investors", "Engineers". */
+export const roleOf = (p: GroupablePerson): string | undefined => {
   const f = readTitle(p.title ?? p.headline, p.company).families;
   return ROLE_NAMES.find(([key]) => f.includes(key))?.[1];
 };
@@ -119,9 +118,6 @@ const levelOf = (p: GroupablePerson): string | undefined => {
       return undefined;
   }
 };
-
-const closenessOf = (p: GroupablePerson): string =>
-  p.known ? 'People you know' : p.alumni ? 'From your school' : 'New people';
 
 /**
  * People by label, as groups: biggest first, nobody alone, five at most with whoever is left in "Everyone else".
@@ -172,6 +168,26 @@ function byRole(people: GroupablePerson[]): SuggestedGroup[] {
   return levels.length > 1 ? levels : roles;
 }
 
+const companyOf = (p: GroupablePerson): string | undefined => {
+  const org = p.company?.trim();
+  return org ? (shortOrg(org) ?? org) : undefined;
+};
+const schoolOf = (p: GroupablePerson): string | undefined => {
+  const s = p.school?.trim();
+  return s ? schoolShort(s) || s : undefined;
+};
+
+/** The groups someone would be in under one of Orbit's splits, the likelier first. */
+export function labelsOf(p: GroupablePerson, by: GroupBy): string[] {
+  const all =
+    by === 'connection'
+      ? [p.connected ? 'Connected' : 'Not connected']
+      : by === 'role'
+        ? [roleOf(p), levelOf(p)]
+        : [by === 'company' ? companyOf(p) : by === 'school' ? schoolOf(p) : EVERYONE];
+  return all.filter((l): l is string => !!l);
+}
+
 /** The split Orbit starts with: LinkedIn by who is a connection, email by what people do. */
 export const defaultGroupBy = (channel: 'email' | 'linkedin'): GroupBy =>
   channel === 'linkedin' ? 'connection' : 'role';
@@ -183,35 +199,57 @@ export function suggestGroups(people: GroupablePerson[], by: GroupBy): Suggested
       return byConnection(people);
     case 'role':
       return byRole(people);
-    case 'closeness':
-      return split(people, closenessOf);
     case 'company':
-      return split(people, (p) => {
-        const org = p.company?.trim();
-        return org ? (shortOrg(org) ?? org) : undefined;
-      });
+      return split(people, companyOf);
     case 'school':
-      return split(people, (p) => {
-        const s = p.school?.trim();
-        return s ? schoolShort(s) || s : undefined;
-      });
+      return split(people, schoolOf);
     default:
       return [{ name: EVERYONE, personIds: people.map((p) => p.id) }];
   }
 }
 
+/**
+ * Groups with everyone in exactly one: the first that names someone has them, whoever none does is in "Everyone
+ * else", and that one is last. A group nobody is in stays only when the student said what it gets.
+ */
+export function arrange(ids: string[], groups: SuggestedGroup[]): SuggestedGroup[] {
+  const left = new Set(ids);
+  const out: SuggestedGroup[] = [];
+  const rest: SuggestedGroup = { name: EVERYONE_ELSE, personIds: [] };
+  for (const g of groups) {
+    const name = cleanName(g.name);
+    if (!name) continue;
+    const personIds = g.personIds.filter((p) => left.delete(p));
+    const say = g.say?.trim();
+    const had = REST.test(name) ? rest : out.find((x) => sameName(x.name, name));
+    if (had) {
+      had.personIds.push(...personIds);
+      if (say && !had.say) had.say = say;
+    } else if (personIds.length || say) out.push({ name, personIds, ...(say ? { say } : {}) });
+  }
+  rest.personIds.push(...left);
+  return rest.personIds.length || rest.say ? [...out, rest] : out;
+}
+
 const cut = (text: string, max: number) => text.trim().slice(0, max).trimEnd();
 
-/** Suggested groups as a batch keeps them: Orbit writes each, and `say` is empty for the student to fill in. */
+export const newGroup = (name: string, say = ''): BatchGroup => ({
+  id: newId('grp'),
+  name,
+  mode: 'each',
+  say: cut(say, SAY_MAX),
+});
+
+/** Suggested groups as a batch keeps them: Orbit writes each, and `say` is the student's or empty for them to fill. */
 export function newGroups(suggested: SuggestedGroup[]): {
   groups: BatchGroup[];
   groupOf: Record<string, string>;
 } {
   const groupOf: Record<string, string> = {};
   const groups = suggested.map((s): BatchGroup => {
-    const id = newId('grp');
-    for (const p of s.personIds) groupOf[p] = id;
-    return { id, name: s.name, mode: 'each', say: '' };
+    const g = newGroup(s.name, s.say);
+    for (const p of s.personIds) groupOf[p] = g.id;
+    return g;
   });
   return { groups, groupOf };
 }
@@ -269,41 +307,77 @@ export async function draftsOf(b: Pick<BatchRow, 'draftIds'>): Promise<Map<strin
   return out;
 }
 
+/** A message a change to the groups set aside, so undoing the change can bring it back. */
+export interface Aside {
+  personId: string;
+  draftId: string;
+}
+
 /** Set aside the messages these people have from the batch, where it may. They are written again when asked. */
-async function setAside(
-  b: BatchRow,
-  personIds: string[],
-  only: (d: OutboundMessage) => boolean = () => true,
-): Promise<void> {
+export async function setAside(b: BatchRow, personIds: string[]): Promise<Aside[]> {
   const drafts = await draftsOf(b);
-  const gone = new Set<string>();
-  for (const p of personIds) {
-    const d = drafts.get(p);
-    if (d && mayRewrite(b, d) && only(d) && (await discardDraft(d.id))) gone.add(d.id);
+  const out: Aside[] = [];
+  for (const personId of personIds) {
+    const d = drafts.get(personId);
+    if (d && mayRewrite(b, d) && (await discardDraft(d.id))) out.push({ personId, draftId: d.id });
   }
-  if (!gone.size) return;
+  if (!out.length) return out;
+  const gone = new Set(out.map((a) => a.draftId));
   await changeBatch(b.id, (x) => {
     x.draftIds = x.draftIds.filter((id) => !gone.has(id));
     for (const g of x.groups ?? []) if (g.sample && gone.has(g.sample.draftId)) delete g.sample;
   });
+  return out;
 }
 
-export async function addGroup(
+/** Bring messages back that were set aside, for people still in the batch who have no newer one. */
+export async function bringBack(batchId: string, aside: Aside[]): Promise<void> {
+  const b = await db.batches.get(batchId);
+  if (!b) return;
+  const drafts = await draftsOf(b);
+  for (const a of aside) {
+    if (!b.personIds.includes(a.personId) || drafts.has(a.personId) || !(await restoreDraft(a.draftId)))
+      continue;
+    await changeBatch(batchId, (x) => {
+      if (!x.draftIds.includes(a.draftId)) x.draftIds = [...x.draftIds, a.draftId];
+    });
+  }
+}
+
+/** Give a group its sample back when its person is in it again, their message is still there, and it has no other. */
+export async function bringSampleBack(
   batchId: string,
-  name: string,
-  personIds: string[] = [],
-): Promise<BatchGroup | undefined> {
-  const group: BatchGroup = { id: newId('grp'), name: name.trim() || 'New group', mode: 'each', say: '' };
-  const b = await changeBatch(batchId, (x) => {
-    x.groups = [...(x.groups ?? []), group];
+  groupId: string,
+  sample: NonNullable<BatchGroup['sample']>,
+): Promise<void> {
+  const d = await db.outbound.get(sample.draftId);
+  if (!d || d.status === 'cancelled') return;
+  await changeBatch(batchId, (x) => {
+    const g = groupIn(x, groupId);
+    if (g && !g.sample && groupIdOf(x, sample.personId) === groupId && x.draftIds.includes(d.id))
+      g.sample = sample;
   });
-  if (!b) return undefined;
-  if (personIds.length) await movePeople(batchId, personIds, group.id);
-  return group;
+}
+
+export const cleanName = (name: string): string => cut(name.replace(/\s+/g, ' '), 60);
+export const sameName = (a: string, b: string): boolean =>
+  cleanName(a).toLowerCase() === cleanName(b).toLowerCase();
+
+/** Whether what Orbit wrote for one group still says what the other is told. */
+export const toldTheSame = (from: BatchGroup | undefined, to: BatchGroup): boolean =>
+  from?.mode === 'each' &&
+  to.mode === 'each' &&
+  from.say === to.say &&
+  JSON.stringify(from.changes ?? []) === JSON.stringify(to.changes ?? []);
+
+/** Put a group in a batch: "Everyone else" stays last. */
+export function insertGroup(b: BatchRow, g: BatchGroup): void {
+  const last = (b.groups ?? []).filter((x) => sameName(x.name, EVERYONE_ELSE));
+  b.groups = [...(b.groups ?? []).filter((x) => !last.includes(x)), g, ...last];
 }
 
 export async function renameGroup(batchId: string, groupId: string, name: string): Promise<void> {
-  const clean = name.replace(/\s+/g, ' ').trim().slice(0, 60);
+  const clean = cleanName(name);
   if (!clean) return;
   await changeBatch(batchId, (b) => {
     const g = groupIn(b, groupId);
@@ -313,18 +387,15 @@ export async function renameGroup(batchId: string, groupId: string, name: string
 
 /**
  * Move people to another group. The words Orbit wrote for the old one are set aside when the new one is told
- * something else; when the new one has a message for everyone, theirs becomes that at once.
+ * something else; when the new one has a message for everyone, theirs becomes that at once. What was set aside.
  */
-export async function movePeople(batchId: string, personIds: string[], groupId: string): Promise<void> {
+export async function movePeople(batchId: string, personIds: string[], groupId: string): Promise<Aside[]> {
   const b = await db.batches.get(batchId);
   const to = b && groupIn(b, groupId);
-  if (!b || !to) return;
+  if (!b || !to) return [];
   const moving = personIds.filter((p) => b.personIds.includes(p) && groupIdOf(b, p) !== groupId);
-  if (!moving.length) return;
-  const stale = moving.filter((p) => {
-    const from = groupIn(b, groupIdOf(b, p));
-    return !(from && from.mode === to.mode && from.mode === 'each' && from.say === to.say);
-  });
+  if (!moving.length) return [];
+  const stale = moving.filter((p) => !toldTheSame(groupIn(b, groupIdOf(b, p)), to));
   await changeBatch(batchId, (x) => {
     const ids = new Set(moving);
     x.groupOf = { ...(x.groupOf ?? {}), ...Object.fromEntries(moving.map((p) => [p, groupId])) };
@@ -332,8 +403,9 @@ export async function movePeople(batchId: string, personIds: string[], groupId: 
     for (const g of x.groups ?? [])
       if (g.id !== groupId && g.sample && ids.has(g.sample.personId)) delete g.sample;
   });
-  if (to.mode !== 'each' && to.template) await fillGroup(batchId, groupId);
-  else await setAside(b, stale);
+  if (to.mode === 'each' || !to.template) return setAside(b, stale);
+  await fillGroup(batchId, groupId);
+  return [];
 }
 
 /** Put every person of one group into another, and drop the empty one. */
@@ -346,13 +418,35 @@ export async function mergeGroups(batchId: string, fromId: string, intoId: strin
   });
 }
 
-/** Remove a group; its people go to the first one left. The last group stays: false. */
+/** The batch's group with this name, made when there is none. */
+export async function groupNamed(
+  batchId: string,
+  name: string,
+): Promise<{ id: string; made: boolean } | undefined> {
+  let out: { id: string; made: boolean } | undefined;
+  await changeBatch(batchId, (x) => {
+    const had = x.groups?.find((y) => sameName(y.name, name));
+    const g = had ?? newGroup(cleanName(name));
+    out = { id: g.id, made: !had };
+    if (!had) insertGroup(x, g);
+  });
+  return out;
+}
+
+/**
+ * Remove a group; its people go to "Everyone else", made when there is none (that one removed: to the first left).
+ * The last group stays: false.
+ */
 export async function removeGroup(batchId: string, groupId: string): Promise<boolean> {
   const b = await db.batches.get(batchId);
-  const into = b?.groups?.find((g) => g.id !== groupId);
-  if (!b || !into || !groupIn(b, groupId)) return false;
-  await mergeGroups(batchId, groupId, into.id);
-  return true;
+  const g = b && groupIn(b, groupId);
+  if (!b || !g || (b.groups?.length ?? 0) < 2) return false;
+  const into =
+    !peopleIn(b, groupId).length || sameName(g.name, EVERYONE_ELSE)
+      ? b.groups!.find((x) => x.id !== groupId)!.id
+      : (await groupNamed(batchId, EVERYONE_ELSE))?.id;
+  if (into) await mergeGroups(batchId, groupId, into);
+  return !!into;
 }
 
 /**

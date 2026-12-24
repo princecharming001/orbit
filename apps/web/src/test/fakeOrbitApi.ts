@@ -21,6 +21,8 @@ import type {
   MemoryItem,
   MemoryKind,
   OptionalSource,
+  OutreachSplitRequest,
+  OutreachSplitResponse,
   ProposedGoal,
   ReplyClass,
   ReplyItem,
@@ -205,11 +207,13 @@ export interface FakeState {
   /** dossiers asked for that become ready on the next /research/get */
   researchQueue: Map<string, Dossier>;
   sourced: SourcedCandidate[];
-  /** who each sourced candidate became when it was saved (by /source/add or /source/connect), by recommendation id */
   /** how many more messages /drafts/compose writes before it answers 429 (unset: no limit) */
   composeLeft?: number;
   /** who writes an outreach message ('template': the model's budget is used up) */
   composeBy?: ServerDraft['generatedBy'];
+  /** how /outreach/split sorts people, or the code it refuses with (unset: 502 upstream) */
+  split?: ((ask: OutreachSplitRequest) => OutreachSplitResponse) | 'budget_exceeded' | 'unconfigured';
+  /** who each sourced candidate became when it was saved (by /source/add or /source/connect), by recommendation id */
   savedSourced: Map<string, { id: string; displayName: string; chatId: string }>;
   /** every POST /source/search body, in order, for tests that check what a search asked */
   sourceSearches: Record<string, unknown>[];
@@ -2041,6 +2045,14 @@ export function createFakeOrbitApi(
         state.drafts.set(id, d);
         return json(200, { draft: d });
       }
+      case '/outreach/split':
+        if (typeof state.split === 'function')
+          return json(200, state.split(body as unknown as OutreachSplitRequest));
+        return state.split === 'budget_exceeded'
+          ? error(429, state.split, 'The AI allowance is used up for now.')
+          : state.split
+            ? error(503, state.split, 'Claude is not set up on this server')
+            : error(502, 'upstream', 'These people could not be sorted right now.');
       case '/calendar/slots':
         return json(200, {
           tz: 'America/New_York',

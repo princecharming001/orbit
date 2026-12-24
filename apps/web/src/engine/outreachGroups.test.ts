@@ -4,7 +4,6 @@ import { lateRow } from '../pages/sendManyLate';
 import { addDraft, addPeople, makeBatch, student } from '../test/outreachWorld';
 import { cleanStaleBatches, discardBatch, removeFromBatch, saveBatchEdit } from './batch';
 import {
-  addGroup,
   defaultGroupBy,
   type GroupablePerson,
   groupsNeeding,
@@ -20,6 +19,7 @@ import {
   setPersonNote,
   suggestGroups,
 } from './outreachGroups';
+import { emptyGroup } from './outreachSplit';
 
 const who = (n: number, over: Partial<GroupablePerson>, at = 0): GroupablePerson[] =>
   Array.from({ length: n }, (_, i) => ({ id: `${at}_${i}`, ...over }));
@@ -89,7 +89,7 @@ describe('a saved batch', () => {
     expect(groupsNeeding(await now())).toEqual([]);
     await setGroupSay(b.id, 'g_A', '  ');
     await setGroupMode(b.id, 'g_B', 'mine');
-    await addGroup(b.id, 'Empty');
+    await emptyGroup(b.id, 'Empty');
     expect(groupsNeeding(await now())).toEqual([
       { groupId: 'g_A', needs: 'say' },
       { groupId: 'g_B', needs: 'template' },
@@ -101,12 +101,16 @@ describe('a saved batch', () => {
 
   it('renames, adds, moves, merges and removes', async () => {
     await renameGroup(b.id, 'g_A', '  Bankers ');
-    const g = (await addGroup(b.id, 'New', ['p_ana-one']))!;
-    expect(peopleIn(await now(), g.id)).toEqual(['p_ana-one']);
-    await mergeGroups(b.id, g.id, 'g_B');
+    const g = (await emptyGroup(b.id, 'New', ['p_ana-one']))!;
+    expect(peopleIn(await now(), g)).toEqual(['p_ana-one']);
+    await mergeGroups(b.id, g, 'g_B');
     expect(peopleIn(await now(), 'g_B')).toEqual(['p_ana-one', 'p_cy-three', 'p_di-four']);
     expect(await removeGroup(b.id, 'g_B')).toBe(true);
-    expect((await now()).groups!.map((x) => x.name)).toEqual(['Bankers']);
+    // its people are nobody else's
+    const after = await now();
+    expect(after.groups!.map((x) => x.name)).toEqual(['Bankers', 'Everyone else']);
+    expect(after.groups!.map((x) => peopleIn(after, x.id).length)).toEqual([1, 3]);
+    expect(await removeGroup(b.id, after.groups![1]!.id)).toBe(true);
     expect(await removeGroup(b.id, 'g_A')).toBe(false);
     expect(peopleIn(await now(), 'g_A')).toHaveLength(4);
   });
