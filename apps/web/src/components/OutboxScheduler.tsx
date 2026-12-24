@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef } from 'react';
 import { db } from '../db/schema';
+import { resumePressed } from '../engine/pressed';
 import { nextQueuedCheck, resumeApprovals, sendDueQueued } from '../engine/send';
 import { useSession } from '../state/session';
 import { useToast } from '../ui';
@@ -41,6 +42,8 @@ export function OutboxScheduler() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // an email whose approval was still on its way when Orbit was closed
     if (userRef.current) void resumeApprovals(userRef.current).catch(() => undefined);
+    // a note or a warm-up pressed just before the page went away
+    if (userRef.current) void resumePressed(userRef.current).catch(() => undefined);
     const tick = async () => {
       if (timer) clearTimeout(timer);
       timer = undefined;

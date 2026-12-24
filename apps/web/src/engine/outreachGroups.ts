@@ -108,9 +108,9 @@ const levelOf = (p: GroupablePerson): string | undefined => {
     case 'staff_lead':
     case 'senior':
       return 'Senior people';
-    case 'mid':
     case 'entry':
       return 'Earlier in their career';
+    // 'mid' is a title that says no level at all ("VC", "Engineer"): nothing to call them by
     case 'intern':
     case 'student':
       return 'Interns and students';
@@ -163,7 +163,10 @@ function byConnection(people: GroupablePerson[]): SuggestedGroup[] {
 function byRole(people: GroupablePerson[]): SuggestedGroup[] {
   const roles = split(people, roleOf);
   if (roles.length > 1) return roles;
-  // everyone does the same job (a list of investors): by how senior they are, which is what changes the ask
+  // most do the same job (a list of investors): by how senior they are, which is what changes the ask. A list with
+  // nothing in common stays one group.
+  const jobs = people.map(roleOf);
+  if (!jobs.some((j) => j && jobs.filter((k) => k === j).length * 2 > people.length)) return roles;
   const levels = split(people, levelOf);
   return levels.length > 1 ? levels : roles;
 }

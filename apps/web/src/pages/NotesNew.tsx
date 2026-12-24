@@ -1,3 +1,4 @@
+import { newId } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -6,6 +7,7 @@ import { chatTimeLabel } from '../components/ScheduleChat';
 import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { whyFailed } from '../engine/instant';
+import { giveNoteBack, readNoteDraft, writeNoteDraft } from '../engine/noteDraft';
 import {
   ingestNote,
   movedWords,
@@ -15,28 +17,10 @@ import {
   rematchNote,
   STAGES_BEFORE_TALK,
 } from '../engine/notes';
+import { finishPressed, keepPressed, type Pressed } from '../engine/pressed';
 import { useSession } from '../state/session';
 import { Button, Input, Label, PageHeader, Select, Textarea, useToast } from '../ui';
 
-const DRAFT_KEY = 'orbit.capture.draft';
-/** The note Orbit is reading right now: its text stays on this device until it is saved, and is not offered again. */
-let beingSaved: string | undefined;
-const readDraft = () => {
-  try {
-    const kept = localStorage.getItem(DRAFT_KEY) ?? '';
-    return kept === beingSaved ? '' : kept;
-  } catch {
-    return '';
-  }
-};
-const writeDraft = (t: string) => {
-  try {
-    if (t.trim()) localStorage.setItem(DRAFT_KEY, t);
-    else localStorage.removeItem(DRAFT_KEY);
-  } catch {
-    // private window: the note still saves, only the half-typed copy is not kept
-  }
-};
 /** A Date as the value of a datetime-local input, in the browser's time zone. */
 const localInput = (d: Date) =>
   new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -49,12 +33,12 @@ export function NotesNew() {
   const noteId = params.get('note') ?? undefined;
   const presetPerson = params.get('person') ?? undefined;
   // a half-typed note is kept on this device as it is typed, so leaving the page (a stray tap on the nav) loses nothing
-  const [text, setTextState] = useState(readDraft);
-  const [restored, setRestored] = useState(() => !!readDraft().trim());
+  const [text, setTextState] = useState(readNoteDraft);
+  const [restored, setRestored] = useState(() => !!readNoteDraft().trim());
   const setText = (t: string) => {
     setTextState(t);
     setRestored(false);
-    writeDraft(t);
+    writeNoteDraft(t);
   };
   const [personId, setPersonId] = useState<string>(presetPerson ?? '');
   const [whenManual, setWhenManual] = useState<string | undefined>();
@@ -242,39 +226,54 @@ export function NotesNew() {
       const before = await stageOf(guessed);
       const about = `note:new:${Date.now()}`;
       const said = text;
+      const input = {
+        text: said,
+        source,
+        personIds: guessed ? [guessed] : undefined,
+        occurredAt: new Date(when).toISOString(),
+      };
+      let press: Pressed | undefined;
       if (guessed) {
         // filed with someone: saved as far as the student can tell, and on to their page. Reading it takes Orbit a few
-        // seconds and goes on behind; what it found takes the toast's place.
-        beingSaved = said;
-        const name = people.find((p) => p.id === guessed)?.displayName;
+        // seconds and goes on behind; what it found takes the toast's place. It is kept until then, so a page closed in
+        // the middle finishes it at the next start.
+        const who = people.find((p) => p.id === guessed);
+        const name = who?.displayName;
+        press = {
+          kind: 'note',
+          id: newId('n'),
+          userId: user.id,
+          at: new Date().toISOString(),
+          who: who?.firstName,
+          input,
+        };
+        await keepPressed(press);
+        writeNoteDraft('');
         toast.push({ text: `Saved${name ? ` for ${name}` : ''}.`, tone: 'good', about, ttl: 8000 });
         nav(`/people/${guessed}`);
       }
       let n: Awaited<ReturnType<typeof ingestNote>>;
       try {
-        n = await ingestNote(user, {
-          text: said,
-          source,
-          personIds: guessed ? [guessed] : undefined,
-          occurredAt: new Date(when).toISOString(),
-        });
+        const id = press?.id;
+        n = press
+          ? await finishPressed(press, () => ingestNote(user, { ...input, id }))
+          : await ingestNote(user, input);
       } catch (e) {
-        beingSaved = undefined;
+        // its words go back to this page
+        if (press) giveNoteBack(said);
         toast.push({
           text: `Your note was not saved. ${whyFailed(e)}`,
           tone: 'bad',
           about,
           sticky: true,
-          // its words are still on this device
           ...(guessed
             ? { action: { label: 'Open the note', onClick: () => nav(`/notes/new?person=${guessed}`) } }
             : {}),
         });
         return;
       }
-      // a new note started meanwhile keeps its words
-      if (!guessed || readDraft() === '') writeDraft('');
-      beingSaved = undefined;
+      // one filed with someone left the page at the press; a new one started since keeps its words
+      if (!press) writeNoteDraft('');
       if (n.matchStatus === 'unmatched') {
         // Orbit is not sure who it was with: ask now, on the note itself
         toast.push({

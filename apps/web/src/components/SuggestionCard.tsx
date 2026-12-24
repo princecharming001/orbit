@@ -20,6 +20,7 @@ import { markPrepOpened } from '../engine/drafts';
 import { markActionItemDone } from '../engine/facts';
 import { answerHeldMeeting } from '../engine/fathom';
 import { answerIntroductionQuestion } from '../engine/introductions';
+import { talkedOnLinkedIn } from '../engine/linkedinReach';
 import { stageNoLabel } from '../engine/morning';
 import { decideMerge, mergeEvidence, mergeNames } from '../engine/people';
 import { whyForRecommendation } from '../engine/personPoints';
@@ -132,6 +133,10 @@ export function SuggestionCard({
     ) ?? false;
   // a first message: why this person, as their Discover card says it (the same sentence and reasons)
   const recId = s.kind === 'new_outreach' ? (s.payload.recommendationId as string | undefined) : undefined;
+  const talked = useLiveQuery(
+    async () => (s.kind === 'new_outreach' && person ? talkedOnLinkedIn(person) : false),
+    [s.kind, person?.id, person?.linkedinConnectedOn],
+  );
   const everyone = usePeople(recId ? user?.id : undefined);
   const why = useLiveQuery(
     async () =>
@@ -357,6 +362,7 @@ export function SuggestionCard({
     !s.chatId &&
     !!person &&
     !person.primaryEmail &&
+    !talked &&
     needsWarmUp(person, 'linkedin', settings?.warmUpEnabled ?? true, sharedOrgNow);
   const startWarmUp = async () => {
     if (!person) return;
