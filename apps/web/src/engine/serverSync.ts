@@ -54,6 +54,7 @@ import {
 } from '../integrations/orbitApi';
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activity';
+import { staysAsPressed } from './approving';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { linkedInImageExpired } from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';
@@ -529,6 +530,8 @@ export async function writeFromServer(
       ready = ready.map((r, i) => {
         const old = had[i];
         if (!old) return r;
+        // sent or taken back here a moment ago, and the server had not heard when it answered
+        if (staysAsPressed(String(r.id), r.status)) return old;
         // a message the student wrote here: this browser's row is the one they see, the server holds a copy to send
         if (serverIdOf(String(r.id)) !== r.id) return ownDraftAfterServer(old, r);
         return old.attachments ? { ...r, attachments: old.attachments } : r;

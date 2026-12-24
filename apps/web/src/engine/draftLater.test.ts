@@ -24,7 +24,7 @@ const person: Person = {
   strength: 0.4,
   createdAt: '2026-09-01T00:00:00Z',
   updatedAt: '2026-09-01T00:00:00Z',
-} as Person;
+} as unknown as Person;
 
 /** Claude, answered by hand: `say` streams a piece of the body, `finish` ends the message. */
 function claude(opts: { stream?: boolean } = {}) {

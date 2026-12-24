@@ -1953,7 +1953,7 @@ export function OutboxStatus({
         disabled={working}
         onClick={() =>
           act(async () => {
-            const undone = await undoQueued(user, draft.id);
+            const undone = await undoQueued(user, draft.id, { background: true });
             toast.push({ text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.' });
           })
         }

@@ -1292,6 +1292,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         push({
           text: n.text,
           tone: n.tone,
+          ...(n.about ? { about: n.about } : {}),
           ttl: 12_000,
           sticky: n.tone === 'bad',
           ...(n.link ? { action: { label: n.link.label, onClick: () => navigate(n.link!.to) } } : {}),
