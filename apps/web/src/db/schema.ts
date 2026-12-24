@@ -42,6 +42,7 @@ import { normalizeCompany, noteToReader, withNoteInline } from '@orbit/core';
 import Dexie, { type EntityTable } from 'dexie';
 import type { ChatAction, ChatConversation, ChatMessage } from '../chat/types';
 import { affiliationKey } from '../engine/roleDates';
+import { noteExactKeys } from './rowStore';
 import { noteChangedElsewhere, noteStorageError } from './storageHealth';
 
 export interface IntegrationAccount {
@@ -492,6 +493,13 @@ export interface ResearchRun {
 /** Writes per table since the page loaded (this tab's and, through Dexie, other tabs'), for caches to check. */
 const tableWrites = new Map<string, number>();
 let wipes = 0;
+/** The tables kept whole in memory (db/rows.ts): a write to one names every row it touched. */
+const SHARED_TABLES: ReadonlySet<string> = new Set(['people', 'organizations']);
+/** Told when the database is opened (again), so nothing read from an earlier one is trusted. */
+const opened = new Set<(name: string) => void>();
+export function onDatabaseOpened(fn: (name: string) => void): void {
+  opened.add(fn);
+}
 const noteWrite = (table: string) => tableWrites.set(table, (tableWrites.get(table) ?? 0) + 1);
 
 /** A number that changes whenever any of these tables is written to: equal stamps mean nothing changed between. */
@@ -611,30 +619,34 @@ export class OrbitDB extends Dexie {
     this.use({
       stack: 'dbcore',
       name: 'writeStamp',
-      create: (down) => ({
-        ...down,
-        table: (tableName) => {
-          const t = down.table(tableName);
-          return {
-            ...t,
-            mutate: (req) => {
-              noteWrite(tableName);
-              return t.mutate(req).then(
-                (r) => {
-                  noteWrite(tableName);
-                  return r;
-                },
-                (e) => {
-                  // the browser is out of space: said once, in plain words (db/storageHealth.ts); the write still
-                  // fails for whoever asked for it
-                  noteStorageError(e);
-                  throw e;
-                },
-              );
-            },
-          };
-        },
-      }),
+      create: (down) => {
+        for (const fn of opened) fn(name);
+        return {
+          ...down,
+          table: (tableName) => {
+            const t = down.table(tableName);
+            return {
+              ...t,
+              mutate: (req) => {
+                noteWrite(tableName);
+                if (SHARED_TABLES.has(tableName)) noteExactKeys(name, tableName, req);
+                return t.mutate(req).then(
+                  (r) => {
+                    noteWrite(tableName);
+                    return r;
+                  },
+                  (e) => {
+                    // the browser is out of space: said once, in plain words (db/storageHealth.ts); the write still
+                    // fails for whoever asked for it
+                    noteStorageError(e);
+                    throw e;
+                  },
+                );
+              },
+            };
+          },
+        };
+      },
     });
     // Another tab holds a newer Orbit and is upgrading this database, or deleted it (a reset, a sign-out). Let go at
     // once, so the upgrade is not blocked and this tab's older code never writes into the newer shape, and ask for a
@@ -860,6 +872,22 @@ export class OrbitDB extends Dexie {
     // the Profile page's marks: medals first seen earned, pins, self-reported moments and unlocks already shown
     this.version(26).stores({
       profileMarks: 'id, userId, [userId+kind], markKey',
+    });
+    // the reads every page makes, answered from an index instead of by going through the whole table: the cards still
+    // waiting, the messages by state and by the day they went, one person's notes and conversations, the last message
+    // of a person or a conversation. Adding an index never changes a row, so an older browser's data comes through as
+    // it is. The indexes nothing reads are taken away: a rescore rewrote four of them for every person.
+    this.version(27).stores({
+      people: 'id, userId, primaryEmail, linkedinSlug, *emails, *phones',
+      suggestions: 'id, userId, [userId+status], kind, personId, chatId, dedupeKey',
+      outbound:
+        'id, userId, [userId+status], [userId+sentAt], personId, chatId, status, sentAt, suggestionId',
+      notes: 'id, userId, *personIds, occurredAt, chatId, matchStatus, [source+externalId]',
+      threads: 'id, userId, *participantPersonIds, externalThreadId, lastMessageAt, chatId',
+      messages:
+        'id, userId, threadId, [threadId+sentAt], externalMessageId, sentAt, fromPersonId, [fromPersonId+sentAt]',
+      chats: 'id, userId, [userId+stage], personId, stage, threadId',
+      events: 'id, userId, [userId+startAt], externalEventId, startAt, chatId, *attendeePersonIds',
     });
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field

@@ -1,11 +1,10 @@
 import type { Organization, Person } from '@orbit/core';
-import { companyDomain, normalizeCompany } from '@orbit/core';
-import { useLiveQuery } from 'dexie-react-hooks';
+import { companyDomain } from '@orbit/core';
 import { Building2, Users } from 'lucide-react';
 import type React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
-import { db } from '../db/schema';
+import { useOrgsOf } from '../db/rows';
 import { bundledLogo } from '../engine/logoImage';
 import { wantCompanyLogo } from '../engine/logoWant';
 import { linkedInImageExpired } from '../engine/photos';
@@ -50,14 +49,13 @@ export function CompanyLogo({
   className?: string;
 }) {
   // the organisation row by its id, and every row of the same name: a LinkedIn logo on any of them is preferred
-  const orgs = useLiveQuery(async () => {
-    const norm = normalizeCompany(name);
-    const [byId, byName] = await Promise.all([
-      orgId ? db.organizations.get(orgId) : undefined,
-      norm ? db.organizations.where('nameNormalized').equals(norm).toArray() : [],
-    ]);
-    return [...(byId ? [byId] : []), ...byName.filter((o) => o.id !== byId?.id)];
-  }, [orgId, name]);
+  // (from the companies in memory, db/rows.ts: a list of a hundred logos reads nothing)
+  const found = useOrgsOf(orgId, name);
+  const orgs = useMemo(
+    () =>
+      found && [...(found.byId ? [found.byId] : []), ...found.named.filter((o) => o.id !== found.byId?.id)],
+    [found?.byId, found?.named],
+  );
   const org = orgs?.[0];
   const inViewRef = useRef(false);
   const [ownFailed, setOwnFailed] = useState<string>();

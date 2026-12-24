@@ -1,5 +1,4 @@
 import { FUNCTION_LABELS, initials } from '@orbit/core';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, ChevronLeft, CircleAlert, Compass, Info, type LucideIcon, X } from 'lucide-react';
 import {
   type ButtonHTMLAttributes,
@@ -18,7 +17,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { db } from '../db/schema';
+import { usePersonRow } from '../db/rows';
 import { onLateNotice } from '../engine/lateNotice';
 import { photoBroken, photoWanted } from '../engine/photoSignals';
 import { linkedInImageExpired } from '../engine/photos';
@@ -265,7 +264,8 @@ export function Avatar({
   // The person's own record is read for their photo: a card keeps the link it was given when it was made (a chat
   // answer, a search result), and LinkedIn's links expire, so a card's link can be old or missing while the record
   // already has a fresh one from the photo queue. The record's photo comes first; the given link is the fallback.
-  const current = useLiveQuery(async () => (id ? ((await db.people.get(id))?.photoUrl ?? null) : null), [id]);
+  // It comes from the shared rows in memory (db/rows.ts), so a list of a hundred faces reads nothing.
+  const current = usePersonRow(id)?.photoUrl;
   // LinkedIn's photo links expire: one past its date is not even tried, and the photo queue fetches a fresh one
   // (engine/photoQueue, which hears who is on screen). A picture that fails to load is tried once more, then the
   // initials show and the queue hears of it; a new link from the queue starts over.
