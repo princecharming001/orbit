@@ -2,9 +2,11 @@
  * Drafts (§7, §8.5):
  *   POST /drafts/compose {personId, kind, goalId?, channel, replyToMessageId?}  → {draft}; channel gmail, linkedin,
  *                                                       instagram or x (plan 43: a tap to send; Instagram's `note`
- *                                                       when it will land in their requests)
+ *                                                       when it will land in their requests).
+ *                                                       For a mass outreach batch (plan 47 §0.2) also {outreach?,
+ *                                                       register?, brief?, note?, example?, asMessage?}
  *   POST /drafts/approve {draftId, sendAt?, pickedTime?, confirm?, body?, subject?, attachments?, write?, paced?,
- *                         clickedAt?}
+ *                         clickedAt?, pastSafe?}
  *                                                    → {draft}; no sendAt = the next send window; LinkedIn needs
  *                                                       confirm: true and goes at once, or with paced: true (Send to
  *                                                       many's one click) at its sendAt, paced after the others and
@@ -17,13 +19,16 @@
  *                                                       is kept under draftId and sent on this tap;
  *                                                       afterAccept: true with confirm: a LinkedIn follow-up to
  *                                                       someone with a request out, approved to go on its own a few
- *                                                       minutes after they accept (nothing goes now)
+ *                                                       minutes after they accept (nothing goes now);
+ *                                                       pastSafe: true sends now past the safe daily amount, up to
+ *                                                       OVER_CAPS (409 past_safe_now_only with sendAt, paced or
+ *                                                       afterAccept)
  *   POST /drafts/cancel {draftId}                      → {draft} (an approved send that has not gone out)
  *   POST /drafts/discard {draftId}                     → {draft}
  */
 import type { DraftComposeRequest, DraftWrite } from '@orbit/core/server/api';
-import type { MessageKind } from '@orbit/core/types';
-import { composeDraft } from '../../_shared/compose/compose.ts';
+import { GOAL_KINDS, type GoalKind, type MessageKind } from '@orbit/core/types';
+import { type ComposeRequest, composeDraft } from '../../_shared/compose/compose.ts';
 import { type DraftRow, loadDraft, toServerDraft } from '../../_shared/compose/drafts.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { parseIncomingFiles, setDraftFiles } from '../../_shared/sending/files.ts';
@@ -38,7 +43,7 @@ import { isOffered, sourceIsOn } from '../../_shared/sources/states.ts';
 import { EMAIL_DEADLINE_MS } from '../../_shared/sourcing/email.ts';
 import { lookupPersonEmail, lookupWithin } from '../../_shared/sourcing/ondemand.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid, UUID, uuid } from './body.ts';
+import { body, optUuid, optWords, UUID, uuid } from './body.ts';
 
 const KINDS: readonly MessageKind[] = [
   'outreach',
@@ -57,12 +62,35 @@ const KINDS: readonly MessageKind[] = [
   'reengage',
 ];
 
+/** What a message of a mass outreach batch adds (plan 47 §0.2): words cleaned and cut at their lengths, never refused. */
+function groupFields(
+  b: Record<string, unknown>,
+): Pick<ComposeRequest, 'outreach' | 'register' | 'brief' | 'note' | 'example' | 'asMessage'> {
+  const register = b.register === undefined || b.register === null ? undefined : (b.register as GoalKind);
+  if (register && !GOAL_KINDS.includes(register)) throw badRequest('register is not a goal kind');
+  const brief = optWords(b.brief, 'brief', 550);
+  const note = optWords(b.note, 'note', 200);
+  const e = b.example as { subject?: unknown; body?: unknown } | undefined | null;
+  if (e && (typeof e !== 'object' || Array.isArray(e))) throw badRequest('example is {subject?, body}');
+  const words = optWords(e?.body, 'example.body', 2000, true);
+  const subject = optWords(e?.subject, 'example.subject', 200);
+  return {
+    ...(b.outreach === true ? { outreach: true } : {}),
+    ...(register ? { register } : {}),
+    ...(brief ? { brief } : {}),
+    ...(note ? { note } : {}),
+    ...(words ? { example: { ...(subject ? { subject } : {}), body: words } } : {}),
+    ...(b.asMessage === true ? { asMessage: true } : {}),
+  };
+}
+
 async function compose(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   const kind = b.kind as DraftComposeRequest['kind'];
   if (!KINDS.includes(kind)) throw badRequest('kind is not a message kind');
   if (b.channel !== 'gmail' && b.channel !== 'linkedin' && b.channel !== 'instagram' && b.channel !== 'x')
     throw badRequest('channel is gmail, linkedin, instagram or x');
+  const group = groupFields(b);
   const s = ctx.services();
   const personId = uuid(b, 'personId');
   if (b.channel === 'instagram' || b.channel === 'x') return composeSocial(ctx, b.channel, kind, personId, b);
@@ -85,6 +113,7 @@ async function compose(ctx: Ctx): Promise<Response> {
     channel: b.channel,
     goalId: optUuid(b, 'goalId') ?? null,
     replyToMessageId: optUuid(b, 'replyToMessageId'),
+    ...group,
   });
   return json(200, { draft: toServerDraft(r.draft) });
 }
@@ -118,6 +147,7 @@ async function composeSocial(
     channel: 'linkedin',
     goalId: optUuid(b, 'goalId') ?? null,
     replyToMessageId: optUuid(b, 'replyToMessageId'),
+    ...groupFields(b),
   });
   const [t] = await ctx.db.sql<{ external_id: string }>`
     select external_id from orbit.threads
@@ -200,6 +230,8 @@ async function approve(ctx: Ctx): Promise<Response> {
     ...(b.pickedTime === true ? { pickedTime: true } : {}),
     // a LinkedIn follow-up approved to go on its own once the person accepts the request (nothing goes now)
     ...(b.afterAccept === true ? { afterAccept: true } : {}),
+    // past the safe daily amount, chosen on this press
+    ...(b.pastSafe === true ? { pastSafe: true } : {}),
     ...(typeof b.clickedAt === 'string' ? { clickedAt: b.clickedAt } : {}),
     ...(typeof b.undoSec === 'number' ? { undoSec: b.undoSec } : {}),
     // the words as the student left them (plan 29 §B2.4)

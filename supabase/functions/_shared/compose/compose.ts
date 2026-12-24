@@ -4,13 +4,16 @@
  * listed, and falls back to the template engine (`generated_by = 'template'`). `[ASK USER: …]` markers become
  * `needsInput` and keep the draft from being sent. Refuses do-not-contact people, unsubscribe replies, a fourth
  * unanswered message, a new first touch within 180 days of a decline, and a sales first touch to a new recipient
- * before a postal address is set (CAN-SPAM, §14.3); such a first touch carries the opt-out line (§7.7).
+ * before a postal address is set (CAN-SPAM, §14.3); such a first touch carries the opt-out line (§7.7). A message of a
+ * mass outreach batch (`outreach`, docs/plan/47-outreach-commands.md §0) is never written in the sales register.
  */
 
 import {
   cleanSubject,
   FIRST_TOUCH_KINDS,
+  LINKEDIN_MESSAGE_MAX,
   plainPhrases,
+  sampleLimits,
   validateComposed,
   wordRange,
 } from '@orbit/core/drafts/compose';
@@ -24,6 +27,7 @@ import {
   type ComposeKind,
   type ComposeTemplateInput,
   composeFallback,
+  wordsIn,
 } from '@orbit/core/drafts/templates';
 import { applyTyping, learnTyping } from '@orbit/core/drafts/typing';
 import type { ReplyClass } from '@orbit/core/email/replyClass';
@@ -66,6 +70,7 @@ import {
   composeSchema,
   composeSystem,
   composeUser,
+  groupRules,
   PROMPT_VERSION,
   REPLY_EXAMPLE_CHARS,
   REPLY_EXAMPLES,
@@ -99,6 +104,18 @@ export interface ComposeRequest {
   actor?: 'user' | 'agent';
   /** a reply that confirms a call the funnel just booked (plan 29 §B2.3): that time, and no other */
   confirmSlot?: { start: string; label: string };
+  /** a message of a mass outreach batch: never the sales register, never a postal address or an opt-out line */
+  outreach?: boolean;
+  /** what the batch asks for: the student's active goal of this kind, else one that exists for this draft only */
+  register?: GoalKind;
+  /** what the student wants to say to this group, their words */
+  brief?: string;
+  /** one line about this recipient only, the student's own fact */
+  note?: string;
+  /** the group's sample the student approved: its shape is followed, its facts never */
+  example?: { subject?: string; body: string };
+  /** LinkedIn: a full message even to someone the student cannot write to yet, not a connection note */
+  asMessage?: boolean;
 }
 
 export interface ComposeResult {
@@ -322,13 +339,14 @@ export async function prepareCompose(
       throw new HttpError(409, 'unsubscribe', 'they asked not to be contacted; no reply is drafted');
   }
 
-  const goal = await resolveGoal(db, req.userId, req.goalId ?? null, req.chatId ?? null, person.id);
+  const goal = await resolveGoal(db, req, person.id);
   const goalKind: GoalKind = (goal?.kind as GoalKind) ?? 'advice';
   const chatId = req.chatId ?? (await chatFor(db, req.userId, person.id, goal?.id ?? null));
   // the niche playbook this message follows (plan 30): one resolver shared with the browser's drafts
   const goalTargets = (goal?.targets ?? {}) as Record<string, string[]>;
   const goalCriteria = (goal?.criteria ?? {}) as Record<string, unknown>;
-  const aim = (user.settings.about as { aim?: unknown } | undefined)?.aim;
+  // a goal made for this draft only is what the batch asks for, so the student's own aim does not pick its niche
+  const aim = goal && !goal.id ? undefined : (user.settings.about as { aim?: unknown } | undefined)?.aim;
   const playbook = draftPlaybook({
     goalKind,
     goalText: [goal?.title, goal?.description, typeof aim === 'string' ? aim : '', req.topic]
@@ -376,6 +394,7 @@ export async function prepareCompose(
 
   const research = await loadResearch(db, req.userId, person.id);
   const userContext = await buildUserContext(db, user);
+  const meFirst = userFirstName(user);
   // what the student told Orbit about this person (chat memories tied to them)
   const aboutThem = await db.sql<{ text: string }>`
     select text from orbit.memories
@@ -384,13 +403,13 @@ export async function prepareCompose(
   const recipient = [
     recipientText(person),
     aboutThem.length
-      ? `What ${userFirstName(user)} told Orbit about them: ${aboutThem.map((m) => m.text).join(' | ')}`
+      ? `What ${meFirst} told Orbit about them: ${aboutThem.map((m) => m.text).join(' | ')}`
       : '',
+    req.note ? `${meFirst}'s own note about them, true, for this message only: ${req.note}` : '',
   ]
     .filter(Boolean)
     .join('\n');
   const card = styleCardOf(user);
-  const meFirst = userFirstName(user);
   const tz = validZone(person.timezone) ?? validZone(user.timezone) ?? 'America/New_York';
   const window = frozen?.window ?? nextSendWindow(now, tz, req.channel, s.random);
 
@@ -399,8 +418,12 @@ export async function prepareCompose(
   // a LinkedIn message to someone the student cannot write to yet (core linkedin/reach.ts: not a connection, no
   // conversation open with them) goes with a connection request (sending/send.ts): a note. Every note Orbit writes
   // is at most 200 characters (@orbit/core drafts/note). Anyone they can already message gets a plain message.
+  // `asMessage`: the request goes without a note and this waits for them to accept, so it is a plain message too
   const asNote =
-    req.channel === 'linkedin' && !replyTo && (await goesAsConnectionNote(db, req.userId, person.id));
+    req.channel === 'linkedin' &&
+    !replyTo &&
+    !req.asMessage &&
+    (await goesAsConnectionNote(db, req.userId, person.id));
   const replyClass = (replyTo?.reply_class ?? undefined) as ReplyClass | undefined;
   const schedulingLink =
     typeof user.settings.scheduling_link === 'string' ? user.settings.scheduling_link : undefined;
@@ -423,19 +446,27 @@ export async function prepareCompose(
   }
 
   const askKind = askKindFor(req.kind, goalKind, wantsTimes, playbook.form.ask);
+  // the group's approved sample sets the length, unless this is a connection note
+  const sample = req.example?.body.trim() ? req.example : undefined;
+  const like = sample && !asNote ? sampleLimits(sample.body) : undefined;
+  const sampleWords = sample && like ? `about ${wordsIn(sample.body)}` : '';
   const range =
     req.channel === 'linkedin'
       ? asNote
         ? `At most ${LINKEDIN_NOTE_TARGET} characters, never more (it goes with a connection request, and LinkedIn cuts a longer note): the greeting, who the student is or the tie, the ask, with no thanks line and no courtesy closer; few`
-        : 'At most 400 characters,'
-      : wordRangeText(req.kind, goalKind, playbook.niche);
+        : like
+          ? `At most ${Math.max(LINKEDIN_MESSAGE_MAX, like.chars)} characters, ${sampleWords}`
+          : 'At most 400 characters,'
+      : sampleWords || wordRangeText(req.kind, goalKind, playbook.niche);
   const viaText = introducer
     ? `${introducer.display_name}${req.via?.pathScore !== undefined ? ` (path score ${req.via.pathScore.toFixed(2)})` : ''}`
     : '';
-  const goalText = goal
-    ? `${goal.kind}: ${goal.title}${goal.description ? `. ${goal.description}` : ''} (${playbook.label})`
-    : playbook.label;
-  const topic = req.topic ?? goalTopic(goal);
+  const goalText =
+    goal?.title !== undefined
+      ? `${goal.kind}: ${goal.title}${goal.description ? `. ${goal.description}` : ''} (${playbook.label})`
+      : playbook.label;
+  // with a register, the brief says what the message is about, not the title of a goal of that kind
+  const topic = req.topic ?? (req.register && req.brief ? undefined : goalTopic(goal));
   const task = [
     `kind: ${req.kind}; channel: ${req.channel}; ask: ${askKind}`,
     target
@@ -444,6 +475,7 @@ export async function prepareCompose(
     req.kind === 'forwardable_blurb' ? `the intermediary reading it first: ${person.display_name}` : '',
     topic ? `about: ${topic}` : '',
     req.reason ? `why now: ${req.reason}` : '',
+    req.note ? `use ${meFirst}'s own note about them, in <recipient>` : '',
     schedulingLink && wantsTimes ? `scheduling link: ${schedulingLink}` : '',
     answer ? `${meFirst}'s answer to what they asked, in ${meFirst}'s words: ${answer}` : '',
     confirms
@@ -488,6 +520,13 @@ export async function prepareCompose(
     via: viaText,
     voice: voiceText(card),
     examples: examples.map((e, i) => `Example ${i + 1}:\n${e}`).join('\n\n'),
+    ...(sample
+      ? {
+          sample: [sample.subject ? `Subject: ${sample.subject}` : '', sample.body]
+            .filter(Boolean)
+            .join('\n\n'),
+        }
+      : {}),
     ...(req.kind === 'reply' ? { freeSlots: slotText } : {}),
   };
   const userBlocks = composeUser(blocks);
@@ -503,7 +542,18 @@ export async function prepareCompose(
     gradeMax: playbook.form.gradeMax,
     channel: req.channel,
     asNote,
-  })}${playbook.lines.map((l, i) => `\n${13 + i}. ${l}`).join('')}`;
+  })}${[
+    ...playbook.lines,
+    ...groupRules({
+      userFirstName: meFirst,
+      brief: req.brief,
+      outreach: req.outreach,
+      sample: !!sample,
+      asNote,
+    }),
+  ]
+    .map((l, i) => `\n${13 + i}. ${l}`)
+    .join('')}`;
 
   // what a message may draw on, for the invented-name check
   const inputs = [
@@ -520,6 +570,9 @@ export async function prepareCompose(
     user.full_name ?? '',
     answer ?? '',
     confirms?.label ?? '',
+    req.brief ?? '',
+    // only what the sample says about the student: a detail about its recipient still reads as invented here
+    sample ? ownFactsIn(sample.body) : '',
   ].join('\n');
   const ctx = {
     goal: goalKind,
@@ -532,6 +585,7 @@ export async function prepareCompose(
     style: card,
     userFirstName: meFirst,
     ...(asNote ? { connectionNote: true } : {}),
+    ...(sample ? { like: sample.body } : {}),
   };
   // a note is judged as it will be saved: fitted (finishCompose below), so a little over 200 costs no second turn
   const check = (out: ComposeOutput) =>
@@ -657,6 +711,7 @@ export async function prepareCompose(
       ...(confirms ? { slots: [confirms.start], confirms } : {}),
       ...(req.reason ? { reason: req.reason } : {}),
       ...(footer ? { footer } : {}),
+      ...(req.outreach ? { outreach: true as const } : {}),
       ...(markers.length ? { question: markers[0] } : {}),
       ...(answer ? { answer } : {}),
     };
@@ -709,6 +764,22 @@ export function linksIn(text: string): string[] {
   return [...new Set(text.match(/https?:\/\/[^\s,;)|]+/g) ?? [])].map((u) => u.replace(/[.]+$/, ''));
 }
 
+/**
+ * What an approved sample says about the student themselves ("I'm building Tally, a budgeting app"): the sentences in
+ * the first person that do not speak to or about its recipient. The rest of it is about someone else.
+ */
+export function ownFactsIn(sample: string): string {
+  return sample
+    .replace(/^\s*(hi|hey|hello|dear)\b[^,.!?\n]{0,40}[,.!]?\s*/i, '')
+    .split(/\n+|(?<=[.!?])\s+/)
+    .filter(
+      (l) =>
+        /\b(I|my|we|our)\b/i.test(l) &&
+        !/\b(you|your|yours|met|both|saw|read|heard|watched|noticed|loved|came across)\b/i.test(l),
+    )
+    .join('\n');
+}
+
 function wordRangeText(kind: MessageKind, goal: GoalKind, niche: Niche): string {
   const [min, max] = wordRange(kind, goal, niche);
   return `${min}–${max}`;
@@ -717,7 +788,7 @@ function wordRangeText(kind: MessageKind, goal: GoalKind, niche: Niche): string 
 /** What the message is about when the caller does not say: the goal's role, its topic, else (for goals about a
  * subject rather than a role) its title. */
 function goalTopic(goal: GoalRow | undefined): string | undefined {
-  if (!goal) return undefined;
+  if (!goal?.id) return undefined;
   const t = (goal.targets ?? {}) as Record<string, string[]>;
   const c = (goal.criteria ?? {}) as Record<string, unknown>;
   if (t.roles?.[0]) return t.roles[0];
@@ -757,17 +828,35 @@ export function checkComposed(
 
 // ---- inputs ----------------------------------------------------------------------------------------------------
 
+/** The goal a message is for. One made for a single draft (a register, no goal of that kind) has only its kind. */
 type GoalRow = {
-  id: string;
+  id?: string;
   kind: string;
-  title: string;
-  description: string | null;
-  targets: unknown;
+  title?: string;
+  description?: string | null;
+  targets?: unknown;
   criteria?: unknown;
-  autonomy_level: number | null;
+  autonomy_level?: number | null;
 };
 
-async function resolveGoal(
+/**
+ * The goal behind a draft. With a register (plan 47 §6.2): the student's active goal of that kind, else one for this
+ * draft only, never the chat's goal, and nothing is saved. Outreach is never in the sales register: `advice` stands in.
+ */
+async function resolveGoal(db: Db, req: ComposeRequest, personId: string): Promise<GoalRow | undefined> {
+  const register = req.outreach && req.register === 'sales' ? 'advice' : req.register;
+  if (register) {
+    const [g] = await db.sql<GoalRow>`
+      select id, kind, title, description, targets, criteria, autonomy_level from orbit.goals
+       where user_id = ${req.userId}::uuid and kind = ${register} and status = 'active' and deleted_at is null
+       order by coalesce(id = ${req.goalId ?? null}::uuid, false) desc, priority, created_at limit 1`;
+    return g ?? { kind: register };
+  }
+  const goal = await storedGoal(db, req.userId, req.goalId ?? null, req.chatId ?? null, personId);
+  return req.outreach && goal?.kind === 'sales' ? { kind: 'advice' } : goal;
+}
+
+async function storedGoal(
   db: Db,
   userId: string,
   goalId: string | null,

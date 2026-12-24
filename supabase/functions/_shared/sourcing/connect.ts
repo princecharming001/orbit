@@ -26,13 +26,15 @@
  *
  * Every existing limit holds: the invite caps (SEND_CAPS, 15 a day and 60 a week, counted from the `linkedin.invite`
  * audit rows this writes too), the swarm limit on the profile look (`linkedinInvite`), and the hard rules about who
- * is never written to (do not contact, a profile that reads as under 18). Whatever stops it, the person is saved and
+ * is never written to (do not contact, a profile that reads as under 18). `pastSafe` (the student chose, on this press,
+ * to go past the safe amount) puts OVER_CAPS in place of the two numbers and lifts nothing else; a kept follow-up
+ * still obeys the ordinary day when it sends. Whatever stops it, the person is saved and
  * the answer says why in words the screen shows as they are. The owner's `sends` stop button (switches.ts) stops it
  * too: the person is saved, nothing is asked of LinkedIn, and a later click can send.
  */
 
 import { DRAFT_ACCEPTED, DRAFT_AFTER_ACCEPT } from '@orbit/core/linkedin/afterAccept';
-import { looksLikeMinor } from '@orbit/core/safety/rules';
+import { looksLikeMinor, OVER_CAPS, SEND_CAPS } from '@orbit/core/safety/rules';
 import {
   SOURCE_CONNECT_REASONS,
   type SourceConnectCode,
@@ -104,7 +106,12 @@ type PersonRow = {
 export async function connectSourced(
   s: Services,
   userId: string,
-  who: { recommendationId?: string; personId?: string; keep?: SourceConnectRequest['keep'] },
+  who: {
+    recommendationId?: string;
+    personId?: string;
+    keep?: SourceConnectRequest['keep'];
+    pastSafe?: boolean;
+  },
 ): Promise<SourceConnectResponse> {
   const db = s.db;
   const now = s.now();
@@ -226,7 +233,8 @@ export async function connectSourced(
   if (!(await actionOn(db, 'sends'))) return saved('unavailable', SENDS_PAUSED_CONNECT_TEXT);
 
   // 5. the caps, before anything is asked of LinkedIn
-  const cap = await inviteCapReached(db, userId, now);
+  const caps = who.pastSafe ? OVER_CAPS : SEND_CAPS;
+  const cap = await inviteCapReached(db, userId, now, caps);
   if (cap) return saved(codeOf(cap));
 
   // 6. the marker: whoever inserts it sends; anyone else finds it there
@@ -254,7 +262,7 @@ export async function connectSourced(
       memberId,
       slug: p.linkedin_slug,
       // asked again just before the request goes, as for a draft sent as a request
-      beforeInvite: () => inviteCapReached(db, userId, now),
+      beforeInvite: () => inviteCapReached(db, userId, now, caps),
     });
   } catch (e) {
     await release().catch(() => undefined);
@@ -304,6 +312,7 @@ export async function connectSourced(
     ...(who.recommendationId ? { recommendationId: who.recommendationId } : {}),
     ...(out.invitationId ? { invitationId: out.invitationId } : {}),
     ...(keepId ? { draftId: keepId } : {}),
+    ...(who.pastSafe ? { past_safe: true } : {}),
   });
   await afterRequest(s, userId, person.chatId, now);
   const kept = await keepAs(DRAFT_AFTER_ACCEPT, false);

@@ -29,6 +29,28 @@ export function text(b: Record<string, unknown>, key: string, max = 2000): strin
   return v.trim();
 }
 
+/**
+ * Optional words of the student's, cleaned and cut at `max` rather than refused: one line, unless `lines` keeps the
+ * breaks. Anything that is not text is a 400; nothing left is undefined.
+ */
+export function optWords(v: unknown, key: string, max: number, lines = false): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'string') throw badRequest(`${key} must be text`);
+  const clean = v
+    .replace(/\r\n?/g, '\n')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
+    .replace(lines ? /\n{3,}/g : /\s+/g, lines ? '\n\n' : ' ')
+    .trim();
+  // a cut never leaves half of an emoji
+  return (
+    clean
+      .slice(0, max)
+      .replace(/[\ud800-\udbff]$/, '')
+      .trim() || undefined
+  );
+}
+
 export const MAX_TURNS = 6;
 export const MAX_TURN_CHARS = 8000;
 
