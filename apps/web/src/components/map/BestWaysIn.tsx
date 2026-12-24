@@ -200,7 +200,7 @@ export function BestWaysIn({
                 data-testid="ways-looking"
                 aria-busy="true"
               >
-                <CometLoader size={24} />
+                <CometLoader size={18} />
                 Looking for more ways in
               </p>
             ) : more > 0 || further ? (

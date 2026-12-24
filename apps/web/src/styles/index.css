@@ -1028,17 +1028,105 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   }
 }
 
-/* Orbit's loader (ui/CometLoader.tsx): a comet flying along an arc, a tail of dashes behind a round head. Each dash
-   starts ending at the arc's first point and all move together, so the tail stays behind the head; the flight ends
-   once the longest dash has left the far end, and a short rest follows before the next one. */
-.comet-arc {
-  stroke-dashoffset: var(--comet-from);
-  animation: comet-arc 1.6s cubic-bezier(0.4, 0.1, 0.5, 1) infinite;
+/* Orbit's loader (ui/CometLoader.tsx): the logo's moon flies one lap with a tail of dashes behind it. Every dash
+   starts ending where the logo's moon sits and all move together, so the tail stays behind the moon; it comes out as
+   the lap starts and is gone as the lap ends, and the mark rests a moment as the plain logo before the next. */
+.lap-fly {
+  stroke-dashoffset: var(--lap-from);
+  animation: lap-fly 2s cubic-bezier(0.5, 0.05, 0.4, 0.98) infinite;
 }
-@keyframes comet-arc {
-  90%,
+@keyframes lap-fly {
+  92%,
   100% {
-    stroke-dashoffset: calc(var(--comet-from) - 140px);
+    stroke-dashoffset: calc(var(--lap-from) - 100px);
+  }
+}
+/* nearer in front (the lower side), further behind */
+.lap-moon {
+  animation:
+    lap-fly 2s cubic-bezier(0.5, 0.05, 0.4, 0.98) infinite,
+    lap-near 2s ease-in-out infinite;
+}
+@keyframes lap-near {
+  40% {
+    stroke-width: 5.8;
+  }
+  66% {
+    stroke-width: 4;
+  }
+  92% {
+    stroke-width: 5;
+  }
+}
+.lap-tail {
+  animation: lap-tail 2s linear infinite;
+}
+@keyframes lap-tail {
+  0%,
+  10%,
+  92%,
+  100% {
+    opacity: 0;
+  }
+  28%,
+  66% {
+    opacity: 1;
+  }
+}
+/* the line steps back while the comet flies, and is the logo's again at rest */
+.lap-line {
+  animation: lap-line 2s ease-in-out infinite;
+}
+@keyframes lap-line {
+  0%,
+  92%,
+  100% {
+    opacity: 1;
+  }
+  25%,
+  68% {
+    opacity: 0.22;
+  }
+}
+.lap-planet,
+.lap-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.lap-planet {
+  animation: lap-planet 2s ease-out infinite;
+}
+@keyframes lap-planet {
+  0%,
+  38%,
+  76%,
+  100% {
+    transform: scale(1);
+  }
+  48% {
+    transform: scale(1.24);
+  }
+  61% {
+    transform: scale(0.92);
+  }
+}
+.lap-ring {
+  opacity: 0;
+  animation: lap-ring 2s ease-out infinite;
+}
+@keyframes lap-ring {
+  0%,
+  40% {
+    opacity: 0;
+    transform: scale(0.26);
+  }
+  46% {
+    opacity: 0.55;
+  }
+  84%,
+  100% {
+    opacity: 0;
+    transform: scale(1);
   }
 }
 /* the same comet crossing the top edge of a box that is being filled again */
@@ -1080,10 +1168,17 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  /* a still comet: it rests part of the way along its arc, and part of the way across the edge */
-  .comet-arc {
+  /* a still comet: the logo with its tail out, and the other part of the way across the edge */
+  .lap-fly,
+  .lap-moon,
+  .lap-tail,
+  .lap-line,
+  .lap-planet,
+  .lap-ring {
     animation: none;
-    stroke-dashoffset: calc(var(--comet-from) - 62px);
+  }
+  .lap-line {
+    opacity: 0.22;
   }
   .comet-edge-run {
     animation: none;

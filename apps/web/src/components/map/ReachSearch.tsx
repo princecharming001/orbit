@@ -11,7 +11,8 @@ import {
 } from '../../engine/linkedinSearch';
 import { taglineOf } from '../../engine/tagline';
 import { linkedInProfileLink } from '../../integrations/postings';
-import { Avatar, cx, Spinner, Working } from '../../ui';
+import { Avatar, cx, Working } from '../../ui';
+import { CometLoader } from '../../ui/CometLoader';
 import { ProfileLinkNote, useProfileLink } from '../ProfileLink';
 
 /** LinkedIn is asked once typing pauses this long, and only from this many letters (LinkedIn limits searches a day). */
@@ -409,7 +410,7 @@ export function ReachSearch({
             >
               {li.loadingMore ? (
                 <>
-                  <Spinner /> Searching LinkedIn…
+                  <CometLoader size={18} /> Searching LinkedIn…
                 </>
               ) : (
                 'See more'
@@ -422,7 +423,7 @@ export function ReachSearch({
               className="flex items-center gap-2 px-1 pt-3 text-[12.5px] text-ink-3"
               data-testid="map-linkedin-loading"
             >
-              <Spinner /> Searching LinkedIn…
+              <CometLoader size={18} /> Searching LinkedIn…
             </p>
           )}
           {li.error && !li.loading && li.q === q && (
