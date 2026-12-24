@@ -1,5 +1,6 @@
 import type { CoffeeChat, DemoDataset, User } from '@orbit/core';
 import { buildDemoDataset, businessDay, TOUCHPOINT_WEIGHTS } from '@orbit/core';
+import { inMemory } from '../db/memoryStage';
 import { recomputeAllStrengths, setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import {
@@ -152,11 +153,30 @@ async function confirmProposedStage(seedChat: CoffeeChat, clock: Date): Promise<
 // file so the landing page can use them without the engine
 export { DEMO_USER_ID, demoResetPrompt } from './demoUser';
 
-export async function loadDemo(
-  opts: { reset?: boolean; onProgress?: (msg: string) => void; now?: Date } = {},
-): Promise<User> {
+interface DemoOpts {
+  reset?: boolean;
+  onProgress?: (msg: string) => void;
+  now?: Date;
+}
+
+/**
+ * The demo, built. With `reset` the database is emptied first and the season is replayed over tables in memory, then
+ * written to disk once (db/memoryStage.ts): the same steps and the same result, without thousands of trips to the
+ * browser's database. Without `reset` it is built straight in the database, beside what is there.
+ */
+export async function loadDemo(opts: DemoOpts = {}): Promise<User> {
+  return opts.reset ? inMemory(db, wipeDatabase, () => build(opts)) : build(opts);
+}
+
+async function build(opts: DemoOpts): Promise<User> {
   const log = opts.onProgress ?? (() => {});
-  if (opts.reset) await wipeDatabase();
+  // over memory nothing waits for the disk any more, so the page is given a turn now and then to draw its progress
+  let drewAt = performance.now();
+  const breathe = async () => {
+    if (performance.now() - drewAt < 100) return;
+    await new Promise((r) => setTimeout(r));
+    drewAt = performance.now();
+  };
   const now = opts.now ?? new Date();
   const ds = buildDemoDataset({ now });
   const user = ds.user;
@@ -227,6 +247,7 @@ export async function loadDemo(
   await withoutImmediateSuggestions(async () => {
     for (const s of steps) {
       await s.run(new Date(s.at));
+      await breathe();
       const fresh = (await db.notifications.toCollection().primaryKeys()).filter((id) => !seen.has(id));
       if (s.at < newsSince) await db.notifications.bulkDelete(fresh);
       else for (const id of fresh) seen.add(id);
