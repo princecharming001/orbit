@@ -14,6 +14,7 @@ import { body, optWords } from './body.ts';
 export const SPLIT_WORDS_MAX = 600;
 export const SPLIT_MAX_PEOPLE = 60;
 const FACT_MAX = 200;
+const MORE_MAX = 400;
 
 const USES = ['message', 'split', 'group'] as const;
 
@@ -26,7 +27,7 @@ function peopleOf(v: unknown): OutreachSplitPerson[] {
     if (typeof p.id !== 'string' || !p.id || p.id.length > 200 || typeof p.name !== 'string')
       throw badRequest('each person has an id and a name');
     if (byId.has(p.id)) continue;
-    const fact = (k: string) => optWords(p[k], `people.${k}`, FACT_MAX);
+    const fact = (k: string, max = FACT_MAX) => optWords(p[k], `people.${k}`, max);
     byId.set(p.id, {
       id: p.id,
       name: fact('name') ?? '',
@@ -34,6 +35,7 @@ function peopleOf(v: unknown): OutreachSplitPerson[] {
       company: fact('company'),
       school: fact('school'),
       headline: fact('headline'),
+      more: fact('more', MORE_MAX),
       ...(typeof p.connected === 'boolean' ? { connected: p.connected } : {}),
     });
   }
