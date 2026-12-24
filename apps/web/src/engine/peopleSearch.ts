@@ -1268,8 +1268,10 @@ export async function widenContact(
 /** Whether a change of filters only opens the contact filter up, so `widenContact` answers it. */
 export function onlyWidensContact(before: FilterForm, after: FilterForm): boolean {
   const rest = ({ contact: _c, contactGroup: _g, ...x }: FilterForm) => JSON.stringify(x);
-  if (before.contact !== 'not_talked' || rest(before) !== rest(after)) return false;
-  return !after.contact || (after.contact === 'not_talked' && !!after.contactGroup && !before.contactGroup);
+  if (!isNotFilter(before.contact) || rest(before) !== rest(after)) return false;
+  // "Hide them" makes it "never messaged": back to "haven't talked to", or off, only opens it up again
+  if (!after.contact || before.contact !== after.contact) return !after.contact || after.contact === 'not_talked';
+  return after.contact === 'not_talked' && !!after.contactGroup && !before.contactGroup;
 }
 
 /** Who the contact filter alone left out, when that is anyone. */

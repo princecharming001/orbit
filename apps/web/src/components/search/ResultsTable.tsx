@@ -324,7 +324,7 @@ export function ResultsTable({
                   </tr>
                 )}
                 <Tr data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
-                  <Td>
+                  <Td className={r.contact && 'py-1.5'}>
                     <span className="flex items-center min-w-0 gap-3">
                       <PickCircle
                         checked={picked.has(r.key)}

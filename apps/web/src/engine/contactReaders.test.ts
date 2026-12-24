@@ -159,6 +159,10 @@ describe('opening the filter up', () => {
     >[0];
     expect(onlyWidensContact(f, { ...f, places: ['London'] })).toBe(false);
     expect(onlyWidensContact(f, { ...f, contact: 'talked' })).toBe(false);
+    expect(onlyWidensContact(f, { ...f, contact: 'not_contacted' })).toBe(false);
+    // after "Hide them" the filter is "never messaged": taking it off is still only an opening up
+    expect(onlyWidensContact({ ...f, contact: 'not_contacted' }, { ...f, contact: undefined })).toBe(true);
+    expect(onlyWidensContact({ ...f, contact: 'not_contacted' }, f)).toBe(true);
     expect(onlyWidensContact({ ...f, contact: 'talked' }, { ...f, contact: undefined })).toBe(false);
   });
 });
