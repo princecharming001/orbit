@@ -63,6 +63,12 @@ describe('what a profile says that a headline does not', () => {
       expect(bestClause(d), d).toBeUndefined();
   });
 
+  it('keeps the capital of a name', () => {
+    expect(lines(job('Big Blue', 'Account Lead', 'Cisco account grown to 400% of target')).deep).toEqual([
+      'At Big Blue: Cisco account grown to 400% of target',
+    ]);
+  });
+
   it('never ends a line on "...", a loose word, or without the number that made it worth saying', () => {
     const c = bestClause(
       'Tested 1500 patients across four rural clinics to compare two ways of screening for a rare eye disease in adults.',

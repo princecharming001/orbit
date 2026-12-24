@@ -81,7 +81,11 @@ const ASIDE =
 const ORDINARY =
   /\b(?:member|volunteer|participant|attendee|student|scholar|ambassador|worker|cashier|barista|crew|investor)\b/i;
 
-const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s);
+/** "Built …" goes on after a colon in small letters; a name ("Cisco account …") keeps its capital. */
+const lower = (s: string) =>
+  /^[A-Z][a-z]/.test(s) && (MADE.test(s) || /^(?:\w+(?:ed|ing)|an?|the|all|top|over|more|invite)\b/i.test(s))
+    ? s[0]!.toLowerCase() + s.slice(1)
+    : s;
 const upper = (s: string) => (/^[a-z]/.test(s) ? s[0]!.toUpperCase() + s.slice(1) : s);
 
 /** Their name for a company, without what follows it ("Evallo - Tutoring Business Automation", "Zurfex, Inc."). */
