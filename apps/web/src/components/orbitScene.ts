@@ -138,8 +138,6 @@ export const TIMING = {
   beamPerHop: 420,
   beamRest: 1150,
   radarTurn: 1200,
-  /** the radar shows for at least this long, so a route found at once still reads as "searching" first */
-  radarMin: 480,
   shake: 520,
   webGen: 250,
   webLink: 450,
@@ -1563,29 +1561,24 @@ export class OrbitScene {
       this.reachTurned = r.targetId;
       this.hold(rotationToTop(target.a.to, this.rotTarget()), now);
     }
-    // a radar that only just started keeps sweeping a moment longer, then hands over to the answer
-    const wait =
-      !this.reduced && prev?.status === 'searching' && !newTarget
-        ? Math.max(0, this.radarStart + TIMING.radarMin - now)
-        : 0;
     if (status === 'searching') {
       if (newTarget || prev?.status !== 'searching') this.radarStart = now;
       this.anim(this.radar, 1, now, 160, easing.outQuad);
       this.retractPath(now);
       this.setPhase('reach-search');
     } else {
-      this.anim(this.radar, 0, now, 260, easing.inQuad, wait);
+      this.anim(this.radar, 0, now, 260, easing.inQuad);
       if (status === 'none') {
         this.retractPath(now);
         if (target && !this.reduced) {
-          target.shakeAt = now + wait + 120;
+          target.shakeAt = now + 120;
           this.busyUntil = Math.max(this.busyUntil, target.shakeAt + TIMING.shake);
         }
         this.setPhase('reach-none');
       } else if (ids.join('>') !== this.path.ids.join('>')) {
         // Another route to the same person morphs: the hops both routes share stay drawn, the rest of the old one
         // pulls back while the new one draws out at once, a little faster, so the map is never without a route.
-        // A first route waits for the radar, then draws hop by hop; each dot pops as the line reaches it.
+        // A first route draws hop by hop; each dot pops as the line reaches it.
         const morph = !newTarget && this.path.ids.length > 1;
         let shared = 0;
         if (morph) while (shared < ids.length - 1 && this.path.ids[shared + 1] === ids[shared + 1]) shared++;
@@ -1596,7 +1589,7 @@ export class OrbitScene {
         this.path = {
           ids,
           hop,
-          start: this.reduced ? now : (morph ? now : now + Math.max(wait, 160)) - from * hop,
+          start: this.reduced ? now : (morph ? now : now + 160) - from * hop,
         };
         if (!this.reduced) {
           const route = new Set(ids.map((id) => this.viewFor(id)).filter((v): v is NodeView => !!v));
