@@ -118,6 +118,10 @@ function daysOf(span: string, now: Date, quiet: boolean): number {
   return (word ? N[word]! : 1) * UNIT_DAYS[unit]!;
 }
 
+/** "remove the ones", "except people", "but not anyone" before "I've talked to": the ones to leave out. */
+const LEAVE_OUT =
+  /(?:^|,|\s)\s*(?:(?:please\s+)?(?:remove|exclude|excluding|leave\s+out|leaving\s+out|filter\s+out|take\s+out|get\s+rid\s+of|hide|drop|skip|ignore)|without|except(?:\s+for)?|minus|besides|other\s+than|but\s+not|and\s+not|not)\s+(?:(?:all|any)\s+)?(?:(?:the|of\s+the|those)\s+)?(?:ones?|people|persons?|anyone|anybody|everyone|everybody|those|folks|who)?\s*$/i;
+
 /** Whoever does the talking in a bare "haven't talked to": the student, unless the sentence gives it to them. */
 const OTHERS = /\b(?:who|that|they|he|she|people|which)\s*(?:have|has|had|'ve)?\s*$/i;
 
@@ -145,6 +149,13 @@ function readOne(text: string, now: Date): ContactAsk | undefined {
         if (!/^\s+(?:any|anyone|anybody)\b/i.test(text.slice(m.index + said.length))) continue;
       }
     }
+    // "We met at the Hartwell club fair" tells Orbit something; it asks for nobody
+    if (
+      (kind === 'talked' || kind === 'contacted') &&
+      !text.slice(0, m.index).trim() &&
+      /^\s*(?:i|we)\b/i.test(said)
+    )
+      continue;
     let after = AFTER.exec(text.slice(m.index + said.length));
     // "have I talked to any investors": the people come after it
     if (
@@ -169,6 +180,17 @@ function readOne(text: string, now: Date): ContactAsk | undefined {
     best = { at: m.index, end: m.index + said.length + (after?.[0].length ?? 0), ask };
   }
   if (!best) return undefined;
+  const had =
+    best.ask.contact === 'talked' || best.ask.contact === 'contacted' || !!best.ask.talkedWithinDays;
+  const out = had ? LEAVE_OUT.exec(text.slice(0, best.at)) : undefined;
+  if (out)
+    best = {
+      at: out.index,
+      end: best.end,
+      ask: best.ask.talkedWithinDays
+        ? { quietForDays: best.ask.talkedWithinDays }
+        : { contact: best.ask.contact === 'talked' ? 'not_talked' : 'not_contacted' },
+    };
   // "who haven't I talked to at Stripe" still asks who
   const who = /^\s*(who|which|whom)\b/i.exec(text.slice(best.at, best.end));
   const kept = who && !text.slice(0, best.at).trim() ? who[1]! : text.slice(0, best.at);

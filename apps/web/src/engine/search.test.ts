@@ -292,6 +292,8 @@ describe('every choice of the People filter says how many it holds (PL-37)', () 
       targets: 0,
       recruiters: 1,
       quiet: 0,
+      talked: 0,
+      not_talked: 0,
       hidden: 1,
     });
   });

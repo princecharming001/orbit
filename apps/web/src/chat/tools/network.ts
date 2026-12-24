@@ -3,7 +3,15 @@
  * dossiers, finding new people, asking for an introduction, replies and booking, memory, a pause and what is due. Goals, explain_score, rate_closeness and memory work in local mode too (memory is then kept in this
  * browser); the rest need an Orbit account and say so in plain words (never an error) when there is none.
  */
-import type { Goal, GoalKind, MemoryKind, Person, ReplyClass, SourcedCandidate } from '@orbit/core';
+import type {
+  ContactFilter,
+  Goal,
+  GoalKind,
+  MemoryKind,
+  Person,
+  ReplyClass,
+  SourcedCandidate,
+} from '@orbit/core';
 import { GOAL_KINDS, newId, REPLY_CLASSES } from '@orbit/core';
 import { db } from '../../db/schema';
 import { calendarInvitesAvailable, callLinkName, sendCalendarInvite } from '../../engine/calendarInvite';
@@ -769,7 +777,7 @@ export const findPeopleTool = defineTool({
       own ? interpretAsk(own) : Promise.resolve(undefined),
     ]);
     const { ask, form: base, named } = statedAsk(read.form, mine?.form, own, restated, input);
-    const form = withNamed(base, named);
+    const form = withContact(withNamed(base, named), mine?.form.filters.contact);
     const res = await runPeopleSearch(ctx.user, form, {
       signal: ctx.signal,
       purpose: input.purpose,
@@ -806,7 +814,9 @@ export function statedAsk(
   restated: string,
   input: FindInput,
 ): { ask: string; form: SearchForm; named: FindInput } {
-  if (!own || !mine || formIsEmpty(mine)) return { ask: restated, form: read, named: input };
+  // "only the ones I haven't talked to" changes the filter, not who: the ask as restated still says who
+  if (!own || !mine || formIsEmpty({ ...mine, filters: { ...mine.filters, contact: undefined } }))
+    return { ask: restated, form: read, named: input };
   return { ask: own, form: { ...read, ask: own, criteria: mine.criteria }, named: onlySaid(input, own) };
 }
 
@@ -840,6 +850,13 @@ export function withNamed(form: SearchForm, input: FindInput): SearchForm {
       keywords: topic && !hasWord(f.keywords, topic) ? [...f.keywords, topic] : f.keywords,
     },
   };
+}
+
+/** What the student has had with them, as a filter: said as the tool's own field, or in the student's own words. */
+export function withContact(form: SearchForm, contact: ContactFilter | undefined): SearchForm {
+  if (!contact) return form;
+  const { contactGroup, ...f } = form.filters;
+  return { ...form, filters: { ...f, contact, ...(contactGroup ? { contactGroup } : {}) } };
 }
 
 /** The rows the card keeps: enough for the table, not every row the search could list. */
@@ -898,6 +915,7 @@ function peopleTable(
         who: wrapped(ctx, 'sourced', [r.name, tagline(r)].filter(Boolean).join(', '), 200),
         location: r.location,
         match: r.match,
+        ...(r.contact ? { contactWithStudent: r.contact } : {}),
         path: r.path ? wrapped(ctx, 'sourced', r.path.note ?? r.path.label, 160) : undefined,
         introVia:
           r.path?.kind === 'intro' && r.path.personId

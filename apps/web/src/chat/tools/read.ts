@@ -56,6 +56,7 @@ import {
   warmPathStrength,
 } from '../../engine/companyFinds';
 import { resolutionsFor, resolveCompanyRef } from '../../engine/companyRef';
+import { contactOf, contactsFrom, contactWords, talkedSets } from '../../engine/contact';
 import { conversationWith } from '../../engine/conversation';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { lastInboundOf, liveChatOf, nextMessageKind } from '../../engine/drafts';
@@ -713,10 +714,10 @@ export const searchPeople = defineTool({
       .optional()
       .describe('A name, first name, company or title. Empty lists the closest people.'),
     filter: z
-      .enum(['all', 'alumni', 'strong', 'chats', 'targets', 'hidden'])
+      .enum(['all', 'alumni', 'strong', 'chats', 'targets', 'talked', 'not_talked', 'hidden'])
       .optional()
       .describe(
-        "Everyone, alumni of the student's school, close ties (closeness at least 0.6), people with a chat, people at target companies, or hidden people.",
+        "Everyone, alumni of the student's school, close ties (closeness at least 0.6), people with a chat, people at target companies, talked to or not, or hidden people.",
       ),
     sort: z
       .enum(['strength', 'recent', 'name'])
@@ -745,6 +746,9 @@ export const searchPeople = defineTool({
             sort: input.sort,
             activeChat: new Set(activeChat.keys()),
             targetNames: new Set(targets.map((t) => t.nameRaw.toLowerCase())),
+            ...(filter === 'talked' || filter === 'not_talked'
+              ? talkedSets(contactsFrom(people, chats))
+              : {}),
           }).slice(0, limit);
     const q = input.query?.trim();
     // a name ("Lena", "Ana P") asks which person; a company or title ("W26", "Stripe") is a list, not a pick
@@ -919,7 +923,8 @@ export const getPerson = defineTool({
       linkedinUrl: person.linkedinUrl,
       relationship: RELATIONSHIP_LABELS[person.relationshipType],
       closeness: localScore(person).score,
-      lastTouch: fmtDay(lastTouch(person), ctx),
+      // what has passed between them, dated: "In touch Sep 14", "You wrote Oct 3. No reply seen"
+      lastTouch: contactWords(contactOf(person, chats), ctx.now) ?? fmtDay(lastTouch(person), ctx),
       hidden: !!person.hiddenAt,
       tags: person.tags,
       stage: chat ? STAGE_LABELS[chat.stage] : undefined,

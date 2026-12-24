@@ -3,6 +3,7 @@
  * might be shown and the answer a careful person would give. Failures here are traced back to the rule, not
  * patched per case.
  */
+import type { ContactState } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import {
   domainsOf,
@@ -67,7 +68,7 @@ const app: WarmContact = { personId: 'app', name: 'Ben Ito', score: 55, org: 'Ap
 interface TierCase {
   id: string;
   c: Partial<Candidate>;
-  known?: { personId: string; score?: number } | null;
+  known?: { personId: string; score?: number; contact?: ContactState } | null;
   warm?: WarmContact[];
   domains?: string[];
   tier: WarmthTier;

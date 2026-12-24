@@ -57,6 +57,16 @@ export function describeUserTie(p: Person, now: Date = new Date()): string {
   const name = p.firstName || p.displayName;
   // only a real conversation can be "the last one": a CC or a LinkedIn connection is not
   const when = relativeAgo(p.strengthBreakdown?.lastConversationAt, now);
+  // an account's counts stay on the server: what it worked out from them is said instead (plan 48)
+  if (!p.strengthBreakdown && p.contact) {
+    const { state, via } = p.contact;
+    const ago = relativeAgo(p.contact.lastAt, now);
+    if (state === 'talked' && ago)
+      return via === 'meeting' ? `You last met ${name} ${ago}` : `You and ${name} were last in touch ${ago}`;
+    if (state === 'reached_out' && via !== 'request')
+      return `You've written to ${name} and haven't heard back yet`;
+    if (state === 'they_wrote') return `${name} wrote to you${ago ? ` ${ago}` : ''}`;
+  }
   if (!isReciprocal(c)) {
     if (emailsOut) {
       const times = emailsOut === 1 ? 'once' : emailsOut === 2 ? 'twice' : `${emailsOut} times`;

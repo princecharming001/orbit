@@ -7,9 +7,11 @@ import {
   CONTACT_STATES,
   type CoffeeChat,
   type ContactFact,
+  type ContactFilter,
   type ContactMark,
   type ContactState,
   type ContactView,
+  contactAnswer,
   contactLine,
   contactViewOf,
   type MergeSuggestion,
@@ -72,6 +74,16 @@ export function contactFromScore(
  */
 export function inTouchAt(p: Person, lastTouch: string | undefined): string | undefined {
   return lastTouch ?? (p.contactMark?.verdict === 'talked' ? p.contactMark.at : undefined);
+}
+
+/** Who the People filters "Talked to" and "Haven't talked to" hold, read from each person's state. */
+export function talkedSets(views: ReadonlyMap<string, ContactView>): {
+  talked: Set<string>;
+  notTalked: Set<string>;
+} {
+  const pass = (f: ContactFilter) =>
+    new Set([...views].filter(([, v]) => contactAnswer(v, f, true) === 'yes').map(([id]) => id));
+  return { talked: pass('talked'), notTalked: pass('not_talked') };
 }
 
 /** The line a list shows beside someone when it is about contact. */

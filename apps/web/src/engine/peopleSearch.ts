@@ -193,7 +193,8 @@ export function countFilters(f: FilterForm): number {
     f.schools.length > 0,
     f.keywords.length > 0,
     !!f.contact,
-    f.reach !== 'everyone',
+    // "talked to" is about the student's own people by itself: the reach it sets is not a second filter
+    f.reach !== 'everyone' && !ownPeopleOnly(f.contact),
   ].filter(Boolean).length;
 }
 
@@ -415,7 +416,7 @@ const MINE =
 
 /** A sentence that names nobody in particular once the contact words are out of it. */
 const ANYONE =
-  /^(?:(?:show|find|list|get|give|see)(?: me)?\s+)?(?:(?:all|the|my|any|every|other|new)\s+(?:of\s+)?(?:the\s+|my\s+)?)?(?:people|persons?|everyone|everybody|anyone|anybody|someone|folks|contacts?|connections?|who|network)?(?:\s+(?:that |who )?(?:i know|in my network|from my network|i'?m connected (?:with|to)))?[?.!]*$/i;
+  /^(?:(?:and|but|ok|okay|now|then|so|please|can you)\s+)*(?:(?:only|just)\s+)*(?:(?:show|find|list|get|give|see|keep|search(?: for)?|filter(?: it| them)?(?: to| for| by)?|limit(?: it)? to)(?: me)?\s+)?(?:(?:only|just)\s+)*(?:(?:all|the|my|any|every|other|new)\s+(?:of\s+)?(?:the\s+|my\s+)?)?(?:people|persons?|everyone|everybody|anyone|anybody|someone|folks|contacts?|connections?|who|network|ones?|those|them)?(?:\s+(?:that |who )?(?:i know|in my network|from my network|i'?m connected (?:with|to)))?[?.!]*$/i;
 
 /** The rules' reading, with no model: roles, companies, schools and places the sentence names; else its words. */
 export function ruleForm(ask: string): SearchForm {
@@ -1238,6 +1239,37 @@ export async function runPeopleSearch(
     ...(leftOut ? { leftOut } : {}),
     ...(unread ? { unread } : {}),
   };
+}
+
+/**
+ * The same search with its contact filter opened up ("show the ones I only met in a group", or the filter taken off):
+ * the student's own people are read again, which is free, and the people already found outside stay as they are. The
+ * outside search never had the filter, so asking it again would spend a search to get the same people.
+ */
+export async function widenContact(
+  user: Pick<User, 'id' | 'school'>,
+  before: PeopleSearchResult,
+  filters: FilterForm,
+  opts: { signal?: AbortSignal } = {},
+): Promise<PeopleSearchResult> {
+  const form = tidyForm({ ...before.form, filters });
+  const mine = await runPeopleSearch(user, { ...form, filters: { ...form.filters, reach: 'mine' } }, opts);
+  const have = new Set(mine.rows.map((r) => r.personId ?? ''));
+  const found = before.rows.filter((r) => r.recommendationId && !(r.personId && have.has(r.personId)));
+  return {
+    ...mine,
+    form,
+    rows: [...mine.rows, ...found].sort(compareRows),
+    counts: { network: mine.counts.network, outside: found.length },
+    outsideMessage: before.outsideMessage,
+  };
+}
+
+/** Whether a change of filters only opens the contact filter up, so `widenContact` answers it. */
+export function onlyWidensContact(before: FilterForm, after: FilterForm): boolean {
+  const rest = ({ contact: _c, contactGroup: _g, ...x }: FilterForm) => JSON.stringify(x);
+  if (before.contact !== 'not_talked' || rest(before) !== rest(after)) return false;
+  return !after.contact || (after.contact === 'not_talked' && !!after.contactGroup && !before.contactGroup);
 }
 
 /** Who the contact filter alone left out, when that is anyone. */

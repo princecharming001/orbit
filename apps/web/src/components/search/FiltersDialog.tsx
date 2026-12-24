@@ -1,3 +1,4 @@
+import { CONTACT_FILTER_LABELS, CONTACT_FILTERS } from '@orbit/core';
 import type { Need } from '@orbit/core/search';
 import { SENIORITIES, TITLE_FAMILIES } from '@orbit/core/search';
 import { Briefcase, Building2, GraduationCap, Search, SlidersHorizontal, X } from 'lucide-react';
@@ -8,6 +9,7 @@ import {
   EMPTY_FILTERS,
   FAMILY_LABELS,
   type FilterForm,
+  ownPeopleOnly,
   SENIORITY_LABELS,
 } from '../../engine/peopleSearch';
 import { Button, cx, useDialog } from '../../ui';
@@ -40,7 +42,7 @@ const SECTIONS: { id: Section; label: string; icon: ReactNode; words: string }[]
     id: 'advanced',
     label: 'Advanced',
     icon: <SlidersHorizontal size={16} />,
-    words: 'advanced keywords network connections who to search',
+    words: 'advanced keywords network connections who to search contact talked messaged reply',
   },
 ];
 
@@ -311,7 +313,7 @@ export function FiltersDialog({
       companies: f.companies,
     }),
     education: f.schools.length ? 1 : 0,
-    advanced: countFilters({ ...EMPTY_FILTERS, keywords: f.keywords, reach: f.reach }),
+    advanced: countFilters({ ...EMPTY_FILTERS, keywords: f.keywords, reach: f.reach, contact: f.contact }),
   };
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -548,6 +550,41 @@ export function FiltersDialog({
                     suggest={hints('keywords')}
                   />
                 </Field>
+                <Field title="Contact with you" testId="filter-contact">
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Contact with you">
+                    {[undefined, ...CONTACT_FILTERS].map((v) => (
+                      <button
+                        key={v ?? 'any'}
+                        type="button"
+                        aria-pressed={f.contact === v}
+                        onClick={() =>
+                          set({
+                            contact: v,
+                            contactGroup: undefined,
+                            // only the student's own people can have talked with them
+                            ...(ownPeopleOnly(v)
+                              ? { reach: 'mine' as const }
+                              : ownPeopleOnly(f.contact)
+                                ? { reach: 'everyone' as const }
+                                : {}),
+                          })
+                        }
+                        className={cx(
+                          'h-8 rounded-[6px] border px-2.5 text-[13px] transition-colors',
+                          f.contact === v
+                            ? 'border-ink bg-ink text-white'
+                            : 'border-line bg-canvas text-ink-2 hover:border-[#cfccc6]',
+                        )}
+                        data-testid={`filter-contact-${v ?? 'any'}`}
+                      >
+                        {v ? CONTACT_FILTER_LABELS[v] : 'Any'}
+                      </button>
+                    ))}
+                  </div>
+                  {ownPeopleOnly(f.contact) && (
+                    <p className="mt-2 text-[12.5px] text-ink-3">Searches only people you know.</p>
+                  )}
+                </Field>
                 <Field title="Who to search" testId="filter-reach">
                   <div className="flex flex-wrap gap-1.5" role="group" aria-label="Who to search">
                     {(
@@ -560,9 +597,10 @@ export function FiltersDialog({
                         key={v}
                         type="button"
                         aria-pressed={f.reach === v}
+                        disabled={v === 'everyone' && ownPeopleOnly(f.contact)}
                         onClick={() => set({ reach: v })}
                         className={cx(
-                          'h-8 rounded-[6px] border px-2.5 text-[13px] transition-colors',
+                          'h-8 rounded-[6px] border px-2.5 text-[13px] transition-colors disabled:opacity-40',
                           f.reach === v
                             ? 'border-ink bg-ink text-white'
                             : 'border-line bg-canvas text-ink-2 hover:border-[#cfccc6]',

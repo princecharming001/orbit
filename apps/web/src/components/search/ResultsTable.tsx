@@ -1,11 +1,13 @@
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Users } from 'lucide-react';
+import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { connectOrWrite } from '../../engine/connectRequest';
 import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
 import { Avatar, Button, cx, GmailLogo, LinkedInMark, PickCircle, Spinner } from '../../ui';
 import { Bars, Clip, Table, TableBox, Td, Th, Thumb, Tr } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
+import { ContactLine, firstWrote, pickable, WROTE_HEADING } from './ContactBits';
 
 /**
  * How close, in the words the Map, Roles and the person page use ("Faint tie", "Light tie", "Warm tie", "Strong tie",
@@ -255,7 +257,8 @@ export function ResultsTable({
   onEmail: (row: ResultRow) => void;
 }) {
   // every row can be picked, and none is picked until the student picks it
-  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key));
+  const allOn = rows.length > 0 && pickable(rows).every((r) => picked.has(r.key));
+  const headed = firstWrote(rows);
   const someOn = rows.some((r) => picked.has(r.key));
   return (
     <TableBox data-testid="find-results">
@@ -309,160 +312,173 @@ export function ResultsTable({
             const sent = !!requested?.[r.key];
             const isWaiting = !isNew && !added[r.key] && !!personId && !!waiting?.has(personId);
             return (
-              <Tr key={r.key} data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
-                <Td>
-                  <span className="flex items-center min-w-0 gap-3">
-                    <PickCircle
-                      checked={picked.has(r.key)}
-                      // the whole pick is read from the click, where Shift is known (a range pick)
-                      onChange={() => {}}
-                      onClick={(e) => {
-                        onPick(r.key, !picked.has(r.key), e.shiftKey);
-                        // Shift-click also extends the page's text selection: not wanted here
-                        if (e.shiftKey) window.getSelection()?.removeAllRanges();
-                      }}
-                      label={`Pick ${r.name}`}
-                      size={18}
-                      testId="find-pick"
-                    />
-                    <Avatar name={r.name} src={r.photoUrl} id={personId} size={24} />
-                    <span className="flex min-w-0 flex-col py-0.5 leading-tight">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        {personId ? (
-                          <Link
-                            to={`/people/${personId}`}
-                            className="truncate font-medium hover:underline max-w-[260px]"
-                            title={r.evidence ?? r.name}
-                            data-testid="find-name"
-                          >
-                            {r.name}
-                          </Link>
-                        ) : (
+              <Fragment key={r.key}>
+                {r.key === headed && (
+                  <tr data-testid="find-wrote-heading">
+                    <td
+                      colSpan={7 + criteria.length}
+                      className="border-b border-line-2 px-3 pb-1.5 pt-4 text-[12px] font-medium text-ink-3"
+                    >
+                      {WROTE_HEADING}
+                    </td>
+                  </tr>
+                )}
+                <Tr data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
+                  <Td>
+                    <span className="flex items-center min-w-0 gap-3">
+                      <PickCircle
+                        checked={picked.has(r.key)}
+                        // the whole pick is read from the click, where Shift is known (a range pick)
+                        onChange={() => {}}
+                        onClick={(e) => {
+                          onPick(r.key, !picked.has(r.key), e.shiftKey);
+                          // Shift-click also extends the page's text selection: not wanted here
+                          if (e.shiftKey) window.getSelection()?.removeAllRanges();
+                        }}
+                        label={`Pick ${r.name}`}
+                        size={18}
+                        testId="find-pick"
+                      />
+                      <Avatar name={r.name} src={r.photoUrl} id={personId} size={24} />
+                      <span className="flex min-w-0 flex-col py-0.5 leading-tight">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {personId ? (
+                            <Link
+                              to={`/people/${personId}`}
+                              className="truncate font-medium hover:underline max-w-[260px]"
+                              title={r.evidence ?? r.name}
+                              data-testid="find-name"
+                            >
+                              {r.name}
+                            </Link>
+                          ) : (
+                            <span
+                              className="truncate font-medium max-w-[260px]"
+                              title={r.evidence ?? r.name}
+                              data-testid="find-name"
+                            >
+                              {r.name}
+                            </span>
+                          )}
+                        </span>
+                        {r.headline && (
+                          // the line under their name on LinkedIn: who they say they are
                           <span
-                            className="truncate font-medium max-w-[260px]"
-                            title={r.evidence ?? r.name}
-                            data-testid="find-name"
+                            className="mt-0.5 truncate text-[12px] font-normal text-ink-3 max-w-[260px]"
+                            title={r.headline}
+                            data-testid="find-headline"
                           >
-                            {r.name}
+                            {r.headline}
                           </span>
                         )}
+                        <ContactLine row={r} />
                       </span>
-                      {r.headline && (
-                        // the line under their name on LinkedIn: who they say they are
-                        <span
-                          className="mt-0.5 truncate text-[12px] font-normal text-ink-3 max-w-[260px]"
-                          title={r.headline}
-                          data-testid="find-headline"
-                        >
-                          {r.headline}
-                        </span>
-                      )}
-                    </span>
-                  </span>
-                </Td>
-                <Td>
-                  <ProfileLinks row={r} finding={finding} onEmail={onEmail} />
-                </Td>
-                <Td>
-                  <PathCell row={r} />
-                </Td>
-                <Td className="text-ink-3">
-                  <Clip title={r.title} max={300}>
-                    {r.title ?? ''}
-                  </Clip>
-                </Td>
-                <Td>
-                  {r.company ? (
-                    // the company's page when the student has it; else who they know there, on the map
-                    <Link
-                      to={
-                        r.companyId
-                          ? `/companies/${r.companyId}`
-                          : `/map?reach=1&company=${encodeURIComponent(r.company)}`
-                      }
-                      className="group/co flex items-center gap-2 min-w-0"
-                      data-testid="find-company"
-                    >
-                      <CompanyLogo name={r.company} size={16} decorative />
-                      <Clip title={r.company} max={170} className="group-hover/co:underline">
-                        {r.company}
-                      </Clip>
-                    </Link>
-                  ) : null}
-                </Td>
-                <Td className="tabular-nums" data-testid="find-match">
-                  {r.match}%
-                </Td>
-                {r.checks.map((k) => (
-                  <Td key={k.id} data-testid="find-check">
-                    <span className="flex items-center gap-2 min-w-0">
-                      <Thumb answer={k.answer} detail={k.evidence} testId="find-thumb" />
-                      {/* the words the answer rests on, so a thumb is never taken on trust */}
-                      {k.evidence && (k.answer === 'yes' || k.answer === 'likely') ? (
-                        <Clip title={k.evidence} max={200} className="text-[12.5px] text-ink-3">
-                          {k.evidence.replace(/^"|"$/g, '')}
-                        </Clip>
-                      ) : null}
                     </span>
                   </Td>
-                ))}
-                {/* a row with its button (or the link it becomes) keeps it in reach however many columns the search
+                  <Td>
+                    <ProfileLinks row={r} finding={finding} onEmail={onEmail} />
+                  </Td>
+                  <Td>
+                    <PathCell row={r} />
+                  </Td>
+                  <Td className="text-ink-3">
+                    <Clip title={r.title} max={300}>
+                      {r.title ?? ''}
+                    </Clip>
+                  </Td>
+                  <Td>
+                    {r.company ? (
+                      // the company's page when the student has it; else who they know there, on the map
+                      <Link
+                        to={
+                          r.companyId
+                            ? `/companies/${r.companyId}`
+                            : `/map?reach=1&company=${encodeURIComponent(r.company)}`
+                        }
+                        className="group/co flex items-center gap-2 min-w-0"
+                        data-testid="find-company"
+                      >
+                        <CompanyLogo name={r.company} size={16} decorative />
+                        <Clip title={r.company} max={170} className="group-hover/co:underline">
+                          {r.company}
+                        </Clip>
+                      </Link>
+                    ) : null}
+                  </Td>
+                  <Td className="tabular-nums" data-testid="find-match">
+                    {r.match}%
+                  </Td>
+                  {r.checks.map((k) => (
+                    <Td key={k.id} data-testid="find-check">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Thumb answer={k.answer} detail={k.evidence} testId="find-thumb" />
+                        {/* the words the answer rests on, so a thumb is never taken on trust */}
+                        {k.evidence && (k.answer === 'yes' || k.answer === 'likely') ? (
+                          <Clip title={k.evidence} max={200} className="text-[12.5px] text-ink-3">
+                            {k.evidence.replace(/^"|"$/g, '')}
+                          </Clip>
+                        ) : null}
+                      </span>
+                    </Td>
+                  ))}
+                  {/* a row with its button (or the link it becomes) keeps it in reach however many columns the search
                   has: the cell rides the right edge. A row with neither has nothing to keep, and covers nothing. */}
-                <Td
-                  className={cx(
-                    'w-px',
-                    isNew || added[r.key] || isWaiting
-                      ? 'sticky right-0 bg-canvas group-hover/row:bg-canvas-2'
-                      : 'text-right',
-                  )}
-                >
-                  {isNew && sending?.has(r.key) ? (
-                    <span
-                      className="whitespace-nowrap text-[13px] font-medium text-ink-2"
-                      title="Your LinkedIn connection request is on its way"
-                      data-testid="find-requested"
-                      data-state="sending"
-                    >
-                      Request sent
-                    </span>
-                  ) : isNew ? (
-                    <Button
-                      size="sm"
-                      onClick={(e) => onAdd(r, action, e.currentTarget)}
-                      disabled={isAdding(adding, r.key)}
-                      title={
-                        action === 'connect'
-                          ? 'Write a note and a follow up, then send a LinkedIn connection request from your account'
-                          : 'Add them to People, under To contact. Nothing is sent'
-                      }
-                      data-testid="find-add"
-                      data-action={action}
-                    >
-                      {isAdding(adding, r.key) ? <Spinner /> : null}{' '}
-                      {action === 'connect' ? 'Connect' : 'Save'}
-                    </Button>
-                  ) : added[r.key] ? (
-                    <Link
-                      to={`/people/${added[r.key]}`}
-                      className="whitespace-nowrap text-[13px] font-medium underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
-                      // why a request did not go stays on the row after its toast has gone
-                      title={notes?.[r.key]}
-                      data-testid="find-open"
-                      data-state={sent ? 'requested' : 'saved'}
-                    >
-                      {sent ? 'Request sent, open' : 'Saved, open'}
-                    </Link>
-                  ) : isWaiting ? (
-                    <span
-                      className="whitespace-nowrap text-[13px] text-ink-3"
-                      title="Your LinkedIn connection request is waiting with them"
-                      data-testid="find-requested"
-                    >
-                      Request sent
-                    </span>
-                  ) : null}
-                </Td>
-              </Tr>
+                  <Td
+                    className={cx(
+                      'w-px',
+                      isNew || added[r.key] || isWaiting
+                        ? 'sticky right-0 bg-canvas group-hover/row:bg-canvas-2'
+                        : 'text-right',
+                    )}
+                  >
+                    {isNew && sending?.has(r.key) ? (
+                      <span
+                        className="whitespace-nowrap text-[13px] font-medium text-ink-2"
+                        title="Your LinkedIn connection request is on its way"
+                        data-testid="find-requested"
+                        data-state="sending"
+                      >
+                        Request sent
+                      </span>
+                    ) : isNew ? (
+                      <Button
+                        size="sm"
+                        onClick={(e) => onAdd(r, action, e.currentTarget)}
+                        disabled={isAdding(adding, r.key)}
+                        title={
+                          action === 'connect'
+                            ? 'Write a note and a follow up, then send a LinkedIn connection request from your account'
+                            : 'Add them to People, under To contact. Nothing is sent'
+                        }
+                        data-testid="find-add"
+                        data-action={action}
+                      >
+                        {isAdding(adding, r.key) ? <Spinner /> : null}{' '}
+                        {action === 'connect' ? 'Connect' : 'Save'}
+                      </Button>
+                    ) : added[r.key] ? (
+                      <Link
+                        to={`/people/${added[r.key]}`}
+                        className="whitespace-nowrap text-[13px] font-medium underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink"
+                        // why a request did not go stays on the row after its toast has gone
+                        title={notes?.[r.key]}
+                        data-testid="find-open"
+                        data-state={sent ? 'requested' : 'saved'}
+                      >
+                        {sent ? 'Request sent, open' : 'Saved, open'}
+                      </Link>
+                    ) : isWaiting ? (
+                      <span
+                        className="whitespace-nowrap text-[13px] text-ink-3"
+                        title="Your LinkedIn connection request is waiting with them"
+                        data-testid="find-requested"
+                      >
+                        Request sent
+                      </span>
+                    ) : null}
+                  </Td>
+                </Tr>
+              </Fragment>
             );
           })}
         </tbody>

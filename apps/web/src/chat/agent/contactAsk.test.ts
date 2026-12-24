@@ -47,6 +47,12 @@ const YES: [string, Record<string, unknown>, string][] = [
   ['investors I talked to this month', { talkedWithinDays: 30 }, 'investors'],
   ["investors I've spoken with in the last 3 weeks", { talkedWithinDays: 21 }, 'investors'],
   ['investors I emailed last week', { contact: 'contacted', talkedWithinDays: 14 }, 'investors'],
+  ["investors except ones I've talked to", { contact: 'not_talked' }, 'investors'],
+  ['investors but not people ive talked to', { contact: 'not_talked' }, 'investors'],
+  ['remove the ones ive talked to', { contact: 'not_talked' }, ''],
+  ["exclude anyone I've already messaged", { contact: 'not_contacted' }, ''],
+  ["founders in SF, without people I've emailed", { contact: 'not_contacted' }, 'founders in SF'],
+  ['investors except people I talked to this month', { quietForDays: 30 }, 'investors'],
   ["people I've talked to but not in a year", { contact: 'talked', quietForDays: 365 }, 'people'],
 ];
 const NO = [
@@ -72,6 +78,8 @@ const NO = [
   'email marketers in Austin',
   'contact information for Sam',
   'people I meet every week',
+  'We met at the Hartwell club fair',
+  'I talked with at length',
 ];
 
 describe('contactIn', () => {

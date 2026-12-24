@@ -3,9 +3,11 @@
  * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
  * its most specific reason, shows Match, Closeness and Reply odds as segmented meters, and has one main action.
  */
+import type { Person } from '@orbit/core';
 import { linkedInProfileUrl } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { contactOf } from '../../engine/contact';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
 import { discoverLines } from '../../engine/discoverLines';
 import { displayTitle } from '../../engine/headlineParts';
@@ -22,8 +24,12 @@ import { RoleLine } from '../SuggestionCard';
 import { DegreeBadge, DismissMenu, ScoreBars } from './parts';
 
 /** Someone the student has already been in touch with gets a message, not a first one. */
-const writeLabel = (p: { lastInteractionAt?: string }) =>
-  p.lastInteractionAt ? 'Write a message' : 'Write first message';
+const writeLabel = (p: Person) => {
+  if (!p.contact && !p.contactMark) return p.lastInteractionAt ? 'Write a message' : 'Write first message';
+  const v = contactOf(p);
+  if (v.state === 'reached_out') return v.via === 'request' ? 'Write first message' : 'Follow up';
+  return v.state === 'none' || v.state === 'they_wrote' ? 'Write first message' : 'Write a message';
+};
 const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 
 /** The words of a new person's main action. */

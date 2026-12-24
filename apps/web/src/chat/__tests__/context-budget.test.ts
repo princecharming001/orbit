@@ -133,8 +133,9 @@ describe('the tools loaded up front (plan 35 A1)', () => {
     // and open_page names every setting it can go straight to (settingsMap.ts); search_network says in one line that
     // who someone is (brown girls, Latinas) is a criterion read from names, not unsupported, so it is never refused.
     // draft_to_matching is loaded too (1.9k): a request for drafts to people who fit must be one call, never a search
-    // the model has to find first, and the drafting tools take the channel the student named
-    expect(loadedChars).toBeLessThan(32_700);
+    // the model has to find first, and the drafting tools take the channel the student named; search_network and
+    // search_people take who the student has talked to (plan 48: the other tools read it from the student's sentence)
+    expect(loadedChars).toBeLessThan(32_900);
     expect(deferred.length).toBeGreaterThanOrEqual(80);
     expect(deferred.every((t) => t.cache_control === undefined)).toBe(true);
   });

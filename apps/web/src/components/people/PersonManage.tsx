@@ -6,6 +6,7 @@
  */
 import type { Person } from '@orbit/core';
 import { DIRECT_TIE_SCORE, RELATIONSHIP_LABELS } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { suggestCompanies } from '../../data/companies';
@@ -30,6 +31,7 @@ import { RowMenu } from '../../ui/RowMenu';
 import { Suggest } from '../../ui/Suggest';
 import { MergePair } from '../MergePair';
 import { useColdPitchItem } from './ColdPitchLine';
+import { useContactMarkItem } from './ContactMarkItem';
 import { MergedRow, useMerged } from './Duplicates';
 
 /** "Hidden" beside the name, with the way back right there. */
@@ -98,6 +100,8 @@ export function PersonManage({ person }: { person: Person }) {
   const { merged, drop } = useMerged(userId);
   const mine = merged.filter((m) => m.personId === person.id);
   const coldPitch = useColdPitchItem(person);
+  const cards = useLiveQuery(() => db.chats.where('personId').equals(person.id).toArray(), [person.id]);
+  const contactMark = useContactMarkItem(person, cards);
   const menuItems: RowMenuItem[] = [
     { label: 'Edit details', onSelect: () => setDialog('edit'), testId: 'person-edit' },
     { label: 'Merge duplicates', onSelect: () => setDialog('merge'), testId: 'person-merge' },
@@ -126,6 +130,7 @@ export function PersonManage({ person }: { person: Person }) {
             );
           },
         },
+    contactMark,
     ...(coldPitch ? [coldPitch] : []),
     {
       label: 'Remove',

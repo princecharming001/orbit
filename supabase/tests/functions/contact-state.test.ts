@@ -3,6 +3,7 @@
  * already loaded; a run with nothing new writes nothing; and a match in an outside search carries the state.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { refreshFriendShares } from '../../functions/_shared/friends/shares.ts';
 import { mergePeople } from '../../functions/_shared/ingest/people.ts';
 import { changedPeople, fullRescoreDue, scorePeople } from '../../functions/_shared/ingest/score.ts';
 import { mergedForYou, unmergePeople } from '../../functions/_shared/ingest/unmerge.ts';
@@ -160,5 +161,20 @@ describe('the student’s mark', () => {
         }),
       ),
     ).toBe('talked');
+  });
+});
+
+describe('what friends can read', () => {
+  it('never says who the student has talked to', async () => {
+    const id = await person('Shared Sue');
+    await t.db.sql`update orbit.people set linkedin_slug = 'shared-sue', sources = '{linkedin}',
+        contact_mark = ${JSON.stringify({ verdict: 'talked', by: 'student', at: NOW.toISOString() })}::jsonb
+      where id = ${id}::uuid`;
+    await refreshFriendShares(t.db, u, NOW);
+    const [row] = await t.db.sql<Record<string, unknown>>`
+      select * from orbit.friend_shares where owner_user_id = ${u}::uuid and person_id = ${id}::uuid`;
+    expect(row).toBeTruthy();
+    expect(Object.keys(row!).filter((k) => /contact|mark|talk|wrote/i.test(k))).toEqual([]);
+    expect(JSON.stringify(row)).not.toMatch(/talked|reached_out/);
   });
 });
