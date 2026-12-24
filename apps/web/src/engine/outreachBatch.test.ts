@@ -7,6 +7,7 @@ import { addDraft, addPeople, addPerson, makeBatch, student } from '../test/outr
 import { saveBatchEdit } from './batch';
 import {
   approveSample,
+  changePicked,
   lookAgain,
   lookUpAddresses,
   rewriteOne,
@@ -17,6 +18,7 @@ import {
 import type { OutreachPerson } from './outreachFind';
 import { sourceOutreach } from './outreachFind';
 import { setGroupMode, setGroupSay, setGroupTemplate, setPersonNote } from './outreachGroups';
+import { splitBy } from './outreachSplit';
 import { followSample } from './outreachWords';
 
 const rowOf = (over: Partial<OutreachPerson>): OutreachPerson => ({
@@ -274,6 +276,56 @@ describe('with an account', () => {
     expect(await rewriteOne(b.id, s.personId)).toMatchObject({ ok: false, limit: true });
     expect((await db.outbound.get(s.draft.id))!.status).toBe('draft');
     expect((await get(b.id)).draftIds).toEqual([s.draft.id]);
+  });
+
+  it('picks again: new ones join the group they fit, dropped ones go unless something went', async () => {
+    const { b } = await start();
+    const [ana, bo, cy, di] = b.personIds as [string, string, string, string];
+    for (const id of [ana, bo]) await db.people.update(id, { currentTitle: 'Nurse' });
+    for (const id of [cy, di]) await db.people.update(id, { currentTitle: 'Angel Investor' });
+    await splitBy(b.id, 'role');
+    const roles = await get(b.id);
+    const investors = roles.groups!.find((x) => x.name === 'Investors')!.id;
+    const draft = await addDraft(b, cy);
+    await db.batches.update(b.id, { notes: { [cy]: 'we met' } });
+    await addDraft(b, bo, { status: 'sent' });
+    const adds = () => api.calls.filter((c) => c.route === '/source/add').length;
+    const before = adds();
+    api.state.sourced.push(
+      ...(['Angel Investor', 'Chef'] as const).map(
+        (title, i) =>
+          ({
+            id: `new_${i}`,
+            name: `New ${title}`,
+            title,
+            org: 'Zed',
+            email: `n${i}@zed.com`,
+            emailConfidence: 'page',
+          }) as (typeof api.state.sourced)[number],
+      ),
+    );
+    const row = (id: string) => rowOf({ id, name: id, recommendationId: id });
+    expect(await changePicked(user, b.id, ['new_0', 'rec_2', 'rec_3', 'new_1'].map(row))).toEqual({
+      ok: true,
+      lost: [],
+    });
+    // only the two new ones were saved
+    expect(adds()).toBe(before + 1);
+    const after = await get(b.id);
+    const names = (await db.people.bulkGet(after.personIds)).map((p) => p!.displayName);
+    expect(names).toEqual(['New Angel Investor', 'Cy Three', 'Di Four', 'New Chef', 'Bo Two']);
+    expect(after.personIds.filter((p) => after.groupOf![p] === investors)).toEqual([
+      after.personIds[0],
+      cy,
+      di,
+    ]);
+    expect(after.groups!.find((x) => x.id === after.groupOf![after.personIds[3]!])!.name).toBe(
+      'Everyone else',
+    );
+    expect(after.personIds).not.toContain(ana);
+    expect(after.draftIds).toContain(draft.id);
+    expect(after.notes).toEqual({ [cy]: 'we met' });
+    expect(await changePicked(user, b.id, [])).toMatchObject({ ok: false });
   });
 
   it('looks each missing address up once, and again only when asked', async () => {
