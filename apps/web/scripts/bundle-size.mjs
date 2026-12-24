@@ -8,7 +8,7 @@
  * - the largest single files, wherever they are asked for.
  *
  * Sizes are gzip, as GitHub Pages sends them. Exits with 1 when one is over its limit, so a change that puts a big
- * list or a page back into the first download is caught on the pull request that does it (docs/plan/47-speed.md).
+ * list or a page back into the first download is caught on the pull request that does it (docs/plan/48-speed.md).
  *
  * usage: node apps/web/scripts/bundle-size.mjs [dist dir]      (after pnpm build)
  */
@@ -19,9 +19,9 @@ import { gzipSync } from 'node:zlib';
 
 /** In kB (1000 bytes) after gzip. A little above today's numbers: raise one only on purpose, and say why. */
 const LIMITS = {
-  frontDoor: 230,
-  firstOpen: 1500,
-  largestChunk: 360,
+  frontDoor: 215,
+  firstOpen: 560,
+  largestChunk: 290,
 };
 /** Files allowed to be bigger than `largestChunk`: loaded only by the one feature that needs them. */
 const BIG_ON_PURPOSE = [];

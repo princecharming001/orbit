@@ -120,7 +120,7 @@ jobs:
           VITE_ORBIT_LINKEDIN_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
           VITE_ORBIT_VILLAGE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
       # what opening Orbit downloads, held to a limit: a change that puts a big list or a page back into the first
-      # download fails here (docs/plan/47-speed.md)
+      # download fails here (docs/plan/48-speed.md)
       - name: Size of the first opening
         run: node apps/web/scripts/bundle-size.mjs
       - name: Hand the build to the test machines
