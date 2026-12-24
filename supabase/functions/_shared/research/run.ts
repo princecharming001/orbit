@@ -4,9 +4,11 @@
  * budget, cache and tables. A needs_disambiguation dossier is answered with /research/choose, which pins the chosen
  * person's organization and LinkedIn URL and runs the job again.
  */
+
 import type { ResearchPersonResponse } from '@orbit/core/server/api';
 import { dossierFromRow, type Row } from '@orbit/core/server/mappers';
 import type { Dossier } from '@orbit/core/types';
+import type { Behind } from '../behind.ts';
 import { buildUserContext, loadUserRow, userFirstName } from '../compose/context.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
@@ -58,19 +60,38 @@ async function ownedPerson(db: Db, userId: string, personId: unknown): Promise<s
   return p.id;
 }
 
+/** When the job looks at a brief that was started behind the answer: past the longest an isolate lives (400 s). */
+const DOSSIER_NET_SEC = 420;
+
+/**
+ * Has the brief written. Asked for by a student, with a runtime that can carry on after the answer (`behind`), it is
+ * written at once in this isolate, not after whatever bulk work the queue holds; the job is then only the safety net,
+ * for an isolate that died (`net`: it does nothing when the brief is no longer pending).
+ */
 async function queueDossier(
   s: Services,
   userId: string,
   personId: string,
-  payload: Record<string, unknown>,
+  given: Record<string, unknown>,
   key: string,
+  behind?: Behind,
 ) {
-  await s.queue.enqueue({
-    kind: 'enrich.dossier',
-    userId,
-    payload: { personId, ...payload },
-    dedupeKey: key,
-  });
+  const payload = { personId, ...given };
+  const job = { kind: 'enrich.dossier', userId, payload, dedupeKey: key };
+  if (!behind) return void (await s.queue.enqueue(job));
+  const queued = await s.queue.enqueue(
+    { ...job, payload: { ...payload, net: true } },
+    { delaySec: DOSSIER_NET_SEC },
+  );
+  // dropped: one asked for a moment ago is being written, or has its job
+  if (queued === null) return;
+  behind(
+    runDossierJob(s, userId, payload).catch(async (e) => {
+      // the queue tries again, with its own retries
+      await s.queue.enqueue({ ...job, dedupeKey: `${key}:again` });
+      throw e;
+    }),
+  );
 }
 
 /** POST /research/person */
@@ -78,6 +99,7 @@ export async function requestDossier(
   s: Services,
   userId: string,
   req: { personId?: unknown; goalId?: unknown; refresh?: unknown },
+  behind?: Behind,
 ): Promise<ResearchPersonResponse> {
   const personId = await ownedPerson(s.db, userId, req.personId);
   const goalId = typeof req.goalId === 'string' ? req.goalId : null;
@@ -101,7 +123,7 @@ export async function requestDossier(
   const key = refresh
     ? `dossier:${personId}:refresh:${now.toISOString().slice(0, 16)}`
     : `dossier:${personId}`;
-  await queueDossier(s, userId, personId, { goalId, refresh }, key);
+  await queueDossier(s, userId, personId, { goalId, refresh }, key, behind);
   const after = await dossierRow(s.db, userId, personId);
   return { status: 'queued', dossier: after ? toDossier(after) : null };
 }
@@ -118,6 +140,7 @@ export async function chooseCandidate(
   s: Services,
   userId: string,
   req: { personId?: unknown; candidateIndex?: unknown },
+  behind?: Behind,
 ): Promise<ResearchPersonResponse> {
   const personId = await ownedPerson(s.db, userId, req.personId);
   const row = await dossierRow(s.db, userId, personId);
@@ -142,6 +165,7 @@ export async function chooseCandidate(
     personId,
     { refresh: true, chosen: c },
     `dossier:${personId}:choose:${s.now().toISOString().slice(0, 16)}`,
+    behind,
   );
   const after = await dossierRow(s.db, userId, personId);
   return { status: 'queued', dossier: after ? toDossier(after) : null };
@@ -151,10 +175,19 @@ export async function chooseCandidate(
 export async function runDossierJob(
   s: Services,
   userId: string,
-  payload: { personId?: unknown; goalId?: unknown; refresh?: unknown; chosen?: unknown },
-): Promise<DossierOutcome> {
+  payload: { personId?: unknown; goalId?: unknown; refresh?: unknown; chosen?: unknown; net?: unknown },
+): Promise<DossierOutcome | undefined> {
   const db = s.db;
   const personId = await ownedPerson(db, userId, payload.personId);
+  const held = await dossierRow(db, userId, personId);
+  if (payload.net === true && held?.status !== 'pending') return undefined;
+  const reads = Promise.all([
+    loadUserRow(db, userId),
+    db.sql<{ external_account_id: string | null }>`
+      select external_account_id from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`,
+  ]);
+  reads.catch(() => undefined);
   const [p] = await db.sql<{
     display_name: string;
     title: string | null;
@@ -169,17 +202,12 @@ export async function runDossierJob(
            (select array_agg(i.value_norm) from orbit.person_identities i where i.person_id = p.id and i.kind = 'email') as emails
       from orbit.people p left join orbit.organizations o on o.id = p.org_id where p.id = ${personId}::uuid`;
   const goalId =
-    typeof payload.goalId === 'string'
-      ? payload.goalId
-      : ((await dossierRow(db, userId, personId))?.goal_id as string | null | undefined);
+    typeof payload.goalId === 'string' ? payload.goalId : (held?.goal_id as string | null | undefined);
   const [goal] = goalId
     ? await db.sql<{ id: string; kind: GoalKind; title: string; criteria: Record<string, unknown> }>`
         select id, kind, title, criteria from orbit.goals where id = ${goalId}::uuid and user_id = ${userId}::uuid`
     : [];
-  const user = await loadUserRow(db, userId);
-  const [acct] = await db.sql<{ external_account_id: string | null }>`
-    select external_account_id from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
+  const [user, [acct]] = await reads;
   const chosen = payload.chosen as DisambiguationCandidate | undefined;
   // the investigator loop's engines: Parallel takes plain queries, Serper (Google) the ones with operators
   const engine = { fetch: s.fetch, timeoutMs: 10_000, maxRetries: 1, gate: switchGate(db, 'web_search') };

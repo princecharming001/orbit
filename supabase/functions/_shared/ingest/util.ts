@@ -16,6 +16,22 @@ export function iso(v: unknown): string | null {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
+/** Rows one insert stores at once: a page of mail in a statement or two, whole messages and all. */
+export const STORE_AT_ONCE = 100;
+
+/**
+ * Rows for one insert, as the JSON a statement reads back with jsonb_to_recordset. JSON in Postgres takes neither a NUL
+ * nor half of an emoji (a text cut at 200 UTF-16 units can end in one): a NUL is dropped and a half becomes U+FFFD, as
+ * it would in a text parameter.
+ */
+export function rowsJson(rows: readonly Record<string, unknown>[]): string {
+  return JSON.stringify(rows, (_k, v) =>
+    typeof v === 'string' ? utf8.decode(utf8Bytes.encode(v)).replaceAll('\0', '') : v,
+  );
+}
+const utf8Bytes = new TextEncoder();
+const utf8 = new TextDecoder('utf-8', { ignoreBOM: true });
+
 /** A `date` column as YYYY-MM-DD. */
 export function day(v: unknown): string | null {
   if (v === null || v === undefined || v === '') return null;

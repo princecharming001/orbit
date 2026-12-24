@@ -24,9 +24,11 @@ export async function lateRow(
   user: Pick<User, 'id' | 'timezone'>,
   person: Person,
   via: BatchVia,
+  /** an outreach batch goes one way only: they are never moved to the other */
+  only?: BatchVia,
 ): Promise<LateRow> {
   const linkedIn = await linkedInBatchReady(user).catch(() => false);
-  const state = await recipientState(user, person, new Date(), { linkedIn, via });
+  const state = await recipientState(user, person, new Date(), { linkedIn, via, ...(only ? { only } : {}) });
   return {
     person,
     state,
@@ -82,7 +84,11 @@ export function useLateRecipients<R extends LateRow>(
     const todo = [...join, ...again].filter((p) => !pending.current.has(p.id));
     if (!todo.length) return;
     for (const p of todo) pending.current.add(p.id);
-    void Promise.all(todo.map((p) => lateRow(user, p, via).catch(() => undefined)))
+    void Promise.resolve(batchId ? db.batches.get(batchId) : undefined)
+      .catch(() => undefined)
+      .then((b) =>
+        Promise.all(todo.map((p) => lateRow(user, p, via, b?.outreach?.channel).catch(() => undefined))),
+      )
       .then((got) => {
         const fresh = got.filter((r): r is LateRow => !!r);
         if (!fresh.length) return;

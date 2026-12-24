@@ -23,6 +23,7 @@ import {
   composeDraftBatched,
   composeFromBatch,
   loadReplyMessage,
+  type OnWords,
 } from '../compose/compose.ts';
 import type { DraftMeta, DraftRow } from '../compose/drafts.ts';
 import type { ComposeOutput } from '../compose/prompts.ts';
@@ -177,9 +178,10 @@ export async function draftReply(
   userId: string,
   messageId: string,
   actor: 'user' | 'agent' = 'user',
+  o: { onWords?: OnWords } = {},
 ): Promise<ComposeResult> {
   const m = await loadReplyMessage(s.db, userId, messageId);
-  return composeDraft(s, replyRequest(m, userId, actor));
+  return composeDraft(s, replyRequest(m, userId, actor), o);
 }
 
 /**

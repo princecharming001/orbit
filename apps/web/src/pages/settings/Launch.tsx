@@ -3,7 +3,8 @@
  * account (`isOwner`); every group asks the server and is left out when it answers 404 or 403.
  *
  * The stop buttons first, since the owner comes here in an emergency (`StopRows`), then the features the owner can
- * switch on for every student (`FeatureRows`). The stop buttons:
+ * switch on for every student (`FeatureRows`), then how fast Orbit answered in this browser (`SpeedRows`). The stop
+ * buttons:
  * sending, the automated LinkedIn warm-ups and new sign-ups. Each is on unless the owner turns it off, which asks first
  * and holds everywhere within half a minute, with nothing rebuilt. Orbit offers no optional source (Instagram, X and
  * texts are not read), so there are no source switches here.
@@ -21,6 +22,7 @@ import {
   subscribeSession,
 } from '../../integrations/orbitApi';
 import { Button, Modal, Switch, useToast } from '../../ui';
+import { SpeedRows } from './Speed';
 
 /** The Stop buttons section is in the menu for the owner's account only. */
 export function isOwnerAccount(): boolean {
@@ -54,6 +56,7 @@ export function LaunchSection() {
       />
       <StopRows />
       <FeatureRows />
+      <SpeedRows />
     </div>
   );
 }

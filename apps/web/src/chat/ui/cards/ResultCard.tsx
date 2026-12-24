@@ -51,6 +51,7 @@ import { introWay } from '../../../engine/warmIntros';
 import { useSession } from '../../../state/session';
 import { Avatar, Button, ChannelMark, Chip, cx, LinkedInMark, relDate, StateCard } from '../../../ui';
 import { readClarify } from '../../clarify';
+import { readOutreachData } from '../../tools/outreach';
 import type { ResultEnvelope, StepRun } from '../../types';
 import { Markdown } from '../Markdown';
 import type { ToolBlock } from '../threadStore';
@@ -62,6 +63,7 @@ import { ChatsCard, WeekCard } from './goalCards';
 import { MessagesCard, readMessages } from './MessagesCard';
 import { NeedsWayCard } from './NeedsWay';
 import { addPicked, type Picked, writeTo } from './next';
+import { OutreachCard } from './outreach/OutreachCard';
 import {
   closenessOf,
   FoundPeopleCard,
@@ -224,6 +226,10 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
       const found = readPeopleTable(d);
       if (found) return <FoundTableCard env={env} block={block} table={found} />;
       return readTable(d) ? <PeopleTableCard env={env} send={actions.send} /> : <Summary env={env} />;
+    }
+    case 'outreach': {
+      const data = readOutreachData(d);
+      return data ? <OutreachCard data={data} block={block} send={actions.send} /> : <Summary env={env} />;
     }
     case 'choices':
       return <Choices options={readChoices(d)} actions={actions} />;

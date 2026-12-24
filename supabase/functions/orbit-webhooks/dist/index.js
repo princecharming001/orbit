@@ -26,7 +26,9 @@ function toParam(v) {
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text2, params) => {
-    const rows = await sql.unsafe(text2, params.map(toParam));
+    const rows = await sql.unsafe(text2, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -49,14 +51,90 @@ var pgTypes = {
     parse: (x) => JSON.parse(x)
   }
 };
-function connectDb(url, max = 4) {
+var PG_ARRAYS = {
+  1e3: (x) => x === "t",
+  // boolean
+  1005: Number,
+  // smallint
+  1007: Number,
+  // integer
+  1009: (x) => x,
+  // text
+  1015: (x) => x,
+  // varchar
+  1016: (x) => x,
+  // bigint, as postgres.js gives one
+  1021: Number,
+  // real
+  1022: Number,
+  // double precision
+  1182: (x) => new Date(x),
+  // date
+  1185: (x) => new Date(x),
+  // timestamptz
+  1231: (x) => x,
+  // numeric, as postgres.js gives one
+  2951: (x) => x,
+  // uuid
+  3807: (x) => JSON.parse(x)
+  // jsonb
+};
+function parseArray(text2, item) {
+  let i = 0;
+  const read = () => {
+    const out = [];
+    i++;
+    while (i < text2.length) {
+      const c = text2[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ",") i++;
+      else if (c === "{") out.push(read());
+      else if (c === '"') {
+        let s = "";
+        for (i++; text2[i] !== '"'; i++) {
+          if (text2[i] === "\\") i++;
+          s += text2[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text2.length && text2[i] !== "," && text2[i] !== "}") i++;
+        const s = text2.slice(from, i);
+        out.push(s === "NULL" ? null : item(s));
+      }
+    }
+    return out;
+  };
+  i = Math.max(0, text2.indexOf("{"));
+  return text2.includes("{") ? read() : [];
+}
+var arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x) => String(x),
+      parse: (x) => parseArray(x, item)
+    }
+  ])
+);
+var BEHIND_IDLE_SEC = 30;
+function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const pooled = new URL(url).port === "6543";
   const sql = postgres(url, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {
     }
@@ -144,27 +222,56 @@ var silentLogger = { log: async () => {
 } };
 
 // supabase/functions/_shared/secrets.ts
+var asks = /* @__PURE__ */ new WeakMap();
+function readSecret(db2, kind, name) {
+  return new Promise((done) => {
+    const waiting = asks.get(db2);
+    if (waiting) {
+      waiting.push({ kind, name, done });
+      return;
+    }
+    const batch = [{ kind, name, done }];
+    asks.set(db2, batch);
+    queueMicrotask(async () => {
+      asks.delete(db2);
+      for (const k of ["vault", "provider"]) {
+        const mine = batch.filter((a) => a.kind === k);
+        if (!mine.length) continue;
+        void readNames(db2, k, [...new Set(mine.map((a) => a.name))]).then((got) => {
+          for (const a of mine) a.done(got.get(a.name));
+        });
+      }
+    });
+  });
+}
+async function readNames(db2, kind, names) {
+  const fn = kind === "vault" ? "orbit.secret" : "public.orbit_secret";
+  const read = async (some) => {
+    const rows = await db2.query(
+      `select n, ${fn}(n) as v from unnest($1::text[]) as n`,
+      [some]
+    );
+    return rows.flatMap((r) => r.v ? [[r.n, r.v]] : []);
+  };
+  try {
+    return new Map(await read(names));
+  } catch {
+    if (names.length === 1) return /* @__PURE__ */ new Map();
+    const each = await Promise.all(names.map((n) => read([n]).catch(() => [])));
+    return new Map(each.flat());
+  }
+}
 async function resolveSecret(env2, db2, envName, vaultName) {
   const fromEnv = env2(envName);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select orbit.secret(${vaultName}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "vault", vaultName);
 }
 async function providerSecret(env2, db2, name) {
   const fromEnv = env2(name);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select public.orbit_secret(${name}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "provider", name);
 }
 
 // packages/core/src/resume/schools.ts
@@ -263,6 +370,24 @@ function looksLikeSchool(name) {
   return false;
 }
 
+// packages/core/src/util/memo.ts
+function remembered(fn, max = 12e3) {
+  let now = /* @__PURE__ */ new Map();
+  let before = /* @__PURE__ */ new Map();
+  return (text2) => {
+    let v = now.get(text2);
+    if (v !== void 0) return v;
+    v = before.get(text2);
+    if (v === void 0) v = fn(text2);
+    if (now.size >= max) {
+      before = now;
+      now = /* @__PURE__ */ new Map();
+    }
+    now.set(text2, v);
+    return v;
+  };
+}
+
 // packages/core/src/text/normalize.ts
 var HONORIFICS = /* @__PURE__ */ new Set(["dr", "mr", "mrs", "ms", "mx", "prof", "professor", "sir"]);
 var CREDENTIALS = /* @__PURE__ */ new Set([
@@ -337,6 +462,7 @@ var LATIN_LETTERS = {
   ſ: "s"
 };
 function stripDiacritics(s) {
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
   return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
 }
 function normalizeEmail(raw) {
@@ -752,7 +878,9 @@ function companyKeyOf(text2) {
   return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
 }
 function companyIdentity(raw) {
-  if (!raw) return { key: "" };
+  return raw ? { ...identityOf(raw) } : { key: "" };
+}
+var identityOf = remembered((raw) => {
   const core = stripDiacritics(companyCore(raw)).toLowerCase();
   const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
   if (site) {
@@ -765,9 +893,9 @@ function companyIdentity(raw) {
   const key2 = companyKeyOf(core) || companyKeyOf(raw);
   const ai = / ai$/.exec(key2);
   return { key: key2, ...ai && ai.index > 0 ? { withoutAi: key2.slice(0, ai.index) } : {} };
-}
+});
 function normalizeCompany(raw) {
-  return companyIdentity(raw).key;
+  return raw ? identityOf(raw).key : "";
 }
 var joinable = (k) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);
 function companyKeyAlternatives(id) {
@@ -5074,6 +5202,44 @@ var FUNCTION_SEARCH_TITLE = {
   vc: "Venture Capital Investor",
   ops: "Operations Associate"
 };
+var PHRASES = [
+  [/\bsr\b\.?/g, "senior"],
+  [/\bjr\b\.?/g, "junior"],
+  [/\b(swe|sde)\b/g, "software engineer"],
+  [/\bapm\b/g, "associate product manager"],
+  [/\btpm\b/g, "technical program manager"],
+  [/\bpm\b/g, "product manager"],
+  [/\bib\b/g, "investment banking"],
+  [/\bsvp\b/g, "senior vice president"],
+  [/\bevp\b/g, "executive vice president"],
+  [/\bvp\b/g, "vice president"],
+  [/\bmd\b/g, "managing director"],
+  [/\bmgr\b\.?/g, "manager"],
+  [/\bengr?\b\.?/g, "engineer"],
+  [/\bassoc\b\.?/g, "associate"],
+  [/\bmktg\b|\bmkt\b/g, "marketing"],
+  [/\bbiz ?dev\b|\bbd\b/g, "business development"],
+  [/\bm&a\b/g, "mergers acquisitions"],
+  [/\bfp&a\b/g, "financial planning analysis"],
+  [/\bs&t\b/g, "sales trading"],
+  [/\bpe\b/g, "private equity"],
+  [/\bvc\b/g, "venture capital"],
+  [/\bhr\b/g, "people"],
+  [/\bceo\b/g, "chief executive officer"],
+  [/\bcto\b/g, "chief technology officer"],
+  [/\bcoo\b/g, "chief operating officer"],
+  [/\bcfo\b/g, "chief financial officer"],
+  [/\bcpo\b/g, "chief product officer"],
+  [/\bcmo\b/g, "chief marketing officer"],
+  [/\bco-?founder\b/g, "founder"],
+  [/\bfull[- ]?stack\b/g, "fullstack"],
+  [/\bfront[- ]?end\b/g, "frontend"],
+  [/\bback[- ]?end\b/g, "backend"],
+  [/\bmachine learning\b/g, "ml"],
+  [/\bartificial intelligence\b/g, "ai"],
+  [/\buser experience\b/g, "ux"],
+  [/\bnew grad(uate)?\b/g, "entry"]
+];
 var WORD_FORM = {
   engineering: "engineer",
   engineers: "engineer",
@@ -5115,6 +5281,82 @@ var WORD_FORM = {
   technical: "technology",
   sales: "sales"
 };
+var LEVEL_WORDS = /* @__PURE__ */ new Set([
+  "intern",
+  "summer",
+  "coop",
+  "co",
+  "op",
+  "junior",
+  "senior",
+  "staff",
+  "principal",
+  "lead",
+  "head",
+  "chief",
+  "vice",
+  "president",
+  "director",
+  "managing",
+  "executive",
+  "entry",
+  "level",
+  "incoming",
+  "aspiring",
+  "founder",
+  "owner",
+  "partner",
+  "officer",
+  "apprentice",
+  "trainee"
+]);
+var GENERIC = /* @__PURE__ */ new Set([
+  "analyst",
+  "associate",
+  "manager",
+  "engineer",
+  "consultant",
+  "specialist",
+  "member",
+  "representative",
+  "coordinator",
+  "assistant",
+  "scientist",
+  "developer",
+  "advisor",
+  "fellow",
+  "generalist"
+]);
+var STOP = /* @__PURE__ */ new Set([
+  "a",
+  "an",
+  "and",
+  "at",
+  "for",
+  "in",
+  "of",
+  "on",
+  "the",
+  "to",
+  "with",
+  "team",
+  "group",
+  "global",
+  "i",
+  "ii",
+  "iii",
+  "iv",
+  "v",
+  "l1",
+  "l2",
+  "l3",
+  "l4",
+  "l5",
+  "l6",
+  "l7",
+  "l8",
+  "l9"
+]);
 var NEAR = {
   ml: ["ai", "data"],
   ai: ["ml"],
@@ -5132,6 +5374,104 @@ var NEAR = {
   strategy: ["consultant", "operations"],
   operations: ["strategy"]
 };
+function normalizeTitle(title) {
+  return title ? plainTitle(title) : "";
+}
+var plainTitle = remembered((title) => {
+  let s = ` ${stripDiacritics(title).toLowerCase()} `;
+  s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  for (const [re, to] of PHRASES) s = s.replace(re, ` ${to} `);
+  return s.replace(/[^a-z0-9&+#\s]/g, " ").replace(/\s+/g, " ").trim();
+});
+function wordForm(w) {
+  const f = WORD_FORM[w];
+  if (f) return f;
+  if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us")) return w.slice(0, -1);
+  return w;
+}
+var wordsOf = remembered((title) => {
+  const out = [];
+  for (const raw of normalizeTitle(title).split(" ")) {
+    if (!raw || STOP.has(raw) || /^\d+$/.test(raw)) continue;
+    const w = wordForm(raw);
+    if (LEVEL_WORDS.has(w) || STOP.has(w)) continue;
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+});
+var functionsOf = remembered((title) => {
+  const out = /* @__PURE__ */ new Set();
+  const t = `${title} ${normalizeTitle(title)}`;
+  for (const [code, re] of Object.entries(FUNCTION_TITLE)) if (re.test(t)) out.add(code);
+  return out;
+});
+var weight = (w) => GENERIC.has(w) ? 0.5 : 1;
+function wordMatch(w, others) {
+  let best = 0;
+  for (const o of others) {
+    if (o === w) return 1;
+    if (NEAR[w]?.includes(o) || NEAR[o]?.includes(w)) best = Math.max(best, 0.7);
+    else if (w.length >= 5 && o.length >= 5) {
+      const jw = jaroWinkler(w, o);
+      if (jw >= 0.94) best = Math.max(best, 0.85 * jw);
+    }
+  }
+  return best;
+}
+function wordOverlap(a, b) {
+  if (!a.length || !b.length) return 0;
+  let num2 = 0;
+  let den = 0;
+  for (const w of a) {
+    num2 += weight(w) * wordMatch(w, b);
+    den += weight(w);
+  }
+  for (const w of b) {
+    num2 += weight(w) * wordMatch(w, a);
+    den += weight(w);
+  }
+  return den ? num2 / den : 0;
+}
+var alike = remembered((pair) => {
+  const cut = pair.indexOf("\0");
+  const a = pair.slice(0, cut);
+  const b = pair.slice(cut + 1);
+  const A = wordsOf(a);
+  const B = wordsOf(b);
+  let s = wordOverlap(A, B);
+  const fa = functionsOf(a);
+  const fb = functionsOf(b);
+  if (fa.size && fb.size) {
+    const shared = [...fa].some((f) => fb.has(f));
+    s = shared ? 0.5 + 0.5 * s : s * 0.6;
+  }
+  return Math.round(Math.max(0, Math.min(1, s)) * 1e3) / 1e3;
+}, 4e4);
+function withoutLadder(t) {
+  return t.replace(/\s+\b(i{1,3}|iv|v|[1-5]|l[1-9])\s*$/i, "").trim();
+}
+var levelOf = remembered((title) => {
+  const t = ` ${withoutLadder(normalizeTitle(title))} `;
+  if (!t.trim()) return null;
+  if (/\b(intern|internship|summer analyst|summer associate|co ?op|student|undergraduate|incoming|aspiring|candidate|trainee)\b/.test(
+    t
+  ))
+    return "student";
+  if (/\bchief of staff\b/.test(t)) return "senior";
+  if (/\bvice president\b/.test(t)) return "vp";
+  if (/\b(chief|founder|owner|president|managing director|general partner|managing partner|partner|executive director)\b/.test(
+    t
+  ))
+    return "exec";
+  if (/\b(director|head of|head)\b/.test(t)) return "director";
+  if (/\b(principal|staff|tech lead|team lead|lead|engineering manager|general manager|senior manager|people manager|manager of)\b/.test(
+    t
+  ))
+    return "lead";
+  if (/\b(senior|engagement manager)\b/.test(t)) return "senior";
+  if (/\b(junior|associate|analyst|entry|apprentice|fellow|assistant|graduate)\b/.test(t)) return "entry";
+  return "mid";
+});
 for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
   Object.setPrototypeOf(table, null);
 
@@ -5154,7 +5494,7 @@ var ROLES = [
   [/\bpartners?\b/, "Partner"]
 ];
 var ROLE_RE = new Map(ROLES.map(([re, title]) => [title, re]));
-var STOP = new Set(
+var STOP2 = new Set(
   `about above after again alumni also anyone anything area areas around because been being best better between both
   career careers company companies could currently doing each early especially even ever every everyone field fields
   folks from have help hope into just know learn like love maybe meet meeting more most much people person really
@@ -5320,6 +5660,9 @@ var FILLER = new Set(
     "|"
   )
 );
+
+// packages/core/src/util/ids.ts
+var QUARTER = 15 * 6e4;
 
 // packages/core/src/suggestions/calendar.ts
 var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
@@ -5511,6 +5854,7 @@ function messageHash(m) {
   }
   return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
+var PAST_SAFE_FRESH_MS = 15 * 6e4;
 
 // packages/core/src/text/schoolGroups.ts
 var SCHOOL_GROUPS = [
@@ -6087,6 +6431,14 @@ function iso2(v) {
   const d = v instanceof Date ? v : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
+function rowsJson(rows) {
+  return JSON.stringify(
+    rows,
+    (_k, v) => typeof v === "string" ? utf8.decode(utf8Bytes.encode(v)).replaceAll("\0", "") : v
+  );
+}
+var utf8Bytes = new TextEncoder();
+var utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 async function loadSelf(db2, userId) {
   const [u2] = await db2.sql`
     select email, full_name, first_name, last_name, school, current_city, timezone, settings
@@ -6605,7 +6957,7 @@ async function wroteSince(db2, userId, personId, since) {
                       and (c.data->>'lastInboundAt') is not null
                       and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
         or exists (select 1 from orbit.threads t
-                    where t.user_id = ${userId}::uuid and ${personId}::uuid = any(t.participant_person_ids)
+                    where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
                       and coalesce(t.participant_count, 2) <= 2
                       and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
   return !!r?.wrote;
@@ -6693,15 +7045,17 @@ async function zoomWebhook(db2, secret, raw, headers, now) {
 // supabase/functions/_shared/slots/slots.ts
 var STATE_TTL_MS = 10 * 6e4;
 async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
-  const [c] = await db2.sql`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
   await db2.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db2.sql`
+    with was as (
+      select id, stage from orbit.chats
+       where id = ${chatId}::uuid and user_id = ${userId}::uuid and stage <> ${to} for update),
+    moved as (
+      update orbit.chats c set stage = ${to}, stage_entered_at = ${now}::timestamptz
+        from was where c.id = was.id
+      returning c.id, was.stage as was)
     insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
+    select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz
+      from moved`;
 }
 
 // packages/core/src/ownWords.ts
@@ -8705,6 +9059,8 @@ var KIND_QUEUE = {
   "sync.x": "orbit_sync",
   "social.words": "orbit_sync",
   "cadence.user": "orbit_cadence",
+  // the safety net of something a press started behind its answer (actions.ts)
+  "action.run": "orbit_cadence",
   "funnel.reply": "orbit_classify",
   "outcomes.roll": "orbit_cadence",
   "voice.card": "orbit_cadence",
@@ -9275,7 +9631,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     for (const [table, column] of MOVED_LISTS) {
       const rows = await tx.query(
         `select id, ($3::uuid = any(${column})) as both from orbit.${table}
-          where user_id = $1::uuid and $2::uuid = any(${column})`,
+          where user_id = $1::uuid and ${column} @> array[$2::uuid]`,
         p
       );
       moved(
@@ -9290,22 +9646,22 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
          cc_person_ids = ${dedupeArray("cc_person_ids")}
-       where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
+       where user_id = $1::uuid and (to_person_ids @> array[$2::uuid] or cc_person_ids @> array[$2::uuid])`,
       p
     );
     await tx.query(
       `update orbit.threads set participant_person_ids = ${dedupeArray("participant_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
+        where user_id = $1::uuid and participant_person_ids @> array[$2::uuid]`,
       p
     );
     await tx.query(
       `update orbit.calendar_events set attendee_person_ids = ${dedupeArray("attendee_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
+        where user_id = $1::uuid and attendee_person_ids @> array[$2::uuid]`,
       p
     );
     await tx.query(
       `update orbit.notes set person_ids = ${dedupeArray("person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(person_ids)`,
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p
     );
     for (const table of [
@@ -9484,25 +9840,30 @@ async function moveSocialRows(tx, p) {
 }
 
 // supabase/functions/_shared/ingest/gmail.ts
-async function recountThread(db2, threadId, self) {
+var recountThread = (db2, threadId, self) => recountThreads(db2, [threadId], self);
+async function recountThreads(db2, threadIds, self) {
+  if (!threadIds.length) return;
   await db2.sql`
     update orbit.threads t set
       message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
       participant_person_ids = coalesce(s.pids, '{}'),
       participant_count = greatest(coalesce(s.pc, 0), cardinality(coalesce(s.pids, '{}')))
     from (
-      select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
-             (array_agg(m.direction order by m.sent_at desc))[1] as dir,
+      select i.id, c.*,
              (select array_agg(distinct x) from orbit.messages m2,
                      unnest(array[m2.from_person_id] || m2.to_person_ids || m2.cc_person_ids) x
-               where m2.thread_id = ${threadId}::uuid and x is not null and x <> ${self.selfId}::uuid) as pids,
+               where m2.thread_id = i.id and x is not null and x <> ${self.selfId}::uuid) as pids,
              (select count(distinct a)::int from orbit.messages m3,
                      unnest(array[m3.from_addr] || m3.to_addrs || m3.cc_addrs) a
-               where m3.thread_id = ${threadId}::uuid and a is not null
+               where m3.thread_id = i.id and a is not null
                  and not (a = any(${[...self.emails]}::text[]))) as pc
-        from orbit.messages m where m.thread_id = ${threadId}::uuid
+        from unnest(${threadIds}::uuid[]) i(id)
+       cross join lateral (
+         select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
+                (array_agg(m.direction order by m.sent_at desc))[1] as dir
+           from orbit.messages m where m.thread_id = i.id) c
     ) s
-    where t.id = ${threadId}::uuid`;
+    where t.id = s.id`;
 }
 
 // supabase/functions/_shared/ingest/linkedin.ts
@@ -9648,18 +10009,31 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
     returning id`;
   const threadId = thread.id;
   const out = { threadId, inbound: [], inserted: 0, personIds: otherIds };
-  for (const { m, text: text2, sentAt, own, from } of fresh) {
-    const to = own ? otherIds : [];
-    const [row] = await db2.sql`
-      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
-                                  sent_at, snippet, body_text)
-      values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${m.id}, ${own ? "out" : "in"}, ${from}::uuid,
-              ${to}::uuid[], ${sentAt}::timestamptz, ${text2.slice(0, 200)}, ${text2})
-      on conflict (user_id, provider, external_id) do nothing
-      returning id`;
-    if (!row) continue;
+  const stored = new Map(
+    fresh.length ? (await db2.sql`
+            insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id,
+                                        to_person_ids, sent_at, snippet, body_text)
+            select ${userId}::uuid, ${threadId}::uuid, 'linkedin', r.id, case when r.own then 'out' else 'in' end,
+                   r.from_id, case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end, r.at, r.snippet, r.body
+              from jsonb_to_recordset(${rowsJson(
+      fresh.map(({ m, text: text2, sentAt, own, from }) => ({
+        id: m.id,
+        own,
+        from_id: from,
+        at: sentAt,
+        snippet: text2.slice(0, 200),
+        body: text2
+      }))
+    )}::jsonb) as r(id text, own boolean, from_id uuid, at timestamptz, snippet text, body text)
+            on conflict (user_id, provider, external_id) do nothing
+            returning id, external_id`).map((r) => [r.external_id, r.id]) : []
+  );
+  for (const { m, sentAt, own } of fresh) {
+    const id = stored.get(m.id);
+    if (!id) continue;
+    stored.delete(m.id);
     out.inserted++;
-    if (!own) out.inbound.push({ id: row.id, externalId: m.id, sentAt });
+    if (!own) out.inbound.push({ id, externalId: m.id, sentAt });
   }
   await recountThread(db2, threadId, self);
   if (otherIds.length)
@@ -9717,10 +10091,10 @@ async function listAfterExchange(db2, userId, ids) {
         and ($2::uuid[] is null or p.id = any($2::uuid[]))
         and ((exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
               and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
-                            and p.id = any(m.to_person_ids)))
-          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
+                            and m.to_person_ids @> array[p.id]))
+          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and e.attendee_person_ids @> array[p.id])
           or exists (select 1 from orbit.chats c where c.user_id = $1::uuid and c.person_id = p.id)
-          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and p.id = any(n.person_ids)))
+          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and n.person_ids @> array[p.id]))
       returning p.id`,
     [userId, ids ?? null]
   );
@@ -10191,14 +10565,16 @@ async function ensureChat(db2, userId, personId, goalId, now, o = {}) {
      order by created_at limit 1`;
   if (c) return c.id;
   const [row] = await db2.sql`
-    insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
-    values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
-            ${{ source: o.source ?? "recommendation", goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
-    returning id`;
-  await db2.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${row.id}::uuid, null, 'identified', 'applied', 'user', ${o.reason ?? "added from sourcing"},
-            ${now}::timestamptz)`;
+    with made as (
+      insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
+      values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
+              ${{ source: o.source ?? "recommendation", goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+      returning id),
+    logged as (
+      insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+      select ${userId}::uuid, made.id, null, 'identified', 'applied', 'user', ${o.reason ?? "added from sourcing"},
+             ${now}::timestamptz from made)
+    select id from made`;
   return row.id;
 }
 
@@ -10383,7 +10759,7 @@ async function stripeEvent(db2, event) {
 function makeWebhookHandler(deps) {
   const log = deps.log ?? silentLogger;
   return async (req) => {
-    const started = Date.now();
+    const started2 = Date.now();
     const rid = requestId(req);
     const url = new URL(req.url);
     const path = url.pathname.replace(/^.*\/orbit-webhooks(?=\/|$)/, "") || "/";
@@ -10462,7 +10838,7 @@ function makeWebhookHandler(deps) {
       route: path,
       request_id: rid,
       status: res.status,
-      duration_ms: Date.now() - started,
+      duration_ms: Date.now() - started2,
       userId
     });
     return res;

@@ -33,6 +33,7 @@ import {
   newId,
   nextPaceMorning,
   normalizeEmail,
+  OVER_CAPS,
   PACING_ENABLED,
   paceDay,
   pacedApprovalHolds,
@@ -49,7 +50,6 @@ import {
 import { outboundIn, sentAround, threadsWith } from '../db/reads';
 import { addTouchpoint, audit, feedback, notify, recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
-import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/connectorsMock';
 import {
   canSendWith,
   currentGoogleToken,
@@ -59,10 +59,22 @@ import {
   gmailSend,
   messageIdTokens,
 } from '../integrations/google';
+import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { keepFollowUpAfterRequest } from './afterAccept';
+import {
+  type ApprovalJob,
+  type Approving,
+  approvalJobs,
+  forgetApproving,
+  heldElsewhere,
+  holdApproval,
+  keepApproving,
+  keptApprovals,
+} from './approving';
 import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequest';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
+import { keepWords } from './draftLater';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
 import { lateNotice } from './lateNotice';
@@ -78,6 +90,7 @@ import {
 } from './linkedinSendWords';
 import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
+import { newsSoon } from './newsSoon';
 import { nextSlotAfter } from './sendSpread';
 import { evaluateTrigger, recordAlreadyDone } from './stages';
 import { personZone } from './timezone';
@@ -189,24 +202,24 @@ async function declineWindowPassed(chat: CoffeeChat, now: Date): Promise<boolean
  * Whether a message may go at `now`. A refusal that only means "not today" (`daily_cap`) or "not yet" (`cooldown`,
  * with `retryAt`) carries a code, so the caller can offer the next time it can go instead of a no.
  */
-/** The day's limit for a channel: the provider's own (the cap table). */
-export function dailyCapFor(channel: OutboundMessage['channel']): number {
+/** The day's limit for a channel: the provider's own (the cap table), or the most a press past the safe amount sends. */
+export function dailyCapFor(channel: OutboundMessage['channel'], pastSafe = false): number {
+  if (pastSafe) return channel === 'linkedin' ? OVER_CAPS.linkedinPerDay : OVER_CAPS.gmailPerDay;
   return channel === 'linkedin' ? SEND_CAPS.linkedinPerDay : SEND_CAPS.gmailPerDay;
 }
 
 /**
  * How many more messages on this channel fit in the student's day, counted the way `checkSendAllowed` counts them
- * (everything sent or on its way today).
+ * (everything sent or on its way today). `pastSafe`: against OVER_CAPS and the last 24 hours, so two presses around
+ * midnight never double it.
  */
 export async function roomToday(
   userId: string,
   channel: OutboundMessage['channel'],
   now = new Date(),
+  opts: { pastSafe?: boolean } = {},
 ): Promise<number> {
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(dayStart);
-  dayEnd.setDate(dayEnd.getDate() + 1);
+  const { dayStart, dayEnd } = countedDay(now, opts.pastSafe);
   const used = (await committedAround(userId, dayStart, dayEnd)).filter((o) => {
     const at = committedAt(o);
     return (
@@ -217,7 +230,18 @@ export async function roomToday(
       new Date(at) < dayEnd
     );
   }).length;
-  return Math.max(0, dailyCapFor(channel) - used);
+  return Math.max(0, dailyCapFor(channel, opts.pastSafe) - used);
+}
+
+/** The sends a limit counts: the student's day, or for a press past the safe amount the 24 hours before it. */
+function countedDay(now: Date, pastSafe = false): { dayStart: Date; dayEnd: Date } {
+  if (pastSafe)
+    return { dayStart: new Date(now.getTime() - 24 * HOUR), dayEnd: new Date(now.getTime() + 5 * 60_000) };
+  const dayStart = new Date(now);
+  dayStart.setHours(0, 0, 0, 0);
+  const dayEnd = new Date(dayStart);
+  dayEnd.setDate(dayEnd.getDate() + 1);
+  return { dayStart, dayEnd };
 }
 
 export interface SendAllowed {
@@ -239,16 +263,13 @@ export async function checkSendAllowed(
     goalId?: string;
     /** they accepted the connection request this message follows, then: the accept answers the request */
     acceptedAt?: string;
+    /** the student chose, on this press, to go past the safe daily amount: lifts that number and nothing else */
+    pastSafe?: boolean;
   } = {},
 ): Promise<SendAllowed> {
   const settings = await db.settings.get(userId);
   const person = await db.people.get(personId);
   if (!person || person.hiddenAt) return { allowed: false, reason: 'This person is hidden.' };
-  // the day the message goes, in the student's own time: a send planned for Thursday counts against Thursday alone
-  const dayStart = new Date(now);
-  dayStart.setHours(0, 0, 0, 0);
-  const dayEnd = new Date(dayStart);
-  dayEnd.setDate(dayEnd.getDate() + 1);
   // a sales goal's first touches by email have their own, larger day (the cap table, plan 29 §B2.1)
   const salesFirstTouch =
     channel === 'gmail' &&
@@ -262,6 +283,10 @@ export async function checkSendAllowed(
           .map((g) => g.id),
       )
     : undefined;
+  // the sales limit is never lifted
+  const past = !!opts.pastSafe && !salesGoalIds;
+  // the day the message goes, in the student's own time: a send planned for Thursday counts against Thursday alone
+  const { dayStart, dayEnd } = countedDay(now, past);
   const sentToday = (await committedAround(userId, dayStart, dayEnd)).filter((o) => {
     const at = committedAt(o);
     if (o.id === opts.excludeMessageId || !COMMITTED.includes(o.status) || o.channel !== channel || !at)
@@ -272,22 +297,26 @@ export async function checkSendAllowed(
   // the cap table, or (with pacing on) the student's own lower limit, which only pacing's controls set
   const cap = salesGoalIds
     ? SEND_CAPS.gmailSalesFirstTouchesPerDay
-    : channel === 'linkedin'
-      ? Math.min(
-          (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
-          SEND_CAPS.linkedinPerDay,
-        )
-      : Math.min(
-          (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
-          SEND_CAPS.gmailPerDay,
-        );
+    : past
+      ? dailyCapFor(channel, true)
+      : channel === 'linkedin'
+        ? Math.min(
+            (PACING_ENABLED && settings?.dailySendCapLinkedin) || SEND_CAPS.linkedinPerDay,
+            SEND_CAPS.linkedinPerDay,
+          )
+        : Math.min(
+            (PACING_ENABLED && settings?.dailySendCapGmail) || SEND_CAPS.gmailPerDay,
+            SEND_CAPS.gmailPerDay,
+          );
   if (sentToday >= cap)
     return {
       allowed: false,
       code: 'daily_cap',
       reason: salesGoalIds
         ? `Daily limit reached: ${cap} first sales emails today. It resets at midnight.`
-        : `Daily limit reached: ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} today. It resets at midnight.`,
+        : past
+          ? `Orbit sends at most ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} in 24 hours.`
+          : `Daily limit reached: ${cap} ${channel === 'linkedin' ? 'LinkedIn messages' : 'emails'} today. It resets at midnight.`,
     };
   const chat = await chatFor(personId, kind, opts.chatId);
   if (
@@ -718,7 +747,11 @@ async function approveOnServer(
   write?: DraftWrite,
   /** `sendAt` is a time the student picked themselves (Schedule send) */
   pickedTime = false,
-): Promise<ApproveResult | undefined> {
+  /** the student chose, on this press, to go past the safe daily amount: never with a `sendAt` */
+  pastSafe = false,
+  /** the student took it back while this was on its way: the answer is not written over their draft */
+  wanted: () => boolean = () => true,
+): Promise<(ApproveResult & { network?: boolean }) | undefined> {
   const sync = await import('./serverSync');
   // a draft made in this browser goes up first
   await sync.flushQueue().catch(() => undefined);
@@ -738,25 +771,272 @@ async function approveOnServer(
     ...(sendAt && pickedTime ? { pickedTime: true } : {}),
     ...(confirm ? { confirm: true } : {}),
     ...(write ? { write } : {}),
+    ...(pastSafe && !sendAt ? { pastSafe: true } : {}),
   });
   if (!r.ok) {
     // a draft the server never had, with nothing to say who it is for: this browser sends it as before
     if (r.code === 'not_found' && !write) return undefined;
-    return { ok: false, error: emailWriteError(r.code, r.message) };
+    return {
+      ok: false,
+      error: emailWriteError(r.code, r.message),
+      ...(r.reason === 'network' ? { network: true } : {}),
+    };
   }
+  if (!wanted()) return { ok: true, status: 'scheduled', sendAt: r.value.draft.sendAt ?? '' };
   await sync.keepServerDraft(r.value.draft, user.id);
   await audit(user.id, 'message.approved', {
     objectTable: 'outbound',
     objectId: msg.id,
     metadata: { channel: msg.channel, kind: msg.kind, sendAt: r.value.draft.sendAt, server: true },
   });
+  // handed to Gmail behind the server's answer (`pending`), or waiting for its time: how it ends comes with the pull
+  newsSoon();
   if (r.value.draft.status === 'sent') return { ok: true, status: 'sent' };
   // a LinkedIn message goes on the tap or not at all: what stopped it, in words
   if (confirm) return { ok: false, error: linkedinSendError(r.value.draft.error, body.length) };
+  // an email to go now that came back held or refused did not go, and says why
+  if (!sendAt && ['draft', 'failed', 'cancelled'].includes(r.value.draft.status))
+    return {
+      ok: false,
+      error: emailHeldError(r.value.draft.error),
+      ...(r.value.draft.error === 'gmail_daily_cap' ? { code: 'daily_cap' as const } : {}),
+    };
   return { ok: true, status: 'scheduled', sendAt: r.value.draft.sendAt ?? new Date().toISOString() };
 }
 
+/** The toast key a send's countdown, its "Sent" and its "did not go" share, so each takes the last one's place. */
+export const sendAbout = (draftId: string) => `send:${draftId}`;
+
+/** Between tries when the server could not be reached: asking twice is safe, it approves a draft once. */
+const AGAIN_AFTER_MS = [1500, 4000];
+let againAfter: readonly number[] = AGAIN_AFTER_MS;
+/** Unit-test hook: no waiting between tries. */
+export function setSendRetryForTests(ms: readonly number[] | undefined): void {
+  againAfter = ms ?? AGAIN_AFTER_MS;
+}
+const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * The page's Send on an account's email: the row reads as approved with its undo window the moment every check here has
+ * passed, and the approval goes to the server behind it. A refusal puts the draft back as it was, with the reason in
+ * the countdown's place. `Approving` is kept until the server has answered, for a tab closed in the middle.
+ */
+async function approveEmailBehind(user: User, a: Approving, now: Date): Promise<ApproveResult> {
+  const sendAt = a.sendAt ?? new Date(now.getTime() + a.undoMs).toISOString();
+  await keepApproving(a);
+  const claimed = await transition(a.id, ['draft', 'failed', 'cancelled'], {
+    status: 'approved',
+    bodyFinal: a.body,
+    ...(a.subject !== undefined ? { subject: a.subject } : {}),
+    approvedAt: now.toISOString(),
+    sendAt,
+    error: undefined,
+    ...(a.sendAt ? { pickedTime: true } : {}),
+  });
+  if (!claimed) {
+    await forgetApproving(a);
+    return { ok: false, error: alreadyText((await db.outbound.get(a.id))?.status) };
+  }
+  void carryApproval(user, a);
+  return { ok: true, status: 'scheduled', sendAt };
+}
+
+/** One approval taken to the server, after any earlier one of the same draft (undone and sent again) is over. */
+function carryApproval(user: User, a: Approving): Promise<void> {
+  const before = approvalJobs.get(a.id)?.done;
+  const job: ApprovalJob = { undone: a.step === 'cancel', landed: false, done: Promise.resolve() };
+  approvalJobs.set(a.id, job);
+  const last = () => approvalJobs.get(a.id) === job;
+  const work = async () => {
+    // taken back before the server heard of it: there is nothing to stop
+    if (job.undone && a.step === 'approve') return void (last() && (await forgetApproving(a)));
+    let r: Awaited<ReturnType<typeof approveOnServer>>;
+    if (a.step === 'approve') {
+      for (let i = 0; ; i++) {
+        r = await toServer().catch((e: unknown) => ({
+          ok: false as const,
+          error: e instanceof Error && e.message.length < 160 ? e.message : 'That did not work. Try again.',
+        }));
+        if (!r || r.ok || !('network' in r && r.network) || job.undone || i >= againAfter.length) break;
+        await pause(againAfter[i]!);
+      }
+      job.landed = true;
+    }
+    if (job.undone) return stopOnServer(user, a, last);
+    await forgetApproving(a);
+    if (r?.ok) return;
+    const error = r ? r.error : emailWriteError('not_found', '');
+    const back = await transition(a.id, ['approved'], {
+      status: a.was.status,
+      bodyFinal: a.typed,
+      approvedAt: a.was.approvedAt,
+      // on the draft too, for the page it is open on
+      error,
+      sendAt: undefined,
+      pickedTime: undefined,
+    });
+    if (back)
+      lateNotice({
+        text: `Your email to ${a.who} did not go. ${error}`,
+        tone: 'bad',
+        about: sendAbout(a.id),
+        link: { label: 'Open the draft', to: `/inbox?person=${encodeURIComponent(a.personId)}` },
+      });
+  };
+  job.done = (async () => {
+    await before?.catch(() => undefined);
+    await holdApproval(a.id, work);
+  })()
+    .catch((e) => console.warn('[orbit send] approval', e))
+    .finally(() => {
+      job.landed = true;
+      if (last()) approvalJobs.delete(a.id);
+    });
+  return job.done;
+
+  async function toServer() {
+    const sync = await import('./serverSync');
+    // an email the student wrote in this browser: the server keeps it under the same uuid with this tap, and its copy
+    // comes back onto this same row; someone added here goes up first, so the server knows who it is for
+    if (a.serverId !== a.id) {
+      await sync.rememberAlias(a.serverId, a.id);
+      await sync.pushOutbox().catch(() => undefined);
+    }
+    const msg = await db.outbound.get(a.id);
+    if (!msg || job.undone) return undefined;
+    return approveOnServer(
+      user,
+      msg,
+      a.serverId,
+      a.body,
+      a.subject,
+      a.undoMs,
+      a.sendAt ? new Date(a.sendAt) : undefined,
+      false,
+      a.write,
+      !!a.sendAt,
+      false,
+      () => !job.undone,
+    );
+  }
+}
+
+/**
+ * Take an approved email back on the server, behind an Undo the page has already shown. `last`: whether the student has
+ * not sent it again since. An Undo that came too late, or never reached the server, is said: it is the one thing here
+ * that must not be silent.
+ */
+async function stopOnServer(
+  user: User,
+  a: Pick<Approving, 'id' | 'userId' | 'serverId' | 'who' | 'personId'>,
+  last: () => boolean = () => true,
+): Promise<void> {
+  const sync = await import('./serverSync');
+  for (let i = 0; ; i++) {
+    const r = await callApi('/drafts/cancel', { draftId: a.serverId });
+    if (r.ok) {
+      if (last()) {
+        await forgetApproving(a);
+        await sync.keepServerDraft(r.value.draft, user.id);
+      }
+      await audit(user.id, 'message.undone', { objectTable: 'outbound', objectId: a.id });
+      return;
+    }
+    // the server never had it, so there is nothing to stop
+    if (r.code === 'not_found') return void (last() && (await forgetApproving(a)));
+    if (r.reason === 'network' && i < againAfter.length) {
+      await pause(againAfter[i]!);
+      continue;
+    }
+    const late = r.code === 'too_late';
+    // not reached: it is asked again at the next start (resumeApprovals)
+    if (late && last()) await forgetApproving(a);
+    lateNotice({
+      text: late
+        ? `Too late, your email to ${a.who} already went out.`
+        : `Orbit could not reach its server to stop your email to ${a.who}. Check your Gmail Sent folder.`,
+      tone: 'bad',
+      about: sendAbout(a.id),
+    });
+    void sync.pullNow(user.id).catch(() => undefined);
+    return;
+  }
+}
+
+/**
+ * At the app's start: emails whose approval was still on its way when Orbit closed. One pressed a moment ago (or
+ * scheduled for a time still ahead) is finished; an older one is never sent late on its own, it is stopped on the
+ * server and is a draft again with the reason. An Undo that never got through is carried out.
+ */
+export async function resumeApprovals(user: User, now = new Date()): Promise<void> {
+  if (!isServerUser(user.id)) return;
+  const kept = await keptApprovals(user.id);
+  if (!kept.length) return;
+  const sync = await import('./serverSync');
+  // what the server already knows comes first: one that went is recorded as sent, not asked about
+  await sync.pullNow(user.id).catch(() => undefined);
+  for (const a of kept) {
+    if (approvalJobs.has(a.id) || (await heldElsewhere(a.id).catch(() => false))) continue;
+    if (a.step === 'cancel') {
+      void carryApproval(user, a);
+      continue;
+    }
+    const row = await db.outbound.get(a.id);
+    if (row?.status !== 'approved') {
+      await forgetApproving(a);
+      continue;
+    }
+    const fresh = now.getTime() - Date.parse(a.at) < STALE_QUEUE_MS;
+    if (fresh || (a.sendAt && Date.parse(a.sendAt) - now.getTime() > SCHEDULE_MIN_LEAD_MS)) {
+      void carryApproval(user, a);
+      continue;
+    }
+    const r = await callApi('/drafts/cancel', { draftId: a.serverId });
+    if (!r.ok && r.reason === 'network') continue;
+    await forgetApproving(a);
+    if (!r.ok && r.code === 'too_late') {
+      await sync.pullNow(user.id).catch(() => undefined);
+      continue;
+    }
+    const error = 'Orbit was closed before this email went. Review it and send it again.';
+    const back = await transition(a.id, ['approved'], {
+      status: 'failed',
+      bodyFinal: a.typed,
+      sendAt: undefined,
+      pickedTime: undefined,
+      error,
+    });
+    if (back) lateNotice({ text: `Your email to ${a.who} did not go. ${error}`, tone: 'bad' });
+  }
+}
+
 export { linkedinSendError };
+
+/** Why an email the student sent did not go, from the server's reason. */
+export function emailHeldError(code: string | null | undefined): string {
+  if (code === 'email_invalid')
+    return 'The address Orbit had for them did not work. Add another on their page.';
+  if (code === 'no_email')
+    return 'Orbit has no email address for them yet. Add one on their page, then send.';
+  if (code === 'gmail_daily_cap') return linkedinSendError('email_daily_cap');
+  if (code === 'past_safe_expired') return 'This waited too long to go. Press Send again.';
+  if (code === 'gmail_unconfirmed')
+    return 'Gmail did not confirm the send. Check your Sent mail before sending again.';
+  if (code === 'attachment_missing') return 'A file attached to it is gone. Add it again, then send.';
+  if (code && EMAIL_SAYS_THE_SAME.has(code)) return linkedinSendError(code);
+  return 'Gmail did not take it just now. Try again in a moment.';
+}
+const EMAIL_SAYS_THE_SAME = new Set([
+  'do_not_contact',
+  'cold_pitch',
+  'hidden',
+  'minor',
+  'unanswered_limit',
+  'sensitive_category',
+  'replied',
+  'needs_input',
+  'sends_paused_tap',
+]);
 
 /** Why the server would not keep or send an email the student wrote, in words; its own message otherwise. */
 export function emailWriteError(code: string | undefined, message: string): string {
@@ -803,8 +1083,11 @@ async function sendLinkedInOnServer(
   /**
    * The page's Send: answered at once as sent once the row is claimed here, while the call to the server goes on
    * behind; a refusal then puts the draft back and is told through lateNotice. `who`: their first name, for that line.
+   * `checkLink`: whether LinkedIn is linked is not known here yet, so it is asked first, behind the page too.
    */
-  background?: { who: string; request?: boolean; askOnNoteLimit?: boolean },
+  background?: { who: string; request?: boolean; askOnNoteLimit?: boolean; checkLink?: boolean },
+  /** the student chose, on this press, to go past the safe daily amount */
+  pastSafe = false,
 ): Promise<ApproveResult> {
   const sync = await import('./serverSync');
   // made in this browser: the server learns of it now, and its copy comes back onto this same row
@@ -888,6 +1171,14 @@ async function sendLinkedInOnServer(
   return { ok: true, status: 'sent', ...(background.request ? { request: true } : {}) };
 
   async function toServer(): Promise<ApproveResult> {
+    if (background?.checkLink) {
+      const way = await linkedInSendWay(user, await db.people.get(msg.personId), msg.id, { now: true });
+      if (!way.inApp) {
+        await back();
+        const block = way.reason ?? 'unavailable';
+        return { ok: false, error: way.text || LINKEDIN_BLOCKS[block].text, linkedin: block };
+      }
+    }
     if (mine) {
       await sync.rememberAlias(serverId, msg.id);
       // someone added here (by hand, from a search) goes up first, so the server knows who the message is for
@@ -899,6 +1190,7 @@ async function sendLinkedInOnServer(
       body,
       confirm: true,
       ...(personId ? { write: { personId, kind: msg.kind, channel: 'linkedin' as const } } : {}),
+      ...(pastSafe ? { pastSafe: true } : {}),
     });
     if (!r.ok) {
       await back();
@@ -1187,8 +1479,15 @@ export async function approveAndSend(
     paced?: { clickedAt: Date };
     /** `scheduleAt` is a time the student picked themselves (Schedule send): email only */
     pickedTime?: boolean;
+    /**
+     * The student chose, on this press, to go past the safe daily amount (core OVER_CAPS). Only for a message that
+     * goes now; every other check holds. Nothing in the background, and no chat tool, ever sets it.
+     */
+    pastSafe?: boolean;
   } = {},
 ): Promise<ApproveResult> {
+  // what the student sends is what they read: nothing the model still writes reaches this draft any more
+  keepWords(messageId);
   const msg = await db.outbound.get(messageId);
   if (!msg || msg.userId !== user.id) return { ok: false, error: 'Message not found' };
   if (!['draft', 'failed', 'cancelled'].includes(msg.status))
@@ -1197,6 +1496,8 @@ export async function approveAndSend(
   if (!person) return { ok: false, error: 'Person not found' };
   if (!sendsHere(msg.channel)) return { ok: false, error: ONLY_EMAIL_AND_LINKEDIN };
   if (!bodyFinal.trim()) return { ok: false, error: 'The message is empty.' };
+  if (opts.pastSafe && opts.scheduleAt)
+    return { ok: false, error: 'Only messages that go now can go past the safe amount.' };
   // a message kept for after a request waits for them to accept: sent now it would go as a second request. Opening
   // LinkedIn to paste it is still the student's own choice (they may have accepted before Orbit has heard).
   if (afterAcceptState(msg, person) === 'waiting' && opts.via !== 'handoff')
@@ -1235,6 +1536,7 @@ export async function approveAndSend(
       excludeMessageId: msg.id,
       goalId: msg.goalId,
       ...(msg.acceptedAt ? { acceptedAt: msg.acceptedAt } : {}),
+      ...(opts.pastSafe ? { pastSafe: true } : {}),
     },
   );
   if (!allowed.allowed)
@@ -1279,7 +1581,13 @@ export async function approveAndSend(
   // never switched to LinkedIn without the student picking that (`via: 'handoff'`), and never sent at a time Orbit
   // planned unless the student approved it with Send to many's one click (above).
   if (msg.channel === 'linkedin' && isServerUser(user.id) && !opts.via && !opts.scheduleAt) {
-    const way = await linkedInSendWay(user, person, msg.id, { now: true });
+    // the page's Send before the first status has arrived (Orbit just opened): the look at the link goes behind too
+    const sync = opts.background ? await import('./serverSync') : undefined;
+    const early = sync && !sync.syncStatusNow() ? sync.serverIdOf(msg.id) : undefined;
+    const known = !!early && !!sync?.serverIdOf(msg.personId);
+    const way = known
+      ? { inApp: true as const, serverId: early }
+      : await linkedInSendWay(user, person, msg.id, { now: true });
     if (!way.inApp || !way.serverId)
       return {
         ok: false,
@@ -1300,8 +1608,10 @@ export async function approveAndSend(
             who: person.firstName || person.displayName.split(/\s+/)[0] || 'them',
             request: await connectionNoteFor(msg, person),
             askOnNoteLimit: opts.askOnNoteLimit,
+            checkLink: known,
           }
         : undefined,
+      !!opts.pastSafe,
     );
   }
   // a text is never sent by the server (it answers 409 handoff_only): Messages opens, and the student says it went
@@ -1328,6 +1638,33 @@ export async function approveAndSend(
             ...(env.threaded && env.inReplyTo ? { inReplyTo: env.inReplyTo } : {}),
           }
         : undefined;
+      // the page's Send: everything Orbit can check here has passed, so it reads as sent now and the approval goes
+      // behind. Only when the server has the draft or is told who it is for: this browser's mail app needs the tap.
+      // Past the safe amount is never kept to finish later (a tab closed in the middle), so that press waits its answer.
+      if (opts.background && !opts.pastSafe && (write || serverId === msg.id)) {
+        const files = msg.attachments ? await draftFileBytes(msg) : [];
+        if ('error' in files) return { ok: false, error: files.error };
+        return approveEmailBehind(
+          user,
+          {
+            id: msg.id,
+            userId: user.id,
+            personId: msg.personId,
+            serverId,
+            at: now.toISOString(),
+            step: 'approve',
+            body: note ? withNote(bodyFinal, note) : bodyFinal,
+            typed: bodyFinal,
+            ...(env.threaded ? {} : { subject: env.subject }),
+            undoMs: opts.undoWindowMs ?? UNDO_WINDOW_MS,
+            ...(opts.scheduleAt ? { sendAt: opts.scheduleAt.toISOString() } : {}),
+            ...(write ? { write } : {}),
+            who: person.firstName || person.displayName.split(/\s+/)[0] || 'them',
+            was: { status: msg.status, approvedAt: msg.approvedAt },
+          },
+          now,
+        );
+      }
       const viaServer = await approveOnServer(
         user,
         msg,
@@ -1339,6 +1676,7 @@ export async function approveAndSend(
         false,
         write,
         !!opts.pickedTime,
+        !!opts.pastSafe,
       );
       if (viaServer) return viaServer;
     }
@@ -1546,13 +1884,55 @@ export function withoutNote(body: string, note: string | undefined): string {
 }
 
 /** Undo a queued send inside the window: back to an editable draft; the suggestion stays where it was. */
-export async function undoQueued(user: User, messageId: string): Promise<boolean> {
+export async function undoQueued(
+  user: User,
+  messageId: string,
+  /** `background`: the page's Undo, inside the window: the draft is back at once and the server is told behind it */
+  opts: { background?: boolean } = {},
+): Promise<boolean> {
   // approved on the server (plan 29 §B2.1): the server stops it, and the student can approve it again
   const held = await db.outbound.get(messageId);
   if (held?.userId === user.id && held.status === 'approved' && isServerUser(user.id)) {
     const sync = await import('./serverSync');
     const id = sync.serverIdOf(messageId);
     if (!id) return false;
+    const job = approvalJobs.get(messageId);
+    const onItsWay = !!job && !job.landed && !job.undone;
+    const inWindow = !!held.sendAt && Date.parse(held.sendAt) - Date.now() > 1500;
+    if (held.channel === 'gmail' && (onItsWay || (opts.background && inWindow))) {
+      const kept = (await keptApprovals(user.id)).find((a) => a.id === messageId);
+      const person = await db.people.get(held.personId);
+      const stop: Approving = {
+        id: messageId,
+        userId: user.id,
+        personId: held.personId,
+        serverId: id,
+        at: new Date().toISOString(),
+        body: held.bodyFinal ?? held.bodyDraft,
+        typed: withoutNote(held.bodyFinal ?? held.bodyDraft, held.forwardNote),
+        undoMs: 0,
+        who: person?.firstName || 'them',
+        was: { status: 'draft' },
+        ...kept,
+        step: 'cancel',
+      };
+      if (onItsWay) job.undone = true;
+      await keepApproving(stop);
+      const back = await transition(messageId, ['approved'], {
+        status: 'draft',
+        bodyFinal: stop.typed,
+        sendAt: undefined,
+        approvedAt: undefined,
+        pickedTime: undefined,
+      });
+      if (!back && !onItsWay) {
+        await forgetApproving(stop);
+        return false;
+      }
+      // the one on its way stops itself once it has landed
+      if (!onItsWay) void carryApproval(user, stop);
+      return true;
+    }
     const r = await callApi('/drafts/cancel', { draftId: id });
     if (!r.ok) return false;
     await sync.keepServerDraft(r.value.draft, user.id);
@@ -1860,11 +2240,14 @@ export async function sendDueQueued(
           continue;
         }
         // checked again now: a reply since, a cooldown, a limit, a hidden person
-        const still = await checkSendAllowed(user.id, o.personId, o.channel, o.kind, now, {
-          chatId: o.chatId,
-          excludeMessageId: o.id,
-          goalId: o.goalId,
-        });
+        const wrote = await wroteSince(o);
+        const still: SendAllowed = wrote
+          ? { allowed: false, reason: wrote }
+          : await checkSendAllowed(user.id, o.personId, o.channel, o.kind, now, {
+              chatId: o.chatId,
+              excludeMessageId: o.id,
+              goalId: o.goalId,
+            });
         if (!still.allowed) {
           const m = await transition(o.id, ['queued'], {
             status: 'draft',
@@ -1949,6 +2332,18 @@ export async function nextQueuedCheck(userId: string, now = new Date()): Promise
   }
   // never asleep for long while one waits: a laptop lid or a changed clock moves the hour
   return soonest === undefined ? undefined : Math.min(soonest, 30_000);
+}
+
+/**
+ * They wrote after the student set this email's time, so it is held back for the student to read theirs first (an
+ * account's server does the same). Undefined when they have not.
+ */
+async function wroteSince(o: OutboundMessage): Promise<string | undefined> {
+  const since = o.approvedAt ?? o.createdAt;
+  const chats = await db.chats.where('personId').equals(o.personId).toArray();
+  if (!chats.some((c) => !!c.lastInboundAt && c.lastInboundAt > since)) return undefined;
+  const person = await db.people.get(o.personId);
+  return `${person?.firstName || 'They'} wrote back since. Read their message first.`;
 }
 
 /** The student's LinkedIn sends just before `now` (the last few hours, and any under way), newest first. */

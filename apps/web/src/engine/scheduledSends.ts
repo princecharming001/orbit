@@ -20,7 +20,7 @@ import type { OutboundMessage, User } from '@orbit/core';
 import { SEND_CAPS } from '@orbit/core';
 import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { approveAndSend, emailSendsFromOrbit } from './send';
 import { PLANNED_PER_DAY, planSpread } from './sendSpread';
 import { personZone } from './timezone';
@@ -138,7 +138,11 @@ export function scheduleOne(
   at: Date,
   now = new Date(),
 ) {
-  return approveAndSend(user, draftId, body, subject, now, { scheduleAt: at, pickedTime: true });
+  return approveAndSend(user, draftId, body, subject, now, {
+    scheduleAt: at,
+    pickedTime: true,
+    background: true,
+  });
 }
 
 /** The one reason a LinkedIn draft cannot be scheduled by the student, said the same way everywhere. */

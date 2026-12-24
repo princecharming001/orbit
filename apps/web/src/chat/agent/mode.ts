@@ -1,4 +1,4 @@
-import { describeLlmFailure, llmEnabled, overDailyCap } from '../../integrations/anthropic';
+import { describeLlmFailure, llmEnabled, overDailyCap } from '../../integrations/llmState';
 import { hasSavedKey, keyRejected, llmFeatures, ownKey, readPrefs } from '../../integrations/prefs';
 import {
   pauseEndsOn,

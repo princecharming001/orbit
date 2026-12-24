@@ -159,7 +159,7 @@ export function socialHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       }>`
         select external_id, social_account_id, participant_count from orbit.threads
          where user_id = ${userId}::uuid and provider = ${platform} and participant_count <= 1
-           and ${personId}::uuid = any(participant_person_ids) and social_account_id is not null`;
+           and participant_person_ids @> array[${personId}]::uuid[] and social_account_id is not null`;
       try {
         for (const t of threads) {
           const page = await adapter.messages(t.external_id);

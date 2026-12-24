@@ -379,7 +379,7 @@ describe('Find people: the search is still there after the page was away', () =>
   });
 
   it('back from a profile, or back to the tab: the sentence, the rows, the picks and what was added', async () => {
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p77' }] });
+    sourcing.addSourced.mockResolvedValue({ ok: true, here: Promise.resolve(true), people: [{ id: 'p77' }] });
     await searchFor([own, fresh, other]);
     await click($('find-add', $$('find-result')[1]!));
     await click($('find-pick', $$('find-result')[2]!));
@@ -473,7 +473,7 @@ describe('Find people inside a chat card: a search that already ran', () => {
   });
 
   it('works like the one in Discover: add, pick, and a filter change searches again in place', async () => {
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p77' }] });
+    sourcing.addSourced.mockResolvedValue({ ok: true, here: Promise.resolve(true), people: [{ id: 'p77' }] });
     search.runPeopleSearch.mockResolvedValue(result([own]));
     await mountCard();
     await click($('find-add', $$('find-result')[1]!));
@@ -508,7 +508,7 @@ describe('Find people inside a chat card: a search that already ran', () => {
   });
 
   it('"Discover" opens the same search there, picks and added people and all', async () => {
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p77' }] });
+    sourcing.addSourced.mockResolvedValue({ ok: true, here: Promise.resolve(true), people: [{ id: 'p77' }] });
     await mountCard();
     await click($('find-add', $$('find-result')[1]!));
     await click($$('find-pick')[2]!);
@@ -775,6 +775,7 @@ describe('Find people: adding and emails', () => {
   it('Save puts one person in People at To contact, says so, and the row then opens their page', async () => {
     sourcing.addSourced.mockResolvedValue({
       ok: true,
+      here: Promise.resolve(true),
       people: [{ id: 'new1', displayName: 'Maya Chen', chatId: 'c' }],
     });
     await searchFor([own, fresh]);
@@ -784,7 +785,7 @@ describe('Find people: adding and emails', () => {
     expect($('find-add')!.title).toBe('Add them to People, under To contact. Nothing is sent');
     await click($('find-add'));
     // a save always carries its card: no flag asks the server for anything less
-    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1']);
+    expect(sourcing.addSourced).toHaveBeenCalledWith({ id: 'u1' }, ['r1'], { soon: true });
     expect(sourcing.connectSourced).not.toHaveBeenCalled();
     const row = $$('find-result')[1]!;
     expect($('find-add', row)).toBeNull();
@@ -1022,6 +1023,7 @@ describe('Find people: adding and emails', () => {
     sourcing.canConnectOnLinkedIn.mockResolvedValue(true);
     sourcing.addSourced.mockResolvedValue({
       ok: true,
+      here: Promise.resolve(true),
       people: [
         { id: 'n1', displayName: 'Maya Chen', chatId: 'c1' },
         { id: 'n2', displayName: 'Leo Grant', chatId: 'c2' },
@@ -1043,6 +1045,7 @@ describe('Find people: adding and emails', () => {
   it('picking everyone and Add to To contact saves the new ones in one go, each row to its own person', async () => {
     sourcing.addSourced.mockResolvedValue({
       ok: true,
+      here: Promise.resolve(true),
       people: [
         { id: 'n1', displayName: 'Maya Chen', chatId: 'c1' },
         { id: 'n2', displayName: 'Leo Grant', chatId: 'c2' },
@@ -1134,7 +1137,11 @@ describe('Find people: adding and emails', () => {
 
   it('Message on LinkedIn: those on LinkedIn are saved first and go to Send to many for review; nothing is sent', async () => {
     batch.linkedInBatchReady.mockResolvedValue(true);
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'n1', displayName: 'Maya Chen' }] });
+    sourcing.addSourced.mockResolvedValue({
+      ok: true,
+      here: Promise.resolve(true),
+      people: [{ id: 'n1', displayName: 'Maya Chen' }],
+    });
     batch.createBatch.mockImplementation(async (_u: unknown, personIds: string[]) => {
       const b = { id: 'b7', userId: 'u1', name: 'x', createdAt: '', personIds, draftIds: [], pace: 'steady' };
       await db.batches.put(b as never);
@@ -1170,7 +1177,11 @@ describe('Find people: adding and emails', () => {
   });
 
   it('Email: says how many can be emailed, looks up a missing address, and opens Send to many by email', async () => {
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'n1', displayName: 'Maya Chen' }] });
+    sourcing.addSourced.mockResolvedValue({
+      ok: true,
+      here: Promise.resolve(true),
+      people: [{ id: 'n1', displayName: 'Maya Chen' }],
+    });
     sourcing.findEmail.mockResolvedValue({ ok: true, value: { email: 'ana@accel.com' } });
     batch.createBatch.mockResolvedValue({ id: 'b8' });
     // Ana has no address yet but one can be looked up; Maya's is looked up as she is saved; Leo's was not found
@@ -1269,6 +1280,7 @@ describe('Find people: adding and emails', () => {
       } as never);
       sourcing.addSourced.mockResolvedValue({
         ok: true,
+        here: Promise.resolve(true),
         people: [{ id: 'n1', displayName: 'Maya Chen', chatId: 'c_n1' }],
       });
       await searchFor([own, { ...own, key: 'p:p2', personId: 'p2', name: 'Bo Own' }, fresh]);
@@ -1330,6 +1342,7 @@ describe('Find people: adding and emails', () => {
       } as never);
       sourcing.addSourced.mockResolvedValue({
         ok: true,
+        here: Promise.resolve(true),
         people: [{ id: 'n1', displayName: 'Maya Chen', chatId: 'c_n1' }],
       });
       await searchFor([own, fresh]);
@@ -1408,7 +1421,7 @@ describe('Find people: adding and emails', () => {
       ok: true,
       value: { email: 'maya@seedfund.vc', emailConfidence: 'verified', emailStatus: 'found' },
     });
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p77' }] });
+    sourcing.addSourced.mockResolvedValue({ ok: true, here: Promise.resolve(true), people: [{ id: 'p77' }] });
     mail.emailDraftFor.mockResolvedValue({ kind: 'draft', draft: { id: 'd1' }, reopened: false });
     await searchFor([fresh]);
     expect(sourcing.findEmail).not.toHaveBeenCalled();
@@ -1461,7 +1474,7 @@ describe('Find people: adding and emails', () => {
 
   it('a miss says no email was found and opens nothing; someone with an address needs no lookup', async () => {
     sourcing.findEmail.mockResolvedValue({ ok: true, value: { emailStatus: 'not found' } });
-    sourcing.addSourced.mockResolvedValue({ ok: true, people: [{ id: 'p88' }] });
+    sourcing.addSourced.mockResolvedValue({ ok: true, here: Promise.resolve(true), people: [{ id: 'p88' }] });
     mail.emailDraftFor.mockResolvedValue({ kind: 'draft', draft: { id: 'd3' }, reopened: true });
     await searchFor([
       fresh,
@@ -1585,7 +1598,6 @@ describe('Find people: under the table, and while it loads', () => {
     expect($('find-busy')!.tagName).toBe('P');
     expect($('find-busy')!.textContent).toBe('Searching your network and beyond…');
     expect($('find-comet', $('find-busy')!)!.tagName.toLowerCase()).toBe('svg');
-    expect($('find-comet-edge')).toBeNull();
     await act(async () => finish(result([own, fresh], { unread: 2 })));
     expect($('find-busy')).toBeNull();
     expect($('find-count')!.textContent).toBe('2 matches');
@@ -1599,13 +1611,10 @@ describe('Find people: under the table, and while it loads', () => {
     expect(busy.closest('[data-testid="find-tools"]')).not.toBeNull();
     expect($('find-comet', busy)).not.toBeNull();
     expect($('find-count')).toBeNull();
-    const edge = $('find-comet-edge')!;
-    expect(edge.parentElement).toBe($('find-results')!.parentElement);
-    expect(edge.parentElement!.className).toContain('opacity-70');
+    expect($('find-results')!.parentElement!.className).toContain('opacity-70');
     expect($('find-more')).toBeNull();
     await act(async () => finish(result([own, fresh, other])));
     expect($('find-busy')).toBeNull();
-    expect($('find-comet-edge')).toBeNull();
     expect($('find-results')!.parentElement!.className).not.toContain('opacity-70');
     expect($('find-count')!.textContent).toBe('3 matches');
   });

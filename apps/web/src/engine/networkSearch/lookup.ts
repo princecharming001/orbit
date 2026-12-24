@@ -14,7 +14,7 @@ import type { FacetScanWire } from '@orbit/core';
 import type { CompiledSpec } from '@orbit/core/search';
 import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
-import { usesMockConnectors } from '../../integrations/connectorsMock';
+import { usesMockConnectors } from '../../integrations/mockFlag';
 import { callApi, isServerUser } from '../../integrations/orbitApi';
 import { searchLinkedIn } from '../../integrations/unipile';
 import { liveLinkedInAccount } from '../linkedinLive';

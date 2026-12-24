@@ -45,7 +45,8 @@ import { blockingQuestions, bookCall, draftReply, listReplies } from '../../engi
 import { dossierView, getDossier, localDossier } from '../../engine/research';
 import { addSourced, candidateLine, emailNote, tierChip } from '../../engine/sourcing';
 import { taglineOf } from '../../engine/tagline';
-import { mockSourcedPeople, mockSourcingFits, usesMockConnectors } from '../../integrations/connectorsMock';
+import type { MockSourced } from '../../integrations/connectorsMock';
+import { usesMockConnectors } from '../../integrations/mockFlag';
 import { callApi, isAccountMode, isServerUser } from '../../integrations/orbitApi';
 import { z } from '../../zod';
 import { searchChats } from '../agent/chatContext';
@@ -150,7 +151,7 @@ export function needsAccount(what: string, instead?: { href: string; label: stri
   );
 }
 
-function accountReady(ctx: ToolContext): boolean {
+export function accountReady(ctx: ToolContext): boolean {
   return isServerUser(ctx.user.id);
 }
 
@@ -745,14 +746,27 @@ export const findPeopleTool = defineTool({
     if (!accountReady(ctx)) {
       // plan 36: the sample student finds made-up people, like the rest of the demo's connectors; its mock LinkedIn
       // pool holds engineers and PMs, so an ask for investors, professors or a field it lacks goes to the mock sourcing
-      const mock = usesMockConnectors(ctx.user.id);
-      if (mock && mockSourcingFits(input))
-        return mockSourcing(ctx, input, await knownAt(ctx, input.organization));
+      const mock = usesMockConnectors(ctx.user.id)
+        ? await import('../../integrations/connectorsMock')
+        : undefined;
+      if (mock?.mockSourcingFits(input))
+        return mockSourcing(
+          ctx,
+          mock.mockSourcedPeople(input, 10),
+          input,
+          await knownAt(ctx, input.organization),
+        );
       if (await linkedInSearchReady(ctx.user)) {
         const env = await findOnLinkedIn(ctx, input.query, input.purpose);
         if ((env.data as Packed<unknown, { results?: unknown[] }>).forModel.results?.length) return env;
       }
-      if (mock) return mockSourcing(ctx, input, await knownAt(ctx, input.organization));
+      if (mock)
+        return mockSourcing(
+          ctx,
+          mock.mockSourcedPeople(input, 10),
+          input,
+          await knownAt(ctx, input.organization),
+        );
       return webRung(
         input,
         'This copy of Orbit has no people search of its own (that needs an Orbit account), so the next step is the web.',
@@ -789,7 +803,7 @@ const hasWord = (list: string[], word: string) =>
   list.some((x) => x.trim().toLowerCase() === word.trim().toLowerCase());
 
 /** The sentence the search reads: the student's words, with what the model pulled out of them when they are short. */
-function sourcingAsk(input: FindInput): string {
+export function sourcingAsk(input: FindInput): string {
   const q = (input.query ?? '').replace(/\s+/g, ' ').trim();
   const extra = [input.topic, input.organization, input.school]
     .map((x) => x?.trim())
@@ -824,7 +838,7 @@ export function onlySaid(input: FindInput, said: string): FindInput {
 }
 
 /** The school, company and topic the chat named go in as filters, unless the sentence already put them there. */
-function withNamed(form: SearchForm, input: FindInput): SearchForm {
+export function withNamed(form: SearchForm, input: FindInput): SearchForm {
   const f = form.filters;
   const school = input.school?.trim();
   const org = input.organization?.trim();
@@ -845,7 +859,7 @@ function withNamed(form: SearchForm, input: FindInput): SearchForm {
 }
 
 /** The rows the card keeps: enough for the table, not every row the search could list. */
-const TABLE_ROWS = 40;
+export const TABLE_ROWS = 40;
 
 /** A people search as the table card, and as lines the model can answer from. */
 function peopleTable(
@@ -1021,8 +1035,12 @@ async function knownAt(ctx: ToolContext, organization?: string): Promise<Sourced
 }
 
 /** find_people on the sample student (plan 36): made-up candidates shaped like the server's, addable like LinkedIn finds. */
-function mockSourcing(ctx: ToolContext, input: FindInput, known: SourcedCandidate[] = []): ResultEnvelope {
-  const found = mockSourcedPeople(input, 10);
+function mockSourcing(
+  ctx: ToolContext,
+  found: MockSourced[],
+  input: FindInput,
+  known: SourcedCandidate[] = [],
+): ResultEnvelope {
   const results: SourcedCandidate[] = found.map((m, i) => ({
     id: rememberFound(m.found),
     name: m.found.name,

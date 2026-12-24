@@ -18,7 +18,7 @@ import type { Dossier, DossierResearch, Person, PersonFact, User } from '@orbit/
 import { newId } from '@orbit/core';
 import { notesAbout } from '../db/reads';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
 import {
   type Allowance,

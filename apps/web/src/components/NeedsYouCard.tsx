@@ -5,12 +5,13 @@
  */
 import type { Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
 import { answerReply } from '../engine/answerReply';
+import { instant } from '../engine/instant';
 import { askedInTheirWords } from '../engine/replyFunnel';
 import { useSession } from '../state/session';
+import { useViewState } from '../state/viewState';
 import { Button, Chip, Input, useToast } from '../ui';
 import { ConversationPeek, conversationHref } from './ConversationPeek';
 
@@ -38,27 +39,44 @@ export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: bo
   const { user } = useSession();
   const toast = useToast();
   const nav = useNavigate();
-  const [answer, setAnswer] = useState('');
-  const [busy, setBusy] = useState(false);
+  // kept outside the card: it leaves the screen on the press, and comes back with the answer in it if that did not go
+  const [answer, setAnswer] = useViewState(`needs-you:${s.id}`, '');
   const question = useAskedQuestion(s);
   if (!user) return null;
   const name = (s.payload.personName as string | undefined) ?? 'They';
   const send = async () => {
     if (!answer.trim()) return;
-    setBusy(true);
-    try {
-      const r = await answerReply(user, { suggestionId: s.id, answer });
-      toast.push({
-        text: r.ok
-          ? `Drafted the reply to ${name.split(' ')[0]} around your answer. It waits for your approval.`
-          : r.message,
-        ...(r.ok && s.personId
-          ? { action: { label: 'Open', onClick: () => nav(conversationHref(s.personId!)) } }
-          : {}),
-      });
-    } finally {
-      setBusy(false);
-    }
+    const first = name.split(' ')[0];
+    const about = `needs-you:${s.id}`;
+    await instant({
+      key: about,
+      apply: async () => {
+        toast.push({ text: `Answered. Orbit is writing the reply to ${first}.`, about });
+        await db.suggestions.update(s.id, { status: 'done', decidedAt: new Date().toISOString() });
+        return async () => {
+          await db.suggestions.update(s.id, { status: s.status, decidedAt: s.decidedAt });
+        };
+      },
+      run: () => answerReply(user, { suggestionId: s.id, answer }),
+      refused: (r) => (r.ok ? undefined : r.message),
+      settle: () => {
+        setAnswer('');
+        toast.push({
+          text: `Drafted the reply to ${first} around your answer. It waits for your approval.`,
+          about,
+          ...(s.personId
+            ? { action: { label: 'Open', onClick: () => nav(conversationHref(s.personId!)) } }
+            : {}),
+        });
+      },
+      failed: '',
+      onFail: (why) =>
+        toast.push({
+          text: `Your answer to ${first} did not go through, and is still in its box. ${why}`,
+          tone: 'bad',
+          about,
+        }),
+    });
   };
   return (
     <div
@@ -105,7 +123,7 @@ export function NeedsYouCard({ s, compact, bare }: { s: Suggestion; compact?: bo
           className="flex-1"
           data-testid="needs-you-answer"
         />
-        <Button size="sm" type="submit" disabled={busy || !answer.trim()} data-testid="needs-you-send">
+        <Button size="sm" type="submit" disabled={!answer.trim()} data-testid="needs-you-send">
           Draft the reply
         </Button>
       </form>

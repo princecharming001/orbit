@@ -4,7 +4,7 @@ import { outboundIn, pendingSuggestions } from '../../db/reads';
 import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { activeGoals, goalLine } from '../../engine/goals';
 import { liveLinkedInAvailable } from '../../engine/linkedinLive';
 import { rememberedLines } from '../../engine/memory';

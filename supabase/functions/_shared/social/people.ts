@@ -95,8 +95,8 @@ const KNOWN = `(
   p.linkedin_connected_on is not null
   or (exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
       and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
-                    and p.id = any(m.to_person_ids)))
-  or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
+                    and m.to_person_ids @> array[p.id]))
+  or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and e.attendee_person_ids @> array[p.id])
   or exists (
     select 1 from (
       select l.platform, l.account_id from orbit.social_links l where l.user_id = $1::uuid and l.person_id = p.id
@@ -131,10 +131,10 @@ export async function listAfterExchange(db: Db, userId: string, ids?: string[]):
         and ($2::uuid[] is null or p.id = any($2::uuid[]))
         and ((exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
               and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
-                            and p.id = any(m.to_person_ids)))
-          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
+                            and m.to_person_ids @> array[p.id]))
+          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and e.attendee_person_ids @> array[p.id])
           or exists (select 1 from orbit.chats c where c.user_id = $1::uuid and c.person_id = p.id)
-          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and p.id = any(n.person_ids)))
+          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and n.person_ids @> array[p.id]))
       returning p.id`,
     [userId, ids ?? null],
   );

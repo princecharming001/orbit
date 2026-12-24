@@ -663,7 +663,7 @@ export async function mergePeople(
     for (const [table, column] of MOVED_LISTS) {
       const rows = await tx.query<{ id: string; both: boolean }>(
         `select id, ($3::uuid = any(${column})) as both from orbit.${table}
-          where user_id = $1::uuid and $2::uuid = any(${column})`,
+          where user_id = $1::uuid and ${column} @> array[$2::uuid]`,
         p,
       );
       moved(
@@ -678,22 +678,22 @@ export async function mergePeople(
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray('to_person_ids')},
          cc_person_ids = ${dedupeArray('cc_person_ids')}
-       where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
+       where user_id = $1::uuid and (to_person_ids @> array[$2::uuid] or cc_person_ids @> array[$2::uuid])`,
       p,
     );
     await tx.query(
       `update orbit.threads set participant_person_ids = ${dedupeArray('participant_person_ids')}
-        where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
+        where user_id = $1::uuid and participant_person_ids @> array[$2::uuid]`,
       p,
     );
     await tx.query(
       `update orbit.calendar_events set attendee_person_ids = ${dedupeArray('attendee_person_ids')}
-        where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
+        where user_id = $1::uuid and attendee_person_ids @> array[$2::uuid]`,
       p,
     );
     await tx.query(
       `update orbit.notes set person_ids = ${dedupeArray('person_ids')}
-        where user_id = $1::uuid and $2::uuid = any(person_ids)`,
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p,
     );
     for (const table of [

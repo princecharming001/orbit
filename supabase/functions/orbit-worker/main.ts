@@ -1,5 +1,5 @@
 /**
- * orbit-worker entry: called every minute by pg_cron (orbit.cron_call_worker) with the x-orbit-cron header.
+ * orbit-worker entry: called by pg_cron every minute and by a job due now (orbit.call_worker), with the x-orbit-cron header.
  * Bundled into dist/index.js by scripts/build-functions.mjs. Deploy with verify_jwt off.
  */
 import { batchFlagOn, makeClaude } from '../_shared/claude.ts';
@@ -98,7 +98,9 @@ Deno.serve(
         budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS,
         // a student's jobs run only while they are a member; the owner always is
         ownerId,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       }),
+    limitTicks: true,
     waitUntil: runtime ? (p) => runtime.waitUntil(p) : undefined,
     log,
   }),

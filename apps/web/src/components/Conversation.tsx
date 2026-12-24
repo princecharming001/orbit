@@ -187,7 +187,7 @@ export function Conversation({ person }: { person: Person }) {
   // not a copy), where the fix is, and pasting it into LinkedIn as the other way. Nothing opens until that is pressed.
   const [unsent, setUnsent] = useState<{ draftId: string; fix?: LinkedInFix }>();
   const end = useRef<HTMLDivElement>(null);
-  // a LinkedIn send reads as sent at once and goes on behind (engine/send): if LinkedIn refuses it while this
+  // a send reads as sent at once and goes on behind (engine/send): if LinkedIn or the server refuses it while this
   // conversation is open, the refusal shows here in place, the words back in the box, with the same ways on as a send
   // that failed at once (a request with no note, the fix, pasting it)
   const [behind, setBehind] = useState<string>();
@@ -200,6 +200,7 @@ export function Conversation({ person }: { person: Person }) {
     setBehind(undefined);
     setError(behindRow.error);
     setBody((b) => (b.trim() ? b : (behindRow.bodyFinal ?? behindRow.bodyDraft)));
+    if (behindRow.channel !== 'linkedin') return setUnsent({ draftId: id });
     void linkedInSendWay(user, person, id).then((way) =>
       setUnsent({ draftId: id, fix: way.inApp ? undefined : way.fix }),
     );
@@ -263,7 +264,7 @@ export function Conversation({ person }: { person: Person }) {
           });
       if (!err) {
         if (at) toast.push({ text: `Scheduled for ${whenWords(at)}.`, tone: 'good' });
-        else if (draft.channel === 'linkedin' && isServerUser(user.id)) setBehind(draft.id);
+        else if (isServerUser(user.id)) setBehind(draft.id);
         setUnsent(undefined);
         setBody('');
         return;

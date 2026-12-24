@@ -47,7 +47,7 @@ import { keepChatTimesQuietly } from './chatTimes.ts';
 import { FILL_JOB, FILL_THREADS_MAX, mailText } from './fillBodies.ts';
 import { type Incoming, resolvePeople } from './people.ts';
 import { upsertIntroTie } from './ties.ts';
-import { loadSelf, type SelfInfo } from './util.ts';
+import { loadSelf, rowsJson, type SelfInfo, STORE_AT_ONCE } from './util.ts';
 
 const SKIP_LABELS = new Set(['DRAFT', 'SPAM', 'TRASH', 'CHAT']);
 const IN_FLIGHT = 5;
@@ -347,6 +347,14 @@ export async function ingestGmail(
   const unread: string[] = [];
   const classify: { id: string; externalId: string }[] = [];
   const sent: { id: string; body: string | null }[] = [];
+  const keep: {
+    tid: string;
+    ms: ParsedMail[];
+    pids: Set<string>;
+    networking: boolean;
+    category: string | null;
+    intros: FoundIntro[];
+  }[] = [];
   for (const [tid, raw] of byThread) {
     const ms = [...raw].sort((a, b) => a.sentAt.localeCompare(b.sentAt));
     const pids = new Set<string>();
@@ -377,56 +385,113 @@ export async function ingestGmail(
       candidates.has(tid) && pids.size >= 2 ? await findIntroductions(db, userId, self, ms, personOf) : [];
     if (intros.length) networking = true;
 
-    const [thread] = await db.sql<{ id: string }>`
-      insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking, account_id)
-      values (${userId}::uuid, 'gmail', ${tid}, ${ms[0]?.subject ?? null}, ${category}, ${networking},
-              ${d.accountId ?? null}::uuid)
-      on conflict (user_id, provider, external_id) do update set
-        subject = coalesce(orbit.threads.subject, excluded.subject),
-        category = coalesce(excluded.category, orbit.threads.category),
-        is_networking = orbit.threads.is_networking or excluded.is_networking,
-        account_id = coalesce(orbit.threads.account_id, excluded.account_id)
-      returning id`;
-    const threadId = thread!.id;
-    stats.threads++;
-    if (networking) stats.networking++;
+    keep.push({ tid, ms, pids, networking, category, intros });
+  }
 
-    let inserted = 0;
-    for (const m of ms) {
-      const body = networking && m.body !== undefined ? stripQuotedReply(m.body) : null;
-      const toIds = m.to.map(personOf).filter((x): x is string => !!x);
-      const ccIds = m.cc.map(personOf).filter((x): x is string => !!x);
-      const [row] = await db.sql<{ id: string }>`
-        insert into orbit.messages (user_id, thread_id, provider, external_id, rfc_message_id, in_reply_to, direction,
-                                    from_person_id, from_addr, to_addrs, cc_addrs, to_person_ids, cc_person_ids,
-                                    sent_at, subject, snippet, body_text, is_automated, list_unsubscribe, account_id)
-        values (${userId}::uuid, ${threadId}::uuid, 'gmail', ${m.id}, ${m.rfcMessageId ?? null},
-                ${m.inReplyTo ?? null}, ${m.outbound ? 'out' : 'in'},
-                ${m.outbound ? null : (personOf(m.from) ?? null)}::uuid, ${normalizeEmail(m.from.email) || null},
-                ${m.to.map((a) => normalizeEmail(a.email))}::text[], ${m.cc.map((a) => normalizeEmail(a.email))}::text[],
-                ${toIds}::uuid[], ${ccIds}::uuid[], ${m.sentAt}::timestamptz, ${m.subject ?? null},
-                ${networking ? (m.snippet ?? null) : null}, ${body}, ${m.automated},
-                ${!!m.headers['list-unsubscribe']}, ${d.accountId ?? null}::uuid)
-        on conflict (user_id, provider, external_id) do nothing
-        returning id`;
-      if (row) {
-        inserted++;
-        stats.stored++;
-        if (m.outbound && !m.automated && exemplarText(body)) sent.push({ id: row.id, body });
-        if (
-          networking &&
-          !m.outbound &&
-          !m.automated &&
-          d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY
-        )
-          classify.push({ id: row.id, externalId: m.id });
-      } else if (body !== null)
-        // a thread that became a networking thread keeps the text of its earlier messages
-        await db.sql`
-          update orbit.messages set body_text = ${body}, snippet = coalesce(snippet, ${m.snippet ?? null})
-           where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${m.id} and body_text is null`;
-    }
-    await recountThread(db, threadId, self);
+  // the threads, then their messages, then the threads' counts: one statement each, however many there are
+  const threadIds = new Map(
+    keep.length
+      ? (
+          await db.sql<{ id: string; external_id: string }>`
+            insert into orbit.threads (user_id, provider, external_id, subject, category, is_networking, account_id)
+            select ${userId}::uuid, 'gmail', r.external_id, r.subject, r.category, r.networking,
+                   ${d.accountId ?? null}::uuid
+              from jsonb_to_recordset(${rowsJson(
+                keep.map((k) => ({
+                  external_id: k.tid,
+                  subject: k.ms[0]?.subject ?? null,
+                  category: k.category,
+                  networking: k.networking,
+                })),
+              )}::jsonb) as r(external_id text, subject text, category text, networking boolean)
+            on conflict (user_id, provider, external_id) do update set
+              subject = coalesce(orbit.threads.subject, excluded.subject),
+              category = coalesce(excluded.category, orbit.threads.category),
+              is_networking = orbit.threads.is_networking or excluded.is_networking,
+              account_id = coalesce(orbit.threads.account_id, excluded.account_id)
+            returning id, external_id`
+        ).map((r) => [r.external_id, r.id])
+      : [],
+  );
+  stats.threads += keep.length;
+  stats.networking += keep.filter((k) => k.networking).length;
+
+  const mails = keep.flatMap((k) =>
+    k.ms.map((m) => ({
+      m,
+      networking: k.networking,
+      threadId: threadIds.get(k.tid)!,
+      body: k.networking && m.body !== undefined ? stripQuotedReply(m.body) : null,
+    })),
+  );
+  /** Gmail message id → the row it was stored as just now */
+  const storedAs = new Map<string, string>();
+  for (let i = 0; i < mails.length; i += STORE_AT_ONCE) {
+    const part = mails.slice(i, i + STORE_AT_ONCE);
+    const rows = await db.sql<{ id: string; external_id: string }>`
+      insert into orbit.messages (user_id, thread_id, provider, external_id, rfc_message_id, in_reply_to, direction,
+                                  from_person_id, from_addr, to_addrs, cc_addrs, to_person_ids, cc_person_ids,
+                                  sent_at, subject, snippet, body_text, is_automated, list_unsubscribe, account_id)
+      select ${userId}::uuid, r.thread_id, 'gmail', r.external_id, r.rfc_message_id, r.in_reply_to, r.direction,
+             r.from_person_id, r.from_addr, r.to_addrs, r.cc_addrs, r.to_person_ids, r.cc_person_ids,
+             r.sent_at, r.subject, r.snippet, r.body_text, r.is_automated, r.list_unsubscribe,
+             ${d.accountId ?? null}::uuid
+        from jsonb_to_recordset(${rowsJson(
+          part.map(({ m, networking, threadId, body }) => ({
+            thread_id: threadId,
+            external_id: m.id,
+            rfc_message_id: m.rfcMessageId ?? null,
+            in_reply_to: m.inReplyTo ?? null,
+            direction: m.outbound ? 'out' : 'in',
+            from_person_id: m.outbound ? null : (personOf(m.from) ?? null),
+            from_addr: normalizeEmail(m.from.email) || null,
+            to_addrs: m.to.map((a) => normalizeEmail(a.email)),
+            cc_addrs: m.cc.map((a) => normalizeEmail(a.email)),
+            to_person_ids: m.to.map(personOf).filter((x) => !!x),
+            cc_person_ids: m.cc.map(personOf).filter((x) => !!x),
+            sent_at: m.sentAt,
+            subject: m.subject ?? null,
+            snippet: networking ? (m.snippet ?? null) : null,
+            body_text: body,
+            is_automated: m.automated,
+            list_unsubscribe: !!m.headers['list-unsubscribe'],
+          })),
+        )}::jsonb) as r(thread_id uuid, external_id text, rfc_message_id text, in_reply_to text, direction text,
+                        from_person_id uuid, from_addr text, to_addrs text[], cc_addrs text[], to_person_ids uuid[],
+                        cc_person_ids uuid[], sent_at timestamptz, subject text, snippet text, body_text text,
+                        is_automated boolean, list_unsubscribe boolean)
+      on conflict (user_id, provider, external_id) do nothing
+      returning id, external_id`;
+    for (const r of rows) storedAs.set(r.external_id, r.id);
+    // a thread that became a networking thread keeps the text of its earlier messages
+    const known = part.filter((x) => x.body !== null && !storedAs.has(x.m.id));
+    if (known.length)
+      await db.sql`
+        update orbit.messages m set body_text = r.body, snippet = coalesce(m.snippet, r.snippet)
+          from jsonb_to_recordset(${rowsJson(
+            known.map((x) => ({ id: x.m.id, body: x.body, snippet: x.m.snippet ?? null })),
+          )}::jsonb) as r(id text, body text, snippet text)
+         where m.user_id = ${userId}::uuid and m.provider = 'gmail' and m.external_id = r.id and m.body_text is null`;
+  }
+  await recountThreads(db, [...threadIds.values()], self);
+
+  const counted = new Set<string>();
+  for (const { m, networking, body } of mails) {
+    const id = storedAs.get(m.id);
+    if (!id || counted.has(id)) continue;
+    counted.add(id);
+    stats.stored++;
+    if (m.outbound && !m.automated && exemplarText(body)) sent.push({ id, body });
+    if (
+      networking &&
+      !m.outbound &&
+      !m.automated &&
+      d.now.getTime() - new Date(m.sentAt).getTime() < CLASSIFY_WINDOW_DAYS * DAY
+    )
+      classify.push({ id, externalId: m.id });
+  }
+  for (const { tid, ms, pids, networking, intros } of keep) {
+    const threadId = threadIds.get(tid)!;
     if (networking && !readFull.has(tid)) unread.push(threadId);
     for (const i of intros) {
       for (const introduced of i.introducedIds)
@@ -447,7 +512,7 @@ export async function ingestGmail(
          where user_id = ${userId}::uuid and introducer_person_id = ${i.introducerId}::uuid
            and target_person_id = any(${i.introducedIds}::uuid[]) and status in ('asked', 'agreed')`;
     }
-    if (inserted) {
+    if (ms.some((m) => storedAs.has(m.id))) {
       for (const p of pids) touched.add(p);
       changed.push(threadId);
     }
@@ -456,13 +521,16 @@ export async function ingestGmail(
 
   // the student's own words, for the exemplars: best effort, never in the way of the ingest
   if (sent.length) await embedMessages(db, d.embed, sent).catch(() => 0);
-  for (const c of classify)
-    await d.queue.enqueue({
-      kind: 'classify.message',
-      userId,
-      payload: { messageId: c.id, ...(d.history ? { history: true } : {}) },
-      dedupeKey: `classify:gmail:${userId}:${c.externalId}`,
-    });
+  await Promise.all(
+    classify.map((c) =>
+      d.queue.enqueue({
+        kind: 'classify.message',
+        userId,
+        payload: { messageId: c.id, ...(d.history ? { history: true } : {}) },
+        dedupeKey: `classify:gmail:${userId}:${c.externalId}`,
+      }),
+    ),
+  );
   for (let i = 0; i < unread.length; i += FILL_THREADS_MAX)
     await d.queue.enqueue({
       kind: FILL_JOB,
@@ -484,25 +552,37 @@ export async function ingestGmail(
 }
 
 /** Message count, first/last times, last direction, participants and their count, from the stored messages. */
-export async function recountThread(db: Db, threadId: string, self: Pick<SelfInfo, 'selfId' | 'emails'>) {
+export const recountThread = (db: Db, threadId: string, self: Pick<SelfInfo, 'selfId' | 'emails'>) =>
+  recountThreads(db, [threadId], self);
+
+/** `recountThread` for several threads, in one statement. */
+export async function recountThreads(
+  db: Db,
+  threadIds: string[],
+  self: Pick<SelfInfo, 'selfId' | 'emails'>,
+): Promise<void> {
+  if (!threadIds.length) return;
   await db.sql`
     update orbit.threads t set
       message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
       participant_person_ids = coalesce(s.pids, '{}'),
       participant_count = greatest(coalesce(s.pc, 0), cardinality(coalesce(s.pids, '{}')))
     from (
-      select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
-             (array_agg(m.direction order by m.sent_at desc))[1] as dir,
+      select i.id, c.*,
              (select array_agg(distinct x) from orbit.messages m2,
                      unnest(array[m2.from_person_id] || m2.to_person_ids || m2.cc_person_ids) x
-               where m2.thread_id = ${threadId}::uuid and x is not null and x <> ${self.selfId}::uuid) as pids,
+               where m2.thread_id = i.id and x is not null and x <> ${self.selfId}::uuid) as pids,
              (select count(distinct a)::int from orbit.messages m3,
                      unnest(array[m3.from_addr] || m3.to_addrs || m3.cc_addrs) a
-               where m3.thread_id = ${threadId}::uuid and a is not null
+               where m3.thread_id = i.id and a is not null
                  and not (a = any(${[...self.emails]}::text[]))) as pc
-        from orbit.messages m where m.thread_id = ${threadId}::uuid
+        from unnest(${threadIds}::uuid[]) i(id)
+       cross join lateral (
+         select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
+                (array_agg(m.direction order by m.sent_at desc))[1] as dir
+           from orbit.messages m where m.thread_id = i.id) c
     ) s
-    where t.id = ${threadId}::uuid`;
+    where t.id = s.id`;
 }
 
 interface FoundIntro {

@@ -26,7 +26,9 @@ function toParam(v) {
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(text, params.map(toParam));
+    const rows = await sql.unsafe(text, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -49,14 +51,90 @@ var pgTypes = {
     parse: (x) => JSON.parse(x)
   }
 };
-function connectDb(url, max = 4) {
+var PG_ARRAYS = {
+  1e3: (x) => x === "t",
+  // boolean
+  1005: Number,
+  // smallint
+  1007: Number,
+  // integer
+  1009: (x) => x,
+  // text
+  1015: (x) => x,
+  // varchar
+  1016: (x) => x,
+  // bigint, as postgres.js gives one
+  1021: Number,
+  // real
+  1022: Number,
+  // double precision
+  1182: (x) => new Date(x),
+  // date
+  1185: (x) => new Date(x),
+  // timestamptz
+  1231: (x) => x,
+  // numeric, as postgres.js gives one
+  2951: (x) => x,
+  // uuid
+  3807: (x) => JSON.parse(x)
+  // jsonb
+};
+function parseArray(text, item) {
+  let i = 0;
+  const read = () => {
+    const out = [];
+    i++;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ",") i++;
+      else if (c === "{") out.push(read());
+      else if (c === '"') {
+        let s = "";
+        for (i++; text[i] !== '"'; i++) {
+          if (text[i] === "\\") i++;
+          s += text[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text.length && text[i] !== "," && text[i] !== "}") i++;
+        const s = text.slice(from, i);
+        out.push(s === "NULL" ? null : item(s));
+      }
+    }
+    return out;
+  };
+  i = Math.max(0, text.indexOf("{"));
+  return text.includes("{") ? read() : [];
+}
+var arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x) => String(x),
+      parse: (x) => parseArray(x, item)
+    }
+  ])
+);
+var BEHIND_IDLE_SEC = 30;
+function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const pooled = new URL(url).port === "6543";
   const sql = postgres(url, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {
     }
@@ -185,27 +263,56 @@ async function readJson(req, { optional = false, maxBytes = 1e6 } = {}) {
 }
 
 // supabase/functions/_shared/secrets.ts
+var asks = /* @__PURE__ */ new WeakMap();
+function readSecret(db2, kind, name) {
+  return new Promise((done) => {
+    const waiting = asks.get(db2);
+    if (waiting) {
+      waiting.push({ kind, name, done });
+      return;
+    }
+    const batch = [{ kind, name, done }];
+    asks.set(db2, batch);
+    queueMicrotask(async () => {
+      asks.delete(db2);
+      for (const k of ["vault", "provider"]) {
+        const mine = batch.filter((a) => a.kind === k);
+        if (!mine.length) continue;
+        void readNames(db2, k, [...new Set(mine.map((a) => a.name))]).then((got) => {
+          for (const a of mine) a.done(got.get(a.name));
+        });
+      }
+    });
+  });
+}
+async function readNames(db2, kind, names) {
+  const fn = kind === "vault" ? "orbit.secret" : "public.orbit_secret";
+  const read = async (some) => {
+    const rows = await db2.query(
+      `select n, ${fn}(n) as v from unnest($1::text[]) as n`,
+      [some]
+    );
+    return rows.flatMap((r) => r.v ? [[r.n, r.v]] : []);
+  };
+  try {
+    return new Map(await read(names));
+  } catch {
+    if (names.length === 1) return /* @__PURE__ */ new Map();
+    const each = await Promise.all(names.map((n) => read([n]).catch(() => [])));
+    return new Map(each.flat());
+  }
+}
 async function resolveSecret(env2, db2, envName, vaultName) {
   const fromEnv = env2(envName);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select orbit.secret(${vaultName}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "vault", vaultName);
 }
 async function providerSecret(env2, db2, name) {
   const fromEnv = env2(name);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select public.orbit_secret(${name}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "provider", name);
 }
 
 // packages/core/src/sync/readiness.ts
@@ -615,6 +722,24 @@ function looksLikeSchool(name) {
   return false;
 }
 
+// packages/core/src/util/memo.ts
+function remembered(fn, max = 12e3) {
+  let now = /* @__PURE__ */ new Map();
+  let before = /* @__PURE__ */ new Map();
+  return (text) => {
+    let v = now.get(text);
+    if (v !== void 0) return v;
+    v = before.get(text);
+    if (v === void 0) v = fn(text);
+    if (now.size >= max) {
+      before = now;
+      now = /* @__PURE__ */ new Map();
+    }
+    now.set(text, v);
+    return v;
+  };
+}
+
 // packages/core/src/text/normalize.ts
 var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
   "inc",
@@ -663,6 +788,7 @@ var LATIN_LETTERS = {
   ſ: "s"
 };
 function stripDiacritics(s) {
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
   return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
 }
 var NICKNAMES = {
@@ -885,8 +1011,7 @@ function companyKeyOf(text) {
   const core = tokens.join(" ");
   return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
 }
-function companyIdentity(raw) {
-  if (!raw) return { key: "" };
+var identityOf = remembered((raw) => {
   const core = stripDiacritics(companyCore(raw)).toLowerCase();
   const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
   if (site) {
@@ -899,9 +1024,9 @@ function companyIdentity(raw) {
   const key = companyKeyOf(core) || companyKeyOf(raw);
   const ai = / ai$/.exec(key);
   return { key, ...ai && ai.index > 0 ? { withoutAi: key.slice(0, ai.index) } : {} };
-}
+});
 function normalizeCompany(raw) {
-  return companyIdentity(raw).key;
+  return raw ? identityOf(raw).key : "";
 }
 for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
   Object.setPrototypeOf(table, null);

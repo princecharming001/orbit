@@ -287,3 +287,44 @@ describe('calls with the session', () => {
     expect(r.ok ? '' : r.message).toBe('No such goal.');
   });
 });
+
+describe('the same read asked twice', () => {
+  beforeEach(async () => {
+    await completeSignIn(`#code=${api.code}`);
+    api.calls.length = 0;
+  });
+
+  it('is one request when asked at once and for a few seconds after, and each caller has a copy of its own', async () => {
+    const [a, b] = await Promise.all([callApi('/goals/list', {}), callApi('/goals/list', {})]);
+    expect(a).toEqual(b);
+    const c = await callApi('/goals/list', {});
+    expect(api.routes()).toEqual(['/goals/list']);
+    if (!a.ok || !c.ok) throw new Error('not read');
+    a.value.goals.push({} as never);
+    expect(c.value.goals).toEqual([]);
+    tick(20_000);
+    await callApi('/goals/list', {});
+    expect(api.routes()).toEqual(['/goals/list', '/goals/list']);
+  });
+
+  it('is asked again after a change to the same part, and after a failure', async () => {
+    await callApi('/memory/list', {});
+    await callApi('/goals/list', {});
+    api.calls.length = 0;
+    await callApi('/goals/archive', { id: 'nope' });
+    await callApi('/goals/list', {});
+    await callApi('/memory/list', {});
+    expect(api.routes()).toEqual(['/goals/archive', '/goals/list']);
+    api.calls.length = 0;
+    api.state.unconfigured.add('/friends');
+    await callApi('/friends', {});
+    await callApi('/friends', {});
+    expect(api.routes()).toEqual(['/friends', '/friends']);
+  });
+
+  it('never gives one student the answer of another', async () => {
+    await callApi('/goals/list', {});
+    await clearSession();
+    expect(await callApi('/goals/list', {})).toMatchObject({ ok: false, reason: 'signed_out' });
+  });
+});

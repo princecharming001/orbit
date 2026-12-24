@@ -16,7 +16,7 @@
 import type { ExternalCandidate, Person, User } from '@orbit/core';
 import { hasRealName, linkedInSlug, normalizeLinkedInUrl } from '@orbit/core';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { searchLinkedIn, unipileConfigured } from '../integrations/unipile';
 import { liveAccountFor } from './enrichment/sources';
 import { updateEdgesFor } from './graph';

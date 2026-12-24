@@ -15,8 +15,7 @@
 import type { CalendarEvent, CallApp, CallNote, NoteSource, User } from '@orbit/core';
 import { callAppOfUrl, newId, normalizeEmail } from '@orbit/core';
 import { db, type IntegrationAccount } from '../db/schema';
-import { mockCallNotes, mockZoomJoinUrl } from '../integrations/callAppsMock';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import type { FathomMeeting } from '../integrations/notesApps';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { endActivity, startActivity } from './activity';
@@ -375,7 +374,11 @@ async function askApp(
   events: CalendarEvent[],
   now: Date,
 ): Promise<{ ok: true; notes: CallNote[]; none: string[] } | { ok: false; needs: boolean }> {
-  if (usesMockConnectors(user.id)) return { ok: true, ...(await mockCallNotes(user, app, events, now)) };
+  if (usesMockConnectors(user.id))
+    return {
+      ok: true,
+      ...(await (await import('../integrations/callAppsMock')).mockCallNotes(user, app, events, now)),
+    };
   const people = new Map<string, { name?: string; email?: string }>();
   const attending = [...new Set(events.flatMap((ev) => ev.attendeePersonIds))];
   for (const p of await db.people.bulkGet(attending))
@@ -416,7 +419,8 @@ export async function createZoomMeeting(
   user: Pick<User, 'id' | 'timezone'>,
   m: { eventId: string; topic: string; startAt: string; minutes: number },
 ): Promise<string | undefined> {
-  if (usesMockConnectors(user.id)) return mockZoomJoinUrl(m.eventId);
+  if (usesMockConnectors(user.id))
+    return (await import('../integrations/callAppsMock')).mockZoomJoinUrl(m.eventId);
   if (!isServerUser(user.id) || !isCallAppOn(await callAppRow(user.id, 'zoom'))) return undefined;
   const r = await callApi('/zoom/meetings', {
     topic: m.topic,

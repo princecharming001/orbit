@@ -233,6 +233,15 @@ describe('every tool parses and executes its example input against the demo', ()
       get_dossier: { personId: ids.person.id },
       research_left: {},
       find_people: { purpose: 'fundraising', query: 'seed investors in climate' },
+      // plan 47: /email and /linkedin find who it could go to; nothing is saved or sent
+      outreach: {
+        channel: 'linkedin',
+        purpose: 'coffee',
+        query: 'product managers at fintechs',
+        count: 5,
+        title: 'LinkedIn outreach: product managers at fintechs',
+        turn: '/linkedin 5 product managers at fintechs',
+      },
       // plan 44: the demo student's sample roles, read from the sample resume and LinkedIn the first time
       find_roles: { query: 'What roles fit me?' },
       add_sourced: { recommendationIds: ['rec_1'] },

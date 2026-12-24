@@ -218,7 +218,12 @@ export async function declineFriend(user: Pick<User, 'id'>, by: { code?: string;
  * End a friendship: visibility ends both ways at once, and the open asks between the two expire. Nothing of theirs
  * stays on this device either: the friend's row goes, and so does every route kept through them.
  */
-export async function endFriendship(user: Pick<User, 'id'>, friendshipId: string) {
+export async function endFriendship(
+  user: Pick<User, 'id'>,
+  friendshipId: string,
+  /** whose friendship it is, when the page has already taken their row down */
+  friendUserId?: string,
+) {
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/end', { friendshipId });
   if (!r.ok) return fail(r);
@@ -230,7 +235,9 @@ export async function endFriendship(user: Pick<User, 'id'>, friendshipId: string
     .toArray()
     .catch(() => [] as FriendRow[]);
   // by who is still a friend, so the routes go even when the row was never on this device
-  forgetFriendPaths(new Set(left.filter((f) => f.userId !== row?.userId).map((f) => f.userId)));
+  forgetFriendPaths(
+    new Set(left.filter((f) => f.userId !== (row?.userId ?? friendUserId)).map((f) => f.userId)),
+  );
   await db.friendAsks
     .where('friendshipId')
     .equals(friendshipId)

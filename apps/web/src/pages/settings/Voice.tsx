@@ -7,13 +7,21 @@
  * Goals that drafts draw on. The same group in both modes: an account reads the server's notes, local mode this
  * browser's own.
  */
-import { cardProse, STYLE_SOURCE_WORDS, type StyleCard, type User } from '@orbit/core';
+import {
+  cardProse,
+  decideVoiceNote,
+  STYLE_SOURCE_WORDS,
+  type StyleCard,
+  type User,
+  type VoiceNote,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SettingsPanel, SettingsRow } from '../../components/settings/kit';
 import { db } from '../../db/schema';
+import { instant } from '../../engine/instant';
 import { addStyleSample, learnStyle, removeStyleSample } from '../../engine/style';
 import { decideNote, readVoice, relearnVoice, type VoiceView } from '../../engine/voice';
 import { useSession } from '../../state/session';
@@ -75,27 +83,38 @@ function Voice({ user }: { user: User }) {
   }, [load, profile?.updatedAt]);
 
   const decide = async (id: string, action: 'keep' | 'forget') => {
-    setBusy(id);
-    const r = await decideNote(user.id, id, action);
-    setBusy(undefined);
-    if (!r.ok) {
-      toast.push({ text: r.message, tone: 'bad' });
-      return;
-    }
-    setView((v) =>
-      v
-        ? {
-            ...v,
-            notes:
-              action === 'forget'
-                ? v.notes.filter((n) => n.id !== id)
-                : v.notes.map((n) => (n.id === id ? r.note : n)),
-          }
-        : v,
-    );
-    toast.push({
-      text:
-        action === 'forget' ? 'Forgotten. Orbit will not learn that again.' : 'Kept. Your drafts follow it.',
+    const put = (note: VoiceNote | undefined, at?: number) =>
+      setView((v) => {
+        if (!v) return v;
+        const notes = v.notes.filter((n) => n.id !== id);
+        if (note) notes.splice(at ?? v.notes.findIndex((n) => n.id === id), 0, note);
+        return { ...v, notes };
+      });
+    const at = view?.notes.findIndex((n) => n.id === id) ?? -1;
+    const was = view?.notes[at];
+    if (!was) return;
+    const about = `voice:${id}`;
+    await instant({
+      key: about,
+      apply: () => {
+        put(action === 'forget' ? undefined : decideVoiceNote([was], id, 'keep', new Date()).note);
+        toast.push({
+          text:
+            action === 'forget'
+              ? 'Forgotten. Orbit will not learn that again.'
+              : 'Kept. Your drafts follow it.',
+          about,
+        });
+        return () => put(was, at);
+      },
+      run: () => decideNote(user.id, id, action),
+      refused: (r) => (r.ok ? undefined : r.message),
+      settle: (r) => {
+        if (r.ok && action === 'keep') put(r.note);
+      },
+      failed: '',
+      onFail: (why) =>
+        toast.push({ text: `That did not change what Orbit learned. ${why}`, tone: 'bad', about }),
     });
   };
 
@@ -182,8 +201,6 @@ function Voice({ user }: { user: User }) {
                     size="sm"
                     variant="subtle"
                     aria-label={`Keep: ${n.text}`}
-                    loading={busy === n.id}
-                    disabled={!!busy}
                     onClick={() => decide(n.id, 'keep')}
                   >
                     Keep
@@ -194,7 +211,6 @@ function Voice({ user }: { user: User }) {
                   variant="ghost"
                   className="text-ink-3 hover:text-bad hover:bg-bad-soft"
                   aria-label={`Forget: ${n.text}`}
-                  disabled={!!busy}
                   onClick={() => decide(n.id, 'forget')}
                 >
                   Forget

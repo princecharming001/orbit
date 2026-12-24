@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef } from 'react';
 import { db } from '../db/schema';
-import { nextQueuedCheck, sendDueQueued } from '../engine/send';
+import { nextQueuedCheck, resumeApprovals, sendDueQueued } from '../engine/send';
 import { useSession } from '../state/session';
 import { useToast } from '../ui';
 
@@ -39,6 +39,8 @@ export function OutboxScheduler() {
     let running = false;
     let again = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // an email whose approval was still on its way when Orbit was closed
+    if (userRef.current) void resumeApprovals(userRef.current).catch(() => undefined);
     const tick = async () => {
       if (timer) clearTimeout(timer);
       timer = undefined;

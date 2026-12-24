@@ -14,7 +14,7 @@
 import type { NoteSource, User } from '@orbit/core';
 import { newId } from '@orbit/core';
 import { db, type IntegrationAccount } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { type FathomMeeting, mcpCall, notesAppsAvailable } from '../integrations/notesApps';
 import { endActivity, startActivity } from './activity';
 import { appAuth, signInToApp } from './appSignIn';

@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, X 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
-import { markWarmUpAction, startWarmUpOrOutreach } from '../engine/brief';
+import { markWarmUpAction, redraftOnceKnown, startWarmUpOrOutreach } from '../engine/brief';
 import { composeDraft } from '../engine/drafts';
 import { runEnrichment } from '../engine/enrichment';
 import {
@@ -36,14 +36,9 @@ import { DraftEditor } from './DraftEditor';
 import { PersonNameLink } from './MergePair';
 import { type MorningLine, publishMorningLine } from './MorningDock';
 import { EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
+import { onOpenMorningBrief } from './morningAsk';
 import { useOpenPrep } from './people/PrepHost';
 import { useStartWarmUp } from './StartWarmUp';
-
-/** Anything can open the debrief again (Settings, the command palette): `openMorningBrief()`. */
-export const MORNING_EVENT = 'orbit:morning-brief';
-export function openMorningBrief(): void {
-  window.dispatchEvent(new Event(MORNING_EVENT));
-}
 
 /** The people slide shows this many to reach out to. */
 export const MORNING_PEOPLE = 2;
@@ -247,8 +242,7 @@ export function MorningBrief() {
         setMode('open');
       } else void open();
     };
-    window.addEventListener(MORNING_EVENT, onAsk);
-    return () => window.removeEventListener(MORNING_EVENT, onAsk);
+    return onOpenMorningBrief(onAsk);
   }, [open, mode, brief]);
 
   const slides: Slide[] = brief ? slidesOf(brief) : [];
@@ -689,15 +683,16 @@ function MoveRow({
   };
   const write = (opts: { confirmed?: boolean; skipWarmUp?: boolean } = {}) =>
     act(async () => {
-      // someone whose LinkedIn Orbit has not read yet: a few seconds for it, so the draft opens on what they do
-      // rather than asking the student why them
-      if (!role) await roleWithin(user, m.personId, 6000);
+      // someone whose LinkedIn Orbit has not read yet: the draft opens now, and once the read is in it opens on what
+      // they do rather than asking the student why them
+      const known = role ? undefined : roleWithin(user, m.personId, 6000);
       const r = await composeDraft(user, m.personId, 'outreach', opts);
       if (r.kind === 'warmup_choice') setPhase('choice');
       else if (r.kind === 'warmup_started') {
         setDoneText(`Warm-up started for ${first}. The first step shows in Drafts.`);
         setPhase('done');
       } else if (r.kind === 'draft') {
+        if (known) redraftOnceKnown(user, r.draft, known);
         setDraftId(r.draft.id);
         setPhase('composing');
       } else
@@ -968,7 +963,7 @@ function MoveRow({
 }
 
 /**
- * Give a LinkedIn read of someone up to `ms` before drafting to them, so the draft can say what they do. Nothing to
+ * Give a LinkedIn read of someone up to `ms`, so the draft to them can say what they do. Nothing to
  * wait for (no LinkedIn connected, the sample student, a read already under way) returns at once.
  */
 async function roleWithin(user: User, personId: string, ms: number): Promise<void> {

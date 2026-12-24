@@ -1,8 +1,13 @@
 /**
  * A tab left open across a deploy keeps running the version it opened with, so fixes never reach it until someone
  * reloads. When the student comes back to a tab that sat hidden for a while, Orbit asks the site which version is
- * live and, if it is newer and nothing is typed on the page, loads it.
+ * live. A newer one is loaded the next time they go to another page: that page opens in the new version, and the one
+ * they came back to stays exactly as they left it. Never while something is typed or an answer is being worked out;
+ * then it is the page change after that.
  */
+import { afterOpenBusy } from './lib/afterOpen';
+import { onPageChange } from './lib/pageChange';
+
 const HIDDEN_FOR_MS = 5 * 60 * 1000;
 
 function scriptOf(html: string): string | undefined {
@@ -36,8 +41,12 @@ export async function newerVersionLive(fetcher: typeof fetch = fetch): Promise<b
   }
 }
 
-export function watchForNewVersion(): void {
+export function watchForNewVersion(reload: () => void = () => location.reload()): void {
   let hiddenAt: number | undefined;
+  let newer = false;
+  onPageChange(() => {
+    if (newer && !somethingTyped() && !afterOpenBusy()) reload();
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
@@ -45,9 +54,9 @@ export function watchForNewVersion(): void {
     }
     const away = hiddenAt === undefined ? 0 : Date.now() - hiddenAt;
     hiddenAt = undefined;
-    if (away < HIDDEN_FOR_MS) return;
-    void newerVersionLive().then((newer) => {
-      if (newer && !somethingTyped()) location.reload();
+    if (away < HIDDEN_FOR_MS || newer) return;
+    void newerVersionLive().then((is) => {
+      newer = is;
     });
   });
 }

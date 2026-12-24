@@ -10,6 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wipeDatabase } from '../../db/schema';
 import { signInErrorText } from '../../integrations/orbitApi';
+import { measured } from '../../lib/speed';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import type { FakeOrbitApi } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
@@ -121,6 +122,21 @@ describe('the stop buttons', () => {
     expect(api.state.stops.off).toEqual(['signups']);
     expect(text('launch-stop-sends-state')).toBe('On');
     expect(document.body.textContent).toMatch(/Sending is back on\. 3 waiting messages go out now\./);
+  });
+
+  it('shows how fast Orbit answered in this browser, by kind of use', async () => {
+    localStorage.clear();
+    for (let i = 0; i < 9; i++) measured('press', 40);
+    measured('press', 400);
+    measured('page person', 180);
+    await mount(<LaunchSection />);
+    const rows = [...q('launch-speed')!.querySelectorAll('tbody tr')].map((r) =>
+      [...r.children].map((c) => c.textContent),
+    );
+    expect(rows).toEqual([
+      ['Any press or key', '10', '90%', '50 ms', '400 ms'],
+      ['Person', '1', '0%', '180 ms', '180 ms'],
+    ]);
   });
 
   it('says the state in plain words', () => {

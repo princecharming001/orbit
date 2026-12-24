@@ -58,6 +58,7 @@ import {
 } from '@orbit/core/text/groupCommunity';
 import { normalizeCompany } from '@orbit/core/text/normalize';
 import { type SchoolGroupDef, schoolGroup } from '@orbit/core/text/schoolGroups';
+import { started } from '../../_shared/behind.ts';
 import type { Db } from '../../_shared/db.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
@@ -267,9 +268,11 @@ async function forum(ctx: Ctx): Promise<Response> {
     return json(200, all);
   }
   const now = ctx.now();
-  const counts = await ctx.db.sql<{ track: string; threads: number; posts: number }>`
-    select track, count(*)::int as threads, coalesce(sum(posts), 0)::int as posts
-      from orbit.group_threads where group_slug = ${def.slug} and deleted_at is null group by track`;
+  const counting = started(
+    ctx.db.sql<{ track: string; threads: number; posts: number }>`
+      select track, count(*)::int as threads, coalesce(sum(posts), 0)::int as posts
+        from orbit.group_threads where group_slug = ${def.slug} and deleted_at is null group by track`,
+  );
   // a track's threads in the order asked; with no track, the hottest of the last month across the group
   const rows = track
     ? await ctx.db.query<ThreadRow>(
@@ -283,6 +286,7 @@ async function forum(ctx: Ctx): Promise<Response> {
         [def.slug, new Date(now.getTime() - 30 * DAY_MS)],
       );
   const views = await threadViews(ctx.db, rows);
+  const counts = await counting;
   const out: ForumResponse = {
     slug: def.slug,
     tracks: FORUM_TRACKS.map((t) => ({
@@ -361,6 +365,11 @@ async function postById(db: Db, me: string, id: string): Promise<PostRow | undef
   return row;
 }
 
+/** One post as the member reads it. */
+async function postViewOf(db: Db, me: string, id: string): Promise<ForumPost> {
+  return (await postViews(db, me, [(await postById(db, me, id))!]))[0]!;
+}
+
 async function threadIn(db: Db, slug: string, id: string): Promise<ThreadRow> {
   const [t] = await db.query<ThreadRow>(`${THREAD_SELECT} where t.id = $1 and t.deleted_at is null`, [id]);
   if (!t || t.group_slug !== slug) throw new HttpError(404, 'not_found', 'that thread is not in this group');
@@ -377,8 +386,8 @@ async function thread(ctx: Ctx): Promise<Response> {
   // a deleted post stays only as the place its answers hang from
   const answered = new Set(all.filter((p) => !p.deleted_at && p.parent_id).map((p) => p.parent_id));
   const rows = all.filter((p) => !p.deleted_at || answered.has(p.id));
-  const [view] = await threadViews(ctx.db, [t]);
-  const out: ForumThreadResponse = { thread: view!, posts: await postViews(ctx.db, me, rows) };
+  const [[view], posts] = await Promise.all([threadViews(ctx.db, [t]), postViews(ctx.db, me, rows)]);
+  const out: ForumThreadResponse = { thread: view!, posts };
   return json(200, out);
 }
 
@@ -435,9 +444,11 @@ async function startThread(ctx: Ctx): Promise<Response> {
         returning id`;
       return { threadId: t!.id, postId: await addPost(tx, t!.id, def.slug, me, bodyText, now) };
     });
-    const [t] = await threadViews(ctx.db, [await threadIn(ctx.db, def.slug, made.threadId)]);
-    const [view] = await postViews(ctx.db, me, [(await postById(ctx.db, me, made.postId))!]);
-    const out: ForumStartResponse = { thread: t!, post: view! };
+    const [[t], view] = await Promise.all([
+      threadIn(ctx.db, def.slug, made.threadId).then((x) => threadViews(ctx.db, [x])),
+      postViewOf(ctx.db, me, made.postId),
+    ]);
+    const out: ForumStartResponse = { thread: t!, post: view };
     return json(200, out);
   }
   const company = text(b, 'company', 80);
@@ -461,9 +472,11 @@ async function startThread(ctx: Ctx): Promise<Response> {
     const postId = await addPost(tx, t!.id, def.slug, me, bodyText, now);
     return { threadId: t!.id, postId };
   });
-  const [t] = await threadViews(ctx.db, [await threadIn(ctx.db, def.slug, made.threadId)]);
-  const [view] = await postViews(ctx.db, me, [(await postById(ctx.db, me, made.postId))!]);
-  const out: ForumStartResponse = { thread: t!, post: view! };
+  const [[t], view] = await Promise.all([
+    threadIn(ctx.db, def.slug, made.threadId).then((x) => threadViews(ctx.db, [x])),
+    postViewOf(ctx.db, me, made.postId),
+  ]);
+  const out: ForumStartResponse = { thread: t!, post: view };
   return json(200, out);
 }
 
@@ -476,8 +489,8 @@ async function livePost(db: Db, me: string, slug: string, id: string): Promise<P
 }
 
 async function postResponse(ctx: Ctx, me: string, id: string, extra: Partial<ForumPostResponse> = {}) {
-  const [view] = await postViews(ctx.db, me, [(await postById(ctx.db, me, id))!]);
-  const out: ForumPostResponse = { post: view!, standing: await standingOf(ctx.db, me), ...extra };
+  const [view, standing] = await Promise.all([postViewOf(ctx.db, me, id), standingOf(ctx.db, me)]);
+  const out: ForumPostResponse = { post: view, standing, ...extra };
   return json(200, out);
 }
 
@@ -608,10 +621,11 @@ async function expireBounties(db: Db, slug: string, now: Date): Promise<void> {
       update orbit.group_bounties set status = 'expired'
        where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz
        returning id, user_id, reward`;
-    for (const g of gone)
+    if (gone.length)
       await tx.sql`
         insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-        values (${g.user_id}::uuid, ${slug}, ${g.reward}, 'bounty_refund', ${g.id}::uuid)
+        select g.user_id, ${slug}, g.reward, 'bounty_refund', g.id
+          from jsonb_to_recordset(${JSON.stringify(gone)}::jsonb) as g(id uuid, user_id uuid, reward int)
         on conflict do nothing`;
   });
 }
@@ -675,8 +689,8 @@ async function oneBounty(ctx: Ctx, me: string, id: string): Promise<BountyRespon
     `select ${BOUNTY_COLUMNS} from orbit.group_bounties where id = $1`,
     [id],
   );
-  const [bounty] = await bountyViews(ctx.db, me, [r!]);
-  return { bounty: bounty!, standing: await standingOf(ctx.db, me) };
+  const [[bounty], standing] = await Promise.all([bountyViews(ctx.db, me, [r!]), standingOf(ctx.db, me)]);
+  return { bounty: bounty!, standing };
 }
 
 async function bounties(ctx: Ctx): Promise<Response> {
@@ -689,11 +703,8 @@ async function bounties(ctx: Ctx): Promise<Response> {
       order by (status = 'open') desc, created_at desc limit 100`,
     [def.slug, since],
   );
-  const out: BountiesResponse = {
-    slug: def.slug,
-    bounties: await bountyViews(ctx.db, me, rows),
-    standing: await standingOf(ctx.db, me),
-  };
+  const [views, standing] = await Promise.all([bountyViews(ctx.db, me, rows), standingOf(ctx.db, me)]);
+  const out: BountiesResponse = { slug: def.slug, bounties: views, standing };
   return json(200, out);
 }
 

@@ -25,6 +25,8 @@ import {
   resetThread,
   threadActions,
 } from './threadStore';
+// the app downloads this after the first page; here it is there from the start
+import './Thread';
 
 const noActions = {
   approve: async () => undefined,

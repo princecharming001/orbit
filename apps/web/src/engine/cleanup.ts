@@ -26,7 +26,7 @@ import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { recomputeAlumni } from './alumni';
 import { retireTwoProfileMerges } from './brief';
-import { DEMO_USER_ID } from './demo';
+import { DEMO_USER_ID } from './demoUser';
 import { isNonPerson, peopleActedOn } from './people';
 import { repairClaims } from './repair';
 import { repairFalseReplies } from './replyRepair';

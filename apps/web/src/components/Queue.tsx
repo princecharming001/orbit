@@ -11,19 +11,29 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { afterAcceptScheduledLine, draftKindLabel, PACING_ENABLED, sendsAfterAccept } from '@orbit/core';
 import { ArrowRight, CalendarClock, Send, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
+import { liveValue } from '../engine/instant';
 import { dailyLinkedInCap } from '../engine/linkedinPace';
 import { whenWords } from '../engine/pickTime';
 import { cancelSend, moveToNextDay, queueDays, reschedule, sendNow, waitsForYou } from '../engine/queue';
 import { lastTouch } from '../engine/search';
+import { useLive } from '../state/useLive';
 import { Avatar, Button, ButtonLink, ChannelMark, EmptyState, useToast } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
 import { ScheduleButton } from './ScheduleSend';
 
 const TAP = 'pointer-coarse:min-h-11';
+
+const leaving = liveValue<ReadonlySet<string>>(new Set());
+const leave = (ids: string[], on: boolean) =>
+  leaving.set((was) => {
+    const next = new Set(was);
+    for (const id of ids) on ? next.add(id) : next.delete(id);
+    return next;
+  });
 
 export function Queue({
   user,
@@ -40,14 +50,14 @@ export function Queue({
   const [reading, setReading] = useState<string>();
   const [cap, setCap] = useState(15);
   const [liCap, setLiCap] = useState(10);
-  // the rows whose Send now was pressed: a second press on one sends nothing more
-  const pressed = useRef(new Set<string>());
+  // the rows sent or cancelled a moment ago: gone from the list on the press, and back when the call did not go through
+  const gone = useLive(leaving);
   useEffect(() => {
     if (!PACING_ENABLED) return;
     void dailyEmailCap(user.id).then(setCap);
     void dailyLinkedInCap(user.id).then(setLiCap);
   }, [user.id]);
-  const days = queueDays(rows);
+  const days = queueDays(rows.filter((o) => !gone.has(o.id)));
   const total = days.reduce((n, d) => n + d.rows.length, 0);
   const linkedIn = days.reduce((n, d) => n + d.rows.filter((o) => o.channel === 'linkedin').length, 0);
   const emails = total - linkedIn;
@@ -93,13 +103,13 @@ export function Queue({
    * LinkedIn and Gmail from here) goes on behind; only a refusal says anything more.
    */
   const sendSoon = (o: OutboundMessage, name: string) => {
-    if (pressed.current.has(o.id)) return;
-    pressed.current.add(o.id);
+    if (leaving.get().has(o.id)) return;
+    leave([o.id], true);
     toast.push({ text: `Sent to ${name}.`, tone: 'good' });
     void sendNow(user, o)
       .catch(() => false)
       .then((ok) => {
-        pressed.current.delete(o.id);
+        leave([o.id], false);
         if (!ok)
           toast.push({
             text: `Your message to ${name} did not go. Try again in a moment.`,
@@ -108,14 +118,31 @@ export function Queue({
           });
       });
   };
+  /** Out of the list and a draft again on the press; one that could not be stopped comes back, and that is said. */
+  const cancelSoon = async (list: OutboundMessage[], done: string) => {
+    const todo = list.filter((o) => !leaving.get().has(o.id));
+    if (!todo.length) return;
+    const ids = todo.map((o) => o.id);
+    leave(ids, true);
+    const said = toast.push({ text: done, tone: 'good' });
+    const kept = await Promise.all(todo.map((o) => cancelSend(user, o).catch(() => false)));
+    leave(ids, false);
+    const missed = todo.filter((_, i) => !kept[i]);
+    if (!missed.length) return;
+    toast.dismiss(said);
+    const who = byId.get(missed[0]!.personId)?.firstName ?? 'them';
+    toast.push({
+      text:
+        missed.length === 1
+          ? `The message to ${who} could not be stopped. It may be on its way already.`
+          : `${missed.length} messages could not be stopped. They may be on their way already.`,
+      tone: 'bad',
+      ttl: 12_000,
+    });
+  };
   const cancelAll = () =>
-    act(
-      'all',
-      async () => {
-        let n = 0;
-        for (const d of days) for (const o of d.rows) if (await cancelSend(user, o)) n++;
-        return n > 0;
-      },
+    cancelSoon(
+      days.flatMap((d) => d.rows),
       total === 1 ? 'It is a draft again.' : 'They are drafts again.',
     );
   return (
@@ -137,7 +164,6 @@ export function Queue({
           size="sm"
           variant="ghost"
           className={TAP}
-          loading={busy === 'all'}
           onClick={() => void cancelAll()}
           data-testid="queue-cancel-all"
         >
@@ -270,13 +296,8 @@ export function Queue({
                         size="sm"
                         variant="ghost"
                         className={TAP}
-                        loading={busy === `cancel:${o.id}`}
                         onClick={() =>
-                          void act(
-                            `cancel:${o.id}`,
-                            () => cancelSend(user, o),
-                            `The message to ${p?.firstName ?? 'them'} is a draft again.`,
-                          )
+                          void cancelSoon([o], `The message to ${p?.firstName ?? 'them'} is a draft again.`)
                         }
                         aria-label={`Cancel the message to ${p?.firstName ?? 'them'}`}
                         title="Cancel, it goes back to a draft"

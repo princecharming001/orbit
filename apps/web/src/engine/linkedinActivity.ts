@@ -21,7 +21,7 @@ import { newId, TOUCHPOINT_WEIGHTS } from '@orbit/core';
 import { recomputePeopleStrength } from '../db/repo';
 import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
 import {
   type LinkedInDm,

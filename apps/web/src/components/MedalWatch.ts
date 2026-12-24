@@ -1,13 +1,12 @@
 /**
  * Medals noticed in the background: a while after Orbit opens, and every half hour, the medals are worked out
  * (engine/profile.ts checkMedals) and any new one gets one quiet toast with a way to the Profile page. The nav item
- * carries a dot while an earned medal has not been looked at (`useUnseenMedals`).
+ * carries a dot while an earned medal has not been looked at (MedalDot.tsx).
  */
 import { MEDAL_BY_ID } from '@orbit/core/profile';
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { checkMedals, liveMarks, unseenOf } from '../engine/profile';
+import { checkMedals } from '../engine/profile';
 import { medalTitle } from '../pages/profile/medals';
 import { useToast } from '../ui';
 
@@ -54,9 +53,4 @@ export function useMedalWatch(userId: string | undefined) {
       document.removeEventListener('visibilitychange', back);
     };
   }, [userId]);
-}
-
-/** How many earned medals the student has not looked at yet. */
-export function useUnseenMedals(userId: string | undefined): number {
-  return useLiveQuery(async () => (userId ? unseenOf(await liveMarks(userId)).length : 0), [userId]) ?? 0;
 }

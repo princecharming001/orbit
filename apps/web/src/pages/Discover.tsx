@@ -43,7 +43,9 @@ import {
   shownOf,
   undoFoundSave,
 } from '../engine/discoverFeed';
+import { readCardProfiles } from '../engine/discoverProfiles';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
+import { refreshProfiles } from '../engine/networkSearch/data';
 import { type LoadedPointContext, loadPointContext } from '../engine/personPoints';
 import {
   dismissRecommendation,
@@ -60,7 +62,7 @@ import { isServerUser } from '../integrations/orbitApi';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
-import { useViewState } from '../state/viewState';
+import { readView, useViewState, writeView } from '../state/viewState';
 import {
   Avatar,
   Button,
@@ -84,6 +86,9 @@ import { IconButton } from '../ui/IconButton';
  * in, and a row of proactive picks at the top. In account mode a second tab, Find people, searches through Orbit's
  * server (plan 16 §6).
  */
+/** What the page showed when it was left, so coming back in the same visit starts from it (state/viewState). */
+type LastDiscover = { view?: DiscoverView; ctx?: LoadedPointContext; ids?: string };
+
 export function Discover() {
   const { userId } = useSession();
   const [params, setParams] = useSearchParams();
@@ -135,9 +140,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const openDraft = useOpenDraft();
   const { ask: askIntro } = useAskIntro(user);
   const toast = useToast();
-  // starting someone (Claude writes the first message) and Refresh each take a while: the button spins, a working
-  // toast says what is happening, and a failure says so; Refresh runs apart so a card can start while it works
-  const { busy, run } = useWorking();
+  // each card's button works on its own: a second card can start while the first is on its way, and so can Refresh
+  const { isBusy, run } = useWorking();
   const oneClick = useStartWarmUp();
   const refreshing = useWorking();
   // the network list is brought up to date each time the page opens, so someone just added shows up without a Refresh
@@ -186,8 +190,11 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // read once for each list of people, not live: it reads every person, edge and thread, and a LinkedIn sync writes
   // to those all the time, so a live query restarted on every write and, with a big network, never finished; the
   // network cards waited on it and the page showed one person. The last result stays while a new one loads.
-  const [pointCtx, setPointCtx] = useState<LoadedPointContext>();
-  const [ctxFor, setCtxFor] = useState<string>();
+  // Back on the page in the same visit, it opens with what it showed: the read below brings it up to date.
+  const lastKey = `discover:last:${userId ?? ''}`;
+  const [last] = useState(() => readView<LastDiscover>(lastKey));
+  const [pointCtx, setPointCtx] = useState(last?.ctx);
+  const [ctxFor, setCtxFor] = useState(last?.ids);
   const [ctxFailed, setCtxFailed] = useState(false);
   const settled = useRef(false);
   // each read is numbered; one that ends is used unless a later one already landed. A read that the list changed
@@ -217,6 +224,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             landed.current = n;
             settled.current = true;
             setPointCtx(c);
+            writeView<LastDiscover>(lastKey, (l) => ({ ...l, ctx: c, ids: recIds }), {});
             setCtxFailed(false);
           })
           .catch(() => mounted.current && setCtxFailed(true))
@@ -245,7 +253,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         : undefined,
     [user?.id, pointCtx, ctxFailed, peopleQ],
   );
-  const view = frozen ?? liveView;
+  useEffect(() => {
+    if (liveView) writeView<LastDiscover>(lastKey, (l) => ({ ...l, view: liveView }), {});
+  }, [liveView, lastKey]);
+  const view = frozen ?? liveView ?? last?.view;
   // after a Refresh that brought new people the new set is held whole until the live list shows the same people (its
   // own read of what the network cards say has landed), or a few seconds pass: the cards never come in one by one,
   // and the old set never blinks back while the live list catches up
@@ -264,6 +275,25 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     const timer = setTimeout(thaw, Math.max(0, t + 8000 - Date.now()));
     return () => clearTimeout(timer);
   }, [frozen, liveView, refreshing.busy]);
+  // what a card says comes from its person's own LinkedIn profile: the ones the server read for search are pulled,
+  // then the cards on the page still without one are read once each, the picks at the top first
+  const liveKey = liveView && cardsKey(liveView);
+  const latest = useRef(liveView);
+  latest.current = liveView;
+  useEffect(() => {
+    if (!user || !liveKey) return;
+    let gone = false;
+    const t = setTimeout(async () => {
+      await refreshProfiles(user.id).catch(() => null);
+      const v = latest.current;
+      if (gone || !v) return;
+      await readCardProfiles(user, [...v.suggestions, ...v.feed], { stop: () => gone }).catch(() => 0);
+    }, 1500);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [user?.id, liveKey]);
   const people = peopleQ?.list ?? NOBODY;
   const tcCount =
     useLiveQuery(() => (userId ? db.targetCompanies.where('userId').equals(userId).count() : 0), [userId]) ??
@@ -303,10 +333,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // the first page as soon as LinkedIn is ready, when the feed holds few new people
   const firstLoad = useRef(false);
   useEffect(() => {
-    if (!linked || !view || firstLoad.current) return;
+    if (!linked || !liveView || firstLoad.current) return;
     firstLoad.current = true;
-    if (view.found.length < 12) void loadMore();
-  }, [linked, view?.found.length, loadMore]);
+    if (liveView.found.length < 12) void loadMore();
+  }, [linked, liveView?.found.length, loadMore]);
 
   // the next page when the end of the feed comes into view; a load that found nobody new waits for the button
   const { ref: sentinel, inView } = useInView({ rootMargin: '400px 0px', fallbackInView: false });
@@ -405,7 +435,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     });
   };
   const networkH: NetworkHandlers = {
-    busy,
+    isBusy,
+    isWarming: oneClick.isBusy,
     onStart: (id, opts) => void start(id, opts),
     // the card already names who would introduce them: the request to that person is written here, over the list
     onIntro: (card) =>
@@ -439,7 +470,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     },
   };
   const foundH: FoundHandlers = {
-    busy,
+    isBusy,
     onAct: (card, action) => {
       const first = card.entry.name.split(/\s+/)[0];
       const label =
@@ -591,15 +622,15 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           <IconButton
             icon={RefreshCw}
             label="Refresh"
-            spinning={refreshing.busy === 'refresh'}
-            disabled={refreshing.busy === 'refresh'}
+            spinning={refreshing.isBusy('refresh')}
+            disabled={refreshing.isBusy('refresh')}
             onClick={() => void refresh()}
             data-testid="discover-refresh"
           />
         }
       />
       {tabs}
-      {refreshing.busy === 'refresh' ? (
+      {refreshing.isBusy('refresh') ? (
         <p className="mb-3 text-[13px] text-ink-3" aria-live="polite" data-testid="discover-refreshing">
           Finding new people…
         </p>
@@ -661,8 +692,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={!!busy}
-                loading={busy === actionKey(p.id, 'start')}
+                loading={isBusy(actionKey(p.id, 'start'))}
                 onClick={() => void start(p.id)}
               >
                 Start

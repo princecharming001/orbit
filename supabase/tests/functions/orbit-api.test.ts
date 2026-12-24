@@ -402,13 +402,15 @@ describe('/sync/status', () => {
     const [still] = await t.db.sql<{ counts_at: string }>`
       select counts_at::text as counts_at from orbit.user_marks where user_id = ${userId}::uuid`;
     expect(still!.counts_at).toBe(kept!.counts_at);
-    // a new person moves the mark and the counts follow
+    // a new person moves the mark; the counts, which only setup's screens watch, follow within the hour
     await t.db
       .sql`insert into orbit.people (user_id, display_name, name_norm) values (${userId}::uuid, 'Bo', 'bo')`;
     const c = await status();
     expect(c.marks.changed).not.toBe(a.marks.changed);
     expect(c.marks.linkedin).toBe(a.marks.linkedin);
-    expect(c.counts.people).toBe(1);
+    await t.db.sql`update orbit.user_marks set counts_at = counts_at - interval '61 minutes'
+      where user_id = ${userId}::uuid`;
+    expect((await status()).counts.people).toBe(1);
   });
 });
 

@@ -10,6 +10,7 @@
  */
 import type { OptionalSource } from '@orbit/core/sources';
 import type { JWTVerifyGetKey } from 'jose';
+import { behindOf } from '../_shared/behind.ts';
 import { sha256Hex } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import type { GoogleConfig } from '../_shared/google.ts';
@@ -65,6 +66,7 @@ import { isMember, membershipRoutes } from './routes/membership.ts';
 import { memoryRoutes } from './routes/memory.ts';
 import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
+import { outreachRoutes } from './routes/outreach.ts';
 import { pathRoutes } from './routes/paths.ts';
 import { replyRoutes } from './routes/replies.ts';
 import { researchRoutes } from './routes/research.ts';
@@ -102,6 +104,9 @@ export interface ApiEnv {
   connectorsSigningKey?: string;
   /** ORBIT_OWNER_ID: the one account that may read /admin/costs (plan 34 E3) */
   ownerId?: string;
+  /** the project's address and its public key, for the browser's live channel (sync.ts); unset leaves it to the poll */
+  liveUrl?: string;
+  liveKey?: string;
   /** plan 43 §5: X's app, limits and the owner's switch (ORBIT_X_*, ORBIT_EXTRA_SOURCES) */
   x?: XConfig;
   /**
@@ -136,6 +141,11 @@ export interface ApiDeps {
   jwks?: JWTVerifyGetKey;
   now?: () => Date;
   take?: Take;
+  /**
+   * How long a session and a membership found good are taken as good without asking the database again (ms); unset asks
+   * every time. A no is never remembered.
+   */
+  rememberMs?: number;
   limits?: ApiLimits;
   log?: Logger;
   /** salt for hashed IPs and user ids in counters and logs */
@@ -226,6 +236,7 @@ const ROUTES: Record<string, Route> = {
   ...discoverRoutes,
   ...pathRoutes,
   ...draftRoutes,
+  ...outreachRoutes,
   ...replyRoutes,
   ...inboxRoutes,
   ...calendarRoutes,
@@ -322,6 +333,11 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
   const salt = deps.salt ?? 'orbit';
   const appUrl = (deps.env.appUrl || DEFAULT_APP_URL).replace(/\/+$/, '');
   const origins = originPolicy(appUrl);
+  const rememberMs = deps.rememberMs ?? 0;
+  const goodSessions = new Map<string, number>();
+  const goodMembers = new Map<string, number>();
+  /** who went over a limit, and until when their requests wait for the count */
+  const refusals = new Map<string, number>();
   const take = deps.take ?? (deps.db ? sqlTake(deps.db) : memoryTake(() => now().getTime()));
   const google: GoogleConfig | undefined =
     deps.env.googleClientId && deps.env.googleClientSecret && deps.env.googleRedirectUri
@@ -453,7 +469,7 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         now,
         requestId: rid,
         pullLagMs: deps.pullLagMs ?? 2000,
-        services: () => (services ??= makeServices(agent, { db, now })),
+        services: () => (services ??= makeServices(agent, { db, now, behind: behindOf(deps.waitUntil) })),
         take,
         offered,
         ...(deps.roleSources ? { roleSources: deps.roleSources } : {}),
@@ -470,15 +486,34 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         const who = (await sha256Hex(`${salt}:${claims.userId}`)).slice(0, 32);
         ctx.who = who;
         // then the session check, one write for every rate limit and, for a paid route, the membership go out
-        // together: one round trip, not four
-        const [, , member] = await Promise.all([
-          checkSession(db, ctx.session, claims),
-          limit([
-            ...ipLimit,
-            ...userBuckets('api', who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay }),
-          ]),
-          freeRoute(path) ? true : isMember(ctx, claims.userId),
+        // together: one round trip, not four. A session or a membership this instance found good moments ago is not
+        // asked about again (deps.rememberMs), and then the limits are counted beside the request, not before it
+        const at = now().getTime();
+        const fresh = (m: Map<string, number>, k: string) => at - (m.get(k) ?? -Infinity) < rememberMs;
+        const knownSession = fresh(goodSessions, claims.sessionId);
+        const counted = limit([
+          ...ipLimit,
+          ...userBuckets('api', who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay }),
         ]);
+        const refused = refusals.get(who);
+        if (knownSession && !(refused && refused > at)) {
+          // over the limit: the next requests of this minute wait for their count, and are refused by it
+          const later = counted.catch(() => void refusals.set(who, at + 60_000));
+          deps.waitUntil?.(later);
+        }
+        const [, , member] = await Promise.all([
+          knownSession || checkSession(db, ctx.session, claims),
+          knownSession && !(refused && refused > at) ? undefined : counted,
+          freeRoute(path) || fresh(goodMembers, claims.userId) || isMember(ctx, claims.userId),
+        ]);
+        if (rememberMs) {
+          for (const m of [goodSessions, goodMembers, refusals]) if (m.size > 5000) m.clear();
+          if (!knownSession) goodSessions.set(claims.sessionId, at);
+          if (member && !freeRoute(path) && !fresh(goodMembers, claims.userId))
+            goodMembers.set(claims.userId, at);
+          // signing out and deleting the account end the session here at once
+          if (path === '/auth/logout' || path === '/account/delete') goodSessions.delete(claims.sessionId);
+        }
         if (!member) throw new HttpError(402, 'membership_required', MEMBERSHIP_REQUIRED);
       } else await limit(ipLimit);
       const out = await r.run(ctx);

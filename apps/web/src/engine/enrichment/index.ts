@@ -26,7 +26,6 @@ import { hasRealName, isKnownContact, linkedInSlug, newId, roleFromHeadline } fr
 import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { automationOverride } from '../../integrations/connectorOutcome';
-import { usesMockConnectors } from '../../integrations/connectorsMock';
 import {
   type EnrichFailure,
   FULL_SECTIONS,
@@ -34,6 +33,7 @@ import {
   PREVIEW_SECTIONS,
   webLookup,
 } from '../../integrations/enrichmentProxy';
+import { usesMockConnectors } from '../../integrations/mockFlag';
 import { isServerUser } from '../../integrations/orbitApi';
 import type { LinkedInFound } from '../../integrations/unipile';
 import { endActivity, progressActivity, startActivity } from '../activity';

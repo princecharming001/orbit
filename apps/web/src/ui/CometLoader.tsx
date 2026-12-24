@@ -1,98 +1,87 @@
 /**
- * Orbit's own "working on it": a comet flying along a thin arc, a soft green tail behind an ink head, again and
- * again. Flat, drawn in the page (no library, no image). It takes a fixed box, so nothing moves when it appears. With
- * reduced motion the comet rests part of the way along its arc and nothing moves (styles: `.comet-*`).
+ * Orbit's own "working on it": the logo in fine lines and dark green, its moon going round and round. It moves the
+ * way a thing on a tilted ring does, quick across the front and the back and slow at the ends, a little larger in
+ * front and smaller behind, with one long tail that fades out. Nothing else moves. Drawn in the page (no library, no
+ * video), so it is sharp at any size. It takes a fixed square, so nothing shifts when it appears. With reduced motion
+ * the moon stands where the logo has it, its tail behind it (styles: `.lap-*`).
  *
- * `CometLoader` is the small mark that sits beside a line of words ("Searching…"). `CometEdge` is the same comet
- * crossing the top edge of a box that is being filled again (a table whose rows stay, dimmed, while a new search
- * runs): put it inside a `relative` box.
+ * It sits beside a line of words ("Searching…"), which say what is happening.
  */
 import type { CSSProperties } from 'react';
 import { cx } from './index';
 
-/** The arc the comet flies: low at both ends, in a box twice as wide as it is tall. */
-const ARC = 'M2 13.5 C9 2.5, 23 2.5, 30 13.5';
-/** The arc's length, in the units the dashes are cut in. */
-const LENGTH = 100;
-/** A gap longer than the flight, so no dash comes round again while the comet is in view. */
-const GAP = 300;
+/**
+ * The logo's orbit (components/Logo.tsx), drawn clockwise. It starts across from where the logo's moon sits, so the
+ * line's own join is never under the moon at rest; the moon's place is half way along.
+ */
+const ORBIT = 'M5.9015 19.9044 A13 6.2 0 0 1 26.0985 12.0956 A13 6.2 0 0 1 5.9015 19.9044';
+const TILT = 'rotate(-25 16 16)';
+/** One lap, in the units the dashes are cut in: each dash and its gap make a lap, so the way round has no seam. */
+const LAP = 100;
+const MOON_AT = LAP / 2;
 
-/** The tail, longest and faintest first: each ends where the comet's head is, so together they fade out behind it. */
-const TAIL: { length: number; opacity: number }[] = [
-  { length: 40, opacity: 0.16 },
-  { length: 28, opacity: 0.3 },
-  { length: 17, opacity: 0.5 },
-  { length: 8, opacity: 0.9 },
-];
+/**
+ * The tail, longest and finest first: many faint strokes, each ending where the moon is, so they build up towards it.
+ * No single one can be seen, and the tail fades out smoothly behind.
+ */
+const STROKES = 20;
+const TAIL = Array.from({ length: STROKES }, (_, i) => {
+  const near = (i + 1) / STROKES;
+  return { length: 46 * (1 - near) + 3, width: 0.7 + 1.5 * near };
+});
+const TAIL_OPACITY = 0.11;
 
 export function CometLoader({
-  size = 28,
+  size = 24,
   label,
   className,
   testId,
 }: {
-  /** how wide the mark is; it is half as tall */
+  /** how wide and tall the mark is */
   size?: number;
   /** said to a screen reader; without it the mark is decoration beside words that already say it */
   label?: string;
   className?: string;
   testId?: string;
 }) {
-  const line = { d: ARC, fill: 'none', strokeLinecap: 'round' as const };
   return (
     <svg
-      viewBox="0 0 32 16"
+      viewBox="0 0 32 32"
       width={size}
-      height={size / 2}
+      height={size}
+      fill="none"
       className={cx('comet-loader inline-block shrink-0 align-middle', className)}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
       data-testid={testId}
     >
-      <path {...line} stroke="var(--color-line)" strokeWidth={1.2} />
-      {TAIL.map((t) => (
+      <g transform={TILT} stroke="var(--color-accent)">
+        <path className="lap-line" d={ORBIT} strokeWidth="1" strokeOpacity="0.2" />
+        {TAIL.map((t) => (
+          <path
+            key={t.length}
+            d={ORBIT}
+            pathLength={LAP}
+            className="lap-fly"
+            strokeWidth={t.width}
+            strokeOpacity={TAIL_OPACITY}
+            strokeDasharray={`${t.length} ${LAP - t.length}`}
+            style={{ '--lap-from': `${t.length - MOON_AT}px` } as CSSProperties}
+          />
+        ))}
+        {/* the moon: a dash of no length with a round cap is a dot, and it flies the same way round */}
         <path
-          key={t.length}
-          {...line}
-          pathLength={LENGTH}
-          className="comet-arc"
-          stroke="var(--color-good)"
-          strokeWidth={2}
-          strokeOpacity={t.opacity}
-          strokeDasharray={`${t.length} ${GAP}`}
-          style={{ '--comet-from': `${t.length}px` } as CSSProperties}
+          d={ORBIT}
+          pathLength={LAP}
+          className="lap-fly lap-moon"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={`0.01 ${LAP - 0.01}`}
+          style={{ '--lap-from': `${-MOON_AT}px` } as CSSProperties}
         />
-      ))}
-      {/* the head: a dash of no length with a round cap is a dot, and it flies the same arc */}
-      <path
-        {...line}
-        pathLength={LENGTH}
-        className="comet-arc"
-        stroke="var(--color-ink)"
-        strokeWidth={4}
-        strokeDasharray={`0.01 ${GAP}`}
-        style={{ '--comet-from': '0px' } as CSSProperties}
-      />
+      </g>
+      <circle className="lap-planet" cx="16" cy="16" r="3.2" fill="var(--color-accent)" />
     </svg>
-  );
-}
-
-/**
- * The comet crossing the top edge of a box, left to right, again and again while the box is being filled. It lies
- * over the edge and takes no room. Decoration: the words beside the box say what is happening.
- */
-export function CometEdge({ className, testId }: { className?: string; testId?: string }) {
-  return (
-    <span
-      className={cx('comet-edge pointer-events-none absolute inset-x-2.5 -top-px block h-[3px]', className)}
-      aria-hidden
-      data-testid={testId}
-    >
-      <span className="comet-edge-run">
-        <span className="comet-edge-tail" />
-        <span className="comet-edge-head" />
-      </span>
-    </span>
   );
 }

@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
 import { addCompanyFind, type CompanyFind, startFromCompanyFind } from '../engine/companyFinds';
+import { limiter } from '../engine/instant';
 import { FROM_FILE_LINE } from '../engine/linkedinFile';
 import { findEmail } from '../engine/sourcing';
 import { taglineOf } from '../engine/tagline';
@@ -69,22 +70,6 @@ export function bestNextMove(find: CompanyFind, can: { warmUp: boolean }): NextM
   if (find.personId || find.distance === 1) return { move: 'write', label: 'Write' };
   // as every other list says it
   return { move: 'write', label: 'Write first message', short: 'Write' };
-}
-
-/** At most `n` of the tasks handed to it run at once; the rest wait their turn. */
-function limiter(n: number) {
-  let active = 0;
-  const waiting: (() => void)[] = [];
-  return async <T,>(task: () => Promise<T>): Promise<T> => {
-    if (active >= n) await new Promise<void>((go) => waiting.push(go));
-    active++;
-    try {
-      return await task();
-    } finally {
-      active--;
-      waiting.shift()?.();
-    }
-  };
 }
 
 export function CompanyPeopleFound({

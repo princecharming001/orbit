@@ -1,8 +1,16 @@
 import { ArrowDown, CircleDashed } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
-import { ActivityLine } from '../../components/ActivityLine';
-import { CurrentJobPlan } from '../../components/CurrentJobPlan';
 import { NextChatLine } from '../../components/NextChatLine';
 import {
   EMPTY_HOME_LINE,
@@ -15,16 +23,27 @@ import { ReadinessBanner } from '../../components/sync/ReadinessChip';
 import { usePeople } from '../../db/rows';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { subscribePrefs } from '../../integrations/prefs';
+import { afterOpen } from '../../lib/afterOpen';
+import { arrives } from '../../lib/arrives';
 import { useSession } from '../../state/session';
 import { cx, useToast } from '../../ui';
-import { chipRows, homeChips } from '../agent/chips';
+import { chipRows, homeChips } from '../agent/chipList';
 import { useChatEngine } from '../engineContext';
 import { Composer } from './Composer';
 import { ConnectStrip, useConnectStripDismissed } from './ConnectStrip';
 import { homeStatusLine, useHomeStatus } from './homeStatus';
-import { Thread, type ThreadActions } from './Thread';
+import type { ThreadActions } from './Thread';
 import { threadActions, useThread, useThreadPart } from './threadStore';
 import { lastAsk, useThreadScroll } from './useThreadScroll';
+
+// the thread carries every card the chat can show, and a new chat shows none of them: it is downloaded once the home is
+// up (or at once when a chat opens on one), with the plan for a pasted job and the phone's status line
+const loadThread = arrives(() => import('./Thread'), 'Thread');
+const Thread = lazy(() => loadThread().then((m) => ({ default: m.Thread })));
+const loadPlan = arrives(() => import('../../components/CurrentJobPlan'), 'CurrentJobPlan');
+const CurrentJobPlan = lazy(() => loadPlan().then((m) => ({ default: m.CurrentJobPlan })));
+const loadActivity = arrives(() => import('../../components/ActivityLine'), 'ActivityLine');
+const ActivityLine = lazy(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
 
 export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
 export const TEMPORARY_LINE =
@@ -79,6 +98,20 @@ export function ChatHome() {
   useEffect(() => {
     actions.refresh();
   }, [actions]);
+  // what a first message needs is fetched while the home sits idle, and at the first key at the latest
+  const [idleParts, setIdleParts] = useState(false);
+  useEffect(
+    () =>
+      afterOpen(() => {
+        setIdleParts(true);
+        return loadThread();
+      }),
+    [],
+  );
+  const warm = useCallback(() => {
+    void loadThread().catch(() => undefined);
+    void engine.load?.().catch(() => undefined);
+  }, [engine]);
   // The composer floats over the end of the thread. The thread keeps that much room under its last card, measured,
   // so a card that ends the thread is never left behind a composer that grew (a long message, a note under it, a
   // narrow window where its lines wrap).
@@ -204,6 +237,7 @@ export function ChatHome() {
         style={thread.temporary ? TEMPORARY_PAGE : undefined}
         data-temporary={thread.temporary || undefined}
         data-testid="chat-home"
+        onInput={warm}
       >
         <div className="absolute right-4 top-3 sm:right-6 sm:top-4 z-10">{temporaryPill()}</div>
         <div className="flex-[1.25] min-h-[56px]" />
@@ -242,12 +276,18 @@ export function ChatHome() {
           )}
           {!thread.temporary && <NextChatLine />}
           {/* plan 23 §4.1: the job pasted while setting up, planned once the network is in */}
-          {!thread.temporary && <CurrentJobPlan networkIn={status.ready && !status.empty && linkedin} />}
+          {!thread.temporary && idleParts && user && (
+            <Suspense fallback={null}>
+              <CurrentJobPlan networkIn={status.ready && !status.empty && linkedin} />
+            </Suspense>
+          )}
           {/* plan 40: while the first import runs, what is still coming in, one tap from the checklist */}
           {!thread.temporary && <ReadinessBanner className="mb-4" />}
           {/* on a phone the status line has no sidebar: it sits here, quietly (plan 23 §4.7) */}
           <div className="md:hidden flex justify-center -mt-2 mb-3">
-            <ActivityLine below className="max-w-[320px]" />
+            <Suspense fallback={null}>
+              {idleParts && <ActivityLine below className="max-w-[320px]" />}
+            </Suspense>
           </div>
           {composer('home')}
           {footer}
@@ -389,12 +429,14 @@ function Conversation({
           }
           data-testid="thread-column"
         >
-          <Thread
-            turns={thread.turns}
-            actions={actions}
-            running={thread.running}
-            conversation={conversation}
-          />
+          <Suspense fallback={null}>
+            <Thread
+              turns={thread.turns}
+              actions={actions}
+              running={thread.running}
+              conversation={conversation}
+            />
+          </Suspense>
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 sm:px-6 pb-3 sm:pb-5 pt-6 bg-gradient-to-t from-page via-page/95 via-60% to-transparent pointer-events-none">

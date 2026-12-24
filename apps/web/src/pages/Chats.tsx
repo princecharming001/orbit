@@ -34,7 +34,7 @@ import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { Button, ButtonLink, buttonLook, cx, PageHeader, SkeletonRows, StateCard } from '../ui';
+import { Button, ButtonLink, buttonLook, cx, PageHeader, SkeletonRows, StateCard, useWorking } from '../ui';
 
 /** Everything the view reads, live, so a note landing or a time booked updates the page at once. */
 export function useChatsView() {
@@ -220,7 +220,8 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
   );
   const openStep = useOpenNextStep();
   const { user } = useSession();
-  const { write, busy } = useWriteHere(user);
+  const working = useWorking();
+  const { write } = useWriteHere(user, working);
   const actions = past ? (
     after?.kind === 'notes_in' ? (
       after.thankYou ? (
@@ -299,7 +300,7 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
           variant="primary"
           className={button}
           onClick={() => void write(p.id, 'schedule')}
-          loading={busy === writeKey(p.id, 'schedule')}
+          loading={working.isBusy(writeKey(p.id, 'schedule'))}
           data-testid="chats-propose"
         >
           Propose times

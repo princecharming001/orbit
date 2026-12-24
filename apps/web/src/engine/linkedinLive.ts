@@ -17,12 +17,7 @@ import {
 } from '@orbit/core';
 import { allPeople } from '../db/rows';
 import { db, type IntegrationAccount } from '../db/schema';
-import {
-  MOCK_ACCOUNT_ID,
-  mockLinkedInConnections,
-  mockMutuals,
-  usesMockConnectors,
-} from '../integrations/connectorsMock';
+import { MOCK_ACCOUNT_ID, usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import {
   disconnectLinkedInAccount,
@@ -628,6 +623,7 @@ async function syncLinkedInLiveOnce(
     opts.onProgress?.(n);
   };
   if (usesMockConnectors(user.id)) {
+    const { mockLinkedInConnections } = await import('../integrations/connectorsMock');
     conns = await mockLinkedInConnections(user.id, opts.now);
     reading(conns.length);
   } else {
@@ -899,7 +895,13 @@ export async function mutualsFor(
     return { ...m, personId: match && match.id !== person.id ? match.id : undefined };
   };
   if (usesMockConnectors(user.id))
-    return { ok: true, source: 'demo', mutuals: (await mockMutuals(user.id, person)).map(resolve) };
+    return {
+      ok: true,
+      source: 'demo',
+      mutuals: (await (await import('../integrations/connectorsMock')).mockMutuals(user.id, person)).map(
+        resolve,
+      ),
+    };
   // an Orbit account's LinkedIn is linked on the server, which hands this browser its account and token: the row kept
   // here for it carries no token, and asking with that row was refused (403) for every account
   const live = await liveAccountFor(user, { anyToken: true });

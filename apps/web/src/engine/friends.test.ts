@@ -1,7 +1,7 @@
 import type { User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
-import { setOrbitApiBaseForTests } from '../integrations/orbitApi';
+import { forgetReads, setOrbitApiBaseForTests } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { ANA_USER_ID, type FakeOrbitApi, withFriend, withSchoolGroup } from '../test/fakeOrbitApi';
 import { createLocalUser } from './account';
@@ -171,6 +171,8 @@ describe('friends against the fake orbit-api', () => {
 
   it("each friend carries where their network stands, and Dexie keeps it for the side column's line", async () => {
     const stands = async () => {
+      // a later read: the same one asked twice within a few seconds is one request (callApi)
+      forgetReads();
       const r = await listFriends(user);
       return r.ok ? r.value.friends[0]!.network : undefined;
     };
@@ -407,10 +409,13 @@ describe('friends against the fake orbit-api', () => {
     // Ana stops sharing on her side: nothing told this device
     api.state.friends[0]!.theirMode = 'none';
     expect(cachedPath(routes[0]!.pathId)).toBeDefined();
+    // the next reads come more than a few seconds later (within that, callApi answers with the last one)
+    forgetReads();
     await listFriends(user);
     for (const r of routes) expect(cachedPath(r.pathId)).toBeUndefined();
     // and when she ends it, the friend row goes with the next read as well
     api.state.friends = [];
+    forgetReads();
     await listFriends(user);
     expect(await db.friends.where('ownerId').equals(user.id).count()).toBe(0);
   });

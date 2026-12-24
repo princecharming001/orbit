@@ -16,6 +16,8 @@ export type ResultKind =
   | 'people'
   /** a network search's result (plan 32): rows with a band and the evidence behind each, counts, what limited it */
   | 'people_table'
+  /** /email and /linkedin (plan 47): data `OutreachData`, the card from the people found to the replies */
+  | 'outreach'
   | 'draft'
   | 'drafts'
   | 'pipeline'
@@ -309,6 +311,8 @@ export interface ChipSpec {
 }
 
 export interface ChatEngine {
+  /** the part that answers is downloaded later (chat/lazyEngine.ts): fetch it now, before it is asked for */
+  load?(): Promise<unknown>;
   /** 'llm' when a Claude key is set and the chat feature is on; 'router' otherwise */
   mode(): 'llm' | 'router';
   /** why the mode is 'router', in one plain sentence, with the settings route to fix it */

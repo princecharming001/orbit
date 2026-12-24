@@ -59,7 +59,7 @@ import {
 } from '../../engine/companyFinds';
 import { resolutionsFor, resolveCompanyRef } from '../../engine/companyRef';
 import { conversationWith } from '../../engine/conversation';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { lastInboundOf, liveChatOf, nextMessageKind } from '../../engine/drafts';
 import { featureOn } from '../../engine/features';
 import { afterSendText } from '../../engine/firstStep';

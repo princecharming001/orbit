@@ -4,7 +4,8 @@
  *   POST /sync/status                      counts, integration states, backfill progress, pending jobs (during setup),
  *                                          and the marks: when pulled data, LinkedIn and autopilot last changed
  *   POST /sync/pull {cursor?, tables?, limit?}
- *        → {changes: {table: rows[]}, deleted: {table: ids[]}, cursor, hasMore}
+ *        → {changes: {table: rows[]}, deleted: {table: ids[]}, cursor, hasMore, again?}
+ *        again: something changed in the last moments, so ask once more in a few seconds
  *        cursor = base64url JSON {table: {t: last cursor time, k: last key}, _audit: last audit_log id}
  *   POST /sync/push {changes: [{table, op: 'upsert'|'delete', id, row?}]}
  *        → {results: [{table, id, ok, row?, error?}]}; user-authored tables only, every change audited
@@ -30,7 +31,12 @@ import { PULL_BY_NAME, PULL_TABLES, type PullTable, shapeRow } from './tables.ts
 // ---- status -------------------------------------------------------------------------------------------------------
 
 export async function syncStatus(ctx: Ctx): Promise<Response> {
-  return json(200, await statusFor(ctx.db, ctx.userId!, await sourcesFor(ctx.db, ctx.userId!, ctx.offered)));
+  const s = await statusFor(ctx.db, ctx.userId!, await sourcesFor(ctx.db, ctx.userId!, ctx.offered));
+  const { liveUrl, liveKey } = ctx.env;
+  return json(200, {
+    ...s,
+    live: s.live && liveUrl && liveKey ? { url: liveUrl, key: liveKey, topic: `orbit:${s.live}` } : null,
+  });
 }
 
 /** A mark as the browser compares it: ISO time with microseconds, so two moves in one millisecond still differ. */
@@ -66,11 +72,14 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       graph_version: number;
       counts: Record<string, number> | null;
       fresh: boolean;
+      recent: boolean;
+      live_topic: string;
     }>`
     select to_char(changed_at at time zone 'utc', ${MARK_ISO}) as changed_at,
            to_char(linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
            to_char(autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, graph_version,
-           counts, (counts is not null and counts_at >= changed_at) as fresh
+           counts, (counts is not null and counts_at >= changed_at) as fresh,
+           (counts is not null and counts_at > now() - interval '1 hour') as recent, live_topic
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db.sql<{
       id: string;
@@ -134,7 +143,8 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
           (i.backfill?.phase === 'recent' || i.backfill?.phase === 'deep')),
     );
   let mark = marks[0];
-  let counts = mark?.fresh ? (mark.counts ?? {}) : undefined;
+  // only the setup screen shows the counts: after setup an hour-old count does, and the browser goes by the marks
+  let counts = mark && (mark.fresh || (!setup && mark.recent)) ? (mark.counts ?? {}) : undefined;
   const [pending] = await Promise.all([
     setup
       ? db.query<{ n: number }>(
@@ -146,14 +156,19 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       if (counts) return;
       counts = await countsFor(db, userId, src);
       // kept as of the mark just read: a change after it moves changed_at past counts_at and counts again
-      const [m] = await db.sql<{ changed_at: string; linkedin_at: string; autopilot_at: string }>`
+      const [m] = await db.sql<{
+        changed_at: string;
+        linkedin_at: string;
+        autopilot_at: string;
+        live_topic: string;
+      }>`
         insert into orbit.user_marks as m (user_id, counts, counts_at)
         values (${userId}::uuid, ${counts}::jsonb, coalesce(${mark?.changed_at ?? null}::timestamptz, now()))
         on conflict (user_id) do update set counts = excluded.counts, counts_at = excluded.counts_at
         returning to_char(m.changed_at at time zone 'utc', ${MARK_ISO}) as changed_at,
                   to_char(m.linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
-                  to_char(m.autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at`;
-      if (m) mark = { ...m, graph_version: mark?.graph_version ?? 0, counts, fresh: true };
+                  to_char(m.autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, m.live_topic`;
+      if (m) mark = { ...m, graph_version: mark?.graph_version ?? 0, counts, fresh: true, recent: true };
     })(),
   ]);
   const out: {
@@ -162,6 +177,8 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
     jobs: { pending: number };
     marks: StatusMarks;
     setup: boolean;
+    /** the student's own live channel (20270115_orbit_speed_marks.sql): a "look now" the moment `changed` moves */
+    live: string | null;
   } = {
     counts: counts ?? {},
     integrations,
@@ -173,6 +190,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       graph: Number(mark?.graph_version ?? 0),
     },
     setup,
+    live: mark?.live_topic ?? null,
   };
   return out;
 }
@@ -207,7 +225,14 @@ interface CursorPos {
   t: string;
   k: string;
 }
-type Cursor = Record<string, CursorPos | number> & { _audit?: number };
+/**
+ * `_marks`: for each table read to its end, its "last changed" mark at that moment (orbit.user_marks.tables). While the
+ * mark is still that one the table has nothing new and is not asked, so a pull after one reply asks two tables, not 31.
+ */
+type Cursor = Record<string, CursorPos | number | Record<string, string>> & {
+  _audit?: number;
+  _marks?: Record<string, string>;
+};
 
 export function encodeCursor(c: Cursor): string {
   return base64url(new TextEncoder().encode(JSON.stringify(c)));
@@ -222,6 +247,11 @@ export function decodeCursor(raw: unknown): Cursor {
     for (const [k, v] of Object.entries(c)) {
       if (k === '_audit') {
         if (typeof v !== 'number') throw new Error('audit');
+        continue;
+      }
+      if (k === '_marks') {
+        if (!v || typeof v !== 'object' || Object.values(v).some((m) => typeof m !== 'string'))
+          throw new Error('marks');
         continue;
       }
       const p = v as CursorPos;
@@ -283,6 +313,20 @@ function sourceFilter(t: PullTable, src: SourcesInUse, params: unknown[]): strin
   return `and ${sql}`;
 }
 
+/** When each table last changed for this student, or undefined when nothing has been marked for them yet. */
+async function tableMarks(db: Db, userId: string) {
+  const [m] = await db.sql<{ tables: Record<string, string>; since: string; graph: number }>`
+    select tables, to_jsonb(tables_since) #>> '{}' as since, graph_version as graph
+      from orbit.user_marks where user_id = ${userId}::uuid`;
+  if (!m) return undefined;
+  const at = (table: string) => m.tables[table] ?? m.since;
+  return {
+    // a row can also come into the pull when a row of another table changes (PullTable.also)
+    of: (t: PullTable) => [m.graph, at(t.table), ...(t.also ?? []).map(at)].join('|'),
+    latest: (t: PullTable) => Math.max(...[t.table, ...(t.also ?? [])].map((x) => Date.parse(at(x)))),
+  };
+}
+
 export async function pull(
   db: Db,
   userId: string,
@@ -294,11 +338,17 @@ export async function pull(
   const next: Cursor = { ...o.cursor };
   let hasMore = false;
 
+  // read before the tables: a change that lands while they are read has a later mark, so the next pull asks again
+  const marks = await tableMarks(db, userId);
+  const seen = o.cursor._marks ?? {};
+  const settled: Record<string, string> = { ...seen };
+  const asked = o.tables.filter((t) => !marks || !seen[t.table] || seen[t.table] !== marks.of(t));
+
   // every table's page and the audit log go out together (the pool runs a few at a time), not one after another
   const names = o.tables.map((t) => t.table);
   const [pages, audits] = await Promise.all([
     Promise.all(
-      o.tables.map((t) => {
+      asked.map((t) => {
         const pos = o.cursor[t.table] as CursorPos | undefined;
         const del = t.deletedWhen ? `(${t.deletedWhen})` : 'false';
         // columns the browser never gets are dropped here, so they never cross the wire
@@ -309,7 +359,7 @@ export async function pull(
         // by postgres.js first, which keeps milliseconds only, so a page of rows sharing one microsecond (a score
         // run writes thousands in one statement) came back again and again and the pull never got past it. A
         // table never pulled starts from a real date ('-infinity' is not one; every pull failed on it once).
-        const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', o.upTo, o.limit];
+        const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', o.limit];
         const off = sourceFilter(t, src, params);
         return db.query<{ row: Row; _ts: string; _k: string; _del: boolean }>(
           `select ${row} as row,
@@ -318,11 +368,10 @@ export async function pull(
              from orbit.${t.table} t
             where t.user_id = $1::uuid
               and (t.${t.cursor}, ${key}) > (($2::text)::timestamptz, $3::text)
-              and t.${t.cursor} <= $4::timestamptz
               ${t.filter ? `and ${t.filter}` : ''}
               ${off}
             order by t.${t.cursor}, ${key}
-            limit $5`,
+            limit $4`,
           params,
         );
       }),
@@ -334,22 +383,35 @@ export async function pull(
          and target_table = any(${names}::text[])
        order by id limit 5000`,
   ]);
-  o.tables.forEach((t, i) => {
+  // A row carries the time its transaction began, so another that began earlier can still land behind it: rows from
+  // the last moments (after upTo) are sent, for the screen, but the cursor waits before them and they come once more.
+  const settledTo = o.upTo.toISOString().replace('Z', '000Z');
+  let again = false;
+  asked.forEach((t, i) => {
     const rows = pages[i]!;
-    if (rows.length === o.limit) hasMore = true;
+    const old = rows.filter((r) => r._ts <= settledTo);
+    if (rows.length === o.limit && old.length) hasMore = true;
+    // read to its end, unless its last change is newer than what this pull may return yet (upTo)
+    const mark = marks?.of(t);
+    if (mark && rows.length < o.limit && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
+    else {
+      delete settled[t.table];
+      if (mark) again = true;
+    }
     const live = rows.filter((r) => !r._del).map((r) => shapeRow(t, r.row));
     const gone = rows.filter((r) => r._del).map((r) => r._k);
     if (live.length) changes[t.table] = live;
     if (gone.length) deleted[t.table] = gone;
-    const last = rows.at(-1);
+    const last = old.at(-1);
     if (last) next[t.table] = { t: last._ts, k: last._k };
   });
   for (const a of audits) (deleted[a.target_table] ??= []).push(a.target_id);
   if (audits.length === 5000) hasMore = true;
   const lastAudit = audits.at(-1);
   if (lastAudit) next._audit = Number(lastAudit.id);
+  if (Object.keys(settled).length) next._marks = settled;
 
-  return { changes, deleted, cursor: encodeCursor(next), hasMore };
+  return { changes, deleted, cursor: encodeCursor(next), hasMore, ...(again && !hasMore ? { again } : {}) };
 }
 
 // ---- push ---------------------------------------------------------------------------------------------------------
@@ -718,9 +780,119 @@ export async function syncPush(ctx: Ctx): Promise<Response> {
   if (!Array.isArray(body.changes)) throw badRequest('changes must be a list');
   if (body.changes.length > PUSH_MAX_CHANGES)
     throw badRequest(`at most ${PUSH_MAX_CHANGES} changes per push`);
-  const results = [];
-  for (const raw of body.changes) results.push(await applyChange(ctx.db, ctx.userId!, raw));
-  return json(200, { results });
+  return json(200, { results: await applyChanges(ctx.db, ctx.userId!, body.changes) });
+}
+
+/**
+ * Every change of a push, in order. A push of several goes as one transaction: what each change must look up first (is
+ * the row there, are the people it names theirs) is read for all of them at once, changes to different rows of one
+ * table share the wire, and the audit rows go in together. If any of them is refused, nothing of it is kept and they
+ * are applied one by one, each on its own, so a bad change still fails alone.
+ */
+export async function applyChanges(db: Db, userId: string, raws: unknown[]) {
+  if (raws.length > 1) {
+    const all = await applyTogether(db, userId, raws).catch(() => undefined);
+    if (all) return all;
+  }
+  const results: Awaited<ReturnType<typeof applyChange>>[] = [];
+  for (const raw of raws) results.push(await applyChange(db, userId, raw));
+  return results;
+}
+
+/** What a push already knows, so a change need not ask again. Rows it writes are added as they go in. */
+interface Known {
+  /** table → row key → whose it is */
+  rows: Map<string, Map<string, string>>;
+  audits: { action: string; table: string; id: string; fields: string[] }[];
+}
+const known = new WeakMap<Db, Known>();
+
+type Change = z.infer<typeof ChangeS>;
+
+async function readKnown(db: Db, userId: string, changes: Change[]): Promise<Known> {
+  const want = new Map<string, Set<string>>();
+  const ask = (table: string, id: unknown) => {
+    if (!want.has(table)) want.set(table, new Set());
+    if (typeof id === 'string' && isUuid(id)) want.get(table)!.add(id.toLowerCase());
+  };
+  for (const c of changes) {
+    const spec = PUSH[c.table];
+    if (!spec || c.op !== 'upsert' || !Object.keys(spec.fields).length) continue;
+    ask(spec.table, c.id);
+    if (spec.key === 'person_id') ask('people', c.id);
+    for (const [name, field] of Object.entries({ ...spec.fields, ...spec.insertOnly })) {
+      if (!field.owned) continue;
+      const v = c.row?.[name];
+      for (const id of Array.isArray(v) ? v : [v]) ask(field.owned, id);
+    }
+  }
+  const out: Known = { rows: new Map([...want.keys()].map((t) => [t, new Map()])), audits: [] };
+  const tables = [...want].filter(([, ids]) => ids.size);
+  if (!tables.length) return out;
+  const rows = await db.query<{ t: string; k: string; u: string }>(
+    tables
+      .map(([t], i) => {
+        const key = PUSH[t]?.key ?? 'id';
+        const mine = key === 'id' ? '' : ' and user_id = $1::uuid';
+        return `select '${t}' as t, ${key}::text as k, user_id::text as u from orbit.${t}
+                 where $1::uuid is not null and ${key} = any($${i + 2}::uuid[])${mine}`;
+      })
+      .join(' union all '),
+    [userId, ...tables.map(([, ids]) => [...ids])],
+  );
+  for (const r of rows) out.rows.get(r.t)!.set(r.k, r.u);
+  return out;
+}
+
+/** Tables whose changes read or write other rows as they go in (chat times, a draft's own state and its edit). */
+const ONE_AT_A_TIME = new Set(['chats', 'drafts', 'draft_edits']);
+
+async function applyTogether(db: Db, userId: string, raws: unknown[]) {
+  const changes = raws.map((r) => ChangeS.parse(r));
+  // runs of changes to different rows of one table; a table whose insert touches other rows goes one at a time
+  const runs: { c: Change; i: number }[][] = [];
+  changes.forEach((c, i) => {
+    const run = runs.at(-1);
+    const alone = !!PUSH[c.table]?.beforeInsert || ONE_AT_A_TIME.has(c.table);
+    const joins =
+      !alone &&
+      run &&
+      run.length < 50 &&
+      run[0]!.c.table === c.table &&
+      run[0]!.c.op === c.op &&
+      !run.some((x) => x.c.id.toLowerCase() === c.id.toLowerCase());
+    if (joins) run.push({ c, i });
+    else runs.push([{ c, i }]);
+  });
+  const results: Awaited<ReturnType<typeof applyChange>>[] = [];
+  await db.begin(async (tx) => {
+    const k = await readKnown(tx, userId, changes);
+    known.set(tx, k);
+    for (const run of runs) {
+      const done = await Promise.allSettled(
+        run.map(async ({ c, i }) => {
+          const dropped: string[] = [];
+          const row = await applyIn(tx, userId, c, dropped);
+          results[i] = {
+            table: c.table,
+            id: c.id,
+            ok: true,
+            ...(row ? { row } : {}),
+            ...(dropped.length ? { dropped } : {}),
+          };
+        }),
+      );
+      const bad = done.find((d) => d.status === 'rejected');
+      if (bad) throw (bad as PromiseRejectedResult).reason;
+    }
+    known.delete(tx);
+    if (k.audits.length)
+      await tx.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        select ${userId}::uuid, 'user', a->>'action', a->>'table', a->>'id', jsonb_build_object('fields', a->'fields')
+          from jsonb_array_elements(${JSON.stringify(k.audits)}::jsonb) with ordinality x(a, n) order by n`;
+  });
+  return results;
 }
 
 export async function applyChange(db: Db, userId: string, raw: unknown) {
@@ -731,23 +903,9 @@ export async function applyChange(db: Db, userId: string, raw: unknown) {
   try {
     if (!parsed.success)
       throw new ChangeError('invalid', 'each change needs table, op (upsert|delete) and a uuid id');
-    const c = parsed.data;
-    const spec = PUSH[c.table];
-    if (!spec) throw new ChangeError('not_allowed', `${c.table} cannot be changed from the app`);
-    // plan 43 §6: a person may carry phone numbers (a friend known from texts); they become phone identities
-    const phones = spec.table === 'people' && c.op === 'upsert' ? phonesOf(c.row ?? {}) : undefined;
     // lenient fields left out of the write (a bad photo link, say): the rest of the row is saved
     const dropped: string[] = [];
-    const row = await db.begin(async (tx) => {
-      if (c.op === 'delete') return remove(tx, userId, spec, c.id);
-      if (spec.table === 'drafts') return pushDraft(tx, userId, c.id, c.row ?? {});
-      if (spec.table === 'draft_edits') return pushEdit(tx, userId, c.id, c.row ?? {});
-      if (spec.write === 'none')
-        throw new ChangeError('not_allowed', `${c.table} can only be deleted from the app`);
-      const out = await write(tx, userId, spec, c.id, c.row ?? {}, dropped);
-      if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, 'manual');
-      return out;
-    });
+    const row = await db.begin((tx) => applyIn(tx, userId, parsed.data, dropped));
     return { ...ref, ok: true as const, ...(row ? { row } : {}), ...(dropped.length ? { dropped } : {}) };
   } catch (e) {
     if (e instanceof ChangeError)
@@ -759,6 +917,22 @@ export async function applyChange(db: Db, userId: string, raw: unknown) {
       error: { code: 'failed', message: 'this change could not be applied' },
     };
   }
+}
+
+/** One change, inside a transaction. Throws when it is refused. */
+async function applyIn(tx: Db, userId: string, c: Change, dropped: string[]) {
+  const spec = PUSH[c.table];
+  if (!spec) throw new ChangeError('not_allowed', `${c.table} cannot be changed from the app`);
+  // plan 43 §6: a person may carry phone numbers (a friend known from texts); they become phone identities
+  const phones = spec.table === 'people' && c.op === 'upsert' ? phonesOf(c.row ?? {}) : undefined;
+  if (c.op === 'delete') return remove(tx, userId, spec, c.id);
+  if (spec.table === 'drafts') return pushDraft(tx, userId, c.id, c.row ?? {});
+  if (spec.table === 'draft_edits') return pushEdit(tx, userId, c.id, c.row ?? {});
+  if (spec.write === 'none')
+    throw new ChangeError('not_allowed', `${c.table} can only be deleted from the app`);
+  const out = await write(tx, userId, spec, c.id, c.row ?? {}, dropped);
+  if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, 'manual');
+  return out;
 }
 
 const PhonesS = z.array(z.string().trim().min(3).max(40)).max(20);
@@ -815,6 +989,11 @@ async function audit(
   id: string,
   fields: string[] = [],
 ) {
+  const k = known.get(db);
+  if (k) {
+    k.audits.push({ action, table, id, fields });
+    return;
+  }
   await db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'user', ${action}, ${table}, ${id}, ${{ fields }}::jsonb)`;
@@ -827,6 +1006,12 @@ async function audit(
 async function checkOwned(db: Db, userId: string, table: string, ids: string[]) {
   const unique = [...new Set(ids)];
   if (!unique.length) return;
+  const held = known.get(db)?.rows.get(table);
+  if (held) {
+    if (unique.some((id) => held.get(id.toLowerCase()) !== userId))
+      throw new ChangeError('missing_ref', `a referenced ${table} row was not found`);
+    return;
+  }
   const [r] = await db.query<{ n: number }>(
     `select count(*)::int as n from orbit.${table} where user_id = $1::uuid and id = any($2::uuid[])`,
     [userId, unique],
@@ -883,10 +1068,14 @@ async function write(
   const keyCol = spec.key;
   // tie_labels are keyed by the person: the change id is the person's id
   if (keyCol === 'person_id') await checkOwned(db, userId, 'people', [id]);
-  const [existing] = await db.query<{ user_id: string }>(
-    `select user_id from orbit.${spec.table} where ${keyCol} = $1::uuid ${keyCol === 'person_id' ? 'and user_id = $2::uuid' : ''}`,
-    keyCol === 'person_id' ? [id, userId] : [id],
-  );
+  const held = known.get(db)?.rows.get(spec.table);
+  const owner = held?.get(id.toLowerCase());
+  const [existing] = held
+    ? [owner ? { user_id: owner } : undefined]
+    : await db.query<{ user_id: string }>(
+        `select user_id from orbit.${spec.table} where ${keyCol} = $1::uuid ${keyCol === 'person_id' ? 'and user_id = $2::uuid' : ''}`,
+        keyCol === 'person_id' ? [id, userId] : [id],
+      );
   if (existing && existing.user_id !== userId)
     throw new ChangeError('not_found', `${spec.table} ${id} was not found`);
   const insert = !existing && spec.write !== 'update';
@@ -933,6 +1122,7 @@ async function write(
     `insert into orbit.${spec.table} as t (${names.join(', ')}) values (${vals.join(', ')}) returning to_jsonb(t) as row`,
     [id, userId, ...params],
   );
+  held?.set(id.toLowerCase(), userId);
   await spec.afterInsert?.(db, userId, id, values);
   await audit(
     db,
@@ -953,6 +1143,7 @@ async function remove(db: Db, userId: string, spec: PushSpec, id: string) {
       : `delete from orbit.${spec.table} where ${spec.key} = $1::uuid and user_id = $2::uuid returning 1`;
   const rows = await db.query(sql, [id, userId]);
   if (!rows.length) throw new ChangeError('not_found', `${spec.table} ${id} was not found`);
+  known.get(db)?.rows.get(spec.table)?.delete(id.toLowerCase());
   // soft deletes reach other devices through deleted_at; hard deletes through this audit row
   await audit(db, userId, 'sync.delete', spec.table, id);
   return undefined;

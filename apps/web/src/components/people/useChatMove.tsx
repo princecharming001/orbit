@@ -2,6 +2,7 @@ import type { CalendarEvent, ChatStage, CoffeeChat, Person } from '@orbit/core';
 import { STAGE_LABELS } from '@orbit/core';
 import { type ReactNode, useRef, useState } from 'react';
 import { db } from '../../db/schema';
+import { moveSettled } from '../../engine/move';
 import { allowDetection } from '../../engine/notNetworking';
 import { moveChatGuarded, undoStageMove } from '../../engine/pipeline';
 import { putBackOnPipeline, takeOffPipeline } from '../../engine/pipelineRemove';
@@ -40,18 +41,8 @@ export function useChatMove({
     if (chat.stage === to || !user || moving.current.has(chat.id)) return;
     moving.current.add(chat.id);
     const first = byId.get(chat.personId)?.firstName;
-    // the card changes column at once, but the draft the new stage brings takes Claude a few seconds: say so
-    const working = toast.push({
-      // (Completed drafts a thank-you only from a note, so it says no more than the move)
-      text:
-        to === 'replied'
-          ? `Writing your reply to ${first ?? 'them'}…`
-          : `Moving ${first ?? 'the chat'} to ${STAGE_LABELS[to]}…`,
-      working: true,
-      sticky: true,
-    });
     try {
-      const r = await moveChatGuarded(user, chat, to, 'user:drag', { force: sure });
+      const r = await moveChatGuarded(user, chat, to, 'user:drag', { force: sure, later: true });
       if (r.outcome === 'meeting_ahead') {
         setEarly({ chat, at: r.meetingAt });
         return;
@@ -66,6 +57,19 @@ export function useChatMove({
         const fresh = await db.chats.get(chat.id);
         if (fresh) setAsking(fresh);
       }
+      const undo = { label: 'Undo', onClick: () => undoStageMove(chat.id, from) };
+      const about = `move:${chat.id}`;
+      const brings = to === 'completed' || to === 'replied';
+      toast.push({
+        text: `Moved ${name} to ${STAGE_LABELS[to]}.`,
+        action: undo,
+        about,
+        ttl: brings ? 10_000 : 6000,
+      });
+      if (!brings) return;
+      // the card the new stage calls for is written behind: once it is there, the same line says where it is
+      await moveSettled(chat.id);
+      if ((await db.chats.get(chat.id))?.stage !== to) return;
       const thanks =
         to === 'completed'
           ? await db.suggestions
@@ -96,10 +100,8 @@ export function useChatMove({
               ? ' Your reply is in Drafts.'
               : ''
         }`,
-        action: {
-          label: 'Undo',
-          onClick: () => undoStageMove(chat.id, from),
-        },
+        action: undo,
+        about,
         ...(step ? { also: { label: 'Open', onClick: () => openStep(step.id) } } : {}),
         ttl: 6000,
       });
@@ -107,7 +109,6 @@ export function useChatMove({
       const m = e instanceof Error ? e.message : '';
       toast.push({ text: m && m.length < 160 ? m : 'That move did not go through. Try again.', tone: 'bad' });
     } finally {
-      toast.dismiss(working);
       moving.current.delete(chat.id);
     }
   };

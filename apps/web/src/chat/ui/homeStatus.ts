@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { pendingSuggestions, sentAround } from '../../db/reads';
 import { peopleNow } from '../../db/rows';
 import { db } from '../../db/schema';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { startWithText } from '../../engine/firstStep';
 import { firstsThisWeek } from '../../engine/today';
 import { readWaiting, waitingCount } from '../../engine/waiting';

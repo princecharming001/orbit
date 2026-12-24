@@ -6,21 +6,45 @@ import { evaluateImmediateSuggestions } from './brief';
 import { mailAddress } from './mailAddress';
 import { applyStage, MANUAL_EVENT_PREFIX } from './stages';
 
+/** Chats whose new stage is still being looked at for what it calls for, by chat id. */
+const following = new Map<string, Promise<void>>();
+
+/** What a chat's new stage calls for (its thank-you, its reply), worked out behind the page. */
+function follow(
+  user: Pick<User, 'id'>,
+  chat: Pick<CoffeeChat, 'id' | 'personId'>,
+  now?: Date,
+): Promise<void> {
+  const p = (following.get(chat.id) ?? Promise.resolve())
+    .then(() => evaluateImmediateSuggestions(user.id, { chatId: chat.id, personId: chat.personId }, now))
+    .catch(() => undefined)
+    .finally(() => {
+      if (following.get(chat.id) === p) following.delete(chat.id);
+    });
+  following.set(chat.id, p);
+  return p;
+}
+
+/** Resolves once the cards a chat's last move calls for are written (at once when nothing is under way). */
+export const moveSettled = (chatId: string): Promise<void> => following.get(chatId) ?? Promise.resolve();
+
 /**
  * The student moves a chat themselves (the board, the table, the person page). What the new stage calls for shows up
- * at once: a chat moved to Completed gets its thank-you card now, not at the next brief.
+ * at once: a chat moved to Completed gets its thank-you card now, not at the next brief. `later`: the page's own
+ * press, answered as soon as the chat has moved; the card follows behind (`moveSettled`).
  */
 export async function moveChat(
   user: Pick<User, 'id'>,
   chat: CoffeeChat,
   to: ChatStage,
   reason: string,
+  opts: { later?: boolean } = {},
 ): Promise<'applied' | 'proposed' | 'rejected'> {
   const r = await applyStage(chat, to, 'user', reason);
-  if (r === 'applied')
-    await evaluateImmediateSuggestions(user.id, { chatId: chat.id, personId: chat.personId }).catch(
-      () => undefined,
-    );
+  if (r === 'applied') {
+    const cards = follow(user, chat);
+    if (!opts.later) await cards;
+  }
   return r;
 }
 
@@ -51,6 +75,8 @@ export async function scheduleChatAt(
   startAt: Date,
   minutes = 30,
   now = new Date(),
+  /** the page's own press: answered once the time is saved, the prep card follows behind */
+  opts: { later?: boolean } = {},
 ): Promise<CalendarEvent> {
   const person = await db.people.get(chat.personId);
   const existing = chat.scheduledEventId ? await db.events.get(chat.scheduledEventId) : undefined;
@@ -73,8 +99,7 @@ export async function scheduleChatAt(
   await db.chats.update(chat.id, { scheduledEventId: ev.id, updatedAt: now.toISOString() });
   const fresh = (await db.chats.get(chat.id))!;
   if (fresh.stage !== 'scheduled') await applyStage(fresh, 'scheduled', 'user', 'user:scheduled', { now });
-  await evaluateImmediateSuggestions(user.id, { chatId: chat.id, personId: chat.personId }, now).catch(
-    () => undefined,
-  );
+  const cards = follow(user, chat, now);
+  if (!opts.later) await cards;
   return ev;
 }

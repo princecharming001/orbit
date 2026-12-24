@@ -54,8 +54,9 @@ import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
-import { DEMO_USER_ID } from '../engine/demo';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
+import { instant } from '../engine/instant';
 import {
   connectionsText,
   dropEmptyLinkedInImports,
@@ -1140,31 +1141,34 @@ const phoneGivenKey = (userId: string) => `onboarding:phone:${userId}`;
 function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
   const user = useSession().user!;
   const [phone, setPhone] = useState<PhoneValue>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
   const saved = useLiveQuery(() => db.kv.get(phoneGivenKey(user.id)), [user.id]);
   const given = (saved?.value ?? undefined) as { e164?: string; country?: string } | undefined;
-  const save = async () => {
+  const save = () => {
     if (!phone?.valid || !phone.e164) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const r = await saveContact(user, { phone: phone.e164, country: phone.country, smsOn: true });
-      if (!r.ok) {
-        setError(r.message);
-        return;
-      }
-      await db.kv.put({ key: phoneGivenKey(user.id), value: { e164: phone.e164, country: phone.country } });
-      onNext();
-    } finally {
-      setBusy(false);
-    }
+    const { e164, country } = phone;
+    // on to the next step at once; a number the server would not take is said there, with the way back to it
+    void instant({
+      key: 'onboarding:phone',
+      apply: async () => {
+        const was = await db.kv.get(phoneGivenKey(user.id));
+        await db.kv.put({ key: phoneGivenKey(user.id), value: { e164, country } });
+        return async () => {
+          if (was) await db.kv.put(was);
+          else await db.kv.delete(phoneGivenKey(user.id));
+        };
+      },
+      run: () => saveContact(user, { phone: e164, country, smsOn: true }),
+      refused: (r) => (r.ok ? undefined : r.message),
+      failed: 'Your phone number was not saved, so the news comes by email.',
+      retry: true,
+    });
+    onNext();
   };
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        void save();
+        save();
       }}
       data-testid="ob-phone"
     >
@@ -1191,19 +1195,8 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
         defaultCountry={countryForTimeZone(user.timezone) ?? 'US'}
         onChange={setPhone}
       />
-      {error && (
-        <p className="mt-2 text-[13px] text-bad" role="alert" data-testid="ob-phone-error">
-          {error}
-        </p>
-      )}
-      <ObPrimary type="submit" className="mt-8" disabled={!phone?.valid || busy} data-testid="ob-phone-save">
-        {busy ? (
-          <>
-            <Spinner className="border-white/30 border-t-white" /> Saving…
-          </>
-        ) : (
-          'Continue'
-        )}
+      <ObPrimary type="submit" className="mt-8" disabled={!phone?.valid} data-testid="ob-phone-save">
+        Continue
       </ObPrimary>
       {/* a number that is not whole yet says why Continue waits, as every other step does */}
       {phone && !phone.empty && !phone.valid && (

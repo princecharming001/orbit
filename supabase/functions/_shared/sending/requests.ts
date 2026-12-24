@@ -213,7 +213,7 @@ export async function wroteSince(db: Db, userId: string, personId: string, since
                       and (c.data->>'lastInboundAt') is not null
                       and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
         or exists (select 1 from orbit.threads t
-                    where t.user_id = ${userId}::uuid and ${personId}::uuid = any(t.participant_person_ids)
+                    where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
                       and coalesce(t.participant_count, 2) <= 2
                       and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
   return !!r?.wrote;

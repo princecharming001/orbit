@@ -88,6 +88,8 @@ export type ResearchOutcome<T> =
   | { ok: false; reason: ResearchFailureReason; message: string; allowance?: Allowance };
 
 export const QUICK_TIMEOUT_MS = 100_000;
+/** the second try after the first ran out of time */
+const SECOND_TRY_TIMEOUT_MS = 45_000;
 export const DEEPER_TIMEOUT_MS = 135_000;
 
 async function post<T>(
@@ -178,7 +180,13 @@ const retryable = (r: ResearchOutcome<unknown>) => !r.ok && (r.reason === 'timeo
 export async function quickBrief(body: BriefBody, opts: { fetch?: typeof fetch } = {}) {
   const first = await post<ResearchAnswer>('/quick', body, { ...opts, timeoutMs: QUICK_TIMEOUT_MS });
   if (!retryable(first)) return first;
-  return post<ResearchAnswer>('/quick', body, { ...opts, timeoutMs: QUICK_TIMEOUT_MS });
+  // after a timeout the first try has mostly run on the server and its searches are kept: the second needs less, and
+  // the student has waited long enough
+  const slow = !first.ok && first.reason === 'timeout';
+  return post<ResearchAnswer>('/quick', body, {
+    ...opts,
+    timeoutMs: slow ? SECOND_TRY_TIMEOUT_MS : QUICK_TIMEOUT_MS,
+  });
 }
 
 /** Go deeper on a brief the quick call wrote. */

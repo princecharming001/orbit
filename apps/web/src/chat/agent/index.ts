@@ -3,12 +3,13 @@ import type { User } from '@orbit/core';
 import { newId } from '@orbit/core';
 import { db } from '../../db/schema';
 import { rememberResolution } from '../../engine/companyRef';
+import { activeGoals } from '../../engine/goals';
 import { MODEL, makeWrap } from '../../integrations/anthropic';
 import { keyRejected, ownKey, readPrefs, refreshPrefs } from '../../integrations/prefs';
 import { parsePick, resolutionOf, routedText } from '../clarify';
+import { parseSlash } from '../commands';
 import { offeredTools } from '../offered';
 import type {
-  ChatAction,
   ChatConversation,
   ChatEngine,
   ChatMessage,
@@ -38,6 +39,7 @@ import { threadContextFor } from './routerThread';
 import { isStrayKey, STRAY_KEY_LINE } from './smallTalk';
 import { ChatStore, conversationNonce, toolResultsOf } from './store';
 import { nothingSaved, SAVES_FROM_CHAT } from './temporary';
+import { chatThreads } from './threads';
 
 export { chatMode, chatModeNote } from './mode';
 export { ChatStore } from './store';
@@ -193,6 +195,33 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
     if (env.kind === 'needs_confirmation' && env.confirmationId) liveInputs.set(env.confirmationId, input);
     onEvent({ type: 'tool_result', toolUseId, envelope: env });
     if (finish) onEvent({ type: 'done', stopReason: 'end_turn', messageId: row.id });
+  };
+
+  /**
+   * Run a command typed in the message box (docs/plan/47-outreach-commands.md §4.4). What is kept as the student's
+   * turn, and as the conversation's name, is the command's own version of it: a pasted list of addresses is neither.
+   */
+  const runSlash = async (
+    conversation: ChatConversation,
+    { command, args }: NonNullable<ReturnType<typeof parseSlash>>,
+    onEvent: (e: TurnEvent) => void,
+  ): Promise<void> => {
+    const goals = await activeGoals(getUser().id).catch(() => []);
+    await command.run(
+      {
+        goalKinds: goals.map((g) => g.kind),
+        openOutreach: async (ask) => {
+          await nameFrom(conversation, ask.title);
+          await store.append(
+            conversation.id,
+            { role: 'user', content: [{ type: 'text', text: ask.turn }] },
+            clock(),
+          );
+          await runToolDirect(conversation, 'outreach', ask, 'router', onEvent);
+        },
+      },
+      args,
+    );
   };
 
   /** A draft-to-the-people-who-fit ask this engine can answer itself: the tool's input, read from the words. */
@@ -418,30 +447,16 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
   };
 
   const engine: ChatEngine = {
-    mode: () => chatMode(),
-    modeNote: () => chatModeNote(),
-
-    startConversation: ({ temporary }) =>
-      store.createConversation({ userId: getUser().id, model: MODEL, temporary, now: clock() }),
-    listConversations: () => store.listConversations(getUser().id),
-    async loadConversation(id) {
-      const conversation = await store.getConversation(id);
-      if (!conversation) throw new Error('This chat no longer exists.');
-      const [messages, actions]: [ChatMessage[], ChatAction[]] = await Promise.all([
-        store.messages(id),
-        store.actions(id),
-      ]);
-      return { conversation, messages, actions };
-    },
-    renameConversation: (id, title) => store.renameConversation(id, title),
-    archiveConversation: (id) => store.archiveConversation(id, clock()),
-    pinConversation: (id, pinned) => store.pinConversation(id, pinned, clock()),
+    ...chatThreads(store, getUser, clock),
 
     async send(conversationId, text, onEvent, signal) {
       const conversation = await conversationFor(conversationId, onEvent);
       if (!conversation) return;
       const trimmed = text.trim();
       if (!trimmed) return emitError(onEvent, 'Type something first.');
+      // "/email 20 seed investors": the command is an exact request, so it runs as typed, with or without the model
+      const slash = parseSlash(trimmed);
+      if (slash?.args) return runSlash(conversation, slash, onEvent);
       await nameFrom(conversation, trimmed);
       // plan 37: a tap on a question back; what the student picked holds for the rest of this conversation
       const pick = parsePick(trimmed);

@@ -68,11 +68,11 @@ export async function setAsideNonPeople(db: Db, userId: string, now: Date): Prom
                where m.user_id = p.user_id and m.direction = 'in' and m.from_person_id = p.id)::int as inbound,
              exists (select 1 from orbit.messages o
                       where o.user_id = p.user_id and o.direction = 'out'
-                        and (p.id = any(o.to_person_ids) or p.id = any(o.cc_person_ids))) as wrote,
+                        and (o.to_person_ids @> array[p.id] or o.cc_person_ids @> array[p.id])) as wrote,
              (cardinality(p.tags) > 0 or coalesce(p.notes, '') <> ''
                or p.cold_pitch->>'by' = 'student'
                or exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
-               or exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))
+               or exists (select 1 from orbit.notes n where n.user_id = p.user_id and n.person_ids @> array[p.id])
                or exists (select 1 from orbit.tie_labels l where l.user_id = p.user_id and l.person_id = p.id)
              ) as acted
         from orbit.people p

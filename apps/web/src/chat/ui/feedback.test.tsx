@@ -23,6 +23,8 @@ import { feedbackContext, turnKeyOf } from '../feedback';
 import { createFakeChatEngine, type FakeChatEngine } from '../testing/fakeEngine';
 import { ChatHome } from './ChatHome';
 import { getThread, resetThread, threadActions } from './threadStore';
+// the app downloads this after the first page; here it is there from the start
+import './Thread';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

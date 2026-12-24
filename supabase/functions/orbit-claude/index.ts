@@ -14,6 +14,7 @@ const url = Deno.env.get('SUPABASE_URL') ?? '';
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 // the owner's user id: a function secret, else the copy in the secrets table
 const ownerId = Deno.env.get('ORBIT_OWNER_ID') || postgrestSecret(url, serviceKey, 'ORBIT_OWNER_ID');
+const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
 const num = (name: string, fallback: number) => {
   const v = Number(Deno.env.get(name));
   return Number.isFinite(v) && v > 0 ? v : fallback;
@@ -45,6 +46,7 @@ Deno.serve(
     // orbit_private.provider_switches: the anthropic row off pauses the shared access within five minutes
     enabled: postgrestEnabled(url, serviceKey, 'anthropic'),
     usage: postgrestUsage(url, serviceKey),
+    ...(runtime ? { behind: (p: Promise<unknown>) => runtime.waitUntil(p) } : {}),
     limits: {
       perMinute: num('ORBIT_LIMIT_PER_MINUTE', 120),
       perDay: num('ORBIT_LIMIT_PER_DAY', 5000),

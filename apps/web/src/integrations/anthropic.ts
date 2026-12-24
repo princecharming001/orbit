@@ -42,6 +42,16 @@ import {
 } from '@orbit/core';
 import { draftPlaybookFor } from '../engine/draftKnowledge';
 import { z } from '../zod';
+import {
+  describeLlmFailure,
+  hasLlm,
+  LIGHT_MODEL,
+  LlmError,
+  type LlmFailureReason,
+  llmEnabled,
+  MODEL,
+  overDailyCap,
+} from './llmState';
 import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
 import { currentAccessToken } from './orbitApi';
 import {
@@ -63,8 +73,8 @@ import {
   updatePrefs,
   writePrefs,
 } from './prefs';
-import { ownClientOptions, providerLabel } from './providerFetch';
-import { guessProvider } from './providers';
+import { ownClientOptions } from './providerFetch';
+import { guessProvider, providerLabel } from './providers';
 import {
   pauseEndsOn,
   pauseSharedClaude,
@@ -73,20 +83,17 @@ import {
   sharedClientId,
 } from './shared-claude';
 
-export const MODEL = 'claude-opus-5-5';
-/** Background classification and extraction, the same model the server runs these jobs on. */
-export const LIGHT_MODEL = 'claude-haiku-5-5';
-
-/** A key is saved on this device (one Anthropic turned down included). Whether a feature may use it is `llmEnabled(feature)`. */
-export function hasLlm(): boolean {
-  return !!savedAiKey(readPrefs());
-}
-
-/** A key is saved that works as far as Orbit knows, and the student turned this feature on (drafting is on by default, the rest are opt-in). */
-export function llmEnabled(feature: LlmFeature): boolean {
-  const p = readPrefs();
-  return !!ownKey(p) && llmFeatures(p)[feature];
-}
+export {
+  describeLlmFailure,
+  hasLlm,
+  LIGHT_MODEL,
+  LlmError,
+  type LlmFailureReason,
+  llmEnabled,
+  MODEL,
+  MONTHLY_CAP_MESSAGE,
+  overDailyCap,
+} from './llmState';
 
 type LlmClient = Pick<Anthropic, 'messages'>;
 let clientFactory: ((apiKey: string) => LlmClient) | undefined;
@@ -167,32 +174,6 @@ export function claudeReachable(feature: LlmFeature, shared?: SharedCall): boole
 
 // ---------- failures ----------
 
-export type LlmFailureReason =
-  | 'auth'
-  | 'permission'
-  | 'network'
-  | 'rate_limit'
-  | 'server'
-  | 'refusal'
-  | 'bad_output'
-  | 'cap'
-  | 'shared_limit'
-  | 'aborted'
-  | 'other';
-
-export class LlmError extends Error {
-  constructor(
-    readonly reason: LlmFailureReason,
-    /** Plain-language explanation, safe to show to the student. */
-    message: string,
-    /** The underlying technical error, for the console only; never shown in the UI. */
-    readonly detail?: string,
-  ) {
-    super(message);
-    this.name = 'LlmError';
-  }
-}
-
 /** What the student sees for any answer Orbit cannot use, whichever check caught it. */
 const BAD_OUTPUT_MESSAGE = 'Claude returned an answer Orbit could not read.';
 
@@ -267,93 +248,6 @@ export function toLlmError(e: unknown): LlmError {
   return new LlmError('other', 'Something went wrong while asking Claude.', detail);
 }
 
-/** Notification copy for a failure: what happened and what Orbit does instead. */
-export function describeLlmFailure(e: LlmError): {
-  title: string;
-  body: string;
-} {
-  const fallback = 'Orbit is using its own templates and rules until this is fixed.';
-  const own = ownAiKey(readPrefs());
-  const { name, maker } = providerLabel(own);
-  switch (e.reason) {
-    case 'auth':
-      return {
-        title: `Your ${name} key stopped working`,
-        body: `${maker} rejected the API key. ${fallback} Save a working key in AI settings.`,
-      };
-    case 'permission':
-      return {
-        title: `Your ${name} key cannot use this model`,
-        body: `The API key does not have access to ${own && own.provider !== 'anthropic' ? 'the model Orbit asked for' : MODEL}. ${fallback}`,
-      };
-    case 'network':
-      return {
-        title: `Could not reach ${name}`,
-        body: `The request to ${maker} did not go through. Check your connection or any extension that blocks requests. ${fallback}`,
-      };
-    case 'rate_limit':
-      return {
-        title: `${name} is rate limited`,
-        body: `${maker} is limiting requests on your key. Orbit is using its own templates for now and will try again later.`,
-      };
-    case 'server':
-      return {
-        title: 'Claude had a server error',
-        body: `${e.message} ${fallback}`,
-      };
-    case 'refusal':
-      return {
-        title: 'Claude declined a request',
-        body: 'Claude would not answer one request, so Orbit used its own template for it.',
-      };
-    case 'bad_output':
-      return {
-        title: 'Claude returned an unusable answer',
-        body: 'The answer did not match what Orbit asked for, so Orbit used its own template instead.',
-      };
-    // short and human: in the chat the title is the card's heading and the body its one line
-    case 'cap':
-      return e.message === MONTHLY_CAP_MESSAGE
-        ? {
-            title: "You've reached this month's limit for your key",
-            body: 'It resets on the 1st. You can raise it in AI settings.',
-          }
-        : {
-            title: "You've reached today's AI limit",
-            body: 'It resets tomorrow. You can change it in AI settings.',
-          };
-    case 'shared_limit': {
-      const back = e.message.match(/comes back on ([A-Z][a-z]+ \d{1,2})/)?.[1];
-      if (/this month's Claude that Orbit includes/.test(e.message))
-        return {
-          title: "You've used this month's included AI",
-          body: `It's back${back ? ` on ${back}` : ' next month'}. Add your own key to keep going now.`,
-        };
-      if (/unavailable right now/.test(e.message))
-        return {
-          title: "Orbit's AI is taking a break",
-          body: "It'll be back soon. Add your own key to keep going now.",
-        };
-      if (/enough of this/.test(e.message))
-        return { title: "Orbit's AI has done enough of this for today", body: "It's back tomorrow." };
-      return {
-        title: "Orbit's AI is resting for today",
-        body: "It's back tomorrow. Add your own key to keep going now.",
-      };
-    }
-    case 'aborted':
-      return {
-        title: 'Stopped',
-        body: 'You stopped this request. Nothing else was changed.',
-      };
-    default:
-      return {
-        title: 'Claude request failed',
-        body: `${e.message} ${fallback}`,
-      };
-  }
-}
-
 /** When a failure happened, in the student's timezone with the weekday, e.g. "Wed, Oct 7, 9:41 AM". */
 export function fmtFailureTime(iso: string, tz: string | undefined): string {
   const opts: Intl.DateTimeFormatOptions = {
@@ -394,30 +288,6 @@ export function recordFailure(e: LlmError): void {
 }
 
 // ---------- daily budget ----------
-
-/** The words of the cap error when the monthly limit the student set for their own key is reached. */
-export const MONTHLY_CAP_MESSAGE = "You've reached this month's limit for your key.";
-
-/**
- * The cap error when today's usage is at or over either daily limit, or (on the student's own key) this month's use is
- * at the monthly limit they set in AI settings; else undefined.
- */
-export function overDailyCap(): LlmError | undefined {
-  const p = readPrefs();
-  const monthCap = p.ownKeyMonthlyTokens;
-  if (ownKey(p) && monthCap && monthsLlmUsage(p).own.tokens >= monthCap)
-    return new LlmError('cap', MONTHLY_CAP_MESSAGE);
-  const usage = todaysLlmUsage(p);
-  const { requests: reqCap, tokens: tokCap } = dailyLlmCaps(p);
-  if (usage.requests >= reqCap)
-    return new LlmError('cap', `Orbit has made ${usage.requests} Claude requests today, your daily limit.`);
-  if (usage.inputTokens + usage.outputTokens >= tokCap)
-    return new LlmError(
-      'cap',
-      `Orbit has used ${(usage.inputTokens + usage.outputTokens).toLocaleString('en-US')} Claude tokens today, your daily limit.`,
-    );
-  return undefined;
-}
 
 /** Count one request against today's budget, or throw the cap error before any request is made. */
 export function reserveRequest(): void {
@@ -512,6 +382,63 @@ export function untrustedRule(tag: string, opts: { structured?: boolean } = {}):
   return opts.structured === false ? rule : `${rule} Output only the requested structure.`;
 }
 
+/** The answer could not be read as it was written: ask for it whole. */
+class NoStream extends Error {}
+
+/** The same request, its words handed over as they are written; the whole answer at the end, as `parse` gives it. */
+async function streamed<P extends Parameters<LlmClient['messages']['stream']>[0]>(
+  c: LlmClient,
+  params: P,
+  onText: (raw: string) => void,
+) {
+  // a client that only answers whole (a test's, an older one)
+  if (typeof c.messages.stream !== 'function') throw new NoStream();
+  reserveRequest();
+  const stream = c.messages.stream(params);
+  stream.on('text', (_delta, snapshot) => onText(snapshot));
+  try {
+    return await stream.finalMessage();
+  } catch (e) {
+    const { APIConnectionError, APIUserAbortError, APIError } = await loadSdk();
+    const answered = e instanceof APIError && !(e instanceof APIConnectionError) && e.status !== undefined;
+    if (answered || e instanceof APIUserAbortError) throw e;
+    throw new NoStream();
+  }
+}
+
+/** A draft as far as the model has written it. */
+export interface PartialDraft {
+  body?: string;
+  bodyShort?: string;
+}
+
+/**
+ * The text of one field of a JSON object that is still being written: what is there so far, with a half-written escape
+ * at its end left off. Undefined until the field has begun.
+ */
+export function partialField(raw: string, field: string): string | undefined {
+  const at = new RegExp(`"${field}"\\s*:\\s*"`).exec(raw);
+  if (!at) return undefined;
+  let out = '';
+  for (let i = at.index + at[0].length; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === '"') return out;
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+    const n = raw[++i];
+    if (n === undefined) return out;
+    if (n === 'u') {
+      const hex = raw.slice(i + 1, i + 5);
+      if (hex.length < 4) return out;
+      out += String.fromCharCode(Number.parseInt(hex, 16));
+      i += 4;
+    } else out += ({ n: '\n', t: '\t', r: '', b: '', f: '' } as Record<string, string>)[n] ?? n;
+  }
+  return out;
+}
+
 async function runParse<T extends z.ZodTypeAny>(
   feature: LlmFeature,
   system: string,
@@ -521,8 +448,8 @@ async function runParse<T extends z.ZodTypeAny>(
   maxTokens: number,
   /** `shared`: without a key of their own, the call may go through Orbit's shared access; `quiet`: a failure is not
    * shown in Settings (a background pass the student did not ask for); `model`: the model on the student's own key
-   * (Orbit's shared access only serves the chat model) */
-  opts: { shared?: SharedCall; quiet?: boolean; model?: string } = {},
+   * (Orbit's shared access only serves the chat model); `onText`: the raw answer so far, as it is written */
+  opts: { shared?: SharedCall; quiet?: boolean; model?: string; onText?: (raw: string) => void } = {},
 ): Promise<z.infer<T> | undefined> {
   // Another tab may have removed the key, turned this feature off or used up today's budget.
   await refreshPrefs();
@@ -551,14 +478,28 @@ async function runParse<T extends z.ZodTypeAny>(
     },
   };
   try {
-    reserveRequest();
-    const res = await c.messages.parse({
+    const params = {
       model: opts.model ?? MODEL,
       max_tokens: maxTokens,
       system: `${system}\n\n${untrustedRule(tag)}`,
-      messages: [{ role: 'user', content: buildUser(wrap) }],
+      messages: [{ role: 'user' as const, content: buildUser(wrap) }],
       output_config: { format, effort },
-    });
+    };
+    const whole = () => {
+      reserveRequest();
+      return c.messages.parse(params);
+    };
+    const res = opts.onText
+      ? await streamed(c, params, opts.onText).catch((e: unknown) => {
+          // a stream that never started, or broke on the way (a proxy that holds it back, a lost connection), is asked
+          // for once more in one piece; an answer from Claude itself (the key, a limit) is what it is
+          if (e instanceof NoStream) {
+            parseError = undefined;
+            return whole();
+          }
+          throw e;
+        })
+      : await whole();
     recordTokens(res.usage);
     if (res.stop_reason === 'refusal') throw new LlmError('refusal', 'Claude declined this request.');
     if (parseError !== undefined) throw parseError;
@@ -814,7 +755,12 @@ export async function llmNoteExtraction(
   };
 }
 
-export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promise<DraftOutput | undefined> {
+export async function llmDraft(
+  ctx: DraftContext,
+  template: DraftOutput,
+  /** the message so far, as it is written: for the screen only, never saved (it has not been checked) */
+  onText?: (d: PartialDraft) => void,
+): Promise<DraftOutput | undefined> {
   // the niche can set a longer first message than the kind's default (a professor email runs to 180 words)
   const playbook = draftPlaybookFor(ctx);
   const maxWords =
@@ -910,6 +856,12 @@ export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promis
     schema,
     'high',
     2048,
+    onText
+      ? {
+          onText: (raw) =>
+            onText({ body: partialField(raw, 'body'), bodyShort: partialField(raw, 'body_short') }),
+        }
+      : {},
   );
   if (!r) return undefined;
   const body = plainPhrases(r.body.replace(/[—–]/g, ',').replace(/\s+,/g, ','));

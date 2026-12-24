@@ -3,6 +3,7 @@
  * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
  * its most specific reason, shows Match, Closeness and Reply odds as segmented meters, and has one main action.
  */
+import { linkedInProfileUrl } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
@@ -13,7 +14,7 @@ import {
   outreachChannelFor,
   type RecommendationDismissReason,
 } from '../../engine/recommend';
-import { Avatar, Button, buttonLook, cx, Working } from '../../ui';
+import { Avatar, Button, buttonLook, cx, LinkedInMark, Working } from '../../ui';
 import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
@@ -33,8 +34,13 @@ export function foundActionLabel(c: FoundCard, action: FoundAction = c.action): 
   return 'Warm up';
 }
 
-/** The key one card action runs under (`busy`), so the button clicked, and only it, shows the spinner. */
+/** The key one card action runs under (`useWorking`), so the button clicked, and only it, shows the spinner. */
 export const actionKey = (id: string, action: string) => `${id}:${action}`;
+
+/** Any action on this one card is under way: its own buttons wait for it, every other card's stay live. */
+const CARD_ACTIONS = ['start', 'write', 'save', 'warm_up', 'intro'];
+const cardBusy = (h: { isBusy?: (key: string) => boolean }, id: string) =>
+  CARD_ACTIONS.some((a) => !!h.isBusy?.(actionKey(id, a)));
 
 const cardShell =
   'group/card relative bg-canvas border rounded-[var(--radius-card)] p-3.5 fade-up flex flex-col gap-2.5 h-full transition-shadow hover:shadow-[var(--shadow-card)] min-w-0';
@@ -42,16 +48,16 @@ const cardShell =
 export interface FoundHandlers {
   onAct: (card: FoundCard, action: FoundAction) => void;
   onDismiss: (card: FoundCard, reason: RecommendationDismissReason, label: string) => void;
-  /** the action being worked on (an actionKey); every card's actions wait for it, one at a time */
-  busy?: string;
+  /** whether this action (an actionKey) is being worked on */
+  isBusy?: (key: string) => boolean;
 }
 
 /** A new person from LinkedIn: not in Orbit until the student acts. */
 export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }) {
   const e = card.entry;
   const first = firstName(card.name);
-  const busy = !!h.busy;
-  const loading = (a: FoundAction) => h.busy === actionKey(card.id, a);
+  const busy = cardBusy(h, card.id);
+  const loading = (a: FoundAction) => !!h.isBusy?.(actionKey(card.id, a));
   const headId = `found-${e.memberId}`;
   return (
     <article className={cx(cardShell, 'border-line')} data-testid="found-card" aria-labelledby={headId}>
@@ -132,8 +138,20 @@ export interface NetworkHandlers {
   onDismiss: (card: NetworkCard, reason: RecommendationDismissReason, label: string) => void;
   /** "Ask X for an intro": write the request to X here, in place (without it the button opens the route on the Map) */
   onIntro?: (card: NetworkCard) => void;
-  /** the start being worked on: actionKey(personId, 'start' or 'write') */
-  busy?: string;
+  /** whether this start is being worked on: actionKey(personId, 'start' or 'write') */
+  isBusy?: (key: string) => boolean;
+  /** their warm-up was started a moment ago and Orbit is planning it */
+  isWarming?: (personId: string) => boolean;
+}
+
+/** The name of someone in the network opens their page in Orbit; the mark beside it opens their LinkedIn. */
+function PersonLinkedIn({ card }: { card: NetworkCard }) {
+  const p = card.person;
+  const url = linkedInProfileUrl(
+    p.linkedinUrl ?? (p.linkedinSlug ? `https://www.linkedin.com/in/${p.linkedinSlug}` : undefined),
+    p.linkedinMemberId,
+  );
+  return url ? <LinkedInMark url={url} name={card.name} testId="card-linkedin" /> : null;
 }
 
 /** Someone already in the student's network, worth reaching now. */
@@ -141,7 +159,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
   const { rec: r, person: p, introducer } = card;
   // known from LinkedIn only: a warm-up or an intro first, and Write now for a student who knows them anyway
   const cold = isColdRecommendation(p, r);
-  const busy = !!h.busy;
+  const busy = cardBusy(h, p.id) || !!h.isWarming?.(p.id);
   return (
     <div
       // every card has the same skeleton, so a row of them lines up: who, why, how strong, how to reach them, and
@@ -163,6 +181,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             >
               {card.name}
             </Link>
+            <PersonLinkedIn card={card} />
             {/* an alum: their school's logo, named on hover */}
             {p.isAlumni && p.school && <CompanyLogo name={p.school} label={`${p.school} alum`} size={16} />}
           </div>
@@ -216,12 +235,16 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             variant="primary"
             size="sm"
             disabled={busy}
-            loading={h.busy === actionKey(p.id, 'start')}
+            loading={!!h.isBusy?.(actionKey(p.id, 'start'))}
             onClick={() => h.onStart(p.id)}
             data-testid="rec-start"
             data-channel={outreachChannelFor(p)}
           >
-            {card.action === 'warm_up' ? 'Warm up' : writeLabel(card.person)}
+            {h.isWarming?.(p.id)
+              ? 'Warming up'
+              : card.action === 'warm_up'
+                ? 'Warm up'
+                : writeLabel(card.person)}
           </Button>
         )}
         {cold && (
@@ -230,7 +253,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             size="sm"
             variant="ghost"
             disabled={busy}
-            loading={h.busy === actionKey(p.id, 'write')}
+            loading={!!h.isBusy?.(actionKey(p.id, 'write'))}
             onClick={() => h.onStart(p.id, { skipWarmUp: true })}
             data-testid="rec-write-now"
             title="Skip the warm-up and write the first message now"
@@ -263,7 +286,12 @@ export function SuggestionCard({
           <div className="flex items-start gap-2.5 pr-6">
             <Avatar name={card.name} src={e.pictureUrl} id={e.memberId} size={36} />
             <div className="min-w-0">
-              <p className="font-medium text-[14px] truncate">{card.name}</p>
+              <LinkedInName
+                url={e.profileUrl}
+                name={card.name}
+                className="font-medium text-[14px]"
+                testId="suggest-linkedin"
+              />
               <RoleLine title={card.role} company={e.company} />
             </div>
           </div>
@@ -273,8 +301,8 @@ export function SuggestionCard({
               size="sm"
               variant="primary"
               className="max-w-full truncate"
-              disabled={!!found.busy}
-              loading={found.busy === actionKey(card.id, card.action)}
+              disabled={cardBusy(found, card.id)}
+              loading={!!found.isBusy?.(actionKey(card.id, card.action))}
               onClick={() => found.onAct(card, card.action)}
               data-testid="suggest-action"
             >
@@ -302,9 +330,12 @@ export function SuggestionCard({
         <div className="flex items-start gap-2.5 pr-6">
           <Avatar name={card.name} src={p.photoUrl} id={p.id} size={36} />
           <div className="min-w-0">
-            <Link to={`/people/${p.id}`} className="font-medium text-[14px] truncate block hover:underline">
-              {card.name}
-            </Link>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Link to={`/people/${p.id}`} className="font-medium text-[14px] truncate hover:underline">
+                {card.name}
+              </Link>
+              <PersonLinkedIn card={card} />
+            </div>
             <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
           </div>
         </div>
@@ -327,12 +358,16 @@ export function SuggestionCard({
             <Button
               size="sm"
               variant="primary"
-              disabled={!!network.busy}
-              loading={network.busy === actionKey(p.id, 'start')}
+              disabled={cardBusy(network, p.id) || !!network.isWarming?.(p.id)}
+              loading={!!network.isBusy?.(actionKey(p.id, 'start'))}
               onClick={() => network.onStart(p.id)}
               data-testid="suggest-action"
             >
-              {card.action === 'warm_up' ? 'Warm up' : writeLabel(card.person)}
+              {network.isWarming?.(p.id)
+                ? 'Warming up'
+                : card.action === 'warm_up'
+                  ? 'Warm up'
+                  : writeLabel(card.person)}
             </Button>
           )}
         </div>
@@ -362,7 +397,7 @@ function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; 
             className="h-[3px] w-[3px] shrink-0 -translate-y-[3px] rounded-full bg-ink-3/70"
             aria-hidden
           />
-          <span className="min-w-0 line-clamp-2 text-pretty" title={b}>
+          <span className="min-w-0 line-clamp-3 text-pretty" title={b}>
             {b}
           </span>
         </li>

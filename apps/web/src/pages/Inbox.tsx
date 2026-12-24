@@ -23,7 +23,7 @@ import { LinePill } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { warmUpStatusLine } from '../components/WarmUpTimeline';
-import { openWeekReview } from '../components/WeekReview';
+import { openWeekReview } from '../components/weekReviewAsk';
 import { eventsFrom } from '../db/reads';
 import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
@@ -669,13 +669,13 @@ export function InboxPage() {
                       </div>
                       <button
                         className="shrink-0 h-8 px-2 rounded-md text-[12px] text-accent hover:bg-canvas-2 inline-flex items-center gap-1.5"
-                        disabled={!!replying.busy}
-                        aria-busy={replying.busy === c.id || undefined}
+                        disabled={replying.isBusy(c.id)}
+                        aria-busy={replying.isBusy(c.id) || undefined}
                         onClick={() => {
-                          // the tab shows where the reply lands at once; the toast waits for Claude to write it
+                          // the tab shows where the reply lands at once, and the reply is written behind
                           setTab('pending');
-                          void replying.run(c.id, `Writing your reply to ${p.firstName}…`, async () => {
-                            await moveChat(user, c, 'replied', 'user:replied');
+                          void replying.run(c.id, `Moving ${p.firstName} to Replied…`, async () => {
+                            await moveChat(user, c, 'replied', 'user:replied', { later: true });
                             toast.push({
                               text: `Moved ${p.firstName} to Replied. Your reply to ${p.firstName} is now a draft here.`,
                               action: { label: 'Show it', onClick: () => nav(`/inbox?person=${p.id}`) },
@@ -685,7 +685,7 @@ export function InboxPage() {
                         }}
                         data-testid="drafts-quiet-replied"
                       >
-                        {replying.busy === c.id && <Working />}
+                        {replying.isBusy(c.id) && <Working />}
                         They replied
                       </button>
                     </li>

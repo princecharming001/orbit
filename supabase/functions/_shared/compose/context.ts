@@ -107,8 +107,38 @@ export async function loadPerson(
 
 export const personOrg = (p: Pick<PersonRow, 'org_name' | 'org_raw'>) => p.org_name ?? p.org_raw ?? undefined;
 
+/** What buildUserContext reads: the active goals, the current resume and the top memories, asked for together. */
+export function userContextRows(db: Db, userId: string) {
+  return Promise.all([
+    db.sql<{
+      kind: string;
+      title: string;
+      description: string | null;
+      success_metric: string | null;
+      targets: unknown;
+    }>`
+      select kind, title, description, success_metric, targets from orbit.goals
+       where user_id = ${userId}::uuid and status = 'active' and deleted_at is null
+       order by priority, created_at limit 5`,
+    db.sql<{ parsed: Record<string, unknown> | null; text: string }>`
+      select parsed, text from orbit.uploads
+       where user_id = ${userId}::uuid and kind = 'resume' and is_current
+       order by created_at desc limit 1`,
+    db.sql<{ text: string }>`
+      select text from orbit.memories
+       where user_id = ${userId}::uuid and deleted_at is null and person_id is null
+       order by importance desc, last_seen_at desc limit 10`,
+  ]);
+}
+
 /** Who the user is, what they are working toward, their resume and what Orbit remembers: ≤ 1,200 tokens. */
-export async function buildUserContext(db: Db, u: UserRow): Promise<string> {
+export async function buildUserContext(
+  db: Db,
+  u: UserRow,
+  /** the rows below, when the caller read them already beside its own */
+  rows: ReturnType<typeof userContextRows> = userContextRows(db, u.id),
+): Promise<string> {
+  const [goals, [resume], memories] = await rows;
   const lines: string[] = [];
   const name = u.full_name ?? userFirstName(u);
   const role = [u.current_title, u.current_org].filter(Boolean).join(' at ');
@@ -130,16 +160,6 @@ export async function buildUserContext(db: Db, u: UserRow): Promise<string> {
   // the student's own words about their goals from setup (plan 24): their never rule first
   if (s.about && typeof s.about === 'object') lines.push(...ownWordsLines(s.about as OwnWords, 300));
 
-  const goals = await db.sql<{
-    kind: string;
-    title: string;
-    description: string | null;
-    success_metric: string | null;
-    targets: unknown;
-  }>`
-    select kind, title, description, success_metric, targets from orbit.goals
-     where user_id = ${u.id}::uuid and status = 'active' and deleted_at is null
-     order by priority, created_at limit 5`;
   for (const g of goals) {
     const t = (g.targets ?? {}) as Record<string, string[]>;
     const targets = [...(t.organizations ?? []), ...(t.roles ?? [])].slice(0, 6).join(', ');
@@ -148,10 +168,6 @@ export async function buildUserContext(db: Db, u: UserRow): Promise<string> {
     );
   }
 
-  const [resume] = await db.sql<{ parsed: Record<string, unknown> | null; text: string }>`
-    select parsed, text from orbit.uploads
-     where user_id = ${u.id}::uuid and kind = 'resume' and is_current
-     order by created_at desc limit 1`;
   if (resume) {
     const facets = facetLines(resume.parsed);
     lines.push(
@@ -162,10 +178,6 @@ export async function buildUserContext(db: Db, u: UserRow): Promise<string> {
     if (links.length) lines.push(`Links: ${links.join(' ')}`);
   }
 
-  const memories = await db.sql<{ text: string }>`
-    select text from orbit.memories
-     where user_id = ${u.id}::uuid and deleted_at is null and person_id is null
-     order by importance desc, last_seen_at desc limit 10`;
   if (memories.length) lines.push(`Remembered: ${memories.map((m) => m.text).join(' | ')}`);
 
   const text = lines.join('\n');
@@ -345,13 +357,15 @@ interface DossierContent {
 
 /** The dossier (ready or partial) and the person's facts as numbered research for the prompt. */
 export async function loadResearch(db: Db, userId: string, personId: string): Promise<Research> {
-  const [d] = await db.sql<{ content: DossierContent | null; status: string }>`
-    select content, status from orbit.dossiers
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status in ('ready', 'partial')`;
-  const facts = await db.sql<{ id: string; text: string; type: string }>`
-    select id, text, type from orbit.facts
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and deleted_at is null
-     order by confidence desc, created_at desc limit 8`;
+  const [[d], facts] = await Promise.all([
+    db.sql<{ content: DossierContent | null; status: string }>`
+      select content, status from orbit.dossiers
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status in ('ready', 'partial')`,
+    db.sql<{ id: string; text: string; type: string }>`
+      select id, text, type from orbit.facts
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and deleted_at is null
+       order by confidence desc, created_at desc limit 8`,
+  ]);
   const c = d?.content ?? {};
   const lines: string[] = [];
   const ids = new Set<string>();

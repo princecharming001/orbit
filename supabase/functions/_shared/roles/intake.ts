@@ -616,12 +616,16 @@ export async function keepListings(
     const keyOf = (r: { title_key: string; team: string | null; text_hash: string | null }) =>
       `${r.title_key}|${(r.team ?? '').toLowerCase()}|${r.text_hash ?? ''}`;
     const sources = [...new Set(boardRows.map((r) => r.source))];
+    // two reads by their own index, not one either-or that reads every role
     const existing = await db.sql<StoredRow & { meta: Record<string, unknown> }>`
       select id, source, external_id, board_id, title_key, team, text_hash, first_seen_at, posted_at, closed_at, dupe_of
         from orbit_private.jobs
-       where (source = any(${sources}::text[]) and external_id = any(${boardRows.map((r) => r.external_id)}::text[]))
-          or (${o.boardId ?? null}::uuid is not null and board_id = ${o.boardId ?? null}::uuid
-              and title_key = any(${[...new Set(boardRows.map((r) => r.title_key))]}::text[]))`;
+       where source = any(${sources}::text[]) and external_id = any(${boardRows.map((r) => r.external_id)}::text[])
+      union
+      select id, source, external_id, board_id, title_key, team, text_hash, first_seen_at, posted_at, closed_at, dupe_of
+        from orbit_private.jobs
+       where board_id = ${o.boardId ?? null}::uuid
+         and title_key = any(${[...new Set(boardRows.map((r) => r.title_key))]}::text[])`;
     const byExt = new Map(existing.map((e) => [`${e.source}:${e.external_id}`, e]));
     const groups = new Map<string, JobRow[]>();
     for (const r of boardRows) {
@@ -684,18 +688,29 @@ export async function keepListings(
     ] as string[];
     if (shownIds.length) {
       const merged = await db.sql<{ id: string; places: string[]; countries: string[] }>`
-        update orbit_private.jobs p
-           set places = array(
-                 select x from (
-                   select x, min((case when d.id = p.id then 0 else 1 end) * 100000 + o) as k
-                     from orbit_private.jobs d, unnest(d.places) with ordinality u(x, o)
-                    where (d.id = p.id or d.dupe_of = p.id) and d.closed_at is null
-                    group by x) t order by k),
-               countries = array(
-                 select distinct x from orbit_private.jobs d, unnest(d.countries) x
-                  where (d.id = p.id or d.dupe_of = p.id) and d.closed_at is null)
-         where p.id = any(${shownIds}::uuid[])
-        returning p.id, p.places, p.countries`;
+        with listed as materialized (
+          select s.id as shown, d.own, d.places, d.countries
+            from unnest(${shownIds}::uuid[]) s(id)
+           cross join lateral (
+              select true as own, places, countries from orbit_private.jobs where id = s.id and closed_at is null
+              union all
+              select false, places, countries from orbit_private.jobs where dupe_of = s.id and closed_at is null) d),
+        p as (
+          select shown, array_agg(x order by k) as places
+            from (select l.shown, u.x, min((case when l.own then 0 else 1 end) * 100000 + u.o) as k
+                    from listed l, unnest(l.places) with ordinality u(x, o) group by l.shown, u.x) t
+           group by shown),
+        c as (select l.shown, array_agg(distinct x) as countries from listed l, unnest(l.countries) x group by l.shown),
+        merged as (
+          select s.id, coalesce(p.places, '{}') as places, coalesce(c.countries, '{}') as countries
+            from unnest(${shownIds}::uuid[]) s(id)
+            left join p on p.shown = s.id left join c on c.shown = s.id),
+        -- only a role whose places really changed is written
+        changed as (
+          update orbit_private.jobs j set places = m.places, countries = m.countries
+            from merged m
+           where j.id = m.id and (j.places is distinct from m.places or j.countries is distinct from m.countries))
+        select id, places, countries from merged`;
       for (const m of merged) {
         const s = stored.find((x) => x.id === m.id);
         if (s) {
@@ -751,10 +766,12 @@ async function boardRolesFor(db: Db, rows: JobRow[]): Promise<Map<string, string
   const out = new Map<string, string>();
   const refs = rows.map((r) => metaStr(r.meta, 'boardRef')).filter((x): x is string => !!x);
   if (refs.length) {
+    const { sources, ids } = splitRefs(refs);
     const hits = await db.sql<{ ref: string; shown: string }>`
-      select source || ':' || external_id as ref, coalesce(dupe_of, id) as shown from orbit_private.jobs
-       where source || ':' || external_id = any(${refs}::text[]) and source = any(${[...BOARD_SOURCES]}::text[])
-         and closed_at is null`;
+      select j.source || ':' || j.external_id as ref, coalesce(j.dupe_of, j.id) as shown
+        from unnest(${sources}::text[], ${ids}::text[]) as r(source, external_id)
+        join orbit_private.jobs j on j.source = r.source and j.external_id = r.external_id
+       where j.source = any(${[...BOARD_SOURCES]}::text[]) and j.closed_at is null`;
     const byRef = new Map(hits.map((h) => [h.ref, h.shown]));
     for (const r of rows) {
       const ref = metaStr(r.meta, 'boardRef');
@@ -782,16 +799,23 @@ async function boardRolesFor(db: Db, rows: JobRow[]): Promise<Map<string, string
   return out;
 }
 
+/** `source:external id` references as two lists, so a role is found by its key and not by comparing joined text. */
+function splitRefs(refs: string[]): { sources: string[]; ids: string[] } {
+  const pairs = [...new Set(refs)].filter((r) => r.includes(':')).map((r) => [r, r.indexOf(':')] as const);
+  return { sources: pairs.map(([r, i]) => r.slice(0, i)), ids: pairs.map(([r, i]) => r.slice(i + 1)) };
+}
+
 /** After a board read: list and LinkedIn rows that are these roles point at them. */
 async function linkRepeatsFromLists(db: Db, boardRows: StoredRow[]): Promise<void> {
   if (!boardRows.length) return;
-  const refs = boardRows.map((b) => `${b.source}:${b.external_id}`);
   await db.sql`
     update orbit_private.jobs s set dupe_of = coalesce(b.dupe_of, b.id)
-      from orbit_private.jobs b
+      from jsonb_to_recordset(${JSON.stringify(
+        boardRows.map((b) => ({ ref: `${b.source}:${b.external_id}`, id: b.id })),
+      )}::jsonb) as r(ref text, id uuid)
+      join orbit_private.jobs b on b.id = r.id
      where s.source in ('simplify', 'linkedin', 'posting') and s.dupe_of is null
-       and s.meta->>'boardRef' = any(${refs}::text[])
-       and b.source || ':' || b.external_id = s.meta->>'boardRef'`;
+       and s.meta->>'boardRef' = r.ref`;
   const lists = await db.sql<{ id: string; company_key: string; title_key: string; places: string[] }>`
     select id, company_key, title_key, places from orbit_private.jobs
      where source in ('simplify', 'linkedin') and dupe_of is null and closed_at is null

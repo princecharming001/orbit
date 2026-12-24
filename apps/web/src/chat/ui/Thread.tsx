@@ -23,8 +23,10 @@ import { useShowReasoning } from '../../state/showReasoning';
 import { useOnline } from '../../state/useOnline';
 import { cx, StateCard, type StateTone, useToast } from '../../ui';
 import { CometLoader } from '../../ui/CometLoader';
+import { parseSlash } from '../commands';
 import { feedbackContext, rateTurn, turnKeyOf, useTurnRating } from '../feedback';
 import { answerAsText } from './answerText';
+import { COMMAND_LOOK } from './CommandMenu';
 import { ChoicesContext } from './cards/Choices';
 import { withoutRefs } from './cards/next';
 import { DraftOwnersContext, TurnPersonCardsContext } from './cards/parts';
@@ -61,12 +63,15 @@ export function UserBubble({ text }: { text: string }) {
   const long = text.length > LONG_MESSAGE;
   const [open, setOpen] = useState(false);
   const shown = long && !open ? `${text.slice(0, LONG_MESSAGE).trimEnd()}...` : text;
+  // a message that ran a command shows its name as the message box did; the words are the same either way
+  const name = parseSlash(text) ? (/^\/[a-z]+/i.exec(text)?.[0] ?? '') : '';
   return (
     <div
       className="max-w-[85%] rounded-[8px] px-4 py-2.5 whitespace-pre-wrap break-words bg-[rgba(14,20,36,0.06)]"
       data-testid="turn-user"
     >
-      {shown}
+      {name && <span className={COMMAND_LOOK}>{name}</span>}
+      {shown.slice(name.length)}
       {long && (
         <button
           type="button"
@@ -212,6 +217,7 @@ const OUTCOME_KINDS = new Set([
   'plan',
   'prep',
   'import',
+  'outreach',
 ]);
 /** A turn that looked this many things up reads as work, then an answer: the lookups fold into one line. */
 export const WORK_FOLD_AT = 3;
@@ -966,7 +972,7 @@ function ToolView({ block, actions }: { block: ToolBlock; actions: CardActions }
         data-testid="tool-status"
         role="status"
       >
-        {isSearchTool(block.toolName) && <CometLoader testId="tool-comet" />}
+        {isSearchTool(block.toolName) && <CometLoader size={28} testId="tool-comet" />}
         <div className="min-w-0">
           <div className="shimmer text-[15px] font-medium">{block.progress ?? humanTool(block.toolName)}</div>
           <div className="text-[13px] text-ink-3 mt-0.5">{humanTool(block.toolName)}</div>

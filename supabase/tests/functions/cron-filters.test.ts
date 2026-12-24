@@ -326,10 +326,10 @@ describe('schedules', () => {
        where jobname in ('orbit-search-reading', 'orbit-search-census', 'orbit-health', 'orbit-cost-digest')
        order by jobname`;
     expect(jobs).toEqual([
-      { jobname: 'orbit-cost-digest', schedule: '50 7 * * *' },
+      { jobname: 'orbit-cost-digest', schedule: '50 11 * * *' },
       { jobname: 'orbit-health', schedule: '3 * * * *' },
       { jobname: 'orbit-search-census', schedule: '11 */6 * * *' },
-      { jobname: 'orbit-search-reading', schedule: '41 9 * * *' },
+      { jobname: 'orbit-search-reading', schedule: '41 12 * * *' },
     ]);
   });
 

@@ -23,7 +23,17 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { lazy, type ReactNode, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
@@ -33,42 +43,27 @@ import { anyTurnRunning, isRunning, threadActions, useThreadPart } from '../chat
 import { warmRows } from '../db/rows';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
-import { DEMO_USER_ID } from '../engine/demo';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
-import { friendsAvailable } from '../engine/friends';
-import { dailyMaintenance } from '../engine/sync';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
-import { PageLoading, preloadPages } from '../pages/lazyPages';
+import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
+import { arrives } from '../lib/arrives';
+import { markOpening } from '../lib/openMarks';
+import { PageLoading, preloadPages, preloadPointedAt } from '../pages/lazyPages';
 import { useSession } from '../state/session';
 import { keepScroll, scrollOf } from '../state/viewState';
 import { Avatar, calendarDaysBetween, cx, Skeleton, useToast } from '../ui';
-import { ActivityLine } from './ActivityLine';
-import { RatePrompt } from './account/RatePrompt';
 import { useTrackPlace } from './BackLink';
-import { CommandPalette } from './CommandPalette';
 import { DemoBanner } from './DemoBanner';
 import { ErrorBoundary } from './ErrorBoundary';
-import { LinkedInAutoSync } from './LinkedInAutoSync';
-import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { Logo } from './Logo';
-import { useMedalWatch, useUnseenMedals } from './MedalWatch';
-import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
-import { MorningBrief } from './MorningBrief';
 import { MorningDock } from './MorningDock';
-import { NotesWatch } from './NotesWatch';
 import { OfflineBanner } from './OfflineBanner';
-import { OutboxScheduler } from './OutboxScheduler';
-import { PrepHost } from './people/PrepHost';
-import { ReplyWatch } from './ReplyWatch';
-import { ReadinessChip, ReadinessWatch } from './sync/ReadinessChip';
+import { ReadinessChip } from './sync/ReadinessChip';
 import { UnsavedNotice } from './sync/UnsavedNotice';
-import { GetStarted } from './tour/GetStarted';
-import { startTour, TourHost } from './tour/Tour';
+import { startTour } from './tour/startTour';
 import { useLogOut } from './useLogOut';
-import { WarmUpPlanSheet } from './WarmUpPlanView';
-import { WarmUpWatch } from './WarmUpWatch';
-import { WeekReviewLauncher } from './WeekReview';
 
 /** What the page of calls with people is called, everywhere (the address stays /chats). */
 export const CONVERSATIONS = 'Conversations';
@@ -112,7 +107,27 @@ const PHONE_MORE = [
 const SIDEBAR_KEY = 'orbit:sidebar';
 
 // opened from the search ("Add a person") and from nowhere else in the shell, so its code waits until it is asked for
-const AddPersonDialog = lazy(() => import('./AddPerson').then((m) => ({ default: m.AddPersonDialog })));
+const loadAdd = arrives(() => import('./AddPerson'), 'AddPerson');
+const AddPersonDialog = lazy(() => loadAdd().then((m) => ({ default: m.AddPersonDialog })));
+
+// Not on the first page, so not in its download: the search (fetched once the page is up, so it is there when it is
+// pressed), what opens over a page, and the quiet work behind it all
+const loadPalette = arrives(() => import('./CommandPalette'), 'CommandPalette');
+const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const loadHosts = arrives(() => import('./ShellHosts'), 'ShellHosts');
+const ShellHosts = lazy(loadHosts);
+const loadWatchers = arrives(() => import('./ShellWatchers'), 'ShellWatchers');
+const ShellWatchers = lazy(loadWatchers);
+const loadActivity = arrives(() => import('./ActivityLine'), 'ActivityLine');
+const loadStarted = arrives(() => import('./tour/GetStarted'), 'GetStarted');
+const loadMedal = arrives(() => import('./MedalDot'), 'MedalDot');
+const loadFoot = () => Promise.all([loadActivity(), loadStarted(), loadMedal()]);
+const ActivityLine = lazy(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
+const GetStarted = lazy(() => loadStarted().then((m) => ({ default: m.GetStarted })));
+const MedalDot = lazy(loadMedal);
+
+/** The address asks for a card over the page (Prep): what draws it cannot wait for an idle moment. */
+const asksForCard = () => typeof window !== 'undefined' && /[?&]prep=/.test(window.location.search);
 
 /** Narrower than a small laptop (a tablet, or a window pulled narrow), live as the window changes. */
 function useNarrowScreen(): boolean {
@@ -162,7 +177,7 @@ export function AppShell() {
   const comments = useFeature('comments', userId);
   const navMore = [...NAV_MORE, ...(roles ? [NAV_ROLES] : []), ...(comments ? [NAV_COMMENTS] : [])];
   // Friends needs an Orbit account: with none (everything kept in this browser) it is not in the nav at all
-  const hasFriends = friendsAvailable(user ?? undefined);
+  const hasFriends = isServerUser(user?.id);
   const navTop = hasFriends ? NAV_TOP : NAV_TOP.filter((n) => n.to !== '/friends');
   const phoneMore = PHONE_MORE.filter(
     (n) =>
@@ -366,12 +381,43 @@ export function AppShell() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  // every page downloads while the app sits idle, so moving between them never waits on the network (and never while
-  // an answer is being worked out: the first answer after opening Orbit took twice as long for the pages' code)
-  useEffect(() => preloadPages(anyTurnRunning), []);
+  // What the first page does not need comes after it, in this order and never two at once (lib/afterOpen.ts): what
+  // answers in the chat, the day's upkeep, the search, the foot of the sidebar, the watchers, then every other page's
+  // code, so moving between them never waits on the network (and never while an answer is being worked out: the first
+  // answer after opening Orbit took twice as long for the pages' code).
+  const [hosts, setHosts] = useState(asksForCard);
+  const [foot, setFoot] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const onStarted = useCallback(() => setSettled(true), []);
+  // the chat's tools and answers, then the day's upkeep
+  useEffect(() => (engine.load ? afterOpen(() => engine.load?.()) : undefined), [engine]);
   useEffect(() => {
-    if (user?.onboardingCompletedAt) dailyMaintenance(user).catch(console.error);
+    if (!user?.onboardingCompletedAt) return;
+    return afterOpen(() =>
+      import('../engine/sync').then((m) => m.dailyMaintenance(user)).catch(console.error),
+    );
   }, [user?.id, user?.onboardingCompletedAt]);
+  useEffect(() => {
+    let live = true;
+    // the cards that open over a page and the queue that sends are not in line: a message waiting to be sent is never held back by an answer being worked out
+    idle(() => live && setHosts(true), 1000);
+    setAfterOpenBusy(anyTurnRunning);
+    const drop = [
+      afterOpen(loadPalette),
+      afterOpen(() => loadFoot().then(() => setFoot(true))),
+      afterOpen(() => loadWatchers().then(() => setWatching(true))),
+    ];
+    return () => {
+      live = false;
+      for (const d of drop) d();
+    };
+  }, []);
+  useEffect(preloadPointedAt, []);
+  useEffect(markOpening, []);
+  useEffect(() => {
+    if (settled) preloadPages(anyTurnRunning);
+  }, [settled]);
   // The signed-in app is nobody's search result: the shell asks crawlers not to index it, for as long as it is up
   // (the landing page and the static pages carry no such tag).
   useEffect(() => {
@@ -426,18 +472,10 @@ export function AppShell() {
       {pending}
     </span>
   );
-  // a medal earned and not looked at yet: a small dot on Settings, where the Profile page is
-  useMedalWatch(userId ?? undefined);
-  const unseenMedals = useUnseenMedals(userId ?? undefined);
-  const medalDot = unseenMedals > 0 && (
-    <span
-      className={cx(
-        'rounded-full bg-ember',
-        expanded ? 'ml-auto h-1.5 w-1.5' : 'absolute top-2 right-2 h-1.5 w-1.5',
-      )}
-      title={`${unseenMedals} new ${unseenMedals === 1 ? 'medal' : 'medals'} on your profile`}
-      data-testid="medal-dot"
-    />
+  const medalDot = foot && (
+    <Suspense fallback={null}>
+      <MedalDot expanded={expanded} />
+    </Suspense>
   );
   const chatsBadge = chatsToday > 0 && (
     <span
@@ -512,20 +550,16 @@ export function AppShell() {
       >
         Skip to content
       </button>
-      <OutboxScheduler />
-      <ReplyWatch />
-      <WarmUpWatch />
-      <WarmUpPlanSheet />
-      <PrepHost />
-      <NotesWatch />
-      <WeekReviewLauncher />
-      <LinkedInAutoSync />
-      <MeetingNotesAutoSync />
-      <LinkedInProgressBanner />
-      <ReadinessWatch />
-      <MorningBrief />
-      <RatePrompt />
-      <TourHost shortcut={searchShortcut()} />
+      {hosts && (
+        <Suspense fallback={null}>
+          <ShellHosts shortcut={searchShortcut()} />
+        </Suspense>
+      )}
+      {watching && (
+        <Suspense fallback={null}>
+          <ShellWatchers onStarted={onStarted} />
+        </Suspense>
+      )}
       <aside
         className={cx(
           'shrink-0 hidden md:flex flex-col h-full border-r border-line bg-canvas transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]',
@@ -595,9 +629,11 @@ export function AppShell() {
         <div className={cx('mt-auto pb-3 pt-2 flex flex-col gap-0.5', !expanded && 'items-center')}>
           {/* what Orbit is doing, in one quiet line above the account row (plan 23 §4.7) */}
           {/* plan 40: where the first import stands, and the checklist behind it */}
-          <GetStarted compact={!expanded} />
+          <Suspense fallback={null}>{foot && <GetStarted compact={!expanded} />}</Suspense>
           <ReadinessChip compact={!expanded} className={expanded ? 'mb-0.5' : undefined} />
-          <ActivityLine compact={!expanded} className={expanded ? 'mb-1' : undefined} />
+          <Suspense fallback={null}>
+            {settled && <ActivityLine compact={!expanded} className={expanded ? 'mb-1' : undefined} />}
+          </Suspense>
           {railLink('/settings', 'Settings', Settings, medalDot)}
           {user && <AccountMenu user={user} gmail={gmail} expanded={expanded} />}
         </div>
@@ -725,7 +761,9 @@ export function AppShell() {
                 </button>
               </div>
               <ReadinessChip className="px-0.5" />
-              <ActivityLine below className="px-0.5 pb-1" />
+              <Suspense fallback={null}>
+                <ActivityLine below className="px-0.5 pb-1" />
+              </Suspense>
               {/* a word on every row, 44 px tall: a page is one tap from here */}
               {phoneMore.map(({ to, label, icon: Icon }) => (
                 <NavLink
@@ -812,12 +850,14 @@ export function AppShell() {
       </div>
       {/* mounted only while open: its live query reads every person and would re-run on every write */}
       {palette && (
-        <CommandPalette
-          open
-          onClose={() => setPalette(false)}
-          account={hasFriends}
-          onAddPerson={() => setAdding(true)}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            open
+            onClose={() => setPalette(false)}
+            account={hasFriends}
+            onAddPerson={() => setAdding(true)}
+          />
+        </Suspense>
       )}
       {adding && (
         <Suspense fallback={null}>

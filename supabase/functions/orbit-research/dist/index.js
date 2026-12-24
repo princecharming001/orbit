@@ -85,7 +85,9 @@ function toParam(v) {
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(text, params.map(toParam));
+    const rows = await sql.unsafe(text, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -108,14 +110,90 @@ var pgTypes = {
     parse: (x) => JSON.parse(x)
   }
 };
-function connectDb(url2, max = 4) {
+var PG_ARRAYS = {
+  1e3: (x) => x === "t",
+  // boolean
+  1005: Number,
+  // smallint
+  1007: Number,
+  // integer
+  1009: (x) => x,
+  // text
+  1015: (x) => x,
+  // varchar
+  1016: (x) => x,
+  // bigint, as postgres.js gives one
+  1021: Number,
+  // real
+  1022: Number,
+  // double precision
+  1182: (x) => new Date(x),
+  // date
+  1185: (x) => new Date(x),
+  // timestamptz
+  1231: (x) => x,
+  // numeric, as postgres.js gives one
+  2951: (x) => x,
+  // uuid
+  3807: (x) => JSON.parse(x)
+  // jsonb
+};
+function parseArray(text, item) {
+  let i = 0;
+  const read = () => {
+    const out = [];
+    i++;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ",") i++;
+      else if (c === "{") out.push(read());
+      else if (c === '"') {
+        let s = "";
+        for (i++; text[i] !== '"'; i++) {
+          if (text[i] === "\\") i++;
+          s += text[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text.length && text[i] !== "," && text[i] !== "}") i++;
+        const s = text.slice(from, i);
+        out.push(s === "NULL" ? null : item(s));
+      }
+    }
+    return out;
+  };
+  i = Math.max(0, text.indexOf("{"));
+  return text.includes("{") ? read() : [];
+}
+var arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x) => String(x),
+      parse: (x) => parseArray(x, item)
+    }
+  ])
+);
+var BEHIND_IDLE_SEC = 30;
+function connectDb(url2, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const pooled = new URL(url2).port === "6543";
   const sql = postgres(url2, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {
     }
@@ -530,6 +608,7 @@ function costUsd(model, u) {
 import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
 
 // packages/core/src/resume/schools.ts
+var SCHOOL_WORDS = /\b(university|universit[àáä]t|universidad|université|college|institute|school|academy|polytechnic|conservatory|seminary)\b/i;
 var KNOWN_SCHOOLS = new Set(
   [
     "mit",
@@ -602,8 +681,64 @@ var KNOWN_SCHOOLS = new Set(
     "suny"
   ].map((s) => s.toLowerCase())
 );
+var COMPANY_WORDS = /\b(inc|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|gmbh|plc|technologies|technology|labs?|capital|partners|group|holdings|ventures|bank|health|healthcare|systems|solutions|consulting|studios?|media|software|analytics|therapeutics|pharmaceuticals|logistics|motors|energy|securities|advisors|associates|agency|foundation|fund|ai)\b\.?/i;
+var clean = (s) => s.replace(/[’‘]/g, "'").replace(/\s+/g, " ").replace(/^[\s,.;:–—-]+|[\s,.;:–—-]+$/g, "").trim();
+function looksLikeCompany(name) {
+  const n = clean(name ?? "");
+  if (!n) return false;
+  if (SCHOOL_WORDS.test(n)) return false;
+  return COMPANY_WORDS.test(n);
+}
+function looksLikeSchool(name) {
+  const n = clean(name ?? "");
+  if (!n || n.length > 120) return false;
+  if (SCHOOL_WORDS.test(n)) return true;
+  if (looksLikeCompany(n)) return false;
+  const l = n.toLowerCase();
+  if (KNOWN_SCHOOLS.has(l)) return true;
+  const head = l.split(",")[0].trim();
+  if (KNOWN_SCHOOLS.has(head)) return true;
+  if (/^[a-z .'-]+ state$/i.test(head) && head.split(" ").length <= 4) return true;
+  if (/^(uc|ut|suny|cuny|cal) [a-z ]+$/i.test(head) && head.split(" ").length <= 4) return true;
+  return false;
+}
+
+// packages/core/src/util/memo.ts
+function remembered(fn, max = 12e3) {
+  let now = /* @__PURE__ */ new Map();
+  let before = /* @__PURE__ */ new Map();
+  return (text) => {
+    let v = now.get(text);
+    if (v !== void 0) return v;
+    v = before.get(text);
+    if (v === void 0) v = fn(text);
+    if (now.size >= max) {
+      before = now;
+      now = /* @__PURE__ */ new Map();
+    }
+    now.set(text, v);
+    return v;
+  };
+}
 
 // packages/core/src/text/normalize.ts
+var LEGAL_SUFFIXES = /* @__PURE__ */ new Set([
+  "inc",
+  "incorporated",
+  "llc",
+  "ltd",
+  "limited",
+  "corp",
+  "corporation",
+  "co",
+  "plc",
+  "gmbh",
+  "llp",
+  "lp",
+  "sa",
+  "ag",
+  "pbc"
+]);
 var LATIN_LETTERS = {
   ø: "o",
   Ø: "O",
@@ -633,6 +768,10 @@ var LATIN_LETTERS = {
   Ŋ: "Ng",
   ſ: "s"
 };
+function stripDiacritics(s) {
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
+}
 var NICKNAMES = {
   bill: "william",
   billy: "william",
@@ -732,6 +871,16 @@ var AMBIGUOUS_NICKNAMES = {
   lexi: ["alexandra", "alexis"],
   frankie: ["frank", "francis", "francesca"]
 };
+var GENERIC_ORG_TAIL = /* @__PURE__ */ new Set([
+  "&",
+  "and",
+  "company",
+  "co",
+  "group",
+  "consulting",
+  "partners",
+  "holdings"
+]);
 var ORG_ALIASES = {
   bcg: "boston consulting group",
   "boston consulting group": "boston consulting group",
@@ -772,12 +921,91 @@ var BATCH_SEGMENT = new RegExp(`^(?:[a-z0-9]{2,8}\\s*[-']?\\s*)?${SEASON}$`);
 var PROGRAM_SEGMENT = new RegExp(
   `^(?:(?:backed\\s+by|part\\s+of|alum(?:ni)?\\s+of|via|in)\\s+)?(?:${PROGRAMS})(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+(?:backed|batch|cohort|alum(?:ni)?|company|startup|founders?))?$`
 );
+var PROGRAM_WORDS = /^(?:[a-z0-9&.' -]{0,40}\s)?(?:accelerator|incubator|fellowship|cohort|batch)(?:\s[a-z0-9' -]{0,20})?$/;
 var BARE_PROGRAM_TAIL = new RegExp(
   `\\s+(?:y\\s*combinator|ycombinator|yc|techstars)(?:\\s*[-']?\\s*${SEASON})?(?:[\\s-]+backed)?$`
 );
+var SEGMENT_BREAK = /\s*[•|·]\s*|\s+[-–—]\s+/g;
+var isProgramSegment = (seg) => {
+  const t = seg.toLowerCase().replace(/[‘’]/g, "'").replace(/[.,!]+$/, "").trim();
+  return !t || BATCH_SEGMENT.test(t) || PROGRAM_SEGMENT.test(t) || PROGRAM_WORDS.test(t);
+};
 var COMPANY_TLDS = new Set(
   "com ai io co so app dev xyz tech inc org net us me gg vc fm tv sh ly to cc health bio finance fund capital ventures studio design build run cloud systems works team world life energy games money one page site space store tools network global agency solutions software digital media club live pro biz info eu uk de fr in ca au sg nl se ch es it jp kr il br mx nz ie be dk no fi pl pt at cz id my ph hk tw ae za ng ke bot markets exchange care academy school education events legal law tax cash credit bank insure auto homes city nyc london berlin paris tokyo miami boston".split(" ")
 );
+var SECOND_LEVELS = /* @__PURE__ */ new Set(["co", "com", "org", "net", "ac", "gov", "edu", "ltd", "plc"]);
+var SITE_PREFIX = /^(try|get|use|join|with|hey)([a-z0-9][a-z0-9-]{2,})$/;
+function bareDomain(s) {
+  const m = /^(?:https?:\/\/)?(?:www\.)?((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})\/?$/.exec(s.trim());
+  if (!m) return void 0;
+  const labels = m[1].split(".");
+  const tld = labels[labels.length - 1];
+  if (!COMPANY_TLDS.has(tld)) return void 0;
+  const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
+  const at = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at];
+  if (!stem) return void 0;
+  const suffix = labels.slice(at + 1).join(".");
+  return { domain: `${stem}.${suffix}`, stem, suffix };
+}
+function dropProgramSegments(s) {
+  for (; ; ) {
+    const breaks = [...s.matchAll(SEGMENT_BREAK)];
+    const last = breaks[breaks.length - 1];
+    if (!last || last.index === 0) return s;
+    if (!isProgramSegment(s.slice(last.index + last[0].length))) return s;
+    s = s.slice(0, last.index);
+  }
+}
+var HEADLINE_SEGMENT = /\b(?:mba|m\.?s\.?|m\.?eng|m\.?e\.?t|b\.?s\.?|b\.?a\.?|ph\.?d|candidate|student|alum(?:nus|ni|na)?|intern|engineer|manager|founder|investor|ex-[a-z]+)\b/i;
+function cutAtBar(s) {
+  const at = s.indexOf("|");
+  if (at <= 0) return s;
+  const first = s.slice(0, at).trim();
+  if (!first) return s;
+  const rest = s.slice(at + 1).split("|").map((x) => x.trim()).filter(Boolean);
+  return rest.some((seg) => looksLikeSchool(seg) || HEADLINE_SEGMENT.test(seg)) ? first : s;
+}
+function companyCore(raw) {
+  let s = dropProgramSegments(
+    cutAtBar(
+      raw.normalize("NFC").replace(/\([^)]*(?:\)|$)|\[[^\]]*(?:\]|$)/g, " ").replace(/\s+/g, " ").trim()
+    )
+  );
+  const lower = s.toLowerCase().replace(/[‘’]/g, "'");
+  const tail = BARE_PROGRAM_TAIL.exec(lower);
+  if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
+  return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
+}
+function companyKeyOf(text) {
+  let s = stripDiacritics(text).toLowerCase().replace(/\([^)]*\)/g, " ");
+  s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
+  const tokens = s.split(/\s+/).filter(Boolean);
+  while (tokens.length > 1 && LEGAL_SUFFIXES.has(tokens[tokens.length - 1])) tokens.pop();
+  if (tokens[0] === "the" && tokens.length > 1) tokens.shift();
+  const legal = tokens.join(" ");
+  const alias = (k) => Object.hasOwn(ORG_ALIASES, k) ? ORG_ALIASES[k] : void 0;
+  const whole = alias(legal);
+  if (whole) return whole;
+  while (tokens.length > 1 && (GENERIC_ORG_TAIL.has(tokens[tokens.length - 1]) || LEGAL_SUFFIXES.has(tokens[tokens.length - 1])))
+    tokens.pop();
+  const core = tokens.join(" ");
+  return alias(core) ?? (core.replace(/[\s&]/g, "") ? core : legal);
+}
+var identityOf = remembered((raw) => {
+  const core = stripDiacritics(companyCore(raw)).toLowerCase();
+  const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
+  if (site) {
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key2 = companyKeyOf(stem.replace(/-/g, " "));
+    const pre = SITE_PREFIX.exec(site.stem);
+    const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
+    return { key: key2, domain: site.domain, ...unprefixed && unprefixed !== key2 ? { unprefixed } : {} };
+  }
+  const key = companyKeyOf(core) || companyKeyOf(raw);
+  const ai = / ai$/.exec(key);
+  return { key, ...ai && ai.index > 0 ? { withoutAi: key.slice(0, ai.index) } : {} };
+});
 for (const table of [LATIN_LETTERS, NICKNAMES, AMBIGUOUS_NICKNAMES, ORG_ALIASES])
   Object.setPrototypeOf(table, null);
 
@@ -3192,6 +3420,7 @@ var EXPOSE = [
   "anthropic-ratelimit-requests-remaining",
   "anthropic-ratelimit-tokens-remaining"
 ].join(", ");
+var STORE_MS = 8e3;
 async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
   const r = await doFetch(`${url2}/rest/v1/rpc/${name}`, {
     method: "POST",
@@ -3200,7 +3429,8 @@ async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
       apikey: serviceKey2,
       Authorization: `Bearer ${serviceKey2}`
     },
-    body: JSON.stringify(args)
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(STORE_MS)
   });
   if (!r.ok) throw new Error(`${name} ${r.status}`);
   const text = await r.text();
@@ -3231,7 +3461,8 @@ function postgrestSecret(url2, serviceKey2, name, doFetch = fetch, ttlMs = 5 * 6
         apikey: serviceKey2,
         Authorization: `Bearer ${serviceKey2}`
       },
-      body: JSON.stringify({ p_name: name })
+      body: JSON.stringify({ p_name: name }),
+      signal: AbortSignal.timeout(STORE_MS)
     });
     if (!r.ok) throw new Error(`secret store ${r.status}`);
     const value = await r.json() ?? void 0;
@@ -3393,25 +3624,58 @@ function windowStart(window, now) {
 function windowEnd(window, now) {
   return window === "day" ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 }
+var beforeMonth = /* @__PURE__ */ new Map();
 async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date()) {
   const day = windowStart("day", now);
   const month = windowStart("month", now);
-  const rows = await db2.sql`
-    select provider, operation,
-           coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
-           coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
-           coalesce(sum(units), 0)::text as month_units,
-           coalesce(sum(cost_usd), 0)::text as month_usd
-      from orbit.usage_ledger
-     where user_id = ${userId}::uuid and created_at >= ${month}::timestamptz
-     group by provider, operation`;
-  const monthTotal = rows.filter((r) => r.provider !== OWN_LIMIT_PROVIDER).reduce((s, r) => s + Number(r.month_usd), 0);
+  const caps = CAPS.filter(
+    (c) => c.provider === spend.provider && (!c.operation || c.operation === spend.operation)
+  );
+  const shared = caps.some((c) => c.scope === "global") ? spend.provider : null;
+  const iso = now.toISOString();
+  const beforeKey = `${userId}:${iso.slice(0, 7)}`;
+  const known = beforeMonth.get(beforeKey);
+  const chat = `user:${userId}`;
+  const [read] = await db2.sql`
+    with mine as (
+      select provider, operation,
+             coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
+             coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
+             coalesce(sum(units), 0)::text as month_units,
+             coalesce(sum(cost_usd), 0)::text as month_usd
+        from orbit.usage_ledger
+       where user_id = ${userId}::uuid and created_at >= ${month}::timestamptz
+       group by provider, operation),
+    everyone as (
+      select provider, operation,
+             coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
+             coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
+             coalesce(sum(units), 0)::text as month_units,
+             coalesce(sum(cost_usd), 0)::text as month_usd
+        from orbit.usage_ledger
+       where provider = ${shared}::text and created_at >= ${month}::timestamptz
+       group by provider, operation),
+    chat as (
+      select subject, usd from public.orbit_proxy_spend
+       where subject in (${chat}, ${`${chat}:${iso.slice(0, 10)}`}, ${`${chat}:m:${iso.slice(0, 7)}`}))
+    select coalesce((select jsonb_agg(to_jsonb(m)) from mine m), '[]') as mine,
+           coalesce((select jsonb_agg(to_jsonb(e)) from everyone e), '[]') as everyone,
+           case when ${known === void 0}::boolean then
+             (select coalesce(sum(cost_usd), 0) from orbit.usage_ledger
+               where user_id = ${userId}::uuid and created_at < ${month}::timestamptz
+                 and provider <> ${OWN_LIMIT_PROVIDER})::text end as before,
+           coalesce((select usd from chat where subject = ${chat}), 0)::text as chat_total,
+           coalesce((select usd from chat where subject = ${`${chat}:${iso.slice(0, 10)}`}), 0)::text as chat_day,
+           coalesce((select usd from chat where subject = ${`${chat}:m:${iso.slice(0, 7)}`}), 0)::text as chat_month`;
+  const r = read;
+  const before = known ?? Number(r.before ?? 0);
+  if (known === void 0) {
+    if (beforeMonth.size > 2e3) beforeMonth.clear();
+    beforeMonth.set(beforeKey, before);
+  }
+  const monthTotal = r.mine.filter((x) => x.provider !== OWN_LIMIT_PROVIDER).reduce((n, x) => n + Number(x.month_usd), 0);
   const adding = spend.costUsd ?? 0;
-  const [life] = await db2.sql`
-    select (coalesce((select sum(cost_usd) from orbit.usage_ledger
-                       where user_id = ${userId}::uuid and provider <> ${OWN_LIMIT_PROVIDER}), 0)
-          + coalesce((select usd from public.orbit_proxy_spend where subject = ${`user:${userId}`}), 0))::text as usd`;
-  const lifetime = Number(life?.usd ?? 0);
+  const lifetime = before + monthTotal + Number(r.chat_total);
   if (lifetime + adding > USER_TOTAL_USD || lifetime >= USER_TOTAL_USD && adding === 0)
     return {
       ok: false,
@@ -3430,26 +3694,11 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
       used: round(monthTotal),
       resetsAt: windowEnd("month", now).toISOString()
     };
-  let globalRows;
-  for (const cap of CAPS) {
-    if (cap.provider !== spend.provider) continue;
-    if (cap.operation && cap.operation !== spend.operation) continue;
-    let source = rows;
-    if (cap.scope === "global") {
-      globalRows ??= await db2.sql`
-        select provider, operation,
-               coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
-               coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
-               coalesce(sum(units), 0)::text as month_units,
-               coalesce(sum(cost_usd), 0)::text as month_usd
-          from orbit.usage_ledger
-         where provider = ${spend.provider} and created_at >= ${month}::timestamptz
-         group by provider, operation`;
-      source = globalRows;
-    }
+  for (const cap of caps) {
+    const source = cap.scope === "global" ? r.everyone : r.mine;
     const field = cap.window === "month" ? cap.measure === "units" ? "month_units" : "month_usd" : cap.measure === "units" ? "day_units" : "day_usd";
-    let used = source.filter((r) => r.provider === cap.provider && (!cap.operation || r.operation === cap.operation)).reduce((s, r) => s + Number(r[field]), 0);
-    if (cap.includeChat) used += await chatSpend(db2, userId, cap.window, now);
+    let used = source.filter((x) => x.provider === cap.provider && (!cap.operation || x.operation === cap.operation)).reduce((n, x) => n + Number(x[field]), 0);
+    if (cap.includeChat) used += Number(cap.window === "day" ? r.chat_day : r.chat_month);
     const add = cap.measure === "units" ? spend.units ?? 1 : spend.costUsd ?? 0;
     const over = used + add > cap.limit || used >= cap.limit && add === 0;
     if (over && cap.ownerExempt && await isOwner(db2, userId)) continue;
@@ -3471,17 +3720,6 @@ async function isOwner(db2, userId) {
     return !!r?.v && r.v.trim() === userId;
   } catch {
     return false;
-  }
-}
-async function chatSpend(db2, userId, window, now) {
-  const iso = now.toISOString();
-  const subject = window === "day" ? `user:${userId}:${iso.slice(0, 10)}` : `user:${userId}:m:${iso.slice(0, 7)}`;
-  try {
-    const [r] = await db2.sql`
-      select usd::text as usd from public.orbit_proxy_spend where subject = ${subject}`;
-    return Number(r?.usd ?? 0);
-  } catch {
-    return 0;
   }
 }
 async function recordUsage(db2, entry) {
@@ -3515,6 +3753,7 @@ var TASKS = {
   role_score: { model: "claude-haiku-5-5", effort: "low", maxTokens: 8e3 },
   // the light model: one short comment about one post, read by the student before anything is posted
   warmup_comment: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
+  outreach_split: { model: "claude-haiku-5-5", effort: "low", maxTokens: 4e3 },
   // a comment under a stranger's hiring post is public under the student's name: the mid model writes it
   comment_write: { model: "claude-sonnet-5-5", maxTokens: 1500 },
   classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
@@ -3537,7 +3776,9 @@ var NO_RETRY_TASKS = /* @__PURE__ */ new Set([
   "fit",
   "reading",
   "rapport",
-  "sourcing_read"
+  "sourcing_read",
+  // the student is waiting, and the browser sorts on its own without it
+  "outreach_split"
 ]);
 function tokensOf(u) {
   return {
@@ -3549,15 +3790,27 @@ function tokensOf(u) {
 }
 var BATCH_WINDOW_MS = 24 * 3600 * 1e3;
 var BATCH_SUBMIT_MAX = 200;
+var LONG_ANSWER_TOKENS = 4e3;
+var SHORT_ANSWER_MS = [75e3, 14e4];
+var LONG_ANSWER_MS = [18e4, 3e5];
 function makeClaude(deps) {
   const client = deps.apiKey ? deps.client ?? new Anthropic({ apiKey: deps.apiKey, fetch: deps.fetch, maxRetries: 2 }) : void 0;
   const now = deps.now ?? (() => /* @__PURE__ */ new Date());
+  let writing = Promise.resolve();
+  async function record(entry) {
+    if (!deps.db) return;
+    const row = recordUsage(deps.db, entry);
+    if (!deps.behind) return void await row;
+    writing = Promise.allSettled([writing, row]);
+    deps.behind(row);
+  }
   async function structured(req) {
     if (!client) return { ok: false, unconfigured: true };
     if (deps.enabled && !await deps.enabled().catch(() => true))
       return { ok: false, budgetExceeded: true, cap: "provider_off", resetsAt: "9999-12-31T00:00:00.000Z" };
     const setting = TASKS[req.task];
     if (deps.db && req.userId) {
+      await writing;
       const verdict = await checkBudget(
         deps.db,
         req.userId,
@@ -3592,15 +3845,14 @@ function makeClaude(deps) {
       }
       const usage = msg.usage;
       const cost = costUsd(setting.model, usage);
-      if (deps.db)
-        await recordUsage(deps.db, {
-          userId: req.userId,
-          provider: "anthropic",
-          operation: attempt === 0 ? req.task : `${req.task}:retry`,
-          units: usage.input_tokens + usage.output_tokens,
-          costUsd: cost,
-          tokens: tokensOf(usage)
-        });
+      await record({
+        userId: req.userId,
+        provider: "anthropic",
+        operation: attempt === 0 ? req.task : `${req.task}:retry`,
+        units: usage.input_tokens + usage.output_tokens,
+        costUsd: cost,
+        tokens: tokensOf(usage)
+      });
       if (msg.stop_reason === "refusal") {
         const details = msg.stop_details;
         return { ok: false, refused: true, category: details?.category ?? null };
@@ -3619,17 +3871,19 @@ function makeClaude(deps) {
     }
     return { ok: false, error: "max_tokens" };
     function callParse(max) {
-      return client.messages.parse(
-        {
-          model: setting.model,
-          max_tokens: max,
-          system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
-          messages: [{ role: "user", content: req.user }],
-          output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
-        },
-        // a caller with a deadline gets one attempt within it, never a retry that runs past it
-        req.timeoutMs ? { timeout: req.timeoutMs, maxRetries: 0 } : void 0
-      );
+      const params = {
+        model: setting.model,
+        max_tokens: max,
+        system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: req.user }],
+        output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
+      };
+      if (req.timeoutMs) return client.messages.parse(params, { timeout: req.timeoutMs, maxRetries: 0 });
+      const [timeout, all] = max > LONG_ANSWER_TOKENS ? LONG_ANSWER_MS : SHORT_ANSWER_MS;
+      const limits = { timeout, signal: AbortSignal.timeout(all) };
+      const { onText } = req;
+      if (!onText) return client.messages.parse(params, limits);
+      return client.messages.stream(params, limits).on("text", (_new, soFar) => onText(soFar)).finalMessage();
     }
   }
   async function structuredBatch(req, job) {
@@ -3639,6 +3893,7 @@ function makeClaude(deps) {
       return { queued: false, reason: "provider_off" };
     const setting = TASKS[req.task];
     if (req.userId) {
+      await writing;
       const verdict = await checkBudget(
         deps.db,
         req.userId,
@@ -5267,13 +5522,13 @@ function dropUncited(d, allowed) {
 }
 var words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function finish(d, history, noOutsideSources) {
-  const clean = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
+  const clean2 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
   return {
     ...d,
     who: stripSensitiveSentences(d.who),
-    recently: clean(d.recently).slice(0, 3),
-    in_common: clean(d.in_common),
-    openers: clean(d.openers).filter((o) => words(o.text) <= 25).slice(0, 3),
+    recently: clean2(d.recently).slice(0, 3),
+    in_common: clean2(d.in_common),
+    openers: clean2(d.openers).filter((o) => words(o.text) <= 25).slice(0, 3),
     // company context only, each line cited; nothing about the person's own life (guards.ts)
     careful: carefulItems(d.careful).filter((c) => carefulAllowed(c.text) && c.source_ids.length > 0),
     career: (d.career ?? []).slice(0, 12),
@@ -5282,8 +5537,8 @@ function finish(d, history, noOutsideSources) {
     profiles: (d.profiles ?? []).filter((p) => /^https?:\/\//i.test(p.url) && !isBlockedSource(p.url)).slice(0, 6),
     highlights: (d.highlights ?? []).filter((h) => !sensitiveCategory(`${h.title} ${h.summary ?? ""}`)).filter((h) => !h.url || !/^https?:\/\//i.test(h.url) || !isBlockedSource(h.url)).map((h) => ({ ...h, url: h.url && /^https?:\/\//i.test(h.url) ? h.url : null })).slice(0, 8),
     topics: (d.topics ?? []).filter((t) => !sensitiveCategory(t)).slice(0, 6),
-    company: clean(d.company ?? []).slice(0, 5),
-    deep_cuts: clean(d.deep_cuts ?? []).slice(0, 6),
+    company: clean2(d.company ?? []).slice(0, 5),
+    deep_cuts: clean2(d.deep_cuts ?? []).slice(0, 6),
     history: {
       first_contact: d.history.first_contact ?? history.firstContact ?? null,
       last_contact: d.history.last_contact ?? history.lastContact ?? null,

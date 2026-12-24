@@ -2,9 +2,13 @@
  * Drafts (§7, §8.5):
  *   POST /drafts/compose {personId, kind, goalId?, channel, replyToMessageId?}  → {draft}; channel gmail, linkedin,
  *                                                       instagram or x (plan 43: a tap to send; Instagram's `note`
- *                                                       when it will land in their requests)
+ *                                                       when it will land in their requests);
+ *                                                       stream: true: the words as they are written, as server-sent
+ *                                                       events (compose/stream.ts has the protocol), `done` last.
+ *                                                       For a mass outreach batch (plan 47 §0.2) also {outreach?,
+ *                                                       register?, brief?, note?, example?, changes?, asMessage?}
  *   POST /drafts/approve {draftId, sendAt?, pickedTime?, confirm?, body?, subject?, attachments?, write?, paced?,
- *                         clickedAt?}
+ *                         clickedAt?, pastSafe?, background?}
  *                                                    → {draft}; no sendAt = the next send window; LinkedIn needs
  *                                                       confirm: true and goes at once, or with paced: true (Send to
  *                                                       many's one click) at its sendAt, paced after the others and
@@ -17,18 +21,28 @@
  *                                                       is kept under draftId and sent on this tap;
  *                                                       afterAccept: true with confirm: a LinkedIn follow-up to
  *                                                       someone with a request out, approved to go on its own a few
- *                                                       minutes after they accept (nothing goes now)
+ *                                                       minutes after they accept (nothing goes now);
+ *                                                       pastSafe: true sends now past the safe daily amount, up to
+ *                                                       OVER_CAPS (409 past_safe_now_only with sendAt, paced or
+ *                                                       afterAccept);
+ *                                                       background: true: one that is due now is approved and
+ *                                                       answered at once, {draft (still `approved`), pending: true},
+ *                                                       and sent behind the answer: how it went is on the draft in
+ *                                                       the next pulls (sent, failed with its error, or approved for
+ *                                                       a later time when the provider was busy)
  *   POST /drafts/cancel {draftId}                      → {draft} (an approved send that has not gone out)
  *   POST /drafts/discard {draftId}                     → {draft}
  */
 import type { DraftComposeRequest, DraftWrite } from '@orbit/core/server/api';
-import type { MessageKind } from '@orbit/core/types';
-import { composeDraft } from '../../_shared/compose/compose.ts';
+import { GOAL_KINDS, type GoalKind, type MessageKind } from '@orbit/core/types';
+import { behindOf, started } from '../../_shared/behind.ts';
+import { type ComposeRequest, composeDraft, type OnWords } from '../../_shared/compose/compose.ts';
 import { type DraftRow, loadDraft, toServerDraft } from '../../_shared/compose/drafts.ts';
+import { streamDraft } from '../../_shared/compose/stream.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { parseIncomingFiles, setDraftFiles } from '../../_shared/sending/files.ts';
 import {
-  approveDraft,
+  approveAndSend,
   cancelDraft,
   discardDraft,
   instagramRequestNote,
@@ -38,7 +52,7 @@ import { isOffered, sourceIsOn } from '../../_shared/sources/states.ts';
 import { EMAIL_DEADLINE_MS } from '../../_shared/sourcing/email.ts';
 import { lookupPersonEmail, lookupWithin } from '../../_shared/sourcing/ondemand.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid, UUID, uuid } from './body.ts';
+import { body, optUuid, optWords, UUID, uuid } from './body.ts';
 
 const KINDS: readonly MessageKind[] = [
   'outreach',
@@ -57,36 +71,82 @@ const KINDS: readonly MessageKind[] = [
   'reengage',
 ];
 
+/** What a message of a mass outreach batch adds (plan 47 §0.2): words cleaned and cut at their lengths, never refused. */
+function groupFields(
+  b: Record<string, unknown>,
+): Pick<ComposeRequest, 'outreach' | 'register' | 'brief' | 'note' | 'example' | 'changes' | 'asMessage'> {
+  const register = b.register === undefined || b.register === null ? undefined : (b.register as GoalKind);
+  if (register && !GOAL_KINDS.includes(register)) throw badRequest('register is not a goal kind');
+  const brief = optWords(b.brief, 'brief', 550);
+  const note = optWords(b.note, 'note', 200);
+  const e = b.example as { subject?: unknown; body?: unknown } | undefined | null;
+  if (e && (typeof e !== 'object' || Array.isArray(e))) throw badRequest('example is {subject?, body}');
+  const words = optWords(e?.body, 'example.body', 2000, true);
+  const subject = optWords(e?.subject, 'example.subject', 200);
+  const asked = b.changes ?? [];
+  if (!Array.isArray(asked) || asked.some((c) => typeof c !== 'string'))
+    throw badRequest('changes is a list of text');
+  const changes = asked
+    .map((c) => optWords(c, 'changes', 160))
+    .filter((c) => c !== undefined)
+    .slice(0, 6);
+  return {
+    ...(b.outreach === true ? { outreach: true } : {}),
+    ...(register ? { register } : {}),
+    ...(brief ? { brief } : {}),
+    ...(note ? { note } : {}),
+    ...(words ? { example: { ...(subject ? { subject } : {}), body: words } } : {}),
+    ...(changes.length ? { changes } : {}),
+    ...(b.asMessage === true ? { asMessage: true } : {}),
+  };
+}
+
 async function compose(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   const kind = b.kind as DraftComposeRequest['kind'];
   if (!KINDS.includes(kind)) throw badRequest('kind is not a message kind');
   if (b.channel !== 'gmail' && b.channel !== 'linkedin' && b.channel !== 'instagram' && b.channel !== 'x')
     throw badRequest('channel is gmail, linkedin, instagram or x');
+  const group = groupFields(b);
   const s = ctx.services();
   const personId = uuid(b, 'personId');
-  if (b.channel === 'instagram' || b.channel === 'x') return composeSocial(ctx, b.channel, kind, personId, b);
-  // an email to someone Orbit has no address for: the student asked to email them, so the address is looked up now
-  // (plan 35 C3), the free sources first; without one the draft is written all the same, as before
-  if (b.channel === 'gmail' && kind !== 'reply') {
-    const [p] = await ctx.db.sql<{ primary_email: string | null; email_confidence: string | null }>`
-      select primary_email, email_confidence from orbit.people
-       where id = ${personId}::uuid and user_id = ${ctx.userId!}::uuid`;
-    // an address that failed the verifier is as good as none: the lookup runs again for another
-    if (p && (!p.primary_email || p.email_confidence === 'invalid'))
-      await lookupWithin(lookupPersonEmail(s, ctx.userId!, personId), EMAIL_DEADLINE_MS).catch(
+  const channel = b.channel;
+  const behind = behindOf(ctx.waitUntil);
+  const write = async (onWords?: OnWords): Promise<DraftRow> => {
+    if (channel === 'instagram' || channel === 'x')
+      return composeSocial(ctx, channel, kind, personId, b, onWords);
+    // an email to someone Orbit has no address for: the student asked to email them, so the address is looked up (plan
+    // 35 C3), the free sources first, while the draft is written; without one the draft is written all the same. An
+    // address that failed the verifier is as good as none: the lookup runs again for another
+    const since = Date.now();
+    const address =
+      channel === 'gmail' && kind !== 'reply'
+        ? started(lookupPersonEmail(s, ctx.userId!, personId))
+        : undefined;
+    if (address) behind?.(address.catch(() => undefined));
+    const r = await composeDraft(
+      s,
+      {
+        userId: ctx.userId!,
+        personId,
+        kind,
+        channel,
+        goalId: optUuid(b, 'goalId') ?? null,
+        replyToMessageId: optUuid(b, 'replyToMessageId'),
+        ...group,
+      },
+      { onWords },
+    );
+    // the address is there with the draft when it can be found in time, as it always was; a streamed one is not held
+    // back for it, and the address follows in the next pull
+    if (address && !(onWords && behind))
+      await lookupWithin(address, Math.max(0, EMAIL_DEADLINE_MS - (Date.now() - since))).catch(
         () => undefined,
       );
-  }
-  const r = await composeDraft(s, {
-    userId: ctx.userId!,
-    personId,
-    kind,
-    channel: b.channel,
-    goalId: optUuid(b, 'goalId') ?? null,
-    replyToMessageId: optUuid(b, 'replyToMessageId'),
-  });
-  return json(200, { draft: toServerDraft(r.draft) });
+    return r.draft;
+  };
+  if (b.stream === true) return streamDraft(async (onWords) => toServerDraft(await write(onWords)), behind);
+  return json(200, { draft: toServerDraft(await write()) });
 }
 
 /**
@@ -101,7 +161,8 @@ async function composeSocial(
   kind: DraftComposeRequest['kind'],
   personId: string,
   b: Record<string, unknown>,
-): Promise<Response> {
+  onWords?: OnWords,
+): Promise<DraftRow> {
   const userId = ctx.userId!;
   const name = channel === 'x' ? 'X' : 'Instagram';
   const env = channel === 'x' && ctx.env.x?.offered ? [...ctx.offered, 'x' as const] : ctx.offered;
@@ -111,27 +172,35 @@ async function composeSocial(
   const [acct] = await ctx.db.sql<{ status: string }>`
     select status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = ${channel}`;
   if (acct?.status !== 'active') throw new HttpError(409, 'not_connected', `${name} is not connected`);
-  const r = await composeDraft(ctx.services(), {
-    userId,
-    personId,
-    kind,
-    channel: 'linkedin',
-    goalId: optUuid(b, 'goalId') ?? null,
-    replyToMessageId: optUuid(b, 'replyToMessageId'),
-  });
-  const [t] = await ctx.db.sql<{ external_id: string }>`
+  const threads = started(ctx.db.sql<{ external_id: string }>`
     select external_id from orbit.threads
      where user_id = ${userId}::uuid and provider = ${channel} and participant_count <= 1
-       and ${personId}::uuid = any(participant_person_ids)
-     order by last_at desc nulls last limit 1`;
-  const note = channel === 'instagram' ? await instagramRequestNote(ctx.db, userId, personId) : null;
+       and participant_person_ids @> array[${personId}]::uuid[]
+     order by last_at desc nulls last limit 1`);
+  const requests = started(
+    channel === 'instagram' ? instagramRequestNote(ctx.db, userId, personId) : Promise.resolve(null),
+  );
+  const r = await composeDraft(
+    ctx.services(),
+    {
+      userId,
+      personId,
+      kind,
+      channel: 'linkedin',
+      goalId: optUuid(b, 'goalId') ?? null,
+      replyToMessageId: optUuid(b, 'replyToMessageId'),
+      ...groupFields(b),
+    },
+    { onWords },
+  );
+  const [[t], note] = await Promise.all([threads, requests]);
   const [row] = await ctx.db.sql<DraftRow>`
     update orbit.drafts
        set channel = ${channel}, subject = null, thread_external_id = ${t?.external_id ?? null},
            ask = coalesce(ask, '{}'::jsonb) || ${{ channel, ...(note ? { note } : {}) }}::jsonb
      where id = ${r.draft.id}::uuid
     returning *`;
-  return json(200, { draft: toServerDraft(row ?? r.draft) });
+  return row ?? r.draft;
 }
 
 /**
@@ -192,7 +261,7 @@ async function approve(ctx: Ctx): Promise<Response> {
     await loadDraft(ctx.db, ctx.userId!, draftId);
     await setDraftFiles(ctx.db, ctx.userId!, draftId, files);
   }
-  const draft = await approveDraft(ctx.services(), ctx.userId!, {
+  const req = {
     draftId,
     sendAt: typeof b.sendAt === 'string' ? b.sendAt : undefined,
     confirm: b.confirm === true,
@@ -200,14 +269,17 @@ async function approve(ctx: Ctx): Promise<Response> {
     ...(b.pickedTime === true ? { pickedTime: true } : {}),
     // a LinkedIn follow-up approved to go on its own once the person accepts the request (nothing goes now)
     ...(b.afterAccept === true ? { afterAccept: true } : {}),
+    // past the safe daily amount, chosen on this press
+    ...(b.pastSafe === true ? { pastSafe: true } : {}),
     ...(typeof b.clickedAt === 'string' ? { clickedAt: b.clickedAt } : {}),
     ...(typeof b.undoSec === 'number' ? { undoSec: b.undoSec } : {}),
     // the words as the student left them (plan 29 §B2.4)
     ...(b.body !== undefined ? { body: b.body as string } : {}),
     ...(b.subject !== undefined ? { subject: b.subject as string | null } : {}),
     ...(write ? { write } : {}),
-  });
-  return json(200, { draft });
+  };
+  const behind = b.background === true ? behindOf(ctx.waitUntil) : undefined;
+  return json(200, await approveAndSend(ctx.services(), ctx.userId!, req, behind));
 }
 
 async function cancel(ctx: Ctx): Promise<Response> {

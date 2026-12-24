@@ -96,6 +96,8 @@ import type {
   MessagesFillRequest,
   MessagesFillResponse,
   OptionalSource,
+  OutreachSplitRequest,
+  OutreachSplitResponse,
   PairCorrectionRequest,
   PairCorrectionResponse,
   PathsFindRequest,
@@ -287,6 +289,8 @@ export interface SyncStatus {
   marks?: { changed: string | null; linkedin: string | null };
   /** setup is still running on the server (onboarding unfinished, an import going) */
   setup?: boolean;
+  /** the student's live channel (engine/liveChannel.ts); null or missing when the server has none */
+  live?: { url: string; key: string; topic: string } | null;
 }
 
 /** POST /notify/status: the first import's readiness as the server works it out, and how the student is told. */
@@ -328,6 +332,8 @@ export interface SyncPullResponse {
   deleted: Record<string, string[]>;
   cursor: string;
   hasMore: boolean;
+  /** something changed in the last moments, which the server may not have sent all of yet: ask again shortly */
+  again?: boolean;
 }
 
 /** One change for POST /sync/push */
@@ -512,6 +518,7 @@ export interface ApiRoutes {
   '/paths/close-to': [CloseToRequest, CloseToResponse];
   '/intros/ask': [IntroAskRequest, IntroAskResponse];
   '/drafts/compose': [DraftComposeRequest, DraftResponse];
+  '/outreach/split': [OutreachSplitRequest, OutreachSplitResponse];
   '/drafts/approve': [DraftApproveRequest, DraftResponse];
   '/drafts/cancel': [DraftIdRequest, DraftResponse];
   '/drafts/discard': [DraftIdRequest, DraftResponse];
@@ -731,6 +738,7 @@ let fetchImpl: typeof fetch | undefined;
 /** Unit-test hook: the fetch every call goes through; undefined restores the global one. */
 export function setOrbitApiFetchForTests(f: typeof fetch | undefined): void {
   fetchImpl = f;
+  forgetReads();
 }
 
 const doFetch: typeof fetch = (input, init) => (fetchImpl ?? globalThis.fetch)(input, init);
@@ -765,6 +773,11 @@ const SLOW_ROUTES: Record<string, number> = {
   '/warmups/start': 60_000,
   // saves the person (an address lookup of up to 12 seconds), then asks LinkedIn, which may be slow to answer
   '/source/connect': 70_000,
+  // the AI writes or thinks before it answers: a slow answer still arrives instead of reading as a lost connection
+  '/drafts/compose': 60_000,
+  '/replies/draft': 60_000,
+  '/intros/ask': 60_000,
+  '/paths/find': 60_000,
 };
 /** refresh this long before the access token expires */
 export const REFRESH_BEFORE_MS = 5 * 60_000;
@@ -824,7 +837,7 @@ async function readBody(res: Response): Promise<unknown> {
 }
 
 /** The server's message when it reads as plain words; a code or a stack never reaches the screen. */
-function plainServerMessage(raw: unknown): string | undefined {
+export function plainServerMessage(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const t = raw.trim();
   if (!t || t.length > 200 || /[_{}<>]|\b[a-z]+\.[a-z]+\(/.test(t)) return undefined;
@@ -919,6 +932,7 @@ function ensureChannel(): void {
         if (m.user) account = m.user;
         emit();
       } else if (m?.type === 'signed_out') {
+        forgetReads();
         tokens = {};
         account = undefined;
         emit();
@@ -1010,6 +1024,7 @@ async function adopt(
 
 /** Forget the session in this tab, the stored copy and every other tab. */
 export async function clearSession(): Promise<void> {
+  forgetReads();
   tokens = {};
   account = undefined;
   await writeLocalRow(SESSION_ROW, undefined);
@@ -1065,14 +1080,86 @@ export function refreshSession(opts: { force?: boolean } = {}): Promise<boolean>
   return refreshing;
 }
 
+// ---- reads asked twice ----------------------------------------------------------------------------------------------
+
 /**
- * Call an orbit-api route with the session: a token about to expire is refreshed first, and a 401 refreshes once and
- * retries. Never throws; the failure says why in plain words.
+ * Plain reads several parts of a page ask for in the same moment (the page, its rail, the chat beside it): one request
+ * answers all of them, and the answer is kept for this many milliseconds. 0 shares a request that is on its way and
+ * keeps nothing. Only reads that take no input are here, and a change to the same part of the server (`/friends/accept`
+ * for `/friends`) drops what is kept, so a student never sees a list from before their own change.
+ */
+const READ_KEEP_MS: Record<string, number> = {
+  '/goals/list': 15_000,
+  '/memory/list': 15_000,
+  '/sources': 15_000,
+  // short: a friend who stops sharing on their side must be gone here soon
+  '/friends': 5_000,
+  // asked again exactly when something about it moved (the sync mark, the sign-in window): never an answer from before
+  '/linkedin/status': 0,
+  '/auth/me': 0,
+  '/membership': 0,
+  '/friends/groups': 0,
+  '/zoom/status': 0,
+  '/meet/status': 0,
+};
+/** Reads that take input: they change nothing, so they drop nothing. */
+const OTHER_READS = new Set(['/friends/routes', '/friends/preview', '/friends/search', '/memory/search']);
+
+type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean };
+const reads = new Map<string, Read>();
+
+/** Forget what was read: everything, or one part of the server ("friends"). */
+export function forgetReads(part?: string): void {
+  for (const route of [...reads.keys()]) if (!part || partOf(route) === part) reads.delete(route);
+}
+const partOf = (route: string) => route.split('/')[1] ?? '';
+
+/**
+ * Call an orbit-api route with the session. The reads in READ_KEEP_MS are shared while they are on their way and for
+ * a few seconds after; everything else goes to the server every time. Never throws; the failure says why in plain
+ * words.
  */
 export async function callApi<R extends ClientRoute>(
   route: R,
   body: ApiRoutes[R][0],
-  opts: { signal?: AbortSignal } = {},
+  opts: {
+    signal?: AbortSignal;
+    /** reads an answer that comes as a stream of events (integrations/draftStream.ts); any other answer is read whole */
+    onStream?: (res: Response) => Promise<ApiResult<ApiRoutes[R][1]>>;
+  } = {},
+): Promise<ApiResult<ApiRoutes[R][1]>> {
+  const keep = READ_KEEP_MS[route];
+  if (keep === undefined) {
+    if (OTHER_READS.has(route)) return callServer(route, body, opts);
+    // a change: what was read before it is out of date, and so is anything read while it was being made
+    const part = partOf(route);
+    forgetReads(part);
+    return callServer(route, body, opts).finally(() => forgetReads(part));
+  }
+  const kept = reads.get(route);
+  if (kept && (!kept.done || Date.now() - kept.at < keep)) {
+    const r = (await kept.answer) as ApiResult<ApiRoutes[R][1]>;
+    if (opts.signal?.aborted) return failure('network', 'Stopped.');
+    // each caller gets a copy of its own: one that sorts or fills in the list must not change another's
+    return structuredClone(r);
+  }
+  // a request its caller can stop is that caller's alone: stopping it must not fail the others
+  if (opts.signal) return callServer(route, body, opts);
+  const read: Read = { at: Date.now(), answer: callServer(route, body, opts), done: false };
+  reads.set(route, read);
+  const r = (await read.answer) as ApiResult<ApiRoutes[R][1]>;
+  read.done = true;
+  read.at = Date.now();
+  // a failure is never kept: the next caller asks again
+  if ((!r.ok || !keep) && reads.get(route) === read) reads.delete(route);
+  return r.ok && keep ? structuredClone(r) : r;
+}
+
+/** One call with the session: a token about to expire is refreshed first, and a 401 refreshes once and retries. */
+async function callServer<R extends ClientRoute>(
+  route: R,
+  body: ApiRoutes[R][0],
+  opts: { signal?: AbortSignal; onStream?: (res: Response) => Promise<ApiResult<ApiRoutes[R][1]>> },
 ): Promise<ApiResult<ApiRoutes[R][1]>> {
   if (!isAccountMode()) return failure('off', NO_SERVER);
   await loadSession();
@@ -1107,6 +1194,8 @@ export async function callApi<R extends ClientRoute>(
         status: 401,
       });
   }
+  if (opts.onStream && res.ok && res.headers.get('content-type')?.includes('text/event-stream'))
+    return opts.onStream(res);
   return interpret<ApiRoutes[R][1]>(res);
 }
 
@@ -1178,6 +1267,7 @@ export async function completeSignIn(hash: string): Promise<SignInOutcome> {
     const e = r.reason === 'unconfigured' ? 'unconfigured' : r.status === 401 ? 'expired' : 'sign_in_failed';
     return { ok: false, error: e, message: signInErrorText(e) };
   }
+  forgetReads();
   const user = {
     ...r.value.user,
     isOwner: r.value.isOwner === true,

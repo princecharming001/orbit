@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { db } from '../../db/schema';
-import { generateBrief } from '../../engine/brief';
 import { startServerSync } from '../../engine/serverSync';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
@@ -24,7 +23,7 @@ export function AccountSync() {
       onPulled: async () => {
         // the brief and its cards are built in the browser from what was pulled, once setup is done
         const u = await db.users.get(userId);
-        if (u?.onboardingCompletedAt) await generateBrief(u, 'daily');
+        if (u?.onboardingCompletedAt) await (await import('../../engine/brief')).generateBrief(u, 'daily');
       },
     });
   }, [active, userId, onboarding]);

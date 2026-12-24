@@ -6,9 +6,9 @@
 
 export interface ShortWay {
   /** what mark leads the words: a school or company logo by name, or a drawn sign */
-  mark: 'logo' | 'club' | 'home' | 'open' | 'grad' | 'degree' | 'other';
+  mark: 'logo' | 'home' | 'open' | 'grad' | 'degree' | 'other';
   words: string;
-  /** the school or company whose logo leads */
+  /** the school, company or club whose logo leads */
   of?: string;
 }
 
@@ -17,13 +17,13 @@ const first = (s: string) => s.split(/\s+and\s+(?:worked|works)\b|[,.;]/)[0]!.tr
 
 export function shortWay(sentence: string): ShortWay {
   const s = sentence.trim();
+  // a shared workplace is said by its name: a club is listed among the places someone worked, and can't be told apart
   let m = /^(?:also worked at|you both worked at|you both interned at)\s+(.+)$/i.exec(s);
-  if (m) return { mark: 'logo', of: first(m[1]!), words: 'Worked there' };
+  if (m) return { mark: 'logo', of: first(m[1]!), words: first(m[1]!) };
   m = /^(?:you both work at|works with you at)\s+(.+)$/i.exec(s);
   if (m) return { mark: 'logo', of: first(m[1]!), words: 'Same company' };
   m = /^(?:also (?:from|at)|you both went to|both went to)\s+(.+)$/i.exec(s);
   if (m) return { mark: 'logo', of: first(m[1]!), words: 'Alum' };
-  if (/\bclub\b/i.test(s)) return { mark: 'club', words: 'Same club' };
   if (/hometown/i.test(s)) return { mark: 'home', words: 'Hometown' };
   if (/(?:invites|talking with|time for|open to)\s+students/i.test(s))
     return { mark: 'open', words: 'Open to students' };

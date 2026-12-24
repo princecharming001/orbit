@@ -49,6 +49,7 @@ import type {
 } from '@orbit/core/server/api';
 import { normalizeEmail } from '@orbit/core/text/normalize';
 import { schoolGroup } from '@orbit/core/text/schoolGroups';
+import { started } from '../../_shared/behind.ts';
 import { toServerDraft } from '../../_shared/compose/drafts.ts';
 import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
@@ -150,15 +151,18 @@ function defaultMode(u: UserLite): { mode: FriendShareMode; domains: string[] } 
 
 async function enqueueRefresh(ctx: Ctx, userIds: string[]) {
   const q = ctx.services().queue;
-  for (const id of new Set(userIds))
-    await q
-      .enqueue({
-        kind: 'friend_shares_refresh',
-        userId: id,
-        payload: {},
-        dedupeKey: shareRefreshKey(id, ctx.now()),
-      })
-      .catch(() => undefined);
+  await Promise.all(
+    [...new Set(userIds)].map((id) =>
+      q
+        .enqueue({
+          kind: 'friend_shares_refresh',
+          userId: id,
+          payload: {},
+          dedupeKey: shareRefreshKey(id, ctx.now()),
+        })
+        .catch(() => undefined),
+    ),
+  );
 }
 
 async function logAudit(ctx: Ctx, action: string, table: string, targetId: string, details: unknown) {
@@ -247,23 +251,24 @@ async function friendViews(
   if (!rows.length) return [];
   const otherOf = (f: FriendshipRow) => (f.a === me ? f.b : f.a);
   const others = rows.map(otherOf);
-  const users = known?.users ?? (await usersById(db, others));
-  const links = known?.links ?? (await friendLinks(db, me, others));
-  const settings = await db.sql<{
-    friendship_id: string;
-    owner_user_id: string;
-    mode: FriendShareMode;
-    company_domains: string[] | null;
-  }>`
-    select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
-     where friendship_id = any(${rows.map((f) => f.id)}::uuid[])`;
+  const [users, links, settings, sharers] = await Promise.all([
+    known?.users ?? usersById(db, others),
+    known?.links ?? friendLinks(db, me, others),
+    db.sql<{
+      friendship_id: string;
+      owner_user_id: string;
+      mode: FriendShareMode;
+      company_domains: string[] | null;
+    }>`
+      select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
+       where friendship_id = any(${rows.map((f) => f.id)}::uuid[])`,
+    sharingFriends(db, me),
+  ]);
   const setting = (friendshipId: string, owner: string) =>
     settings.find((x) => x.friendship_id === friendshipId && x.owner_user_id === owner);
   // a friend who is also in one of the student's school groups shares everyone with its members, the student among
   // them, whatever the friendship itself says
-  const classmates = new Set(
-    (await sharingFriends(db, me)).filter((x) => x.group && x.friendshipId).map((x) => x.userId),
-  );
+  const classmates = new Set(sharers.filter((x) => x.group && x.friendshipId).map((x) => x.userId));
   const friends: (SharingFriend & { row: FriendshipRow; other: UserLite })[] = [];
   for (const f of rows) {
     const other = users.get(otherOf(f));
@@ -282,14 +287,16 @@ async function friendViews(
       domains: classmate ? [] : (theirs?.company_domains ?? []),
     });
   }
-  const counts = await shareCounts(db, friends, targets);
   // an import is only asked about when the answer could show: a friend who shares nothing reads "not sharing"
   const sharing = friends.filter((f) => f.mode !== 'none').map((f) => f.userId);
-  const accounts = sharing.length
-    ? await db.sql<AccountSync & { user_id: string }>`
-        select user_id, provider, status, sync_state from orbit.integration_accounts
-         where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin')`
-    : [];
+  const [counts, accounts] = await Promise.all([
+    shareCounts(db, friends, targets),
+    sharing.length
+      ? db.sql<AccountSync & { user_id: string }>`
+          select user_id, provider, status, sync_state from orbit.integration_accounts
+           where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin')`
+      : [],
+  ]);
   const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
   return friends.map((friend): Friend => {
     const c = counts.get(friend.userId) ?? { visible: 0, close: 0, at: new Map<string, number>() };
@@ -320,14 +327,31 @@ async function friendViews(
 async function list(ctx: Ctx): Promise<Response> {
   const db = ctx.db;
   const me = ctx.userId!;
-  await db.sql`select orbit.expire_friend_asks()`;
-  const rows = await db.sql<FriendshipRow>`
-    select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
-     where (a = ${me}::uuid or b = ${me}::uuid) and status in ('active', 'pending') order by created_at`;
-  const targets = await targetNames(db, me);
+  // the invites that wait beside everything else: one line an address, whatever the table holds: the newest invite
+  // to it (rows from before one-invite-an-address was enforced may still be there twice)
+  const waiting = started(
+    db.sql<{
+      id: string;
+      to_email: string | null;
+      status: FriendInvite['status'];
+      created_at: Date;
+      emailed_at: Date | null;
+    }>`
+      select distinct on (to_email) id, to_email, status, created_at, emailed_at from orbit.friend_invites
+       where from_user_id = ${me}::uuid and status = 'pending' and to_email is not null
+         and expires_at > ${ctx.now()}::timestamptz
+         and not exists (select 1 from orbit.users u where lower(u.email) = to_email and u.deleted_at is null)
+       order by to_email, created_at desc`,
+  );
+  const [rows, targets] = await Promise.all([
+    db.sql<FriendshipRow>`
+      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
+       where (a = ${me}::uuid or b = ${me}::uuid) and status in ('active', 'pending') order by created_at`,
+    targetNames(db, me),
+    db.sql`select orbit.expire_friend_asks()`,
+  ]);
   const others = rows.map((f) => (f.a === me ? f.b : f.a));
-  const users = await usersById(db, others);
-  const links = await friendLinks(db, me, others);
+  const [users, links] = await Promise.all([usersById(db, others), friendLinks(db, me, others)]);
   const friends = await friendViews(
     db,
     me,
@@ -354,20 +378,7 @@ async function list(ctx: Ctx): Promise<Response> {
       createdAt: iso(f.created_at)!,
     });
   }
-  // one line an address, whatever the table holds: the newest invite to it (rows from before one-invite-an-address
-  // was enforced may still be there twice)
-  const invites = await db.sql<{
-    id: string;
-    to_email: string | null;
-    status: FriendInvite['status'];
-    created_at: Date;
-    emailed_at: Date | null;
-  }>`
-    select distinct on (to_email) id, to_email, status, created_at, emailed_at from orbit.friend_invites
-     where from_user_id = ${me}::uuid and status = 'pending' and to_email is not null
-       and expires_at > ${ctx.now()}::timestamptz
-       and not exists (select 1 from orbit.users u where lower(u.email) = to_email and u.deleted_at is null)
-     order by to_email, created_at desc`;
+  const invites = [...(await waiting)];
   invites.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
   for (const i of invites)
     pending.push({
@@ -491,6 +502,7 @@ async function invite(ctx: Ctx): Promise<Response> {
   // an invite to someone in the student's own People goes to the address Orbit has for them (it never crosses to the
   // browser in the suggestions)
   const personId = optUuid(b, 'personId');
+  const student = started(userLite(db, me));
   let personEmail: string | null = null;
   // someone with no address: the invite goes as a LinkedIn message from the student's own account
   let viaLinkedIn: { member: string; first: string; accountId: string } | undefined;
@@ -500,29 +512,30 @@ async function invite(ctx: Ctx): Promise<Response> {
       linkedin_member_id: string | null;
       first_name: string | null;
       display_name: string;
+      account: string | null;
     }>`
-      select primary_email, linkedin_member_id, first_name, display_name from orbit.people
+      select primary_email, linkedin_member_id, first_name, display_name,
+             (select external_account_id from orbit.integration_accounts
+               where user_id = ${me}::uuid and provider = 'linkedin' and status = 'active'
+                 and external_account_id is not null limit 1) as account
+        from orbit.people
        where id = ${personId}::uuid and user_id = ${me}::uuid and deleted_at is null and not do_not_contact`;
     if (!p) throw new HttpError(404, 'not_found', 'no such person');
     if (p.primary_email) personEmail = p.primary_email;
     else {
-      const [acct] = await db.sql<{ id: string }>`
-        select external_account_id as id from orbit.integration_accounts
-         where user_id = ${me}::uuid and provider = 'linkedin' and status = 'active' and external_account_id is not null
-         limit 1`;
-      if (!p.linkedin_member_id || !acct)
+      if (!p.linkedin_member_id || !p.account)
         throw new HttpError(404, 'not_found', 'Orbit has no address or LinkedIn for them');
       viaLinkedIn = {
         member: p.linkedin_member_id,
         first: p.first_name || p.display_name.split(/\s+/)[0] || '',
-        accountId: acct.id,
+        accountId: p.account,
       };
     }
   }
   const rawEmail = personEmail ?? (typeof b.email === 'string' ? b.email : '');
   const email = rawEmail.trim() ? normalizeEmail(rawEmail.trim()) : null;
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw badRequest('that is not an email address');
-  const u = await userLite(db, me);
+  const u = await student;
   if (email && email === normalizeEmail(u.email)) throw badRequest('that is your own address');
   // One invite an address. A second tap of Invite (two went out a second apart, each its own line under Requested),
   // or the same address typed again next week, is the invite that is already waiting: the same link, no second
@@ -748,11 +761,14 @@ async function accept(ctx: Ctx): Promise<Response> {
                      where id = ${p.inviteId}::uuid and to_email is not null`;
     return id;
   });
-  await enqueueRefresh(ctx, [me, p.fromUserId]);
-  await logAudit(ctx, 'friends.accept', 'friendships', friendshipId, { mode });
-  const [f] = await db.sql<FriendshipRow>`
-    select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships where id = ${friendshipId}::uuid`;
-  const [friend] = await friendViews(db, me, [f!], await targetNames(db, me));
+  const [[f], targets] = await Promise.all([
+    db.sql<FriendshipRow>`
+      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships where id = ${friendshipId}::uuid`,
+    targetNames(db, me),
+    enqueueRefresh(ctx, [me, p.fromUserId]),
+    logAudit(ctx, 'friends.accept', 'friendships', friendshipId, { mode }),
+  ]);
+  const [friend] = await friendViews(db, me, [f!], targets);
   const out: FriendsAcceptResponse = { friend: friend! };
   return json(200, out);
 }
@@ -831,13 +847,12 @@ async function settings(ctx: Ctx): Promise<Response> {
                                                                         'friend_share_domains', ${JSON.stringify(domains)}::jsonb)
        where id = ${me}::uuid`;
   }
-  await enqueueRefresh(ctx, [me]);
-  await logAudit(ctx, 'friends.settings', 'friend_share_settings', friendshipId ?? me, { mode, domains });
-  const out: FriendsSettingsResponse = {
-    mode,
-    companyDomains: domains,
-    shares: (await sharesPage(db, ownSide(me, mode, domains), { limit: 0 })).total,
-  };
+  const [shared] = await Promise.all([
+    sharesPage(db, ownSide(me, mode, domains), { limit: 0 }),
+    enqueueRefresh(ctx, [me]),
+    logAudit(ctx, 'friends.settings', 'friend_share_settings', friendshipId ?? me, { mode, domains }),
+  ]);
+  const out: FriendsSettingsResponse = { mode, companyDomains: domains, shares: shared.total };
   return json(200, out);
 }
 
@@ -897,11 +912,13 @@ async function preview(ctx: Ctx): Promise<Response> {
 // ---- a friend's shares -----------------------------------------------------------------------------------------------
 
 async function friendFor(db: Db, me: string, friendUserId: string): Promise<SharingFriend> {
-  const [v] = await db.sql<{
-    v: boolean;
-  }>`select orbit.friend_visible(${me}::uuid, ${friendUserId}::uuid) as v`;
+  // both must say yes
+  const [[v], sharers] = await Promise.all([
+    db.sql<{ v: boolean }>`select orbit.friend_visible(${me}::uuid, ${friendUserId}::uuid) as v`,
+    sharingFriends(db, me),
+  ]);
   if (!v?.v) throw forbidden();
-  const f = (await sharingFriends(db, me)).find((x) => x.userId === friendUserId);
+  const f = sharers.find((x) => x.userId === friendUserId);
   if (!f) throw forbidden();
   return f;
 }
@@ -918,13 +935,13 @@ async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown>
   if (personId && !/^[0-9a-f-]{36}$/i.test(personId)) throw badRequest('personId must be a uuid');
   const cursor = param('cursor') || null;
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const friend = await friendFor(db, me, friendUserId);
+  const [friend, targets] = await Promise.all([friendFor(db, me, friendUserId), targetNames(db, me)]);
   const page = await sharesPage(db, friend, {
     ...(company ? { company } : {}),
     ...(q ? { q } : {}),
     ...(personId ? { personIds: [personId] } : {}),
     // among people the friend knows equally well, those where the student wants to be come first
-    first: await targetNames(db, me),
+    first: targets,
     offset,
     limit: SHARES_PAGE,
   });
@@ -986,16 +1003,13 @@ type AskRow = {
  */
 async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk[]> {
   if (!rows.length) return [];
-  const users = await usersById(db, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]);
-  const targets = await db.sql<{
-    id: string;
-    display_name: string;
-    org_raw: string | null;
-    org_name: string | null;
-  }>`
-    select p.id, p.display_name, p.org_raw, o.name as org_name from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id
-     where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`;
+  const [users, targets] = await Promise.all([
+    usersById(db, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
+    db.sql<{ id: string; display_name: string; org_raw: string | null; org_name: string | null }>`
+      select p.id, p.display_name, p.org_raw, o.name as org_name from orbit.people p
+        left join orbit.organizations o on o.id = p.org_id
+       where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`,
+  ]);
   const target = new Map(targets.map((t) => [t.id, t]));
   const name = (id: string) => {
     const u = users.get(id);
@@ -1058,16 +1072,22 @@ async function ask(ctx: Ctx): Promise<Response> {
   const friendUserId = uuid(b, 'friendUserId');
   const targetPersonId = uuid(b, 'targetPersonId');
   const note = text(b, 'note', 1200);
+  // asks of this one person in the last day, however the two are tied, all of the day's asks to classmates, and one
+  // for this same person that still waits: one read, beside who the friend is
+  const since = new Date(now.getTime() - DAY_MS);
+  const asked = started(
+    db.sql<{ n: number; classmates: number; open: boolean }>`
+      select count(*) filter (where friend_user_id = ${friendUserId}::uuid and created_at > ${since}::timestamptz)::int as n,
+             count(*) filter (where friendship_id is null and created_at > ${since}::timestamptz)::int as classmates,
+             coalesce(bool_or(friend_user_id = ${friendUserId}::uuid and target_person_id = ${targetPersonId}::uuid
+                              and status = 'asked'), false) as open
+        from orbit.friend_intro_asks where asker_user_id = ${me}::uuid`,
+  );
   const friend = await friendFor(db, me, friendUserId);
   // that one row, by id, under the friend's own mode: never their whole projection
   const target = (await sharesPage(db, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
   if (!target) throw new HttpError(404, 'not_found', 'that person is not one they share with you');
-  // asks of this one person in the last day, however the two are tied
-  const since = new Date(now.getTime() - DAY_MS);
-  const [today] = await db.sql<{ n: number }>`
-    select count(*)::int as n from orbit.friend_intro_asks
-     where asker_user_id = ${me}::uuid and friend_user_id = ${friendUserId}::uuid
-       and created_at > ${since}::timestamptz`;
+  const [today] = await asked;
   if (friend.friendshipId) {
     if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
       throw new HttpError(429, 'rate_limited', `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
@@ -1079,21 +1099,14 @@ async function ask(ctx: Ctx): Promise<Response> {
         'rate_limited',
         `You asked ${friend.firstName} ${ASKS_PER_DAY_PER_CLASSMATE} times today. Ask again tomorrow, or add them as a friend.`,
       );
-    const [all] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.friend_intro_asks
-       where asker_user_id = ${me}::uuid and friendship_id is null and created_at > ${since}::timestamptz`;
-    if ((all?.n ?? 0) >= ASKS_PER_DAY_TO_CLASSMATES)
+    if ((today?.classmates ?? 0) >= ASKS_PER_DAY_TO_CLASSMATES)
       throw new HttpError(
         429,
         'rate_limited',
         `That is ${ASKS_PER_DAY_TO_CLASSMATES} asks to classmates today. Ask again tomorrow.`,
       );
   }
-  const [open] = await db.sql<{ id: string }>`
-    select id from orbit.friend_intro_asks
-     where asker_user_id = ${me}::uuid and friend_user_id = ${friendUserId}::uuid
-       and target_person_id = ${targetPersonId}::uuid and status = 'asked'`;
-  if (open)
+  if (today?.open)
     throw new HttpError(409, 'already_asked', 'you already asked for this intro; it is waiting on them');
   const match = (await matchShares(db, me, [target])).get(target.person_id) ?? null;
   const [row] = await db.query<AskRow>(
@@ -1111,10 +1124,13 @@ async function ask(ctx: Ctx): Promise<Response> {
       now,
     ],
   );
-  await logAudit(ctx, 'friends.ask', 'friend_intro_asks', row!.id, { friendUserId });
-  // a card that suggested this ask, if one is still open, is done
-  await settleCard(db, me, `friend_ask:${friendUserId}:${targetPersonId}`, 'done', now);
-  const out: FriendAskResponse = { ask: await askView(db, row!) };
+  const [view] = await Promise.all([
+    askView(db, row!),
+    logAudit(ctx, 'friends.ask', 'friend_intro_asks', row!.id, { friendUserId }),
+    // a card that suggested this ask, if one is still open, is done
+    settleCard(db, me, `friend_ask:${friendUserId}:${targetPersonId}`, 'done', now),
+  ]);
+  const out: FriendAskResponse = { ask: view };
   return json(200, out);
 }
 
@@ -1133,11 +1149,11 @@ async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Pro
   if (action === 'decline') {
     await db.sql`
       update orbit.friend_intro_asks set status = 'declined', answered_at = ${now}::timestamptz where id = ${askId}::uuid`;
-    await logAudit(ctx, 'friends.ask.decline', 'friend_intro_asks', askId, {});
-    const out: FriendAskRespondResponse = {
-      ask: await askView(db, { ...r, status: 'declined', answered_at: now }),
-      draft: null,
-    };
+    const [view] = await Promise.all([
+      askView(db, { ...r, status: 'declined', answered_at: now }),
+      logAudit(ctx, 'friends.ask.decline', 'friend_intro_asks', askId, {}),
+    ]);
+    const out: FriendAskRespondResponse = { ask: view, draft: null };
     return json(200, out);
   }
   // the forward goes to the student's own contact, by email, with the asker in cc: the student must still have them
@@ -1186,14 +1202,15 @@ async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Pro
        where id = ${askId}::uuid`;
     return d!.id;
   });
-  await logAudit(ctx, 'friends.ask.forward', 'friend_intro_asks', askId, { draftId });
-  // an intro asked through a group, for a bounty the asker posted and this friend was chosen for: it settles
-  await settleBountyForAsk(db, r, now).catch(() => undefined);
-  const [draft] = await db.sql<
-    Record<string, unknown>
-  >`select * from orbit.drafts where id = ${draftId}::uuid`;
+  const [view, [draft]] = await Promise.all([
+    askView(db, { ...r, status: 'forwarded', answered_at: now, forwarded_message_id: draftId }),
+    db.sql<Record<string, unknown>>`select * from orbit.drafts where id = ${draftId}::uuid`,
+    logAudit(ctx, 'friends.ask.forward', 'friend_intro_asks', askId, { draftId }),
+    // an intro asked through a group, for a bounty the asker posted and this friend was chosen for: it settles
+    settleBountyForAsk(db, r, now).catch(() => undefined),
+  ]);
   const out: FriendAskRespondResponse = {
-    ask: await askView(db, { ...r, status: 'forwarded', answered_at: now, forwarded_message_id: draftId }),
+    ask: view,
     draft: toServerDraft(draft as never),
   };
   return json(200, out);

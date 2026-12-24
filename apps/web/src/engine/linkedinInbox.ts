@@ -17,7 +17,7 @@ import { AWAITING_FIRST_REPLY, answersOutreach, heuristicSignal, sentForChat } f
 import { notify, recomputePersonStrength } from '../db/repo';
 import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
 import { type LinkedInInboxMessage, linkedInInbox, unipileConfigured } from '../integrations/unipile';
 import { evaluateImmediateSuggestions } from './brief';
