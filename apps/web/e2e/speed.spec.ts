@@ -28,7 +28,7 @@ interface Limit {
 }
 /**
  * The limits, all in one place. They are coarse on purpose: about twice what this walk measured before the speed work
- * (docs/plan/47-speed.md says what was measured), so they catch a step that falls apart and not a slow afternoon on a shared
+ * (docs/plan/48-speed.md says what was measured), so they catch a step that falls apart and not a slow afternoon on a shared
  * machine. Tighten them as steps get faster; the aim is 200 ms for a page and no freeze over 50 ms (on a processor
  * that is not slowed).
  */

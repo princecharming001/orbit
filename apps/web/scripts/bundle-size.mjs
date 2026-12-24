@@ -8,7 +8,7 @@
  * - the largest single files, wherever they are asked for.
  *
  * Sizes are gzip, as GitHub Pages sends them. Exits with 1 when one is over its limit, so a change that puts a big
- * list or a page back into the first download is caught on the pull request that does it (docs/plan/47-speed.md).
+ * list or a page back into the first download is caught on the pull request that does it (docs/plan/48-speed.md).
  *
  * usage: node apps/web/scripts/bundle-size.mjs [dist dir]      (after pnpm build)
  */
