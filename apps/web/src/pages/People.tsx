@@ -520,7 +520,7 @@ export function People() {
               Went quiet ({counts.quiet})
             </option>
             <option value="talked">Talked to ({counts.talked})</option>
-            <option value="not_talked" title="Includes people you wrote to who have not answered">
+            <option value="not_talked" title="No message between you, either way">
               Haven’t talked to ({counts.not_talked})
             </option>
             <option value="hidden">Hidden ({counts.hidden})</option>

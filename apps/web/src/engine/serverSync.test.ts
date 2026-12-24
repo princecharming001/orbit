@@ -22,6 +22,7 @@ import {
   pushOutbox,
   refreshSyncStatus,
   rememberAlias,
+  repairContactStates,
   repairStoredCompanies,
   resetSyncState,
   retryStuckChanges,
@@ -154,6 +155,27 @@ describe('pull', () => {
       expect((await db.people.get(P1))?.contact).toEqual({ state: 'none' });
       await flushQueue();
       expect(await db.outbox.count()).toBe(0);
+    });
+
+    it('a score an older tab took in without the state is copied onto the person, once, with no request', async () => {
+      api.state.pages.push({
+        changes: {
+          people: [personRow(P1, 'Priya Shah')],
+          tie_scores: [score('talked', { lastContactAt: at, contactVia: 'email' })],
+        },
+      });
+      await pullNow(user.id);
+      // as that tab left it: the score kept with its state, the person without
+      await db.people.update(P1, { contact: undefined });
+      await flushQueue();
+      await db.outbox.clear();
+      api.calls.length = 0;
+      expect(await repairContactStates()).toBe(1);
+      expect((await db.people.get(P1))?.contact).toEqual({ state: 'talked', lastAt: at, via: 'email' });
+      expect(await repairContactStates()).toBe(0);
+      await flushQueue();
+      expect(await db.outbox.count()).toBe(0);
+      expect(api.calls).toEqual([]);
     });
 
     it('what the student says goes up with the person', async () => {

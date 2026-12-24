@@ -175,6 +175,27 @@ describe('contactViewOf', () => {
       }),
     ).toEqual({});
   });
+
+  it('an Orbit account’s last date is a message, also on the day they connected', () => {
+    // the server keeps no count here (0), and its date is never the connection alone
+    expect(
+      contactViewOf({
+        lastInteractionAt: '2026-01-25T06:36:36.314+00:00',
+        linkedinConnectedOn: '2026-01-25T06:29:58+00:00',
+        interactionCount: 0,
+      }),
+    ).toEqual({ lastAt: '2026-01-25T06:36:36.314+00:00', touched: true });
+    expect(
+      contactAnswer(
+        contactViewOf({
+          lastInteractionAt: '2026-01-25T06:36:36.314+00:00',
+          linkedinConnectedOn: '2026-01-25T06:29:58+00:00',
+        }),
+        'not_talked',
+        true,
+      ),
+    ).toBe('no');
+  });
 });
 
 describe('contactAnswer', () => {
@@ -182,7 +203,8 @@ describe('contactAnswer', () => {
   const yes = (f: Parameters<typeof contactAnswer>[1], withGroup = false) =>
     states.filter((state) => contactAnswer({ state }, f, true, withGroup) === 'yes');
   it('passes who each filter means', () => {
-    expect(yes('not_talked')).toEqual(['none', 'they_wrote', 'reached_out']);
+    // no message either way: someone written to, or who wrote, is not someone the student has not talked to
+    expect(yes('not_talked')).toEqual(['none']);
     expect(yes('not_contacted')).toEqual(['none', 'they_wrote']);
     expect(yes('talked')).toEqual(['talked']);
     expect(yes('contacted')).toEqual(['reached_out', 'talked']);

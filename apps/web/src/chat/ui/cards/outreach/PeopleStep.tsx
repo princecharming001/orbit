@@ -1,7 +1,6 @@
 /** Step one: who was found, and who the student keeps (docs/plan/47-outreach-commands.md §4.5). Nobody is saved yet. */
 import { useMemo, useRef, useState } from 'react';
 import { CompactResults } from '../../../../components/search/CompactResults';
-import { pickable } from '../../../../components/search/ContactBits';
 import type { OutreachPerson } from '../../../../engine/outreachFind';
 import type { ResultRow } from '../../../../engine/peopleSearch';
 import { Button } from '../../../../ui';
@@ -115,9 +114,7 @@ export function PeopleStep({
           picked={picked}
           onPick={pick}
           onPickAll={(on) =>
-            setPicked(
-              on ? new Set(pickable(rows.filter((r) => !locked.has(r.key))).map((r) => r.key)) : new Set(),
-            )
+            setPicked(on ? new Set(rows.filter((r) => !locked.has(r.key)).map((r) => r.key)) : new Set())
           }
           added={{}}
           asides={asides}

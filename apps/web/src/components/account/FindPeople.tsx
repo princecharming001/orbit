@@ -42,7 +42,7 @@ import {
   writeEmailTo,
 } from '../search/actOnPicked';
 import { CompactResults } from '../search/CompactResults';
-import { ContactChip, ContactNotes, pickable } from '../search/ContactBits';
+import { ContactChip, ContactNotes } from '../search/ContactBits';
 import { CriteriaDialog } from '../search/CriteriaDialog';
 import { FiltersDialog } from '../search/FiltersDialog';
 import { ResultsTable, type RowAction } from '../search/ResultsTable';
@@ -533,32 +533,6 @@ export function FindPeople({
     const reach = ownPeopleOnly(was) && !ownPeopleOnly(part.contact) ? 'everyone' : rest.reach;
     void search({ ...form, filters: { ...rest, reach, ...part } });
   };
-  /** Off the list without a second search: the people who have not answered are the ones marked so. */
-  const hideWrote = () =>
-    change((s) => {
-      if (!s.result || !s.form) return {};
-      const form = { ...s.form, filters: { ...s.form.filters, contact: 'not_contacted' as const } };
-      const rows = s.result.rows.filter((r) => !r.wrote);
-      const gone = s.result.rows.length - rows.length;
-      const own = s.result.rows.filter((r) => r.wrote && r.personId && !r.recommendationId).length;
-      return {
-        form,
-        picked: new Set([...s.picked].filter((k) => rows.some((r) => r.key === k))),
-        result: {
-          ...s.result,
-          form,
-          rows,
-          counts: {
-            network: Math.max(0, s.result.counts.network - own),
-            outside: Math.max(0, s.result.counts.outside - (gone - own)),
-          },
-          leftOut: {
-            group: s.result.leftOut?.group ?? 0,
-            talked: (s.result.leftOut?.talked ?? 0) + gone,
-          },
-        },
-      };
-    });
   const saveCriteria = (criteria: CriterionForm[]) => {
     setDialog(undefined);
     if (!form) return;
@@ -935,7 +909,7 @@ export function FindPeople({
               picked={picked}
               onPick={pick}
               onPickAll={(on) => {
-                setPicked(on ? new Set(pickable(rows).map((r) => r.key)) : new Set());
+                setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
                 anchor.current = undefined;
               }}
               added={added}
@@ -957,7 +931,7 @@ export function FindPeople({
               picked={picked}
               onPick={pick}
               onPickAll={(on) => {
-                setPicked(on ? new Set(pickable(rows).map((r) => r.key)) : new Set());
+                setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
                 anchor.current = undefined;
               }}
               added={added}
@@ -1044,9 +1018,8 @@ export function FindPeople({
               filter={form.filters.contact}
               withGroup={form.filters.contactGroup}
               result={result}
-              onHideWrote={hideWrote}
               onShowGroup={() => setContact({ contact: form.filters.contact, contactGroup: true })}
-              onShowTalked={() => setContact({ contact: 'talked' })}
+              onShowAll={() => setContact({ contact: undefined, contactGroup: undefined })}
             />
           )}
           {extras.length > 0 && <p data-testid="find-extra">Also asked: {extras.join('; ')}.</p>}

@@ -37,9 +37,12 @@ export interface ContactMark {
 export const CONTACT_FILTERS = ['not_talked', 'not_contacted', 'talked', 'contacted', 'no_reply'] as const;
 export type ContactFilter = (typeof CONTACT_FILTERS)[number];
 
-/** Who passes each filter. `group` passes none: it is neither talking nor clearly not. */
+/**
+ * Who passes each filter. `group` passes none: it is neither talking nor clearly not. "Haven't talked to" is no
+ * message either way: someone the student wrote to, or who wrote to them, is left out even with no answer.
+ */
 const PASSES: Record<ContactFilter, ReadonlySet<ContactState>> = {
-  not_talked: new Set(['none', 'they_wrote', 'reached_out']),
+  not_talked: new Set(['none']),
   not_contacted: new Set(['none', 'they_wrote']),
   talked: new Set(['talked']),
   contacted: new Set(['reached_out', 'talked']),
@@ -221,12 +224,16 @@ export function contactViewOf(
   return last ? { lastAt: last, touched: true } : {};
 }
 
-/** The last touch from the fields a person had before the contact state: an accepted connection is not one. */
+/**
+ * The last touch from the fields a person had before the contact state: an accepted connection is not one. A browser
+ * account counts the connection as their one interaction; an Orbit account keeps no count, and the date the server
+ * gives it is a message or a meeting, often on the day they connected.
+ */
 function lastTouchBefore(p: ContactPerson): string | undefined {
   const b = p.strengthBreakdown;
   if (b) return b.lastConversationAt;
   const day = p.linkedinConnectedOn?.slice(0, 10);
-  if (day && p.lastInteractionAt?.slice(0, 10) === day && (p.interactionCount ?? 0) <= 1) return undefined;
+  if (day && p.lastInteractionAt?.slice(0, 10) === day && p.interactionCount === 1) return undefined;
   return p.lastInteractionAt;
 }
 

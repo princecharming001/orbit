@@ -121,27 +121,31 @@ beforeEach(async () => {
 });
 
 describe('investors I haven’t talked to', () => {
-  it('leaves out who they talked to, puts the unanswered last, and never asks outside with the phrase', async () => {
+  it('leaves out anyone with a message either way, and never asks outside with the phrase', async () => {
     const r = await ask('investors at good firms i havent talked to');
     expect(r.form.filters.contact).toBe('not_talked');
     expect(r.form.filters.families).toEqual(['investing']);
     expect(r.form.filters.currentCompanies).toEqual([]);
     expect(r.form.criteria.map((c) => c.text)).toEqual(['Works at good firms']);
-    expect(names(r).sort()).toEqual([
-      'Cara Card',
-      'Nora New',
-      'Olga Outside',
-      'Theo Theywrote',
-      'Wren Wrote',
-    ]);
-    expect(names(r).slice(-2).sort()).toEqual(['Cara Card', 'Wren Wrote']);
+    // not Wren (written to, no reply), Theo (wrote, not answered) or Cara (a card at First message sent)
+    expect(names(r).sort()).toEqual(['Nora New', 'Olga Outside']);
     const row = (n: string) => r.rows.find((x) => x.name === n)!;
-    expect(row('Wren Wrote').contact).toMatch(/^You wrote Oct 3.*No reply seen$/);
     expect(row('Nora New').contact).toBe('No direct contact found');
     expect(row('Olga Outside').contact).toBeUndefined();
-    expect(r.leftOut).toEqual({ group: 1, talked: 3 });
+    expect(r.leftOut).toEqual({ group: 1, talked: 6 });
     expect(src.searchPeople.mock.calls[0]![1].query).toBe('investors at good firms');
     expect(resultsCsv(r)).toContain('Contact with you');
+  });
+
+  it('leaves out someone whose state has not come down yet, with messages from the day they connected', async () => {
+    // as an Orbit account holds them before the tie score arrives: no count, and the server's last date
+    await db.people.put(
+      person('p_same', 'Sana Sameday', undefined, {
+        lastInteractionAt: '2026-01-25T06:36:36.314+00:00',
+        linkedinConnectedOn: '2026-01-25T06:29:58+00:00',
+      }),
+    );
+    expect(names(await ask("investors I haven't talked to"))).not.toContain('Sana Sameday');
   });
 
   it('asks outside for the same thing as without the phrase', async () => {

@@ -54,7 +54,7 @@ const people = [
 ];
 
 describe('the People filters', () => {
-  it('Talked to and Haven’t talked to: a group thread is in neither, no reply counts as haven’t', () => {
+  it('Talked to and Haven’t talked to: a group thread is in neither, and neither is a message nobody answered', () => {
     const sets = talkedSets(contactsFrom(people, []));
     const opts = { activeChat: new Set<string>(), targetNames: new Set<string>(), ...sets };
     const ids = (filter: 'talked' | 'not_talked') =>
@@ -62,8 +62,8 @@ describe('the People filters', () => {
         .map((p) => p.id)
         .sort();
     expect(ids('talked')).toEqual(['said', 'talk']);
-    expect(ids('not_talked')).toEqual(['new', 'wrote']);
-    expect(filterCounts(people, people, opts)).toMatchObject({ talked: 2, not_talked: 2 });
+    expect(ids('not_talked')).toEqual(['new']);
+    expect(filterCounts(people, people, opts)).toMatchObject({ talked: 2, not_talked: 1 });
   });
 });
 
@@ -159,10 +159,10 @@ describe('opening the filter up', () => {
     >[0];
     expect(onlyWidensContact(f, { ...f, places: ['London'] })).toBe(false);
     expect(onlyWidensContact(f, { ...f, contact: 'talked' })).toBe(false);
-    expect(onlyWidensContact(f, { ...f, contact: 'not_contacted' })).toBe(false);
-    // after "Hide them" the filter is "never messaged": taking it off is still only an opening up
+    // "never messaged" also lists who wrote to the student: going to it only opens up, coming back from it does not
+    expect(onlyWidensContact(f, { ...f, contact: 'not_contacted' })).toBe(true);
     expect(onlyWidensContact({ ...f, contact: 'not_contacted' }, { ...f, contact: undefined })).toBe(true);
-    expect(onlyWidensContact({ ...f, contact: 'not_contacted' }, f)).toBe(true);
+    expect(onlyWidensContact({ ...f, contact: 'not_contacted' }, f)).toBe(false);
     expect(onlyWidensContact({ ...f, contact: 'talked' }, { ...f, contact: undefined })).toBe(false);
   });
 });

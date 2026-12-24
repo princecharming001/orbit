@@ -47,8 +47,6 @@ export interface OutreachPerson extends GroupablePerson {
   state: EmailStanding | LinkedInStanding | 'left_out';
   /** why they are left out, or what to know about their address */
   reason?: string;
-  /** the student wrote to them and saw no reply, on a list of people they haven't talked to: only picked by hand */
-  wrote?: true;
   /** picked to start with: the best ones not left out, up to how many were asked for */
   picked: boolean;
 }
@@ -186,7 +184,7 @@ function fromRow(r: ResultRow, channel: BatchOutreach['channel']): OutreachPerso
 function pick(people: OutreachPerson[], count = TABLE_ROWS): OutreachPerson[] {
   let left = count;
   return people.map((p) => {
-    if (p.state === 'left_out' || p.state === 'guess' || p.wrote || left <= 0) return p;
+    if (p.state === 'left_out' || p.state === 'guess' || left <= 0) return p;
     left--;
     return { ...p, picked: true };
   });
@@ -292,7 +290,7 @@ export async function sourceOutreach(
   const people: OutreachPerson[] = [];
   for (const r of rows) {
     const k = r.personId ? known.get(r.personId) : undefined;
-    if (k) people.push(r.wrote ? { ...k, wrote: true, reason: k.reason ?? 'You wrote, no reply yet' } : k);
+    if (k) people.push(k);
     else if (!r.personId) people.push(fromRow(r, ask.channel));
   }
   for (const m of made) {

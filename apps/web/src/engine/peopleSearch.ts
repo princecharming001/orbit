@@ -394,7 +394,7 @@ export const interpretSchema = z.object({
     .enum(CONTACT_FILTERS)
     .nullish()
     .describe(
-      'Only when the sentence says whether the student ("I", "we") has been in contact with these people: not_talked (no conversation yet), not_contacted (never wrote to them), talked, contacted (wrote to them), no_reply (they never answered). Otherwise null. Never also a criterion or a keyword.',
+      'Only when the sentence says whether the student ("I", "we") has been in contact with these people: not_talked (no message between them either way), not_contacted (the student never wrote to them), talked, contacted (wrote to them), no_reply (they never answered). Otherwise null. Never also a criterion or a keyword.',
     ),
 });
 
@@ -700,8 +700,6 @@ export interface ResultRow {
   connected?: boolean;
   /** what Orbit has with one of the student's own people, dated, when the search asks about contact */
   contact?: string;
-  /** the student wrote to them and nothing came back: listed after the people nobody has written to */
-  wrote?: boolean;
 }
 
 export interface PeopleSearchResult {
@@ -850,15 +848,9 @@ function heldBack(set: SearchSet): { nothing: number; unread: number } {
   return { nothing, unread };
 }
 
-function contactOfRow(
-  v: ContactView | undefined,
-  filter: ContactFilter,
-): Pick<ResultRow, 'contact' | 'wrote'> {
+function contactOfRow(v: ContactView | undefined): Pick<ResultRow, 'contact'> {
   const line = contactLine(v);
-  return {
-    ...(line ? { contact: line } : {}),
-    ...(filter === 'not_talked' && v?.state === 'reached_out' ? { wrote: true } : {}),
-  };
+  return line ? { contact: line } : {};
 }
 
 function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow[] {
@@ -926,7 +918,7 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
       }),
       evidence: best?.evidence?.slice(0, 200),
       email: mailAddress(p),
-      ...(form.filters.contact ? contactOfRow(rel?.contact, form.filters.contact) : {}),
+      ...(form.filters.contact ? contactOfRow(rel?.contact) : {}),
     };
   });
 }
@@ -973,7 +965,7 @@ function outsideRows(
       emailStatus: c.emailStatus,
       url: c.url,
       ...(c.degree === 1 ? { connected: true } : {}),
-      ...(contact.view && form.filters.contact ? contactOfRow(contact.view, form.filters.contact) : {}),
+      ...(contact.view && form.filters.contact ? contactOfRow(contact.view) : {}),
     });
   }
   return out;
@@ -1092,8 +1084,6 @@ export function compareRows(a: ResultRow, b: ResultRow): number {
   const band = (r: ResultRow) => (r.match >= 100 ? 10 : Math.min(9, Math.floor(r.match / 10)));
   const own = (r: ResultRow) => (r.personId ? 1 : 0);
   return (
-    // "haven't talked to": the people nobody has written to, then the ones who have not answered
-    (a.wrote ? 1 : 0) - (b.wrote ? 1 : 0) ||
     band(b) - band(a) ||
     own(b) - own(a) ||
     (b.path?.level ?? -1) - (a.path?.level ?? -1) ||
@@ -1287,10 +1277,11 @@ export async function widenContact(
 export function onlyWidensContact(before: FilterForm, after: FilterForm): boolean {
   const rest = ({ contact: _c, contactGroup: _g, ...x }: FilterForm) => JSON.stringify(x);
   if (!isNotFilter(before.contact) || rest(before) !== rest(after)) return false;
-  // "Hide them" makes it "never messaged": back to "haven't talked to", or off, only opens it up again
+  // "haven't talked to" is no message either way: "never messaged" also lists who wrote to the student, so going
+  // to it, or taking the filter off, only opens it up
   if (!after.contact || before.contact !== after.contact)
-    return !after.contact || after.contact === 'not_talked';
-  return after.contact === 'not_talked' && !!after.contactGroup && !before.contactGroup;
+    return !after.contact || after.contact === 'not_contacted';
+  return !!after.contactGroup && !before.contactGroup;
 }
 
 /** Who the contact filter alone left out, when that is anyone. */

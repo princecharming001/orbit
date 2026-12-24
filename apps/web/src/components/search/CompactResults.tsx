@@ -14,7 +14,7 @@ import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
 import { Avatar, Button, cx, GmailLogo, LinkedInGlyph, PickCircle, Spinner } from '../../ui';
 import { Bars, Thumb } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
-import { ContactLine, firstWrote, pickable, WROTE_HEADING } from './ContactBits';
+import { ContactLine } from './ContactBits';
 import { pathTieWords, type RowAction, rowAction } from './ResultsTable';
 import { type ShortWay, shortWay } from './wayWords';
 
@@ -342,8 +342,7 @@ export function CompactResults({
     .join(' ');
   const grid = { gridTemplateColumns: columns };
   const someOn = rows.some((r) => picked.has(r.key));
-  const allOn = someOn && pickable(rows).every((r) => picked.has(r.key) || locked?.has(r.key));
-  const headed = firstWrote(rows);
+  const allOn = someOn && rows.every((r) => picked.has(r.key) || locked?.has(r.key));
   return (
     <div
       ref={boxRef}
@@ -452,14 +451,6 @@ export function CompactResults({
           );
           return (
             <Fragment key={r.key}>
-              {r.key === headed && (
-                <li
-                  className="pb-1 pt-3 text-[11.5px] font-medium text-ink-3"
-                  data-testid="find-wrote-heading"
-                >
-                  {WROTE_HEADING}
-                </li>
-              )}
               <li
                 // the tick says who is picked: a fill on every row made one grey slab, as most start picked
                 className="grid items-center gap-x-3 py-1.5"

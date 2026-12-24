@@ -4,8 +4,9 @@ import { withFakeApi } from './fakeApi';
 
 /**
  * "Investors I haven't talked to" (plan 48), signed in against the fake api: in the chat and on Discover, someone the
- * student has talked to is never listed, someone who has not answered sits last under their own heading, and the filter
- * is a chip that comes off without a second outside search. Screenshots only when CONTACT_SHOTS names a folder.
+ * student has talked to or written to is never listed (no message either way is what "haven't talked to" means), the
+ * line under the table says how many were left out, and the filter is a chip that comes off without a second outside
+ * search. Screenshots only when CONTACT_SHOTS names a folder.
  */
 const SHOTS = process.env.CONTACT_SHOTS;
 const shot = async (page: Page, name: string) => {
@@ -86,12 +87,14 @@ test('investors I haven’t talked to: on Discover and in the chat', async ({ pa
   await page.getByTestId('find-query').fill('investors at good firms i havent talked to');
   await page.getByTestId('find-search').click();
   await expect(page.getByTestId('find-contact-chip')).toContainText('Haven’t talked to', { timeout: 60_000 });
-  await expect(page.getByTestId('find-result')).toHaveCount(4, { timeout: 60_000 });
+  await expect(page.getByTestId('find-result')).toHaveCount(3, { timeout: 60_000 });
   const listed = await names(page);
+  expect(listed).toContain('Nora New');
   expect(listed).not.toContain('Tara Talked');
-  expect(listed.at(-1)).toBe('Wren Wrote');
-  await expect(page.getByTestId('find-wrote-heading')).toHaveCount(1);
-  await expect(page.getByTestId('find-contact').last()).toContainText('No reply seen');
+  // written to with no reply: a message went out, so not someone they have not talked to
+  expect(listed).not.toContain('Wren Wrote');
+  await expect(page.getByTestId('find-contact').first()).toContainText('No direct contact found');
+  await expect(page.getByTestId('find-talked-note')).toContainText('Left out 2 people');
   // nothing about who they have talked to leaves with the outside search
   expect(JSON.stringify(outside().map((c) => c.body))).not.toMatch(/talked/i);
   await shot(page, 'discover');
@@ -101,11 +104,10 @@ test('investors I haven’t talked to: on Discover and in the chat', async ({ pa
   await page.setViewportSize({ width: 1280, height: 800 });
 
   const before = outside().length;
-  await page.getByTestId('find-hide-wrote').click();
-  await expect(page.getByTestId('find-result')).toHaveCount(3);
   await page.getByTestId('find-contact-remove').click();
   await expect(page.getByTestId('find-result')).toHaveCount(5, { timeout: 30_000 });
   expect(await names(page)).toContain('Tara Talked');
+  expect(await names(page)).toContain('Wren Wrote');
   expect(outside().length).toBe(before);
 
   await page.goto('');
@@ -116,6 +118,6 @@ test('investors I haven’t talked to: on Discover and in the chat', async ({ pa
   const inChat = await names(page);
   expect(inChat).toContain('Nora New');
   expect(inChat).not.toContain('Tara Talked');
-  expect(inChat.at(-1)).toBe('Wren Wrote');
+  expect(inChat).not.toContain('Wren Wrote');
   await shot(page, 'chat');
 });

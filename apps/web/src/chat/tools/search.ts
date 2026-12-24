@@ -41,7 +41,7 @@ export const UNSUPPORTED_RULE =
   'Only age, salary, religion, sexuality, health, politics: said back, never guessed.';
 
 /** The student's own contact with someone, worked out from email, LinkedIn, meetings and the pipeline (plan 48). */
-const CONTACT_RULE = '"Haven\'t talked to" is not_talked: it includes those who never replied.';
+const CONTACT_RULE = '"Haven\'t talked to" is not_talked: no message either way.';
 
 const need = z
   .enum(['must', 'nice'])
@@ -426,8 +426,8 @@ async function tableData(o: Outcome, ladder?: Ladder) {
 const nameWord = whoWord;
 
 const CONTACT_APPLIED: Record<ContactFilter, string> = {
-  not_talked: 'Only people you have not had a conversation with.',
-  not_contacted: 'Only people you have never messaged.',
+  not_talked: 'Only people with no message between you, either way.',
+  not_contacted: 'Only people you have never messaged. Some may have written to you.',
   talked: 'Only people you have talked to.',
   contacted: 'Only people you have messaged.',
   no_reply: 'Only people you wrote to who have not answered.',

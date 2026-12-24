@@ -1,22 +1,10 @@
 /**
  * What a search about contact shows (plan 48): the filter as a chip that can be taken off, the dated line under a
- * name, the small heading over the people the student wrote to who have not answered, and one quiet line on who was
- * left out with a button to see them.
+ * name, and one quiet line on who was left out with a button to see them.
  */
 import { CONTACT_FILTER_LABELS, type ContactFilter } from '@orbit/core';
 import { X } from 'lucide-react';
 import type { PeopleSearchResult, ResultRow } from '../../engine/peopleSearch';
-
-/** Over the people the student wrote to: they have not talked, and a first message would be a second one. */
-export const WROTE_HEADING = 'You wrote to them, no reply yet';
-
-export const firstWrote = (rows: readonly ResultRow[]): string | undefined => rows.find((r) => r.wrote)?.key;
-
-/** The rows "pick everyone" takes: someone who has not answered is only ever picked by hand. */
-export const pickable = (rows: readonly ResultRow[]): ResultRow[] => {
-  const fresh = rows.filter((r) => !r.wrote);
-  return fresh.length ? fresh : [...rows];
-};
 
 export function ContactLine({ row }: { row: Pick<ResultRow, 'contact'> }) {
   if (!row.contact) return null;
@@ -69,42 +57,31 @@ export function ContactNotes({
   filter,
   withGroup,
   result,
-  onHideWrote,
   onShowGroup,
-  onShowTalked,
+  onShowAll,
 }: {
   filter: ContactFilter;
   withGroup?: boolean;
   result: Pick<PeopleSearchResult, 'rows' | 'leftOut'>;
-  onHideWrote: () => void;
   onShowGroup: () => void;
-  onShowTalked: () => void;
+  /** the filter taken off: the people left out for it are listed with the rest */
+  onShowAll: () => void;
 }) {
   const not = filter === 'not_talked' || filter === 'not_contacted';
   if (!not) return null;
-  const wrote = result.rows.filter((r) => r.wrote).length;
   const { group = 0, talked = 0 } = result.leftOut ?? {};
-  const had = filter === 'not_talked' ? 'you’ve talked to' : 'you’ve messaged or talked to';
+  // "haven't talked to" leaves out anyone with a message either way; "never messaged" only who the student wrote to
+  const had = filter === 'not_talked' ? 'you’ve been in touch with' : 'you’ve messaged or talked to';
   return (
     <>
-      {wrote > 0 && (
-        <p data-testid="find-wrote-note">
-          You wrote to {people(wrote)} here and saw no reply.{' '}
-          <button type="button" className={LINK} onClick={onHideWrote} data-testid="find-hide-wrote">
-            Hide them
-          </button>
-        </p>
-      )}
       {talked > 0 && (
         <p data-testid="find-talked-note">
           {result.rows.length
             ? `Left out ${people(talked)} ${had}.`
             : `The ${people(talked)} who fit: ${had}.`}{' '}
-          {filter === 'not_talked' && (
-            <button type="button" className={LINK} onClick={onShowTalked} data-testid="find-show-talked">
-              Show them
-            </button>
-          )}
+          <button type="button" className={LINK} onClick={onShowAll} data-testid="find-show-talked">
+            Show everyone
+          </button>
         </p>
       )}
       {group > 0 && !withGroup && (

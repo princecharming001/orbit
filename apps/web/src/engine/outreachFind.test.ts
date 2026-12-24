@@ -130,7 +130,7 @@ describe('with an account', () => {
     });
   });
 
-  it('"investors I haven’t talked to": who never answered is listed with the reason and only picked by hand', async () => {
+  it('"investors I haven’t talked to": nobody with a message either way is listed, answered or not', async () => {
     api.state.status.google.scopes = ['https://www.googleapis.com/auth/gmail.send'];
     await refreshSyncStatus();
     const [ana, bo, cy] = await addPeople(['Ana One', 'Bo Two', 'Cy Three'], { userId: user.id });
@@ -145,10 +145,7 @@ describe('with an account', () => {
       query: 'investors i havent talked to',
     });
     if (!r.ok) throw new Error(r.error);
-    expect(r.people.map((p) => [p.name, p.picked, p.reason])).toEqual([
-      ['Ana One', true, undefined],
-      ['Bo Two', false, 'You wrote, no reply yet'],
-    ]);
+    expect(r.people.map((p) => [p.name, p.picked, p.reason])).toEqual([['Ana One', true, undefined]]);
   });
 
   it('leaves out someone already talking or asked not to be contacted, with the reason', async () => {

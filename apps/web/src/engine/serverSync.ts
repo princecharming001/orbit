@@ -17,6 +17,7 @@
  */
 import type {
   CoffeeChat,
+  ContactFact,
   DraftEdit,
   Goal,
   MeetingNote,
@@ -444,6 +445,34 @@ export async function repairLinkedInMembers(): Promise<number> {
     return db.people
       .filter((p) => p.isHuman && isLinkedInMemberName(p.displayName))
       .modify({ isHuman: false });
+  });
+}
+
+/**
+ * Whether the student has talked to someone comes down with their tie score and is copied onto the person as it
+ * arrives (`writeFromServer`). A tab that was open on a version from before that copy took the scores in without it,
+ * and the pull never sends an unchanged score again: those people had no state, and "haven't talked to" listed people
+ * with a year of messages. The scores are kept here, so the state is read from them: no request.
+ */
+export async function repairContactStates(): Promise<number> {
+  const scores = (await db.tieScores.toArray()) as unknown as Record<string, unknown>[];
+  const facts = new Map<string, ContactFact>();
+  for (const s of scores) {
+    const fact = contactFromScore(s)?.contact;
+    if (fact && typeof s.personId === 'string') facts.set(s.personId, fact);
+  }
+  if (!facts.size) return 0;
+  const same = (a: ContactFact | undefined, b: ContactFact) =>
+    !!a && a.state === b.state && a.lastAt === b.lastAt && a.via === b.via;
+  return db.transaction('rw', db.people, async (tx) => {
+    serverTx.add(tx);
+    const people = await db.people.bulkGet([...facts.keys()]);
+    const changes = people.flatMap((p) => {
+      const fact = p && facts.get(p.id);
+      return p && fact && !same(p.contact, fact) ? [{ key: p.id, changes: { contact: fact } }] : [];
+    });
+    if (changes.length) await db.people.bulkUpdate(changes);
+    return changes.length;
   });
 }
 
@@ -1816,7 +1845,7 @@ export interface SyncLoopOptions {
 let lastDerived = 0;
 
 /** Goes up when a repair below is added or changed: every browser then runs them once more. */
-const REPAIRS = 1;
+const REPAIRS = 2;
 const REPAIRS_KEY = 'serverSync.repairs';
 /** They also run again now and then, in case a row an older tab wrote needs one. */
 const REPAIRS_AGAIN_MS = 7 * 86_400_000;
@@ -1830,6 +1859,7 @@ function repairsOnce(): (() => Promise<void>)[] {
     repairDoubledRows,
     repairLinkedInMembers,
     repairStoredNames,
+    repairContactStates,
   ];
   let due: Promise<boolean> | undefined;
   let left = repairs.length;

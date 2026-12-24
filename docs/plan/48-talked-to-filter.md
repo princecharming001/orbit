@@ -69,7 +69,7 @@ One new field replaces `everTalked`: `relationship.contact`.
 
 | The student says | `contact` | Who passes |
 | --- | --- | --- |
-| haven't talked to, never talked to, haven't spoken with, haven't met | `not_talked` | `none`, `they_wrote`, `reached_out` |
+| haven't talked to, never talked to, haven't spoken with, haven't met | `not_talked` | `none` |
 | haven't reached out to, haven't contacted, haven't messaged, not contacted yet | `not_contacted` | `none`, `they_wrote` |
 | I've talked to, spoken with, met, had a call with | `talked` | `talked` |
 | I've reached out to, messaged, contacted | `contacted` | `reached_out`, `talked` |
@@ -77,9 +77,12 @@ One new field replaces `everTalked`: `relationship.contact`.
 
 - `group` passes none of the five. Under a "haven't" filter those people are left out and counted in one line with
   one tap to show them ("3 left out: only in a group thread or meeting with you. Show").
-- "Haven't talked to" keeps people the student wrote to with no reply. They are listed under their own sub-heading
-  after the untouched ones, each says so, and one chip hides them (switching to `not_contacted`). Select all, draft
-  to matching and Send to many leave them out unless picked by hand. [D1]
+- "Haven't talked to" is no message either way (changed 2026-12-24, Anish: "not talked to means I shouldn't have any
+  exchanges or messages with them"). Someone the student wrote to, or who wrote to them, is left out whether or not
+  anyone answered; the line under the table counts them, with one press to list everyone. [D1]
+- Until someone's state has come down, an Orbit account reads their last date from the server as contact, also on
+  the day they connected (it is a message or a meeting, never the connection alone). A browser that took the scores
+  in before it copied the state onto people copies it once from the scores it kept (`repairContactStates`).
 - The subject must be the student. These set nothing: "founders who haven't talked to investors", "people who
   never replied to recruiters", "investors Sam has talked to", "people I should talk to", "talked about climate".
 - A time span wins and is read first: "haven't talked to in a year" is `quietForDays`, "talked to this month" is
@@ -325,8 +328,8 @@ it. [D2] Map. The Appendix's Phase 3 rows.
 
 ## 13. Decisions for Anish
 
-- **D1.** "Haven't talked to" keeps people you messaged who never replied, under their own sub-heading, with one
-  chip to hide them. The other choice is to leave them out from the start.
+- **D1.** Decided 2026-12-24: "haven't talked to" leaves out everyone with a message either way. It first kept
+  people you messaged who never replied, under their own sub-heading; that is gone.
 - **D2.** Whether the "I've talked to them" mark is built (Phase 3).
 
 ## Appendix: every other place that reads "talked"

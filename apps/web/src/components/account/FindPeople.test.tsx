@@ -1622,48 +1622,44 @@ describe('Find people: under the table, and while it loads', () => {
 
 describe('Find people: who the student has talked to (plan 48)', () => {
   const asked: SearchForm = { ...FORM, filters: { ...FORM.filters, contact: 'not_talked' } };
-  const wrote: ResultRow = {
+  const untouched: ResultRow = {
     ...own,
     key: 'p:p2',
     personId: 'p2',
     name: 'Omar Quiet',
-    contact: 'You wrote Oct 3. No reply seen',
-    wrote: true,
+    contact: 'No direct contact found',
   };
-  const open = (over: Partial<PeopleSearchResult> = {}, rows = [own, fresh, wrote]) =>
+  const open = (over: Partial<PeopleSearchResult> = {}, rows = [own, fresh, untouched]) =>
     searchFor(rows, { form: asked, ...over });
 
-  it('a chip says the filter; people who have not answered sit under their own heading, with the date', async () => {
+  it('a chip says the filter, and what Orbit has with each of the student’s own people is under their name', async () => {
     await open();
     expect($('find-contact-chip')!.textContent).toBe('Haven’t talked to');
     const table = $('find-results')!;
-    expect($$('find-wrote-heading', table)).toHaveLength(1);
     expect($$('find-name', table).map((n) => n.textContent)).toEqual(['Ana Own', 'Maya Chen', 'Omar Quiet']);
-    expect($('find-contact', table)!.textContent).toBe('You wrote Oct 3. No reply seen');
+    expect($('find-contact', table)!.textContent).toBe('No direct contact found');
   });
 
-  it('picking everyone leaves out who has not answered; one of them can still be picked by hand', async () => {
+  it('picking everyone picks every row', async () => {
     await open();
     await click($('find-pick-all'));
-    expect($('find-act')!.textContent).toContain('2');
-    await click($$('find-pick')[2]!);
     expect($('find-act')!.textContent).toContain('3');
   });
 
-  it('Hide them takes the ones who have not answered off the list with no second search', async () => {
-    await open();
+  it('says how many were left out for a message either way, and one press lists everyone', async () => {
+    await open({ leftOut: { group: 0, talked: 4 } });
+    expect($('find-talked-note')!.textContent).toContain('Left out 4 people you’ve been in touch with.');
     search.runPeopleSearch.mockClear();
-    await click($('find-hide-wrote'));
-    expect($$('find-name').map((n) => n.textContent)).toEqual(['Ana Own', 'Maya Chen']);
-    expect($('find-contact-chip')!.textContent).toBe('Never messaged');
+    search.widenContact.mockResolvedValue(result([own, fresh, untouched], { form: FORM }));
+    await click($('find-show-talked'));
+    expect(search.widenContact.mock.calls[0]![2].contact).toBeUndefined();
     expect(search.runPeopleSearch).not.toHaveBeenCalled();
-    expect(search.widenContact).not.toHaveBeenCalled();
   });
 
   it('taking the chip off, or showing group threads, reads only the student’s own people again', async () => {
     await open({ leftOut: { group: 2, talked: 0 } });
     search.runPeopleSearch.mockClear();
-    search.widenContact.mockResolvedValue(result([own, fresh, wrote], { form: asked }));
+    search.widenContact.mockResolvedValue(result([own, fresh, untouched], { form: asked }));
     await click($('find-show-group'));
     expect(search.widenContact.mock.calls[0]![2]).toMatchObject({
       contact: 'not_talked',
@@ -1674,12 +1670,13 @@ describe('Find people: who the student has talked to (plan 48)', () => {
     expect(search.runPeopleSearch).not.toHaveBeenCalled();
   });
 
-  it('nobody left because the student has talked to all of them: says so, and Show them lists them', async () => {
+  it('nobody left because the student has been in touch with all of them: says so, and one press lists them', async () => {
     await open({ leftOut: { group: 0, talked: 7 } }, []);
-    expect($('find-talked-note')!.textContent).toContain('7 people');
+    expect($('find-talked-note')!.textContent).toContain('The 7 people who fit: you’ve been in touch with.');
     search.runPeopleSearch.mockClear();
+    search.widenContact.mockResolvedValue(result([own, fresh, untouched], { form: FORM }));
     await click($('find-show-talked'));
-    expect((search.runPeopleSearch.mock.calls[0]![1] as SearchForm).filters.contact).toBe('talked');
+    expect(search.widenContact.mock.lastCall![2].contact).toBeUndefined();
   });
 
   it('Filters: "Talked to" keeps the search to people they know, and Any opens it again', async () => {

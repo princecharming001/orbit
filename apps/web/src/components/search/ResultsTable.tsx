@@ -7,7 +7,7 @@ import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
 import { Avatar, Button, cx, GmailLogo, LinkedInMark, PickCircle, Spinner } from '../../ui';
 import { Bars, Clip, Table, TableBox, Td, Th, Thumb, Tr } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
-import { ContactLine, firstWrote, pickable, WROTE_HEADING } from './ContactBits';
+import { ContactLine } from './ContactBits';
 
 /**
  * How close, in the words the Map, Roles and the person page use ("Faint tie", "Light tie", "Warm tie", "Strong tie",
@@ -257,8 +257,7 @@ export function ResultsTable({
   onEmail: (row: ResultRow) => void;
 }) {
   // every row can be picked, and none is picked until the student picks it
-  const allOn = rows.length > 0 && pickable(rows).every((r) => picked.has(r.key));
-  const headed = firstWrote(rows);
+  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key));
   const someOn = rows.some((r) => picked.has(r.key));
   return (
     <TableBox data-testid="find-results">
@@ -313,16 +312,6 @@ export function ResultsTable({
             const isWaiting = !isNew && !added[r.key] && !!personId && !!waiting?.has(personId);
             return (
               <Fragment key={r.key}>
-                {r.key === headed && (
-                  <tr data-testid="find-wrote-heading">
-                    <td
-                      colSpan={7 + criteria.length}
-                      className="border-b border-line-2 px-3 pb-1.5 pt-4 text-[12px] font-medium text-ink-3"
-                    >
-                      {WROTE_HEADING}
-                    </td>
-                  </tr>
-                )}
                 <Tr data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
                   <Td className={r.contact && 'py-1.5'}>
                     <span className="flex items-center min-w-0 gap-3">
