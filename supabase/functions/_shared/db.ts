@@ -1,7 +1,6 @@
 /**
- * The one way Orbit's functions reach Postgres (§11.3): postgres.js over SUPABASE_DB_URL with `prepare: false`
- * (the pooler does not keep prepared statements), behind a small `Db` interface so all business logic also runs
- * against PGlite in unit tests.
+ * The one way Orbit's functions reach Postgres (§11.3): postgres.js over SUPABASE_DB_URL, behind a small `Db` interface so
+ * all business logic also runs against PGlite in unit tests.
  *
  * Values always travel as parameters. Arrays become Postgres array literals and plain objects JSON text, so every
  * array or json parameter needs an explicit cast in the SQL (`${tags}::text[]`, `${data}::jsonb`); both adapters
@@ -53,7 +52,9 @@ type PgSql = postgres.Sql | postgres.TransactionSql;
 
 function wrapPostgres(sql: PgSql, inTx: boolean): Db {
   const run = async <T extends Row>(text: string, params: unknown[]): Promise<T[]> => {
-    const rows = await sql.unsafe(text, params.map(toParam) as postgres.ParameterOrJSON<never>[]);
+    const rows = await sql.unsafe(text, params.map(toParam) as postgres.ParameterOrJSON<never>[], {
+      prepare: true,
+    });
     return Array.from(rows) as unknown as T[];
   };
   return {
@@ -83,15 +84,102 @@ export const pgTypes = {
   },
 };
 
-/** The production database: one small pool per function instance. */
-export function connectDb(url: string, max = 4): Db {
+/**
+ * How arrays come back, by the array type's fixed oid in Postgres. postgres.js otherwise asks the server for every array
+ * type on each new connection, one more round trip before the first query of a cold start (140,000 times in a few weeks).
+ * An array type not listed here comes back as its text, so a new one is added here (functions/db-arrays.test.ts).
+ */
+export const PG_ARRAYS: Readonly<Record<number, (x: string) => unknown>> = {
+  1000: (x) => x === 't', // boolean
+  1005: Number, // smallint
+  1007: Number, // integer
+  1009: (x) => x, // text
+  1015: (x) => x, // varchar
+  1016: (x) => x, // bigint, as postgres.js gives one
+  1021: Number, // real
+  1022: Number, // double precision
+  1182: (x) => new Date(x), // date
+  1185: (x) => new Date(x), // timestamptz
+  1231: (x) => x, // numeric, as postgres.js gives one
+  2951: (x) => x, // uuid
+  3807: (x) => JSON.parse(x), // jsonb
+};
+
+/** Postgres's text form of an array (`{a,"b c",NULL}`, nested too) as a JavaScript one. */
+export function parseArray(text: string, item: (x: string) => unknown): unknown[] {
+  let i = 0;
+  const read = (): unknown[] => {
+    const out: unknown[] = [];
+    i++; // the opening brace
+    while (i < text.length) {
+      const c = text[i];
+      if (c === '}') {
+        i++;
+        return out;
+      }
+      if (c === ',') i++;
+      else if (c === '{') out.push(read());
+      else if (c === '"') {
+        let s = '';
+        for (i++; text[i] !== '"'; i++) {
+          if (text[i] === '\\') i++;
+          s += text[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text.length && text[i] !== ',' && text[i] !== '}') i++;
+        const s = text.slice(from, i);
+        out.push(s === 'NULL' ? null : item(s));
+      }
+    }
+    return out;
+  };
+  // an array with its own bounds starts with them: [0:2]={...}
+  i = Math.max(0, text.indexOf('{'));
+  return text.includes('{') ? read() : [];
+}
+
+const arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x: unknown) => String(x),
+      parse: (x: string) => parseArray(x, item),
+    },
+  ]),
+);
+
+/**
+ * How long an unused connection stays open. The API keeps its own between a student's clicks: a new one costs TCP, TLS
+ * and the password handshake across regions, about 0.6 s, which was most of /sync/status's time at 20 s. Nobody waits
+ * on the other functions, and each of their short-lived instances held its share of the 60 for as long.
+ */
+export const CLICKS_IDLE_SEC = 240;
+export const BEHIND_IDLE_SEC = 30;
+
+/**
+ * The production database: one small pool per function instance. The connections are the database's own (60 for every
+ * app on the project, about half of them taken at rest), so a pool stays small: prepared statements share a connection's
+ * wire, so four carry more than they did.
+ */
+export function connectDb(url: string, max = 4, idleSec = BEHIND_IDLE_SEC): Db {
+  // A statement with parameters takes two round trips the first time a connection sees it (what types are they, then
+  // run it) and one from then on, and only then can several share the wire. The transaction pooler (port 6543) keeps no
+  // statements between transactions, so there every one takes two.
+  const pooled = new URL(url).port === '6543';
   const sql = postgres(url, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...(pooled ? {} : { connection: { plan_cache_mode: 'force_custom_plan' } as Record<string, string> }),
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {},
   });

@@ -257,7 +257,7 @@ export async function fillChatWords(
   const threads = await db.sql<{ id: string; provider: string }>`
     update orbit.threads set is_networking = true, category = 'networking'
      where user_id = ${userId}::uuid and provider in ('instagram', 'x') and participant_count <= 1
-       and ${personId}::uuid = any(participant_person_ids)
+       and participant_person_ids @> array[${personId}]::uuid[]
     returning id, provider`;
   await listAfterExchange(db, userId, [personId]);
   for (const platform of new Set(threads.map((t) => t.provider)))

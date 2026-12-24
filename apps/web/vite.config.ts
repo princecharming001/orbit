@@ -24,14 +24,18 @@ function allowOrbitApi(): Plugin {
       const raw = process.env.VITE_ORBIT_API?.trim();
       if (!raw) return html;
       let origin: string;
+      let live: string;
       try {
         origin = new URL(raw).origin;
+        // the live channel (engine/liveChannel.ts) is a WebSocket to the same host
+        live = origin.replace(/^http/, 'ws');
       } catch {
         return html;
       }
-      return html.replace(/connect-src ([^;"]*)/, (m, list: string) =>
-        list.split(/\s+/).includes(origin) ? m : `connect-src ${list} ${origin}`,
-      );
+      return html.replace(/connect-src ([^;"]*)/, (_, list: string) => {
+        const has = list.split(/\s+/);
+        return `connect-src ${[list, ...[origin, live].filter((o) => !has.includes(o))].join(' ')}`;
+      });
     },
   };
 }

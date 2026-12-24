@@ -253,13 +253,15 @@ async function readLinkedIn(
     n: number;
     wrote: boolean;
   }>`
-    select * from (
+    select x.*,
+           -- asked of the rows shown, not of every message in the window
+           exists (select 1 from orbit.messages o where o.thread_id = x.thread_id and o.user_id = ${userId}::uuid
+                      and o.direction = 'out' and o.sent_at < x.sent_at) as wrote
+      from (
       select m.thread_id, m.sent_at, m.snippet, m.body_text, p.id as person_id, p.display_name, p.photo_url,
              p.linkedin_url,
              row_number() over (partition by m.thread_id order by m.sent_at desc) as rn,
-             (count(*) over (partition by m.thread_id))::int as n,
-             exists (select 1 from orbit.messages o where o.thread_id = m.thread_id and o.user_id = m.user_id
-                        and o.direction = 'out' and o.sent_at < m.sent_at) as wrote
+             (count(*) over (partition by m.thread_id))::int as n
         from orbit.messages m
         left join orbit.people p on p.id = m.from_person_id
        where m.user_id = ${userId}::uuid and m.provider = 'linkedin' and m.direction = 'in'
@@ -299,14 +301,15 @@ export async function listInbox(
 ): Promise<InboxListResponse> {
   const o = inboxOptions(body);
   // every address of the student's own (the sign-in address and any Google account they added), not only users.email
-  const [u] = await deps.db.sql<{
-    email: string | null;
-  }>`select email from orbit.users where id = ${userId}::uuid`;
-  const emails = new Set(await ownEmails(deps.db, userId));
+  const readOwnEmail = async () => {
+    const [[u], own] = await Promise.all([
+      deps.db.sql<{ email: string | null }>`select email from orbit.users where id = ${userId}::uuid`,
+      ownEmails(deps.db, userId),
+    ]);
+    return readEmail(deps, userId, o, { email: u?.email ?? null, emails: new Set(own) });
+  };
   const [email, linkedin] = await Promise.all([
-    o.channel === 'linkedin'
-      ? Promise.resolve({ items: [], status: 'skipped' as const })
-      : readEmail(deps, userId, o, { email: u?.email ?? null, emails }),
+    o.channel === 'linkedin' ? Promise.resolve({ items: [], status: 'skipped' as const }) : readOwnEmail(),
     o.channel === 'email'
       ? Promise.resolve({ items: [], status: 'skipped' as const, syncedAt: null })
       : readLinkedIn(deps, userId, o),

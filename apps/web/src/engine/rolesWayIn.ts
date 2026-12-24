@@ -29,7 +29,7 @@ import { composeDraft, requestIntro } from './drafts';
 import { reachCompany } from './graph';
 import type { RoleIntro } from './roles';
 import { addTarget } from './targets';
-import { type OneClickResult, startWarmUpOneClick } from './warmupOneClick';
+import { type OneClickResult, startWarmUpOneClick, type WarmUpNotice } from './warmupOneClick';
 
 /** The companies whose intros are read in one visit: past this, the slowest part (one reach per company) waits. */
 export const INTRO_COMPANIES = 40;
@@ -368,7 +368,9 @@ export async function warmUpFind(
   user: User,
   _m: RoleMatch,
   f: RoleFind,
-  oneClick?: (personId: string) => Promise<OneClickResult | undefined>,
+  oneClick?: (
+    personId: string,
+  ) => Promise<OneClickResult | { kind: 'starting'; notice: WarmUpNotice } | undefined>,
 ): Promise<WayInResult> {
   const first = f.name.split(' ')[0];
   const had = await knownFind(user, f);
@@ -380,7 +382,10 @@ export async function warmUpFind(
     if (o.kind === 'refused') return { kind: 'failed', text: o.notice.text };
     return {
       kind: 'warmup',
-      text: o.kind === 'started' ? `Warming up ${first}. Orbit writes when it is time.` : o.notice.text,
+      text:
+        o.kind === 'started' || o.kind === 'starting'
+          ? `Warming up ${first}. Orbit writes when it is time.`
+          : o.notice.text,
     };
   }
   const draft = r.draftId ? await db.outbound.get(r.draftId) : undefined;

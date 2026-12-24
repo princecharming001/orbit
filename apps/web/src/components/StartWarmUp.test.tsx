@@ -170,12 +170,15 @@ describe('one press', () => {
     const button = q('start') as HTMLButtonElement;
     expect(button.textContent).toBe('Warm up');
     await act(async () => button.click());
-    // working, in place, and a second press does nothing more
-    expect(button.getAttribute('aria-busy')).toBe('true');
+    // started as far as the student can tell, with no spinner, and a second press does nothing more
+    expect(button.getAttribute('aria-busy')).toBeNull();
+    expect(button.textContent).toBe('Warming up');
     expect(button.disabled).toBe(true);
     await act(async () => button.click());
-    await until(() => toasts().includes('Warm-up started.'), 'the toast');
-    expect(button.getAttribute('aria-busy')).toBeNull();
+    await until(() => toasts().includes('Warm-up started with Priya.'), 'the first word');
+    // the day takes its place once Orbit has planned it: one toast, not two
+    await until(() => toasts().includes('Warm-up started. The request goes'), 'the toast');
+    expect(toasts()).not.toContain('with Priya');
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(calls('/warmups/go')).toHaveLength(1);
     expect(calls('/warmups/preview')).toEqual([]);
@@ -318,13 +321,14 @@ describe('when Orbit cannot run it, the press still starts something, and says h
     expect(calls('/warmups/go')).toHaveLength(2);
   });
 
-  it('a server failure twice: Could not start it, with Retry, and never its own words; Retry starts it', async () => {
+  it('a server failure twice: it says the warm-up did not start, with Retry, and never its own words; Retry starts it', async () => {
     api.state.warmups.failOnce = 503;
     api.state.warmups.refuseOnce = 'busy';
     await mount();
     await click(q('start'));
-    await until(() => toasts().includes('Could not start it.'), 'the toast');
-    expect(toasts()).toContain('Could not start it. Try again.');
+    await until(() => toasts().includes('did not start'), 'the toast');
+    expect(toasts()).toContain('The warm-up with Priya did not start. Try again.');
+    expect(toasts()).not.toContain('Warm-up started');
     expect(toasts()).not.toMatch(/upstream|warmup\.go|_/);
     expect(calls('/warmups/go')).toHaveLength(2);
     await click(toastButton('Retry'));

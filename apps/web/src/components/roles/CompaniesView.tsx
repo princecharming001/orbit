@@ -70,7 +70,7 @@ export function CompaniesView({
   onOpen,
   onWatch,
   onWayIn,
-  busy,
+  isBusy,
 }: {
   open: CompanyGroup[];
   none: CompanyGroup[];
@@ -80,7 +80,7 @@ export function CompaniesView({
   onWatch: (name: string, on: boolean) => void;
   /** a role's way in, or the company's alone when nothing is open */
   onWayIn: (company: string, m?: RoleMatch) => void;
-  busy?: string;
+  isBusy?: (key: string) => boolean;
 }) {
   const watched = (name: string) => watching.some((w) => normalizeCompany(w) === normalizeCompany(name));
   const row = (g: CompanyGroup) => (
@@ -153,7 +153,7 @@ export function CompaniesView({
           <Button
             size="sm"
             onClick={() => onWayIn(g.name, g.best)}
-            loading={busy === g.key}
+            loading={!!isBusy?.(g.key)}
             data-testid="roles-company-way-in"
           >
             Find a way in

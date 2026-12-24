@@ -176,18 +176,16 @@ export async function linkedinConnectStart(ctx: Ctx): Promise<Response> {
 
 export async function linkedinStatus(ctx: Ctx): Promise<Response> {
   const userId = ctx.userId!;
-  const [a] = await ctx.db.sql<{
-    status: string;
-    external_account_id: string | null;
-    last_synced_at: Date | null;
-  }>`
-    select status, external_account_id, last_synced_at from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'linkedin'`;
-  const [n] = await ctx.db.sql<{ n: number }>`
-    select count(distinct pi.person_id)::int as n from orbit.person_identities pi
-      join orbit.people p on p.id = pi.person_id
-     where pi.user_id = ${userId}::uuid and pi.kind = 'linkedin_member' and pi.source = 'linkedin_relation'
-       and p.merged_into is null and p.deleted_at is null`;
+  const [[a], [n]] = await Promise.all([
+    ctx.db.sql<{ status: string; external_account_id: string | null; last_synced_at: Date | null }>`
+      select status, external_account_id, last_synced_at from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'linkedin'`,
+    ctx.db.sql<{ n: number }>`
+      select count(distinct pi.person_id)::int as n from orbit.person_identities pi
+        join orbit.people p on p.id = pi.person_id
+       where pi.user_id = ${userId}::uuid and pi.kind = 'linkedin_member' and pi.source = 'linkedin_relation'
+         and p.merged_into is null and p.deleted_at is null`,
+  ]);
   const status: LinkedinStatusResponse['status'] = !a
     ? 'not_connected'
     : a.status === 'active' ||
@@ -290,17 +288,19 @@ export async function linkedinSearch(ctx: Ctx): Promise<Response> {
     typeof body.cursor === 'string' && body.cursor.trim() ? body.cursor.trim().slice(0, 2000) : undefined;
   if (q.length < 2 && company.length < 2) throw badRequest('q must be at least 2 characters');
   const userId = ctx.userId!;
-  const [a] = await ctx.db.sql<{ status: string; external_account_id: string | null }>`
-    select status, external_account_id from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider = 'linkedin'`;
+  const [[a], [n]] = await Promise.all([
+    ctx.db.sql<{ status: string; external_account_id: string | null }>`
+      select status, external_account_id from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'linkedin'`,
+    ctx.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.audit_log
+       where user_id = ${userId}::uuid and action = 'linkedin.search'
+         and created_at > ${new Date(ctx.now().getTime() - 86_400_000)}::timestamptz`,
+  ]);
   if (!a?.external_account_id || a.status !== 'active')
     return json(200, { ok: false, reason: 'not_connected' });
   const unipile = unipileFor(ctx);
   if (!unipile.configured) return json(200, { ok: false, reason: 'unconfigured' });
-  const [n] = await ctx.db.sql<{ n: number }>`
-    select count(*)::int as n from orbit.audit_log
-     where user_id = ${userId}::uuid and action = 'linkedin.search'
-       and created_at > ${new Date(ctx.now().getTime() - 86_400_000)}::timestamptz`;
   if ((n?.n ?? 0) >= LINKEDIN_SEARCHES_PER_DAY) return json(200, { ok: false, reason: 'limit' });
   await ctx.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table) values (${userId}::uuid, 'user', 'linkedin.search', 'people')`;

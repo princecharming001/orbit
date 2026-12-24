@@ -149,8 +149,13 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('chat-home')).toHaveCount(0);
     const card = page.getByTestId('result-pipeline');
     await expect(card).toBeVisible();
-    // a row opens under the faces with where that chat stands; the ringed face goes back to the list
-    await card.getByTestId('queue-row').filter({ hasText: 'Zara' }).click();
+    // a row opens under the faces with where that chat stands; the ringed face goes back to the list. Found by its
+    // heading, not by name: who comes first follows closeness, which is still being worked out as the page loads
+    await card
+      .locator('section')
+      .filter({ has: page.getByRole('heading', { name: 'Keep warm' }) })
+      .getByTestId('queue-row')
+      .click();
     await expect(card.getByTestId('chat-open')).toContainText('Next: Send the thank-you');
     await card.getByTestId('queue-face').and(card.locator('[aria-pressed="true"]')).click();
     await expect(page.getByTestId('turn-assistant')).toContainText('Here is where things stand.');

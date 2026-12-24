@@ -1,5 +1,6 @@
 /**
- * orbit-worker (§9.1): drains Orbit's pgmq queues once per pg_cron tick.
+ * orbit-worker (§9.1): drains Orbit's pgmq queues, called every minute by pg_cron and at once by a job due now
+ * (orbit.wake_worker, 20270116_orbit_speed_worker_wake.sql).
  *
  * For each queue in priority order it reads up to 10 messages (visibility 120 s; one at a time from the queue of the
  * CPU-heavy kinds, of which a tick runs one), runs each message's handler by `kind`, and starts again from the top
@@ -223,7 +224,21 @@ export interface WorkerDeps {
   log?: Logger;
   /** ORBIT_OWNER_ID: the owner is always a member, with or without a membership row */
   ownerId?: string;
+  /**
+   * Waits this many ms. When given, a tick that has emptied the queues looks again before it stops (LINGER_*): a job
+   * queued a moment after it was called, or an email still in its undo window, runs now and not at the next minute.
+   */
+  sleep?: (ms: number) => Promise<void>;
 }
+
+/** A tick with nothing left looks this many times more, this far apart: longer than orbit.wake_worker's 2 s between calls. */
+export const LINGER_LOOKS = 2;
+export const LINGER_MS = 1_500;
+/** A job due within this long is waited for (the undo window is 10 s). */
+export const LINGER_DUE_SEC = 30;
+/** Ticks at once: two called by queued jobs, and one more for the minute's own (orbit.worker_tick_start). */
+export const TICKS_WOKEN = 2;
+export const TICKS_MAX = 3;
 
 /**
  * The student-scoped kinds that still run for someone without a membership. Only clean-up that takes data away and
@@ -292,6 +307,7 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
   if (swept.length) s.swept = swept.length;
 
   let heavy = 0;
+  let looks = 0;
   const once = new Set<string>();
   const closed = new Set<QueueName>();
   outer: while (clock() < deadline) {
@@ -303,7 +319,7 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
       // hand messages back right away instead of waiting out their visibility timeout (their read_ct stays raised,
       // which is why attempts are counted from the runs that started)
       const handBack = async (rest: typeof batch) => {
-        for (const r of rest) await queue.setVt(q, r.msgId, 0);
+        await Promise.all(rest.map((r) => queue.setVt(q, r.msgId, 0)));
       };
       for (let i = 0; i < batch.length; i++) {
         const msg = batch[i]!;
@@ -341,9 +357,19 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
         s.processed++;
         s.byQueue[q] = (s.byQueue[q] ?? 0) + 1;
       }
+      looks = 0;
       continue outer;
     }
-    return s;
+    // a queue left for a fresh isolate would read as due for ever, so a tick that closed one stops here
+    if (!deps.sleep || closed.size || looks >= LINGER_LOOKS) return s;
+    const [next] = await db.sql<{
+      sec: number | null;
+    }>`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int) as sec`;
+    const due = next?.sec == null ? null : Number(next.sec) * 1000 + 50;
+    if (due === null) looks++;
+    const wait = due ?? LINGER_MS;
+    if (clock() + wait + DEFAULT_RESERVE_MS > deadline) return s;
+    await deps.sleep(wait);
   }
   if (clock() >= deadline) s.stoppedBy = 'budget';
   return s;
@@ -368,13 +394,19 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
     const started = clock();
     // the runs of this message that started before: failed ones, and ones still 'running' because the isolate died
     // under them (the sweep above closes those as errors later). A read that was handed back unrun left no row.
-    const [before] = await db.sql<{ n: number | string }>`
-      select (select count(*) from orbit.job_runs
-               where queue = ${q} and msg_id = ${msgId}::bigint and status = 'error')
-           + (select count(*) from orbit.job_runs
-               where queue = ${q} and msg_id = ${msgId}::bigint and status = 'running') as n`;
-    const attempt = Number(before?.n ?? 0) + 1;
+    // With it, in the same round trip: whether this work was done in the last 24 hours, and who the student is.
     const m = parse(message);
+    const [before] = await db.sql<{ n: number | string; done: boolean; here: boolean; member: boolean }>`
+      select (select count(*) from orbit.job_runs
+               where queue = ${q} and msg_id = ${msgId}::bigint and status in ('error', 'running')) as n,
+             (${m?.dedupeKey ?? null}::text is not null and exists (
+               select 1 from orbit.job_runs where dedupe_key = ${m?.dedupeKey ?? null}::text and status = 'ok'
+                  and finished_at > ${now()}::timestamptz - interval '24 hours')) as done,
+             exists (select 1 from orbit.users u
+                      where u.id = ${m?.userId ?? null}::uuid and u.deleted_at is null) as here,
+             exists (select 1 from orbit.memberships ms
+                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member`;
+    const attempt = Number(before?.n ?? 0) + 1;
     if (!m) {
       await db.sql`insert into orbit.job_runs (queue, msg_id, kind, status, attempt, error, finished_at, duration_ms)
         values (${q}, ${msgId}::bigint, 'invalid', 'error', ${attempt}::int, 'malformed message', ${now()}::timestamptz, 0)`;
@@ -390,32 +422,23 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
       return;
     }
 
-    if (m.dedupeKey) {
-      const dup =
-        await db.sql`select 1 from orbit.job_runs where dedupe_key = ${m.dedupeKey} and status = 'ok'
-        and finished_at > ${now()}::timestamptz - interval '24 hours' limit 1`;
-      if (dup.length) {
-        await queue.delete(q, msgId);
-        await record('skipped', 'duplicate');
-        s.skipped++;
-        return;
-      }
+    if (before?.done) {
+      await queue.delete(q, msgId);
+      await record('skipped', 'duplicate');
+      s.skipped++;
+      return;
     }
     if (m.userId) {
       // the student is still here, and a member: someone who has not paid (or whose payment was taken back) gets no
       // background work, whatever queued it (a cron, an older sign-in). Dropped as skipped, never retried or
       // dead-lettered; a job queued again once they are a member runs as usual (only 'ok' runs dedupe).
-      const [who] = await db.sql<{ member: boolean }>`
-        select exists (select 1 from orbit.memberships ms
-                        where ms.user_id = u.id and ms.revoked_at is null) as member
-          from orbit.users u where u.id = ${m.userId}::uuid and u.deleted_at is null`;
-      if (!who) {
+      if (!before?.here) {
         await queue.delete(q, msgId);
         await record('skipped', 'user_gone');
         s.skipped++;
         return;
       }
-      if (!who.member && !isOwnerId(deps.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
+      if (!before.member && !isOwnerId(deps.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
         await queue.delete(q, msgId);
         await record('skipped', 'not_member');
         s.skipped++;
@@ -504,6 +527,8 @@ export interface WorkerHttpDeps {
   db: Db | undefined;
   /** runs one tick (bound to the database and handlers) */
   tick: (db: Db) => Promise<TickSummary>;
+  /** hold the number of ticks running at once (orbit.worker_tick_start); off in tests */
+  limitTicks?: boolean;
   /** EdgeRuntime.waitUntil when available: answer at once and keep draining in the background */
   waitUntil?: (p: Promise<unknown>) => void;
   log?: Logger;
@@ -523,17 +548,35 @@ export function makeWorkerHandler(deps: WorkerHttpDeps): (req: Request) => Promi
         ]);
       if (!(await timingSafeEqual(req.headers.get('x-orbit-cron'), deps.cronSecret)))
         throw new HttpError(401, 'unauthorized', 'not the scheduler');
-      await req.body?.cancel();
+      const called = deps.limitTicks ? await req.json().catch(() => ({})) : undefined;
+      if (!called) await req.body?.cancel();
       const db = deps.db;
-      const run = deps.tick(db).then(async (summary) => {
-        await log.log({
-          fn: 'orbit-worker',
-          route: 'tick',
-          status: summary.stoppedBy,
-          duration_ms: Date.now() - started,
+      let slot: number | undefined;
+      if (called) {
+        const max = (called as { reason?: unknown }).reason === 'enqueue' ? TICKS_WOKEN : TICKS_MAX;
+        const [got] = await db.sql<{
+          id: number | string | null;
+        }>`select orbit.worker_tick_start(${max}::int) as id`;
+        // enough ticks are at work, and each looks again before it stops: they take the job
+        if (got?.id == null) return json(202, { started: false });
+        slot = Number(got.id);
+      }
+      const release = async () => {
+        if (slot !== undefined)
+          await db.sql`select orbit.worker_tick_end(${slot}::bigint)`.catch(() => undefined);
+      };
+      const run = deps
+        .tick(db)
+        .finally(release)
+        .then(async (summary) => {
+          await log.log({
+            fn: 'orbit-worker',
+            route: 'tick',
+            status: summary.stoppedBy,
+            duration_ms: Date.now() - started,
+          });
+          return summary;
         });
-        return summary;
-      });
       if (deps.waitUntil) {
         deps.waitUntil(run.catch(() => undefined));
         return json(202, { started: true });

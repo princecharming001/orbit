@@ -382,6 +382,63 @@ export function untrustedRule(tag: string, opts: { structured?: boolean } = {}):
   return opts.structured === false ? rule : `${rule} Output only the requested structure.`;
 }
 
+/** The answer could not be read as it was written: ask for it whole. */
+class NoStream extends Error {}
+
+/** The same request, its words handed over as they are written; the whole answer at the end, as `parse` gives it. */
+async function streamed<P extends Parameters<LlmClient['messages']['stream']>[0]>(
+  c: LlmClient,
+  params: P,
+  onText: (raw: string) => void,
+) {
+  // a client that only answers whole (a test's, an older one)
+  if (typeof c.messages.stream !== 'function') throw new NoStream();
+  reserveRequest();
+  const stream = c.messages.stream(params);
+  stream.on('text', (_delta, snapshot) => onText(snapshot));
+  try {
+    return await stream.finalMessage();
+  } catch (e) {
+    const { APIConnectionError, APIUserAbortError, APIError } = await loadSdk();
+    const answered = e instanceof APIError && !(e instanceof APIConnectionError) && e.status !== undefined;
+    if (answered || e instanceof APIUserAbortError) throw e;
+    throw new NoStream();
+  }
+}
+
+/** A draft as far as the model has written it. */
+export interface PartialDraft {
+  body?: string;
+  bodyShort?: string;
+}
+
+/**
+ * The text of one field of a JSON object that is still being written: what is there so far, with a half-written escape
+ * at its end left off. Undefined until the field has begun.
+ */
+export function partialField(raw: string, field: string): string | undefined {
+  const at = new RegExp(`"${field}"\\s*:\\s*"`).exec(raw);
+  if (!at) return undefined;
+  let out = '';
+  for (let i = at.index + at[0].length; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (ch === '"') return out;
+    if (ch !== '\\') {
+      out += ch;
+      continue;
+    }
+    const n = raw[++i];
+    if (n === undefined) return out;
+    if (n === 'u') {
+      const hex = raw.slice(i + 1, i + 5);
+      if (hex.length < 4) return out;
+      out += String.fromCharCode(Number.parseInt(hex, 16));
+      i += 4;
+    } else out += ({ n: '\n', t: '\t', r: '', b: '', f: '' } as Record<string, string>)[n] ?? n;
+  }
+  return out;
+}
+
 async function runParse<T extends z.ZodTypeAny>(
   feature: LlmFeature,
   system: string,
@@ -391,8 +448,8 @@ async function runParse<T extends z.ZodTypeAny>(
   maxTokens: number,
   /** `shared`: without a key of their own, the call may go through Orbit's shared access; `quiet`: a failure is not
    * shown in Settings (a background pass the student did not ask for); `model`: the model on the student's own key
-   * (Orbit's shared access only serves the chat model) */
-  opts: { shared?: SharedCall; quiet?: boolean; model?: string } = {},
+   * (Orbit's shared access only serves the chat model); `onText`: the raw answer so far, as it is written */
+  opts: { shared?: SharedCall; quiet?: boolean; model?: string; onText?: (raw: string) => void } = {},
 ): Promise<z.infer<T> | undefined> {
   // Another tab may have removed the key, turned this feature off or used up today's budget.
   await refreshPrefs();
@@ -421,14 +478,28 @@ async function runParse<T extends z.ZodTypeAny>(
     },
   };
   try {
-    reserveRequest();
-    const res = await c.messages.parse({
+    const params = {
       model: opts.model ?? MODEL,
       max_tokens: maxTokens,
       system: `${system}\n\n${untrustedRule(tag)}`,
-      messages: [{ role: 'user', content: buildUser(wrap) }],
+      messages: [{ role: 'user' as const, content: buildUser(wrap) }],
       output_config: { format, effort },
-    });
+    };
+    const whole = () => {
+      reserveRequest();
+      return c.messages.parse(params);
+    };
+    const res = opts.onText
+      ? await streamed(c, params, opts.onText).catch((e: unknown) => {
+          // a stream that never started, or broke on the way (a proxy that holds it back, a lost connection), is asked
+          // for once more in one piece; an answer from Claude itself (the key, a limit) is what it is
+          if (e instanceof NoStream) {
+            parseError = undefined;
+            return whole();
+          }
+          throw e;
+        })
+      : await whole();
     recordTokens(res.usage);
     if (res.stop_reason === 'refusal') throw new LlmError('refusal', 'Claude declined this request.');
     if (parseError !== undefined) throw parseError;
@@ -684,7 +755,12 @@ export async function llmNoteExtraction(
   };
 }
 
-export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promise<DraftOutput | undefined> {
+export async function llmDraft(
+  ctx: DraftContext,
+  template: DraftOutput,
+  /** the message so far, as it is written: for the screen only, never saved (it has not been checked) */
+  onText?: (d: PartialDraft) => void,
+): Promise<DraftOutput | undefined> {
   // the niche can set a longer first message than the kind's default (a professor email runs to 180 words)
   const playbook = draftPlaybookFor(ctx);
   const maxWords =
@@ -780,6 +856,12 @@ export async function llmDraft(ctx: DraftContext, template: DraftOutput): Promis
     schema,
     'high',
     2048,
+    onText
+      ? {
+          onText: (raw) =>
+            onText({ body: partialField(raw, 'body'), bodyShort: partialField(raw, 'body_short') }),
+        }
+      : {},
   );
   if (!r) return undefined;
   const body = plainPhrases(r.body.replace(/[—–]/g, ',').replace(/\s+,/g, ','));

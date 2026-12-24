@@ -14,7 +14,6 @@ import { generateBrief, recommendationsRefresh } from './brief';
 import { refreshColdPitches } from './coldPitch';
 import { recomputeEdges } from './graph';
 import { ingestEmails, ingestEvents, type RawEmail, type RawEvent } from './ingest';
-import { holdMaintenance } from './maintenance';
 import { learnStyle } from './style';
 
 export interface SyncProgress {
@@ -234,28 +233,20 @@ async function syncGoogleOnce(
   return { messages: total, events: ev.events, failed: failed.size, skipped: gaveUp.size };
 }
 
-export { maintenanceRunning, watchMaintenance } from './maintenance';
-
 export async function dailyMaintenance(user: User, now = new Date()): Promise<void> {
-  // marked as running before the first await, so a page that mounts with the app already knows to wait
-  const done = holdMaintenance();
-  try {
-    // the cards autopilot raised (an offer to send on its own, a breaker, tomorrow's batch, a plan's ask) are put away
-    await import('./today').then((m) => m.retireOldCards(user.id, now)).catch(() => undefined);
-    const today = now.toISOString().slice(0, 10);
-    const existing = await db.briefs
-      .where('userId')
-      .equals(user.id)
-      .filter((b) => b.kind === 'daily' && b.briefDate === today)
-      .first();
-    if (existing) {
-      // an update that changed who counts as a warm connector builds the stored pool again, once
-      if (!(await connectorPoolCurrent(user.id))) await recomputeAllStrengths(user.id, now);
-      return;
-    }
-    await recomputeAllStrengths(user.id, now);
-    await generateBrief(user, 'daily', now);
-  } finally {
-    done();
+  // the cards autopilot raised (an offer to send on its own, a breaker, tomorrow's batch, a plan's ask) are put away
+  await import('./today').then((m) => m.retireOldCards(user.id, now)).catch(() => undefined);
+  const today = now.toISOString().slice(0, 10);
+  const existing = await db.briefs
+    .where('userId')
+    .equals(user.id)
+    .filter((b) => b.kind === 'daily' && b.briefDate === today)
+    .first();
+  if (existing) {
+    // an update that changed who counts as a warm connector builds the stored pool again, once
+    if (!(await connectorPoolCurrent(user.id))) await recomputeAllStrengths(user.id, now);
+    return;
   }
+  await recomputeAllStrengths(user.id, now);
+  await generateBrief(user, 'daily', now);
 }

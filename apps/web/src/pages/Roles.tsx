@@ -34,6 +34,7 @@ import { RolePanel, RolePanelSkeleton } from '../components/roles/RolePanel';
 import { RolesCoverage } from '../components/roles/RolesCoverage';
 import { db } from '../db/schema';
 import { useFeature } from '../engine/features';
+import { whyFailed } from '../engine/instant';
 import { useRolePlaces } from '../engine/rolePlaces';
 import {
   actOnMatch,
@@ -161,7 +162,6 @@ function RolesBody({ user }: { user: User }) {
   const [place, setPlace] = useViewState<RolesPlace>(`roles:place:${userId}`, PLACE);
   const set = (part: Partial<RolesPlace>) => setPlace((p) => ({ ...p, ...part }));
   const [run] = useViewState<RolesRun>(RUN_KEY(userId), { phase: 'idle', run: 0 });
-  const [busy, setBusy] = useState<string>();
   const [online, setOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   );
@@ -521,7 +521,7 @@ function RolesBody({ user }: { user: User }) {
   const openedEstimate = !!opened && onlyEstimated(opened);
   useEffect(() => {
     if (!opened || !openedEstimate || run.phase === 'running' || !online) return;
-    const timer = setTimeout(() => void readClosely(user, opened), 1200);
+    const timer = setTimeout(() => void readClosely(user, opened), 300);
     return () => clearTimeout(timer);
     // by the role's id and whether it is read, not each render's object
   }, [openedId, openedEstimate, run.phase, online, user]);
@@ -574,27 +574,27 @@ function RolesBody({ user }: { user: User }) {
   };
 
   const act = async (m: RoleMatch, status: MatchStatus, reason?: DismissReason) => {
-    setBusy(m.id);
-    try {
-      const r = await actOnMatch(user, m, status, reason);
-      if (!r.ok) {
-        toast.push({ text: r.message, tone: 'bad' });
-        return;
-      }
-      if (status === 'saved' && m.status === 'new')
-        toast.push({ text: `Saved ${m.job.title} at ${m.job.companyName}.`, tone: 'good' });
-      if (status === 'applied') toast.push({ text: `Marked applied. It is in Applied.`, tone: 'good' });
-      if (status === 'dismissed')
-        toast.push({
-          text: `${m.job.title} at ${m.job.companyName} is hidden.`,
-          action: {
-            label: 'Undo',
-            onClick: () => void actOnMatch(user, { ...m, status: 'dismissed' }, 'new'),
-          },
-        });
-    } finally {
-      setBusy(undefined);
-    }
+    // the row and the words change on the press; a refusal puts the row back (actOnMatch) and takes the toast's place
+    const about = `role:${m.id}`;
+    if (status === 'saved' && m.status === 'new')
+      toast.push({ text: `Saved ${m.job.title} at ${m.job.companyName}.`, tone: 'good', about });
+    if (status === 'applied') toast.push({ text: `Marked applied. It is in Applied.`, tone: 'good', about });
+    if (status === 'dismissed')
+      toast.push({
+        text: `${m.job.title} at ${m.job.companyName} is hidden.`,
+        about,
+        action: { label: 'Undo', onClick: () => void act({ ...m, status: 'dismissed' }, 'new') },
+      });
+    const r = await actOnMatch(user, m, status, reason).catch((e: unknown) => ({
+      ok: false as const,
+      message: whyFailed(e),
+    }));
+    if (!r.ok)
+      toast.push({
+        text: `${m.job.title} at ${m.job.companyName} did not change. ${r.message}`,
+        tone: 'bad',
+        about,
+      });
   };
   const toggleSave = (m: RoleMatch) => void act(m, m.status === 'new' ? 'saved' : 'new');
   const dismiss = (m: RoleMatch, reason: DismissReason) => {
@@ -734,7 +734,6 @@ function RolesBody({ user }: { user: User }) {
       intros={intros}
       active={opened?.id ?? place.active}
       stretch={stretchIds}
-      busy={busy}
       onActive={(id) => {
         const m = listed.find((r) => r.id === id);
         if (wide && m) open(m);
@@ -840,7 +839,7 @@ function RolesBody({ user }: { user: User }) {
             onOpen={open}
             onWatch={(n, on) => void watch(n, on)}
             onWayIn={companyWayIn}
-            busy={working.busy?.startsWith('co:') ? working.busy.slice(3) : undefined}
+            isBusy={(key) => working.isBusy(`co:${key}`)}
           />
         ) : (
           <EmptyState title="No companies yet" body="Companies show here as roles are read." />

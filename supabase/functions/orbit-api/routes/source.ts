@@ -11,9 +11,16 @@
  *   POST /source/email {recommendationId} | {personId}                → {email?, emailConfidence?, emailStatus}
  *        one person's address looked up on demand (plan 35 C3): a search no longer pays for everyone's. Answers
  *        within EMAIL_LOOKUP_DEADLINE_MS, under the browser's own wait: 'could not check' when the providers are slow
+ *   POST /actions/result {jobId}  → {status: 'pending'} | {status: 'done', result} | {status: 'failed', error}
+ *
+ * `background: true` on /source/search and /source/connect (and /warmups/go): answered at once with `pending: true` and
+ * a `jobId`, the slow part runs behind the answer, and /actions/result gives what the route would have answered. A
+ * Connect that Orbit itself can refuse (do not contact, already asked, a limit) is answered as without it.
  */
 import type { SourceConnectRequest, SourceSearchRequest } from '@orbit/core/server/api';
-import type { MessageKind } from '@orbit/core/types';
+import { GOAL_KINDS, type MessageKind } from '@orbit/core/types';
+import { actionResult, startAction } from '../../_shared/actions.ts';
+import { behindOf } from '../../_shared/behind.ts';
 import { badRequest, json } from '../../_shared/http.ts';
 import { connectSourced } from '../../_shared/sourcing/connect.ts';
 import {
@@ -23,7 +30,7 @@ import {
 } from '../../_shared/sourcing/ondemand.ts';
 import { addSourced, runSourcing } from '../../_shared/sourcing/run.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid, UUID } from './body.ts';
+import { body, optUuid, UUID, uuid } from './body.ts';
 
 const list = (v: unknown, key: string): string[] | undefined => {
   if (v === undefined) return undefined;
@@ -91,7 +98,14 @@ async function search(ctx: Ctx): Promise<Response> {
     criteria: criteriaOf(b.criteria),
     peopleOnly: b.peopleOnly === true ? true : undefined,
   };
-  return json(200, await runSourcing(ctx.services(), ctx.userId!, req));
+  const s = ctx.services();
+  const behind = b.background === true ? behindOf(ctx.waitUntil) : undefined;
+  if (!behind) return json(200, await runSourcing(s, ctx.userId!, req));
+  if (!GOAL_KINDS.includes(req.purpose)) throw badRequest('unknown purpose');
+  const jobId = await startAction(s, ctx.userId!, 'search', { ...req }, behind, (id) =>
+    runSourcing(s, ctx.userId!, req, id),
+  );
+  return json(200, { batchId: jobId, results: [], unconfigured: [], relaxed: [], pending: true, jobId });
 }
 
 async function add(ctx: Ctx): Promise<Response> {
@@ -99,7 +113,10 @@ async function add(ctx: Ctx): Promise<Response> {
   // an older client may still send `pipeline`: it is checked for shape and ignored, since a save always opens a card
   if (b.pipeline !== undefined && typeof b.pipeline !== 'boolean')
     throw badRequest('pipeline must be true or false');
-  return json(200, await addSourced(ctx.services(), ctx.userId!, b.recommendationIds));
+  return json(
+    200,
+    await addSourced(ctx.services(), ctx.userId!, b.recommendationIds, behindOf(ctx.waitUntil)),
+  );
 }
 
 async function connect(ctx: Ctx): Promise<Response> {
@@ -111,11 +128,18 @@ async function connect(ctx: Ctx): Promise<Response> {
   if (keep && !personId) throw badRequest('keep goes with personId');
   return json(
     200,
-    await connectSourced(ctx.services(), ctx.userId!, {
-      recommendationId,
-      personId,
-      ...(keep ? { keep } : {}),
-    }),
+    await connectSourced(
+      ctx.services(),
+      ctx.userId!,
+      {
+        recommendationId,
+        personId,
+        ...(keep ? { keep } : {}),
+        // past the safe number of requests, chosen on this press
+        ...(b.pastSafe === true ? { pastSafe: true } : {}),
+      },
+      b.background === true ? behindOf(ctx.waitUntil) : undefined,
+    ),
   );
 }
 
@@ -130,6 +154,11 @@ function keptNote(v: unknown): SourceConnectRequest['keep'] {
   if (typeof k.kind !== 'string' || !/^[a-z_]{2,40}$/.test(k.kind))
     throw badRequest('keep.kind is a message kind');
   return { draftId: k.draftId, body: k.body, kind: k.kind as MessageKind };
+}
+
+/** POST /actions/result {jobId}: how something asked for with `background: true` went (actions.ts). */
+async function result(ctx: Ctx): Promise<Response> {
+  return json(200, await actionResult(ctx.db, ctx.userId!, uuid(await body(ctx), 'jobId')));
 }
 
 async function email(ctx: Ctx): Promise<Response> {
@@ -153,4 +182,5 @@ export const sourceRoutes: Record<string, Route> = {
   '/source/add': { method: 'POST', auth: true, run: add },
   '/source/connect': { method: 'POST', auth: true, run: connect },
   '/source/email': { method: 'POST', auth: true, run: email },
+  '/actions/result': { method: 'POST', auth: true, run: result },
 };

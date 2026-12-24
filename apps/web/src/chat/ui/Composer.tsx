@@ -8,6 +8,7 @@ import {
   NotebookPen,
   Plus,
   Square,
+  SquareSlash,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -25,6 +26,8 @@ import { cx } from '../../ui';
 import { type AttachKind, TYPED_KINDS, typedFile, typedSaid } from '../agent/attachFile';
 import { PLAIN_NOTE } from '../agent/mode';
 import { prewarmChat } from '../agent/prewarm';
+import { matchSlash, parseSlash, type SlashCommand } from '../commands';
+import { COMMAND_LOOK, CommandMenu, commandRowId } from './CommandMenu';
 import { readComposerDraft, writeComposerDraft } from './composerDraft';
 import { ModeIcon } from './modeIcons';
 import {
@@ -82,6 +85,19 @@ function fitAbove(el: HTMLElement | null) {
   el.style.maxHeight = `${Math.max(140, Math.floor(room))}px`;
 }
 
+/** a slash and letters and nothing after them: a command's name being typed */
+const TYPING_NAME = /^\/[a-z]*$/i;
+/** the same, with words after it */
+const NAME_FIRST = /^\/[a-z]*(?!\S)/i;
+
+/**
+ * The command at the start of the text with the space after it ("/email "): the part the box shows as a fixed token.
+ * Empty for any other text, and while the name is still being typed.
+ */
+function commandPrefix(text: string): string {
+  return parseSlash(text) ? (/^\/[a-z]+\s/i.exec(text)?.[0] ?? '') : '';
+}
+
 export function Composer({
   onSend,
   onStop,
@@ -115,10 +131,30 @@ export function Composer({
   needsNetwork?: boolean;
 }) {
   const [text, setTextState] = useState(() => readComposerDraft(draftKey));
+  // The list of commands. By itself it opens on a name being typed; 'asked' is the "+" menu's row, which opens it in
+  // front of words already in the box; 'closed' is Escape or a click elsewhere.
+  const [commands, setCommands] = useState<'asked' | 'closed' | undefined>();
+  const [active, setActive] = useState(0);
   // every change is kept as it is made, so a reload, a crash or a closed lid loses nothing typed
   const setText = (next: string) => {
     setTextState(next);
     writeComposerDraft(draftKey, next);
+    setActive(0);
+    // either choice lasts for the name it was made on
+    const same = commands === 'closed' ? TYPING_NAME : NAME_FIRST;
+    if (!same.test(next) || commandPrefix(next)) setCommands(undefined);
+  };
+  // The command's own text is never swapped for a token in the middle of a composition (an accent, or a Japanese or
+  // Chinese word): that would break the word off. What was the token when it began stays the token until it ends.
+  const [heldPrefix, setHeldPrefix] = useState<string | undefined>();
+  const prefix = heldPrefix !== undefined && text.startsWith(heldPrefix) ? heldPrefix : commandPrefix(text);
+  const command = prefix ? parseSlash(text)?.command : undefined;
+  // where the caret goes once the box shows the new text, counted in the whole text
+  const caret = useRef<number | undefined>(undefined);
+  const place = (next: string, at: number) => {
+    if (next === text) return ref.current?.setSelectionRange(at, at);
+    caret.current = at;
+    setText(next);
   };
   // another chat opened in the same composer: each keeps its own unsent words
   const shownKey = useRef(draftKey);
@@ -136,6 +172,7 @@ export function Composer({
   const [listening, setListening] = useState(false);
   const [canDictate] = useState(() => !!speechApi());
   const ref = useRef<HTMLTextAreaElement>(null);
+  const tokenRef = useRef<HTMLSpanElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const pendingKind = useRef<AttachKind>('note');
   // the box for a note or an email typed or pasted (the "+" menu): open while text is being written
@@ -161,13 +198,34 @@ export function Composer({
       window.removeEventListener('resize', fit);
     };
   }, [menu]);
-  // grows with the message up to a few lines, then scrolls inside
-  useLayoutEffect(() => {
+  // the token sits on the first line, so it scrolls away with it
+  const followScroll = () => {
+    if (ref.current && tokenRef.current)
+      tokenRef.current.style.transform = `translateY(${-ref.current.scrollTop}px)`;
+  };
+  // the first line starts where the token ends; the box grows with the message up to a few lines, then scrolls inside
+  const fit = useRef(() => {});
+  fit.current = () => {
     const el = ref.current;
     if (!el) return;
+    const token = tokenRef.current;
+    el.style.textIndent = token ? `${token.getBoundingClientRect().width}px` : '';
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+    followScroll();
+  };
+  useLayoutEffect(() => {
+    fit.current();
+    const at = caret.current;
+    caret.current = undefined;
+    if (at === undefined) return;
+    const shown = Math.max(0, at - prefix.length);
+    ref.current?.setSelectionRange(shown, shown);
+  }, [text, prefix]);
+  // the token is another width once the page's own font is in
+  useEffect(() => {
+    if (prefix) void document.fonts?.ready.then(() => fit.current());
+  }, [prefix]);
   useEffect(() => {
     if (autoFocus) ref.current?.focus({ preventScroll: true });
   }, [autoFocus]);
@@ -186,16 +244,81 @@ export function Composer({
     };
   }, [menu]);
   useEffect(() => () => recog.current?.stop(), []);
-  const send = () => {
-    const t = text.trim();
+  const typingName = !prefix && TYPING_NAME.test(text);
+  const fits =
+    !prefix && (typingName || commands === 'asked') ? matchSlash(/^\/[a-z]*/i.exec(text)?.[0] ?? '-') : [];
+  const listOpen = fits.length > 0 && commands !== 'closed' && !menu;
+  const listId = `${menuId}-commands`;
+  useEffect(() => {
+    if (!listOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setCommands('closed');
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [listOpen]);
+  // a command that needs words waits for them
+  const ready = (t: string) => {
+    const slash = parseSlash(t);
+    return !!t && !(slash?.command.needsArgs && !slash.args);
+  };
+  const send = (what = text) => {
+    const t = what.trim();
     // offline: the message stays in the box (and is kept), instead of failing with an error after it is gone
-    if (!t || running || waiting) return;
+    if (!ready(t) || running || waiting) return;
     recog.current?.stop();
     setText('');
     onSend(t);
   };
+  const pickCommand = (c: SlashCommand) => {
+    const name = `/${c.name} `;
+    setCommands(undefined);
+    ref.current?.focus({ preventScroll: true });
+    // the words that were in the box before the list was opened from the "+" menu are the command's words
+    place(name + text.replace(/^\/[a-z]*\s*/i, ''), name.length);
+    if (!c.needsArgs) send(name);
+  };
+  /** the "+" menu's row: a slash at the start, in front of any words already there */
+  const askCommands = () => {
+    setMenu(undefined);
+    ref.current?.focus({ preventScroll: true });
+    const words = prefix ? text.slice(prefix.length) : text.replace(/^\/\s+/, '');
+    if (!typingName || !matchSlash(text).length) place(words ? `/ ${words}` : '/', 1);
+    // last: writing the text puts the list back to opening by itself
+    setCommands('asked');
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // Safari ends a composition before its Enter arrives, and marks that Enter with 229
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    // the list takes its keys before the box does
+    if (listOpen) {
+      const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      if (step) {
+        e.preventDefault();
+        setActive((active + step + fits.length) % fits.length);
+        return;
+      }
+      if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+        e.preventDefault();
+        pickCommand(fits[active] ?? fits[0]!);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setCommands('closed');
+        return;
+      }
+    }
+    const { selectionStart, selectionEnd } = e.currentTarget;
+    if (prefix && e.key === 'Backspace' && selectionStart === 0 && selectionEnd === 0) {
+      // the space after the name goes, as it would in plain text: the name is typed text again
+      e.preventDefault();
+      setCommands(undefined);
+      place(prefix.slice(0, -1) + text.slice(prefix.length), prefix.length - 1);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       send();
     }
@@ -323,23 +446,63 @@ export function Composer({
           </div>
         </div>
       )}
-      <textarea
-        id={`${menuId}-input`}
-        ref={ref}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          prewarmChat();
-        }}
-        onFocus={() => prewarmChat()}
-        onKeyDown={onKeyDown}
-        rows={1}
-        placeholder="Message Orbit"
-        className="block w-full resize-none bg-transparent border-0 outline-none text-[16px] leading-[1.5] placeholder:text-ink-3 px-1 py-1 max-h-[200px] overflow-y-auto scroll-thin"
-        data-testid="composer-input"
-        aria-label="Message Orbit"
-        enterKeyHint="send"
-      />
+      {listOpen && (
+        <CommandMenu id={listId} commands={fits} active={active} onActive={setActive} onPick={pickCommand} />
+      )}
+      <div className="relative">
+        {prefix && (
+          // the box cuts its text at its own edges, so the token is cut at the same ones
+          <div className="absolute inset-0 overflow-hidden pointer-events-none">
+            <span
+              ref={tokenRef}
+              className="absolute left-1 top-1 whitespace-pre text-[16px] leading-[1.5]"
+              id={`${menuId}-command`}
+            >
+              <span className={COMMAND_LOOK} data-testid="command-token">
+                {prefix.slice(0, -1)}
+              </span>{' '}
+            </span>
+          </div>
+        )}
+        <textarea
+          id={`${menuId}-input`}
+          ref={ref}
+          value={text.slice(prefix.length)}
+          onChange={(e) => {
+            const typed = e.target.value;
+            // a whole command pasted or filled in after the token takes its place: the name is never there twice
+            const next = prefix && parseSlash(typed) ? typed : prefix + typed;
+            const at = next.length - typed.length + e.target.selectionStart;
+            // the caret only needs putting back when the box is about to show something other than what was typed
+            const swapped = next !== prefix + typed || commandPrefix(next) !== prefix;
+            if (heldPrefix === undefined && swapped) place(next, at);
+            else setText(next);
+            prewarmChat();
+          }}
+          onCompositionStart={() => setHeldPrefix(prefix)}
+          onCompositionEnd={(e) => {
+            setHeldPrefix(undefined);
+            if (commandPrefix(text) !== prefix)
+              caret.current = prefix.length + e.currentTarget.selectionStart;
+          }}
+          onScroll={followScroll}
+          onFocus={() => prewarmChat()}
+          onKeyDown={onKeyDown}
+          rows={1}
+          placeholder={command?.argHint ?? 'Message Orbit'}
+          className={cx(
+            'block w-full resize-none bg-transparent border-0 outline-none text-[16px] leading-[1.5] placeholder:text-ink-3 px-1 py-1 max-h-[200px] overflow-y-auto scroll-thin',
+            typingName && matchSlash(text).length > 0 && COMMAND_LOOK,
+          )}
+          data-testid="composer-input"
+          aria-label="Message Orbit"
+          aria-describedby={prefix ? `${menuId}-command` : undefined}
+          aria-autocomplete="list"
+          aria-controls={listOpen ? listId : undefined}
+          aria-activedescendant={listOpen ? commandRowId(listId, (fits[active] ?? fits[0]!).name) : undefined}
+          enterKeyHint="send"
+        />
+      </div>
       <div className="mt-2 flex items-center gap-2 relative">
         <button
           type="button"
@@ -390,6 +553,15 @@ export function Composer({
                 <Icon size={16} className="text-ink-3" aria-hidden /> {label}
               </button>
             ))}
+            <button
+              role="menuitem"
+              type="button"
+              className="w-full h-11 sm:h-10 px-2.5 rounded-[6px] flex items-center gap-2.5 text-[14px] hover:bg-canvas-2 focus-visible:outline-none focus-visible:bg-accent-soft"
+              onClick={askCommands}
+              data-testid="attach-commands"
+            >
+              <SquareSlash size={16} className="text-ink-3" aria-hidden /> Commands
+            </button>
           </div>
         )}
         {menu === 'mode' && (
@@ -453,10 +625,10 @@ export function Composer({
           </div>
         )}
         <span className="ml-auto flex items-center gap-1.5">
-          {text.trim() && !running && (
+          {ready(text.trim()) && !running && (
             <button
               type="button"
-              onClick={send}
+              onClick={() => send()}
               disabled={waiting}
               title={waiting ? OFFLINE_HINT : undefined}
               className="w-11 h-11 sm:w-10 sm:h-10 rounded-full bg-ink text-white inline-flex items-center justify-center hover:bg-[#262626] transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 fade-up disabled:bg-[#c9c7c2] disabled:cursor-not-allowed disabled:active:scale-100"

@@ -254,7 +254,7 @@ export function ResumeProfileOffer({ userId }: { userId: string }) {
         <Button
           size="sm"
           variant="primary"
-          loading={working.busy === 'accept'}
+          loading={working.isBusy('accept')}
           onClick={() =>
             working.run('accept', 'Updating your profile…', async () => {
               await acceptResumeProposal(userId);

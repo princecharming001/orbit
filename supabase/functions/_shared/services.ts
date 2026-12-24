@@ -6,6 +6,7 @@
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
+import type { Behind } from './behind.ts';
 import { batchFlagOn, type Claude, makeClaude } from './claude.ts';
 import type { Db } from './db.ts';
 import { type GoogleConfig, googleTokenSource, type TokenSource } from './google.ts';
@@ -23,6 +24,7 @@ import { createVillage, type Village } from './providers/village';
 import { type Queue, sqlQueue } from './queue.ts';
 import type { WebSource } from './research/web';
 import { switchGate } from './switches.ts';
+import { timedFetch } from './timedFetch.ts';
 import { sqlVault } from './vault.ts';
 
 export interface AgentEnv {
@@ -246,9 +248,15 @@ export function googleConfigOf(
 const tokenSources = new WeakMap<object, TokenSource>();
 const villages = new WeakMap<object, Village>();
 
-export function makeServices(cfg: AgentConfig, base: { db: Db; now?: () => Date; queue?: Queue }): Services {
+/** The most any outside call without a limit of its own may take, in a request or a job. */
+const OUTSIDE_CALL_MS = 25_000;
+
+export function makeServices(
+  cfg: AgentConfig,
+  base: { db: Db; now?: () => Date; queue?: Queue; behind?: Behind },
+): Services {
   const now = base.now ?? (() => new Date());
-  const doFetch = cfg.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
+  const doFetch = timedFetch(cfg.fetch ?? ((...a) => fetch(...a)), OUTSIDE_CALL_MS);
   const p = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
   // each paid provider answers budget_exceeded (reason 'off') while its switch is off (switches.ts, plan 34 A5)
   const gate = (name: Parameters<typeof switchGate>[1]) => switchGate(base.db, name);
@@ -276,6 +284,7 @@ export function makeServices(cfg: AgentConfig, base: { db: Db; now?: () => Date;
       client: cfg.anthropic,
       enabled: gate('anthropic'),
       batch: env.claudeBatch !== undefined && batchFlagOn(env.claudeBatch),
+      behind: base.behind,
     }),
     exa: createExa({ ...p, apiKey: env.exaKey, gate: gate('exa') }),
     unipile: createUnipileResearch({

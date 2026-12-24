@@ -21,6 +21,8 @@ import type {
   MemoryItem,
   MemoryKind,
   OptionalSource,
+  OutreachSplitRequest,
+  OutreachSplitResponse,
   ProposedGoal,
   ReplyClass,
   ReplyItem,
@@ -205,6 +207,14 @@ export interface FakeState {
   /** dossiers asked for that become ready on the next /research/get */
   researchQueue: Map<string, Dossier>;
   sourced: SourcedCandidate[];
+  /** how many more messages /drafts/compose writes before it answers 429 (unset: no limit) */
+  composeLeft?: number;
+  /** who writes an outreach message ('template': the model's budget is used up) */
+  composeBy?: ServerDraft['generatedBy'];
+  /** an email approved to go now is held as a draft for this reason, as the server's sendDraft does */
+  emailHeld?: string;
+  /** how /outreach/split sorts people, or the code it refuses with (unset: 502 upstream) */
+  split?: ((ask: OutreachSplitRequest) => OutreachSplitResponse) | 'budget_exceeded' | 'unconfigured';
   /** who each sourced candidate became when it was saved (by /source/add or /source/connect), by recommendation id */
   savedSourced: Map<string, { id: string; displayName: string; chatId: string }>;
   /** every POST /source/search body, in order, for tests that check what a search asked */
@@ -2007,6 +2017,8 @@ export function createFakeOrbitApi(
           else Object.assign(d, { status: 'sent', sendAt: now, sentAt: now, error: null });
           return json(200, { draft: d });
         }
+        if (state.emailHeld && typeof body.sendAt !== 'string')
+          Object.assign(d, { status: 'draft', error: state.emailHeld });
         return json(200, { draft: d });
       }
       case '/drafts/cancel':
@@ -2027,11 +2039,24 @@ export function createFakeOrbitApi(
         return json(200, { draft: d });
       }
       case '/drafts/compose': {
+        // the day's writing used up, as the server's own limit answers
+        if (state.composeLeft !== undefined && state.composeLeft-- <= 0)
+          return error(429, 'rate_limited', 'writing limit reached');
         const id = uuid();
         const d = draftRow(id, String(body.personId), body.channel as 'gmail', 'Hi there.', clock);
+        // an outreach is a first message, written by the model until a test says it ran out
+        if (body.outreach) Object.assign(d, { kind: body.kind, generatedBy: state.composeBy ?? 'llm' });
         state.drafts.set(id, d);
         return json(200, { draft: d });
       }
+      case '/outreach/split':
+        if (typeof state.split === 'function')
+          return json(200, state.split(body as unknown as OutreachSplitRequest));
+        return state.split === 'budget_exceeded'
+          ? error(429, state.split, 'The AI allowance is used up for now.')
+          : state.split
+            ? error(503, state.split, 'Claude is not set up on this server')
+            : error(502, 'upstream', 'These people could not be sorted right now.');
       case '/calendar/slots':
         return json(200, {
           tz: 'America/New_York',

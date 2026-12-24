@@ -195,6 +195,82 @@ async function runningFor(db: Db, userId: string, personId: string): Promise<str
 }
 
 /**
+ * Everything Orbit can refuse a warm-up for by itself, before LinkedIn is asked anything. The reads are made at once;
+ * the refusals keep their order.
+ */
+async function checkWarmup(
+  db: Db,
+  userId: string,
+  personId: string,
+  opts: { needsRequest?: boolean },
+): Promise<
+  | {
+      ok: true;
+      u: Awaited<ReturnType<typeof loadUserRow>>;
+      person: Awaited<ReturnType<typeof loadPerson>>;
+      accountId: string;
+      activityMark: LinkedinActivityMark | null;
+      needsRequest: boolean;
+      identifier: string;
+    }
+  | { ok: false; reason: WarmUpRefusal; run?: Awaited<ReturnType<typeof loadWarmupRun>> }
+> {
+  const [u, acct, person, [state], running] = await Promise.all([
+    loadUserRow(db, userId),
+    ownLinkedin(db, userId),
+    // someone the browser added a moment ago may not have reached the server yet (and someone else's person is
+    // simply not there): the sheet says to try again, and nothing is read
+    loadPerson(db, userId, personId).catch((e) => {
+      if (e instanceof HttpError && e.status === 404) return undefined;
+      throw e;
+    }),
+    db.sql<{ pitch: boolean; connected: boolean; activity: LinkedinActivityMark | null }>`
+      select coalesce(cold_pitch ->> 'verdict' = 'pitch', false) as pitch,
+             (linkedin_connected_on is not null) as connected, linkedin_activity as activity
+        from orbit.people where id = ${personId}::uuid and user_id = ${userId}::uuid`,
+    runningFor(db, userId, personId),
+  ]);
+  if (!AUTO_WARMUP_ENABLED || u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
+  const noAccount = accountRefusal(acct);
+  if (noAccount) return { ok: false, reason: noAccount };
+  if (!person) return { ok: false, reason: 'unknown_person' };
+  if (person.is_self || person.do_not_contact || person.hidden_at) return { ok: false, reason: 'blocked' };
+  // someone who reads as pitching the student gets no request from Orbit, so no warm-up either
+  if (state?.pitch) return { ok: false, reason: 'blocked' };
+  const identifier = person.linkedin_member_id ?? person.linkedin_slug ?? undefined;
+  if (!identifier) return { ok: false, reason: 'no_profile' };
+  if (running) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, running) };
+  return {
+    ok: true,
+    u,
+    person,
+    accountId: acct!.accountId!,
+    activityMark: state?.activity ?? null,
+    // a connection needs no request, whatever the browser thought
+    needsRequest: state?.connected ? false : opts.needsRequest !== false,
+    identifier,
+  };
+}
+
+/**
+ * The answer to a press of Warm up when Orbit can give it without LinkedIn: the run already under way, or why there is
+ * none. Undefined when the plan has to be made (goWarmup), which reads LinkedIn.
+ */
+export async function warmupAtOnce(
+  s: Services,
+  userId: string,
+  personId: string,
+  opts: { note?: string | null; followUp?: string | null; needsRequest?: boolean },
+): Promise<WarmUpStartResult | undefined> {
+  // words that are too long are refused before anything is read or started
+  wordsOf(opts);
+  const c = await checkWarmup(s.db, userId, personId, opts);
+  if (c.ok) return warmupClient(s).configured ? undefined : { ok: false, reason: 'unconfigured' };
+  if (c.reason === 'running') return c.run ? { ok: true, run: c.run, already: true } : undefined;
+  return c;
+}
+
+/**
  * The plan for one person, before anything runs: their recent posts are read once, one is picked, the comment is
  * drafted. A preview made in the last six hours is shown again as it was, so opening the sheet twice costs LinkedIn
  * one read, not two.
@@ -210,41 +286,26 @@ export async function previewWarmup(
 ): Promise<WarmUpPreviewResult> {
   const db = s.db;
   const now = s.now();
-  const u = await loadUserRow(db, userId);
-  if (!AUTO_WARMUP_ENABLED || u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
-  const acct = await ownLinkedin(db, userId);
-  const noAccount = accountRefusal(acct);
-  if (noAccount) return { ok: false, reason: noAccount };
-  const accountId = acct!.accountId!;
-  // someone the browser added a moment ago may not have reached the server yet (and someone else's person is
-  // simply not there): the sheet says to try again, and nothing is read
-  const person = await loadPerson(db, userId, personId).catch((e) => {
-    if (e instanceof HttpError && e.status === 404) return undefined;
-    throw e;
-  });
-  if (!person) return { ok: false, reason: 'unknown_person' };
-  if (person.is_self || person.do_not_contact || person.hidden_at) return { ok: false, reason: 'blocked' };
-  // someone who reads as pitching the student gets no request from Orbit, so no warm-up either
-  const [state] = await db.sql<{ pitch: boolean; connected: boolean; activity: LinkedinActivityMark | null }>`
-    select coalesce(cold_pitch ->> 'verdict' = 'pitch', false) as pitch,
-           (linkedin_connected_on is not null) as connected, linkedin_activity as activity
-      from orbit.people where id = ${personId}::uuid and user_id = ${userId}::uuid`;
-  if (state?.pitch) return { ok: false, reason: 'blocked' };
-  // a connection needs no request, whatever the browser thought
-  const needsRequest = state?.connected ? false : opts.needsRequest !== false;
+  const c = await checkWarmup(db, userId, personId, opts);
+  if (!c.ok) return c;
+  const { u, person, accountId, activityMark, needsRequest, identifier } = c;
   const slug = person.linkedin_slug ?? undefined;
-  const identifier = person.linkedin_member_id ?? slug;
-  if (!identifier) return { ok: false, reason: 'no_profile' };
-  const running = await runningFor(db, userId, personId);
-  if (running) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, running) };
   const tz = validZone(u.timezone) ?? DEFAULT_ZONE;
 
-  const [kept] = await db.sql<WarmupRow>`
-    select * from orbit.warmups
-     where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'preview'
-       and linkedin_account = ${accountId}
-       and created_at > ${new Date(now.getTime() - PREVIEW_REUSE_MS)}::timestamptz
-     order by created_at desc limit 1`;
+  const [[kept], [reads]] = await Promise.all([
+    db.sql<WarmupRow>`
+      select * from orbit.warmups
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'preview'
+         and linkedin_account = ${accountId}
+         and created_at > ${new Date(now.getTime() - PREVIEW_REUSE_MS)}::timestamptz
+       order by created_at desc limit 1`,
+    // a plan reads LinkedIn: a student gets so many new ones a day (the day LinkedIn calls are counted by: the
+    // database's own, in UTC, as public.orbit_linkedin_calls_add writes it)
+    db.sql<{ n: number }>`
+      select coalesce(sum(made), 0)::int as n from orbit.linkedin_calls_daily
+       where day = (now() at time zone 'utc')::date and linkedin_account = ${accountId}
+         and caller = 'warmup' and kind = 'posts'`,
+  ]);
   if (kept) {
     if (needsRequest !== (kept.needs_request !== false)) {
       await db.sql`update orbit.warmups set needs_request = ${needsRequest} where id = ${kept.id}::uuid`;
@@ -255,12 +316,6 @@ export async function previewWarmup(
 
   const engage = warmupClient(s);
   if (!engage.configured) return { ok: false, reason: 'unconfigured' };
-  // a plan reads LinkedIn: a student gets so many new ones a day (the day LinkedIn calls are counted by: the
-  // database's own, in UTC, as public.orbit_linkedin_calls_add writes it)
-  const [reads] = await db.sql<{ n: number }>`
-    select coalesce(sum(made), 0)::int as n from orbit.linkedin_calls_daily
-     where day = (now() at time zone 'utc')::date and linkedin_account = ${accountId}
-       and caller = 'warmup' and kind = 'posts'`;
   if (Number(reads?.n ?? 0) >= WARMUP_AUTO_CAPS.previewsPerDay) return { ok: false, reason: 'busy' };
   let memberId = person.linkedin_member_id ?? undefined;
   if (!memberId) {
@@ -274,8 +329,10 @@ export async function previewWarmup(
     if (!verdict.ok && verdict.cap === PROFILE_VIEWS_CAP) return { ok: false, reason: 'busy' };
     const p = await engage.profile(accountId, identifier, { visible: false });
     if (!p.ok) return { ok: false, reason: refusalOf(p) };
-    await countCall(db, accountId, 'profile');
-    await recordUsage(db, { userId, provider: 'unipile', operation: 'profile_view', units: 1, costUsd: 0 });
+    await Promise.all([
+      countCall(db, accountId, 'profile'),
+      recordUsage(db, { userId, provider: 'unipile', operation: 'profile_view', units: 1, costUsd: 0 }),
+    ]);
     memberId = p.value.memberId;
     if (!memberId) return { ok: false, reason: 'no_profile' };
     await db.sql`
@@ -287,7 +344,7 @@ export async function previewWarmup(
   // Is a warm-up worth it (core warmup/activity.ts)? Only for someone active on LinkedIn. A verdict from the last two
   // weeks that says they are not is believed, and their posts are not read again; otherwise this one read of their
   // posts, which also finds the post to like, decides, and the verdict is kept on the person.
-  const known = activityMarkFresh(state?.activity, now) ? state!.activity!.verdict : undefined;
+  const known = activityMarkFresh(activityMark, now) ? activityMark!.verdict : undefined;
   let activity: 'active' | 'quiet' | 'unknown';
   let candidates: ReturnType<typeof warmUpPostCandidates> = [];
   if (known === 'quiet') activity = 'quiet';
@@ -414,21 +471,23 @@ export async function startWarmup(
       needsRequest: input.needsRequest,
     });
   }
-  const u = await loadUserRow(db, userId);
+  const [u, acct, [p], running] = await Promise.all([
+    loadUserRow(db, userId),
+    ownLinkedin(db, userId),
+    db.sql<{ gone: boolean; connected: boolean }>`
+      select (deleted_at is not null or merged_into is not null or hidden_at is not null or do_not_contact or is_self
+              or coalesce(cold_pitch ->> 'verdict' = 'pitch', false)) as gone,
+             (linkedin_connected_on is not null) as connected
+        from orbit.people where id = ${row.person_id}::uuid and user_id = ${userId}::uuid`,
+    runningFor(db, userId, row.person_id),
+  ]);
   if (!AUTO_WARMUP_ENABLED || u.settings.warmup_auto === false) return { ok: false, reason: 'off' };
-  const acct = await ownLinkedin(db, userId);
   const noAccount = accountRefusal(acct);
   if (noAccount) return { ok: false, reason: noAccount };
   // the account that read the post is the account that acts: another one means the student connected a different
   // LinkedIn since, and the plan is made again from it (the browser's one click, /warmups/go, does that itself)
   if (acct!.accountId !== row.linkedin_account) return { ok: false, reason: 'not_connected' };
-  const [p] = await db.sql<{ gone: boolean; connected: boolean }>`
-    select (deleted_at is not null or merged_into is not null or hidden_at is not null or do_not_contact or is_self
-            or coalesce(cold_pitch ->> 'verdict' = 'pitch', false)) as gone,
-           (linkedin_connected_on is not null) as connected
-      from orbit.people where id = ${row.person_id}::uuid and user_id = ${userId}::uuid`;
   if (!p || p.gone) return { ok: false, reason: 'blocked' };
-  const running = await runningFor(db, userId, row.person_id);
   if (running) return { ok: false, reason: 'running', run: await loadWarmupRun(db, userId, running) };
 
   const needsRequest = !p.connected && row.needs_request !== false;
@@ -455,10 +514,10 @@ export async function startWarmup(
          where id = ${row.id}::uuid and status = 'preview'
         returning id`;
       if (!started.length) throw new HttpError(409, 'conflict', 'that warm-up was already started');
-      for (const st of sched.steps)
-        await tx.sql`
-          insert into orbit.warmup_steps (user_id, warmup_id, seq, kind, due_at)
-          values (${userId}::uuid, ${row.id}::uuid, ${st.seq}::smallint, ${st.kind}, ${st.dueAt}::timestamptz)`;
+      await tx.sql`
+        insert into orbit.warmup_steps (user_id, warmup_id, seq, kind, due_at)
+        select ${userId}::uuid, ${row.id}::uuid, x.seq, x.kind, x."dueAt"
+          from jsonb_to_recordset(${JSON.stringify(sched.steps)}::jsonb) as x(seq smallint, kind text, "dueAt" timestamptz)`;
       await tx.sql`
         insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
         values (${userId}::uuid, 'user', 'warmup.start', 'warmups', ${row.id},
@@ -617,16 +676,19 @@ export async function setWarmupWords(
   const followUp = words.followUp === undefined ? row.follow_up : words.followUp;
   // only while the request still waits: once its step is claimed, the words it carries are the ones it read
   const set = await db.sql`
-    update orbit.warmups w set note = ${note}, follow_up = ${followUp}, words_at = ${now}::timestamptz, rev = rev + 1
-     where w.id = ${row.id}::uuid and w.status = 'running'
-       and exists (select 1 from orbit.warmup_steps x
-                    where x.warmup_id = w.id and x.kind = 'connect' and x.status = 'pending')
+    with changed as (
+      update orbit.warmups w
+         set note = ${note}, follow_up = ${followUp}, words_at = ${now}::timestamptz, rev = rev + 1
+       where w.id = ${row.id}::uuid and w.status = 'running'
+         and exists (select 1 from orbit.warmup_steps x
+                      where x.warmup_id = w.id and x.kind = 'connect' and x.status = 'pending')
+      returning id)
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    select ${userId}::uuid, 'user', 'warmup.words', 'warmups', changed.id::text,
+           ${{ noteChars: note?.length ?? 0, followUpChars: followUp?.length ?? 0 }}::jsonb
+      from changed
     returning id`;
   if (!set.length) return { ok: false, reason: 'too_late', run: await run() };
-  await db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'warmup.words', 'warmups', ${row.id},
-            ${{ noteChars: note?.length ?? 0, followUpChars: followUp?.length ?? 0 }}::jsonb)`;
   return { ok: true, run: (await run())! };
 }
 

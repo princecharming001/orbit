@@ -149,7 +149,7 @@ export function needsAccount(what: string, instead?: { href: string; label: stri
   );
 }
 
-function accountReady(ctx: ToolContext): boolean {
+export function accountReady(ctx: ToolContext): boolean {
   return isServerUser(ctx.user.id);
 }
 
@@ -801,7 +801,7 @@ const hasWord = (list: string[], word: string) =>
   list.some((x) => x.trim().toLowerCase() === word.trim().toLowerCase());
 
 /** The sentence the search reads: the student's words, with what the model pulled out of them when they are short. */
-function sourcingAsk(input: FindInput): string {
+export function sourcingAsk(input: FindInput): string {
   const q = (input.query ?? '').replace(/\s+/g, ' ').trim();
   const extra = [input.topic, input.organization, input.school]
     .map((x) => x?.trim())
@@ -836,7 +836,7 @@ export function onlySaid(input: FindInput, said: string): FindInput {
 }
 
 /** The school, company and topic the chat named go in as filters, unless the sentence already put them there. */
-function withNamed(form: SearchForm, input: FindInput): SearchForm {
+export function withNamed(form: SearchForm, input: FindInput): SearchForm {
   const f = form.filters;
   const school = input.school?.trim();
   const org = input.organization?.trim();
@@ -857,7 +857,7 @@ function withNamed(form: SearchForm, input: FindInput): SearchForm {
 }
 
 /** The rows the card keeps: enough for the table, not every row the search could list. */
-const TABLE_ROWS = 40;
+export const TABLE_ROWS = 40;
 
 /** A people search as the table card, and as lines the model can answer from. */
 function peopleTable(

@@ -33,6 +33,8 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'sync.x': 'orbit_sync',
   'social.words': 'orbit_sync',
   'cadence.user': 'orbit_cadence',
+  // the safety net of something a press started behind its answer (actions.ts)
+  'action.run': 'orbit_cadence',
   'funnel.reply': 'orbit_classify',
   'outcomes.roll': 'orbit_cadence',
   'voice.card': 'orbit_cadence',

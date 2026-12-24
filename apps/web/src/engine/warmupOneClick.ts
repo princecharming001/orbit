@@ -21,6 +21,7 @@ import {
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { startWarmUpOrOutreach } from './brief';
+import { liveValue } from './instant';
 import { goAutoWarmUp, type StartOutcome } from './warmupAuto';
 import { personNeedsRequest } from './warmupSend';
 
@@ -39,6 +40,9 @@ export type OneClickResult =
   /** the hand-run warm-up started instead */
   | { kind: 'manual'; chat?: CoffeeChat; notice: WarmUpNotice }
   | { kind: 'refused'; notice: WarmUpNotice };
+
+/** The people whose warm-up is being started right now, on whatever page it was pressed. */
+export const warmUpsStarting = liveValue<ReadonlySet<string>>(new Set());
 
 export const COULD_NOT_START = 'Could not start it. Try again.';
 /** What every surface says where Orbit could run a warm-up but LinkedIn is not connected. */

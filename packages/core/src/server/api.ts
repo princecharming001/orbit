@@ -254,6 +254,8 @@ export interface SourceSearchRequest {
   criteria?: { text: string; need?: 'must' | 'nice' }[];
   /** people only: companies and funds a provider returned are left out */
   peopleOnly?: boolean;
+  /** answered at once with `pending` and a `jobId`; the search runs behind the answer */
+  background?: boolean;
 }
 export interface SourceSearchResponse {
   batchId: string;
@@ -271,7 +273,19 @@ export interface SourceSearchResponse {
    * `linkedin` (searches through their own LinkedIn). The results are what the other sources found.
    */
   limits?: ('web' | 'linkedin')[];
+  /** with `background`: the search is running, `results` is empty, and POST /actions/result {jobId} has the answer */
+  pending?: true;
+  jobId?: string;
 }
+/** POST /actions/result: how something asked for with `background: true` went */
+export interface ActionResultRequest {
+  jobId: string;
+}
+export type ActionResultResponse<T = unknown> =
+  | { status: 'pending' }
+  /** `result` is what the route answers without `background` */
+  | { status: 'done'; result: T }
+  | { status: 'failed'; error: { code: string; message: string } };
 /** POST /source/email: one person's address looked up on demand (plan 35 C3), by recommendation or by person */
 export interface SourceEmailRequest {
   recommendationId?: string;
@@ -316,6 +330,10 @@ export interface SourceConnectRequest {
    * `body` is the words as the student left them.
    */
   keep?: { draftId: string; body: string; kind: MessageKind };
+  /** the student chose, on this press, to go past the safe number of requests (OVER_CAPS) */
+  pastSafe?: boolean;
+  /** answered once the person is saved and the request is claimed (`pending`): LinkedIn is asked behind the answer */
+  background?: boolean;
 }
 /** Why a connection request did not go on this call; the person is saved either way. */
 export type SourceConnectCode =
@@ -355,6 +373,9 @@ export interface SourceConnectResponse {
   reason?: string;
   /** the note from `keep` now waits for them to accept (a request went, or one was already out) */
   kept?: boolean;
+  /** with `background`: LinkedIn is being asked, and POST /actions/result {jobId} has the answer */
+  pending?: true;
+  jobId?: string;
 }
 /**
  * The words for each reason a connection request did not go. Every one says what happened to the person too: they are
@@ -519,10 +540,41 @@ export interface DraftComposeRequest {
   channel: ApiChannel;
   /** reply drafts point at the inbound message */
   replyToMessageId?: string;
+  /**
+   * A message of a mass outreach batch (docs/plan/47-outreach-commands.md §0): never written in the sales register, so
+   * it never needs, asks for or adds a postal address or an opt-out line.
+   */
+  outreach?: boolean;
+  /** what the batch asks for, when it is not the student's own goal ('fundraising' for investors, 'advice' otherwise) */
+  register?: GoalKind;
+  /** what the student wants to say to this group, their words (cut at 550 characters) */
+  brief?: string;
+  /** one line about this person only, the student's words (cut at 200) */
+  note?: string;
+  /** the group's sample the student approved: its structure, length, tone and ask, never its facts (cut at 2,000) */
+  example?: { subject?: string; body: string };
+  /** what the student asked to change in this group's message, each in their words: at most 6, 160 characters each */
+  changes?: string[];
+  /** LinkedIn: write a full message, not a 200-character connection note, even to someone not connected yet */
+  asMessage?: boolean;
+  /** the words as they are written, as server-sent events (DraftStreamEvent), instead of one JSON answer */
+  stream?: boolean;
 }
 export interface DraftResponse {
   draft: ServerDraft;
+  /** POST /drafts/approve with `background`: the send is running behind this answer; how it went is on the draft */
+  pending?: true;
 }
+/**
+ * One event of a streamed draft (`stream: true` on /drafts/compose and /replies/draft), each a `data: <json>` line. The
+ * text that streams is a preview: only the draft in `done` has been checked and saved.
+ */
+export type DraftStreamEvent =
+  | { type: 'delta'; field: 'subject' | 'body'; text: string }
+  /** the first try failed the checks: both texts start again */
+  | { type: 'reset' }
+  | { type: 'done'; draft: ServerDraft }
+  | { type: 'error'; status: number; error: { code: string; message: string } };
 /**
  * POST /drafts/approve: `sendAt` absent = next send window (§7.3); LinkedIn needs `confirm: true` from a tap, and goes
  * at once unless it is `paced` (Send to many's one click), when it waits for its `sendAt`
@@ -531,6 +583,11 @@ export interface DraftApproveRequest {
   draftId: string;
   sendAt?: string;
   confirm?: boolean;
+  /**
+   * The student chose, on this press, to go past the safe daily amount (OVER_CAPS). Send-now only: refused with
+   * `sendAt`, `paced` or a follow-up kept for after an accept. Lifts the daily numbers and nothing else.
+   */
+  pastSafe?: boolean;
   /** the words as the student left them (plan 29 §B2.4): approving an edited draft records the edit */
   body?: string;
   subject?: string | null;
@@ -567,6 +624,8 @@ export interface DraftApproveRequest {
    * Only for someone with a request out to them who is not yet a connection; the draft waits (`DRAFT_AFTER_ACCEPT`).
    */
   afterAccept?: boolean;
+  /** one that is due now: answered once the approval is recorded (`pending`), and sent behind the answer */
+  background?: boolean;
 }
 /** Who a message the student wrote in the app is for and what kind it is (POST /drafts/approve `write`). */
 export interface DraftWrite {
@@ -1541,6 +1600,7 @@ export const API_ROUTES = [
   '/source/search',
   '/source/add',
   '/source/connect',
+  '/actions/result',
   '/paths/find',
   '/paths/close-to',
   '/intros/ask',
@@ -1915,4 +1975,31 @@ export interface TextDaysResponse {
   people: Record<string, string>;
   /** people made for texts alone */
   created: number;
+}
+
+/** POST /outreach/split: sorts the people of a mass outreach batch into groups by the student's own words. */
+export interface OutreachSplitRequest {
+  /** `message`: the whole /email or /linkedin message, which may name groups and what each gets; `split`: how to split everyone; `group`: one new group, who belongs in it */
+  use: 'message' | 'split' | 'group';
+  /** the student's words, at most 600 characters */
+  words: string;
+  /** at most 60 */
+  people: OutreachSplitPerson[];
+}
+export interface OutreachSplitPerson {
+  id: string;
+  name: string;
+  title?: string;
+  company?: string;
+  school?: string;
+  headline?: string;
+  /** past jobs, the company's industry and other facts known about them, at most 400 characters */
+  more?: string;
+  connected?: boolean;
+}
+export interface OutreachSplitResponse {
+  /** none when the words name no groups; `say` only when the student said what that group gets */
+  groups: { name: string; say?: string; personIds: string[] }[];
+  /** people the facts could not place; they are in no group above */
+  unsure: string[];
 }

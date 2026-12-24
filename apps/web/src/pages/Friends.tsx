@@ -71,9 +71,11 @@ import {
   setShareMode,
   suggestFriends,
 } from '../engine/friends';
+import { instant, liveValue, saveLatest } from '../engine/instant';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { keepAnswer, lastAnswer, readLastAnswer } from '../lib/lastAnswer';
 import { useSession } from '../state/session';
+import { useLive } from '../state/useLive';
 import { useViewState } from '../state/viewState';
 import { Button, Card, Drawer, PageHeader, StateCard, useToast, useWorking } from '../ui';
 
@@ -138,6 +140,13 @@ function NeedsAccount() {
   );
 }
 
+/** Requests answered on this device whose answer is still on its way: out of the list on every page until it is back. */
+const answered = liveValue<ReadonlySet<string>>(new Set());
+const answerRequest = (id: string) => {
+  answered.set((was) => new Set([...was, id]));
+  return () => answered.set((was) => new Set([...was].filter((x) => x !== id)));
+};
+
 type Suggested = {
   onOrbit: FriendSuggestion[];
   toInvite: InviteSuggestion[];
@@ -164,7 +173,9 @@ export function FriendsPage() {
   const lastKey = `friends:${user?.id ?? ''}`;
   const [last] = useState(() => lastAnswer<LastFriends>(lastKey));
   const [loaded, setLoaded] = useState(!!last);
-  const [pending, setPending] = useState<FriendInvite[]>(last?.pending ?? []);
+  const [invites, setPending] = useState<FriendInvite[]>(last?.pending ?? []);
+  const gone = useLive(answered);
+  const pending = useMemo(() => invites.filter((i) => !gone.has(i.id)), [invites, gone]);
   // what the student shares by default: the mode and the count, never the rows (a friend's own view is read when
   // "See what Ana sees" opens)
   const [preview, setPreview] = useState(last?.preview);
@@ -231,13 +242,13 @@ export function FriendsPage() {
   const domains = preview?.domains ?? settings?.friendShareDomains ?? [];
 
   // the first opening of this visit: what the tab showed last time, wherever the server has not answered yet
-  const answered = useRef(false);
+  const heard = useRef(false);
   useEffect(() => {
     if (last || !userId || !available) return;
     let live = true;
     void readLastAnswer<LastFriends>(lastKey).then((l) => {
       if (!live || !l) return;
-      if (!answered.current) {
+      if (!heard.current) {
         setPending(l.pending);
         setLoaded(true);
       }
@@ -251,7 +262,7 @@ export function FriendsPage() {
     };
   }, [lastKey, available]);
   useEffect(() => {
-    if (answered.current && userId)
+    if (heard.current && userId)
       keepAnswer<LastFriends>(lastKey, { pending, preview, suggested, groups, link });
   }, [lastKey, pending, preview, suggested, groups, link]);
 
@@ -259,7 +270,7 @@ export function FriendsPage() {
     if (!user || !available) return;
     const [f, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
     if (f.ok) {
-      answered.current = true;
+      heard.current = true;
       setPending(f.value.pending);
     } else if (f.reason !== 'network') toast.push({ text: f.message, tone: 'bad' });
     if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
@@ -357,25 +368,33 @@ export function FriendsPage() {
     `You and ${name} are friends on Orbit now.${mode === 'none' ? ` You share no one with ${name.split(' ')[0]} yet.` : ''}`;
   const acceptSuggested = async (s: FriendSuggestion) => {
     if (!s.friendshipId) return;
-    tile(s.userId, 'busy');
-    const r = await acceptFriend(user, { friendshipId: s.friendshipId }, mode, domains);
+    tile(s.userId, 'friends');
+    const said = toast.push({ text: friendsNow(s.name), tone: 'good' });
+    const r = await acceptFriend(user, { friendshipId: s.friendshipId }, mode, domains).catch(
+      (e: unknown) => ({
+        ok: false as const,
+        message: e instanceof Error ? e.message : 'Try again.',
+      }),
+    );
     if (!r.ok) {
       tile(s.userId, 'none');
-      return void toast.push({ text: r.message, tone: 'bad' });
+      toast.dismiss(said);
+      return void toast.push({ text: `You and ${s.name} are not friends yet. ${r.message}`, tone: 'bad' });
     }
-    tile(s.userId, 'friends');
-    toast.push({ text: friendsNow(r.value.name), tone: 'good' });
     await refresh();
   };
   const invitePeople = async (s: InviteSuggestion) => {
-    tile(s.personId, 'busy');
-    const r = await invitePerson(user, s.personId);
+    const first = s.name.split(' ')[0];
+    // invited on the press; how it went out (an email, LinkedIn, a link to pass on) is said when the server knows
+    tile(s.personId, 'invited');
+    const r = await invitePerson(user, s.personId).catch((e: unknown) => ({
+      ok: false as const,
+      message: e instanceof Error ? e.message : 'Try again.',
+    }));
     if (!r.ok) {
       tile(s.personId, 'none');
-      return void toast.push({ text: r.message, tone: 'bad' });
+      return void toast.push({ text: `Your invite to ${first} did not go. ${r.message}`, tone: 'bad' });
     }
-    tile(s.personId, 'invited');
-    const first = s.name.split(' ')[0];
     if (r.value.status === 'sent') toast.push({ text: `Invite sent to ${first}.`, tone: 'good' });
     else if (r.value.status === 'linkedin')
       toast.push({ text: `Invite sent to ${first} on LinkedIn.`, tone: 'good' });
@@ -408,13 +427,26 @@ export function FriendsPage() {
       .querySelector(`[data-testid="friend-row"][data-friend-id="${f.userId}"]`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
-  const accept = (inv: FriendInvite) =>
-    working.run(`accept:${inv.id}`, 'Accepting…', async () => {
-      const r = await acceptFriend(user, { friendshipId: inv.id }, mode, domains);
-      if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
-      toast.push({ text: friendsNow(r.value.name), tone: 'good' });
-      await refresh();
+  // answered here and now: the request leaves the list on the press, and comes back only when the answer did not go
+  const accept = (inv: FriendInvite) => {
+    const name = inv.name ?? inv.email ?? 'They';
+    let said: number | undefined;
+    void instant({
+      key: `friend:answer:${inv.id}`,
+      apply: () => {
+        said = toast.push({ text: friendsNow(name), tone: 'good' });
+        return answerRequest(inv.id);
+      },
+      run: () => acceptFriend(user, { friendshipId: inv.id }, mode, domains),
+      refused: (r) => (r.ok ? undefined : r.message),
+      settle: refresh,
+      failed: '',
+      onFail: (why) => {
+        toast.dismiss(said ?? -1);
+        toast.push({ text: `You and ${name} are not friends yet. ${why}`, tone: 'bad' });
+      },
     });
+  };
   const acceptCode = () =>
     working.run('accept:code', 'Accepting…', async () => {
       setCodeError(undefined);
@@ -429,27 +461,58 @@ export function FriendsPage() {
       await refresh();
     });
   const decline = (inv: FriendInvite) =>
-    working.run(`decline:${inv.id}`, 'Declining…', async () => {
-      const r = await declineFriend(user, { friendshipId: inv.id });
-      if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
-      await refresh();
+    void instant({
+      key: `friend:answer:${inv.id}`,
+      apply: () => answerRequest(inv.id),
+      run: () => declineFriend(user, { friendshipId: inv.id }),
+      refused: (r) => (r.ok ? undefined : r.message),
+      settle: refresh,
+      failed: 'The request is still there: declining it did not go through.',
     });
-  const end = (f: Friend) =>
-    working.run(`end:${f.friendshipId}`, 'Ending…', async () => {
-      const r = await endFriendship(user, f.friendshipId);
-      if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
-      toast.push({
-        text: `Ended. ${f.name.split(' ')[0]} no longer sees your people, and you no longer see theirs.`,
-        tone: 'neutral',
-      });
-      await refresh();
+  const end = (f: Friend) => {
+    const first = f.name.split(' ')[0];
+    let said: number | undefined;
+    void instant({
+      key: `friend:end:${f.friendshipId}`,
+      apply: async () => {
+        said = toast.push({
+          text: `Ended. ${first} no longer sees your people, and you no longer see theirs.`,
+          tone: 'neutral',
+        });
+        const row = await db.friends.get(f.friendshipId);
+        await db.friends.delete(f.friendshipId);
+        return async () => {
+          if (row) await db.friends.put(row);
+        };
+      },
+      run: () => endFriendship(user, f.friendshipId, f.userId),
+      refused: (r) => (r.ok ? undefined : r.message),
+      settle: refresh,
+      failed: '',
+      onFail: (why) => {
+        toast.dismiss(said ?? -1);
+        toast.push({
+          text: `You and ${first} are still friends: ending it did not go through. ${why}`,
+          tone: 'bad',
+          ttl: 12_000,
+          sticky: true,
+        });
+      },
     });
-  const share = (m: FriendShareMode, d: string[], f?: Friend) =>
-    working.run(`share:${f?.friendshipId ?? 'all'}`, 'Saving…', async () => {
-      const r = await setShareMode(user, m, { friendshipId: f?.friendshipId, companyDomains: d });
-      if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
-      if (!f) setPreview((p) => (p ? { ...p, mode: m, domains: d, total: r.value.shares } : p));
-      await refresh();
+  };
+  const share = (f: Friend, m: FriendShareMode, d: string[]) =>
+    void saveLatest({
+      key: `friend:share:${f.friendshipId}`,
+      value: { m, d },
+      was: { m: f.myMode, d: f.myCompanyDomains },
+      show: (v) => db.friends.update(f.friendshipId, { myMode: v.m, myCompanyDomains: v.d }),
+      save: async (v) => {
+        const r = await setShareMode(user, v.m, { friendshipId: f.friendshipId, companyDomains: v.d });
+        return r.ok ? undefined : r.message;
+      },
+      failed: `What you share with ${f.name.split(' ')[0]} did not change.`,
+    }).then((ok) => {
+      if (ok) void refresh();
     });
   const putGroup = (g: SchoolGroup) => setGroups((cur) => cur?.map((x) => (x.slug === g.slug ? g : x)));
   // joined the moment it is confirmed; the school is checked behind, and a refusal puts the card back with the reason
@@ -550,12 +613,33 @@ export function FriendsPage() {
     return true;
   };
   const respond = async (askRow: { id: string }, action: 'forward' | 'decline') => {
+    if (action === 'decline') {
+      // declined on the press; a refusal puts the ask back and says why
+      const said = toast.push({ text: 'Declined. No reason owed.', tone: 'neutral' });
+      void instant({
+        key: `friend:ask:${askRow.id}`,
+        apply: async () => {
+          const was = await db.friendAsks.get(askRow.id);
+          await db.friendAsks.update(askRow.id, { status: 'declined' });
+          return async () => {
+            if (was) await db.friendAsks.update(askRow.id, { status: was.status });
+          };
+        },
+        run: () => respondToAsk(user, askRow.id, 'decline'),
+        refused: (r) => (r.ok ? undefined : r.message),
+        failed: '',
+        onFail: (why) => {
+          toast.dismiss(said);
+          toast.push({ text: `The ask is still open: declining it did not go through. ${why}`, tone: 'bad' });
+        },
+      });
+      return undefined;
+    }
     const r = await respondToAsk(user, askRow.id, action);
     if (!r.ok) {
       toast.push({ text: r.message, tone: 'bad' });
       return undefined;
     }
-    if (action === 'decline') toast.push({ text: 'Declined. No reason owed.', tone: 'neutral' });
     return r.value;
   };
 
@@ -616,7 +700,7 @@ export function FriendsPage() {
             variant="primary"
             className={`mt-3 ${TAP}`}
             onClick={() => void acceptCode()}
-            loading={working.busy === 'accept:code'}
+            loading={working.isBusy('accept:code')}
             data-testid="friends-join-accept"
           >
             Accept
@@ -729,10 +813,9 @@ export function FriendsPage() {
                     key={f.friendshipId}
                     friend={f}
                     onAsk={(friend) => setAsking({ friend })}
-                    onShareMode={(friend, m) => void share(m, friend.myCompanyDomains, friend)}
+                    onShareMode={(friend, m) => share(friend, m, friend.myCompanyDomains)}
                     onPreview={setSeeing}
-                    onEnd={(friend) => void end(friend)}
-                    busy={!!working.busy}
+                    onEnd={end}
                   />
                 ))}
               </ul>
@@ -799,12 +882,7 @@ export function FriendsPage() {
               <InviteBox onInvite={invite} busy={!!working.busy} />
             </div>
           </InviteLinkSection>
-          <RequestsSection
-            pending={pending}
-            onAccept={(i) => void accept(i)}
-            onDecline={(i) => void decline(i)}
-            busy={!!working.busy}
-          />
+          <RequestsSection pending={pending} onAccept={accept} onDecline={decline} />
           <RequestedSection pending={pending} />
           <FriendsListSection friends={friends} loading={!loaded} onOpen={openFriend} />
         </aside>

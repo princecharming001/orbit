@@ -6,7 +6,7 @@
 import type { Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { carryFindPeople, FindPeople, type FindSeed } from '../../../components/account/FindPeople';
 import { PersonCompanyLogo } from '../../../components/CompanyLogo';
@@ -143,6 +143,9 @@ export function FoundPeopleCard({
   const [added, setAdded] = useState<Record<string, string>>({});
   const [requested, setRequested] = useState<Record<string, boolean>>({});
   const [sending, setSending] = useState<ReadonlySet<string>>(() => new Set());
+  // rows whose save is on its way: they read as saved from the press
+  const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlight = useRef(new Map<string, Promise<string | undefined>>());
   // a reason every row gives tells none of them apart
   const whyAll = sharedByAll(items.filter((it) => !it.known).map((it) => it.person!.why));
   const keyOf = (it: ListRow, i: number) => it.id ?? it.known ?? `${it.person!.name}-${i}`;
@@ -182,14 +185,27 @@ export function FoundPeopleCard({
   const save = async (row: ResultRow): Promise<string | undefined> => {
     const known = added[row.key] ?? row.personId;
     if (known || !user || !row.recommendationId) return known;
-    const r = await addSourced({ id: user.id }, [row.recommendationId]);
-    if (!r.ok) {
-      toast.push({ text: r.message, tone: 'bad' });
-      return undefined;
+    const already = inFlight.current.get(row.key);
+    if (already) return already;
+    const recommendationId = row.recommendationId;
+    const going = (async () => {
+      const r = await addSourced({ id: user.id }, [recommendationId]);
+      if (!r.ok) {
+        toast.push({ text: `${row.name} was not saved. ${r.message}`, tone: 'bad' });
+        return undefined;
+      }
+      const id = r.people[0]?.id;
+      if (id) setAdded((a) => ({ ...a, [row.key]: id }));
+      return id;
+    })();
+    inFlight.current.set(row.key, going);
+    setSaving((s) => new Set([...s, row.key]));
+    try {
+      return await going;
+    } finally {
+      inFlight.current.delete(row.key);
+      setSaving((s) => new Set([...s].filter((k) => k !== row.key)));
     }
-    const id = r.people[0]?.id;
-    if (id) setAdded((a) => ({ ...a, [row.key]: id }));
-    return id;
   };
   /** one press: a request with no note and nothing to follow it, so nothing unseen is ever sent */
   const connect = (row: ResultRow) => {
@@ -249,6 +265,7 @@ export function FoundPeopleCard({
             for (const it of pickable) picked.set(it.id!, on);
           }}
           added={added}
+          adding={saving}
           onAdd={(row, action) => (action === 'connect' ? connect(row) : void save(row))}
           canConnect={canConnect}
           requested={requested}

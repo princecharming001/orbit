@@ -350,4 +350,18 @@ describe("plan 38 §G: a group's follow-up words", () => {
       'Hi Gina, floating this back up in case it got buried. Is Figma still hiring for spring?',
     );
   });
+
+  it("a goal whose people the chat saved by name does not stop the student's follow-ups", async () => {
+    const net = fakeNet(gmail);
+    const s = makeServices(agentConfig(net, {}), { db: t.db, now: () => NOW });
+    const { userId } = await signedInUser(t);
+    await t.db.sql`
+      insert into orbit.goals (user_id, kind, title, status, targets)
+      values (${userId}::uuid, 'advice', 'Meet advisory people', 'active',
+              ${{ people: ['Olive Example', 'Sid Example'], roles: [] }}::jsonb)`;
+    const p = await addPerson(t, userId, { name: 'Hana Room', email: 'hana@example.com', title: 'Engineer' });
+    await addThread(t, userId, p, [{ direction: 'out', at: ago(12 * DAY), body: 'Hi Hana, could we talk?' }]);
+    await outreachChat(userId, p, 12);
+    expect((await runCadence(s, userId)).drafted).toBe(1);
+  });
 });

@@ -1023,8 +1023,9 @@ describe('a search, read behind the answer as production reads it', () => {
       for (const m of more[i - 1]!.matches) expect(ids.has(m.id)).toBe(true);
     }
     expect(more.at(-1)).toMatchObject({ read: 16, listed: 16 });
-    // two reads of ten behind the answers, not one per ask
-    expect(s.background.length).toBe(2);
+    // two reads of ten behind the answers, not one per ask (beside them, each model call's cost row is written behind
+    // the answer too)
+    expect(s.background.length - s.claude.requests.length).toBe(2);
 
     // what the browser kept: each role once, the search done, and the table is the whole of it
     const search = (await keptSearch(user.id))!;

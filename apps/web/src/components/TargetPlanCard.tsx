@@ -54,7 +54,7 @@ export function TargetPlanCard({
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   // Claude writes each draft, which takes a few seconds: the button spins and a working toast says so meanwhile
-  const { busy, run } = useWorking();
+  const { isBusy, run } = useWorking();
   // null: read, and the company is not one of the student's targets (a plan from "I'm applying to Stripe" in the
   // chat shows who can help without adding the target; the button below adds it)
   const targetRow = useLiveQuery(
@@ -182,8 +182,7 @@ export function TargetPlanCard({
           <span>{p.company} is not one of your targets.</span>
           <Button
             size="sm"
-            disabled={!!busy}
-            loading={busy === 'target'}
+            loading={isBusy('target')}
             onClick={() => void makeTarget()}
             data-testid="target-plan-make-target"
           >
@@ -211,7 +210,6 @@ export function TargetPlanCard({
             <div className="mt-2.5 flex flex-wrap gap-2">
               <Button
                 variant="secondary"
-                disabled={!!busy}
                 onClick={() => nav(`/companies/${org.id}`)}
                 data-testid="target-plan-company"
               >
@@ -334,14 +332,14 @@ export function TargetPlanCard({
             <>
               <Button
                 variant="primary"
-                loading={busy === 'draft'}
+                loading={isBusy('draft')}
                 disabled={picked.size === 0}
                 onClick={() => void draftAll([...picked])}
                 data-testid="target-plan-draft-picked"
               >
                 Draft {picked.size || ''}
               </Button>
-              <Button variant="ghost" disabled={!!busy} onClick={() => setPicking(false)}>
+              <Button variant="ghost" disabled={isBusy('draft')} onClick={() => setPicking(false)}>
                 Cancel
               </Button>
             </>
@@ -349,7 +347,7 @@ export function TargetPlanCard({
             <>
               <Button
                 variant="primary"
-                loading={busy === 'draft'}
+                loading={isBusy('draft')}
                 onClick={() => void draftAll()}
                 data-testid="target-plan-draft-all"
               >
@@ -360,7 +358,7 @@ export function TargetPlanCard({
                     : `Draft all ${open.length === 2 ? 'two' : open.length}`}
               </Button>
               <Button
-                disabled={!!busy}
+                disabled={isBusy('draft')}
                 onClick={() => {
                   setPicked(new Set(open.map((s) => s.personId)));
                   setPicking(true);

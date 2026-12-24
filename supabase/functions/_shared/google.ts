@@ -175,6 +175,7 @@ export async function revokeToken(cfg: Pick<GoogleConfig, 'fetch'>, token: strin
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ token }),
+    signal: AbortSignal.timeout(10_000),
   });
   await res.body?.cancel();
   return res.ok || res.status === 400;

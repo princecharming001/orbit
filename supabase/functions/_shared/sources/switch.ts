@@ -164,7 +164,7 @@ export async function removeSourceRows(
   const only = await db.sql<{ id: string; kept: boolean }>`
     select p.id,
            (exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
-            or exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))) as kept
+            or exists (select 1 from orbit.notes n where n.user_id = p.user_id and n.person_ids @> array[p.id])) as kept
       from orbit.people p
      where p.user_id = ${userId}::uuid and not p.is_self
        and ((cardinality(p.sources) > 0 and p.sources <@ array[${source}]::text[])

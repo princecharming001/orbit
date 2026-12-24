@@ -197,6 +197,8 @@ export interface ProxyDeps {
   enabled?: () => Promise<boolean>;
   /** records one usage row per answer; absent means nothing is recorded */
   usage?: (row: UsageRow) => Promise<void>;
+  /** EdgeRuntime.waitUntil: finishes a write after the answer has ended; absent in tests */
+  behind?: (work: Promise<unknown>) => void;
 }
 
 const EXPOSE = [
@@ -458,13 +460,13 @@ export function meter(
     charges.push(safely(usd));
   };
   const finish = async () => {
-    await Promise.all(charges);
-    if (!done || !seen) return;
-    try {
-      await done({ ...totals, usd: Math.round(totals.usd * 100_000) / 100_000 });
-    } catch {
-      // recording never breaks the answer
-    }
+    const recorded =
+      done && seen
+        ? done({ ...totals, usd: Math.round(totals.usd * 100_000) / 100_000 }).catch(() => {
+            // recording never breaks the answer
+          })
+        : undefined;
+    await Promise.all([...charges, recorded]);
   };
   const safely = async (usd: number) => {
     if (!(usd > 0)) return;
@@ -671,6 +673,33 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
     // own as well, in requests and in dollars
     const who = await subjectOf(req, visitor, sessionSecret, now());
     const signedIn = who.startsWith('user:');
+    // the per-user dollar cap for the day: counted before the call, charged as the answer streams back
+    const day = now().toISOString().slice(0, 10);
+    const subject = `${who}:${day}`;
+    // also counted: the day's total for everyone; when nobody is signed in, the day's total for this network and the
+    // day's total for everyone without a session (their own pool); and a signed-in user's lifetime total (the
+    // subject the server's caps read, so chat and server spend see each other)
+    const globalDay = `global:${day}`;
+    const ipDay = signedIn ? undefined : `ipday:${visitor}:${day}`;
+    const anonDay = signedIn ? undefined : `anon:${day}`;
+    // a signed-in student's month, for the monthly allowance; the owner has none
+    const ownerId = signedIn ? ownerIdSetting : undefined;
+    const monthSubject = signedIn ? `${who}:m:${day.slice(0, 7)}` : undefined;
+    const monthCapped = !!monthSubject && (!ownerId || who !== `user:${ownerId}`);
+    // the dollar totals are on their way while the membership is checked and the request counted
+    const spend = deps.spend;
+    const totals = spend
+      ? Promise.all([
+          spend.total(subject),
+          spend.total(globalDay),
+          ipDay ? spend.total(ipDay) : Promise.resolve(0),
+          monthSubject && monthCapped ? spend.total(monthSubject) : Promise.resolve(0),
+          anonDay ? spend.total(anonDay) : Promise.resolve(0),
+        ]).then(
+          (t) => ({ t }),
+          () => ({ t: undefined }),
+        )
+      : undefined;
     // a signed-in student who has not paid (or whose payment was taken back) gets no Claude: the app sends them to the
     // pay step. A lookup that fails refuses too, never lets them through
     if (signedIn && deps.member) {
@@ -686,41 +715,10 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
           'x-should-retry': 'false',
         });
     }
-    // the per-user dollar cap for the day: counted before the call, charged as the answer streams back
-    const day = now().toISOString().slice(0, 10);
-    const subject = `${who}:${day}`;
-    // also counted: the day's total for everyone; when nobody is signed in, the day's total for this network and the
-    // day's total for everyone without a session (their own pool); and a signed-in user's lifetime total (the
-    // subject the server's caps read, so chat and server spend see each other)
-    const globalDay = `global:${day}`;
-    const ipDay = signedIn ? undefined : `ipday:${visitor}:${day}`;
-    const anonDay = signedIn ? undefined : `anon:${day}`;
-    // a signed-in student's month, for the monthly allowance; the owner has none
-    const ownerId = signedIn ? ownerIdSetting : undefined;
-    const monthSubject = signedIn ? `${who}:m:${day.slice(0, 7)}` : undefined;
-    const monthCapped = !!monthSubject && (!ownerId || who !== `user:${ownerId}`);
-    // the request counters and the dollar totals are read at the same time (two database round trips in a row
-    // before every answer were one too many); the counters still decide first
-    const counted = Promise.resolve()
+    // the request counters are read beside the totals, and still decide first
+    const verdict = await Promise.resolve()
       .then(() => deps.take(buckets(visitor, now(), limits, call, !signedIn)))
-      .then(
-        (verdict) => ({ verdict }),
-        () => ({ verdict: undefined }),
-      );
-    const spend = deps.spend;
-    const totals = spend
-      ? Promise.all([
-          spend.total(subject),
-          spend.total(globalDay),
-          ipDay ? spend.total(ipDay) : Promise.resolve(0),
-          monthSubject && monthCapped ? spend.total(monthSubject) : Promise.resolve(0),
-          anonDay ? spend.total(anonDay) : Promise.resolve(0),
-        ]).then(
-          (t) => ({ t }),
-          () => ({ t: undefined }),
-        )
-      : undefined;
-    const { verdict } = await counted;
+      .catch(() => undefined);
     if (!verdict)
       return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);
     if (!verdict.allowed) {
@@ -864,12 +862,22 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
         async (usd) => {
           await Promise.all(charged.map((c) => spend.add(c, usd)));
         },
-        usage ? (t) => usage({ subject, call, ...t, iterations }) : undefined,
+        usage
+          ? async (t) => {
+              const row = usage({ subject, call, ...t, iterations }).catch(() => undefined);
+              // the row is for the day's report, no cap reads it: the answer's end does not wait for it
+              if (deps.behind) deps.behind(row);
+              else await row;
+            }
+          : undefined,
       ),
       { status: upstream.status, headers: out },
     );
   };
 }
+
+/** The most one of the proxy's own reads or writes may take: past it the chat answers unavailable, not nothing. */
+const STORE_MS = 8000;
 
 /** The dollar totals over PostgREST (orbit_spend_total / orbit_spend_add), with the service role key. */
 export function postgrestSpend(url: string, serviceKey: string, doFetch: typeof fetch = fetch): Spend {
@@ -882,6 +890,7 @@ export function postgrestSpend(url: string, serviceKey: string, doFetch: typeof 
         Authorization: `Bearer ${serviceKey}`,
       },
       body: JSON.stringify(args),
+      signal: AbortSignal.timeout(STORE_MS),
     });
     if (!r.ok) throw new Error(`spend store ${r.status}`);
     return r.json();
@@ -909,6 +918,7 @@ export function postgrestTake(url: string, serviceKey: string, doFetch: typeof f
         p_limits: bs.map((b) => b.limit),
         p_expires: bs.map((b) => b.expires),
       }),
+      signal: AbortSignal.timeout(STORE_MS),
     });
     if (!r.ok) throw new Error(`counter store ${r.status}`);
     const rows = (await r.json()) as { allowed: boolean; over_bucket: string | null }[];
@@ -933,6 +943,7 @@ async function serviceRpc(
       Authorization: `Bearer ${serviceKey}`,
     },
     body: JSON.stringify(args),
+    signal: AbortSignal.timeout(STORE_MS),
   });
   if (!r.ok) throw new Error(`${name} ${r.status}`);
   const text = await r.text();
@@ -1034,6 +1045,7 @@ export function postgrestSecret(
         Authorization: `Bearer ${serviceKey}`,
       },
       body: JSON.stringify({ p_name: name }),
+      signal: AbortSignal.timeout(STORE_MS),
     });
     if (!r.ok) throw new Error(`secret store ${r.status}`);
     const value = ((await r.json()) as string | null) ?? undefined;

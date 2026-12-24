@@ -10,9 +10,12 @@ import {
   autoRetryStuck,
   describeChange,
   discardStuckChanges,
+  expectNews,
   flushQueue,
   installOutboxHooks,
   isMissingRef,
+  NEWS_EVERY_MS,
+  NEWS_FOR_MS,
   pullNow,
   pushablePhoto,
   pushOutbox,
@@ -146,6 +149,9 @@ describe('pull', () => {
 });
 
 describe('the loop (plan 35 B3)', () => {
+  /** The first read is over and both timers are set (the poll's and the outbox's): moving the clock before is no tick. */
+  const settled = () => vi.waitFor(() => expect(vi.getTimerCount()).toBe(2));
+
   let hidden = false;
   let stop: (() => void) | undefined;
   const count = (route: string) => api.calls.filter((c) => c.route === route).length;
@@ -173,6 +179,7 @@ describe('the loop (plan 35 B3)', () => {
     // the status first; it says there is something new, so one pull
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
     expect(count('/sync/status')).toBe(1);
+    await settled();
     // five minutes on, the same mark: a status read and no pull
     vi.advanceTimersByTime(STATUS_EVERY_MS);
     await vi.waitFor(() => expect(count('/sync/status')).toBe(2));
@@ -194,6 +201,7 @@ describe('the loop (plan 35 B3)', () => {
     api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
     stop = startServerSync({ user: { id: user.id }, onboarding: false });
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await settled();
     setHidden(true);
     const timers = vi.getTimerCount();
     vi.advanceTimersByTime(STATUS_EVERY_MS * 6);
@@ -205,9 +213,29 @@ describe('the loop (plan 35 B3)', () => {
     expect(vi.getTimerCount()).toBe(timers + 1);
   });
 
+  it('looks every few seconds for a minute after the student does something the server finishes', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await settled();
+    const before = vi.getTimerCount();
+    expectNews();
+    expectNews();
+    expect(vi.getTimerCount()).toBe(before + 1);
+    api.state.status.marks = { changed: 'm2', linkedin: 'l1', autopilot: 'a1' };
+    vi.advanceTimersByTime(NEWS_EVERY_MS);
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(2));
+    const later = Date.now() + NEWS_FOR_MS + 1;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    vi.advanceTimersByTime(NEWS_EVERY_MS);
+    clock.mockRestore();
+    expect(vi.getTimerCount()).toBe(before);
+  });
+
   it('pulls by the counts from a server that sends no marks', async () => {
     stop = startServerSync({ user: { id: user.id }, onboarding: false });
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await settled();
     vi.advanceTimersByTime(STATUS_EVERY_MS);
     await vi.waitFor(() => expect(count('/sync/status')).toBe(2));
     await new Promise((r) => setTimeout(r, 20));

@@ -425,11 +425,18 @@ export function ResultsTable({
                     >
                       Request sent
                     </span>
+                  ) : isNew && isAdding(adding, r.key) ? (
+                    // saved on the press: the link to their page follows as soon as the save has answered
+                    <span
+                      className="whitespace-nowrap text-[13px] font-medium text-ink-2"
+                      data-testid="find-saving"
+                    >
+                      Saved
+                    </span>
                   ) : isNew ? (
                     <Button
                       size="sm"
                       onClick={(e) => onAdd(r, action, e.currentTarget)}
-                      disabled={isAdding(adding, r.key)}
                       title={
                         action === 'connect'
                           ? 'Write a note and a follow up, then send a LinkedIn connection request from your account'
@@ -438,7 +445,6 @@ export function ResultsTable({
                       data-testid="find-add"
                       data-action={action}
                     >
-                      {isAdding(adding, r.key) ? <Spinner /> : null}{' '}
                       {action === 'connect' ? 'Connect' : 'Save'}
                     </Button>
                   ) : added[r.key] ? (

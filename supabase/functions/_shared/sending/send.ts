@@ -29,6 +29,12 @@
  * (`not_sent_later`) for the student's own Send, a paced LinkedIn message needs a fresh tap like any other, and a daily
  * limit puts the message back as a draft with the reason instead of moving it to the next send window.
  *
+ * Past the safe amount (`pastSafe`, docs/plan/47-outreach-commands.md §8): the student chose, on that press, to send
+ * more than SEND_CAPS today. Kept on the approval (`past_safe`) and honoured only when it is their newest approval of
+ * these words and at most PAST_SAFE_FRESH_MS old: OVER_CAPS then holds instead, over the last 24 hours. It lifts the
+ * Gmail, LinkedIn message and connection request numbers and nothing else: not the sales limit, Instagram's or X's,
+ * and none of the rules above. Never with a time to send at, a paced approval or a follow-up kept for after an accept.
+ *
  * The owner's stop button (switches.ts, Settings → Launch): while `sends` is off nothing goes out at all. A held email
  * stays approved and queued (`sends_paused`), is looked at again every few minutes and at once when the owner turns
  * the switch back on, and is still claimed by one job only, so it is neither lost nor sent twice. A LinkedIn,
@@ -79,9 +85,17 @@ import {
   pacedSlot,
 } from '@orbit/core/safety/linkedinPace';
 import { PACING_ENABLED, SCHEDULE_MAX_DAYS, SCHEDULE_MIN_LEAD_MS } from '@orbit/core/safety/pacing';
-import { checkSend, messageHash, type SafetyViolation, SEND_CAPS } from '@orbit/core/safety/rules';
+import {
+  checkSend,
+  messageHash,
+  OVER_CAPS,
+  PAST_SAFE_FRESH_MS,
+  type SafetyViolation,
+  SEND_CAPS,
+} from '@orbit/core/safety/rules';
 import type { DraftApproveRequest, ServerDraft } from '@orbit/core/server/api';
 import type { CoffeeChat } from '@orbit/core/types';
+import { type Behind, behindOrNow } from '../behind.ts';
 import { historyWith } from '../compose/compose.ts';
 import { type DraftMeta, type DraftRow, draftById, loadDraft, toServerDraft } from '../compose/drafts.ts';
 import { askUserMarkers } from '../compose/prompts.ts';
@@ -144,6 +158,21 @@ export function orbitTimed(approvals: Approval[], hash: string): boolean {
   return at - new Date(last.created_at).getTime() > SOON_MS;
 }
 
+/** Why a send past the safe amount came back as a draft: the press that allowed it was too long ago. */
+export const PAST_SAFE_EXPIRED = 'past_safe_expired';
+
+/**
+ * Whether the student chose to go past the safe amount for these words: their newest approval of them says so, and it
+ * is still fresh. `expired` when it was too long ago, so the ordinary limits hold again.
+ */
+export function pastSafeOf(approvals: Approval[], hash: string, now: Date): 'fresh' | 'expired' | undefined {
+  const last = approvals.find(
+    (a) => a.action === 'draft.approve' && a.actor === 'user' && a.details?.hash === hash,
+  );
+  if (last?.details?.past_safe !== true) return undefined;
+  return now.getTime() - new Date(last.created_at).getTime() <= PAST_SAFE_FRESH_MS ? 'fresh' : 'expired';
+}
+
 /** A LinkedIn send needs the user's tap on that message within this window (a paced one: its own, longer). */
 export const LINKEDIN_CONFIRM_MS = 15 * 60_000;
 /** How far behind the server's clock a paced approval's click time may be and still be believed. */
@@ -154,6 +183,7 @@ const PACED_ROLL_CODES: ReadonlySet<string> = new Set([
   'linkedin_invite_daily_cap',
   'linkedin_invite_weekly_cap',
 ]);
+const DAY_MS = 86_400_000;
 /** Instagram messages a day, every one a tap (plan 43 §4). */
 export const INSTAGRAM_PER_DAY = 10;
 /** X messages a day, every one a tap (plan 43 §5). */
@@ -167,6 +197,8 @@ const channelName = (channel: string) =>
 export const IMESSAGE_HANDOFF_TEXT = 'Texts go from Messages on your Mac. Open it in Messages to send it.';
 /** A draft still 'sending' this long after its claim was left by a worker that died mid-send. */
 export const STUCK_SENDING_MS = 10 * 60_000;
+/** When the queue looks at a draft whose send started behind the answer: long past any send that is going well. */
+export const BEHIND_JOB_SEC = 60;
 /** How long a send Gmail could not confirm keeps waiting to ask Gmail before the student is asked to check. */
 export const UNCONFIRMED_WAIT_MS = 2 * 60 * 60_000;
 
@@ -217,40 +249,210 @@ async function goalKindOf(db: Db, goalId: string | null): Promise<string | null>
   return g?.kind ?? null;
 }
 
-async function postalAddress(db: Db, userId: string): Promise<string> {
-  const [u] = await db.sql<{ settings: Record<string, unknown> }>`
-    select settings from orbit.users where id = ${userId}::uuid`;
-  const v = u?.settings?.postal_address;
-  return typeof v === 'string' ? v.trim() : '';
-}
-
-/** A sales first touch on Gmail is commercial email: it needs the postal address and the opt-out footer. */
-async function salesFirstTouch(db: Db, d: DraftRow): Promise<boolean> {
-  return (
-    d.channel === 'gmail' &&
-    FIRST_TOUCH_KINDS.has(d.kind as never) &&
-    (await goalKindOf(db, d.goal_id)) === 'sales'
-  );
-}
+/**
+ * A sales first touch on Gmail is commercial email: it needs the postal address and the opt-out footer. A message of a
+ * mass outreach batch is never one (plan 47 §0), whatever goal it is on.
+ */
+const isSalesFirstTouch = (d: DraftRow, goalKind: string | null): boolean =>
+  d.channel === 'gmail' && !d.ask?.outreach && FIRST_TOUCH_KINDS.has(d.kind as never) && goalKind === 'sales';
 
 // ---- approve ---------------------------------------------------------------------------------------------------
 
+/** The student's approval of one draft. One that is due now is sent before the answer. */
 export async function approveDraft(
   s: Services,
   userId: string,
   req: Partial<DraftApproveRequest>,
 ): Promise<ServerDraft> {
+  return (await approveAndSend(s, userId, req)).draft;
+}
+
+/** What an approval is checked against, read with the draft in one query. */
+type Checks = { dnc: boolean | null; goal_kind: string | null; postal: string | null };
+
+/** The draft (as `loadDraft`) with what its approval is checked against. */
+async function loadForApproval(db: Db, userId: string, draftId: unknown): Promise<[DraftRow, Checks]> {
+  if (typeof draftId !== 'string' || !/^[0-9a-f-]{36}$/i.test(draftId))
+    throw new HttpError(400, 'bad_request', 'draftId is required');
+  const [r] = await db.sql<DraftRow & { checks: Checks }>`
+    select d.*, jsonb_build_object(
+             'dnc', p.do_not_contact, 'goal_kind', g.kind, 'postal', u.settings->>'postal_address') as checks
+      from orbit.drafts d
+      join orbit.users u on u.id = d.user_id
+      left join orbit.people p on p.id = d.person_id
+      left join orbit.goals g on g.id = d.goal_id
+     where d.id = ${draftId}::uuid and d.user_id = ${userId}::uuid`;
+  if (!r) throw new HttpError(404, 'not_found', 'no such draft');
+  const { checks, ...d } = r;
+  return [d as DraftRow, checks];
+}
+
+/**
+ * The approval itself. With `behind`, a draft due now is not waited for: the approval, its audit rows and a job that
+ * sends it a minute later are stored in one statement, the send starts at once behind the answer, and `pending` says
+ * so. Whichever of the two gets there first claims the draft (sendDraft's one conditional update), so an isolate that
+ * dies before the send loses nothing and nothing goes twice.
+ */
+export async function approveAndSend(
+  s: Services,
+  userId: string,
+  req: Partial<DraftApproveRequest>,
+  behind?: Behind,
+): Promise<{ draft: ServerDraft; pending?: true }> {
+  // the draft changed under the approval (another tab saved other words): read again and checked again, once
+  return (
+    (await tryApprove(s, userId, req, behind, false)) ??
+    (await tryApprove(s, userId, req, behind, true)) ?? {
+      draft: toServerDraft(await loadDraft(s.db, userId, req.draftId)),
+    }
+  );
+}
+
+async function tryApprove(
+  s: Services,
+  userId: string,
+  req: Partial<DraftApproveRequest>,
+  behind: Behind | undefined,
+  again: boolean,
+): Promise<{ draft: ServerDraft; pending?: true } | undefined> {
   const db = s.db;
+  // past the safe amount only on a press that sends now, never for a time to come
+  const pastSafe = req.pastSafe === true;
+  if (pastSafe && (req.sendAt !== undefined || req.pickedTime || req.paced || req.afterAccept))
+    throw new HttpError(
+      409,
+      'past_safe_now_only',
+      'going past the safe amount is for messages you send now, not for later ones',
+    );
   // a message the student wrote in the app: kept as their draft first, so this tap sends it like any other
-  if (req.write) await keepWrittenDraft(db, userId, req);
-  let d = await loadDraft(db, userId, req.draftId);
-  if (d.status === 'sending' || d.status === 'sent') return toServerDraft(d);
+  if (req.write && !again) await keepWrittenDraft(db, userId, req);
+  const [stored, checks] = await loadForApproval(db, userId, req.draftId);
+  if (stored.status === 'sending' || stored.status === 'sent') return { draft: toServerDraft(stored) };
   // a draft the student stopped themselves (an undo) can be approved again; one Orbit cancelled cannot
-  const undone = d.status === 'cancelled' && d.cancel_reason === 'user';
-  if (!['draft', 'approved', 'scheduled', 'failed'].includes(d.status) && !undone)
-    throw new HttpError(409, 'not_approvable', `a ${d.status} draft cannot be approved`);
+  const undone = stored.status === 'cancelled' && stored.cancel_reason === 'user';
+  if (!['draft', 'approved', 'scheduled', 'failed'].includes(stored.status) && !undone)
+    throw new HttpError(409, 'not_approvable', `a ${stored.status} draft cannot be approved`);
   // the words as the student left them (plan 29 §B2.4): approved as edited, and the edit kept for the voice
-  if (req.body !== undefined || req.subject !== undefined) d = await applyEdit(db, d, req);
+  const d = editOf(stored, req);
+  let sendAt: Date;
+  let plan: ReturnType<typeof planApproval>;
+  const now = s.now();
+  try {
+    plan = planApproval(d, checks, req, now);
+    sendAt = plan.sendAt;
+  } catch (e) {
+    // refused: the student's words are kept all the same
+    if (d !== stored) await saveEdit(db, d);
+    throw e;
+  }
+  // the follow-up for after a connection request: approved by this press to go once they accept, nothing sent now
+  if (plan.afterAccept) {
+    const kept = d === stored ? d : await saveEdit(db, d);
+    return { draft: await approveAfterAccept(s, userId, kept) };
+  }
+  const { paced, picked, heldForAccept } = plan;
+  // the student sends: approving is sending, after the undo window when the app asks for one, or at the time they set.
+  // Level 0 always, whatever an older assist or autopilot setting left stored on the student or the goal.
+  const level = 0;
+  const hash = hashOf(d);
+  // the student's own click, with its time: what lets a paced message pass the send's check for their approval
+  const clicked = paced ? { paced: true, clicked_at: iso(clickTime(req.clickedAt, now)) } : {};
+  const logs = [
+    {
+      action: 'draft.approve',
+      details: {
+        hash,
+        send_at: iso(sendAt),
+        channel: d.channel,
+        level,
+        ...clicked,
+        ...(picked ? { picked_time: true } : {}),
+        ...(heldForAccept ? { after_accept_wait: true } : {}),
+        ...(pastSafe ? { past_safe: true } : {}),
+      },
+    },
+    ...(isTap(d.channel)
+      ? [
+          {
+            action: 'draft.confirm',
+            details: { hash, ...(paced ? { ...clicked, send_at: iso(sendAt) } : {}) },
+          },
+        ]
+      : []),
+  ];
+  const due = sendAt.getTime() <= now.getTime();
+  // its job: at its time, or for one sent behind the answer a minute from now, in case the isolate dies before it went
+  const job =
+    due && !behind
+      ? null
+      : {
+          kind: 'send.draft',
+          userId,
+          payload: { draftId: d.id },
+          dedupeKey: due ? `send:${d.id}:behind:${iso(now)}` : `send:${d.id}:${iso(sendAt)}`,
+        };
+  const delaySec = due ? BEHIND_JOB_SEC : Math.ceil((sendAt.getTime() - now.getTime()) / 1000);
+  // One statement: the words, the approval, its audit rows and its job, all or nothing. The hash is of the words this
+  // approval read, so it holds only while they are the draft's words (or are written by it).
+  // Whose time it is, kept on the draft (`ask.send_time`): the student's own pick, or gone with any other approval.
+  const [done] = await db.sql<DraftRow & { queued: unknown }>`
+    with row as (
+      update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
+                              cancel_reason = null, autonomy_level = ${level}::smallint,
+                              body = ${d.body}, subject = ${d.subject ?? null},
+                              ask = case when ${picked}::boolean
+                                         then coalesce(ask, '{}'::jsonb) || '{"send_time":"student"}'::jsonb
+                                         else ask - 'send_time' end
+       where id = ${d.id}::uuid and user_id = ${userId}::uuid
+         and (${d !== stored}::boolean
+              or (body = ${stored.body} and subject is not distinct from ${stored.subject ?? null}))
+         and (status in ('draft', 'approved', 'scheduled', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
+      returning *),
+    logged as (
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      select row.user_id, 'user', l->>'action', 'drafts', row.id::text, l->'details'
+        from row, jsonb_array_elements(${JSON.stringify(logs)}::jsonb) l)
+    select row.*, case when ${!!job}::boolean
+                       then orbit.enqueue('orbit_send', ${job ?? {}}::jsonb, ${delaySec}::int) end as queued
+      from row`;
+  if (!done) return undefined;
+  const { queued: _, ...rest } = done;
+  const row = rest as DraftRow;
+  // the student's edit, kept for their voice: nothing about the answer or the send waits for it
+  const edit = () => recordDraftEdit(db, row);
+  if (due && behind) {
+    behind(Promise.all([edit().catch(() => false), sendNow(s, row, now)]));
+    return { draft: toServerDraft(row), pending: true };
+  }
+  await Promise.all([behindOrNow(behind, edit), due ? sendNow(s, row, now) : undefined]);
+  return { draft: toServerDraft(due ? (await draftById(db, row.id))! : row) };
+}
+
+/** Sends an approved draft now; a busy provider leaves it to the queue, which tries again in a minute. */
+async function sendNow(s: Services, row: DraftRow, now: Date): Promise<void> {
+  try {
+    await sendDraft(s, row.id);
+  } catch (e) {
+    if (!(e instanceof SendRetry)) throw e;
+    await s.queue.enqueue(
+      {
+        kind: 'send.draft',
+        userId: row.user_id,
+        payload: { draftId: row.id },
+        dedupeKey: `send:${row.id}:retry:${iso(now)}`,
+      },
+      { delaySec: 60 },
+    );
+  }
+}
+
+/** Whether this approval holds, and when the draft goes: every rule that can refuse it, none of them a read. */
+function planApproval(
+  d: DraftRow,
+  checks: Checks,
+  req: Partial<DraftApproveRequest>,
+  now: Date,
+): { sendAt: Date; paced: boolean; picked: boolean; heldForAccept: boolean; afterAccept?: true } {
   const text = `${d.subject ?? ''}\n${d.body}`;
   const needs = askUserMarkers(text);
   const gap = needs.length ? undefined : placeholderIn(text);
@@ -260,9 +462,7 @@ export async function approveDraft(
       'needs_input',
       `fill in what the draft asks for first: ${needs.length ? needs.join('; ') : gap}`,
     );
-  const [p] = await db.sql<{ do_not_contact: boolean; timezone: string | null }>`
-    select do_not_contact, timezone from orbit.people where id = ${d.person_id}::uuid`;
-  if (p?.do_not_contact) throw new HttpError(409, 'do_not_contact', 'they asked not to be contacted');
+  if (checks.dnc) throw new HttpError(409, 'do_not_contact', 'they asked not to be contacted');
   // a draft moved to Messages is the student's to send from Messages: the server never sends it
   if ((d.channel as string) === 'imessage') throw new HttpError(409, 'handoff_only', IMESSAGE_HANDOFF_TEXT);
   if (isTap(d.channel) && req.confirm !== true)
@@ -271,8 +471,8 @@ export async function approveDraft(
       'needs_confirmation',
       `every ${channelName(d.channel)} message needs your tap to send`,
     );
-  // the follow-up for after a connection request: approved by this press to go once they accept, nothing sent now
-  if (req.afterAccept === true) return approveAfterAccept(s, userId, d);
+  if (req.afterAccept === true)
+    return { sendAt: now, paced: false, picked: false, heldForAccept: false, afterAccept: true };
   // Send to many's one click: only LinkedIn, always with the press (`confirm`) and the time it was paced for
   const paced = req.paced === true;
   // pacing off: Orbit never times a send itself, and LinkedIn is never paced
@@ -286,17 +486,13 @@ export async function approveDraft(
     throw new HttpError(409, 'not_paced', 'only LinkedIn messages are paced');
   if (paced && typeof req.sendAt !== 'string')
     throw new HttpError(400, 'bad_request', 'a paced message needs the time it goes (sendAt)');
-  if ((await salesFirstTouch(db, d)) && !(await postalAddress(db, userId)))
+  if (isSalesFirstTouch(d, checks.goal_kind) && !checks.postal?.trim())
     throw new HttpError(
       409,
       'needs_postal_address',
       'add a postal address in Settings before the first sales email',
     );
 
-  const now = s.now();
-  // the student sends: approving is sending, after the undo window when the app asks for one, or at the time they set.
-  // Level 0 always, whatever an older assist or autopilot setting left stored on the student or the goal.
-  const level = 0;
   let sendAt: Date;
   // a message that follows an accepted request goes at least 5 minutes after the accept, a tap too
   const earliest =
@@ -322,63 +518,7 @@ export async function approveDraft(
     const undoSec = Math.max(0, Math.min(60, Math.floor(Number(req.undoSec) || 0)));
     sendAt = new Date(now.getTime() + undoSec * 1000);
   }
-  // whose time it is, kept on the draft (`ask.send_time`): the student's own pick, or gone with any other approval
-  const [row] = await db.sql<DraftRow>`
-    update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
-                            cancel_reason = null, autonomy_level = ${level}::smallint,
-                            ask = case when ${picked} then coalesce(ask, '{}'::jsonb) || '{"send_time":"student"}'::jsonb
-                                       else ask - 'send_time' end
-     where id = ${d.id}::uuid and user_id = ${userId}::uuid
-       and (status in ('draft', 'approved', 'scheduled', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
-    returning *`;
-  if (!row) return toServerDraft((await draftById(db, d.id))!);
-  await recordDraftEdit(db, row).catch(() => false);
-  const hash = hashOf(row);
-  // the student's own click, with its time: what lets a paced message pass the send's check for their approval
-  const clicked = paced ? { paced: true, clicked_at: iso(clickTime(req.clickedAt, now)) } : {};
-  await audit(db, userId, 'user', 'draft.approve', row.id, {
-    hash,
-    send_at: iso(sendAt),
-    channel: row.channel,
-    level,
-    ...clicked,
-    ...(picked ? { picked_time: true } : {}),
-    ...(heldForAccept ? { after_accept_wait: true } : {}),
-  });
-  if (isTap(row.channel))
-    await audit(db, userId, 'user', 'draft.confirm', row.id, {
-      hash,
-      ...(paced ? { ...clicked, send_at: iso(sendAt) } : {}),
-    });
-
-  if (sendAt.getTime() <= now.getTime()) {
-    try {
-      await sendDraft(s, row.id);
-    } catch (e) {
-      if (!(e instanceof SendRetry)) throw e;
-      // the provider is busy: the queue tries again in a minute
-      await s.queue.enqueue(
-        {
-          kind: 'send.draft',
-          userId,
-          payload: { draftId: row.id },
-          dedupeKey: `send:${row.id}:retry:${iso(now)}`,
-        },
-        { delaySec: 60 },
-      );
-    }
-  } else {
-    await s.queue.enqueue(
-      {
-        kind: 'send.draft',
-        userId,
-        payload: { draftId: row.id },
-        dedupeKey: `send:${row.id}:${iso(sendAt)}`,
-      },
-      { delaySec: Math.ceil((sendAt.getTime() - now.getTime()) / 1000) },
-    );
-  }
-  return toServerDraft((await draftById(db, row.id))!);
+  return { sendAt, paced, picked, heldForAccept };
 }
 
 /** The time of the student's click: theirs when it is a time just before now, else the server's own. */
@@ -572,8 +712,12 @@ export async function keepWrittenDraft(
     });
 }
 
-/** An approval that carries the student's words: the body (and subject) as they left them, checked first. */
-async function applyEdit(db: Db, d: DraftRow, req: Partial<DraftApproveRequest>): Promise<DraftRow> {
+/**
+ * An approval that carries the student's words: the draft with the body (and subject) as they left them, checked first.
+ * The same draft when nothing changed.
+ */
+function editOf(d: DraftRow, req: Partial<DraftApproveRequest>): DraftRow {
+  if (req.body === undefined && req.subject === undefined) return d;
   const body = req.body === undefined ? d.body : req.body;
   if (typeof body !== 'string' || !body.trim() || body.length > 20_000)
     throw new HttpError(400, 'bad_request', 'body must be the message, at most 20,000 characters');
@@ -581,8 +725,13 @@ async function applyEdit(db: Db, d: DraftRow, req: Partial<DraftApproveRequest>)
   if (subject !== null && (typeof subject !== 'string' || subject.length > 200))
     throw new HttpError(400, 'bad_request', 'subject must be text of at most 200 characters, or null');
   if (body.trim() === d.body.trim() && (subject ?? null) === (d.subject ?? null)) return d;
+  return { ...d, body: body.trim(), subject: subject ?? null };
+}
+
+/** The student's words written to the draft on their own, for an approval that went no further. */
+async function saveEdit(db: Db, d: DraftRow): Promise<DraftRow> {
   const [row] = await db.sql<DraftRow>`
-    update orbit.drafts set body = ${body.trim()}, subject = ${subject ?? null}
+    update orbit.drafts set body = ${d.body}, subject = ${d.subject ?? null}
      where id = ${d.id}::uuid
        and (status in ('draft', 'approved', 'scheduled', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
      returning *`;
@@ -658,13 +807,20 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   const settle = async (
     status: 'approved' | 'draft' | 'failed' | 'cancelled',
     fields: Record<string, unknown>,
+    log?: [action: string, details: Record<string, unknown>],
   ) => {
+    // the draft and why, in one statement: never one without the other
     await db.sql`
-      update orbit.drafts set status = ${status},
-             error = ${(fields.error as string | undefined) ?? null},
-             cancel_reason = ${(fields.cancel_reason as string | undefined) ?? null},
-             send_at = coalesce(${(fields.send_at as Date | undefined) ?? null}::timestamptz, send_at)
-       where id = ${d.id}::uuid`;
+      with settled as (
+        update orbit.drafts set status = ${status},
+               error = ${(fields.error as string | undefined) ?? null},
+               cancel_reason = ${(fields.cancel_reason as string | undefined) ?? null},
+               send_at = coalesce(${(fields.send_at as Date | undefined) ?? null}::timestamptz, send_at)
+         where id = ${d.id}::uuid
+        returning id)
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      select ${userId}::uuid, 'system', ${log?.[0] ?? ''}, 'drafts', settled.id::text, ${log?.[1] ?? {}}::jsonb
+        from settled where ${!!log}::boolean`;
   };
   /**
    * Held by the owner's stop button for sends: approved as it was, looked at again in a few minutes (and at once when
@@ -701,16 +857,14 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
 
   // a draft that goes by Messages is never sent by the server (plan 43 §6): it waits for the student's handoff
   if ((d.channel as string) === 'imessage') {
-    await settle('draft', { error: 'imessage_handoff' });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'imessage_handoff' });
+    await settle('draft', { error: 'imessage_handoff' }, ['draft.hold', { reason: 'imessage_handoff' }]);
     return { status: 'held', reason: 'imessage_handoff' };
   }
   // the owner's stop button for every send: an email waits approved and goes when it is on again; a message that
   // needs a fresh tap (LinkedIn, Instagram, X) goes back to a draft, since nothing on those is ever sent later
   if (!(await actionOn(db, 'sends'))) {
     if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
-    await settle('draft', { error: SENDS_PAUSED_TAP });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: SENDS_PAUSED_TAP });
+    await settle('draft', { error: SENDS_PAUSED_TAP }, ['draft.hold', { reason: SENDS_PAUSED_TAP }]);
     return { status: 'held', reason: SENDS_PAUSED_TAP };
   }
   // Instagram and X go out only while the source is offered and on: otherwise the draft waits, as Off pauses it
@@ -722,8 +876,10 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       ...(source === 'x' && s.env.x?.offered ? ['x' as const] : []),
     ];
     if (!(await sourceIsOn(db, userId, source, env))) {
-      await settle('draft', { error: draftNote(source, 'off') });
-      await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'source_off', source });
+      await settle('draft', { error: draftNote(source, 'off') }, [
+        'draft.hold',
+        { reason: 'source_off', source },
+      ]);
       return { status: 'held', reason: 'source_off' };
     }
   }
@@ -768,28 +924,39 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     }
   }
 
-  // 1. a newer inbound message cancels it (§9.3)
-  const [person] = await db.sql<{
-    display_name: string;
-    first_name: string | null;
-    primary_email: string | null;
-    title: string | null;
-    headline: string | null;
-    do_not_contact: boolean;
-    linkedin_member_id: string | null;
-    linkedin_slug: string | null;
-    linkedin_connected_on: string | null;
-    email_confidence: string | null;
-    email_checked_at: Date | null;
-  }>`
+  // everything the checks below read, at once: none depends on another
+  const [[person], history, approvals, u, own, goalKind] = await Promise.all([
+    db.sql<{
+      display_name: string;
+      first_name: string | null;
+      primary_email: string | null;
+      title: string | null;
+      headline: string | null;
+      do_not_contact: boolean;
+      linkedin_member_id: string | null;
+      linkedin_slug: string | null;
+      linkedin_connected_on: string | null;
+      email_confidence: string | null;
+      email_checked_at: Date | null;
+    }>`
     select display_name, first_name, primary_email, title, headline, do_not_contact, linkedin_member_id,
            linkedin_slug, linkedin_connected_on, email_confidence, email_checked_at
-      from orbit.people where id = ${d.person_id}::uuid`;
+      from orbit.people where id = ${d.person_id}::uuid`,
+    historyWith(db, userId, d.person_id),
+    db.sql<Approval>`
+      select actor, action, details, created_at from orbit.audit_log
+       where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${d.id}
+         and action in ('draft.approve', 'draft.confirm', 'draft.auto_approve', 'draft.send_unconfirmed')
+       order by created_at desc`,
+    loadUser(db, userId),
+    ownEmails(db, userId),
+    goalKindOf(db, d.goal_id),
+  ]);
   if (!person) {
     await settle('failed', { error: 'no_person' });
     return { status: 'failed', error: 'no_person' };
   }
-  const history = await historyWith(db, userId, d.person_id);
+  // 1. a newer inbound message cancels it (§9.3)
   const createdAt = iso(d.created_at)!;
   const replied = cancelIfReplied(
     { personId: d.person_id, createdAt },
@@ -806,23 +973,16 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   if (replied.cancel || live) {
     // they wrote first after accepting: the follow-up stays a draft, and their message comes first
     if (followsAccept) return readyAgain('replied');
-    await settle('cancelled', { cancel_reason: 'replied' });
-    await audit(db, userId, 'system', 'draft.cancel', d.id, { reason: 'replied' });
+    await settle('cancelled', { cancel_reason: 'replied' }, ['draft.cancel', { reason: 'replied' }]);
     return { status: 'cancelled', reason: 'replied' };
   }
 
   // 2. who approved these exact words
-  const approvals = await db.sql<Approval>`
-    select actor, action, details, created_at from orbit.audit_log
-     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${d.id}
-       and action in ('draft.approve', 'draft.confirm', 'draft.auto_approve', 'draft.send_unconfirmed')
-     order by created_at desc`;
   // an earlier try may have gone out without Orbit hearing so: Gmail is asked for that copy before a second one
   const unconfirmed = approvals.some((a) => a.action === 'draft.send_unconfirmed');
   const hash = hashOf(d);
   const userApproved = approvals.some((a) => a.action === 'draft.approve' && a.details?.hash === hash);
   const agentApproved = approvals.some((a) => a.action === 'draft.auto_approve' && a.details?.hash === hash);
-  const u = await loadUser(db, userId);
   if (!u) {
     await settle('failed', { error: 'no_user' });
     return { status: 'failed', error: 'no_user' };
@@ -831,8 +991,10 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   // ladder or automatic reply approval left from before) goes back to a draft for the student, whatever the owner's
   // switches say. Nothing about it changed: it waits for their own press like any other draft.
   if (agentApproved && !userApproved) {
-    await settle('draft', { error: 'not_approved' });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'not_approved', was: 'agent_approval' });
+    await settle('draft', { error: 'not_approved' }, [
+      'draft.hold',
+      { reason: 'not_approved', was: 'agent_approval' },
+    ]);
     return { status: 'held', reason: 'not_approved' };
   }
   // Send to many's one click: the student's own confirmation of these exact words, paced, made at most two weeks ago
@@ -856,8 +1018,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     );
     if (!fresh && !paced && !afterAccepted) {
       const reason = `${d.channel}_needs_fresh_approval`;
-      await settle('draft', { error: reason });
-      await audit(db, userId, 'system', 'draft.hold', d.id, { reason });
+      await settle('draft', { error: reason }, ['draft.hold', { reason }]);
       return { status: 'held', reason };
     }
   }
@@ -868,8 +1029,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   // pacing off: a send whose time Orbit chose (an older paced batch or the chat's plan) is not sent on its own; it comes
   // back as a draft for the student's own Send. A time the student picked themselves still goes.
   if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
-    await settle('draft', { error: NOT_SENT_LATER });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: NOT_SENT_LATER });
+    await settle('draft', { error: NOT_SENT_LATER }, ['draft.hold', { reason: NOT_SENT_LATER }]);
     return { status: 'held', reason: NOT_SENT_LATER };
   }
 
@@ -878,7 +1038,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     { kind: d.kind as never, channel: d.channel, personId: d.person_id, subject: d.subject, body: d.body },
     {
       now,
-      userEmails: [...new Set([u.email, ...(await ownEmails(db, userId))])],
+      userEmails: [...new Set([u.email, ...own])],
       userName: u.full_name ?? u.first_name ?? '',
       recipient: {
         doNotContact: person.do_not_contact,
@@ -895,15 +1055,16 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   );
   const forbidden = violations.find((v) => v.kind === 'forbidden');
   if (forbidden) {
-    await settle('cancelled', { cancel_reason: forbidden.rule });
-    await audit(db, userId, 'system', 'draft.blocked', d.id, { rule: forbidden.rule });
+    await settle('cancelled', { cancel_reason: forbidden.rule }, ['draft.blocked', { rule: forbidden.rule }]);
     return { status: 'cancelled', reason: forbidden.rule };
   }
   if (violations.length) {
     await settle('draft', { error: `needs_approval:${violations.map((v) => v.rule).join(',')}` });
     return { status: 'held', reason: violations[0]!.rule };
   }
-  if ((await salesFirstTouch(db, d)) && (!(await postalAddress(db, userId)) || !meta.footer)) {
+  const sales = isSalesFirstTouch(d, goalKind);
+  const postal = u.settings?.postal_address;
+  if (sales && (!(typeof postal === 'string' && postal.trim()) || !meta.footer)) {
     await settle('draft', { error: 'needs_postal_address' });
     return { status: 'held', reason: 'needs_postal_address' };
   }
@@ -915,36 +1076,41 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     const stop = await pacedStop(db, userId, d);
     if (stop === 'replied') return readyAgain('replied');
     if (stop) {
-      await settle('cancelled', { cancel_reason: stop });
-      await audit(db, userId, 'system', 'draft.cancel', d.id, { reason: stop, after_accept: true });
+      await settle('cancelled', { cancel_reason: stop }, [
+        'draft.cancel',
+        { reason: stop, after_accept: true },
+      ]);
       return { status: 'cancelled', reason: stop };
     }
   }
   if (paced) {
     const stop = await pacedStop(db, userId, d);
     if (stop) {
-      await settle('cancelled', { cancel_reason: stop });
-      await audit(db, userId, 'system', 'draft.cancel', d.id, { reason: stop, paced: true });
+      await settle('cancelled', { cancel_reason: stop }, ['draft.cancel', { reason: stop, paced: true }]);
       return { status: 'cancelled', reason: stop };
     }
   }
   const zone = validZone(u.timezone) ?? 'America/New_York';
-  // 4. caps (the table in core, or the student's own lower limit)
-  const cap = await capReached(db, userId, d, now, u);
+  // 4. caps (the table in core, or the student's own lower limit; past the safe amount on a fresh press that says so)
+  const past = pastSafeOf(approvals, hash, now);
+  const over = past === 'fresh';
+  const reached = await capReached(db, userId, d, now, u, sales, over);
+  const cap = reached && past === 'expired' ? PAST_SAFE_EXPIRED : reached;
   // a paced message over the day's limit goes the next morning, still approved
   if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
   // pacing off: over the day's limit it is a draft again, with the reason; nothing is moved to another day
   if (cap && !PACING_ENABLED) {
-    await settle('draft', { error: cap });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: cap });
+    await settle('draft', { error: cap }, ['draft.hold', { reason: cap }]);
     return { status: 'held', reason: cap };
   }
   if (cap) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 86_400_000), u.timezone, d.channel, s.random).notBefore,
     );
-    await settle(isTap(d.channel) ? 'draft' : 'approved', { error: cap, send_at: next });
-    await audit(db, userId, 'system', 'draft.hold', d.id, { reason: cap, until: iso(next) });
+    await settle(isTap(d.channel) ? 'draft' : 'approved', { error: cap, send_at: next }, [
+      'draft.hold',
+      { reason: cap, until: iso(next) },
+    ]);
     return { status: 'held', reason: cap };
   }
   // 4b. a paced message keeps its pace: a gap after the last LinkedIn send, the run's pause, the student's daytime,
@@ -971,8 +1137,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       checkedAt: person.email_checked_at,
     });
     if (address === 'invalid') {
-      await settle('draft', { error: 'email_invalid' });
-      await audit(db, userId, 'system', 'draft.hold', d.id, { reason: 'email_invalid' });
+      await settle('draft', { error: 'email_invalid' }, ['draft.hold', { reason: 'email_invalid' }]);
       return { status: 'held', reason: 'email_invalid' };
     }
     // still a guess (a server that takes any address, or nothing to check it with): it goes, and the result says so
@@ -994,23 +1159,32 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
         .filter((a) => a.action === 'draft.send_unconfirmed')
         .reduce((t, a) => Math.min(t, new Date(a.created_at).getTime()), now.getTime());
       if (now.getTime() - first >= UNCONFIRMED_WAIT_MS) {
-        await settle('failed', { error: 'gmail_unconfirmed' });
-        await audit(db, userId, 'system', 'draft.failed', d.id, { error: 'gmail_unconfirmed' });
+        await settle('failed', { error: 'gmail_unconfirmed' }, [
+          'draft.failed',
+          { error: 'gmail_unconfirmed' },
+        ]);
         return { status: 'failed', error: 'gmail_unconfirmed' };
       }
       await settle('approved', { error: 'send_unconfirmed' });
       throw new SendRetry('send_unconfirmed');
     }
-    const subject = d.subject ?? (await threadSubject(db, userId, d.thread_external_id)) ?? '';
-    const refs = d.in_reply_to ?? (await lastMessageId(db, userId, d.thread_external_id));
+    // its thread's subject and last message, the thread to put it in, and the files attached to it (a resume)
+    const [threadsSubject, refs, thread, files] = await Promise.all([
+      d.subject === null ? threadSubject(db, userId, d.thread_external_id) : null,
+      d.in_reply_to ?? lastMessageId(db, userId, d.thread_external_id),
+      copy ? null : sendThreadId(db, userId, d.thread_external_id),
+      draftFiles(db, userId, d.attachments),
+    ]);
+    const subject = d.subject ?? threadsSubject ?? '';
     // a friend's intro passed on (plan 29 §A4) carries the friend in cc, so the reply reaches them without the
     // contact's address ever crossing to them
     const forward = d.kind === 'forward_intro' ? (d.via as { cc?: string; ccName?: string } | null) : null;
-    // the files attached to it (a resume); one that is gone stops the send rather than going without it
-    const files = await draftFiles(db, userId, d.attachments);
+    // an attached file that is gone stops the send rather than going without it
     if (!files) {
-      await settle('failed', { error: 'attachment_missing' });
-      await audit(db, userId, 'system', 'draft.failed', d.id, { error: 'attachment_missing' });
+      await settle('failed', { error: 'attachment_missing' }, [
+        'draft.failed',
+        { error: 'attachment_missing' },
+      ]);
       return { status: 'failed', error: 'attachment_missing' };
     }
     const mime = buildMime({
@@ -1033,14 +1207,13 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
           s,
           userId,
           base64url(new TextEncoder().encode(mime)),
-          await sendThreadId(db, userId, d.thread_external_id),
+          thread,
           files.length ? mime : undefined,
         );
   } else if (d.channel === ('instagram' as string)) {
     const ig = await instagramSend(s, userId, d, now);
     if (!ig.ok && !ig.retry && ig.error === 'instagram_busy') {
-      await settle('draft', { error: ig.error });
-      await audit(db, userId, 'system', 'draft.hold', d.id, { reason: ig.error });
+      await settle('draft', { error: ig.error }, ['draft.hold', { reason: ig.error }]);
       return { status: 'held', reason: ig.error };
     }
     out = ig;
@@ -1048,26 +1221,30 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     const x = await xSend(s, userId, d, now);
     // a refusal the student can act on (not accepting, the spending limit, slow down): back to a draft with it
     if (!x.ok && !x.retry && x.error !== 'x_not_connected' && x.error !== 'x_unconfigured') {
-      await settle('draft', { error: x.error });
-      await audit(db, userId, 'system', 'draft.hold', d.id, {
-        reason: x.error,
-        text: X_SEND_REASONS[x.error.replace(/^x_/, '') as keyof typeof X_SEND_REASONS] ?? undefined,
-      });
+      await settle('draft', { error: x.error }, [
+        'draft.hold',
+        {
+          reason: x.error,
+          text: X_SEND_REASONS[x.error.replace(/^x_/, '') as keyof typeof X_SEND_REASONS] ?? undefined,
+        },
+      ]);
       return { status: 'held', reason: x.error };
     }
     out = x;
   } else {
-    const [acct] = await db.sql<{ external_account_id: string | null }>`
-      select external_account_id from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
+    // the one rule (core linkedin/reach.ts): someone the student can already write to, a connection or anyone with
+    // a conversation open whatever their degree, gets a message, into that conversation when Orbit has it, and
+    // never a connection request
+    const [[acct], reach] = await Promise.all([
+      db.sql<{ external_account_id: string | null }>`
+        select external_account_id from orbit.integration_accounts
+         where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`,
+      linkedinReachOf(db, userId, { id: d.person_id, ...person }),
+    ]);
     if (!acct?.external_account_id) {
       await settle('failed', { error: 'linkedin_not_connected' });
       return { status: 'failed', error: 'linkedin_not_connected' };
     }
-    // the one rule (core linkedin/reach.ts): someone the student can already write to, a connection or anyone with
-    // a conversation open whatever their degree, gets a message, into that conversation when Orbit has it, and
-    // never a connection request
-    const reach = await linkedinReachOf(db, userId, { id: d.person_id, ...person });
     const chatId = d.thread_external_id ?? reach.chatId ?? null;
     const attendee = chatId
       ? null
@@ -1087,7 +1264,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
           ? 'linkedin_already_invited'
           : paced
             ? pacedInviteCapReached(db, userId, now, zone)
-            : inviteCapReached(db, userId, now),
+            : inviteCapReached(db, userId, now, over ? OVER_CAPS : SEND_CAPS),
     });
     // a paced connection request over its day goes the next morning, still approved
     if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
@@ -1117,16 +1294,14 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     // LinkedIn cannot be asked what went: never resent on Orbit's own, the student checks the chat and taps again
     if (out.retry && out.ambiguous && isTap(d.channel)) {
       const error = `${d.channel}_unconfirmed`;
-      await settle('failed', { error });
-      await audit(db, userId, 'system', 'draft.failed', d.id, { error, cause: out.error });
+      await settle('failed', { error }, ['draft.failed', { error, cause: out.error }]);
       return { status: 'failed', error };
     }
     if (out.retry) {
       await settle('approved', { error: out.error });
       throw new SendRetry(out.error);
     }
-    await settle('failed', { error: out.error });
-    await audit(db, userId, 'system', 'draft.failed', d.id, { error: out.error });
+    await settle('failed', { error: out.error }, ['draft.failed', { error: out.error }]);
     return { status: 'failed', error: out.error };
   }
 
@@ -1135,15 +1310,21 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   // the person's chat, for a draft kept without one (the student's own words): the send counts on it
   const chatId = d.chat_id ?? (await chatForSent(db, userId, d));
   await db.sql`
-    update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz, provider_message_id = ${out.providerMessageId},
-                            thread_external_id = ${threadId ?? null}, error = null,
-                            chat_id = coalesce(chat_id, ${chatId}::uuid)
-     where id = ${d.id}::uuid`;
-  await audit(db, userId, 'user', 'draft.sent', d.id, {
-    channel: d.channel,
-    kind: d.kind,
-    ...(afterAccepted ? { after_accept: true } : {}),
-  });
+    with sent as (
+      update orbit.drafts set status = 'sent', sent_at = ${now}::timestamptz,
+                              provider_message_id = ${out.providerMessageId},
+                              thread_external_id = ${threadId ?? null}, error = null,
+                              chat_id = coalesce(chat_id, ${chatId}::uuid)
+       where id = ${d.id}::uuid
+      returning id)
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    select ${userId}::uuid, 'user', 'draft.sent', 'drafts', sent.id::text,
+           ${{
+             channel: d.channel,
+             kind: d.kind,
+             ...(afterAccepted ? { after_accept: true } : {}),
+           }}::jsonb
+      from sent`;
   // a LinkedIn chat is stored as it is sent, so their answer has a thread and a person to land on. It went out
   // whatever happens here: a failure is logged, never a reason to call the send failed
   if (d.channel === 'linkedin' && out.chatId)
@@ -1231,6 +1412,9 @@ export async function afterSend(db: Db, userId: string, d: DraftRow, now: Date) 
  * The cap that stops this send, if any: the table in core (plan 29 §B2.1), or the student's own lower daily limit.
  * By hand: LinkedIn 10 a day, a sales goal's first touches by email 30 a day, every other email 15 a day. On Orbit's
  * own (`auto`): also at most 5 a day, and first messages 3 a day and 12 a week; LinkedIn never.
+ *
+ * `over`: the student chose to go past the safe amount (pastSafeOf). Email and LinkedIn messages are then held to
+ * OVER_CAPS, over the last 24 hours, so two presses around midnight cannot double it. The other limits stay.
  */
 async function capReached(
   db: Db,
@@ -1238,61 +1422,53 @@ async function capReached(
   d: DraftRow,
   now: Date,
   u: Pick<UserRow, 'timezone' | 'settings'>,
+  sales: boolean,
+  over = false,
 ): Promise<string | null> {
   const zone = validZone(u.timezone) ?? 'America/New_York';
   const key = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(now);
   const dayStart = zonedTime(key, 0, 0, zone);
-  // sends claimed earlier by another worker and not yet recorded count too, so two at once never pass a cap
-  // together (the earlier claim goes first; the later one waits for the next window)
-  const [f] = await db.sql<{ n: number; first: number }>`
-    select count(*)::int as n,
-           count(*) filter (where o.kind in ('first_touch', 'warm_first_touch', 'outreach'))::int as first
-      from orbit.drafts o, orbit.drafts me
-     where me.id = ${d.id}::uuid and o.user_id = ${userId}::uuid and o.status = 'sending'
-       and o.channel = ${d.channel} and o.id <> me.id and (o.updated_at, o.id) < (me.updated_at, me.id)`;
-  const inFlight = f?.n ?? 0;
-  const inFlightFirst = f?.first ?? 0;
-  if (d.channel === 'linkedin') {
-    const [r] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.drafts
-       where user_id = ${userId}::uuid and channel = 'linkedin' and status = 'sent'
-         and sent_at >= ${dayStart}::timestamptz`;
-    const cap = ownCap(u.settings, 'daily_send_cap_linkedin', SEND_CAPS.linkedinPerDay);
-    return (r?.n ?? 0) + inFlight >= cap ? 'linkedin_daily_cap' : null;
-  }
-  if (d.channel === ('instagram' as string)) {
-    const [r] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.drafts
-       where user_id = ${userId}::uuid and channel = 'instagram' and status = 'sent'
-         and sent_at >= ${dayStart}::timestamptz`;
-    const cap = ownCap(u.settings, 'daily_send_cap_instagram', INSTAGRAM_PER_DAY);
-    return (r?.n ?? 0) + inFlight >= cap ? 'instagram_daily_cap' : null;
-  }
-  if (d.channel === ('x' as string)) {
-    const [r] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.drafts
-       where user_id = ${userId}::uuid and channel = 'x' and status = 'sent'
-         and sent_at >= ${dayStart}::timestamptz`;
-    const cap = ownCap(u.settings, 'daily_send_cap_x', X_PER_DAY);
-    return (r?.n ?? 0) + inFlight >= cap ? 'x_daily_cap' : null;
-  }
-  if (await salesFirstTouch(db, d)) {
-    const [r] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.drafts dr join orbit.goals g on g.id = dr.goal_id
-       where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent' and g.kind = 'sales'
-         and dr.kind in ('first_touch', 'warm_first_touch', 'outreach') and dr.sent_at >= ${dayStart}::timestamptz`;
-    return (r?.n ?? 0) + inFlightFirst >= SEND_CAPS.gmailSalesFirstTouchesPerDay
+  // past the safe amount the ceiling is on everything that channel sent in the last 24 hours, a sales goal's first
+  // touches too; the sales limit itself, and Instagram's and X's, stay as they are
+  const raised = over && !sales && (d.channel === 'gmail' || d.channel === 'linkedin');
+  const since = raised ? new Date(now.getTime() - DAY_MS) : dayStart;
+  // what went today, beside the sends claimed earlier by another worker and not yet recorded, so two at once never
+  // pass a cap together (the earlier claim goes first; the later one waits for the next window). Both counts are read
+  // in one statement: between two, a send that is just being recorded would be in neither.
+  const kinds = sales ? 'sales' : d.channel === 'gmail' && !raised ? 'other' : 'all';
+  const [r] = await db.sql<{ sent: number; claimed: number; claimed_first: number }>`
+    select (select count(*)::int from orbit.drafts dr
+             where dr.user_id = ${userId}::uuid and dr.channel = ${d.channel} and dr.status = 'sent'
+               and dr.sent_at >= ${since}::timestamptz
+               and (${kinds} = 'all' or (${kinds} = 'sales') =
+                    (dr.kind in ('first_touch', 'warm_first_touch', 'outreach') and dr.ask->>'outreach' is null
+                     and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales')))) as sent,
+           count(o.id)::int as claimed,
+           count(o.id) filter (where o.kind in ('first_touch', 'warm_first_touch', 'outreach'))::int as claimed_first
+      from orbit.drafts me
+      left join orbit.drafts o on o.user_id = ${userId}::uuid and o.status = 'sending' and o.channel = ${d.channel}
+                              and o.id <> me.id and (o.updated_at, o.id) < (me.updated_at, me.id)
+     where me.id = ${d.id}::uuid`;
+  const sent = r?.sent ?? 0;
+  const claimed = r?.claimed ?? 0;
+  if (sales)
+    return sent + (r?.claimed_first ?? 0) >= SEND_CAPS.gmailSalesFirstTouchesPerDay
       ? 'gmail_sales_daily_cap'
       : null;
-  }
-  const [r] = await db.sql<{ n: number }>`
-    select count(*)::int as n from orbit.drafts dr
-     where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent'
-       and dr.sent_at >= ${dayStart}::timestamptz
-       and not (dr.kind in ('first_touch', 'warm_first_touch', 'outreach')
-                and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales'))`;
-  const cap = ownCap(u.settings, 'daily_send_cap_gmail', SEND_CAPS.gmailPerDay);
-  return (r?.n ?? 0) + inFlight >= cap ? 'gmail_daily_cap' : null;
+  const channel = d.channel as string;
+  const table: Record<string, number> = {
+    linkedin: SEND_CAPS.linkedinPerDay,
+    instagram: INSTAGRAM_PER_DAY,
+    x: X_PER_DAY,
+    gmail: SEND_CAPS.gmailPerDay,
+  };
+  const name = channel in table ? channel : 'gmail';
+  const cap = raised
+    ? name === 'linkedin'
+      ? OVER_CAPS.linkedinPerDay
+      : OVER_CAPS.gmailPerDay
+    : ownCap(u.settings, `daily_send_cap_${name}`, table[name]!);
+  return sent + claimed >= cap ? `${name}_daily_cap` : null;
 }
 
 /**
@@ -1360,16 +1536,22 @@ export async function resumePausedSends(db: Db, queue: Services['queue'], now: D
 /**
  * LinkedIn invites: 15 a day and 60 a week, counted from the audit log (invites go out only on a tap). Asked by
  * `sendDraft` just before a message goes as a connection request, which writes the `linkedin.invite` row it counts.
+ * `caps` is OVER_CAPS when the student chose, on that press, to go past the safe amount.
  */
-export async function inviteCapReached(db: Db, userId: string, now: Date): Promise<string | null> {
+export async function inviteCapReached(
+  db: Db,
+  userId: string,
+  now: Date,
+  caps: { linkedinInvitesPerDay: number; linkedinInvitesPerWeek: number } = SEND_CAPS,
+): Promise<string | null> {
   const [r] = await db.sql<{ day: number; week: number }>`
     select count(*) filter (where created_at >= ${new Date(now.getTime() - 86_400_000)}::timestamptz)::int as day,
            count(*)::int as week
       from orbit.audit_log
      where user_id = ${userId}::uuid and action = 'linkedin.invite'
        and created_at >= ${new Date(now.getTime() - 7 * 86_400_000)}::timestamptz`;
-  if ((r?.day ?? 0) >= SEND_CAPS.linkedinInvitesPerDay) return 'linkedin_invite_daily_cap';
-  if ((r?.week ?? 0) >= SEND_CAPS.linkedinInvitesPerWeek) return 'linkedin_invite_weekly_cap';
+  if ((r?.day ?? 0) >= caps.linkedinInvitesPerDay) return 'linkedin_invite_daily_cap';
+  if ((r?.week ?? 0) >= caps.linkedinInvitesPerWeek) return 'linkedin_invite_weekly_cap';
   return null;
 }
 
@@ -1404,6 +1586,8 @@ type Approval = {
     after_accept?: boolean;
     /** a tap held until 5 minutes after the accept (at most 5 minutes): still the student's own tap */
     after_accept_wait?: boolean;
+    /** the student chose, on that press, to go past the safe daily amount */
+    past_safe?: boolean;
   };
   created_at: Date;
 };
@@ -1444,7 +1628,7 @@ async function pacedStop(db: Db, userId: string, d: DraftRow): Promise<string | 
                       and (c.data->>'lastInboundAt') is not null
                       and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
         or exists (select 1 from orbit.threads t
-                    where t.user_id = ${userId}::uuid and ${d.person_id}::uuid = any(t.participant_person_ids)
+                    where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${d.person_id}]::uuid[]
                       and coalesce(t.participant_count, 2) <= 2
                       and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as replied`;
   return r?.replied ? 'replied' : null;
@@ -1519,7 +1703,8 @@ async function threadSubject(
 ): Promise<string | null> {
   if (!threadExternalId) return null;
   const [t] = await db.sql<{ subject: string | null }>`
-    select subject from orbit.threads where user_id = ${userId}::uuid and external_id = ${threadExternalId}`;
+    select subject from orbit.threads
+     where user_id = ${userId}::uuid and provider = 'gmail' and external_id = ${threadExternalId}`;
   return t?.subject ?? null;
 }
 
@@ -1531,7 +1716,8 @@ async function lastMessageId(
   if (!threadExternalId) return null;
   const [m] = await db.sql<{ rfc_message_id: string | null }>`
     select m.rfc_message_id from orbit.messages m join orbit.threads t on t.id = m.thread_id
-     where t.user_id = ${userId}::uuid and t.external_id = ${threadExternalId} and m.rfc_message_id is not null
+     where t.user_id = ${userId}::uuid and t.provider = 'gmail' and t.external_id = ${threadExternalId}
+       and m.rfc_message_id is not null
      order by m.sent_at desc limit 1`;
   return m?.rfc_message_id ?? null;
 }
@@ -1581,7 +1767,7 @@ async function instagramSend(
   const [t] = await db.sql<{ external_id: string; social_account_id: string | null }>`
     select external_id, social_account_id from orbit.threads
      where user_id = ${userId}::uuid and provider = 'instagram' and participant_count <= 1
-       and ${d.person_id}::uuid = any(participant_person_ids)
+       and participant_person_ids @> array[${d.person_id}]::uuid[]
      order by last_at desc nulls last limit 1`;
   const chatId = d.thread_external_id ?? t?.external_id;
   const accountId = t?.social_account_id ?? (await attachedAccount(db, userId, 'instagram', d.person_id));

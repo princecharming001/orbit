@@ -36,9 +36,7 @@ function useTie(row: ResultRow) {
 /** The sign that leads a way in, all one size so the words after them line up. */
 function WayMark({ way }: { way: ShortWay }) {
   if (way.mark === 'logo') return <CompanyLogo name={way.of} size={18} decorative />;
-  const Sign = { club: Users, home: Home, open: Hand, grad: GraduationCap, degree: Waypoints, other: Users }[
-    way.mark
-  ];
+  const Sign = { home: Home, open: Hand, grad: GraduationCap, degree: Waypoints, other: Users }[way.mark];
   return <Sign size={14} aria-hidden />;
 }
 
@@ -211,15 +209,21 @@ export interface CompactResultsProps {
   onPickAll: (on: boolean) => void;
   added: Record<string, string>;
   adding?: string | ReadonlySet<string>;
-  onAdd: (row: ResultRow, action: RowAction, at?: HTMLElement) => void;
+  /** left out on a list that is only for choosing people: the rows end without a button */
+  onAdd?: (row: ResultRow, action: RowAction, at?: HTMLElement) => void;
   canConnect?: boolean;
   requested?: Record<string, boolean>;
   sending?: ReadonlySet<string>;
   notes?: Record<string, string>;
   waiting?: ReadonlySet<string>;
   finding?: string;
-  onEmail: (row: ResultRow) => void;
+  /** left out, the mail mark only says there is an address */
+  onEmail?: (row: ResultRow) => void;
   noMatch?: boolean;
+  /** row key → words that stand in for the way in: why someone cannot be picked, or what to know first */
+  asides?: Record<string, string>;
+  /** rows that cannot be picked */
+  locked?: ReadonlySet<string>;
 }
 
 /** Their LinkedIn and their email, as two small marks beside the name. */
@@ -237,7 +241,7 @@ function Marks({
 }: {
   row: ResultRow;
   finding?: string;
-  onEmail: (row: ResultRow) => void;
+  onEmail?: (row: ResultRow) => void;
 }) {
   const box = 'inline-flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-[2px]';
   const canFind = !!(r.recommendationId || r.personId);
@@ -258,7 +262,12 @@ function Marks({
           <LinkedInGlyph size={13} />
         </a>
       )}
-      {(r.email || canFind) && (
+      {!onEmail && r.email && (
+        <span className={box} title={address} data-testid="find-email">
+          <GmailLogo size={13} />
+        </span>
+      )}
+      {onEmail && (r.email || canFind) && (
         <button
           type="button"
           disabled={finding === r.key}
@@ -301,6 +310,8 @@ export function CompactResults({
   finding,
   onEmail,
   noMatch,
+  asides,
+  locked,
 }: CompactResultsProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number>();
@@ -322,13 +333,13 @@ export function CompactResults({
     under ? undefined : 'minmax(0,1fr)',
     checks ? `${checks}px` : undefined,
     '56px',
-    '36px',
+    onAdd ? '36px' : undefined,
   ]
     .filter(Boolean)
     .join(' ');
   const grid = { gridTemplateColumns: columns };
-  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key));
   const someOn = rows.some((r) => picked.has(r.key));
+  const allOn = someOn && rows.every((r) => picked.has(r.key) || locked?.has(r.key));
   return (
     <div
       ref={boxRef}
@@ -343,7 +354,6 @@ export function CompactResults({
           onChange={onPickAll}
           label="Pick everyone on this list"
           size={16}
-          square
           testId="find-pick-all"
         />
         <span>Person</span>
@@ -371,43 +381,48 @@ export function CompactResults({
           const isWaiting = !isNew && !added[r.key] && !!personId && !!waiting?.has(personId);
           const busy = typeof adding === 'string' ? adding === r.key : !!adding?.has(r.key);
           const on = picked.has(r.key);
-          const end =
-            sending?.has(r.key) || sent ? (
-              <Done label="Request sent on LinkedIn" fresh />
-            ) : isWaiting ? (
-              <Done label="Request sent on LinkedIn" />
-            ) : r.connected ? (
-              <Done label="Connected on LinkedIn" />
-            ) : !isNew && personId && canConnect ? (
-              <ConnectOwn personId={personId} name={r.name} onPress={() => onAdd(r, 'connect')} />
-            ) : isNew ? (
-              <Button
-                size="sm"
-                className={ICON_BUTTON}
-                onClick={(e) => onAdd(r, action, e.currentTarget)}
-                disabled={busy}
-                aria-label={
-                  action === 'connect' ? `Connect with ${r.name} on LinkedIn` : `Save ${r.name} to People`
-                }
-                title={
-                  action === 'connect'
-                    ? 'Send a LinkedIn connection request from your account, with no note'
-                    : 'Add them to People, under To contact. Nothing is sent'
-                }
-                data-testid="find-add"
-                data-action={action}
-              >
-                {busy ? (
-                  <Spinner />
-                ) : action === 'connect' ? (
-                  <UserPlus size={15} aria-hidden />
-                ) : (
-                  <Bookmark size={15} aria-hidden />
-                )}
-              </Button>
-            ) : personId ? (
-              <Saved personId={personId} name={r.name} note={notes?.[r.key]} />
-            ) : null;
+          const end = !onAdd ? null : sending?.has(r.key) || sent ? (
+            <Done label="Request sent on LinkedIn" fresh />
+          ) : isWaiting ? (
+            <Done label="Request sent on LinkedIn" />
+          ) : r.connected ? (
+            <Done label="Connected on LinkedIn" />
+          ) : !isNew && personId && canConnect ? (
+            <ConnectOwn personId={personId} name={r.name} onPress={() => onAdd(r, 'connect')} />
+          ) : isNew && busy ? (
+            <Done label="Saved to People" />
+          ) : isNew ? (
+            <Button
+              size="sm"
+              className={ICON_BUTTON}
+              onClick={(e) => onAdd(r, action, e.currentTarget)}
+              aria-label={
+                action === 'connect' ? `Connect with ${r.name} on LinkedIn` : `Save ${r.name} to People`
+              }
+              title={
+                action === 'connect'
+                  ? 'Send a LinkedIn connection request from your account, with no note'
+                  : 'Add them to People, under To contact. Nothing is sent'
+              }
+              data-testid="find-add"
+              data-action={action}
+            >
+              {action === 'connect' ? <UserPlus size={15} aria-hidden /> : <Bookmark size={15} aria-hidden />}
+            </Button>
+          ) : personId ? (
+            <Saved personId={personId} name={r.name} note={notes?.[r.key]} />
+          ) : null;
+          const way = asides?.[r.key] ? (
+            <span
+              className={cx('block truncate text-[13px] text-ink-3', !under && 'pl-7')}
+              title={asides[r.key]}
+              data-testid="find-aside"
+            >
+              {asides[r.key]}
+            </span>
+          ) : (
+            <WayIn row={r} />
+          );
           const role = (
             <span
               className="block truncate text-[12px] leading-[1.25] text-ink-3"
@@ -434,26 +449,30 @@ export function CompactResults({
           return (
             <li
               key={r.key}
-              className={cx('grid items-center gap-x-3 py-1.5', on && 'bg-canvas-2')}
+              // the tick says who is picked: a fill on every row made one grey slab, as most start picked
+              className="grid items-center gap-x-3 py-1.5"
               style={grid}
               data-testid="find-result"
               data-own={r.personId ? 'true' : 'false'}
             >
-              <PickCircle
-                className="ml-0.5"
-                checked={on}
-                // the whole pick is read from the click, where Shift is known (a range pick)
-                onChange={() => {}}
-                onClick={(e) => {
-                  onPick(r.key, !on, e.shiftKey);
-                  // Shift-click also extends the page's text selection: not wanted here
-                  if (e.shiftKey) window.getSelection()?.removeAllRanges();
-                }}
-                label={`Pick ${r.name}`}
-                size={16}
-                square
-                testId="find-pick"
-              />
+              {locked?.has(r.key) ? (
+                <span aria-hidden />
+              ) : (
+                <PickCircle
+                  className="ml-0.5"
+                  checked={on}
+                  // the whole pick is read from the click, where Shift is known (a range pick)
+                  onChange={() => {}}
+                  onClick={(e) => {
+                    onPick(r.key, !on, e.shiftKey);
+                    // Shift-click also extends the page's text selection: not wanted here
+                    if (e.shiftKey) window.getSelection()?.removeAllRanges();
+                  }}
+                  label={`Pick ${r.name}`}
+                  size={16}
+                  testId="find-pick"
+                />
+              )}
               <span className="flex min-w-0 items-center gap-2.5">
                 {noMatch ? (
                   <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
@@ -461,7 +480,7 @@ export function CompactResults({
                   // how well they match stays out of the way until their photo is rested on (or tapped)
                   <button
                     type="button"
-                    className="group/face relative shrink-0 cursor-default rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    className="group/face relative flex shrink-0 cursor-default rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                     aria-label={`${r.name}: ${r.match}% match`}
                     title={`${r.match}% match to what you asked`}
                   >
@@ -507,16 +526,12 @@ export function CompactResults({
                   {role}
                   {under && (
                     <span className="mt-0.5 block min-w-0" data-testid="find-path-under">
-                      <WayIn row={r} />
+                      {way}
                     </span>
                   )}
                 </span>
               </span>
-              {!under && (
-                <span className="min-w-0">
-                  <WayIn row={r} />
-                </span>
-              )}
+              {!under && <span className="min-w-0">{way}</span>}
               {!!checks && (
                 <span className="flex items-center gap-1" data-testid="find-checks">
                   {r.checks.slice(0, CHECKS_SHOWN).map((k) => (
@@ -539,7 +554,7 @@ export function CompactResults({
               <span className="flex justify-center">
                 <Closeness row={r} />
               </span>
-              <span className="flex justify-end">{end}</span>
+              {onAdd && <span className="flex justify-end">{end}</span>}
             </li>
           );
         })}

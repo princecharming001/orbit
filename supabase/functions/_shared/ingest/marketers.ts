@@ -58,12 +58,12 @@ export async function setAsideMarketers(
        -- the student never wrote to them
        and not exists (select 1 from orbit.messages o
                         where o.user_id = p.user_id and o.direction = 'out'
-                          and (p.id = any(o.to_person_ids) or p.id = any(o.cc_person_ids)))
+                          and (o.to_person_ids @> array[p.id] or o.cc_person_ids @> array[p.id]))
        -- never met them, never put them on the pipeline, never noted or rated them
        and not exists (select 1 from orbit.calendar_events e
-                        where e.user_id = p.user_id and p.id = any(e.attendee_person_ids))
+                        where e.user_id = p.user_id and e.attendee_person_ids @> array[p.id])
        and not exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
-       and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))
+       and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and n.person_ids @> array[p.id])
        and not exists (select 1 from orbit.tie_labels l where l.user_id = p.user_id and l.person_id = p.id)
      group by p.id
      limit ${SWEEP_PEOPLE}`;

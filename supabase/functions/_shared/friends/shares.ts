@@ -489,23 +489,27 @@ export async function ownerPage(
         and ($3::text is null or lower(btrim(s.company)) = $3 or lower(s.company_domain) = $3)
         and ($4::text is null or lower(s.display_name) like $4 or lower(s.company) like $4 or lower(s.title) like $4)
         and ($5::uuid[] is null or s.person_id = any($5::uuid[]))${range}`;
-  const [count] = await db.query<{ n: number }>(
+  const counted = db.query<{ n: number }>(
     `select count(*)::int as n from orbit.friend_shares s where ${where}`,
     params,
   );
-  const total = count?.n ?? 0;
+  if (o.limit <= 0) return { rows: [], total: (await counted)[0]?.n ?? 0 };
   const offset = Math.max(0, o.offset ?? 0);
-  if (o.limit <= 0 || offset >= total) return { rows: [], total };
   const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
-  const rows = await db.query<ShareRow>(
-    `select ${SHARE_SELECT}${o.scored ? `, ${ROW_SCORE} as score` : ''} from orbit.friend_shares s
-      where ${where}
-      order by s.closeness desc, ${o.scored ? 'score desc,' : ''}
-               ${first.length ? 'case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end,' : ''}
-               s.display_name, s.person_id
-      limit $6 offset $7`,
-    [...params, o.limit, offset, ...(first.length ? [first] : [])],
-  );
+  // the count and the page at the same time: a page past the end is simply empty
+  const [count, rows] = await Promise.all([
+    counted,
+    db.query<ShareRow>(
+      `select ${SHARE_SELECT}${o.scored ? `, ${ROW_SCORE} as score` : ''} from orbit.friend_shares s
+        where ${where}
+        order by s.closeness desc, ${o.scored ? 'score desc,' : ''}
+                 ${first.length ? 'case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end,' : ''}
+                 s.display_name, s.person_id
+        limit $6 offset $7`,
+      [...params, o.limit, offset, ...(first.length ? [first] : [])],
+    ),
+  ]);
+  const total = count[0]?.n ?? 0;
   return { rows, total };
 }
 

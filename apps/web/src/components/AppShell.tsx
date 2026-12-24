@@ -44,7 +44,6 @@ import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
-import { holdMaintenance } from '../engine/maintenance';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
@@ -390,18 +389,9 @@ export function AppShell() {
   useEffect(() => (engine.load ? afterOpen(() => engine.load?.()) : undefined), [engine]);
   useEffect(() => {
     if (!user?.onboardingCompletedAt) return;
-    // the map lays out once the upkeep is done: it is told now that it is on its way
-    const done = holdMaintenance();
-    const drop = afterOpen(() =>
-      import('../engine/sync')
-        .then((m) => m.dailyMaintenance(user))
-        .catch(console.error)
-        .finally(done),
+    return afterOpen(() =>
+      import('../engine/sync').then((m) => m.dailyMaintenance(user)).catch(console.error),
     );
-    return () => {
-      drop();
-      done();
-    };
   }, [user?.id, user?.onboardingCompletedAt]);
   useEffect(() => {
     let live = true;

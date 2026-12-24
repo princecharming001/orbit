@@ -5,6 +5,8 @@
  *        profile view and the like, day 2 the connection request with `note`; `followUp` is kept for after the
  *        accept. `needsRequest: false` (they can be messaged already) ends the run with their message instead. A run
  *        already under way for the person is the answer, marked `already`.
+ *        background: true: {ok: true, pending: true, jobId} once Orbit's own checks passed; LinkedIn is read and the
+ *        plan started behind the answer, and POST /actions/result {jobId} has the answer above.
  *   POST /warmups/words {warmupId | personId, note?, followUp?}  → {ok: true, run} | {ok: false, reason, run?}
  *        the student's change to the note (at most 200 characters) or the follow-up, before the request goes.
  *   POST /warmups/now {warmupId | personId}  → {ok: true, run} | {ok: false, reason, run?}
@@ -18,6 +20,8 @@
  *   POST /warmups/stop {warmupId | personId}        → {stopped, run?}
  *   POST /warmups/told {warmupId}                   → {ok}: the student saw that it is done
  */
+import { startAction } from '../../_shared/actions.ts';
+import { behindOf } from '../../_shared/behind.ts';
 import { badRequest, json } from '../../_shared/http.ts';
 import {
   approveWarmupComment,
@@ -28,6 +32,7 @@ import {
   setWarmupWords,
   startWarmup,
   stopWarmup,
+  warmupAtOnce,
 } from '../../_shared/warmup/warmup.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, uuid } from './body.ts';
@@ -60,14 +65,17 @@ function source(b: Record<string, unknown>): string | undefined {
 async function go(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   const personId = uuid(b, 'personId');
-  return json(
-    200,
-    await goWarmup(ctx.services(), ctx.userId!, personId, {
-      source: source(b),
-      ...words(b),
-      needsRequest: needsRequest(b),
-    }),
+  const s = ctx.services();
+  const opts = { source: source(b), ...words(b), needsRequest: needsRequest(b) };
+  const behind = b.background === true ? behindOf(ctx.waitUntil) : undefined;
+  if (!behind) return json(200, await goWarmup(s, ctx.userId!, personId, opts));
+  // what Orbit can say without LinkedIn is said now; the rest (their profile, their posts, the plan) runs behind
+  const now = await warmupAtOnce(s, ctx.userId!, personId, opts);
+  if (now) return json(200, now);
+  const jobId = await startAction(s, ctx.userId!, 'warmup', { personId, opts }, behind, () =>
+    goWarmup(s, ctx.userId!, personId, opts),
   );
+  return json(200, { ok: true, pending: true, jobId });
 }
 
 async function preview(ctx: Ctx): Promise<Response> {

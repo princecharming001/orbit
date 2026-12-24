@@ -733,6 +733,27 @@ function postgrestPostingCache(url2, serviceKey2, doFetch = fetch) {
 }
 for (const table of [ENTITIES]) Object.setPrototypeOf(table, null);
 
+// supabase/functions/_shared/timedFetch.ts
+var TimedOut = class extends Error {
+  constructor(who = "The other side") {
+    super(`${who} took too long to answer. Try again in a minute.`);
+    this.name = "TimedOut";
+  }
+};
+function isTimeout(e) {
+  return e instanceof TimedOut || e instanceof Error && e.name === "TimeoutError";
+}
+function timedFetch(doFetch, ms, who) {
+  return (async (input, init) => {
+    if (init?.signal) return doFetch(input, init);
+    try {
+      return await doFetch(input, { ...init, signal: AbortSignal.timeout(ms) });
+    } catch (e) {
+      throw isTimeout(e) ? new TimedOut(who) : e;
+    }
+  });
+}
+
 // supabase/functions/_shared/origins.ts
 var PUBLISHED = /* @__PURE__ */ new Set([
   "https://tryorbit.today",
@@ -775,6 +796,7 @@ var EXPOSE = [
   "anthropic-ratelimit-requests-remaining",
   "anthropic-ratelimit-tokens-remaining"
 ].join(", ");
+var STORE_MS = 8e3;
 async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
   const r = await doFetch(`${url2}/rest/v1/rpc/${name}`, {
     method: "POST",
@@ -783,7 +805,8 @@ async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
       apikey: serviceKey2,
       Authorization: `Bearer ${serviceKey2}`
     },
-    body: JSON.stringify(args)
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(STORE_MS)
   });
   if (!r.ok) throw new Error(`${name} ${r.status}`);
   const text3 = await r.text();
@@ -2251,8 +2274,9 @@ var ACCOUNT_ROUTES = /* @__PURE__ */ new Set([
   "/engagement",
   "/ledger"
 ]);
+var PROVIDER_MS = 25e3;
 function makeHandler(deps) {
-  const doFetch = deps.fetch ?? fetch;
+  const doFetch = timedFetch(deps.fetch ?? ((...a) => fetch(...a)), PROVIDER_MS, "LinkedIn");
   const links = deps.links;
   deps.browserKept ??= linkedBrowserKept(async (id) => links ? links.created(id) : false);
   const browserKept = deps.browserKept;
@@ -2481,6 +2505,7 @@ function makeHandler(deps) {
       return json(200, await unipileDisconnect(deps, body, doFetch), h);
     } catch (e) {
       if (e instanceof StoreDown) return json(503, { error: "unavailable right now" }, h);
+      if (isTimeout(e)) return json(504, { error: new TimedOut("LinkedIn").message, code: "timeout" }, h);
       return json(502, { error: e instanceof Error ? e.message : "upstream error" }, h);
     }
   };
@@ -4150,6 +4175,7 @@ function postgrestTake(url2, serviceKey2, doFetch = fetch, clock = Date.now) {
 }
 
 // supabase/functions/orbit-connectors/main.ts
+var ownFetch = timedFetch((...a) => fetch(...a), 8e3, "Orbit");
 var url = Deno.env.get("SUPABASE_URL") ?? "";
 var serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 async function providerSecret(name) {
@@ -4164,7 +4190,8 @@ async function providerSecret(name) {
         apikey: serviceKey,
         Authorization: `Bearer ${serviceKey}`
       },
-      body: JSON.stringify({ p_name: name })
+      body: JSON.stringify({ p_name: name }),
+      signal: AbortSignal.timeout(8e3)
     });
     if (!r.ok) return void 0;
     return await r.json() || void 0;
@@ -4179,7 +4206,13 @@ var [
   villageLegacyKey,
   villageBase,
   villageEmail,
-  villageExternalUser
+  villageExternalUser,
+  exaKey,
+  firecrawlKey,
+  apolloKey,
+  pdlKey,
+  anthropicKey,
+  ownerId
 ] = await Promise.all([
   providerSecret("UNIPILE_API_KEY"),
   providerSecret("UNIPILE_BASE_URL"),
@@ -4188,17 +4221,16 @@ var [
   providerSecret("VILLAGE_API_KEY"),
   providerSecret("VILLAGE_BASE_URL"),
   providerSecret("VILLAGE_USER_EMAIL"),
-  providerSecret("VILLAGE_EXTERNAL_USER_ID")
-]);
-var [exaKey, firecrawlKey, apolloKey, pdlKey, anthropicKey] = await Promise.all([
+  providerSecret("VILLAGE_EXTERNAL_USER_ID"),
+  // enrichment (plan 17 E): optional web and people-data keys; each one left out keeps its step switched off
   providerSecret("EXA_API_KEY"),
   providerSecret("FIRECRAWL_API_KEY"),
   providerSecret("APOLLO_API_KEY"),
   providerSecret("PDL_API_KEY"),
   // job postings (plan 23 §4.1) are read by a small model with Orbit's own key
-  providerSecret("ORBIT_ANTHROPIC_API_KEY")
+  providerSecret("ORBIT_ANTHROPIC_API_KEY"),
+  providerSecret("ORBIT_OWNER_ID")
 ]);
-var ownerId = await providerSecret("ORBIT_OWNER_ID");
 var members = {
   sessionSecret: Deno.env.get("ORBIT_SESSION_SECRET") || postgrestSessionSecret(url, serviceKey),
   member: cachedMember(postgrestMember(url, serviceKey, ownerId))
@@ -4222,14 +4254,14 @@ Deno.serve(
     // every route but /providers and Unipile's /connect/notify is a signed-in member's
     members,
     // the owner's stop button for every send (Settings, Launch): off, /send sends nothing; read every 30 seconds
-    sendsOn: url && serviceKey ? postgrestSwitchOn(url, serviceKey, "sends") : void 0,
+    sendsOn: url && serviceKey ? postgrestSwitchOn(url, serviceKey, "sends", ownFetch) : void 0,
     // per-visitor counters in the shared store orbit-claude uses; in memory when it is not reachable from here
-    take: url && serviceKey ? postgrestTake(url, serviceKey) : memoryTake(),
+    take: url && serviceKey ? postgrestTake(url, serviceKey, ownFetch) : memoryTake(),
     salt: serviceKey.slice(-16) || "orbit",
     // account tokens are signed with the service role key, which never leaves the server
     signingKey: serviceKey || void 0,
     // Unipile reports each finished LinkedIn sign-in to /connect/notify; the account is kept by the sign-in's reference
-    links: url && serviceKey ? postgrestLinks(url, serviceKey) : memoryLinks(),
+    links: url && serviceKey ? postgrestLinks(url, serviceKey, ownFetch) : memoryLinks(),
     publicUrl: url ? `${url}/functions/v1/orbit-connectors` : void 0,
     enrichment: {
       webPerDay: num("ORBIT_WEB_LOOKUPS_PER_DAY", 30),
@@ -4240,23 +4272,28 @@ Deno.serve(
     },
     sendsPerDay: num("ORBIT_LINKEDIN_SENDS_PER_DAY", 25),
     // public LinkedIn reads shared across students for a day (orbit_private.linkedin_shared)
-    shared: url && serviceKey ? postgrestSharedReads(url, serviceKey) : void 0,
+    shared: url && serviceKey ? postgrestSharedReads(url, serviceKey, ownFetch) : void 0,
     // LinkedIn companies found once for every student, logos copied into storage (orbit_private.linkedin_companies)
-    companies: url && serviceKey ? postgrestCompanyCache(url, serviceKey) : void 0,
+    companies: url && serviceKey ? postgrestCompanyCache(url, serviceKey, ownFetch) : void 0,
     // plan 41: people's photos kept in storage, and the daily count of reads made, saved and refused
-    photos: url && serviceKey ? storagePhotoWriter(url, serviceKey) : void 0,
-    calls: url && serviceKey ? postgrestCallSink(url, serviceKey) : void 0,
+    photos: url && serviceKey ? storagePhotoWriter(url, serviceKey, ownFetch) : void 0,
+    calls: url && serviceKey ? postgrestCallSink(url, serviceKey, ownFetch) : void 0,
     // the swarm limit: at most this many accounts look one person up a day, this many seconds apart
     // (public.orbit_linkedin_target_take)
-    targetTake: url && serviceKey ? postgrestTargetTake(url, serviceKey, {
-      accountsPerDay: num("ORBIT_LINKEDIN_TARGET_ACCOUNTS_PER_DAY", 3),
-      gapSeconds: num("ORBIT_LINKEDIN_TARGET_GAP_SECONDS", 1200)
-    }) : void 0,
+    targetTake: url && serviceKey ? postgrestTargetTake(
+      url,
+      serviceKey,
+      {
+        accountsPerDay: num("ORBIT_LINKEDIN_TARGET_ACCOUNTS_PER_DAY", 3),
+        gapSeconds: num("ORBIT_LINKEDIN_TARGET_GAP_SECONDS", 1200)
+      },
+      ownFetch
+    ) : void 0,
     // plan 34 E1: Exa from /web and Village from /paths land in orbit.usage_ledger like the server's own calls
-    usage: url && serviceKey ? postgrestUsage(url, serviceKey) : void 0,
+    usage: url && serviceKey ? postgrestUsage(url, serviceKey, ownFetch) : void 0,
     postings: {
       anthropicKey,
-      cache: url && serviceKey ? postgrestPostingCache(url, serviceKey) : void 0,
+      cache: url && serviceKey ? postgrestPostingCache(url, serviceKey, ownFetch) : void 0,
       perDay: num("ORBIT_POSTINGS_PER_DAY", 10)
     },
     // LinkedIn reads per Unipile account per day, one ledger per kind (plan 21 §6; ceilings per caller in connectors.ts)

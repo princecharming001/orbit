@@ -19,6 +19,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
+import { whyFailed } from '../engine/instant';
 import { onLateNotice } from '../engine/lateNotice';
 import { photoBroken, photoWanted } from '../engine/photoSignals';
 import { linkedInImageExpired } from '../engine/photos';
@@ -330,7 +331,6 @@ export function PickCircle({
   className,
   testId = 'pick-person',
   onClick,
-  square,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -340,8 +340,6 @@ export function PickCircle({
   className?: string;
   testId?: string;
   onClick?: (e: React.MouseEvent<HTMLInputElement>) => void;
-  /** a box with soft corners, for a table of rows */
-  square?: boolean;
 }) {
   const on = checked || !!mixed;
   return (
@@ -355,17 +353,13 @@ export function PickCircle({
         onChange={(e) => onChange(e.target.checked)}
         onClick={onClick}
         aria-label={label}
-        className={cx(
-          'peer absolute inset-0 z-10 m-0 cursor-pointer appearance-none opacity-0',
-          square ? 'rounded-[4px]' : 'rounded-full',
-        )}
+        className="peer absolute inset-0 z-10 m-0 cursor-pointer appearance-none rounded-full opacity-0"
         data-testid={testId}
       />
       <span
         aria-hidden
         className={cx(
-          square ? 'rounded-[4px] border' : 'rounded-full border-[1.5px]',
-          'pointer-events-none flex h-full w-full items-center justify-center transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out',
+          'pointer-events-none flex h-full w-full items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out',
           'peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 peer-active:scale-90',
           on
             ? 'border-accent bg-accent text-canvas'
@@ -1291,6 +1285,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         push({
           text: n.text,
           tone: n.tone,
+          ...(n.about ? { about: n.about } : {}),
           ttl: 12_000,
           sticky: n.tone === 'bad',
           ...(n.link ? { action: { label: n.link.label, onClick: () => navigate(n.link!.to) } } : {}),
@@ -1329,38 +1324,61 @@ export function useLastToastAt() {
   return useContext(ToastSeenCtx);
 }
 
+/** How long an action runs before a toast says it is under way: a shorter one is over before the line could be read. */
+const WORKING_AFTER_MS = 250;
+
 /**
- * For a click that takes a while (Claude writing a draft, a server call): the screen answers at once with a working
- * toast ("Writing to Priya…") and `busy` set to the action's key, so its button can show a spinner and take no second
- * click; a failure says so in a red toast instead of the click seeming to do nothing. The action's own toast (Undo,
- * Open) replaces the working one when it lands.
+ * For a click that takes a while (Claude writing a draft, a server call): `isBusy(key)` turns true for that action at
+ * once, so its own button can show a spinner and take no second click; a working toast ("Writing to Priya…") says what
+ * is going on when it takes more than a moment; a failure says so in a red toast instead of the click seeming to do
+ * nothing. The action's own toast (Undo, Open) replaces the working one when it lands.
+ *
+ * Every key has a busy state of its own: a second press of the same button is ignored while the first runs, a press of
+ * another button runs beside it. `busy` is the key pressed last that is still running, for a page with one such button.
  */
-export function useWorking() {
+export function useWorking(): WorkingState {
   const toast = useToast();
-  const [busy, setBusy] = useState<string>();
-  const running = useRef<string | undefined>(undefined);
+  const [keys, setKeys] = useState<readonly string[]>([]);
+  // the truth between two renders: two presses in one frame must see each other
+  const running = useRef(new Set<string>());
   const run = useCallback(
     async <T,>(key: string, label: string, fn: () => Promise<T>): Promise<T | undefined> => {
-      if (running.current) return undefined;
-      running.current = key;
-      setBusy(key);
-      const id = toast.push({ text: label, working: true, sticky: true });
+      if (running.current.has(key)) return undefined;
+      running.current.add(key);
+      setKeys([...running.current]);
+      // most actions are over before a line about them could be read: it shows only for one that really takes a while
+      let id: number | undefined;
+      const slow = setTimeout(() => {
+        id = toast.push({ text: label, working: true, sticky: true });
+      }, WORKING_AFTER_MS);
+      const settled = () => {
+        clearTimeout(slow);
+        if (id !== undefined) toast.dismiss(id);
+      };
       try {
         return await fn();
       } catch (e) {
-        toast.dismiss(id);
-        const m = e instanceof Error ? e.message : '';
-        toast.push({ text: m && m.length < 160 ? m : 'That did not work. Try again.', tone: 'bad' });
+        settled();
+        toast.push({ text: whyFailed(e), tone: 'bad' });
         return undefined;
       } finally {
-        toast.dismiss(id);
-        running.current = undefined;
-        setBusy(undefined);
+        settled();
+        running.current.delete(key);
+        setKeys([...running.current]);
       }
     },
     [toast],
   );
-  return { busy, run };
+  const isBusy = useCallback((key: string) => keys.includes(key), [keys]);
+  return { busy: keys[keys.length - 1], isBusy, run };
+}
+
+export interface WorkingState {
+  /** the key pressed last that is still running */
+  busy: string | undefined;
+  /** this key is running */
+  isBusy: (key: string) => boolean;
+  run: <T>(key: string, label: string, fn: () => Promise<T>) => Promise<T | undefined>;
 }
 
 /** The modifier key a shortcut uses on this computer: the Command key on a Mac, Ctrl elsewhere. */
