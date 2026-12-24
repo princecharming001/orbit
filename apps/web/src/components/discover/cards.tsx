@@ -3,6 +3,7 @@
  * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
  * its most specific reason, shows Match, Closeness and Reply odds as segmented meters, and has one main action.
  */
+import { linkedInProfileUrl } from '@orbit/core';
 import { Bookmark, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
@@ -13,7 +14,7 @@ import {
   outreachChannelFor,
   type RecommendationDismissReason,
 } from '../../engine/recommend';
-import { Avatar, Button, buttonLook, cx, Working } from '../../ui';
+import { Avatar, Button, buttonLook, cx, LinkedInMark, Working } from '../../ui';
 import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
 import { CompanyLogo } from '../CompanyLogo';
@@ -136,6 +137,16 @@ export interface NetworkHandlers {
   busy?: string;
 }
 
+/** The name of someone in the network opens their page in Orbit; the mark beside it opens their LinkedIn. */
+function PersonLinkedIn({ card }: { card: NetworkCard }) {
+  const p = card.person;
+  const url = linkedInProfileUrl(
+    p.linkedinUrl ?? (p.linkedinSlug ? `https://www.linkedin.com/in/${p.linkedinSlug}` : undefined),
+    p.linkedinMemberId,
+  );
+  return url ? <LinkedInMark url={url} name={card.name} testId="card-linkedin" /> : null;
+}
+
 /** Someone already in the student's network, worth reaching now. */
 export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHandlers }) {
   const { rec: r, person: p, introducer } = card;
@@ -163,6 +174,7 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
             >
               {card.name}
             </Link>
+            <PersonLinkedIn card={card} />
             {/* an alum: their school's logo, named on hover */}
             {p.isAlumni && p.school && <CompanyLogo name={p.school} label={`${p.school} alum`} size={16} />}
           </div>
@@ -263,7 +275,12 @@ export function SuggestionCard({
           <div className="flex items-start gap-2.5 pr-6">
             <Avatar name={card.name} src={e.pictureUrl} id={e.memberId} size={36} />
             <div className="min-w-0">
-              <p className="font-medium text-[14px] truncate">{card.name}</p>
+              <LinkedInName
+                url={e.profileUrl}
+                name={card.name}
+                className="font-medium text-[14px]"
+                testId="suggest-linkedin"
+              />
               <RoleLine title={card.role} company={e.company} />
             </div>
           </div>
@@ -302,9 +319,12 @@ export function SuggestionCard({
         <div className="flex items-start gap-2.5 pr-6">
           <Avatar name={card.name} src={p.photoUrl} id={p.id} size={36} />
           <div className="min-w-0">
-            <Link to={`/people/${p.id}`} className="font-medium text-[14px] truncate block hover:underline">
-              {card.name}
-            </Link>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Link to={`/people/${p.id}`} className="font-medium text-[14px] truncate hover:underline">
+                {card.name}
+              </Link>
+              <PersonLinkedIn card={card} />
+            </div>
             <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
           </div>
         </div>
@@ -362,7 +382,7 @@ function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; 
             className="h-[3px] w-[3px] shrink-0 -translate-y-[3px] rounded-full bg-ink-3/70"
             aria-hidden
           />
-          <span className="min-w-0 line-clamp-2 text-pretty" title={b}>
+          <span className="min-w-0 line-clamp-3 text-pretty" title={b}>
             {b}
           </span>
         </li>

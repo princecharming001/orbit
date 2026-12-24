@@ -55,6 +55,7 @@ import { callApi, isServerUser } from '../integrations/orbitApi';
 import type { LinkedInFound } from '../integrations/unipile';
 import { isOffline } from '../state/useOnline';
 import { evaluateImmediateSuggestions, recommendationsRefresh, startWarmUpOrOutreach } from './brief';
+import { attachProfiles, myBackground } from './discoverProfiles';
 import { addLinkedInFound, linkedInSearchReady, rememberFound, searchLinkedInLive } from './linkedinSearch';
 import {
   type LoadedPointContext,
@@ -63,6 +64,7 @@ import {
   personPoints,
   whySignalsFor,
 } from './personPoints';
+import type { DeepProfile, MyBackground } from './profileLines';
 import { reachOutCandidates, reachOutWorthIt } from './reachOut';
 import { realHow } from './realHow';
 import { introducerIdFor, isColdRecommendation, loadDiscoverSignals, waitingOnThem } from './recommend';
@@ -582,6 +584,9 @@ export interface FoundCard {
   crew?: { count: number; names: string[] };
   /** the student's own school, for the card's lines */
   mySchool?: string;
+  /** their LinkedIn profile, when Orbit has read it (engine/discoverProfiles), and where the student has been */
+  profile?: DeepProfile;
+  me?: MyBackground;
 }
 
 export interface NetworkCard {
@@ -601,6 +606,9 @@ export interface NetworkCard {
   introducer?: Person;
   /** the student's own school, for the card's lines */
   mySchool?: string;
+  /** their LinkedIn profile, when Orbit has read it (engine/discoverProfiles), and where the student has been */
+  profile?: DeepProfile;
+  me?: MyBackground;
 }
 
 export type DiscoverCard = FoundCard | NetworkCard;
@@ -1048,6 +1056,7 @@ export async function discoverView(
   const all = dedupe<DiscoverCard>([...found, ...net].sort(byRank));
   // a short list keeps its full cards: one pick for every three people, four at most
   const suggestions = pickSuggestions(all, Math.min(PICKS, Math.floor(all.length / 3)));
+  await attachProfiles(user.id, all, await myBackground(user));
   const picked = new Set(suggestions.map((c) => c.id));
   const feed = limitPerScreen(
     all.filter((c) => !picked.has(c.id)),
