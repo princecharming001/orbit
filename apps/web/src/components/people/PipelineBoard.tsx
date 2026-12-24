@@ -26,6 +26,7 @@ import { chatTimeLabel } from '../ScheduleChat';
 import { useAutoWarmUp } from '../WarmUpCard';
 import { WarmUpProgress, warmUpProgressSteps } from '../WarmUpProgress';
 import { WarmUpTimeline, warmUpStatusLine } from '../WarmUpTimeline';
+import { boardColumns, columnOf } from './boardColumns';
 import { edgeScroller, edgeSpeed } from './marquee';
 import { NextStepPill, WriteFirstButton } from './NextStep';
 import { daysLabel, STAGE_COLOR, wentQuiet } from './shared';
@@ -129,7 +130,8 @@ function useCardDrag(drop: (rows: ChatRow[], to: ChatStage) => void, groupOf: (r
       }, 0);
       document.body.style.cursor = '';
       if (e.type === 'pointercancel') return;
-      if (d.over && d.rows.some((r) => r.chat.stage !== d.over)) latest.current.drop(d.rows, d.over);
+      if (d.over && d.rows.some((r) => columnOf(r.chat.stage) !== d.over))
+        latest.current.drop(d.rows, d.over);
     };
     // Escape puts the cards back where they were
     const onKey = (e: KeyboardEvent) => {
@@ -231,12 +233,14 @@ export function PipelineBoard({
   const canAuto = useAutoWarmUp(user);
   const { drag, start, justDragged } = useCardDrag(
     (group, to) => {
-      if (group.length > 1 && moveMany)
+      // a card already in that column stays as it is (a warm-up dropped on To contact keeps warming up)
+      const going = group.filter((r) => columnOf(r.chat.stage) !== to);
+      if (going.length > 1 && moveMany)
         moveMany(
-          group.map((r) => r.chat),
+          going.map((r) => r.chat),
           to,
         );
-      else if (group[0]) move(group[0].chat, to);
+      else if (going[0]) move(going[0].chat, to);
     },
     (row) => {
       if (picked.has(row.chat.id))
@@ -277,7 +281,7 @@ export function PipelineBoard({
       {narrow && !filtering && (
         <p className="text-[12px] text-ink-3 mb-2" data-testid="board-empty-stages">
           {(() => {
-            const empty = stages.filter((st) => !rows.some((r) => r.chat.stage === st));
+            const empty = stages.filter((st) => !rows.some((r) => columnOf(r.chat.stage) === st));
             return empty.length ? `Empty: ${empty.map((st) => STAGE_LABELS[st]).join(', ')}.` : '';
           })()}
         </p>
@@ -285,7 +289,7 @@ export function PipelineBoard({
       {rows.length > 0 && (
         <Board count={stages.length}>
           {stages.map((stage) => {
-            const items = rows.filter((r) => r.chat.stage === stage);
+            const items = rows.filter((r) => columnOf(r.chat.stage) === stage);
             const drawn = opened.has(stage) ? items : items.slice(0, COLUMN_CARDS);
             // with a filter on, only the stages that hold a match; on a phone, empty stages are listed in one line
             if (!items.length && (filtering || narrow)) return null;
@@ -322,13 +326,14 @@ export function PipelineBoard({
                 <div
                   className={cx(
                     'space-y-2 min-h-[80px] rounded-[12px] p-2 transition-colors',
-                    dragging?.over === stage && dragging.rows.some((r) => r.chat.stage !== stage)
+                    dragging?.over === stage && dragging.rows.some((r) => columnOf(r.chat.stage) !== stage)
                       ? 'bg-accent-soft ring-2 ring-accent/50'
                       : 'bg-canvas-2/70',
                   )}
                   data-testid={`board-column-${stage}`}
                 >
-                  {stage === 'warming' && canAuto && <RunAllLine />}
+                  {/* warm-ups sit in To contact, so the line that runs them does too */}
+                  {stage === 'identified' && canAuto && <RunAllLine />}
                   {drawn.map(({ chat, person }) => (
                     <BoardCard
                       key={chat.id}
@@ -407,7 +412,7 @@ export function PipelineBoard({
               />
               <div className="min-w-0">
                 <div className="truncate text-[13.5px] font-medium">{dragging.row.person.displayName}</div>
-                {dragging.over && dragging.rows.some((r) => r.chat.stage !== dragging.over) && (
+                {dragging.over && dragging.rows.some((r) => columnOf(r.chat.stage) !== dragging.over) && (
                   <div className="text-[12px] text-accent">Move to {STAGE_LABELS[dragging.over]}</div>
                 )}
               </div>
@@ -438,7 +443,7 @@ export function BoardSkeleton() {
       aria-label="Loading the board"
       data-testid="board-loading"
     >
-      {ACTIVE_STAGES.map((stage) => (
+      {boardColumns(ACTIVE_STAGES).map((stage) => (
         <div key={stage} className="w-full @3xl:flex-1 @3xl:min-w-[200px] @3xl:max-w-[320px]">
           <div className="flex items-center gap-2 mb-2 px-1">
             <span className="w-2 h-2 rounded-full shrink-0" style={{ background: STAGE_COLOR[stage] }} />
@@ -601,9 +606,9 @@ function BoardCard({
             <option value="" disabled>
               Move to…
             </option>
-            {[...ACTIVE_STAGES, ...CLOSED_STAGES]
+            {boardColumns([...ACTIVE_STAGES, ...CLOSED_STAGES])
               // Archived is what Remove does, in plainer words
-              .filter((s) => s !== chat.stage && s !== 'archived')
+              .filter((s) => s !== columnOf(chat.stage) && s !== 'archived')
               .map((s) => (
                 <option key={s} value={s}>
                   {STAGE_LABELS[s]}

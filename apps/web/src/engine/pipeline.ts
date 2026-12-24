@@ -34,7 +34,7 @@ export async function moveChatGuarded(
       return { outcome: 'meeting_ahead', meetingAt: ahead.startAt };
   }
   const from = chat.stage;
-  await moveChat(user, chat, to, reason, { later: opts.later });
+  await moveChat(user, chat, to, reason, { later: opts.later, now: opts.now });
   const needsTime = to === 'scheduled' && !(await upcomingMeeting(chat, now));
   return { outcome: 'applied', from, needsTime };
 }
@@ -48,7 +48,12 @@ export async function lastUserMove(chatId: string): Promise<StageEvent | undefin
 }
 
 /** Put a chat back where it was before the last move (the Undo on the toast). Returns the stage it is in now. */
-export async function undoStageMove(chatId: string, from?: ChatStage): Promise<ChatStage | undefined> {
+export async function undoStageMove(
+  chatId: string,
+  from?: ChatStage,
+  /** the chat's last-changed time before the move: its card goes back to the same place in the column */
+  restoreUpdatedAt?: string,
+): Promise<ChatStage | undefined> {
   // the cards the move called for are written first, so none of them lands after the chat has gone back
   await moveSettled(chatId);
   const chat = await db.chats.get(chatId);
@@ -61,6 +66,6 @@ export async function undoStageMove(chatId: string, from?: ChatStage): Promise<C
     last && last.fromStage === back && last.toStage === chat.stage
       ? (last as StageEventRow).fromEnteredAt
       : undefined;
-  await applyStage(chat, back, 'user', 'user:undo', { restoreEnteredAt });
+  await applyStage(chat, back, 'user', 'user:undo', { restoreEnteredAt, restoreUpdatedAt });
   return (await db.chats.get(chatId))?.stage;
 }

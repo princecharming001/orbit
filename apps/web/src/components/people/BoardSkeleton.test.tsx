@@ -6,6 +6,7 @@ import { ACTIVE_STAGES, STAGE_LABELS } from '@orbit/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { boardColumns } from './boardColumns';
 import { BoardSkeleton } from './PipelineBoard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,7 +31,10 @@ describe('the board while it loads', () => {
     const frame = el.querySelector<HTMLElement>('[data-testid="board-loading"]')!;
     expect(frame.getAttribute('aria-busy')).toBe('true');
     const text = frame.textContent ?? '';
-    for (const stage of ACTIVE_STAGES) expect(text).toContain(STAGE_LABELS[stage]);
+    for (const stage of boardColumns(ACTIVE_STAGES)) expect(text).toContain(STAGE_LABELS[stage]);
+    // the stages the board folds into a neighbour have no heading of their own
+    for (const gone of ['warming', 'scheduling', 'nurturing'] as const)
+      expect(text).not.toContain(STAGE_LABELS[gone]);
     expect(frame.querySelectorAll('.skeleton')).toHaveLength(0);
     expect(frame.className).not.toContain('loading-in');
   });

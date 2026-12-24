@@ -93,7 +93,9 @@ export async function putBackOnPipeline(
   user: Pick<User, 'id'>,
   chat: Pick<CoffeeChat, 'id' | 'personId'>,
   from: ChatStage,
+  /** the chat's last-changed time before it was removed: its card goes back to the same place */
+  restoreUpdatedAt?: string,
 ): Promise<void> {
   await allowDetection(user.id, chat.personId);
-  await undoStageMove(chat.id, from);
+  await undoStageMove(chat.id, from, restoreUpdatedAt);
 }

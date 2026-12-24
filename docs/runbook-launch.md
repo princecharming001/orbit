@@ -57,8 +57,12 @@ Jobs wait in their queues while the worker is paused and run when it resumes. No
 Background work runs in five lanes, each with its own runs (plan 50): `fast` (sends, replies being read, steps whose
 time has come), `sync` (everyday syncing), `import` (a mailbox's first import), `score` and `enrich`. A lane's runs at
 once are a number in a table, changed with an update and no deploy. Each run holds at most two database connections.
-A lane marked `cpu` (`score`, `sync`) runs back to back only while no other lane is at work, and once a minute
-otherwise: overlapping runs share one isolate's CPU allowance, and a long job beside back-to-back scoring was killed.
+A lane marked `cpu` (`score`, `sync`) runs back to back only while no other lane on the same function is at work,
+and once a minute otherwise: overlapping runs share one isolate's CPU allowance, and a long job beside back-to-back
+scoring was killed. Scoring is called on a function of its own, `orbit-worker-score` (the worker's bundle under a
+second name), so it is never held back. **Every deploy of `orbit-worker` is two deploys: `orbit-worker` and
+`orbit-worker-score`, from the same commit.** If `orbit-worker-score` does not answer, scoring is called on
+`orbit-worker` as well once its work has waited ten minutes.
 
 ```sql
 -- what the lanes are, and what is running now
@@ -72,6 +76,11 @@ update orbit_private.worker_lanes set slots = 2 where lane = 'import';
 update orbit_private.worker_lanes set slots = 0;
 -- lanes on again
 update orbit_private.worker_lanes set slots = 1;
+-- which function each lane is called on
+select lane, fn, cpu from orbit_private.worker_lanes order by pos;
+-- scoring back on the shared worker (no deploy), and on its own function again
+update orbit_private.worker_lanes set fn = 'orbit-worker' where lane = 'score';
+update orbit_private.worker_lanes set fn = 'orbit-worker-score' where lane = 'score';
 ```
 
 ## 3. Roll back a function
@@ -89,6 +98,7 @@ Supabase has no undo button for a function. Rolling back means deploying the bun
 5. Remove the folder: `git worktree remove ../orbit-rollback`
 
 The same steps work for `orbit-worker`, `orbit-webhooks`, `orbit-notify`, `orbit-connectors` and `orbit-research`.
+Rolling `orbit-worker` back means rolling `orbit-worker-score` back to the same commit too.
 `orbit-claude` and `orbit-notes` are deployed from source, not a bundle, so use
 `git log --oneline -- supabase/functions/orbit-claude` to find the commit.
 
