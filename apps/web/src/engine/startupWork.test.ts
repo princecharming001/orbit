@@ -64,17 +64,27 @@ vi.mock('@orbit/core', async (importOriginal) => {
  * first. See WHEN THIS FAILS before changing one.
  */
 const BUDGET: Record<string, Work> = {
-  // "Try the demo": the season's mail, calendar and notes replayed through the engine. The immediate rules are not
-  // asked after each of its steps (every card they raised was deleted at the end): 11,914 transactions and 113,923
-  // rows read before (SH-03).
+  // the demo's season of mail, calendar and notes replayed through the engine, over the browser's own tables. The
+  // immediate rules are not asked after each of its steps (SH-03: 11,914 transactions and 113,923 rows read before),
+  // and closeness and the duplicate search are worked out once after the last (6,266 and 43,203 before)
   buildDemo: {
-    transactions: 7_850, // 6,266
-    reads: 8_300, // 6,637
-    rowsRead: 54_000, // 43,203
-    writes: 3_900, // 3,127
+    transactions: 5_900, // 4,736
+    reads: 6_050, // 4,854
+    rowsRead: 39_500, // 31,562
+    writes: 3_800, // 3,045
     storedPersonVerdict: 50, // 0: only people in a likely duplicate pair are read (8,740 when it was everyone)
-    findDuplicatePairs: 115, // 92
-    tieStrength: 390, // 311
+    findDuplicatePairs: 2, // 1 (92 when it was asked after each email)
+    tieStrength: 268, // 214 (311 when it was asked after each email)
+  },
+  // "Try the demo" itself: the same replay over tables in memory (db/memoryStage.ts), so the disk gets one write
+  pressDemo: {
+    transactions: 6, // 3
+    reads: 5, // 0
+    rowsRead: 5, // 0
+    writes: 2_840, // 2,272
+    storedPersonVerdict: 50, // 0
+    findDuplicatePairs: 2, // 1
+    tieStrength: 268, // 214
   },
   // the demo opened for the first time that day: every closeness score again, and the day's brief
   firstOpen: {
@@ -181,7 +191,10 @@ beforeAll(async () => {
     throw new Error('no network in this test');
   });
   vi.stubGlobal('fetch', fetched);
-  const demo = await count('buildDemo', () => loadDemo({ reset: true }));
+  // the replay over the browser's own tables, so everything it asks for is counted...
+  await count('buildDemo', () => loadDemo());
+  // ...and the way the button does it: over tables in memory, written to disk once
+  const demo = await count('pressDemo', () => loadDemo({ reset: true }));
   await open('firstOpen', demo);
   await open('laterOpen', demo);
   const own = await asOwnProfile(demo);
@@ -199,6 +212,8 @@ afterAll(() => {
 
 describe('the work the app does stays within its budget', () => {
   it('building the demo ("Try the demo")', () => within('buildDemo'));
+  it('what the button asks of the disk: a few transactions, and each row written once', () =>
+    within('pressDemo'));
   it('opening the app on the demo for the first time that day', () => within('firstOpen'));
   it('opening the app on the demo again (every page load after it)', () => within('laterOpen'));
   it("the first open of a student's own profile, with the one-time cleanup", () => within('ownFirstOpen'));
