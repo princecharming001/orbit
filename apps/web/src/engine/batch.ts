@@ -386,7 +386,10 @@ export async function removeFromBatch(batchId: string, personId: string): Promis
   return true;
 }
 
-/** The student changed this message by hand: saved, and remembered, so nothing writes over it. */
+/**
+ * The student changed this message by hand: saved, and remembered, so nothing writes over it. In a group's sample it is
+ * also what every later change starts from, even when it came while Orbit was writing the sample again.
+ */
 export async function saveBatchEdit(
   batchId: string,
   draftId: string,
@@ -395,11 +398,20 @@ export async function saveBatchEdit(
   const d = await db.outbound.get(draftId);
   if (!d || outreachFrozen(d)) return undefined;
   const saved = await setDraftText(draftId, changes);
-  if (saved)
-    await changeBatch(batchId, (b) => {
-      if (!b.editedIds?.includes(draftId)) b.editedIds = [...(b.editedIds ?? []), draftId];
-    });
-  return saved;
+  const subject = changes.subject ?? d.subject;
+  let sample = false;
+  await changeBatch(batchId, (b) => {
+    const g = b.groups?.find((x) => x.sample?.draftId === draftId);
+    if (g?.sample) {
+      sample = true;
+      g.sample.base = {
+        ...(subject ? { subject } : {}),
+        body: changes.body ?? d.bodyFinal ?? d.bodyDraft,
+      };
+    }
+    if ((saved || sample) && !b.editedIds?.includes(draftId)) b.editedIds = [...(b.editedIds ?? []), draftId];
+  });
+  return saved ?? (sample ? d : undefined);
 }
 
 /** Whether this account's drafts are written and held on the server (it may send email there). */
@@ -429,6 +441,8 @@ export interface BatchWriter {
   note?: string;
   /** the group's approved sample, to follow */
   example?: { subject?: string; body: string; personId?: string; note?: string };
+  /** what the student asked to change in this group's messages */
+  changes?: string[];
   /** LinkedIn: a full message, not a 200-character note */
   asMessage?: boolean;
 }
@@ -506,6 +520,7 @@ export async function draftForBatch(
                     },
                   }
                 : {}),
+              ...(how.changes?.length ? { changes: how.changes } : {}),
               ...(how.asMessage ? { asMessage: true } : {}),
             }
           : {}),

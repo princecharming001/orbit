@@ -151,6 +151,75 @@ async function freshWords(
   };
 }
 
+const quoted = (t: string) => t.replace(/^["'\u201c\u2018]+|["'\u201d\u2019.]+$/g, '').trim();
+const same = (words: string) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(words)}(?![\\p{L}\\p{N}])`, 'giu');
+
+/**
+ * One change made without a writer, or undefined when it needs one: these words for those, a line put in or taken
+ * out, shorter, calmer. Never a guess at anything else.
+ */
+function changeOne(text: { subject?: string; body: string }, change: string): typeof text | undefined {
+  const c = change.trim();
+  const swap =
+    /^(?:please\s+)?(?:say|use|write|put)\s+(.+?)\s+instead\s+of\s+(.+)$/i.exec(c)?.slice(1) ??
+    /^(?:please\s+)?(?:change|replace)\s+(.+?)\s+(?:to|with)\s+(.+)$/i.exec(c)?.slice(1).reverse();
+  if (swap) {
+    const [now, old] = swap.map(quoted);
+    if (!now || !old || !same(old).test(text.body)) return undefined;
+    return { ...text, body: text.body.replace(same(old), () => now) };
+  }
+  const parts = text.body.split('\n\n');
+  const sentences = (p: string) => p.match(/[^.!?]+[.!?]*\s*/g) ?? [p];
+  // the greeting and the sign-off always stay
+  const inner = (edit: (p: string) => string) =>
+    parts.map((p, i) => (i === 0 || i === parts.length - 1 ? p : edit(p))).filter((p) => p.trim());
+  const done = (next: string[]) => {
+    const body = next.join('\n\n');
+    return next.length > 2 && body !== text.body ? { ...text, body } : undefined;
+  };
+  const out =
+    /^(?:please\s+)?(?:don['\u2019]?t\s+mention|do\s+not\s+mention|leave\s+out|remove|take\s+out|drop)\s+(.+)$/i.exec(
+      c,
+    );
+  if (out) {
+    const what = quoted(out[1]!.replace(/^(?:the|my|any)\s+/i, ''));
+    if (!what || !same(what).test(text.body)) return undefined;
+    return done(
+      inner((p) =>
+        sentences(p)
+          .filter((s) => !same(what).test(s))
+          .join('')
+          .trim(),
+      ),
+    );
+  }
+  const add = /^(?:please\s+)?(?:(?:mention|say|add)\s+that|add:)\s+(.+)$/i.exec(c);
+  if (add && parts.length > 2) return done([...parts.slice(0, -2), sentence(add[1]!), ...parts.slice(-2)]);
+  if (/^(?:please\s+)?(?:make\s+(?:it|this)\s+)?(?:a\s+(?:bit|little)\s+)?shorter$/i.test(c)) {
+    // each paragraph down to its first sentence; the ask is the last one before the sign-off, and stays whole
+    const ask = parts.length - 2;
+    return done(parts.map((p, i) => (i > 0 && i < ask ? sentences(p)[0]!.trim() : p)));
+  }
+  if (/^(?:please\s+)?(?:no|fewer|less|without)\s+exclamation\s+(?:marks?|points?)$/i.test(c))
+    return text.body.includes('!') ? { ...text, body: text.body.replace(/!+/g, '.') } : undefined;
+  return undefined;
+}
+
+/** What the student asked to change, made here as far as it can be with no writer; `notApplied` is the rest. */
+export function changeHere(
+  base: { subject?: string; body: string },
+  changes: string[],
+): { subject?: string; body: string; notApplied: string[] } {
+  let text = base;
+  const notApplied: string[] = [];
+  for (const c of changes) {
+    const next = changeOne(text, c);
+    if (next) text = next;
+    else notApplied.push(c);
+  }
+  return { ...text, notApplied };
+}
+
 /** The same shape as the approved sample; the line about the sample's own person is left out, this person's put in. */
 async function sampleWords(
   person: Person,
@@ -195,7 +264,8 @@ export async function writeHere(
     : how.example
       ? ((await sampleWords(person, { ...how, example: how.example })) ??
         (await freshWords(user, person, how)))
-      : await freshWords(user, person, how);
+      : // the sample has the changes in it already; a message with none to follow gets them here
+        changeHere(await freshWords(user, person, how), how.changes ?? []);
   // a note that goes with the request keeps the app's own 200 characters
   const note = draft.channel === 'linkedin' && !how.asMessage && !(await messageableOnLinkedIn(person));
   await db.outbound.update(draft.id, {
