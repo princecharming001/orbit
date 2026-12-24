@@ -9,6 +9,7 @@ import { putBackOnPipeline, takeOffPipeline } from '../../engine/pipelineRemove'
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { ConfirmEarlyDone, ScheduleChatDialog } from '../ScheduleChat';
+import { columnOf } from './boardColumns';
 import { useOpenNextStep } from './NextStep';
 
 /** How many cards of a group are worked on at the same time: a stage that brings a draft takes a few seconds each. */
@@ -22,7 +23,8 @@ const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
 export function boardOrder(chats: CoffeeChat[]): CoffeeChat[] {
   return [...chats].sort(
     (a, b) =>
-      STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage) || b.updatedAt.localeCompare(a.updatedAt),
+      STAGE_ORDER.indexOf(columnOf(a.stage)) - STAGE_ORDER.indexOf(columnOf(b.stage)) ||
+      b.updatedAt.localeCompare(a.updatedAt),
   );
 }
 

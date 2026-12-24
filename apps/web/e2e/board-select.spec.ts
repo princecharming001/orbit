@@ -309,11 +309,44 @@ test.describe('Picking cards on the board', () => {
     const target = stage === 'outreach_sent' ? 'identified' : 'outreach_sent';
     await page.getByTestId('board-move-picked').selectOption(target);
     await expect(page.getByText(/^Moved 3 people to /)).toBeVisible({ timeout: 15_000 });
-    // together at the top of the new column, in the order they had
-    await expect.poll(async () => (await order(target)).slice(0, 3), { timeout: 15_000 }).toEqual(ids);
+    // together in the new column, side by side in the order they had (a card that changes on its own after the move,
+    // such as a warm-up taking its next step, may still rise above them: it is the newest change)
+    await expect
+      .poll(
+        async () => {
+          const list = await order(target);
+          const at = list.indexOf(ids[0]!);
+          return at < 0 ? [] : list.slice(at, at + 3);
+        },
+        { timeout: 15_000 },
+      )
+      .toEqual(ids);
     await page.getByRole('button', { name: 'Undo' }).last().click();
     // back where each one was, the column as it stood
     await expect.poll(() => order(stage), { timeout: 15_000 }).toEqual(before);
+  });
+
+  test('warm-ups sit in To contact, scheduling in Replied and check-ins in Thanked, with no columns of their own', async ({
+    page,
+  }) => {
+    await openBoard(page);
+    for (const gone of ['warming', 'scheduling', 'nurturing'])
+      await expect(page.locator(`[data-stage="${gone}"]`)).toHaveCount(0);
+    // the demo has a card in each folded stage: each is drawn in the column beside it
+    await expect(
+      page.locator('[data-stage="identified"] [data-testid="chat-card-warming"]').first(),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-stage="replied"] [data-testid="chat-card-scheduling"]').first(),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-stage="followed_up"] [data-testid="chat-card-nurturing"]').first(),
+    ).toBeVisible();
+    // and neither Move to menu offers the folded stages
+    const options = await page.getByTestId('chat-card-move').first().locator('option').allTextContents();
+    expect(options).not.toContain('Warming up');
+    expect(options).not.toContain('Scheduling');
+    expect(options).not.toContain('Staying in touch');
   });
 
   test('Remove on the bar takes the picked cards off the pipeline', async ({ page }) => {
