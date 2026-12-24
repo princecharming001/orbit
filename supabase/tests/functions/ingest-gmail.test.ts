@@ -6,9 +6,20 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { NeedsReauth } from '../../functions/_shared/google.ts';
 import { googleClient, QuotaPacer } from '../../functions/_shared/googleApi.ts';
+import { sqlQueue } from '../../functions/_shared/queue.ts';
 import { readinessInput } from '../../functions/orbit-notify/notify.ts';
-import { RATE_LIMIT_RETRIES } from '../../functions/orbit-worker/handlers/gmail.ts';
-import { defaultHandlers, MAX_READS } from '../../functions/orbit-worker/worker.ts';
+import {
+  MIN_PIECE,
+  PAGE_SIZE,
+  pieceSize,
+  RATE_LIMIT_RETRIES,
+} from '../../functions/orbit-worker/handlers/gmail.ts';
+import {
+  defaultHandlers,
+  type Job,
+  MAX_READS,
+  MAX_READS_UNFINISHED,
+} from '../../functions/orbit-worker/worker.ts';
 import { type Call, FakeGoogle, virtualTime } from '../helpers/fakeApis.ts';
 import { clearQueues, connectedUser, drain, fakeTokens, jobRuns } from '../helpers/ingest.ts';
 import { ago, bulkMailbox, fixtureMailbox, MAYA, NOW } from '../helpers/mailFixtures.ts';
@@ -320,6 +331,184 @@ describe('chained backfill of 1,200 messages', () => {
       select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'google'`;
     expect(a!.s.gmail.backfill.phase).toBe('complete');
   }, 240_000);
+});
+
+describe('a backfill page that kills its job (the import stuck since 2026-12-12)', () => {
+  type Place = {
+    phase: string;
+    pageToken: string | null;
+    done: number;
+    offset?: number;
+    at?: string;
+    chunk?: number;
+    tries?: number;
+    skipped?: number;
+  };
+  const place = async (u: string) =>
+    (
+      await t.db.sql<{ s: { gmail: { backfill: Place } } }>`
+        select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'google'`
+    )[0]!.s.gmail.backfill;
+  const stored = async (u: string) =>
+    (
+      await t.db.sql<{ n: number }>`
+        select count(*)::int as n from orbit.messages where user_id = ${u}::uuid`
+    )[0]!.n;
+  const job = (u: string, msgId: number, payload: Record<string, unknown> = { phase: 'deep' }): Job => ({
+    queue: 'orbit_sync',
+    msgId,
+    readCt: 1,
+    kind: 'sync.gmail.backfill',
+    userId: u,
+    payload,
+  });
+  /** Mail from 100 to 690 days back only: all of it is the import's `deep` phase, whatever the virtual clock says. */
+  const oldMail = (n: number) =>
+    bulkMailbox(n).filter((m) => {
+      const days = (new Date(NOW).getTime() - Date.parse(m.at)) / 86_400_000;
+      return days > 100 && days < 690;
+    });
+  /**
+   * One run of the job that dies with the isolate at its first read of a message: the handler's promise is left
+   * hanging, as a killed isolate leaves it, and nothing after that read happens.
+   */
+  async function dies(mails: ReturnType<typeof bulkMailbox>, j: Job) {
+    const env = setup();
+    env.google.add(...mails);
+    let reads = 0;
+    const dead = new Promise<void>((killed) => {
+      env.google.intercept = (c: Call) => {
+        if (!/\/messages\/bulk-/.test(c.url)) return undefined;
+        reads++;
+        killed();
+        return new Promise<Response>(() => undefined) as unknown as Response;
+      };
+    });
+    void env.handlers['sync.gmail.backfill']!(j, { db: t.db, queue: sqlQueue(t.db), now: env.time.now });
+    await dead;
+    return { env, reads: () => reads };
+  }
+  async function runs(mails: ReturnType<typeof bulkMailbox>, j: Job) {
+    const env = setup();
+    env.google.add(...mails);
+    await env.handlers['sync.gmail.backfill']!(j, { db: t.db, queue: sqlQueue(t.db), now: env.time.now });
+    return env;
+  }
+  const reads = (env: ReturnType<typeof setup>) =>
+    env.google.calls.filter((c) => /\/messages\/bulk-/.test(c.url)).length;
+
+  it('pieceSize: a whole page, halved by each job that died, down to one message, then left out', () => {
+    expect(pieceSize(undefined, 0)).toEqual({ size: PAGE_SIZE, skip: false });
+    expect([1, 2, 3, 4, 5, 6, 7, 8].map((n) => pieceSize(undefined, n).size)).toEqual([
+      125, 62, 31, 15, 7, 3, 1, 1,
+    ]);
+    expect(pieceSize(undefined, 8).skip).toBe(false);
+    expect(pieceSize(undefined, 9)).toEqual({ size: 1, skip: true });
+    // every size, and the skip, come before the worker sets the job aside
+    expect(9).toBeLessThan(MAX_READS_UNFINISHED);
+    // the size carried on is a floor of MIN_PIECE and a ceiling of a page
+    expect(pieceSize(125, 0).size).toBe(125);
+    expect(pieceSize(3, 0).size).toBe(MIN_PIECE);
+    expect(pieceSize(9000, 0).size).toBe(PAGE_SIZE);
+    expect([1, 2, 3, 4, 5, 6].map((n) => pieceSize(MIN_PIECE, n))).toEqual([
+      { size: 12, skip: false },
+      { size: 6, skip: false },
+      { size: 3, skip: false },
+      { size: 1, skip: false },
+      { size: 1, skip: false },
+      { size: 1, skip: true },
+    ]);
+  });
+
+  it('is run again on half as many, keeps what a piece stored, and carries the smaller size on', async () => {
+    const u = await connectedUser(t.db);
+    const mails = oldMail(700);
+    expect(mails.length).toBeGreaterThan(500);
+    // the first job dies on its page of 250: nothing stored, the death counted
+    await dies(mails, job(u, 9001));
+    expect(await stored(u)).toBe(0);
+    expect(await place(u)).toMatchObject({ phase: 'deep', done: 0, tries: 1 });
+    // the worker runs the same message again: half the page, stored, and the place is inside the page
+    const second = await runs(mails, job(u, 9001));
+    expect(reads(second)).toBe(125);
+    const half = await place(u);
+    expect(half).toMatchObject({ phase: 'deep', done: 125, offset: 125, chunk: 125, pageToken: null });
+    expect(half.at).toBeTypeOf('string');
+    expect(half.tries ?? 0).toBe(0);
+    expect(await stored(u)).toBeGreaterThanOrEqual(125);
+    // the chain goes on in pieces of 125 to the end: everything stored, no message read twice
+    await drain(t, second.handlers, second.time.now, { maxTicks: 40 });
+    const end = await place(u);
+    expect(end).toMatchObject({ phase: 'complete', done: mails.length });
+    expect(await stored(u)).toBe(mails.length);
+    expect(reads(second)).toBeLessThanOrEqual(mails.length);
+    const lists = second.google.calls.filter((c) => /\/users\/me\/messages\?/.test(c.url));
+    expect(lists.length).toBe(Math.ceil(mails.length / 125));
+  }, 240_000);
+
+  it('a job that fails with an error does not halve the page (only a death does)', async () => {
+    const u = await connectedUser(t.db);
+    const env = setup();
+    env.google.add(...oldMail(400));
+    let thrown = false;
+    env.google.intercept = (c: Call) => {
+      if (!thrown && /\/messages\/bulk-/.test(c.url)) {
+        thrown = true;
+        throw new TypeError('connection reset');
+      }
+      return undefined;
+    };
+    await expect(
+      env.handlers['sync.gmail.backfill']!(job(u, 9101), {
+        db: t.db,
+        queue: sqlQueue(t.db),
+        now: env.time.now,
+      }),
+    ).rejects.toThrow('connection reset');
+    expect((await place(u)).tries ?? 0).toBe(0);
+    const before = reads(env);
+    await env.handlers['sync.gmail.backfill']!(job(u, 9101), {
+      db: t.db,
+      queue: sqlQueue(t.db),
+      now: env.time.now,
+    });
+    expect(reads(env) - before).toBe(250);
+    expect(await place(u)).toMatchObject({ done: 250, pageToken: '250' });
+    expect((await place(u)).chunk).toBeUndefined();
+  }, 120_000);
+
+  it('a restart whose first job died goes on from its place instead of starting over each time', async () => {
+    const u = await connectedUser(t.db);
+    const mails = oldMail(400);
+    const restart = job(u, 9201, { phase: 'deep', restart: true });
+    await dies(mails, restart);
+    await dies(mails, restart);
+    expect(await place(u)).toMatchObject({ done: 0, tries: 2 });
+    const third = await runs(mails, restart);
+    expect(reads(third)).toBe(62);
+    expect(await place(u)).toMatchObject({ done: 62, offset: 62, chunk: 62 });
+  }, 120_000);
+
+  it('one message that kills two jobs by itself is left out, and the import goes on past it', async () => {
+    const u = await connectedUser(t.db);
+    const mails = oldMail(120);
+    // nine jobs have died on this place, the last two on its first message alone
+    await t.db.sql`
+      update orbit.integration_accounts
+         set sync_state = ${{ gmail: { backfill: { phase: 'deep', pageToken: null, done: 0, total: null, tries: 9 } } }}::jsonb
+       where user_id = ${u}::uuid and provider = 'google'`;
+    const env = await runs(mails, job(u, 9301));
+    // the tenth start reads no message: the first one of the page is left out and counted
+    expect(reads(env)).toBe(0);
+    const after = await place(u);
+    expect(after).toMatchObject({ done: 1, offset: 1, skipped: 1, chunk: MIN_PIECE });
+    expect(after.tries ?? 0).toBe(0);
+    await drain(t, env.handlers, env.time.now, { maxTicks: 30 });
+    const end = await place(u);
+    expect(end).toMatchObject({ phase: 'complete', skipped: 1, done: mails.length });
+    // the rest is stored (the one left out may still come in with its thread, read in full for another message)
+    expect(await stored(u)).toBeGreaterThanOrEqual(mails.length - 1);
+  }, 120_000);
 });
 
 describe("Google's rate limit during the backfill (the 2026-12-08 dead letter)", () => {
