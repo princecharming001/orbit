@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PREP_STEPS, prepPersonFromAddress, stepFromAddress, withoutPrep, withPrep } from './prepAddress';
+import {
+  PREP_STEPS,
+  prepLeft,
+  prepPersonFromAddress,
+  stepFromAddress,
+  withoutPrep,
+  withPrep,
+} from './prepAddress';
 
 describe('Prep in the address (audit F-13)', () => {
   it('puts the deck and the card in the search, keeping the rest of it', () => {
@@ -31,5 +38,20 @@ describe('Prep in the address (audit F-13)', () => {
     expect(stepFromAddress('openers')).toBe('questions');
     expect(stepFromAddress('lately')).toBe('who');
     expect(stepFromAddress(null)).toBeUndefined();
+  });
+
+  it('knows when Back was pressed while the deck was opening, on the first page of the visit too', () => {
+    const was = `${window.location.pathname}${window.location.search}`;
+    // the first entry of a visit has a place and no key
+    window.history.replaceState({ idx: 0 }, '', '/chats');
+    expect(prepLeft()).toBe(true);
+    window.history.replaceState({ idx: 1, key: 'a' }, '', '/chats?prep=p_ethan');
+    expect(prepLeft()).toBe(false);
+    window.history.replaceState({ idx: 1, key: 'a' }, '', '/people/p_ethan?tab=facts&prep=1');
+    expect(prepLeft()).toBe(false);
+    // no mark: not the browser's own address
+    window.history.replaceState(null, '', '/chats');
+    expect(prepLeft()).toBe(false);
+    window.history.replaceState(null, '', was);
   });
 });
