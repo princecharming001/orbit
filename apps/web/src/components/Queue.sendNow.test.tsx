@@ -11,14 +11,23 @@ import { Queue } from './Queue';
  * is still out (here it never answers); a refusal that comes back later says so in a toast of its own.
  */
 
-const engine = vi.hoisted(() => ({ answer: undefined as undefined | Promise<boolean>, calls: 0 }));
+const engine = vi.hoisted(() => ({
+  answer: undefined as undefined | Promise<boolean>,
+  calls: 0,
+  finish: undefined as undefined | (() => void),
+}));
 vi.mock('../engine/queue', async (importOriginal) => {
   const real = await importOriginal<typeof import('../engine/queue')>();
   return {
     ...real,
     sendNow: () => {
       engine.calls++;
-      return engine.answer ?? new Promise<boolean>(() => {});
+      return (
+        engine.answer ??
+        new Promise<boolean>((r) => {
+          engine.finish = () => r(true);
+        })
+      );
     },
   };
 });
@@ -90,10 +99,10 @@ describe('Send now on a scheduled message', () => {
     await act(async () => sendNow().click());
     expect(document.body.textContent).toContain('Sent to Ivy.');
     expect(document.body.textContent).not.toMatch(/Sending/);
-    // the button never spins: nothing on the page waits for the network
-    expect(sendNow().getAttribute('aria-busy')).not.toBe('true');
-    await act(async () => sendNow().click());
+    // it has left the list, so there is nothing to wait for and nothing to press a second time
+    expect(sendNow()).toBeNull();
     expect(engine.calls).toBe(1);
+    await act(async () => engine.finish?.());
   });
 
   it('a send refused later says so in a toast', async () => {
@@ -101,5 +110,7 @@ describe('Send now on a scheduled message', () => {
     await act(async () => sendNow().click());
     await act(async () => new Promise((r) => setTimeout(r, 10)));
     expect(document.body.textContent).toContain('Your message to Ivy did not go.');
+    // and it is back in the list
+    expect(sendNow()).toBeTruthy();
   });
 });
