@@ -59,7 +59,7 @@ import { isServerUser } from '../integrations/orbitApi';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
-import { useViewState } from '../state/viewState';
+import { readView, useViewState, writeView } from '../state/viewState';
 import {
   Avatar,
   Button,
@@ -83,6 +83,9 @@ import { IconButton } from '../ui/IconButton';
  * in, and a row of proactive picks at the top. In account mode a second tab, Find people, searches through Orbit's
  * server (plan 16 §6).
  */
+/** What the page showed when it was left, so coming back in the same visit starts from it (state/viewState). */
+type LastDiscover = { view?: DiscoverView; ctx?: LoadedPointContext; ids?: string };
+
 export function Discover() {
   const { userId } = useSession();
   const [params, setParams] = useSearchParams();
@@ -184,8 +187,11 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // read once for each list of people, not live: it reads every person, edge and thread, and a LinkedIn sync writes
   // to those all the time, so a live query restarted on every write and, with a big network, never finished; the
   // network cards waited on it and the page showed one person. The last result stays while a new one loads.
-  const [pointCtx, setPointCtx] = useState<LoadedPointContext>();
-  const [ctxFor, setCtxFor] = useState<string>();
+  // Back on the page in the same visit, it opens with what it showed: the read below brings it up to date.
+  const lastKey = `discover:last:${userId ?? ''}`;
+  const [last] = useState(() => readView<LastDiscover>(lastKey));
+  const [pointCtx, setPointCtx] = useState(last?.ctx);
+  const [ctxFor, setCtxFor] = useState(last?.ids);
   const [ctxFailed, setCtxFailed] = useState(false);
   const settled = useRef(false);
   // each read is numbered; one that ends is used unless a later one already landed. A read that the list changed
@@ -215,6 +221,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
             landed.current = n;
             settled.current = true;
             setPointCtx(c);
+            writeView<LastDiscover>(lastKey, (l) => ({ ...l, ctx: c, ids: recIds }), {});
             setCtxFailed(false);
           })
           .catch(() => mounted.current && setCtxFailed(true))
@@ -242,7 +249,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
         : undefined,
     [user?.id, pointCtx, ctxFailed],
   );
-  const view = frozen ?? liveView;
+  useEffect(() => {
+    if (liveView) writeView<LastDiscover>(lastKey, (l) => ({ ...l, view: liveView }), {});
+  }, [liveView, lastKey]);
+  const view = frozen ?? liveView ?? last?.view;
   // after a Refresh that brought new people the new set is held whole until the live list shows the same people (its
   // own read of what the network cards say has landed), or a few seconds pass: the cards never come in one by one,
   // and the old set never blinks back while the live list catches up
@@ -301,10 +311,10 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // the first page as soon as LinkedIn is ready, when the feed holds few new people
   const firstLoad = useRef(false);
   useEffect(() => {
-    if (!linked || !view || firstLoad.current) return;
+    if (!linked || !liveView || firstLoad.current) return;
     firstLoad.current = true;
-    if (view.found.length < 12) void loadMore();
-  }, [linked, view?.found.length, loadMore]);
+    if (liveView.found.length < 12) void loadMore();
+  }, [linked, liveView?.found.length, loadMore]);
 
   // the next page when the end of the feed comes into view; a load that found nobody new waits for the button
   const { ref: sentinel, inView } = useInView({ rootMargin: '400px 0px', fallbackInView: false });
