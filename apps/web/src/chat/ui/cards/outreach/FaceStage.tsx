@@ -34,6 +34,7 @@ interface Snapshot {
   listed: Map<string, Box>;
   stacks: Map<string, Box>;
   members: Map<string, number>;
+  height: number;
 }
 interface Ghost {
   id: string;
@@ -69,7 +70,13 @@ function endOf(stack: HTMLElement): Box {
 }
 
 function measure(root: HTMLElement): Snapshot {
-  const out: Snapshot = { faces: new Map(), listed: new Map(), stacks: new Map(), members: new Map() };
+  const out: Snapshot = {
+    faces: new Map(),
+    listed: new Map(),
+    stacks: new Map(),
+    members: new Map(),
+    height: root.getBoundingClientRect().height,
+  };
   for (const el of root.querySelectorAll<HTMLElement>('[data-face]')) {
     const r = el.getBoundingClientRect();
     (el.dataset.list === undefined ? out.faces : out.listed).set(el.dataset.face!, {
@@ -169,7 +176,10 @@ export class FaceStage extends Component<Props, { ghosts: Ghost[] }> {
   override componentDidUpdate(prev: Props, _state: unknown, was: Snapshot | null) {
     const root = this.root.current;
     if (!was || !root) return;
+    // a change made while the last one is still easing: its height is let go before the new one is read
+    this.easing?.cancel();
     const now = measure(root);
+    this.ease(root, was.height, now.height);
     const { where, faces } = this.props;
     const movers = Object.keys(where).filter((id) => prev.where[id] && prev.where[id] !== where[id]);
     const turn = new Map(movers.map((id, i) => [id, Math.min(i, STEPS_MAX) * STEP_MS]));
@@ -217,6 +227,25 @@ export class FaceStage extends Component<Props, { ghosts: Ghost[] }> {
         return from && to && face ? [{ ...face, from: { ...from }, to, delay: turn.get(id) ?? 0 }] : [];
       });
     if (ghosts.length || this.state.ghosts.length) this.setState({ ghosts });
+  }
+
+  /**
+   * The rows open and close with the photos: growing, the room is there before a photo reaches it; shrinking, it closes
+   * behind the last one, so no photo crosses what stands under the groups.
+   */
+  private easing?: Animation;
+  private ease(root: HTMLElement, from: number, to: number) {
+    if (Math.abs(from - to) < 1) return;
+    const grows = to > from;
+    this.easing = root.animate(
+      [
+        { height: `${from}px`, ...(grows ? { overflow: 'clip' } : {}) },
+        { height: `${to}px`, ...(grows ? { overflow: 'clip' } : {}) },
+      ],
+      grows
+        ? { duration: 380, easing: GLIDE }
+        : { duration: GLIDE_MS, delay: 200, easing: GLIDE, fill: 'backwards' },
+    );
   }
 
   private done = (id: string) => this.setState((s) => ({ ghosts: s.ghosts.filter((g) => g.id !== id) }));

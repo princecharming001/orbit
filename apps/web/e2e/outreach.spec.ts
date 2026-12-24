@@ -6,11 +6,12 @@ import { expect, type Page, test } from '@playwright/test';
 import { loadDemo } from './helpers';
 
 const shots = process.env.SHOTS;
-const shot = async (page: Page, name: string) => {
+const snap = async (page: Page, name: string) => {
   if (!shots) return;
   await page.waitForTimeout(350);
   await page.screenshot({ path: `${shots}/${name}.png` });
 };
+const shot = snap;
 const card = (page: Page) => page.getByTestId('result-outreach');
 const ask = async (page: Page, text: string) => {
   const box = page.getByTestId('composer-input');
@@ -18,6 +19,19 @@ const ask = async (page: Page, text: string) => {
   await box.press('Enter');
   await expect(card(page)).toHaveAttribute('data-step', 'people', { timeout: 30_000 });
 };
+/** The sample student's email goes out through Orbit, as an account's does (send-many.spec.ts). */
+const demoSendsItself = (page: Page) =>
+  page.addInitScript(() => {
+    Object.defineProperty(window, '__ORBIT_DEMO_HANDOFF__', {
+      get: () => undefined,
+      set: () => {},
+      configurable: true,
+    });
+  });
+/** Nothing in the card is wider than the card: on a phone every line fits or wraps. */
+const fits = async (page: Page) =>
+  expect(await card(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
 /** The sample student with LinkedIn connected: the row the connection leaves, without the minute its first sync takes. */
 const connectLinkedIn = (page: Page) =>
   page.evaluate(async () => {
@@ -43,59 +57,78 @@ const connectLinkedIn = (page: Page) =>
 const group = (page: Page, name: string) =>
   page.locator(`[data-testid="outreach-group"][data-group="${name}"]`);
 
-test('/email: people, groups, samples, send', async ({ page }) => {
-  await loadDemo(page);
-  await ask(page, '/email 10 people at Stripe');
-  await expect(page.getByTestId('outreach-picked')).toContainText('picked');
-  await shot(page, 'e2-people');
-  await page.getByTestId('outreach-choose').click();
-  await expect(card(page)).toHaveAttribute('data-step', 'groups');
-  await shot(page, 'e3-groups');
+for (const [size, viewport] of [
+  ['desktop', { width: 1280, height: 860 }],
+  ['phone', { width: 390, height: 844 }],
+] as const)
+  test(`/email on a ${size}: people, groups, samples, send`, async ({ page }) => {
+    const shot = (p: Page, name: string) => snap(p, `${size === 'phone' ? 'p-' : ''}${name}`);
+    await page.setViewportSize(viewport);
+    await demoSendsItself(page);
+    await loadDemo(page);
+    await ask(page, '/email 10 people at Stripe');
+    await expect(page.getByTestId('outreach-picked')).toContainText('picked');
+    await fits(page);
+    await shot(page, 'e2-people');
+    await page.getByTestId('outreach-choose').click();
+    await expect(card(page)).toHaveAttribute('data-step', 'groups');
+    await shot(page, 'e3-groups');
 
-  // nothing is written until every group has the student's words
-  await expect(page.getByTestId('outreach-write')).toBeDisabled();
-  const says = page.getByTestId('outreach-say');
-  await says.first().click();
-  await expect(page.getByText('Ask for 15 minutes')).toBeVisible();
-  await shot(page, 'e3-focus');
-  await page.getByText('Ask for 15 minutes').click();
-  await expect(says.first()).toHaveValue('Ask for 15 minutes');
-  const n = await says.count();
-  for (let i = 1; i < n; i++) await says.nth(i).fill('Ask how they got into product');
-  await expect(page.getByTestId('outreach-write')).toBeEnabled();
-  await shot(page, 'e3-filled');
-  await page.getByTestId('outreach-write').click();
+    // nothing is written until every group has the student's words
+    await expect(page.getByTestId('outreach-write')).toBeDisabled();
+    const says = page.getByTestId('outreach-say');
+    await says.first().click();
+    await expect(page.getByText('Ask for 15 minutes')).toBeVisible();
+    await shot(page, 'e3-focus');
+    await page.getByText('Ask for 15 minutes').click();
+    await expect(says.first()).toHaveValue('Ask for 15 minutes');
+    const n = await says.count();
+    for (let i = 1; i < n; i++) await says.nth(i).fill('Ask how they got into product');
+    await expect(page.getByTestId('outreach-write')).toBeEnabled();
+    await fits(page);
+    await shot(page, 'e3-filled');
+    await page.getByTestId('outreach-write').click();
 
-  await expect(card(page)).toHaveAttribute('data-step', 'samples');
-  for (let i = 0; i < n; i++) {
-    await expect(page.getByTestId('outreach-letter')).toBeVisible({ timeout: 20_000 });
-    if (i === 0) {
-      await shot(page, 'e4-sample');
-      for (const c of ['Say Hey instead of Hi', 'Mention that I start in June']) {
-        await page.getByTestId('outreach-change-field').fill(c);
-        await page.getByTestId('outreach-change-field').press('Enter');
-        await expect(page.getByTestId('outreach-change').filter({ hasText: c })).toBeVisible();
-        await expect(page.getByTestId('outreach-approve')).toBeEnabled({ timeout: 20_000 });
+    await expect(card(page)).toHaveAttribute('data-step', 'samples');
+    for (let i = 0; i < n; i++) {
+      await expect(page.getByTestId('outreach-letter')).toBeVisible({ timeout: 20_000 });
+      if (i === 0) {
+        await shot(page, 'e4-sample');
+        for (const c of ['Say Hey instead of Hi', 'Mention that I start in June']) {
+          await page.getByTestId('outreach-change-field').fill(c);
+          await page.getByTestId('outreach-change-field').press('Enter');
+          await expect(page.getByTestId('outreach-change').filter({ hasText: c })).toBeVisible();
+          await expect(page.getByTestId('outreach-approve')).toBeEnabled({ timeout: 20_000 });
+        }
+        await fits(page);
+        await shot(page, 'e4-changed');
       }
-      await shot(page, 'e4-changed');
+      await page.getByTestId('outreach-approve').click();
     }
-    await page.getByTestId('outreach-approve').click();
-  }
-  await expect(card(page)).toHaveAttribute('data-step', 'send');
-  const press = page.getByTestId('outreach-send');
-  await expect(press).toBeEnabled({ timeout: 20_000 });
-  await expect(press).toHaveText(/Send \d+/);
-  await page.getByTestId('outreach-open').first().click();
-  await shot(page, 'e5-open');
-  await page.getByTestId('outreach-open').first().click();
-  await shot(page, 'e5-send');
-  await press.click();
-  await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 15_000 });
-  await shot(page, 'e6-after');
-  // the card comes back where it stands
-  await page.reload();
-  await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 30_000 });
-});
+    await expect(card(page)).toHaveAttribute('data-step', 'send');
+    const press = page.getByTestId('outreach-send');
+    await expect(press).toBeEnabled({ timeout: 20_000 });
+    await expect(press).toHaveText(/Send \d+/);
+    await page.getByTestId('outreach-open').first().click();
+    await shot(page, 'e5-open');
+    await page.getByTestId('outreach-open').first().click();
+    await fits(page);
+    await shot(page, 'e5-send');
+    await press.click();
+    await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 15_000 });
+    await fits(page);
+    await shot(page, 'e6-after');
+    // opened again from History, the card is where it was left
+    await page.reload();
+    await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
+    if (size === 'phone') await page.getByTestId('mobile-history').click();
+    await page
+      .getByTestId('recent-item')
+      .filter({ hasText: 'Email outreach', visible: true })
+      .first()
+      .click();
+    await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 30_000 });
+  });
 
 test('/email: a group added says who moved, and Undo puts everyone back', async ({ page }) => {
   await loadDemo(page);

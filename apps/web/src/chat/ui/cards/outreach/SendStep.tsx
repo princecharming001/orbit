@@ -251,6 +251,7 @@ function Section({
             picked={picked.has(p.id)}
             sending={sending}
             failed={failed.get(p.id)}
+            sameWhy={new Set(failed.values()).size === 1}
             open={open === p.id && !sending}
             onOpen={() => setOpen((o) => (o === p.id ? undefined : p.id))}
             onPick={(v) => onPick([p.id], v)}
@@ -271,6 +272,7 @@ function Row({
   picked,
   sending,
   failed,
+  sameWhy,
   open,
   onOpen,
   onPick,
@@ -283,8 +285,9 @@ function Row({
   can: boolean;
   picked: boolean;
   sending: boolean;
-  /** why the last press did not reach them */
+  /** why the last press did not reach them; the line by the button says it when it is the same for everyone */
   failed?: string;
+  sameWhy: boolean;
   open: boolean;
   onOpen: () => void;
   onPick: (on: boolean) => void;
@@ -294,19 +297,20 @@ function Row({
   const draft = view.drafts.get(p.id);
   const s = view.standing.get(p.id);
   const went = !!s && WENT.has(s);
-  const line = failed
-    ? failed
-    : draft
-      ? s === 'needs_line'
-        ? 'Needs a line from you'
-        : draft.channel === 'linkedin' || !draft.subject
-          ? wordsOf(draft).replace(/\s+/g, ' ')
-          : draft.subject
-      : s === 'no_address'
-        ? 'No address found'
-        : s === 'needs_address'
-          ? 'Looking for an address'
-          : (why ?? (writing ? 'Writing' : 'No message yet'));
+  const line =
+    failed && !sameWhy
+      ? failed
+      : draft
+        ? s === 'needs_line'
+          ? 'Needs a line from you'
+          : draft.channel === 'linkedin' || !draft.subject
+            ? wordsOf(draft).replace(/\s+/g, ' ')
+            : draft.subject
+        : s === 'no_address'
+          ? 'No address found'
+          : s === 'needs_address'
+            ? 'Looking for an address'
+            : (why ?? (writing ? 'Writing' : 'No message yet'));
   const waits = !draft && !why && (s === 'needs_address' || (writing && s === 'to_write'));
   return (
     <li data-testid="outreach-row" data-standing={s}>

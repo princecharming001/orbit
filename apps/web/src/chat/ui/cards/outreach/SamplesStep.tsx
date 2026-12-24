@@ -134,7 +134,9 @@ function Sample({
   const at = members.findIndex((p) => p.id === who.id);
   const next = members[(at + 1) % members.length];
   const changes = (g.changes ?? []).filter((c) => c !== asking?.drop);
-  if (asking?.add) changes.push(asking.add);
+  // there at once, before it is kept; once it is, only the one
+  const add = asking?.add?.toLowerCase();
+  if (add && !changes.some((c) => c.toLowerCase() === add)) changes.push(asking!.add!);
   return (
     <>
       <div className="flex h-[64px] items-center gap-2.5 px-4">
