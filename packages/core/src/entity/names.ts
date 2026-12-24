@@ -424,11 +424,24 @@ export function peopleNamed<T extends { displayName: string }>(
   people: readonly T[],
   name: string | undefined,
 ): T[] {
+  const steps = peopleNamedSteps(people, name);
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
+}
+
+/** The same as steps, put down every so many people, so a long list is never one stretch of work. */
+export function* peopleNamedSteps<T extends { displayName: string }>(
+  people: readonly T[],
+  name: string | undefined,
+): Generator<undefined, T[]> {
   if (!name?.trim()) return [];
   const target = foldName(name);
   const same: T[] = [];
   const nick: T[] = [];
+  let read = 0;
   for (const p of people) {
+    if (++read % 50 === 0) yield undefined;
     const c = compareNames(target, foldName(p.displayName));
     if (c.surname !== 'same' && c.surname !== 'partial') continue;
     if (c.given === 'same') same.push(p);

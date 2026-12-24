@@ -13,7 +13,7 @@ import {
   linkedInSlug,
   newId,
   normalizeLinkedInUrl,
-  peopleNamed,
+  peopleNamedSteps,
 } from '@orbit/core';
 import { allPeople } from '../db/rows';
 import { db, type IntegrationAccount } from '../db/schema';
@@ -37,6 +37,7 @@ import {
   unipileConfigured,
 } from '../integrations/unipile';
 import { endActivity, progressActivity, startActivity } from './activity';
+import { sliced } from './breathe';
 import { generateBrief, recommendationsRefresh } from './brief';
 import { accountLinkedInReader, forgetAccountLinkedInReader, liveAccountFor } from './enrichment/sources';
 import { importLiveConnections } from './linkedin';
@@ -883,23 +884,32 @@ export async function mutualsFor(
   opts: { signal?: AbortSignal; now?: Date } = {},
 ): Promise<MutualsResult> {
   const people = await allPeople(user.id);
-  const resolve = (m: Mutual): MutualView => {
+  const resolve = async (m: Mutual): Promise<MutualView> => {
     const slug = linkedInSlug(normalizeLinkedInUrl(m.url));
-    const byMember = m.memberId ? people.find((p) => p.linkedinMemberId === m.memberId) : undefined;
-    const bySlug = slug ? people.find((p) => p.linkedinSlug === slug) : undefined;
-    // the shared name matcher; someone with another LinkedIn profile is someone else
-    const byName = peopleNamed(people, m.name).filter(
-      (p) => !differentLinkedInProfiles({ linkedinSlug: slug, linkedinMemberId: m.memberId }, p),
-    );
-    const match = byMember ?? bySlug ?? (byName.length === 1 ? byName[0] : undefined);
+    let match =
+      (m.memberId ? people.find((p) => p.linkedinMemberId === m.memberId) : undefined) ??
+      (slug ? people.find((p) => p.linkedinSlug === slug) : undefined);
+    if (!match) {
+      // the shared name matcher, over everyone, in short stretches: a big network froze the person's page while it
+      // opened. Someone with another LinkedIn profile is someone else
+      const byName = (await sliced(peopleNamedSteps(people, m.name))).filter(
+        (p) => !differentLinkedInProfiles({ linkedinSlug: slug, linkedinMemberId: m.memberId }, p),
+      );
+      if (byName.length === 1) match = byName[0];
+    }
     return { ...m, personId: match && match.id !== person.id ? match.id : undefined };
+  };
+  const resolved = async (mutuals: Mutual[]): Promise<MutualView[]> => {
+    const out: MutualView[] = [];
+    for (const m of mutuals) out.push(await resolve(m));
+    return out;
   };
   if (usesMockConnectors(user.id))
     return {
       ok: true,
       source: 'demo',
-      mutuals: (await (await import('../integrations/connectorsMock')).mockMutuals(user.id, person)).map(
-        resolve,
+      mutuals: await resolved(
+        await (await import('../integrations/connectorsMock')).mockMutuals(user.id, person),
       ),
     };
   // an Orbit account's LinkedIn is linked on the server, which hands this browser its account and token: the row kept
@@ -942,7 +952,7 @@ export async function mutualsFor(
   const keptAt = Date.parse(kept?.at ?? (kept?.day ? `${kept.day}T00:00:00Z` : ''));
   const stillGood = Number.isFinite(keptAt) && at.getTime() - keptAt < MUTUALS_KEEP_MS;
   if (stillGood && kept?.memberId === person.linkedinMemberId && kept.mutuals)
-    return { ok: true, source: 'linkedin', mutuals: kept.mutuals.map(resolve) };
+    return { ok: true, source: 'linkedin', mutuals: await resolved(kept.mutuals) };
   // not tied to this caller's signal: another panel may be waiting on the same read, and the answer is kept a day
   const r = await askMutualsOnce(live.accountId, person.linkedinMemberId, live.token);
   if (!r.ok && r.status === SEARCH_LIMIT_STATUS)
@@ -961,7 +971,7 @@ export async function mutualsFor(
     key,
     value: { at: at.toISOString(), memberId: person.linkedinMemberId, mutuals: r.value },
   });
-  return { ok: true, source: 'linkedin', mutuals: r.value.map(resolve) };
+  return { ok: true, source: 'linkedin', mutuals: await resolved(r.value) };
 }
 
 /** Whether Orbit sends a LinkedIn message itself, and when it cannot, why, in words, with the fix. */
