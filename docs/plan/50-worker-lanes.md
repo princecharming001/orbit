@@ -171,9 +171,21 @@ and the isolate it shared with a mail import ran out of CPU: the import's job di
 marked `cpu` (`score`, `sync`) starts its next run at once only while no other lane is at work; otherwise it waits for
 the minute's call, which is what it had before lanes (`M/20270122_orbit_worker_lanes_cpu.sql`). At 4 students the
 worker is idle 97% of the time, so scoring still clears in minutes (177 jobs in three and a half minutes that night).
-At 100 students the other lanes are busy most of the day and scoring would be back near one a minute: the cure then is
-**D3, scoring in a function of its own** (the same bundle deployed under a second name, called for the `score` lane),
-so its isolates are its own. It means every worker deploy is two deploys, which is why it is a decision and not built.
+At 100 students the other lanes are busy most of the day and scoring would be back near one a minute: the cure is
+**D3, scoring in a function of its own**, so its isolates are its own.
+
+**D3, built 2026-12-24** (`M/20270123_orbit_worker_lanes_fn.sql`, `supabase/functions/orbit-worker-score`). A lane's
+row names the function it is called on (`fn`). `orbit-worker-score` is the worker's bundle under a second name with no
+code of its own, and the `score` lane is called there; the `cpu` rule now looks only at lanes on the same function, so
+scoring runs back to back whatever else is at work. No worker code changed. The cost: every `orbit-worker` deploy is
+two deploys from the same commit. Going back is `update orbit_private.worker_lanes set fn = 'orbit-worker' where lane
+= 'score'`. If the scoring function does not answer, the minute's call also goes to the shared worker once scoring's
+work has been due ten minutes, so the lane is never worse off than before.
+
+**Still open: the LinkedIn sync has the same limit.** `sync` is a `cpu` lane on the shared worker, so beside busy
+lanes it does one LinkedIn sync a minute: 1,440 a day, which at 37 a student a day is about 39 students. Before
+then, either give it a function of its own the same way (one more deploy a time, one row to change) or spread the
+10-minute syncs (3.4), which lowers what it needs at any one moment but not the total.
 
 Going back is one statement, `update orbit_private.worker_lanes set slots = 0`: every call then names no lane and reads
 every queue, three runs at most, as before. `docs/runbook-launch.md` (section 2) has the statements.

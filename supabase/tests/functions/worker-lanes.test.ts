@@ -1,8 +1,11 @@
 /**
  * Plan 50, worker lanes: a run is called for a lane (a few queues with their own count of runs at once), the first mail
  * import has its own queue, a run that stops with work still due in its lane starts the next one at once, and a queued
- * job wakes its own lane. A call without a lane reads every queue, as before.
+ * job wakes its own lane. A call without a lane reads every queue, as before. A lane names the function it is called
+ * on: scoring has the worker's bundle under a second name, so its isolates are its own.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KIND_QUEUE, knownQueues, QUEUES, type QueueName, sqlQueue } from '../../functions/_shared/queue.ts';
 import { IMPORT_QUEUES } from '../../functions/orbit-notify/notify.ts';
@@ -29,7 +32,8 @@ beforeEach(async () => {
   await t.pg.exec(`delete from orbit.job_runs; delete from orbit.dead_letters; delete from net.http_request_queue;
     delete from orbit_private.worker_ticks;
     update orbit_private.worker_lanes set woken_at = '-infinity';
-    update orbit_private.worker_lanes set slots = 1;`);
+    update orbit_private.worker_lanes set slots = 1,
+      fn = case lane when 'score' then 'orbit-worker-score' else 'orbit-worker' end;`);
 });
 
 const send = (queue: string, msg: unknown, delay = 0) =>
@@ -43,7 +47,14 @@ const calls = () =>
     select body->>'reason' as reason, body->>'lane' as lane,
            case when body ? 'queues' then array(select jsonb_array_elements_text(body->'queues')) end as queues,
            (body->>'slots')::int as slots
-      from net.http_request_queue where url like '%/orbit-worker' order by id`;
+      from net.http_request_queue where url like '%/orbit-worker%' order by id`;
+/** the same calls as [function, reason, lane] */
+const sent = async () =>
+  (
+    await t.db.sql<{ fn: string; reason: string; lane: string | null }>`
+      select substring(url from '[^/]+$') as fn, body->>'reason' as reason, body->>'lane' as lane
+        from net.http_request_queue order by id`
+  ).map((c) => [c.fn, c.reason, c.lane]);
 const lanes = async () =>
   Object.fromEntries(
     (
@@ -286,20 +297,25 @@ describe('the next run', () => {
     const [cpu] = await t.db.sql<{ lanes: string[] }>`
       select array_agg(lane order by pos) as lanes from orbit_private.worker_lanes where cpu`;
     expect(cpu!.lanes).toEqual(['sync', 'score']);
-    const score = { reason: 'queue', lane: 'score', queues: ['orbit_score'], slots: 1 };
-    await send('orbit_score', noop('next heavy job'));
+    await send('orbit_sync', noop('next linkedin sync'));
     // a mail import is running
     await t.pg.exec(`insert into orbit_private.worker_ticks (lane) values ('import')`);
-    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), score);
+    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), sync);
     expect(await calls()).toEqual([]);
     // the minute's call still comes
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['queue', 'score']]);
+    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['queue', 'sync']]);
+
+    // a call without a lane is on the same worker too
+    await t.pg.exec(`delete from orbit_private.worker_ticks; delete from net.http_request_queue;
+      insert into orbit_private.worker_ticks (lane) values ('all');`);
+    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), sync);
+    expect(await calls()).toEqual([]);
 
     // nothing else at work: back to back
     await t.pg.exec('delete from orbit_private.worker_ticks; delete from net.http_request_queue;');
-    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), score);
-    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['chain', 'score']]);
+    await call(handler(summary({ processed: 1, ok: 1, stoppedBy: 'cpu' })), sync);
+    expect((await calls()).map((c) => [c.reason, c.lane])).toEqual([['chain', 'sync']]);
   });
 
   it('of a lane that waits on providers is not held back by the others', async () => {
@@ -434,6 +450,126 @@ describe('the minute’s call', () => {
       ['queue', 'sync'],
       ['queue', null],
     ]);
+  });
+});
+
+describe('a lane in a function of its own', () => {
+  const handler = (s: TickSummary) =>
+    makeWorkerHandler({ cronSecret: 'cron-placeholder', db: t.db, tick: async () => s, limitTicks: true });
+  const score = { reason: 'queue', lane: 'score', queues: ['orbit_score'], slots: 1 };
+  const sync = { reason: 'queue', lane: 'sync', queues: ['orbit_sync'], slots: 1 };
+  const did = summary({ processed: 1, ok: 1, stoppedBy: 'cpu' });
+
+  it('scoring is called on its own function and every other lane on the worker: the minute, a queued job and the next run', async () => {
+    const fns = await t.db.sql<{ lane: string; fn: string }>`
+      select lane, fn from orbit_private.worker_lanes order by pos`;
+    expect(Object.fromEntries(fns.map((r) => [r.lane, r.fn]))).toEqual({
+      fast: 'orbit-worker',
+      sync: 'orbit-worker',
+      import: 'orbit-worker',
+      score: 'orbit-worker-score',
+      enrich: 'orbit-worker',
+    });
+    await send('orbit_send', noop('1'));
+    await send('orbit_score', noop('2'));
+    await send('orbit_import', noop('3'));
+    await t.db.sql`select orbit.cron_call_worker()`;
+    expect(await sent()).toEqual([
+      ['orbit-worker', 'queue', 'fast'],
+      ['orbit-worker', 'queue', 'import'],
+      ['orbit-worker-score', 'queue', 'score'],
+    ]);
+
+    await t.pg.exec('delete from net.http_request_queue; delete from pgmq.q_orbit_score;');
+    await sqlQueue(t.db).enqueue({ kind: 'score.user', userId: null, payload: {} });
+    expect(await sent()).toEqual([['orbit-worker-score', 'enqueue', 'score']]);
+
+    await t.pg.exec('delete from net.http_request_queue;');
+    await call(handler(did), score);
+    expect(await sent()).toEqual([['orbit-worker-score', 'chain', 'score']]);
+  });
+
+  it('a call without a lane goes to the worker', async () => {
+    await t.db.sql`select orbit.call_worker('heartbeat')`;
+    expect(await sent()).toEqual([['orbit-worker', 'heartbeat', null]]);
+  });
+
+  it('scoring runs back to back whatever the other lanes do, and no longer holds the LinkedIn sync back', async () => {
+    await send('orbit_score', noop('next heavy job'));
+    await send('orbit_sync', noop('next linkedin sync'));
+    // an import, research and a call without a lane are all at work on the worker
+    await t.pg.exec(`insert into orbit_private.worker_ticks (lane) values ('import'), ('enrich'), ('all')`);
+    await call(handler(did), score);
+    expect(await sent()).toEqual([['orbit-worker-score', 'chain', 'score']]);
+
+    // scoring at work is in other isolates than the sync's
+    await t.pg.exec(`delete from net.http_request_queue; delete from orbit_private.worker_ticks;
+      insert into orbit_private.worker_ticks (lane) values ('score');`);
+    await call(handler(did), sync);
+    expect(await sent()).toEqual([['orbit-worker', 'chain', 'sync']]);
+  });
+
+  it('going back is one update: scoring is called on the worker again and waits for the other lanes again', async () => {
+    await t.db.sql`update orbit_private.worker_lanes set fn = 'orbit-worker' where lane = 'score'`;
+    await send('orbit_score', noop('1'));
+    await t.db.sql`select orbit.cron_call_worker()`;
+    expect(await sent()).toEqual([['orbit-worker', 'queue', 'score']]);
+
+    await t.pg.exec(`delete from net.http_request_queue;
+      insert into orbit_private.worker_ticks (lane) values ('import');`);
+    await call(handler(did), score);
+    expect(await sent()).toEqual([]);
+  });
+
+  it('a lane whose own function does not answer is not left waiting: after ten minutes the worker is called for it too', async () => {
+    await send('orbit_score', noop('waiting'));
+    await t.pg.exec(`update pgmq.q_orbit_score set vt = now() - interval '9 minutes'`);
+    await t.db.sql`select orbit.cron_call_worker()`;
+    expect(await sent()).toEqual([['orbit-worker-score', 'queue', 'score']]);
+
+    await t.pg.exec(`delete from net.http_request_queue;
+      update pgmq.q_orbit_score set vt = now() - interval '11 minutes';`);
+    const [due] = await t.db.sql<{ sec: number }>`select orbit.queue_due_sec(array['orbit_score']) as sec`;
+    expect(Math.round(due!.sec / 60)).toBe(11);
+    await t.db.sql`select orbit.cron_call_worker()`;
+    expect(await sent()).toEqual([
+      ['orbit-worker-score', 'queue', 'score'],
+      ['orbit-worker', 'late', 'score'],
+    ]);
+    // both calls name the lane, so its slots still decide: only one of them runs
+    const h = handler(summary());
+    const started = async () => ((await (await call(h, score)).json()) as { started?: boolean }).started;
+    await t.pg.exec(`insert into orbit_private.worker_ticks (lane) values ('score')`);
+    expect(await started()).toBe(false);
+
+    // a lane on the worker itself is never called twice, however long it has waited
+    await t.pg.exec(`delete from net.http_request_queue; delete from pgmq.q_orbit_score;`);
+    await send('orbit_sync', noop('waiting'));
+    await t.pg.exec(`update pgmq.q_orbit_sync set vt = now() - interval '2 hours'`);
+    await t.db.sql`select orbit.cron_call_worker()`;
+    expect(await sent()).toEqual([['orbit-worker', 'queue', 'sync']]);
+    // and a job due later has not waited
+    const [none] = await t.db.sql<{ sec: number }>`select orbit.queue_due_sec(array['orbit_import']) as sec`;
+    expect(none!.sec).toBe(0);
+  });
+
+  it('a lane can only name a copy of the worker', async () => {
+    for (const fn of ['orbit-api', 'evil.example/x', 'orbit-worker/../other', ''])
+      await expect(
+        t.db.sql`update orbit_private.worker_lanes set fn = ${fn} where lane = 'score'`,
+      ).rejects.toThrow();
+    await t.db.sql`select orbit.call_worker('queue', 'score', 'orbit-api')`;
+    expect(await sent()).toEqual([]);
+  });
+
+  it('the scoring function is the worker’s bundle and nothing else, with the same check turned off', () => {
+    const fnDir = join(import.meta.dirname, '../../functions');
+    const entry = readFileSync(join(fnDir, 'orbit-worker-score/index.ts'), 'utf8');
+    expect(entry.split('\n').filter((l) => l.trim() && !l.startsWith('//'))).toEqual([
+      "import '../orbit-worker/dist/index.js';",
+    ]);
+    const config = readFileSync(join(fnDir, '../config.toml'), 'utf8');
+    expect(config).toMatch(/\[functions\.orbit-worker-score\]\nverify_jwt = false/);
   });
 });
 
