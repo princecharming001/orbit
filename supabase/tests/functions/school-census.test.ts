@@ -139,5 +139,12 @@ describe('runSchoolCensusStep', () => {
       stopped: 'ledger',
     });
     expect(net.calls).toHaveLength(0);
+    // a pass that has not started still has its row: the queue sees there is work left
+    const rows = await t.db.sql<{ school: string; pass_done_at: string | null }>`
+      select school, pass_done_at from orbit.search_census_schools where user_id = ${userId}::uuid order by school`;
+    expect(rows).toEqual([
+      { school: 'Stanford University', pass_done_at: null },
+      { school: 'University of California, Berkeley', pass_done_at: null },
+    ]);
   });
 });

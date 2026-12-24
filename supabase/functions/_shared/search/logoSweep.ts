@@ -26,7 +26,7 @@ import {
   sameCompanyName,
   searchName,
 } from '../providers/linkedinCompanies.ts';
-import { experienceOf, profileOrgs, saveProfile, spendShare } from './reading.ts';
+import { experienceOf, profileOrgs, profilePath, saveProfile, spendShare } from './reading.ts';
 
 /** People across all students a company needs before the sweep looks it up. */
 export const SWEEP_MIN_PEOPLE = 3;
@@ -283,8 +283,11 @@ export async function runLogoSweep(db: Db, deps: SweepDeps, now: Date): Promise<
  * One part works for SWEEP_JOB_MS; the handler queues the next while names are left and the day's shares are not spent.
  */
 export const USER_SHARE = 0.7;
-/** How far into the day's profile reads settling companies by a person may go (orbit-connectors routes go further). */
-export const PROFILE_SHARE = 0.6;
+/**
+ * How far into the day's profile reads settling companies by a person may go (orbit-connectors routes go further).
+ * It runs before search_reading and stops one step's profiles short of that job's share (reading.ts SHARES).
+ */
+export const PROFILE_SHARE = 0.54;
 /** Parts a day at most for one student (each SWEEP_JOB_MS): the shares run out well before. */
 export const USER_MAX_PARTS = 24;
 /** The most companies one student's run considers, most people first. */
@@ -637,11 +640,8 @@ export async function runUserLogos(
         break;
       }
       if (reads++ > 0) await deps.sleep(2500 + Math.floor(deps.random() * 2500));
-      const q = new URLSearchParams({ account_id: acct.id, notify: 'false' });
-      q.append('linkedin_sections', 'about');
-      q.append('linkedin_sections', 'experience');
       const res = await deps
-        .fetch(`${u.base}/api/v1/users/${encodeURIComponent(p.member)}?${q}`, {
+        .fetch(`${u.base}${profilePath(acct.id, p.member)}`, {
           headers: { 'X-API-KEY': deps.apiKey, accept: 'application/json' },
         })
         .catch(() => undefined);

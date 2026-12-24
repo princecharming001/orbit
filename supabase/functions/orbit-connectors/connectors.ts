@@ -867,7 +867,7 @@ export const DEFAULT_LEDGER: LedgerTotals = { profile: 100, posts: 100, search: 
  */
 export const LEDGER_CEILINGS = {
   // reading: orbit-worker search_reading's background profile reads (plan 33, over SQL); reading_ask: POST /search/read
-  profile: { mutuals: 1, route: 0.85, reading_ask: 0.6, enrich: 0.5, reading: 0.3, photo: 0.3 },
+  profile: { mutuals: 1, route: 0.85, reading_ask: 0.6, enrich: 0.5, reading: 0.6, photo: 0.3 },
   posts: { engagement: 1, activity: 0.85 },
   // census: the background sweep of the student's connections (orbit-worker search_census, plan 32 §6.4), which
   // takes from the same counters over SQL; facets: the lookups a network search makes while the student waits

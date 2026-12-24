@@ -7,7 +7,11 @@ import {
   educationOf,
   experienceOf,
   pageOf,
+  pickPeople,
+  profilePath,
   runReadingStep,
+  saveProfile,
+  schoolsRead,
 } from '../../functions/_shared/search/reading.ts';
 import { addPerson, api, fakeNet, instant, jsonRes, signedInUser, UNIPILE } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
@@ -202,6 +206,7 @@ describe('a reading step', () => {
         return jsonRes(200, {
           summary: 'Finance at Ramp.',
           work_experience: [{ position: 'Finance', company: 'Ramp', company_id: '1406226' }],
+          education: [],
         });
       return undefined;
     });
@@ -341,10 +346,10 @@ describe('a reading step', () => {
     for (let i = 0; i < 3; i++)
       ids.push(await addPerson(t, userId, { name: `Pat ${i}`, memberId: `ACoPat${i}` }));
     const day = NOW.toISOString().slice(0, 10);
-    // background reads may fill the profile ledger to 30 of 100: one left
+    // background reads may fill the profile ledger to 60 of 100: one left
     await t.db.sql`
       insert into public.orbit_proxy_counters (bucket, count, expires_at)
-      values (${`connectors:li:profile:${day}:acc-p`}, 29, now() + interval '1 day')`;
+      values (${`connectors:li:profile:${day}:acc-p`}, 59, now() + interval '1 day')`;
     const net = fakeNet((c) =>
       c.url.includes('/api/v1/users/')
         ? jsonRes(200, {
@@ -364,6 +369,74 @@ describe('a reading step', () => {
     const [r] = await t.db.sql<{ reading: Record<string, unknown> }>`
       select reading from orbit.profile_reads where user_id = ${userId}::uuid`;
     expect(r!.reading).toMatchObject({ stage: { value: 'series_a' }, teamSize: { value: 14 } });
+  });
+
+  it('schools LinkedIn did not give are never saved as none, and are asked for again after a week', async () => {
+    expect(profilePath('acc', 'ACoX')).toContain('linkedin_sections=education');
+    expect(schoolsRead({})).toBe(false);
+    expect(schoolsRead({ education: [] })).toBe(true);
+    expect(schoolsRead({ education: [], throttled_sections: ['education'] })).toBe(false);
+    expect(schoolsRead({ education: [{ school: 'MIT' }], throttled_sections: ['skills'] })).toBe(true);
+
+    const { userId } = await signedInUser(t);
+    const id = await addPerson(t, userId, { name: 'Sol Reyes', memberId: 'ACoSol' });
+    const jobs = [{ position: 'Analyst', company: 'Acme' }];
+    const kept = async () =>
+      (
+        await t.db.sql<{ education: { school: string }[]; dated: boolean; page: { school: string }[] }>`
+          select r.education, r.schools_at is not null as dated, g.education as page
+            from orbit.profile_reads r join orbit_private.profile_pages g on g.member_id = r.member_id
+           where r.person_id = ${id}::uuid`
+      )[0]!;
+    const candidates = async () => (await pickPeople(t.db, userId, 10)).map((c) => c.id);
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
+
+    // a read without the section, as the logo job made them: nothing known, so due again once a week old
+    await saveProfile(t.db, userId, id, 'ACoSol', { work_experience: jobs }, 'background', ago(1));
+    expect(await kept()).toMatchObject({ education: [], dated: false });
+    expect(await candidates()).toEqual([]);
+    await t.db
+      .sql`update orbit.profile_reads set read_at = ${ago(8).toISOString()}::timestamptz where person_id = ${id}::uuid`;
+    await t.db
+      .sql`update orbit_private.profile_pages set read_at = ${ago(8).toISOString()}::timestamptz where member_id = 'ACoSol'`;
+    expect(await candidates()).toEqual([id]);
+
+    // the background step does not take the shared copy that has no schools either: it asks LinkedIn
+    const net = fakeNet((c) =>
+      c.url.includes('/api/v1/users/ACoSol')
+        ? jsonRes(200, { work_experience: jobs, education: [{ school: 'Rice University' }] })
+        : undefined,
+    );
+    const step = await runReadingStep(
+      t.db,
+      { fetch: net.fetch, apiKey: 'k', baseUrl: UNIPILE, sleep: instant, random: () => 0, clock: Date.now },
+      userId,
+      'acc-sol',
+      new Date(),
+    );
+    expect(step.profiles).toBe(1);
+    expect(net.calls.filter((c) => c.url.includes('/users/ACoSol'))).toHaveLength(1);
+    const rice = [{ school: 'Rice University' }];
+    expect(await kept()).toEqual({ education: rice, dated: true, page: rice });
+    const [p] = await t.db.sql<{
+      school: string | null;
+    }>`select school from orbit.people where id = ${id}::uuid`;
+    expect(p!.school).toBe('Rice University');
+    expect(await candidates()).toEqual([]);
+
+    // a later read that leaves the section out keeps what was found; one that says "none" is believed
+    await saveProfile(t.db, userId, id, 'ACoSol', { work_experience: jobs }, 'background', new Date());
+    expect(await kept()).toEqual({ education: rice, dated: true, page: rice });
+    await saveProfile(
+      t.db,
+      userId,
+      id,
+      'ACoSol',
+      { work_experience: jobs, education: [] },
+      'background',
+      new Date(),
+    );
+    expect(await kept()).toEqual({ education: [], dated: true, page: [] });
   });
 
   it('the read route checks its input and needs LinkedIn', async () => {

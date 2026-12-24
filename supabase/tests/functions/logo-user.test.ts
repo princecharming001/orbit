@@ -359,8 +359,11 @@ describe('logos.user', () => {
       }
       if (u.pathname === '/api/v1/users/ACoTRI') {
         asked.push('profile:ACoTRI');
+        // LinkedIn gives only the sections asked for
+        const schools = u.searchParams.getAll('linkedin_sections').includes('education');
         return Response.json({
           provider_id: 'ACoTRI',
+          ...(schools ? { education: [{ school: 'Emory University' }] } : {}),
           work_experience: [
             {
               company: 'Triumph',
@@ -387,11 +390,15 @@ describe('logos.user', () => {
     const [shared] = await t.db.sql<{ status: string }>`
       select status from orbit_private.linkedin_companies where key = 'triumph'`;
     expect(shared!.status).toBe('ambiguous');
-    // the profile was kept, so nothing reads it again
-    const [read] = await t.db.sql<{
-      status: string;
-    }>`select status from orbit.profile_reads where person_id = ${p}::uuid`;
-    expect(read!.status).toBe('ok');
+    // the whole profile was kept, schools and all, so nothing reads it again
+    const [read] = await t.db.sql<{ status: string; education: unknown; school: string | null }>`
+      select r.status, r.education, p.school from orbit.profile_reads r join orbit.people p on p.id = r.person_id
+       where r.person_id = ${p}::uuid`;
+    expect(read).toEqual({
+      status: 'ok',
+      education: [{ school: 'Emory University' }],
+      school: 'Emory University',
+    });
   });
 
   it('checks rows found under older rules again: the same first result stays, another company loses its logo', async () => {

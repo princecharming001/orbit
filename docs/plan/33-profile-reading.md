@@ -9,7 +9,7 @@ company's own LinkedIn page. Before this plan Orbit had an About for none of the
 | Source | Through | Daily share of the account ledger | Kept in |
 | --- | --- | --- | --- |
 | Company page (About, tagline, headcount, 6/12/24 month growth, founding year, industry, HQ) | `GET /api/v1/linkedin/company/{id}` | company ledger: background 60%, ask-time 80% (of 150) | `orbit_private.company_pages`, projected into `company_facts` as a `linkedin` row (shared, names no student) |
-| Person profile (About, every job with dates, company id and description) | `GET /api/v1/users/{id}?linkedin_sections=about&linkedin_sections=experience&notify=false` | profile ledger: background 30%, ask-time 60% (of 100) | `orbit.profile_reads`; the About also fills `people.summary` where it was empty |
+| Person profile (About, every job with dates, company id and description) | `GET /api/v1/users/{id}?linkedin_sections=about&linkedin_sections=experience&linkedin_sections=education&notify=false` | profile ledger: background 60% (the logo job, which reads the same way, stops at 54%), ask-time 60% (of 100) | `orbit.profile_reads`; the About also fills `people.summary` where it was empty |
 
 Company ids come from the census (`current_positions[].company_id`, kept in `facet_assertions.ref`) and from the jobs
 of profiles already read, so no company is ever looked up by name. Company pages are not profile views and tell

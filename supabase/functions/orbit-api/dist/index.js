@@ -27069,7 +27069,8 @@ async function filePage(db2, userId, people, now) {
 // supabase/functions/_shared/search/reading.ts
 var LEDGER_TOTAL = { profile: 100, company: 150 };
 var SHARES = {
-  background: { profile: 0.3, company: 0.6 },
+  // the logo job (logoSweep.ts PROFILE_SHARE) runs first and stops 6 reads short of this: one step's profiles
+  background: { profile: 0.6, company: 0.6 },
   ask: { profile: 0.6, company: 0.8 }
 };
 var READING_JOB_MS = 5e4;
@@ -27078,6 +27079,7 @@ var COMPANIES_PER_STEP = 15;
 var ASK_MAX = 6;
 var REREAD_DAYS = 180;
 var COMPANY_REREAD_DAYS = 90;
+var SCHOOLS_RETRY_DAYS = 7;
 var READ_BATCH = 8;
 function profileOrgs(raw) {
   const list13 = (v) => (Array.isArray(v) ? v : []).filter((x) => !!x && typeof x === "object");
@@ -27290,15 +27292,18 @@ async function saveProfile(db2, userId, personId, memberId, raw, mode, now) {
   const about = txt2(raw.summary, ABOUT_CHARS) ?? null;
   const experience = experienceOf(raw.work_experience);
   const education = educationOf(raw.education);
+  const schoolsAt = schoolsRead(raw) ? now.toISOString() : null;
   const whole = wholeRead(raw);
   await db2.sql`
     insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
-      read_at, reading, reading_at, updated_at, whole)
+      read_at, reading, reading_at, updated_at, whole, schools_at)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb,
       ${JSON.stringify(education)}::jsonb, 'ok', ${mode}, ${now.toISOString()}::timestamptz, null, null, now(),
-      ${whole})
+      ${whole}, ${schoolsAt}::timestamptz)
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      experience = excluded.experience, status = 'ok', read_by = excluded.read_by,
+      education = case when excluded.schools_at is null then profile_reads.education else excluded.education end,
+      schools_at = coalesce(excluded.schools_at, profile_reads.schools_at),
       read_at = excluded.read_at, whole = excluded.whole,
       reading = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_reads.reading end,
@@ -27307,11 +27312,13 @@ async function saveProfile(db2, userId, personId, memberId, raw, mode, now) {
       updated_at = now()`;
   if (whole !== false)
     await db2.sql`
-    insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at)
+    insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at, schools_at)
     values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, ${JSON.stringify(education)}::jsonb, 'ok',
-      ${now.toISOString()}::timestamptz)
+      ${now.toISOString()}::timestamptz, ${schoolsAt}::timestamptz)
     on conflict (member_id) do update set about = excluded.about, experience = excluded.experience,
-      education = excluded.education, status = 'ok', read_at = excluded.read_at,
+      education = case when excluded.schools_at is null then profile_pages.education else excluded.education end,
+      schools_at = coalesce(excluded.schools_at, profile_pages.schools_at),
+      status = 'ok', read_at = excluded.read_at,
       reading = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_pages.reading end,
       reading_model = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
@@ -27325,6 +27332,11 @@ async function saveProfile(db2, userId, personId, memberId, raw, mode, now) {
 function wholeRead(raw) {
   if (!Array.isArray(raw.throttled_sections)) return null;
   return !raw.throttled_sections.some((s) => /about|summary|experience/i.test(String(s)));
+}
+function schoolsRead(raw) {
+  if (!Array.isArray(raw.education)) return false;
+  if (raw.education.length) return true;
+  return !(Array.isArray(raw.throttled_sections) && raw.throttled_sections.some((s) => /education/i.test(String(s))));
 }
 async function keepCounts(db2, userId, personId, raw) {
   const n = (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null;
@@ -27357,21 +27369,26 @@ async function fillSummary(db2, userId, personId, about) {
 }
 async function copySharedProfile(db2, userId, personId, memberId, mode, now) {
   const [page2] = await db2.sql`
-    select about, experience, education, read_at::text as read_at, reading, reading_model,
+    select about, experience, education, schools_at::text as schools_at, read_at::text as read_at, reading, reading_model,
       reading_at::text as reading_at
       from orbit_private.profile_pages
      where member_id = ${memberId} and status = 'ok'
-       and read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${REREAD_DAYS})`;
+       and read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${REREAD_DAYS})
+       and (${mode === "ask"}::boolean or schools_at is not null or education <> '[]'::jsonb
+            or read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${SCHOOLS_RETRY_DAYS}))`;
   if (!page2) return false;
   await db2.sql`
     insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
-      read_at, reading, reading_model, reading_at, updated_at)
+      read_at, reading, reading_model, reading_at, updated_at, schools_at)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${page2.about}, ${JSON.stringify(page2.experience ?? [])}::jsonb,
       ${JSON.stringify(page2.education ?? [])}::jsonb, 'ok', ${mode}, ${page2.read_at}::timestamptz,
       ${page2.reading === null ? null : JSON.stringify(page2.reading)}::jsonb, ${page2.reading_model},
-      ${page2.reading_at}::timestamptz, now())
+      ${page2.reading_at}::timestamptz, now(), ${page2.schools_at}::timestamptz)
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      experience = excluded.experience, status = 'ok', read_by = excluded.read_by,
+      education = case when excluded.schools_at is null and excluded.education = '[]'::jsonb
+                       then profile_reads.education else excluded.education end,
+      schools_at = coalesce(excluded.schools_at, profile_reads.schools_at),
       read_at = excluded.read_at, whole = null,
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;

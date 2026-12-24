@@ -57,8 +57,8 @@ describe('orbit.enqueue_search_reading', () => {
   it('reads a profile again once its last read is over 180 days old, when someone asked for it', async () => {
     const u = await connectedUser(t.db, { linkedinAccount: 'acc-old' });
     const p = await addPerson(u, 'ACoCal');
-    await t.db.sql`insert into orbit.profile_reads (user_id, person_id, member_id, read_at)
-      values (${u}::uuid, ${p}::uuid, 'ACoCal', now() - interval '200 days')`;
+    await t.db.sql`insert into orbit.profile_reads (user_id, person_id, member_id, read_at, schools_at)
+      values (${u}::uuid, ${p}::uuid, 'ACoCal', now() - interval '200 days', now() - interval '200 days')`;
     await t.db.sql`select orbit.enqueue_search_reading()`;
     expect(await queued('orbit_enrich', 'search_reading')).toHaveLength(0);
     await requestReads(t.db, u, [p]);
@@ -247,6 +247,8 @@ describe('orbit.enqueue_search_census (plan 35 B6)', () => {
     const done = await connectedUser(t.db, { linkedinAccount: 'acc-done' });
     await t.db.sql`insert into orbit.search_census (user_id, pass_started_at, pass_done_at)
       values (${done}::uuid, now() - interval '10 days', now() - interval '9 days')`;
+    await t.db.sql`insert into orbit.search_census_schools (user_id, school, pass_done_at)
+      values (${done}::uuid, 'Stanford University', now() - interval '9 days')`;
     await t.db.sql`select orbit.enqueue_search_census()`;
     const ids = (await queued('orbit_enrich', 'search_census')).map((r) => r.user_id);
     const now = new Date();
@@ -260,6 +262,28 @@ describe('orbit.enqueue_search_census (plan 35 B6)', () => {
     await t.db.sql`select orbit.enqueue_search_census()`;
     const again = (await queued('orbit_enrich', 'search_census')).map((r) => r.user_id);
     expect(again.includes(done)).toBe(weekly);
+  });
+
+  it('keeps stepping while a school is left to walk, whatever the other pass says', async () => {
+    const add = async (acc: string) => {
+      const u = await connectedUser(t.db, { linkedinAccount: acc });
+      await t.db.sql`insert into orbit.search_census (user_id, pass_started_at, pass_done_at)
+        values (${u}::uuid, now() - interval '10 days', now() - interval '9 days')`;
+      return u;
+    };
+    const never = await add('acc-never');
+    const half = await add('acc-half');
+    const all = await add('acc-all');
+    await t.db.sql`insert into orbit.search_census_schools (user_id, school, pass_done_at) values
+      (${half}::uuid, 'University of California, Berkeley', now() - interval '2 days'),
+      (${half}::uuid, 'Stanford University', null),
+      (${all}::uuid, 'University of California, Berkeley', now() - interval '2 days'),
+      (${all}::uuid, 'Stanford University', now() - interval '2 days')`;
+    await t.db.sql`select orbit.enqueue_search_census()`;
+    const ids = (await queued('orbit_enrich', 'search_census')).map((r) => r.user_id);
+    expect(ids).toContain(never);
+    expect(ids).toContain(half);
+    expect(ids).not.toContain(all);
   });
 });
 
