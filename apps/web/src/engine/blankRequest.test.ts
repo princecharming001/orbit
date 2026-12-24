@@ -12,6 +12,7 @@ import {
   afterAcceptHash,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
+  SEND_CAPS,
 } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
@@ -193,12 +194,28 @@ describe('Send a request without a note (no account)', () => {
     expect((await db.outbound.get(note.id))?.error).toBe(DRAFT_AFTER_ACCEPT);
   });
 
+  it('holds to Orbit’s own limit of requests a day, since no server counts them here', async () => {
+    for (let i = 0; i < SEND_CAPS.linkedinInvitesPerDay; i++)
+      await db.chats.add({
+        ...chat,
+        id: `c_other_${i}`,
+        personId: `p_${i}`,
+        connectionRequestedAt: NOW.toISOString(),
+      });
+    expect(await sendRequestWithoutNote(user, note.id, NOTE, NOW)).toMatchObject({
+      ok: false,
+      code: 'daily_limit',
+    });
+    expect(live.sends).toEqual([]);
+  });
+
   it('LinkedIn refuses the request too (the weekly limit): nothing changes and the card says why', async () => {
     live.answer = { ok: false, error: 'limit', code: 'invite_limit' };
     const r = await sendRequestWithoutNote(user, note.id, NOTE, NOW);
     expect(r).toEqual({
       ok: false,
       error: 'LinkedIn says you have sent too many connection requests for now. Try again in a few days.',
+      code: 'linkedin_limit',
     });
     expect((await db.outbound.get(note.id))?.status).toBe('failed');
     expect((await db.chats.get(chat.id))?.stage).toBe('identified');

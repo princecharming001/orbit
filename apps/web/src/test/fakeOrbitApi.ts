@@ -206,6 +206,10 @@ export interface FakeState {
   researchQueue: Map<string, Dossier>;
   sourced: SourcedCandidate[];
   /** who each sourced candidate became when it was saved (by /source/add or /source/connect), by recommendation id */
+  /** how many more messages /drafts/compose writes before it answers 429 (unset: no limit) */
+  composeLeft?: number;
+  /** who writes an outreach message ('template': the model's budget is used up) */
+  composeBy?: ServerDraft['generatedBy'];
   savedSourced: Map<string, { id: string; displayName: string; chatId: string }>;
   /** every POST /source/search body, in order, for tests that check what a search asked */
   sourceSearches: Record<string, unknown>[];
@@ -2027,8 +2031,13 @@ export function createFakeOrbitApi(
         return json(200, { draft: d });
       }
       case '/drafts/compose': {
+        // the day's writing used up, as the server's own limit answers
+        if (state.composeLeft !== undefined && state.composeLeft-- <= 0)
+          return error(429, 'rate_limited', 'writing limit reached');
         const id = uuid();
         const d = draftRow(id, String(body.personId), body.channel as 'gmail', 'Hi there.', clock);
+        // an outreach is a first message, written by the model until a test says it ran out
+        if (body.outreach) Object.assign(d, { kind: body.kind, generatedBy: state.composeBy ?? 'llm' });
         state.drafts.set(id, d);
         return json(200, { draft: d });
       }

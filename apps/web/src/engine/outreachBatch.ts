@@ -1,0 +1,558 @@
+/**
+ * A mass outreach from the picks to the written messages (docs/plan/47-outreach-commands.md §0.1, §5.1, §6): save the
+ * new people, look their addresses up, keep the batch, write one sample for a group, and the rest once the student
+ * approved it. Nothing here sends anything (engine/outreachSend.ts does, on a press).
+ */
+import type { OutboundMessage, Person, User } from '@orbit/core';
+import { type BatchGroup, type BatchRow, db } from '../db/schema';
+import { isServerUser } from '../integrations/orbitApi';
+import {
+  type BatchWriter,
+  changeBatch,
+  createBatch,
+  draftForBatch,
+  FIRST_KINDS,
+  outreachFrozen,
+  recipientState,
+  stateWords,
+} from './batch';
+import { discardDraft, nextMessageKind, restoreDraft } from './drafts';
+import { addLinkedInFound, LINKEDIN_FOUND_PREFIX } from './linkedinSearch';
+import type { OutreachPerson } from './outreachFind';
+import {
+  draftsOf,
+  type GroupNeed,
+  groupIdOf,
+  groupIn,
+  groupsNeeding,
+  mayRewrite,
+  newGroups,
+  peopleIn,
+  type SuggestedGroup,
+  setPersonNote,
+  sharedFor,
+} from './outreachGroups';
+import { addRowDraft, followSample, registerFor } from './outreachWords';
+import { addPersonByHand, unhidePerson } from './people';
+import { addToPipeline } from './pipelineAdd';
+import { addSourced, findEmail } from './sourcing';
+
+export interface StartOutreach {
+  channel: 'email' | 'linkedin';
+  purpose: NonNullable<BatchRow['outreach']>['purpose'];
+  /** the batch's name: "Email outreach: seed investors in fintech" */
+  title: string;
+  query: string;
+  count?: number;
+  /** LinkedIn: put a note on the request (off by default) */
+  withNote?: boolean;
+  /** the chat action that found these people */
+  sourceActionId?: string;
+}
+
+export type StartedOutreach =
+  | {
+      ok: true;
+      batch: BatchRow;
+      /** picked, but could not be saved */
+      lost: OutreachPerson[];
+      /** done once every missing address was looked up; the batch says as it goes who has none */
+      lookups: Promise<void>;
+    }
+  | { ok: false; error: string };
+
+/** Save the picked people who are not in People yet: row key -> person id. Nothing is sent. */
+async function savePicked(user: User, picked: OutreachPerson[]): Promise<Map<string, string> | string> {
+  const ids = new Map<string, string>();
+  for (const p of picked) if (p.personId) ids.set(p.id, p.personId);
+  const demo = picked.filter((p) => !p.personId && p.recommendationId?.startsWith(LINKEDIN_FOUND_PREFIX));
+  for (const p of demo) {
+    const r = await addLinkedInFound(user, [p.recommendationId!]);
+    if (r.ok && r.people[0]) ids.set(p.id, r.people[0].id);
+  }
+  const sourced = picked.filter((p) => !p.personId && p.recommendationId && !demo.includes(p));
+  if (sourced.length) {
+    const r = await addSourced(
+      user,
+      sourced.map((p) => p.recommendationId!),
+    );
+    if (!r.ok) return r.message;
+    // the server answers in the order asked
+    for (const [i, p] of sourced.entries()) {
+      const made = r.people[i];
+      if (!made) continue;
+      ids.set(p.id, made.id);
+      if ((await db.people.get(made.id))?.hiddenAt) await unhidePerson(made.id);
+    }
+  }
+  const pasted = picked.filter((p) => !p.personId && p.pasted);
+  for (const p of pasted) {
+    const r = await addPersonByHand(
+      user.id,
+      { name: p.name, email: p.pasted!.email, company: p.company },
+      user.school,
+    );
+    if (!r) continue;
+    ids.set(p.id, r.person.id);
+    await addToPipeline(user, r.person.id, { channel: 'gmail', reason: 'outreach:pasted' });
+  }
+  // the server writes to them next, so it has to know them first
+  if (pasted.length && isServerUser(user.id)) {
+    const { pushOutbox } = await import('./serverSync');
+    await pushOutbox().catch(() => undefined);
+  }
+  return ids;
+}
+
+/**
+ * The press on the picks: new people are saved, the batch is made with its groups (by the rows' keys, from
+ * `suggestGroups`; one for everyone when none are given), and missing addresses are looked up behind.
+ */
+export async function startOutreach(
+  user: User,
+  what: StartOutreach,
+  picked: OutreachPerson[],
+  groups?: SuggestedGroup[],
+): Promise<StartedOutreach> {
+  if (!picked.length) return { ok: false, error: 'Pick someone first.' };
+  const ids = await savePicked(user, picked);
+  if (typeof ids === 'string') return { ok: false, error: ids };
+  const personIds = [...new Set(picked.flatMap((p) => ids.get(p.id) ?? []))];
+  if (!personIds.length) return { ok: false, error: 'Orbit could not save them. Try again.' };
+  const kept = newGroups(
+    (groups?.length ? groups : [{ name: 'Everyone', personIds: picked.map((p) => p.id) }])
+      .map((g) => ({ name: g.name, personIds: g.personIds.flatMap((k) => ids.get(k) ?? []) }))
+      .filter((g) => g.personIds.length),
+  );
+  const batch = await createBatch(user, personIds, {
+    name: what.title,
+    outreach: {
+      channel: what.channel,
+      query: what.query,
+      purpose: what.purpose,
+      ...(what.count ? { count: what.count } : {}),
+      ...(what.channel === 'linkedin' && what.withNote ? { withNote: true } : {}),
+      ...(what.sourceActionId ? { sourceActionId: what.sourceActionId } : {}),
+    },
+    ...kept,
+  });
+  return {
+    ok: true,
+    batch,
+    lost: picked.filter((p) => !ids.has(p.id)),
+    lookups: lookUpAddresses(user, batch.id).catch(() => undefined),
+  };
+}
+
+// ---------- addresses ----------
+
+/** The lookups going now, so a batch opened twice pays for each person once. */
+const looking = new Set<string>();
+
+async function lookUp(user: User, batchId: string, personId: string): Promise<boolean> {
+  const key = `${batchId}:${personId}`;
+  if (looking.has(key)) return false;
+  looking.add(key);
+  try {
+    let found = !!(await db.people.get(personId))?.primaryEmail;
+    let none = false;
+    if (!found) {
+      const r = isServerUser(user.id) ? await findEmail(user, { personId }) : undefined;
+      found = !!(r?.ok && r.value.email);
+      // "could not check just now" is not an answer: they keep waiting, and the next visit asks again
+      none = !r || (r.ok && r.value.emailStatus === 'not found');
+    }
+    await changeBatch(batchId, (b) => {
+      if (!b.outreach) return;
+      const rest = (b.outreach.noAddress ?? []).filter((id) => id !== personId);
+      b.outreach.noAddress = none ? [...rest, personId] : rest;
+    });
+    return found;
+  } finally {
+    looking.delete(key);
+  }
+}
+
+/**
+ * Look up everyone in an email outreach who has no address, three at a time. Someone looked up before with nothing
+ * found is not asked about again. Safe to call each time the batch is opened.
+ */
+export async function lookUpAddresses(user: User, batchId: string): Promise<void> {
+  const b = await db.batches.get(batchId);
+  if (b?.outreach?.channel !== 'email') return;
+  const people = await db.people.bulkGet(b.personIds);
+  const todo = people.filter(
+    (p): p is Person => !!p && !p.primaryEmail && !b.outreach?.noAddress?.includes(p.id),
+  );
+  const next = async (): Promise<void> => {
+    for (let p = todo.shift(); p; p = todo.shift()) await lookUp(user, batchId, p.id).catch(() => false);
+  };
+  await Promise.all([next(), next(), next()]);
+}
+
+/** "Look again" on one person: asks once more. Whether there is an address now. */
+export async function lookAgain(user: User, batchId: string, personId: string): Promise<boolean> {
+  return lookUp(user, batchId, personId);
+}
+
+// ---------- writing ----------
+
+const LIMIT = 'Writing limit reached today. Use one message for all, or finish tomorrow.';
+const NEEDS = 'Say what to tell each group first.';
+
+type Wrote = { draft: OutboundMessage; reused?: boolean } | { why: string; limit?: true };
+
+const via = (b: BatchRow): 'gmail' | 'linkedin' =>
+  b.outreach?.channel === 'linkedin' ? 'linkedin' : 'gmail';
+
+/** Whether a message can be written to them in this batch now, and why not. */
+async function blockedFor(user: User, b: BatchRow, person: Person, now: Date): Promise<string | undefined> {
+  const s = await recipientState(user, person, now, {
+    linkedIn: true,
+    only: b.outreach?.channel ?? 'email',
+    ownDraftIds: new Set(b.draftIds),
+  });
+  if (s.state === 'ready') return undefined;
+  if (s.state === 'no_email' && s.only === 'email')
+    return b.outreach?.noAddress?.includes(person.id) ? 'No address found' : 'Looking for an address';
+  return stateWords(s, person.firstName);
+}
+
+function writerFor(
+  b: BatchRow,
+  g: BatchGroup,
+  personId: string,
+  example?: BatchWriter['example'],
+): BatchWriter {
+  const register = registerFor(b.outreach?.purpose ?? 'other');
+  const note = b.notes?.[personId]?.trim();
+  return {
+    outreach: true,
+    ...(register ? { register } : {}),
+    ...(g.say.trim() ? { brief: g.say.trim() } : {}),
+    ...(note ? { note } : {}),
+    ...(example ? { example } : {}),
+    ...(b.outreach?.channel === 'linkedin' && !b.outreach.withNote ? { asMessage: true } : {}),
+  };
+}
+
+/** Keep a message just written on the batch; one for a person taken out meanwhile is set aside. */
+async function keep(b: BatchRow, d: OutboundMessage, reused?: boolean): Promise<boolean> {
+  let still = false;
+  await changeBatch(b.id, (x) => {
+    still = x.personIds.includes(d.personId);
+    if (!still) return;
+    if (!x.draftIds.includes(d.id)) x.draftIds = [...x.draftIds, d.id];
+    if (reused && !x.keptDraftIds?.includes(d.id)) x.keptDraftIds = [...(x.keptDraftIds ?? []), d.id];
+  });
+  if (!still && !reused) await discardDraft(d.id);
+  return still;
+}
+
+/** Orbit writes one message. A draft that was already there for them is theirs, and keeps its words. */
+async function writeOne(
+  user: User,
+  b: BatchRow,
+  g: BatchGroup,
+  personId: string,
+  now: Date,
+  example?: BatchWriter['example'],
+): Promise<Wrote> {
+  const person = await db.people.get(personId);
+  if (!person) return { why: 'Not found' };
+  const why = await blockedFor(user, b, person, now);
+  if (why) return { why };
+  const r = await draftForBatch(user, personId, now, via(b), writerFor(b, g, personId, example));
+  if (!r.draft)
+    return { why: r.why ?? 'Orbit could not write this one', ...(r.limit ? { limit: true } : {}) };
+  return (await keep(b, r.draft, r.reused))
+    ? { draft: r.draft, ...(r.reused ? { reused: true } : {}) }
+    : { why: 'Taken out' };
+}
+
+/** One person's copy of the message for everyone: no writer, no limit. */
+async function fillOne(user: User, b: BatchRow, g: BatchGroup, personId: string, now: Date): Promise<Wrote> {
+  const person = await db.people.get(personId);
+  if (!person || !g.template) return { why: 'Not found' };
+  const why = await blockedFor(user, b, person, now);
+  if (why) return { why };
+  const next = await nextMessageKind(user, personId, now);
+  if ('wait' in next) return { why: 'A message does not fit yet' };
+  const started = await startedFor(b, personId);
+  if (started) {
+    await keep(b, started, true);
+    return { draft: started, reused: true };
+  }
+  const words = sharedFor(g.template, person, via(b), user.school);
+  const draft = await addRowDraft(user, person, via(b), next.kind, words);
+  return (await keep(b, draft)) ? { draft } : { why: 'Taken out' };
+}
+
+/** A first message to them already waiting outside this batch. */
+async function startedFor(b: BatchRow, personId: string): Promise<OutboundMessage | undefined> {
+  return (await db.outbound.where('personId').equals(personId).toArray()).find(
+    (o) =>
+      o.status === 'draft' &&
+      o.channel === via(b) &&
+      FIRST_KINDS.includes(o.kind) &&
+      !outreachFrozen(o) &&
+      !b.draftIds.includes(o.id),
+  );
+}
+
+async function open(
+  batchId: string,
+  groupId: string,
+): Promise<{ b: BatchRow; g: BatchGroup; user: User } | undefined> {
+  const b = await db.batches.get(batchId);
+  const g = b && groupIn(b, groupId);
+  const user = b && (await db.users.get(b.userId));
+  return b?.outreach && g && user ? { b, g, user } : undefined;
+}
+
+export type SampleResult =
+  | { ok: true; personId: string; draft: OutboundMessage }
+  /** `needs`: groups that still wait for the student's words. `limit`: Orbit has written all it writes today */
+  | { ok: false; error: string; needs?: GroupNeed[]; limit?: true };
+
+/**
+ * The one message of a group written before any other. Asked again it is the same one; another `personId` writes it
+ * for them instead. No sample is written for any group until every group has what it needs (`groupsNeeding`).
+ */
+export async function writeSample(
+  batchId: string,
+  groupId: string,
+  personId?: string,
+  now = new Date(),
+): Promise<SampleResult> {
+  const o = await open(batchId, groupId);
+  if (!o) return { ok: false, error: 'That group is gone.' };
+  const { b, g, user } = o;
+  const needs = groupsNeeding(b);
+  if (needs.length) return { ok: false, error: NEEDS, needs };
+  if (g.mode === 'mine') return { ok: false, error: 'You wrote this one yourself, so there is no sample.' };
+  const drafts = await draftsOf(b);
+  const had = g.sample && drafts.get(g.sample.personId);
+  if (had && had.id === g.sample?.draftId && (!personId || personId === had.personId))
+    return { ok: true, personId: had.personId, draft: had };
+  let why: string | undefined;
+  const members = peopleIn(b, groupId);
+  for (const id of personId ? members.filter((p) => p === personId) : members) {
+    const mine = drafts.get(id);
+    // a sample is Orbit's own reading of what the student said: not a message that was there, went, or was edited
+    if (mine && !mayRewrite(b, mine)) continue;
+    if (!personId && !mine && (await startedFor(b, id))) continue;
+    const r: Wrote = mine ? { draft: mine } : await writeOne(user, b, g, id, now);
+    if ('why' in r) {
+      if (r.limit) return { ok: false, error: LIMIT, limit: true };
+      why ??= r.why;
+      continue;
+    }
+    await changeBatch(batchId, (x) => {
+      const y = groupIn(x, groupId);
+      if (y) y.sample = { personId: id, draftId: r.draft.id };
+    });
+    return { ok: true, personId: id, draft: (await db.outbound.get(r.draft.id)) ?? r.draft };
+  }
+  return { ok: false, error: why ?? 'Nobody in this group can get a new message now.' };
+}
+
+const wordsOf = (d: OutboundMessage) => (d.bodyFinal ?? d.bodyDraft).trim();
+
+/**
+ * The student is happy with the sample, as it reads now. In a group with one message for all it becomes that
+ * message, with fields where the sample's own person was named. Writes nothing else.
+ */
+export async function approveSample(batchId: string, groupId: string, now = new Date()): Promise<boolean> {
+  const o = await open(batchId, groupId);
+  const d = o?.g.sample && (await db.outbound.get(o.g.sample.draftId));
+  if (!o || !d || d.status === 'cancelled' || !wordsOf(d)) return false;
+  const from = await db.people.get(d.personId);
+  await changeBatch(batchId, (b) => {
+    const g = groupIn(b, groupId);
+    if (!g?.sample) return;
+    g.sample.approvedAt = now.getTime();
+    if (g.mode === 'same' && from)
+      g.template = {
+        subject: followSample(d.subject ?? '', from),
+        body: followSample(wordsOf(d), from),
+      };
+  });
+  return true;
+}
+
+export type GroupWritten =
+  | {
+      ok: true;
+      written: number;
+      /** still without a message, for the limit or a stop */
+      left: number;
+      /** cannot get one now, and why */
+      skipped: { personId: string; why: string }[];
+      /** the day's writing is used up: `limitText` says so */
+      limit?: true;
+      limitText?: string;
+      stopped?: true;
+    }
+  | { ok: false; error: string };
+
+/**
+ * Everyone in the group who has no message yet. Orbit writes each following the approved sample as the student left
+ * it; one message for all, and the student's own, are filled in without a writer. `again` also writes over what Orbit
+ * wrote before (never one that was edited, went, was there before, or the sample itself).
+ */
+export async function writeGroup(
+  batchId: string,
+  groupId: string,
+  opts: {
+    onProgress?: (done: number, total: number) => void;
+    signal?: AbortSignal;
+    again?: boolean;
+    now?: Date;
+  } = {},
+): Promise<GroupWritten> {
+  const o = await open(batchId, groupId);
+  if (!o) return { ok: false, error: 'That group is gone.' };
+  const { b, g, user } = o;
+  const now = opts.now ?? new Date();
+  const sample = g.mode === 'mine' ? undefined : g.sample && (await db.outbound.get(g.sample.draftId));
+  let example: BatchWriter['example'];
+  if (g.mode === 'each') {
+    if (!g.sample?.approvedAt || !sample || !wordsOf(sample))
+      return { ok: false, error: 'Approve the sample first.' };
+    const note = b.notes?.[sample.personId];
+    example = {
+      ...(sample.subject ? { subject: sample.subject.slice(0, 200) } : {}),
+      body: wordsOf(sample).slice(0, 1_800),
+      personId: sample.personId,
+      ...(note ? { note } : {}),
+    };
+  } else if (!g.template?.body.trim())
+    return {
+      ok: false,
+      error: g.mode === 'same' ? 'Approve the sample first.' : 'Write your message first.',
+    };
+
+  const drafts = await draftsOf(b);
+  const todo = peopleIn(b, groupId).filter((id) => {
+    const d = drafts.get(id);
+    return !d || (!!opts.again && d.id !== sample?.id && mayRewrite(b, d));
+  });
+  const out: Extract<GroupWritten, { ok: true }> = { ok: true, written: 0, left: 0, skipped: [] };
+  for (const [i, id] of todo.entries()) {
+    if (opts.signal?.aborted) {
+      out.stopped = true;
+      out.left = todo.length - i;
+      break;
+    }
+    // the batch may have changed since the last one: someone taken out, moved, or with a new line about them
+    const at = await db.batches.get(batchId);
+    if (!at) break;
+    if (!at.personIds.includes(id) || groupIdOf(at, id) !== groupId) continue;
+    const old = drafts.get(id);
+    const r =
+      g.mode === 'each'
+        ? await replace(at, old, () => writeOne(user, at, g, id, now, example))
+        : await replace(at, old, () => fillOne(user, at, g, id, now));
+    // the server fell back to a template where it wrote the sample itself: its writing for today is used up
+    const ran =
+      'draft' in r &&
+      !r.reused &&
+      g.mode === 'each' &&
+      isServerUser(user.id) &&
+      sample?.generatedBy === 'llm' &&
+      r.draft.generatedBy === 'template';
+    if (ran) await dropFrom(batchId, r.draft.id);
+    if (ran || ('why' in r && r.limit)) {
+      out.limit = true;
+      out.limitText = LIMIT;
+      out.left = todo.length - i;
+      break;
+    }
+    if ('why' in r) out.skipped.push({ personId: id, why: r.why });
+    else out.written++;
+    opts.onProgress?.(i + 1, todo.length);
+  }
+  return out;
+}
+
+async function dropFrom(batchId: string, draftId: string): Promise<void> {
+  await discardDraft(draftId);
+  await changeBatch(batchId, (x) => {
+    x.draftIds = x.draftIds.filter((id) => id !== draftId);
+  });
+}
+
+/** Write a new message in place of `old`; when that does not work, the old one is put back as it was. */
+async function replace(
+  b: BatchRow,
+  old: OutboundMessage | undefined,
+  write: () => Promise<Wrote>,
+): Promise<Wrote> {
+  if (!old) return write();
+  await dropFrom(b.id, old.id);
+  const r = await write().catch((): Wrote => ({ why: 'Orbit could not write this one' }));
+  if ('why' in r) {
+    await restoreDraft(old.id);
+    await keep(b, old);
+  }
+  return r;
+}
+
+export type RewriteResult = { ok: true; draft: OutboundMessage } | { ok: false; error: string; limit?: true };
+
+/**
+ * Write one person's message again, with a line about them when one is given. Never one that was edited by hand,
+ * went, waits on a request, or was there before the batch. A sample written again is approved again.
+ */
+export async function rewriteOne(
+  batchId: string,
+  personId: string,
+  note?: string,
+  now = new Date(),
+): Promise<RewriteResult> {
+  if (note !== undefined) await setPersonNote(batchId, personId, note);
+  const b = await db.batches.get(batchId);
+  const groupId = b && groupIdOf(b, personId);
+  const o = groupId ? await open(batchId, groupId) : undefined;
+  if (!o?.b.personIds.includes(personId)) return { ok: false, error: 'They are not in this outreach.' };
+  const { g, user } = o;
+  if (g.mode !== 'each')
+    return { ok: false, error: 'This group has one message for everyone. Change that, or edit this one.' };
+  if (!g.say.trim()) return { ok: false, error: NEEDS };
+  const old = (await draftsOf(o.b)).get(personId);
+  if (old && !mayRewrite(o.b, old))
+    return {
+      ok: false,
+      error: outreachFrozen(old)
+        ? 'This one has already gone.'
+        : 'These are your own words, so Orbit leaves them as they are.',
+    };
+  const isSample = !!old && g.sample?.draftId === old.id;
+  const from = !isSample && g.sample?.approvedAt ? await db.outbound.get(g.sample.draftId) : undefined;
+  const about = from && o.b.notes?.[from.personId];
+  const r = await replace(o.b, old, () =>
+    writeOne(
+      user,
+      o.b,
+      g,
+      personId,
+      now,
+      from && wordsOf(from)
+        ? {
+            ...(from.subject ? { subject: from.subject.slice(0, 200) } : {}),
+            body: wordsOf(from).slice(0, 1_800),
+            personId: from.personId,
+            ...(about ? { note: about } : {}),
+          }
+        : undefined,
+    ),
+  );
+  if ('why' in r) return { ok: false, error: r.limit ? LIMIT : r.why, ...(r.limit ? { limit: true } : {}) };
+  if (isSample)
+    await changeBatch(batchId, (x) => {
+      const y = groupIn(x, g.id);
+      if (y) y.sample = { personId, draftId: r.draft.id };
+    });
+  return { ok: true, draft: (await db.outbound.get(r.draft.id)) ?? r.draft };
+}
