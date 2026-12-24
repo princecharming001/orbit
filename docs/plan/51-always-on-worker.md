@@ -1,7 +1,8 @@
 # Plan 51: the always-on worker, so background work keeps up at 1,000 students
 
-Status: **built 2026-12-24, not running yet.** The code, the database switch and the host file are on `main` and the
-migration is applied. Nothing changes until a box is started (section 6, one owner step).
+Status: **built 2026-12-24, not running yet.** The code and the host file are on `main`, and the Edge worker is
+deployed with the shared wiring. Two owner steps are left (section 6): apply the migration, then start a box.
+Nothing changes until a box is started.
 Paths: `S/` = `supabase/functions/`, `M/` = `supabase/migrations/`, `T/` = `supabase/tests/functions/`.
 
 ## 1. What was measured (live, the week to 2026-12-24, 4 students)
@@ -85,11 +86,14 @@ Deploys: the host rebuilds the box when `dist/box.js` changes on `main`; the two
 
 ## 6. Turning it on (owner, once)
 
-1. Render: New, Blueprint, this repository. It reads `render.yaml`.
-2. Give it `SUPABASE_DB_URL` (Supabase, Connect, Transaction pooler, port 6543), `SUPABASE_URL`,
+1. Apply `M/20270125_orbit_worker_box.sql` (additive; Supabase asks its owner to confirm it). Until then the Edge
+   worker's report of its settings finds no function and is dropped, which changes nothing else. A minute or two
+   after, the first query of step 3 returns names.
+2. Render: New, Blueprint, this repository. It reads `render.yaml`.
+3. Give it `SUPABASE_DB_URL` (Supabase, Connect, Transaction pooler, port 6543), `SUPABASE_URL`,
    `SUPABASE_SERVICE_ROLE_KEY`, and each setting the Edge worker holds:
    `select jsonb_object_keys(settings) from orbit_private.worker_boxes where id = 'edge' order by 1;`
-3. Check: `select id, now() - seen_at, running, missing from orbit_private.worker_boxes where id <> 'edge';`
+4. Check: `select id, now() - seen_at, running, missing from orbit_private.worker_boxes where id <> 'edge';`
    `missing` empty means it has taken its lanes. A name there means that setting is absent or differs.
 
 Not verified before a host exists: the box running real jobs against the real database. Its start, its log, its

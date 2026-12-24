@@ -100,7 +100,8 @@ of its own. It is built from `supabase/functions/orbit-worker/dist/box.js` by `r
 - The box is rebuilt and restarted by the host when `dist/box.js` changes on `main`. A restart lets the jobs at work
   finish first (up to 100 seconds). **A deploy of `orbit-worker` is still two Edge deploys**; the box needs none.
 
-First start (owner, once): Render, New, Blueprint, this repository. Give it `SUPABASE_DB_URL` (Supabase, Connect,
+First start (owner, once): apply the migration `20270125_orbit_worker_box.sql` if `orbit_private.worker_boxes` does
+not exist yet. Then Render, New, Blueprint, this repository. Give it `SUPABASE_DB_URL` (Supabase, Connect,
 Transaction pooler, port 6543), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and each name the first query below
 lists. Then read the second query: `missing` empty and `seen` a few seconds old means it has taken its lanes.
 

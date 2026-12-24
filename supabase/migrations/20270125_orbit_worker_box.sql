@@ -1,6 +1,6 @@
 -- Plan 51, the always-on worker ("the box"). An Edge Function worker has 2 seconds of CPU in all, shared by every
 -- call it is serving, so a lane is safe with one run at a time and no more (plan 50 §11). At 1,000 students the
--- background work is about 11 runs busy around the clock. The box is the same worker code (orbit-worker/box.ts) as a
+-- background work is about 8 runs busy around the clock. The box is the same worker code (orbit-worker/box.ts) as a
 -- process that stays up: no CPU allowance, many jobs side by side, and scoring on a thread of its own.
 --
 -- The box says it is alive every 15 seconds (orbit.worker_box_beat). While one is, a lane with box_slots > 0 is the
