@@ -8,7 +8,7 @@
  * message that was edited, went, waits on a request or was there before is never touched, and every change can be
  * undone.
  */
-import type { OutreachSplitRequest, User } from '@orbit/core';
+import type { OutreachSplitRequest, Person, User } from '@orbit/core';
 import { type BatchGroup, type BatchOutreach, type BatchRow, db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { changeBatch, outreachFrozen } from './batch';
@@ -204,9 +204,11 @@ async function open(batchId: string): Promise<{ user: User; people: SortablePers
   const b = await db.batches.get(batchId);
   const user = b && (await db.users.get(b.userId));
   if (!b?.outreach || !user) return undefined;
-  const rows = (await db.people.bulkGet(b.personIds)).filter((p) => !!p);
-  const names = new Map(rows.map((p) => [p.id, p.displayName]));
-  return { user, people: (await groupablesOf(rows)).map((p) => ({ ...p, name: names.get(p.id)! })) };
+  return { user, people: await sortableOf((await db.people.bulkGet(b.personIds)).filter((p) => !!p)) };
+}
+
+export async function sortableOf(rows: Person[]): Promise<SortablePerson[]> {
+  return (await groupablesOf(rows)).map((p, i) => ({ ...p, name: rows[i]!.displayName }));
 }
 
 /** One of Orbit's own splits. No network. */

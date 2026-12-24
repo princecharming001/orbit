@@ -14,6 +14,7 @@ import {
   FIRST_KINDS,
   outreachFrozen,
   recipientState,
+  removeFromBatch,
   stateWords,
 } from './batch';
 import { discardDraft, nextMessageKind, restoreDraft, setDraftText } from './drafts';
@@ -23,9 +24,11 @@ import {
   arrange,
   defaultGroupBy,
   draftsOf,
+  EVERYONE_ELSE,
   type GroupNeed,
   groupIdOf,
   groupIn,
+  groupNamed,
   groupsNeeding,
   mayRewrite,
   newGroups,
@@ -67,10 +70,19 @@ export type StartedOutreach =
     }
   | { ok: false; error: string };
 
+/** Who each row became when it was saved, so going back to the picks never saves or pays for someone twice. */
+const savedAs = new Map<string, string>();
+const rowKey = (user: User, p: OutreachPerson) =>
+  `${user.id}:${p.recommendationId ?? p.pasted?.email ?? p.id}`;
+
 /** Save the picked people who are not in People yet: row key -> person id. Nothing is sent. */
-async function savePicked(user: User, picked: OutreachPerson[]): Promise<Map<string, string> | string> {
+async function savePicked(user: User, all: OutreachPerson[]): Promise<Map<string, string> | string> {
   const ids = new Map<string, string>();
-  for (const p of picked) if (p.personId) ids.set(p.id, p.personId);
+  for (const p of all) {
+    const id = p.personId ?? savedAs.get(rowKey(user, p));
+    if (id && (p.personId || (await db.people.get(id)))) ids.set(p.id, id);
+  }
+  const picked = all.filter((p) => !ids.has(p.id));
   const demo = picked.filter((p) => !p.personId && p.recommendationId?.startsWith(LINKEDIN_FOUND_PREFIX));
   for (const p of demo) {
     const r = await addLinkedInFound(user, [p.recommendationId!]);
@@ -107,6 +119,7 @@ async function savePicked(user: User, picked: OutreachPerson[]): Promise<Map<str
     const { pushOutbox } = await import('./serverSync');
     await pushOutbox().catch(() => undefined);
   }
+  for (const p of picked) if (ids.has(p.id)) savedAs.set(rowKey(user, p), ids.get(p.id)!);
   return ids;
 }
 
@@ -154,6 +167,49 @@ export async function startOutreach(
     lost: picked.filter((p) => !ids.has(p.id)),
     lookups: lookUpAddresses(user, batch.id).catch(() => undefined),
   };
+}
+
+/**
+ * Back to People and picked again: new ones are saved, put in the group they fit by the split the batch has
+ * ("Everyone else" when none does) and looked up behind; ones no longer picked are taken out, unless something went
+ * to them. Everyone else keeps their group, their message and their note.
+ */
+export async function changePicked(
+  user: User,
+  batchId: string,
+  picked: OutreachPerson[],
+): Promise<{ ok: true; lost: OutreachPerson[] } | { ok: false; error: string }> {
+  if (!picked.length) return { ok: false, error: 'Pick someone first.' };
+  const start = await db.batches.get(batchId);
+  if (!start?.outreach) return { ok: false, error: 'That outreach is gone.' };
+  const ids = await savePicked(user, picked);
+  if (typeof ids === 'string') return { ok: false, error: ids };
+  const want = [...new Set(picked.flatMap((p) => ids.get(p.id) ?? []))];
+  if (!want.length) return { ok: false, error: 'Orbit could not save them. Try again.' };
+  const lost = picked.filter((p) => !ids.has(p.id));
+  for (const id of start.personIds) if (!want.includes(id)) await removeFromBatch(batchId, id);
+  const fresh = want.filter((id) => !start.personIds.includes(id));
+  if (fresh.length) {
+    const { placeNew, sortableOf } = await import('./outreachSplit');
+    const rows = (await db.people.bulkGet(fresh)).filter((p) => !!p);
+    const place = await placeNew(start, user, await sortableOf(rows));
+    const now = await db.batches.get(batchId);
+    const rest =
+      now?.groups?.length && fresh.some((id) => !groupIn(now, place.get(id)))
+        ? (await groupNamed(batchId, EVERYONE_ELSE))?.id
+        : undefined;
+    await changeBatch(batchId, (b) => {
+      b.groupOf = { ...(b.groupOf ?? {}) };
+      for (const id of fresh) {
+        const to = groupIn(b, place.get(id))?.id ?? rest;
+        if (to) b.groupOf[id] = to;
+      }
+      // in the order picked, then whoever something went to
+      b.personIds = [...want, ...b.personIds.filter((id) => !want.includes(id))];
+    });
+    void lookUpAddresses(user, batchId).catch(() => undefined);
+  }
+  return { ok: true, lost };
 }
 
 // ---------- addresses ----------
