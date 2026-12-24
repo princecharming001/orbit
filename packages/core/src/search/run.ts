@@ -6,6 +6,7 @@
  *   unchecked a must is unknown and none is no; listed when there is a clue worth checking, counted otherwise
  *   no       a must is no (hidden)
  */
+import type { ContactState, ContactView } from '../scoring/contact';
 import { docText, EVIDENCE_RANK, type EvidenceSource, type PersonDoc } from './doc';
 import {
   ANSWER_RANK,
@@ -41,7 +42,10 @@ export interface Row {
   matched?: number;
   lexical: number;
   warmth: number;
+  /** the last direct contact either way */
   lastConversationAt?: string;
+  /** whether the student has talked to them, for the row's words and the order of a "haven't talked to" list */
+  contact?: ContactView;
   name: string;
 }
 
@@ -77,6 +81,11 @@ export interface RunResult {
     no: number;
     total: number;
   };
+  /**
+   * People left out by the contact filter alone (everything else asked for holds): how many, and what Orbit has with
+   * them, so an empty or short list can say so ("3 only in a group thread with you").
+   */
+  contactOut?: { id: string; state: ContactState | 'touched' }[];
   /** per must check: how many people it was unknown for, so the card can say what limited the answer */
   unknownBy: Record<string, number>;
 }
@@ -195,7 +204,8 @@ export function evaluateDoc(
     matched,
     lexical: opts.lexical?.get(doc.id) ?? 0,
     warmth: WARMTH_RANK[rel?.band ?? 'faint'],
-    lastConversationAt: rel?.lastConversationAt,
+    lastConversationAt: rel?.contact?.lastAt ?? rel?.lastConversationAt,
+    ...(rel?.contact ? { contact: rel.contact } : {}),
     name: doc.name,
   };
 }
@@ -281,6 +291,7 @@ export function runSpec(
   const rows: Row[] = [];
   const counts = { strong: 0, likely: 0, uncheckedListed: 0, uncheckedSilent: 0, no: 0, total: 0 };
   const unknownBy: Record<string, number> = {};
+  const contactOut: NonNullable<RunResult['contactOut']> = [];
   for (const d of docs) {
     if (exclude.has(d.id)) continue;
     if (opts.onlyIds && !opts.onlyIds.has(d.id)) continue;
@@ -288,6 +299,16 @@ export function runSpec(
     const row = evaluateDoc(d, compiled, ctx, opts);
     if (row.band === 'no') {
       counts.no++;
+      const musts = row.checks.filter((c) => c.need === 'must');
+      if (
+        musts.some((c) => c.key === 'rel:contact' && c.answer === 'no') &&
+        musts.every((c) =>
+            c.key === 'rel:contact' ||
+            // a criterion nobody has read yet does not count against them
+            c.unread ||
+            ((c.answer === 'yes' || c.answer === 'likely') && !c.mention))
+      )
+        contactOut.push({ id: d.id, state: row.contact?.state ?? 'touched' });
       continue;
     }
     if (row.band === 'unchecked') {
@@ -302,5 +323,5 @@ export function runSpec(
     } else counts[row.band]++;
     rows.push(row);
   }
-  return { compiled, rows: orderRows(rows, spec, opts), counts, unknownBy };
+  return { compiled, rows: orderRows(rows, spec, opts), counts, unknownBy, ...(contactOut.length ? { contactOut } : {}) };
 }

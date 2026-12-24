@@ -4,6 +4,12 @@
  * is not "not at Berkeley", only unchecked, and the card says so.
  */
 import { normalizeTitle } from '../recommend/title';
+import {
+  CONTACT_FILTER_LABELS,
+  type ContactView,
+  contactAnswer,
+  contactLine,
+} from '../scoring/contact';
 import type { RelationshipType } from '../types';
 import {
   type CompanyFact,
@@ -87,6 +93,8 @@ export interface RelInfo {
   band: 'faint' | 'light' | 'warm' | 'strong' | 'close';
   type?: RelationshipType;
   lastConversationAt?: string;
+  /** whether the student has talked to them (scoring/contact.ts); the last contact is its `lastAt` */
+  contact?: ContactView;
   touches: Partial<Record<Channel, { lastIn?: string; lastOut?: string; inCount: number; outCount: number }>>;
   connectedOn?: string;
   hasChat?: boolean;
@@ -911,26 +919,51 @@ export function checkRelationship(personId: string, r: RelationshipSpec, ctx: Se
       info?.type && info.type !== 'unknown' ? (r.types.includes(info.type) ? 'yes' : 'no') : 'unknown',
       info?.type,
     );
-  const last = info?.lastConversationAt ? Date.parse(info.lastConversationAt) : undefined;
+  const contact = info?.contact ?? (info?.lastConversationAt ? { lastAt: info.lastConversationAt, touched: true } : {});
+  const filter = r.contact ?? (r.everTalked === undefined ? undefined : r.everTalked ? 'talked' : 'not_talked');
+  if (filter)
+    add(
+      'contact',
+      CONTACT_FILTER_LABELS[filter],
+      contactAnswer(contact, filter, anyChannel, r.withGroup),
+      contactLine(contact, new Date(ctx.now)) || undefined,
+    );
+  const last = contact.lastAt ? Date.parse(contact.lastAt) : undefined;
+  // talked, with no date for it (the student said so, or their pipeline does): when is not known
+  const undated = last === undefined && contact.state === 'talked';
   const talked = last !== undefined;
-  if (r.everTalked !== undefined) {
-    const a: Answer = talked ? 'yes' : anyChannel ? 'no' : 'unknown';
-    add('ever', r.everTalked ? 'talked before' : 'never talked', r.everTalked ? a : negateAnswer(a));
-  }
+  // writing to someone who has not answered is not talking to them this month
+  const oneWay = !!contact.state && contact.state !== 'talked';
   if (r.talkedWithinDays !== undefined)
     add(
       'recent',
       `talked in the last ${r.talkedWithinDays} days`,
-      talked ? (ctx.now - last! <= days(r.talkedWithinDays) ? 'yes' : 'no') : anyChannel ? 'no' : 'unknown',
-      info?.lastConversationAt,
+      undated
+        ? 'unknown'
+        : talked && !oneWay
+          ? ctx.now - last! <= days(r.talkedWithinDays)
+            ? 'yes'
+            : 'no'
+          : anyChannel
+            ? 'no'
+            : 'unknown',
+      contact.lastAt,
     );
   if (r.quietForDays !== undefined)
     add(
       'quiet',
       `quiet for ${r.quietForDays}+ days`,
       // never talked is quiet too, though less surely what was meant ("people I have lost touch with")
-      talked ? (ctx.now - last! >= days(r.quietForDays) ? 'yes' : 'no') : anyChannel ? 'likely' : 'unknown',
-      info?.lastConversationAt,
+      undated
+        ? 'unknown'
+        : talked
+          ? ctx.now - last! >= days(r.quietForDays)
+            ? 'yes'
+            : 'no'
+          : anyChannel
+            ? 'likely'
+            : 'unknown',
+      contact.lastAt,
     );
   for (const [i, t] of (r.touched ?? []).entries()) {
     const ch = ctx.channels[t.channel];

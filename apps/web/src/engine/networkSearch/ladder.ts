@@ -7,9 +7,16 @@
  *   connector  the people the student knows best who are likeliest to know someone there (said as a guess)
  * The paid rungs (find_people, the web) are the chat model's next step, never run from here.
  */
-import type { Organization, Person, User } from '@orbit/core';
+import type { ContactFilter, Organization, Person, User } from '@orbit/core';
 import { withoutRetiredTies } from '@orbit/core';
-import { INDUSTRY_WORDS, industryTerms, type QuerySpec, runSpec } from '@orbit/core/search';
+import {
+  checkRelationship,
+  INDUSTRY_WORDS,
+  industryTerms,
+  type QuerySpec,
+  type RelationshipSpec,
+  runSpec,
+} from '@orbit/core/search';
 import { db } from '../../db/schema';
 import { reachCompany } from '../graph';
 import { warmIntrosFor } from '../warmIntros';
@@ -174,6 +181,12 @@ const RELATED_MAX = 8;
 /** People the next tiers show in all, so the card stays short. */
 export const LADDER_ROWS = 8;
 
+/** The contact filter of an ask, which every rung that lists people as answers keeps. */
+function contactPart(spec: QuerySpec): RelationshipSpec | undefined {
+  const { contact, withGroup } = spec.relationship ?? {};
+  return contact ? { contact, ...(withGroup ? { withGroup } : {}) } : undefined;
+}
+
 /** Rung 1: people whose own words, or their company's industry, name the field or a neighbour of it. */
 function related(
   world: SearchWorld,
@@ -186,10 +199,12 @@ function related(
   // longer phrases first, so "clean energy" is said rather than "energy"
   const terms = relatedTerms(words).sort((a, b) => b.length - a.length);
   const out: (LadderRow & { score: number })[] = [];
+  const contact = contactPart(spec);
   for (const d of world.docs) {
     if (skip.has(d.id)) continue;
     const p = world.people.get(d.id);
     if (!p) continue;
+    if (contact && checkRelationship(d.id, contact, world.ctx).some((c) => c.answer === 'no')) continue;
     let why: string | undefined;
     let score = 0;
     const industry = p.currentOrganizationId ? orgs.get(p.currentOrganizationId)?.industry : undefined;
@@ -235,7 +250,10 @@ function former(world: SearchWorld, set: SearchSet, skip: Set<string>): LadderRo
   if (!current.length) return [];
   const past = structuredClone(spec);
   for (const p of past.positions ?? []) if (!p.negate && (p.when ?? 'current') === 'current') p.when = 'past';
-  delete past.relationship;
+  // the past job is the loosened part; "I haven't talked to" still holds
+  const contact = contactPart(spec);
+  if (contact) past.relationship = contact;
+  else delete past.relationship;
   const r = runSpec(past, world.docs, world.ctx, { judged: set.judged });
   return r.rows
     .filter((x) => (x.band === 'strong' || x.band === 'likely') && !skip.has(x.id))
@@ -481,13 +499,27 @@ export function partsOf(spec: QuerySpec): AskPart[] {
       sub: { ...base, relationship: { quietForDays: quiet } },
     });
   }
+  const contact = contactPart(spec);
+  if (contact) {
+    const [one, many] = CONTACT_SAYS[contact.contact!];
+    parts.push({ one, many, sub: { ...base, relationship: contact } });
+  }
   return parts;
 }
+
+/** The contact filter after "Nobody you know ..." and after a count. */
+const CONTACT_SAYS: Record<ContactFilter, [string, string]> = {
+  not_talked: ['is someone you haven’t talked to', 'are people you haven’t talked to'],
+  not_contacted: ['is someone you haven’t messaged', 'are people you haven’t messaged'],
+  talked: ['is someone you’ve talked to', 'are people you’ve talked to'],
+  contacted: ['is someone you’ve messaged', 'are people you’ve messaged'],
+  no_reply: ['is waiting on your message', 'have not replied to you'],
+};
 
 /** Who the ask is after, as a person to know: "a YC founder", "someone at Stripe", "someone who went to Berkeley". */
 export function aboutOf(spec: QuerySpec): string | undefined {
   const first = partsOf(spec)[0]?.one;
-  if (!first || /out of touch/.test(first)) return undefined;
+  if (!first || /out of touch|you(?:’ve|\shaven’t)|your message/.test(first)) return undefined;
   if (/^is an? /.test(first)) return first.replace(/^is /, '');
   if (/^is /.test(first)) return `someone ${first.replace(/^is /, '')}`;
   return `someone who ${first}`;

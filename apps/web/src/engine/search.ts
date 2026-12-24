@@ -1,4 +1,5 @@
 import {
+  contactViewOf,
   interactionCount,
   isColdPitch,
   isRecruiter,
@@ -150,6 +151,8 @@ export function rankPeople<P extends Person>(people: P[], query: string, limit =
  * date in the LinkedIn file) or sharing a CC line is not a touch.
  */
 export function lastTouch(p: Person): string | undefined {
+  // worked out from the whole mailbox (plan 48): the last direct contact either way, or none at all
+  if (p.contact) return contactViewOf(p).lastAt;
   const b = p.strengthBreakdown;
   if (!b) {
     // before closeness is worked out, the connect date can sit in "last interaction": it is the one thing on that day

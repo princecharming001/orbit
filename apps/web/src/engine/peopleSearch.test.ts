@@ -172,12 +172,13 @@ describe('the form as a spec', () => {
       relationship: { everTalked: false },
     };
     const f = formOf(spec);
-    expect(f.filters).toEqual(EMPTY_FILTERS);
-    expect(extraWords(f)).toEqual(['founders at YC W26', 'not Google', 'never talked']);
+    // whether they have talked is a filter of its own now, and the older word for it still reads
+    expect(f.filters).toEqual({ ...EMPTY_FILTERS, contact: 'not_talked' });
+    expect(extraWords(f)).toEqual(['founders at YC W26', 'not Google']);
     expect(formIsEmpty(f)).toBe(false);
     const again = specOf(f);
     expect(again.positions).toEqual(spec.positions);
-    expect(again.relationship).toEqual(spec.relationship);
+    expect(again.relationship).toEqual({ contact: 'not_talked' });
   });
 
   it('a second job block with a role is kept as read, never merged into the first', () => {
