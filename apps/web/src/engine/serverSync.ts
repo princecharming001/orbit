@@ -52,6 +52,7 @@ import {
   type SyncStatus,
   worstGoogle,
 } from '../integrations/orbitApi';
+import { afterOpen } from '../lib/afterOpen';
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activityLog';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
@@ -1754,15 +1755,16 @@ let lastDerived = 0;
 export function startServerSync(o: SyncLoopOptions): () => void {
   installOutboxHooks();
   syncUserId = o.user.id;
-  void repairStoredCompanies().catch(() => undefined);
-  void repairStoredMessages().catch(() => undefined);
-  void dropRetiredTies().catch(() => undefined);
-  void repairDoubledRows().catch((e) => console.warn('[orbit sync] repair doubles', e));
-  void repairLinkedInMembers().catch(() => undefined);
-  void repairStoredNames()
-    .catch(() => undefined)
-    .then(() => backfillServerTouchpoints(o.user.id))
-    .catch(() => undefined);
+  // repairs of what older versions stored, each a read of whole tables: one at a time, once the page is up
+  const dropRepairs = [
+    repairStoredCompanies,
+    repairStoredMessages,
+    dropRetiredTies,
+    () => repairDoubledRows().catch((e) => console.warn('[orbit sync] repair doubles', e)),
+    repairLinkedInMembers,
+    repairStoredNames,
+    () => backfillServerTouchpoints(o.user.id),
+  ].map((repair) => afterOpen(repair));
   let stopped = false;
   let lastKey = '';
   let retriedStuck = false;
@@ -1859,6 +1861,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   });
   return () => {
     stopped = true;
+    for (const drop of dropRepairs) drop();
     stopTimer();
     clearInterval(pushTimer);
     offOnline();
