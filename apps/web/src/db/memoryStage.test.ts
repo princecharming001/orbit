@@ -1,3 +1,4 @@
+import { liveQuery } from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadDemo } from '../engine/demo';
 import { inMemory } from './memoryStage';
@@ -50,7 +51,7 @@ describe('the demo built in memory is the demo built in the database', () => {
       const now = new Date(at);
       pin(now);
       await wipeDatabase();
-      await loadDemo({ now });
+      await loadDemo({ now, everyStep: true });
       const slow = await disk();
       vi.restoreAllMocks();
       pin(now);
@@ -176,5 +177,44 @@ describe('tables in memory behave as the browser’s do', () => {
       expect((await disk()).people).toEqual([]);
     });
     expect((await disk()).people).toHaveLength(1);
+  });
+
+  it('can answer before the disk has it, and then nothing written in between is lost', async () => {
+    let saved: Promise<void> | undefined;
+    let onDisk = false;
+    await inMemory(
+      db,
+      wipeDatabase,
+      async () => {
+        await db.people.bulkPut([person('a'), person('b'), person('c')]);
+      },
+      (write) => {
+        saved = write.then(() => void (onDisk = true));
+      },
+    );
+    expect(onDisk).toBe(false);
+    // the app goes on at once: a change, a new row, one gone, and a transaction of its own
+    await Promise.all([
+      db.people.update('a', { displayName: 'changed' }),
+      db.people.delete('b'),
+      db.transaction('rw', db.people, async () => {
+        const c = (await db.people.get('c'))!;
+        await db.people.put({ ...c, strength: 1 });
+      }),
+    ]);
+    const seen: number[] = [];
+    const watch = liveQuery(() => db.people.count()).subscribe((n) => seen.push(n));
+    await vi.waitFor(() => expect(seen).toEqual([2]));
+    await db.people.put(person('d'));
+    await vi.waitFor(() => expect(seen.at(-1)).toBe(3));
+    await saved;
+    await db.people.put(person('e'));
+    await vi.waitFor(() => expect(seen.at(-1)).toBe(4));
+    watch.unsubscribe();
+    const kept = (await disk()).people as { id: string; displayName: string; strength: number }[];
+    expect(kept.map((p) => p.id)).toEqual(['a', 'c', 'd', 'e']);
+    expect(kept[0]!.displayName).toBe('changed');
+    expect(kept[1]!.strength).toBe(1);
+    expect(await db.people.toArray()).toEqual(kept);
   });
 });

@@ -27,6 +27,7 @@ import Dexie, {
 type Key = unknown;
 type Row = Record<string, unknown>;
 const NAME = 'memoryStage';
+const ABOVE = 'memoryStageAbove';
 // Dexie's kinds of range (DBCoreRangeType)
 const EQUAL = 1;
 const ANY = 3;
@@ -102,6 +103,8 @@ interface Entry {
 }
 
 class Table {
+  /** what the disk does not have yet */
+  readonly changed = new Map<string, Key>();
   readonly rows = new Map<string, { pk: Key; row: Row }>();
   /** index name → key → the rows that have it, for the "equals" reads that are most of the work */
   private readonly equal = new Map<string, Map<string, Map<string, { pk: Key; row: Row }>>>();
@@ -124,6 +127,7 @@ class Table {
 
   set(id: string, next: { pk: Key; row: Row } | undefined): void {
     const was = this.rows.get(id);
+    this.changed.set(id, (next ?? was)?.pk ?? this.changed.get(id));
     if (was) this.file(id, was, false);
     if (next) {
       this.rows.set(id, next);
@@ -186,16 +190,20 @@ class Turn {
     readonly names: readonly string[],
     readonly write: boolean,
     readonly idb: StageTransaction,
+    readonly alone: boolean,
   ) {}
 }
 
 class Stage {
   on = true;
+  /** the work is still going on: nobody is told about each write */
+  quietly = true;
   readonly tables = new Map<string, Table>();
   private readonly turns = new WeakMap<object, Turn>();
   private readonly writers: Turn[] = [];
   private readonly readers: Turn[] = [];
   private looking = false;
+  private closing = false;
   private backstop?: ReturnType<typeof setTimeout>;
   private readonly bell = new MessageChannel();
   private quiet: (() => void)[] = [];
@@ -212,12 +220,14 @@ class Stage {
     };
   }
 
+  /** Done with, once the last transaction over it has ended. */
   close(): void {
-    clearTimeout(this.backstop);
-    this.bell.port1.close();
+    this.closing = true;
+    if (!this.writers.length && !this.readers.length) this.bell.port1.close();
   }
 
-  begin(names: string | string[], mode: 'readonly' | 'readwrite'): DBCoreTransaction {
+  /** `alone`: begun above Dexie's own layers, so nobody but Dexie's transaction itself hears it end. */
+  begin(names: string | string[], mode: 'readonly' | 'readwrite', alone = false): DBCoreTransaction {
     // Dexie listens to it as to the browser's own, by handler and by event
     const idb = Object.assign(new EventTarget(), {
       commit: () => this.finish(turn),
@@ -225,10 +235,10 @@ class Stage {
         if (turn.finished) return;
         for (const back of turn.undo.reverse()) back();
         this.end(turn);
-        this.tell(idb, 'abort');
+        this.tell(turn, 'abort');
       },
     }) as StageTransaction;
-    const turn = new Turn(typeof names === 'string' ? [names] : [...names], mode === 'readwrite', idb);
+    const turn = new Turn(typeof names === 'string' ? [names] : [...names], mode === 'readwrite', idb, alone);
     this.turns.set(idb, turn);
     // Dexie marks a transaction the app opened itself. Only that one ends by itself, once nothing more is asked of it
     Object.defineProperty(idb, '_explicit', {
@@ -308,14 +318,14 @@ class Stage {
   private finish(turn: Turn): void {
     if (turn.finished) return;
     this.end(turn);
-    this.tell(turn.idb, 'complete');
+    this.tell(turn, 'complete');
   }
 
-  private tell(idb: StageTransaction, what: 'complete' | 'abort'): void {
+  private tell({ idb, alone }: Turn, what: 'complete' | 'abort'): void {
     const ev = new Event(what);
-    idb.dispatchEvent(ev);
+    if (!alone) idb.dispatchEvent(ev);
     // Dexie tells every page and tab what each write changed; here they hear once, when it is all there (`inMemory`)
-    delete idb.mutatedParts;
+    if (this.quietly) delete idb.mutatedParts;
     idb[`on${what}`]?.(ev);
   }
 
@@ -333,31 +343,49 @@ class Stage {
       else this.finish(t);
     }
     if (this.writers.length || this.readers.length) this.ring();
+    else if (this.closing) this.close();
   }
 
-  /** Everything to disk in one transaction. From the moment it opens, every new read and write goes to the disk too. */
+  /**
+   * Everything to disk, in one transaction, while the tables in memory go on answering. What is written to them in the
+   * meantime goes down after it, and once the disk has it all, every new read and write goes to the disk.
+   */
   async write(): Promise<void> {
-    while (this.writers.length) await new Promise<void>((r) => this.quiet.push(r));
-    // nothing may come between that look and the next two lines: a write in between would be lost
-    const names = [...this.tables.keys()];
-    const trans = this.down.transaction(names, 'readwrite') as DBCoreTransaction & IDBTransaction;
-    this.on = false;
-    const done = new Promise<void>((resolve, reject) => {
-      trans.oncomplete = () => resolve();
-      trans.onabort = () => reject(trans.error ?? new Error('the demo could not be saved'));
-    });
-    done.catch(() => undefined);
-    for (const [name, table] of this.tables) {
-      const values = Array.from(table.rows.values(), (r) => r.row);
-      if (!values.length) continue;
-      void this.down
-        .table(name)
-        .mutate({ type: 'put', trans, values })
-        .then((r) => {
-          if (r.numFailures) trans.abort();
-        });
+    for (;;) {
+      while (this.writers.length) await new Promise<void>((r) => this.quiet.push(r));
+      // nothing may come between that look and the end of this step: a write in between would be missed
+      const changed = [...this.tables].filter(([, t]) => t.changed.size);
+      if (!changed.length) {
+        this.on = false;
+        return;
+      }
+      const work = changed.map(([name, t]) => {
+        const ids = [...t.changed.values()];
+        t.changed.clear();
+        const rows = ids.map((pk) => t.rows.get(text(pk))?.row);
+        return { name, puts: rows.filter((r) => !!r), gone: ids.filter((_, k) => !rows[k]) };
+      });
+      const trans = this.down.transaction(
+        work.map((w) => w.name),
+        'readwrite',
+      ) as DBCoreTransaction & IDBTransaction;
+      const done = new Promise<void>((resolve, reject) => {
+        trans.oncomplete = () => resolve();
+        trans.onabort = () => reject(trans.error ?? new Error('the demo could not be saved'));
+      });
+      done.catch(() => undefined);
+      for (const { name, puts, gone } of work) {
+        const table = this.down.table(name);
+        const ask = async (req: DBCoreMutateRequest) => {
+          if ((await table.mutate(req)).numFailures) trans.abort();
+        };
+        if (gone.length) await ask({ type: 'delete', trans, keys: gone as never });
+        // a hundred at a time: the page is drawing beside this
+        for (let k = 0; k < puts.length; k += 100)
+          await ask({ type: 'put', trans, values: puts.slice(k, k + 100) });
+      }
+      await done;
     }
-    await done;
   }
 }
 
@@ -550,8 +578,16 @@ function cursor(
 /**
  * Empties the database (`wipe` deletes and opens it again), runs `work` over tables in memory, and writes the result to
  * disk. When `work` fails nothing reaches the disk, and the database is left empty and working.
+ *
+ * With `behind` it answers as soon as the work is done: the app goes on over the tables in memory, and `behind` gets
+ * the write that finishes beside it. When that fails the app still has everything until its tab is closed.
  */
-export async function inMemory<T>(db: Dexie, wipe: () => Promise<void>, work: () => Promise<T>): Promise<T> {
+export async function inMemory<T>(
+  db: Dexie,
+  wipe: () => Promise<void>,
+  work: () => Promise<T>,
+  behind?: (saved: Promise<void>) => void,
+): Promise<T> {
   let stage: Stage | undefined;
   const middleware: Middleware<DBCore> = {
     stack: 'dbcore',
@@ -569,20 +605,45 @@ export async function inMemory<T>(db: Dexie, wipe: () => Promise<void>, work: ()
       };
     },
   };
+  // the live queries hear once, about everything
+  const tell = () => Dexie.on('storagemutated').fire({ all: new RangeSet(-Infinity, [[]]) });
+  // Dexie's result cache listens to every write's end, to keep the live queries' answers up to date: while nobody is
+  // told of the writes there is nothing to keep, and the transactions are begun above it
+  const above: Middleware<DBCore> = {
+    stack: 'dbcore',
+    name: ABOVE,
+    level: 100,
+    create: (down) => ({
+      ...down,
+      transaction: (names, mode, options) =>
+        stage?.on && stage.quietly ? stage.begin(names, mode, true) : down.transaction(names, mode, options),
+    }),
+  };
   db.use(middleware);
+  db.use(above);
   try {
     await wipe();
+  } finally {
     // a later opening (another reset) is a plain one
     db.unuse({ stack: 'dbcore', name: NAME });
+    db.unuse({ stack: 'dbcore', name: ABOVE });
+  }
+  const s = stage as Stage | undefined;
+  if (!s) throw new Error('the database did not open');
+  try {
     const done = await work();
-    await stage!.write();
-    return done;
-  } finally {
-    db.unuse({ stack: 'dbcore', name: NAME });
-    if (stage) {
-      stage.on = false;
-      stage.close();
+    if (behind) behind(s.write().finally(() => !s.on && s.close()));
+    else {
+      await s.write();
+      s.close();
     }
-    Dexie.on('storagemutated').fire({ all: new RangeSet(-Infinity, [[]]) });
+    return done;
+  } catch (e) {
+    s.on = false;
+    s.close();
+    throw e;
+  } finally {
+    s.quietly = false;
+    tell();
   }
 }

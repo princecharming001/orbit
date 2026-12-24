@@ -1,7 +1,8 @@
 import type { CoffeeChat, DemoDataset, User } from '@orbit/core';
 import { buildDemoDataset, businessDay, TOUCHPOINT_WEIGHTS } from '@orbit/core';
 import { inMemory } from '../db/memoryStage';
-import { recomputeAllStrengths, setCurrentUserId } from '../db/repo';
+import { replay } from '../db/replay';
+import { recomputeAllStrengths, recomputePersonStrength, setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import {
   generateBrief,
@@ -17,6 +18,7 @@ import { resumeFile } from './files';
 import { recomputeEdges } from './graph';
 import { ingestEmails, ingestEvents, type RawEmail, type RawEvent } from './ingest';
 import { ingestNote } from './notes';
+import { suggestDuplicateMerges } from './people';
 import { applyStage, runTimedStageRules } from './stages';
 
 const MINUTE = 60_000;
@@ -157,6 +159,13 @@ interface DemoOpts {
   reset?: boolean;
   onProgress?: (msg: string) => void;
   now?: Date;
+  /**
+   * The app opens as soon as the demo is ready, and the disk gets it behind the page: called with that write. Without
+   * it, the demo is on disk when `loadDemo` answers.
+   */
+  onSaving?: (saved: Promise<void>) => void;
+  /** score everyone and look for the same person twice after each step, as an account does: what the test compares with */
+  everyStep?: boolean;
 }
 
 /**
@@ -165,10 +174,23 @@ interface DemoOpts {
  * browser's database. Without `reset` it is built straight in the database, beside what is there.
  */
 export async function loadDemo(opts: DemoOpts = {}): Promise<User> {
-  return opts.reset ? inMemory(db, wipeDatabase, () => build(opts)) : build(opts);
+  if (!opts.reset) return build(opts);
+  return inMemory(db, wipeDatabase, () => build(opts), opts.onSaving);
+}
+
+/** What the engine asks for on the way, asked for together at the start: otherwise the replay waits for one after another. */
+function parts(): void {
+  for (const part of [
+    import('./linkedinActivity'),
+    import('./warmupSend'),
+    import('./externalRoutes'),
+    import('./funnels'),
+  ])
+    part.catch(() => undefined); // the step that needs it says so
 }
 
 async function build(opts: DemoOpts): Promise<User> {
+  parts();
   const log = opts.onProgress ?? (() => {});
   // over memory nothing waits for the disk any more, so the page is given a turn now and then to draw its progress
   let drewAt = performance.now();
@@ -244,18 +266,25 @@ async function build(opts: DemoOpts): Promise<User> {
   const emails = steps.filter((s) => s.order === 0).length; // order 0 is the mail (see timeline)
   let played = 0;
   // the immediate rules are not asked after each step: every card they raise is deleted below (SH-03)
-  await withoutImmediateSuggestions(async () => {
-    for (const s of steps) {
-      await s.run(new Date(s.at));
-      await breathe();
-      const fresh = (await db.notifications.toCollection().primaryKeys()).filter((id) => !seen.has(id));
-      if (s.at < newsSince) await db.notifications.bulkDelete(fresh);
-      else for (const id of fresh) seen.add(id);
-      // a count for the long step, every five emails so the pill is not read out afresh on each one
-      if (s.order === 0 && ++played % 5 === 0 && played < emails)
-        log(`Playing back ${played} of ${emails} emails`);
-    }
-  });
+  const playBack = () =>
+    withoutImmediateSuggestions(async () => {
+      for (const s of steps) {
+        await s.run(new Date(s.at));
+        await breathe();
+        const fresh = (await db.notifications.toCollection().primaryKeys()).filter((id) => !seen.has(id));
+        if (s.at < newsSince) await db.notifications.bulkDelete(fresh);
+        else for (const id of fresh) seen.add(id);
+        // a count for the long step, every five emails so the pill is not read out afresh on each one
+        if (s.order === 0 && ++played % 5 === 0 && played < emails)
+          log(`Playing back ${played} of ${emails} emails`);
+      }
+    });
+  if (opts.everyStep) await playBack();
+  else {
+    // how close each person is, and whether two are the same one, are worked out once, from the whole season
+    for (const [id, at] of await replay(playBack)) await recomputePersonStrength(id, at);
+    await suggestDuplicateMerges(user.id, now);
+  }
   // Suggestions raised along the way (an introduction question, for one) belonged to their moment. Today's come from
   // the welcome brief below, computed on the final state with every note's facts in place.
   const replayed = await db.suggestions.where('userId').equals(user.id).toArray();

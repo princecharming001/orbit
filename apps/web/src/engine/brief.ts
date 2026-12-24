@@ -36,6 +36,7 @@ import {
   placeholderIn,
   proposeWindows,
   rankScore,
+  recommendPeople,
   resumeOneLiner,
   STAGE_LABELS,
   schoolShort,
@@ -2609,7 +2610,6 @@ export async function recommendationsRefresh(
   now = new Date(),
   opts: { batchSize?: number; exclude?: Iterable<string>; floor?: { match: number; score: number } } = {},
 ): Promise<number> {
-  const { recommendPeople } = await import('@orbit/core');
   const [goals, targetCompanies, resumeFacets, people, chats, existing, signals, touches] = await Promise.all(
     [
       db.goals.get(user.id),

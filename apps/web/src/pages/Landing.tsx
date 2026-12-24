@@ -8,6 +8,7 @@ import { Logo } from '../components/Logo';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { TrustedBy } from '../components/landing/TrustedBy';
 import { db } from '../db/schema';
+import { noteStorageError } from '../db/storageHealth';
 import { demoFace } from '../engine/demoFaces';
 import { DEMO_USER_ID, demoResetPrompt } from '../engine/demoUser';
 import { savedProfiles } from '../engine/savedProfiles';
@@ -110,11 +111,26 @@ export function Landing() {
     void loadApp().catch(() => undefined);
     const engine = await withEngine(loadDemoEngine);
     if (!engine) return;
-    const u = await engine.loadDemo({ reset: true, onProgress: (m) => setBusy(`${m}…`) });
+    let saved: Promise<void> | undefined;
+    const u = await engine.loadDemo({
+      reset: true,
+      onProgress: (m) => setBusy(`${m}…`),
+      onSaving: (write) => {
+        // no room on this device: said once in plain words (db/storageHealth.ts), and the demo works until it is closed
+        saved = write.catch((e) => void noteStorageError(e));
+      },
+    });
     // The end-to-end tests save the demo here, as it was just built and before the app opens on it, and put that copy
     // back in later tests instead of building it again (e2e/demoSnapshot.ts). Only under automation.
-    if (navigator.webdriver)
-      await (window as unknown as { __orbitDemoBuilt?: () => Promise<void> }).__orbitDemoBuilt?.();
+    if (navigator.webdriver) {
+      const w = window as unknown as {
+        __orbitDemoBuilt?: () => Promise<void>;
+        __orbitDemoSaved?: Promise<void>;
+      };
+      w.__orbitDemoSaved = saved;
+      if (w.__orbitDemoBuilt) await saved;
+      await w.__orbitDemoBuilt?.();
+    }
     await setUserId(u.id);
     nav('/');
   };
