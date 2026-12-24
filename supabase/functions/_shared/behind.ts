@@ -22,3 +22,12 @@ export async function behindOrNow(behind: Behind | undefined, work: () => Promis
   if (behind) return behind(p);
   await p.catch((e) => console.error('[orbit behind]', e instanceof Error ? e.message : e));
 }
+
+/**
+ * A read started now and waited for later, so reads that do not need each other go together while their refusals keep
+ * their order. A failure is thrown where it is awaited; one nobody gets to await is not an unhandled rejection.
+ */
+export function started<T>(work: Promise<T>): Promise<T> {
+  work.catch(() => undefined);
+  return work;
+}

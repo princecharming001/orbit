@@ -232,16 +232,12 @@ export async function slotsFor(
   userId: string,
   opts: { personId?: string; tz?: string; count?: number } = {},
 ): Promise<SlotsResponse & { source: 'google' | 'stored'; windows: string[] }> {
-  const [u] = await s.db.sql<{
-    timezone: string;
-  }>`select timezone from orbit.users where id = ${userId}::uuid`;
+  const [u] = await s.db.sql<{ timezone: string | null; theirs: string | null }>`
+    select timezone, (select p.timezone from orbit.people p
+                       where p.id = ${opts.personId ?? null}::uuid and p.user_id = ${userId}::uuid) as theirs
+      from orbit.users where id = ${userId}::uuid`;
   const userTz = validZone(u?.timezone) ?? 'America/New_York';
-  let personTz: string | undefined;
-  if (opts.personId) {
-    const [p] = await s.db.sql<{ timezone: string | null }>`
-      select timezone from orbit.people where id = ${opts.personId}::uuid and user_id = ${userId}::uuid`;
-    personTz = validZone(p?.timezone);
-  }
+  const personTz = validZone(u?.theirs);
   const labelTz = validZone(opts.tz) ?? personTz ?? userTz;
   const now = s.now();
   const timeMin = new Date(now.getTime() + LEAD_HOURS * 3_600_000);
