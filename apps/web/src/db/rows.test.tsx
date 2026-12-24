@@ -157,6 +157,25 @@ describe('peopleNow and orgsNow', () => {
     await db.organizations.clear();
     expect((await orgsNow()).list).toEqual([]);
   });
+  it('hear of a table emptied and filled again, also while something listens for deletes', async () => {
+    // Dexie then deletes the rows one by one instead of the whole range (engine/serverSync.ts has such a hook)
+    const heard = vi.fn();
+    db.people.hook('deleting', heard);
+    try {
+      await db.people.bulkPut([person('a'), person('b'), person('c')]);
+      expect((await peopleNow('u1')).list).toHaveLength(3);
+      await db.transaction('rw', db.people, async () => {
+        await db.people.clear();
+        await db.people.bulkPut([person('a'), person('b')]);
+      });
+      expect((await peopleNow('u1')).list.map((p) => p.id)).toEqual(['a', 'b']);
+      await db.people.where('userId').equals('u1').delete();
+      expect((await peopleNow('u1')).list).toEqual([]);
+      expect(heard).toHaveBeenCalled();
+    } finally {
+      db.people.hook('deleting').unsubscribe(heard);
+    }
+  });
   it('inside a transaction see what the transaction wrote', async () => {
     await db.people.add(person('a'));
     await peopleNow('u1');

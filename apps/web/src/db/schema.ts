@@ -674,6 +674,9 @@ export class OrbitDB extends Dexie {
     this.use({
       stack: 'dbcore',
       name: 'writeStamp',
+      // under Dexie's own hooks (2) and over its change events (0): with a "deleting" hook on a table (sync has them) a
+      // whole table emptied arrives here as the rows it deletes, and is told to the shared rows
+      level: 1.5,
       create: (down) => {
         for (const fn of opened) fn(name);
         return {
