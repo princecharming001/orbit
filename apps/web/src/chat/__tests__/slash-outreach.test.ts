@@ -3,6 +3,7 @@ import type { User } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
+import { connectLinkedInLive } from '../../engine/linkedinLive';
 import { createChatEngine } from '../agent';
 import { execute, registry } from '../registry';
 import { readOutreachData } from '../tools/outreach';
@@ -11,12 +12,13 @@ import { NOW } from './helpers';
 
 let user: User;
 beforeAll(async () => {
-  user = await loadDemo(NOW);
-}, 60_000);
+  user = await loadDemo({ now: NOW });
+  await connectLinkedInLive(user);
+}, 90_000);
 
 async function say(text: string) {
   const engine = createChatEngine({ registry, execute, user, now: () => NOW, client: () => undefined });
-  const conversation = await engine.newConversation();
+  const conversation = await engine.startConversation({ temporary: false });
   const events: TurnEvent[] = [];
   await engine.send(conversation.id, text, (e) => events.push(e));
   const results = events.flatMap((e): ResultEnvelope[] => (e.type === 'tool_result' ? [e.envelope] : []));

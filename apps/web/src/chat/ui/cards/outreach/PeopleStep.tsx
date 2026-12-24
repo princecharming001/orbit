@@ -26,7 +26,7 @@ function rowOf(
     location: p.location,
     match: 0,
     checks: [],
-    ...(p.known ? { path: { kind: 'direct' as const, label: 'You know them', level: 2 } } : {}),
+    ...(p.connected ? { path: { kind: 'direct' as const, label: 'Connected', level: 2 } } : {}),
   };
   return {
     ...base,

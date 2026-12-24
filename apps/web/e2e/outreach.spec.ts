@@ -18,11 +18,33 @@ const ask = async (page: Page, text: string) => {
   await box.press('Enter');
   await expect(card(page)).toHaveAttribute('data-step', 'people', { timeout: 30_000 });
 };
+/** The sample student with LinkedIn connected: the row the connection leaves, without the minute its first sync takes. */
+const connectLinkedIn = (page: Page) =>
+  page.evaluate(async () => {
+    const db = (
+      window as unknown as {
+        __orbitDb: {
+          kv: { get(key: string): Promise<{ value: string } | undefined> };
+          integrations: { put(row: unknown): Promise<unknown> };
+        };
+      }
+    ).__orbitDb;
+    const now = new Date().toISOString();
+    await db.integrations.put({
+      id: 'int_linkedin_e2e',
+      userId: (await db.kv.get('currentUserId'))!.value,
+      provider: 'linkedin_live',
+      externalAccountId: 'mock_linkedin',
+      status: 'active',
+      syncState: { rows: 500, lastSyncedAt: now },
+      connectedAt: now,
+    });
+  });
 const group = (page: Page, name: string) => page.locator(`[data-testid="outreach-group"][data-group="${name}"]`);
 
 test('/email: people, groups, samples, send', async ({ page }) => {
   await loadDemo(page);
-  await ask(page, '/email 12 people in product');
+  await ask(page, '/email 10 people at Stripe');
   await expect(page.getByTestId('outreach-picked')).toContainText('picked');
   await shot(page, 'e2-people');
   await page.getByTestId('outreach-choose').click();
@@ -76,7 +98,7 @@ test('/email: people, groups, samples, send', async ({ page }) => {
 
 test('/email: a group added says who moved, and Undo puts everyone back', async ({ page }) => {
   await loadDemo(page);
-  await ask(page, '/email 12 people in product');
+  await ask(page, '/email 10 people at Stripe');
   await page.getByTestId('outreach-choose').click();
   await expect(card(page)).toHaveAttribute('data-step', 'groups');
   const counts = () =>
@@ -87,12 +109,12 @@ test('/email: a group added says who moved, and Undo puts everyone back', async 
     );
   const before = await counts();
   await page.getByTestId('outreach-add-group').click();
-  await page.getByTestId('outreach-add-words').fill('Stripe');
+  await page.getByTestId('outreach-add-words').fill('Product managers');
   await shot(page, 'm1-adding');
   await page.getByTestId('outreach-add').click();
   const line = page.getByTestId('outreach-moved');
   await expect(line).toContainText(/\d+ from /, { timeout: 20_000 });
-  await expect(group(page, 'Stripe')).toBeVisible();
+  await expect(group(page, 'Product managers')).toBeVisible();
   await shot(page, 'm2-moved');
   await line.getByTestId('outreach-undo').click();
   await expect(line).toHaveCount(0);
@@ -119,14 +141,15 @@ test('/email: a group added says who moved, and Undo puts everyone back', async 
 
 test('/linkedin: who is connected gets a message, the others a request first', async ({ page }) => {
   await loadDemo(page);
-  await ask(page, '/linkedin 10 product managers at fintechs');
+  await connectLinkedIn(page);
+  await ask(page, '/linkedin 10 product managers at Stripe');
   await shot(page, 'l2-people');
   await page.getByTestId('outreach-choose').click();
   await expect(page.getByText('Sent once they accept')).toBeVisible();
   await shot(page, 'l3-groups');
   const says = page.getByTestId('outreach-say');
   const n = await says.count();
-  for (let i = 0; i < n; i++) await says.nth(i).fill('Ask how they got into product at a fintech');
+  for (let i = 0; i < n; i++) await says.nth(i).fill('Ask how they got into product at Stripe');
   await page.getByTestId('outreach-write').click();
   for (let i = 0; i < n; i++) {
     await expect(page.getByTestId('outreach-letter')).toBeVisible({ timeout: 20_000 });
