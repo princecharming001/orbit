@@ -124,3 +124,18 @@ builds before people were kept in memory and the first two after. CI reports the
 The multi-second freeze came from ranking the whole network, and landed on whichever page was open when it ran. It now
 runs in short steps. Not better: opening Orbit takes as long as before, Drafts goes still later with 5,000 people (the
 same work is spread out), and People still freezes, for 0.2 to 0.5 seconds.
+
+The map's opening with 300 people, one machine at rest, three builds side by side: before this work, the first release of
+it, and after the fix that followed. An opening is late to a frame when the slowest twentieth of its frames took over
+24 ms.
+
+| | Before | First release | Now |
+| --- | --- | --- | --- |
+| Its people are ready after | 690 ms | 886 ms | 606 ms |
+| Openings late to a frame | 4 of 30 | 14 of 30 | 2 of 24 |
+
+Two things held it back. Long work done in stretches went on with `scheduler.yield`, which comes before the answers of
+the database the map was waiting for; it now goes on behind them (`engine/breathe.ts`). And React holds back whatever
+follows a Suspense placeholder until 300 ms after the placeholder was drawn, so the first page of every opening sat
+ready and unseen: the app's pages now come through `lib/soon.tsx` and show the moment their code is here. Use `soon`,
+not `lazy`, for a page or a part of the shell.

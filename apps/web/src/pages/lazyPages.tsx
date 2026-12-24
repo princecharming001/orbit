@@ -1,8 +1,10 @@
-import { lazy, useEffect } from 'react';
+import { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { PageOffline } from '../components/ErrorBoundary';
 import { holdOpen, idle } from '../lib/afterOpen';
+import { soon } from '../lib/soon';
 import { isOffline, useOnline, whenOnline } from '../state/useOnline';
-import { Skeleton, SkeletonCards, SkeletonRows } from '../ui';
+import { Skeleton, SkeletonCards, SkeletonRows, Spinner } from '../ui';
 
 /**
  * The app's pages, each loaded the first time it is shown, so opening Orbit downloads only the shell and the chat.
@@ -31,27 +33,29 @@ const load = {
   AuthApp: whenOnline(() => import('./AuthApp').then((m) => ({ default: m.AuthApp })), 'AuthApp'),
   AuthDone: whenOnline(() => import('./AuthDone').then((m) => ({ default: m.AuthDone })), 'AuthDone'),
 };
-export const Landing = lazy(load.Landing);
+/** What shows in a page's place until its code is here: the outline of the page the address asks for. */
+const PageComing = () => <PageLoading path={useLocation().pathname} />;
+export const Landing = soon(load.Landing, PageComing);
 /** Start the landing page's download without drawing it (main.tsx does, beside the page starting). */
 export const loadLanding = load.Landing;
-export const LogInPage = lazy(load.LogInPage);
-export const RemoveMePage = lazy(load.RemoveMePage);
-export const Onboarding = lazy(load.Onboarding);
-export const MapPage = lazy(load.MapPage);
-export const SettingsPage = lazy(load.SettingsPage);
-export const PersonPage = lazy(load.PersonPage);
-export const People = lazy(load.People);
-export const InboxPage = lazy(load.InboxPage);
-export const ChatsPage = lazy(load.ChatsPage);
-export const Discover = lazy(load.Discover);
-export const CompanyPage = lazy(load.CompanyPage);
-export const FriendsPage = lazy(load.FriendsPage);
-export const SendManyPage = lazy(load.SendManyPage);
-export const NotesNew = lazy(load.NotesNew);
-export const RolesPage = lazy(load.RolesPage);
-export const CommentsPage = lazy(load.CommentsPage);
-export const AuthApp = lazy(load.AuthApp);
-export const AuthDone = lazy(load.AuthDone);
+export const LogInPage = soon(load.LogInPage, PageComing);
+export const RemoveMePage = soon(load.RemoveMePage, PageComing);
+export const Onboarding = soon(load.Onboarding, PageComing);
+export const MapPage = soon(load.MapPage, PageComing);
+export const SettingsPage = soon(load.SettingsPage, PageComing);
+export const PersonPage = soon(load.PersonPage, PageComing);
+export const People = soon(load.People, PageComing);
+export const InboxPage = soon(load.InboxPage, PageComing);
+export const ChatsPage = soon(load.ChatsPage, PageComing);
+export const Discover = soon(load.Discover, PageComing);
+export const CompanyPage = soon(load.CompanyPage, PageComing);
+export const FriendsPage = soon(load.FriendsPage, PageComing);
+export const SendManyPage = soon(load.SendManyPage, PageComing);
+export const NotesNew = soon(load.NotesNew, PageComing);
+export const RolesPage = soon(load.RolesPage, PageComing);
+export const CommentsPage = soon(load.CommentsPage, PageComing);
+export const AuthApp = soon(load.AuthApp, PageComing);
+export const AuthDone = soon(load.AuthDone, PageComing);
 
 /**
  * The signed-in app (components/AppShellRoot.tsx): the shell with the chat engine behind it, the chat at "/" and the
@@ -59,9 +63,17 @@ export const AuthDone = lazy(load.AuthDone);
  * start-up that finds a student already signed in, main.tsx), never with the landing page.
  */
 export const loadApp = whenOnline(() => import('../components/AppShellRoot'), 'AppShellRoot');
-export const AppShellRoot = lazy(() => loadApp().then((m) => ({ default: m.AppShellRoot })));
-export const ChatWithPanel = lazy(() => loadApp().then((m) => ({ default: m.ChatWithPanel })));
-export const AccountSync = lazy(() => loadApp().then((m) => ({ default: m.AccountSync })));
+/** The app's code is downloaded after the landing page's: meanwhile the page's own background, never a blank screen. */
+function AppLoading() {
+  return (
+    <div className="h-full bg-page flex items-center justify-center" data-testid="app-loading">
+      <Spinner />
+    </div>
+  );
+}
+export const AppShellRoot = soon(() => loadApp().then((m) => ({ default: m.AppShellRoot })), AppLoading);
+export const ChatWithPanel = soon(() => loadApp().then((m) => ({ default: m.ChatWithPanel })), PageComing);
+export const AccountSync = soon(() => loadApp().then((m) => ({ default: m.AccountSync })));
 
 let preloaded = false;
 /**

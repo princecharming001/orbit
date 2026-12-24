@@ -23,17 +23,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import {
-  lazy,
-  type ReactNode,
-  Suspense,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
@@ -50,7 +40,8 @@ import { isServerUser } from '../integrations/orbitApi';
 import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
 import { arrives } from '../lib/arrives';
 import { markOpening } from '../lib/openMarks';
-import { PageLoading, preloadPages, preloadPointedAt } from '../pages/lazyPages';
+import { soon } from '../lib/soon';
+import { preloadPages, preloadPointedAt } from '../pages/lazyPages';
 import { useSession } from '../state/session';
 import { keepScroll, scrollOf } from '../state/viewState';
 import { Avatar, calendarDaysBetween, cx, Skeleton, useToast } from '../ui';
@@ -108,23 +99,23 @@ const SIDEBAR_KEY = 'orbit:sidebar';
 
 // opened from the search ("Add a person") and from nowhere else in the shell, so its code waits until it is asked for
 const loadAdd = arrives(() => import('./AddPerson'), 'AddPerson');
-const AddPersonDialog = lazy(() => loadAdd().then((m) => ({ default: m.AddPersonDialog })));
+const AddPersonDialog = soon(() => loadAdd().then((m) => ({ default: m.AddPersonDialog })));
 
 // Not on the first page, so not in its download: the search (fetched once the page is up, so it is there when it is
 // pressed), what opens over a page, and the quiet work behind it all
 const loadPalette = arrives(() => import('./CommandPalette'), 'CommandPalette');
-const CommandPalette = lazy(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const CommandPalette = soon(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const loadHosts = arrives(() => import('./ShellHosts'), 'ShellHosts');
-const ShellHosts = lazy(loadHosts);
+const ShellHosts = soon(loadHosts);
 const loadWatchers = arrives(() => import('./ShellWatchers'), 'ShellWatchers');
-const ShellWatchers = lazy(loadWatchers);
+const ShellWatchers = soon(loadWatchers);
 const loadActivity = arrives(() => import('./ActivityLine'), 'ActivityLine');
 const loadStarted = arrives(() => import('./tour/GetStarted'), 'GetStarted');
 const loadMedal = arrives(() => import('./MedalDot'), 'MedalDot');
 const loadFoot = () => Promise.all([loadActivity(), loadStarted(), loadMedal()]);
-const ActivityLine = lazy(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
-const GetStarted = lazy(() => loadStarted().then((m) => ({ default: m.GetStarted })));
-const MedalDot = lazy(loadMedal);
+const ActivityLine = soon(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
+const GetStarted = soon(() => loadStarted().then((m) => ({ default: m.GetStarted })));
+const MedalDot = soon(loadMedal);
 
 /** The address asks for a card over the page (Prep): what draws it cannot wait for an idle moment. */
 const asksForCard = () => typeof window !== 'undefined' && /[?&]prep=/.test(window.location.search);
@@ -472,11 +463,7 @@ export function AppShell() {
       {pending}
     </span>
   );
-  const medalDot = foot && (
-    <Suspense fallback={null}>
-      <MedalDot expanded={expanded} />
-    </Suspense>
-  );
+  const medalDot = foot && <MedalDot expanded={expanded} />;
   const chatsBadge = chatsToday > 0 && (
     <span
       className={cx(
@@ -550,16 +537,8 @@ export function AppShell() {
       >
         Skip to content
       </button>
-      {hosts && (
-        <Suspense fallback={null}>
-          <ShellHosts shortcut={searchShortcut()} />
-        </Suspense>
-      )}
-      {watching && (
-        <Suspense fallback={null}>
-          <ShellWatchers onStarted={onStarted} />
-        </Suspense>
-      )}
+      {hosts && <ShellHosts shortcut={searchShortcut()} />}
+      {watching && <ShellWatchers onStarted={onStarted} />}
       <aside
         className={cx(
           'shrink-0 hidden md:flex flex-col h-full border-r border-line bg-canvas transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]',
@@ -629,11 +608,9 @@ export function AppShell() {
         <div className={cx('mt-auto pb-3 pt-2 flex flex-col gap-0.5', !expanded && 'items-center')}>
           {/* what Orbit is doing, in one quiet line above the account row (plan 23 §4.7) */}
           {/* plan 40: where the first import stands, and the checklist behind it */}
-          <Suspense fallback={null}>{foot && <GetStarted compact={!expanded} />}</Suspense>
+          {foot && <GetStarted compact={!expanded} />}
           <ReadinessChip compact={!expanded} className={expanded ? 'mb-0.5' : undefined} />
-          <Suspense fallback={null}>
-            {settled && <ActivityLine compact={!expanded} className={expanded ? 'mb-1' : undefined} />}
-          </Suspense>
+          {settled && <ActivityLine compact={!expanded} className={expanded ? 'mb-1' : undefined} />}
           {railLink('/settings', 'Settings', Settings, medalDot)}
           {user && <AccountMenu user={user} gmail={gmail} expanded={expanded} />}
         </div>
@@ -732,11 +709,9 @@ export function AppShell() {
                 fillsScreen && 'lg:h-full lg:flex lg:flex-col',
               )}
             >
-              <Suspense fallback={<PageLoading path={pathname} />}>
-                <ErrorBoundary resetKey={pathname}>
-                  <Outlet />
-                </ErrorBoundary>
-              </Suspense>
+              <ErrorBoundary resetKey={pathname}>
+                <Outlet />
+              </ErrorBoundary>
             </div>
           )}
         </main>
@@ -761,9 +736,7 @@ export function AppShell() {
                 </button>
               </div>
               <ReadinessChip className="px-0.5" />
-              <Suspense fallback={null}>
-                <ActivityLine below className="px-0.5 pb-1" />
-              </Suspense>
+              <ActivityLine below className="px-0.5 pb-1" />
               {/* a word on every row, 44 px tall: a page is one tap from here */}
               {phoneMore.map(({ to, label, icon: Icon }) => (
                 <NavLink
@@ -850,20 +823,14 @@ export function AppShell() {
       </div>
       {/* mounted only while open: its live query reads every person and would re-run on every write */}
       {palette && (
-        <Suspense fallback={null}>
-          <CommandPalette
-            open
-            onClose={() => setPalette(false)}
-            account={hasFriends}
-            onAddPerson={() => setAdding(true)}
-          />
-        </Suspense>
+        <CommandPalette
+          open
+          onClose={() => setPalette(false)}
+          account={hasFriends}
+          onAddPerson={() => setAdding(true)}
+        />
       )}
-      {adding && (
-        <Suspense fallback={null}>
-          <AddPersonDialog onClose={() => setAdding(false)} />
-        </Suspense>
-      )}
+      {adding && <AddPersonDialog onClose={() => setAdding(false)} />}
     </div>
   );
 }

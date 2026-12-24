@@ -15,10 +15,18 @@ const channel = typeof MessageChannel === 'undefined' ? undefined : new MessageC
 const waiting: (() => void)[] = [];
 if (channel) channel.port1.onmessage = () => waiting.shift()?.();
 
-/** Lets the browser do what is waiting (a click, a frame), then carries on. */
+/**
+ * Lets the browser do everything that is waiting (a click, a frame, an answer from the database), then carries on. Not
+ * `scheduler.yield`: that puts the rest of the work ahead of whatever else waits, and the map stood still behind it for
+ * the rows it had asked for.
+ */
 export function nextTask(): Promise<void> {
-  const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
-  if (s?.yield) return s.yield();
+  const s = (
+    globalThis as {
+      scheduler?: { postTask?: (fn: () => void, o: { priority: 'background' }) => Promise<void> };
+    }
+  ).scheduler;
+  if (s?.postTask) return s.postTask(() => undefined, { priority: 'background' });
   return new Promise((resolve) => {
     if (!channel) {
       setTimeout(resolve, 0);

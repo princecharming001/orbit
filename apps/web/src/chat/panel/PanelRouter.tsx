@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { lazy, Suspense, useMemo } from 'react';
+import { useMemo } from 'react';
 import {
   createPath,
   UNSAFE_LocationContext as LocationContext,
@@ -13,6 +13,7 @@ import {
 } from 'react-router-dom';
 import { InPanel } from '../../components/BackLink';
 import { LegacyRedirect } from '../../legacyRoutes';
+import { soon } from '../../lib/soon';
 import {
   ChatsPage,
   CompanyPage,
@@ -31,7 +32,10 @@ import { whenOnline } from '../../state/useOnline';
 import { panelAnchorHref } from './routes';
 
 /** A card button's result (plan 42), drawn as the chat's own card. */
-const ResultPanel = lazy(whenOnline(() => import('./ResultPanel')));
+const ResultPanel = soon(
+  whenOnline(() => import('./ResultPanel')),
+  PageLoading,
+);
 
 /**
  * Runs the app's own pages inside the side panel. The panel is not a second router: it is a small navigation scope
@@ -102,26 +106,24 @@ export function PanelRouter({
 /** The pages the panel can show: the same ones the app routes to. */
 export function PanelRoutes() {
   return (
-    <Suspense fallback={<PageLoading />}>
-      <Routes>
-        <Route path="/today" element={<LegacyRedirect />} />
-        <Route path="/pipeline" element={<LegacyRedirect />} />
-        <Route path="/people" element={<People />} />
-        <Route path="/people/:id" element={<PersonPage />} />
-        <Route path="/companies/:id" element={<CompanyPage />} />
-        <Route path="/map" element={<MapPage />} />
-        <Route path="/discover" element={<Discover />} />
-        <Route path="/roles" element={<RolesPage />} />
-        <Route path="/inbox" element={<InboxPage />} />
-        <Route path="/chats" element={<ChatsPage />} />
-        <Route path="/friends" element={<FriendsPage />} />
-        <Route path="/drafts" element={<Navigate to="/inbox" replace />} />
-        <Route path="/notes/new" element={<NotesNew />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="/settings/:section" element={<SettingsPage />} />
-        <Route path="/result/:id" element={<ResultPanel />} />
-        <Route path="*" element={<Navigate to="/people" replace />} />
-      </Routes>
-    </Suspense>
+    <Routes>
+      <Route path="/today" element={<LegacyRedirect />} />
+      <Route path="/pipeline" element={<LegacyRedirect />} />
+      <Route path="/people" element={<People />} />
+      <Route path="/people/:id" element={<PersonPage />} />
+      <Route path="/companies/:id" element={<CompanyPage />} />
+      <Route path="/map" element={<MapPage />} />
+      <Route path="/discover" element={<Discover />} />
+      <Route path="/roles" element={<RolesPage />} />
+      <Route path="/inbox" element={<InboxPage />} />
+      <Route path="/chats" element={<ChatsPage />} />
+      <Route path="/friends" element={<FriendsPage />} />
+      <Route path="/drafts" element={<Navigate to="/inbox" replace />} />
+      <Route path="/notes/new" element={<NotesNew />} />
+      <Route path="/settings" element={<SettingsPage />} />
+      <Route path="/settings/:section" element={<SettingsPage />} />
+      <Route path="/result/:id" element={<ResultPanel />} />
+      <Route path="*" element={<Navigate to="/people" replace />} />
+    </Routes>
   );
 }

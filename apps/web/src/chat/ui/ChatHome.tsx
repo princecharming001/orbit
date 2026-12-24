@@ -1,15 +1,5 @@
 import { ArrowDown, CircleDashed } from 'lucide-react';
-import {
-  type CSSProperties,
-  lazy,
-  type ReactNode,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NextChatLine } from '../../components/NextChatLine';
 import {
@@ -25,6 +15,7 @@ import { isAccountMode } from '../../integrations/orbitApi';
 import { subscribePrefs } from '../../integrations/prefs';
 import { afterOpen } from '../../lib/afterOpen';
 import { arrives } from '../../lib/arrives';
+import { soon } from '../../lib/soon';
 import { useSession } from '../../state/session';
 import { cx, useToast } from '../../ui';
 import { chipRows, homeChips } from '../agent/chipList';
@@ -39,11 +30,11 @@ import { lastAsk, useThreadScroll } from './useThreadScroll';
 // the thread carries every card the chat can show, and a new chat shows none of them: it is downloaded once the home is
 // up (or at once when a chat opens on one), with the plan for a pasted job and the phone's status line
 const loadThread = arrives(() => import('./Thread'), 'Thread');
-const Thread = lazy(() => loadThread().then((m) => ({ default: m.Thread })));
+const Thread = soon(() => loadThread().then((m) => ({ default: m.Thread })));
 const loadPlan = arrives(() => import('../../components/CurrentJobPlan'), 'CurrentJobPlan');
-const CurrentJobPlan = lazy(() => loadPlan().then((m) => ({ default: m.CurrentJobPlan })));
+const CurrentJobPlan = soon(() => loadPlan().then((m) => ({ default: m.CurrentJobPlan })));
 const loadActivity = arrives(() => import('../../components/ActivityLine'), 'ActivityLine');
-const ActivityLine = lazy(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
+const ActivityLine = soon(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
 
 export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
 export const TEMPORARY_LINE =
@@ -277,17 +268,13 @@ export function ChatHome() {
           {!thread.temporary && <NextChatLine />}
           {/* plan 23 §4.1: the job pasted while setting up, planned once the network is in */}
           {!thread.temporary && idleParts && user && (
-            <Suspense fallback={null}>
-              <CurrentJobPlan networkIn={status.ready && !status.empty && linkedin} />
-            </Suspense>
+            <CurrentJobPlan networkIn={status.ready && !status.empty && linkedin} />
           )}
           {/* plan 40: while the first import runs, what is still coming in, one tap from the checklist */}
           {!thread.temporary && <ReadinessBanner className="mb-4" />}
           {/* on a phone the status line has no sidebar: it sits here, quietly (plan 23 §4.7) */}
           <div className="md:hidden flex justify-center -mt-2 mb-3">
-            <Suspense fallback={null}>
-              {idleParts && <ActivityLine below className="max-w-[320px]" />}
-            </Suspense>
+            {idleParts && <ActivityLine below className="max-w-[320px]" />}
           </div>
           {composer('home')}
           {footer}
@@ -429,14 +416,12 @@ function Conversation({
           }
           data-testid="thread-column"
         >
-          <Suspense fallback={null}>
-            <Thread
-              turns={thread.turns}
-              actions={actions}
-              running={thread.running}
-              conversation={conversation}
-            />
-          </Suspense>
+          <Thread
+            turns={thread.turns}
+            actions={actions}
+            running={thread.running}
+            conversation={conversation}
+          />
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 px-4 sm:px-6 pb-3 sm:pb-5 pt-6 bg-gradient-to-t from-page via-page/95 via-60% to-transparent pointer-events-none">
