@@ -422,7 +422,7 @@ export function CompactResults({
           ) : null;
           const way = asides?.[r.key] ? (
             <span
-              className="block truncate text-[13px] text-ink-3"
+              className={cx('block truncate text-[13px] text-ink-3', !under && 'pl-7')}
               title={asides[r.key]}
               data-testid="find-aside"
             >
