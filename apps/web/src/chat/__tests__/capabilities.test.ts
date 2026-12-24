@@ -85,8 +85,9 @@ describe('registry coverage', () => {
     // plan 43's social_status and check_social_paths are gone again
     // plan 44: find_roles; then show_conversation (what someone said, as a thread)
     // then draft_to_matching: a request for drafts to people who fit a description, answered in one call
-    expect(names.length).toBe(114);
-    expect(names.length).toBeLessThanOrEqual(114);
+    // then outreach (plan 47): what /email and /linkedin run; the model is never offered it
+    expect(names.length).toBe(115);
+    expect(names.length).toBeLessThanOrEqual(115);
     for (const gone of [
       'set_autopilot_mode',
       'autopilot_status',

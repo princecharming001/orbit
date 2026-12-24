@@ -101,7 +101,7 @@ function ReplyRow({ p, tab, view, said }: { p: Person; tab: Tab; view: OutreachV
   const s = view.standing.get(p.id);
   const line =
     tab === 'replied'
-      ? said?.snippet
+      ? said?.bodyText.replace(/\s+/g, ' ').trim()
       : tab === 'notSent' && s === 'no_address'
         ? 'No address found'
         : tab === 'notSent' && s === 'accepted'
