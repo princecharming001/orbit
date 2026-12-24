@@ -10,7 +10,6 @@ import { parsePick, resolutionOf, routedText } from '../clarify';
 import { parseSlash } from '../commands';
 import { offeredTools } from '../offered';
 import type {
-  ChatAction,
   ChatConversation,
   ChatEngine,
   ChatMessage,
@@ -40,6 +39,7 @@ import { threadContextFor } from './routerThread';
 import { isStrayKey, STRAY_KEY_LINE } from './smallTalk';
 import { ChatStore, conversationNonce, toolResultsOf } from './store';
 import { nothingSaved, SAVES_FROM_CHAT } from './temporary';
+import { chatThreads } from './threads';
 
 export { chatMode, chatModeNote } from './mode';
 export { ChatStore } from './store';
@@ -447,24 +447,7 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
   };
 
   const engine: ChatEngine = {
-    mode: () => chatMode(),
-    modeNote: () => chatModeNote(),
-
-    startConversation: ({ temporary }) =>
-      store.createConversation({ userId: getUser().id, model: MODEL, temporary, now: clock() }),
-    listConversations: () => store.listConversations(getUser().id),
-    async loadConversation(id) {
-      const conversation = await store.getConversation(id);
-      if (!conversation) throw new Error('This chat no longer exists.');
-      const [messages, actions]: [ChatMessage[], ChatAction[]] = await Promise.all([
-        store.messages(id),
-        store.actions(id),
-      ]);
-      return { conversation, messages, actions };
-    },
-    renameConversation: (id, title) => store.renameConversation(id, title),
-    archiveConversation: (id) => store.archiveConversation(id, clock()),
-    pinConversation: (id, pinned) => store.pinConversation(id, pinned, clock()),
+    ...chatThreads(store, getUser, clock),
 
     async send(conversationId, text, onEvent, signal) {
       const conversation = await conversationFor(conversationId, onEvent);

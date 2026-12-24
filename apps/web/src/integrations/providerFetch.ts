@@ -617,12 +617,3 @@ export function ownClientOptions(
   if (cfg.provider === 'anthropic') return { apiKey: cfg.key, ...(base ? { fetch: base } : {}) };
   return { apiKey: 'own-provider-key', fetch: providerFetch(cfg, base) };
 }
-
-/** What the chat calls the AI on this key: "Claude", "OpenAI", "Gemini" or "your AI". */
-export function providerLabel(cfg: OwnAiKey | undefined): { name: string; maker: string } {
-  if (!cfg) return { name: 'Claude', maker: 'Anthropic' };
-  const p = PROVIDERS[cfg.provider];
-  return cfg.provider === 'compatible'
-    ? { name: 'your AI', maker: 'your AI provider' }
-    : { name: p.name, maker: p.maker };
-}

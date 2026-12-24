@@ -73,6 +73,7 @@ import {
 } from '../engine/friends';
 import { instant, liveValue, saveLatest } from '../engine/instant';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
+import { keepAnswer, lastAnswer, readLastAnswer } from '../lib/lastAnswer';
 import { useSession } from '../state/session';
 import { useLive } from '../state/useLive';
 import { useViewState } from '../state/viewState';
@@ -146,6 +147,21 @@ const answerRequest = (id: string) => {
   return () => answered.set((was) => new Set([...was].filter((x) => x !== id)));
 };
 
+type Suggested = {
+  onOrbit: FriendSuggestion[];
+  toInvite: InviteSuggestion[];
+  moreOnOrbit?: boolean;
+  moreToInvite?: boolean;
+};
+/** What the tab last showed: it opens with this, and the server's answers replace it as they come. */
+type LastFriends = {
+  pending: FriendInvite[];
+  preview?: { mode: FriendShareMode; domains: string[]; total: number };
+  suggested?: Suggested;
+  groups?: SchoolGroup[];
+  link?: string;
+};
+
 export function FriendsPage() {
   const { user, settings } = useSession();
   const toast = useToast();
@@ -154,13 +170,15 @@ export function FriendsPage() {
   const { code } = useParams();
   const codeProblem = inviteCodeProblem(code);
   const [codeError, setCodeError] = useState<string>();
-  const [loaded, setLoaded] = useState(false);
-  const [invites, setPending] = useState<FriendInvite[]>([]);
+  const lastKey = `friends:${user?.id ?? ''}`;
+  const [last] = useState(() => lastAnswer<LastFriends>(lastKey));
+  const [loaded, setLoaded] = useState(!!last);
+  const [invites, setPending] = useState<FriendInvite[]>(last?.pending ?? []);
   const gone = useLive(answered);
   const pending = useMemo(() => invites.filter((i) => !gone.has(i.id)), [invites, gone]);
   // what the student shares by default: the mode and the count, never the rows (a friend's own view is read when
   // "See what Ana sees" opens)
-  const [preview, setPreview] = useState<{ mode: FriendShareMode; domains: string[]; total: number }>();
+  const [preview, setPreview] = useState(last?.preview);
   const [asking, setAsking] = useState<{ friend: Friend; target?: string }>();
   const [seeing, setSeeing] = useState<Friend>();
   const userId = user?.id ?? '';
@@ -192,12 +210,7 @@ export function FriendsPage() {
     [asks, userId],
   );
   // finding friends (plan 37 follow-up)
-  const [suggested, setSuggested] = useState<{
-    onOrbit: FriendSuggestion[];
-    toInvite: InviteSuggestion[];
-    moreOnOrbit?: boolean;
-    moreToInvite?: boolean;
-  }>();
+  const [suggested, setSuggested] = useState(last?.suggested);
   const [tiles, setTiles] = useState<Record<string, TileState>>({});
   // the search and what it found are kept while the student is away (state/viewState)
   const [query, setQuery] = useViewState(`friends:q:${user?.id ?? ''}`, '');
@@ -205,9 +218,9 @@ export function FriendsPage() {
     `friends:found:${user?.id ?? ''}`,
     undefined,
   );
-  const [link, setLink] = useState<string>();
+  const [link, setLink] = useState(last?.link);
   // school groups: the cards, the one being joined (the sheet), the one opened (its members), and why a join failed
-  const [groups, setGroups] = useState<SchoolGroup[]>();
+  const [groups, setGroups] = useState(last?.groups);
   const [joining, setJoining] = useState<SchoolGroup>();
   const [openGroup, setOpenGroup] = useState<SchoolGroupSlug>();
   const [groupProblems, setGroupProblems] = useState<Partial<Record<SchoolGroupSlug, GroupProblem>>>({});
@@ -228,11 +241,38 @@ export function FriendsPage() {
   const mode: FriendShareMode = preview?.mode ?? settings?.friendShareMode ?? 'all';
   const domains = preview?.domains ?? settings?.friendShareDomains ?? [];
 
+  // the first opening of this visit: what the tab showed last time, wherever the server has not answered yet
+  const heard = useRef(false);
+  useEffect(() => {
+    if (last || !userId || !available) return;
+    let live = true;
+    void readLastAnswer<LastFriends>(lastKey).then((l) => {
+      if (!live || !l) return;
+      if (!heard.current) {
+        setPending(l.pending);
+        setLoaded(true);
+      }
+      setPreview((now) => now ?? l.preview);
+      setSuggested((now) => now ?? l.suggested);
+      setGroups((now) => now ?? l.groups);
+      setLink((now) => now ?? l.link);
+    });
+    return () => {
+      live = false;
+    };
+  }, [lastKey, available]);
+  useEffect(() => {
+    if (heard.current && userId)
+      keepAnswer<LastFriends>(lastKey, { pending, preview, suggested, groups, link });
+  }, [lastKey, pending, preview, suggested, groups, link]);
+
   const refresh = async () => {
     if (!user || !available) return;
     const [f, p] = await Promise.all([listFriends(user), previewShares(user, undefined, { limit: 0 })]);
-    if (f.ok) setPending(f.value.pending);
-    else if (f.reason !== 'network') toast.push({ text: f.message, tone: 'bad' });
+    if (f.ok) {
+      heard.current = true;
+      setPending(f.value.pending);
+    } else if (f.reason !== 'network') toast.push({ text: f.message, tone: 'bad' });
     if (p.ok) setPreview({ mode: p.value.mode, domains: p.value.companyDomains, total: p.value.total });
     await listAsks(user);
     setLoaded(true);
@@ -246,11 +286,12 @@ export function FriendsPage() {
     let live = true;
     void suggestFriends(user).then((r) => {
       if (!live) return;
-      setSuggested(r.ok ? r.value : { onOrbit: [], toInvite: [] });
+      // a list that could not be read leaves the one from last time standing
+      setSuggested((now) => (r.ok ? r.value : (now ?? { onOrbit: [], toInvite: [] })));
     });
     void inviteLink(user).then((r) => live && r.ok && setLink(r.value.link));
     // the school groups; a list that cannot be read leaves the section out, the rest of the tab works without it
-    void listGroups(user).then((r) => live && setGroups(r.ok ? r.value : []));
+    void listGroups(user).then((r) => live && setGroups((now) => (r.ok ? r.value : (now ?? []))));
     return () => {
       live = false;
     };

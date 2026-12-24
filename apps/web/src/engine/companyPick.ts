@@ -7,7 +7,6 @@
  */
 import { normalizeCompany, type User } from '@orbit/core';
 import { db } from '../db/schema';
-import { mockCompanyByName } from '../integrations/connectorsMock';
 import {
   type CompanyOption,
   linkedInCompanyOptions,
@@ -52,6 +51,7 @@ export function companyOptions(user: Pick<User, 'id'>, name: string): Promise<Op
       for (const o of orgs) {
         const n = normalizeCompany(o.name);
         if (!n.split(' ').includes(norm.split(' ')[0] ?? '')) continue;
+        const { mockCompanyByName } = await import('../integrations/connectorsMock');
         const c = await mockCompanyByName(o.name);
         options.push({
           id: c?.id ?? `mock_company_${o.linkedinSlug ?? o.id}`,

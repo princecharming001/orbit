@@ -28,7 +28,7 @@ import {
   type Suggestion,
 } from '@orbit/core';
 import { db } from '../db/schema';
-import { isMessageSuggestion } from './brief';
+import { isMessageSuggestion } from './cardWords';
 import { notVolunteeredAmong } from './coldPitch';
 import { draftLists, startedDrafts, todayCards } from './today';
 

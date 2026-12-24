@@ -9,6 +9,7 @@
  * ends it.
  */
 import { useSyncExternalStore } from 'react';
+import { isKept } from '../keepFiles';
 
 const FAILURES_BEFORE_CHECK = 2;
 const RECHECK_MS = 8_000;
@@ -150,10 +151,15 @@ export function onceOnline(fn: () => void): () => void {
  * A download that needs the network, such as a page's code the first time the page is opened. With no connection it
  * is not started: it waits for the connection and starts then. The browser remembers a failed download of a page's
  * code for as long as the tab is open, so one tried offline could not succeed later without a reload; waiting is what
- * lets the page open by itself when the student is back online.
+ * lets the page open by itself when the student is back online. `part` names the file it is in: one kept on this
+ * device is opened at once.
  */
-export function whenOnline<T>(load: () => Promise<T>): () => Promise<T> {
-  return () => (isOffline() ? new Promise<void>((resolve) => onceOnline(resolve)).then(load) : load());
+export function whenOnline<T>(load: () => Promise<T>, part?: string): () => Promise<T> {
+  const wait = () => new Promise<void>((resolve) => onceOnline(resolve)).then(load);
+  return () => {
+    if (!isOffline()) return load();
+    return part ? isKept(part).then((kept) => (kept ? load() : wait())) : wait();
+  };
 }
 
 /** Called on every change between online and offline. Returns an unsubscribe. */

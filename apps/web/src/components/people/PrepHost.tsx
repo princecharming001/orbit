@@ -56,7 +56,12 @@ export function PrepHost() {
       personId={personId}
       step={stepFromAddress(new URLSearchParams(loc.search).get('step'))}
       // the card is part of the address, but turning cards is not a new page: Back still closes the deck once
-      onStep={(kind) => nav(to(withPrep(loc.search, personId, kind)), { replace: true, state: loc.state })}
+      onStep={(kind) => {
+        // Back pressed as the deck was still opening: the entry it would write to is gone, and it must not come back
+        const entry = (window.history.state as { key?: string } | null)?.key;
+        if (entry && entry !== loc.key && !prepPersonFromAddress(window.location.search)) return;
+        nav(to(withPrep(loc.search, personId, kind)), { replace: true, state: loc.state });
+      }}
       onClose={() => {
         // the entry was added to open the deck: closing it is going back to the page as it was
         if ((loc.state as PrepState | null)?.prepHere) return nav(-1);

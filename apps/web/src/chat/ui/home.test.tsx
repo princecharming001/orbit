@@ -15,6 +15,8 @@ import { fixturePerson } from '../testing/fixtures';
 import { ChatHome } from './ChatHome';
 import { homeStatusLine, readHomeStatus, resetHomeStatusCache } from './homeStatus';
 import { resetThread, threadActions } from './threadStore';
+// the app downloads this after the first page; here it is there from the start
+import './Thread';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

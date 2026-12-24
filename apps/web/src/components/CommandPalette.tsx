@@ -9,8 +9,8 @@ import { taglineOf } from '../engine/tagline';
 import { useSession } from '../state/session';
 import { Avatar, cx, Modal } from '../ui';
 import { matchActions, type PaletteAction, paletteActions } from './commandActions';
-import { openMorningBrief } from './MorningBrief';
-import { startTour } from './tour/Tour';
+import { openMorningBrief } from './morningAsk';
+import { startTour } from './tour/startTour';
 
 /** In an empty box, the people nearest to you come after the pages, so the pages are never pushed out of sight. */
 const IDLE_PEOPLE = 3;

@@ -54,7 +54,7 @@ import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
-import { DEMO_USER_ID } from '../engine/demo';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
 import { instant } from '../engine/instant';
 import {

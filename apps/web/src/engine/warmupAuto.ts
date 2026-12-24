@@ -39,7 +39,7 @@ import {
 import { notify } from '../db/repo';
 import { db } from '../db/schema';
 import { callBehind } from '../integrations/behind';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isAccountMode, isServerUser, isSignedIn } from '../integrations/orbitApi';
 import {
   draftMessage,

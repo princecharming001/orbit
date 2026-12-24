@@ -36,14 +36,9 @@ import { DraftEditor } from './DraftEditor';
 import { PersonNameLink } from './MergePair';
 import { type MorningLine, publishMorningLine } from './MorningDock';
 import { EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
+import { onOpenMorningBrief } from './morningAsk';
 import { useOpenPrep } from './people/PrepHost';
 import { useStartWarmUp } from './StartWarmUp';
-
-/** Anything can open the debrief again (Settings, the command palette): `openMorningBrief()`. */
-export const MORNING_EVENT = 'orbit:morning-brief';
-export function openMorningBrief(): void {
-  window.dispatchEvent(new Event(MORNING_EVENT));
-}
 
 /** The people slide shows this many to reach out to. */
 export const MORNING_PEOPLE = 2;
@@ -234,8 +229,7 @@ export function MorningBrief() {
         setMode('open');
       } else void open();
     };
-    window.addEventListener(MORNING_EVENT, onAsk);
-    return () => window.removeEventListener(MORNING_EVENT, onAsk);
+    return onOpenMorningBrief(onAsk);
   }, [open, mode, brief]);
 
   const slides: Slide[] = brief ? slidesOf(brief) : [];

@@ -26,8 +26,6 @@ export interface Approving {
   /** the time they picked (Schedule send) */
   sendAt?: string;
   write?: DraftWrite;
-  /** they chose, on this press, to go past the safe daily amount */
-  pastSafe?: boolean;
   /** their first name, for what is said when it does not go */
   who: string;
   /** what the draft was before, to put back when the server refuses */

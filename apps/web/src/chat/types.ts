@@ -311,6 +311,8 @@ export interface ChipSpec {
 }
 
 export interface ChatEngine {
+  /** the part that answers is downloaded later (chat/lazyEngine.ts): fetch it now, before it is asked for */
+  load?(): Promise<unknown>;
   /** 'llm' when a Claude key is set and the chat feature is on; 'router' otherwise */
   mode(): 'llm' | 'router';
   /** why the mode is 'router', in one plain sentence, with the settings route to fix it */

@@ -17,9 +17,9 @@ import type { ChatStage, CoffeeChat, StageEvent, User } from '@orbit/core';
 import { AWAITING_FIRST_REPLY, kindAllowedInStage, sentForChat } from '@orbit/core';
 import { recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
-import { DEMO_USER_ID } from './demo';
+import { DEMO_USER_ID } from './demoUser';
 import { retireSuggestions } from './stages';
 
 export const REPLY_REPAIR_VERSION = '2026-10-22-replies';

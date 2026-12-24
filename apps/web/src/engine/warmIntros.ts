@@ -21,7 +21,7 @@ import {
   storedConnector,
 } from '@orbit/core';
 import { db } from '../db/schema';
-import { mockVillagePaths, usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { readPrefs, writePrefs } from '../integrations/prefs';
 import { type VillagePath, villageConfigured, villageLookup } from '../integrations/village';
 import { tieScoreOf, type WarmPool } from './graph';
@@ -242,6 +242,7 @@ async function allWarmIntros(
   const limit = opts.limit;
   try {
     if (usesMockConnectors(user.id)) {
+      const { mockVillagePaths } = await import('../integrations/connectorsMock');
       const paths = await mockVillagePaths(
         user.id,
         target.person ? { personId: target.person.id } : { company: target.company },

@@ -15,11 +15,7 @@ import {
   roleFromHeadline,
 } from '@orbit/core';
 import { db } from '../db/schema';
-import {
-  mockLinkedInFoundAt,
-  mockLinkedInSearchPage,
-  usesMockConnectors,
-} from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import {
   type LinkedInFound,
@@ -101,6 +97,7 @@ export async function searchLinkedInLive(
     Object.entries(opts.filters ?? {}).filter(([, v]) => typeof v === 'string' && v.trim()),
   ) as LinkedInSearchFilters;
   if (usesMockConnectors(user.id)) {
+    const { mockLinkedInSearchPage } = await import('../integrations/connectorsMock');
     const page = mockLinkedInSearchPage({ keywords, ...filters }, opts.cursor);
     people = page.people;
     cursor = page.cursor;
@@ -419,6 +416,7 @@ function readLinkedInProfile(user: Pick<User, 'id'>, url: string): Promise<Profi
     const identifier = url.slice(url.lastIndexOf('/') + 1);
     if (usesMockConnectors(user.id)) {
       if (!(await linkedInSearchReady(user))) return { ok: false, reason: 'not_connected' };
+      const { mockLinkedInFoundAt } = await import('../integrations/connectorsMock');
       const f = mockLinkedInFoundAt(identifier);
       return f ? { ok: true, found: f } : { ok: false, reason: 'not_found' };
     }

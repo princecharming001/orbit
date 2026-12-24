@@ -17,7 +17,7 @@ import {
   type StylePreset,
 } from '@orbit/core';
 import { db, type StyleProfile } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { linkedInSentMessages, unipileConfigured } from '../integrations/unipile';
 import { liveLinkedInAccount } from './linkedinLive';
 

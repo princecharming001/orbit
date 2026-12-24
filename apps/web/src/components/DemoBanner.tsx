@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { leaveDemoForOwnSetup } from '../engine/account';
-import { DEMO_USER_ID } from '../engine/demo';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { onboardingPath } from '../pages/onboardingPath';
 import { useSession } from '../state/session';
 import { Button, Modal } from '../ui';
@@ -16,6 +15,7 @@ export function DemoBanner() {
   const start = async () => {
     setBusy(true);
     try {
+      const { leaveDemoForOwnSetup } = await import('../engine/account');
       const u = await leaveDemoForOwnSetup();
       await setUserId(u.id);
       // replace, so the browser's Back from Welcome leaves setup rather than returning to a page that sends it back

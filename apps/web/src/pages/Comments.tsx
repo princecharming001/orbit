@@ -44,8 +44,9 @@ import { useFeature } from '../engine/features';
 import { instant } from '../engine/instant';
 import { addPersonByHand } from '../engine/people';
 import { isServerUser } from '../integrations/orbitApi';
+import { keepAnswer, lastAnswer, readLastAnswer } from '../lib/lastAnswer';
 import { useSession } from '../state/session';
-import { useViewState } from '../state/viewState';
+import { readView, useViewState } from '../state/viewState';
 import { Button, ButtonLink, cx, EmptyState, PageHeader, useToast, Working } from '../ui';
 import { IconButton } from '../ui/IconButton';
 
@@ -107,13 +108,17 @@ const merge = (have: CommentCard[], more: CommentCard[]) => {
   return [...have, ...more.filter((c) => !seen.has(c.id))];
 };
 
+type LastFeed = { meta: Meta; cards: CommentCard[] };
+
 function CommentsBody({ userId }: { userId: string }) {
   const toast = useToast();
   const { user } = useSession();
-  // the feed is kept while the student is away (state/viewState): it is there at once on the way back, and a press that
-  // turns out to have failed after they left can still be put back
-  const [meta, setMeta] = useViewState<Meta | undefined>(`comments:meta:${userId}`, undefined);
-  const [cards, setCards] = useViewState<CommentCard[]>(`comments:cards:${userId}`, []);
+  // the feed as it was last shown (the visit before, too), until the server's answer replaces it. It is kept while the
+  // student is away (state/viewState), so a press that turns out to have failed after they left can still be put back
+  const lastKey = `comments:${userId}`;
+  const [last] = useState(() => lastAnswer<LastFeed>(lastKey));
+  const [meta, setMeta] = useViewState<Meta | undefined>(`comments:meta:${userId}`, last?.meta);
+  const [cards, setCards] = useViewState<CommentCard[]>(`comments:cards:${userId}`, last?.cards ?? []);
   const [cursor, setCursor] = useViewState<string | undefined>(`comments:cursor:${userId}`, undefined);
   const [error, setError] = useState<string>();
   const [more, setMore] = useState(false);
@@ -151,6 +156,19 @@ function CommentsBody({ userId }: { userId: string }) {
   visible.current = visibleCards;
   const me: Me = { name: user?.fullName ?? '', photo: user?.avatarUrl };
 
+  const answered = useRef(false);
+  useEffect(() => {
+    if (last || readView(`comments:meta:${userId}`)) return;
+    void readLastAnswer<LastFeed>(lastKey).then((l) => {
+      if (!l || answered.current || !alive.current) return;
+      setMeta(l.meta);
+      setCards(l.cards);
+    });
+  }, [last, lastKey, userId, setMeta, setCards]);
+  useEffect(() => {
+    if (answered.current && meta) keepAnswer<LastFeed>(lastKey, { meta, cards: cards.slice(0, PAGE) });
+  }, [lastKey, meta, cards]);
+
   /** The first page, fresh. `keep` keeps the cards already shown (a look that found more adds to the end). */
   const load = useCallback(
     async (keep?: boolean): Promise<CommentsListResponse | undefined> => {
@@ -161,6 +179,7 @@ function CommentsBody({ userId }: { userId: string }) {
         return undefined;
       }
       const { cards: page, nextCursor, ...rest } = r.value;
+      answered.current = true;
       setError(undefined);
       setMeta(rest);
       setCards((have) => (keep ? merge(have, asPressed(page, have)) : asPressed(page, have)));
@@ -286,7 +305,7 @@ function CommentsBody({ userId }: { userId: string }) {
   // few posts left to send and nothing more to page through: look again, quietly, once a visit
   const waiting = cards.filter((c) => !isSent(c.status)).length;
   useEffect(() => {
-    if (!meta || quietLooked.current || looking || cursor) return;
+    if (!meta || !answered.current || quietLooked.current || looking || cursor) return;
     if (meta.account || meta.settings.paused) return;
     if (waiting >= FEED_LOW) return;
     quietLooked.current = true;

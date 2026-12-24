@@ -4,6 +4,7 @@
  */
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { pageChanged } from './lib/pageChange';
 
 export const SITE_TITLE = 'Orbit';
 
@@ -13,6 +14,7 @@ export function RouteTitle() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: run again on each page, in case a page or an embed changed the title
   useEffect(() => {
     document.title = SITE_TITLE;
+    pageChanged(pathname);
   }, [pathname]);
   return null;
 }

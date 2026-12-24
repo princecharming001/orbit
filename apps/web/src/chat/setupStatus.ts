@@ -3,7 +3,7 @@
  * render without another call) and again, live, by the card itself. Never holds a key: only whether one is saved.
  */
 import { db } from '../db/schema';
-import { DEMO_USER_ID } from '../engine/demo';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { googleAccount } from '../engine/integrations';
 import { linkedInLiveStatus } from '../engine/linkedinLive';
 import { googleStatus } from '../engine/serverSync';

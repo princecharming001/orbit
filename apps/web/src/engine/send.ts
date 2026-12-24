@@ -49,7 +49,6 @@ import {
 } from '@orbit/core';
 import { addTouchpoint, audit, feedback, notify, recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
-import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/connectorsMock';
 import {
   canSendWith,
   currentGoogleToken,
@@ -59,6 +58,7 @@ import {
   gmailSend,
   messageIdTokens,
 } from '../integrations/google';
+import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { keepFollowUpAfterRequest } from './afterAccept';
 import {
@@ -910,7 +910,7 @@ function carryApproval(user: User, a: Approving): Promise<void> {
       false,
       a.write,
       !!a.sendAt,
-      !!a.pastSafe,
+      false,
       () => !job.undone,
     );
   }
@@ -1635,7 +1635,8 @@ export async function approveAndSend(
         : undefined;
       // the page's Send: everything Orbit can check here has passed, so it reads as sent now and the approval goes
       // behind. Only when the server has the draft or is told who it is for: this browser's mail app needs the tap.
-      if (opts.background && (write || serverId === msg.id)) {
+      // Past the safe amount is never kept to finish later (a tab closed in the middle), so that press waits its answer.
+      if (opts.background && !opts.pastSafe && (write || serverId === msg.id)) {
         const files = msg.attachments ? await draftFileBytes(msg) : [];
         if ('error' in files) return { ok: false, error: files.error };
         return approveEmailBehind(
@@ -1653,7 +1654,6 @@ export async function approveAndSend(
             undoMs: opts.undoWindowMs ?? UNDO_WINDOW_MS,
             ...(opts.scheduleAt ? { sendAt: opts.scheduleAt.toISOString() } : {}),
             ...(write ? { write } : {}),
-            ...(opts.pastSafe ? { pastSafe: true } : {}),
             who: person.firstName || person.displayName.split(/\s+/)[0] || 'them',
             was: { status: msg.status, approvedAt: msg.approvedAt },
           },

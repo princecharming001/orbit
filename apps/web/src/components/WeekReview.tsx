@@ -25,6 +25,7 @@ import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast } from '../ui';
 import { DeckLayer, DeckProgress, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
 import { runApproval } from './approve';
+import { onOpenWeekReview } from './weekReviewAsk';
 
 const CARDS = ['week', 'moved', 'waiting', 'next'] as const;
 type CardKind = (typeof CARDS)[number];
@@ -34,13 +35,7 @@ const TITLES: Record<CardKind, string> = {
   waiting: 'Waiting on you',
   next: 'Next week',
 };
-const OPEN_EVENT = 'orbit:week-review';
 const POSITION_KEY = 'orbit.weekReview.card';
-
-/** Open the review from anywhere (Drafts, the palette). */
-export function openWeekReview(): void {
-  window.dispatchEvent(new Event(OPEN_EVENT));
-}
 
 /** Mounted once in the shell: opens the review when it is due, or when asked. */
 export function WeekReviewLauncher() {
@@ -58,11 +53,7 @@ export function WeekReviewLauncher() {
         : null,
     [user?.id],
   );
-  useEffect(() => {
-    const show = () => setOpen(true);
-    window.addEventListener(OPEN_EVENT, show);
-    return () => window.removeEventListener(OPEN_EVENT, show);
-  }, []);
+  useEffect(() => onOpenWeekReview(() => setOpen(true)), []);
   useEffect(() => {
     if (!on || !user?.onboardingCompletedAt || open || closed.current || firstBrief === undefined) return;
     // a browser driven by tests only gets it when the test asks, so it covers nothing else

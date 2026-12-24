@@ -5,12 +5,6 @@
 import type { User } from '@orbit/core';
 import { db } from '../../db/schema';
 import {
-  mockLinkedInCompany,
-  mockLinkedInProfile,
-  mockLinkedInSearch,
-  usesMockConnectors,
-} from '../../integrations/connectorsMock';
-import {
   type EnrichOutcome,
   enrichmentProviders,
   type LinkedInCompany,
@@ -19,6 +13,7 @@ import {
   linkedInProfile,
   type ProviderStatus,
 } from '../../integrations/enrichmentProxy';
+import { usesMockConnectors } from '../../integrations/mockFlag';
 import { callApi, isServerUser } from '../../integrations/orbitApi';
 import { type LinkedInFound, unipileConfigured, unipileProxyCall } from '../../integrations/unipile';
 
@@ -84,7 +79,7 @@ export function forgetAccountLinkedInReader(): void {
 export async function linkedInSourceFor(user: Pick<User, 'id'>): Promise<LinkedInSource | undefined> {
   const live = await liveAccountFor(user);
   if (!live) return undefined;
-  if (live === 'mock') return mockSource(user.id);
+  if (live === 'mock') return mockSource(user.id, await import('../../integrations/connectorsMock'));
   const { accountId, token } = live;
   return {
     kind: 'live',
@@ -144,19 +139,22 @@ function liveLinkedInAccount(userId: string) {
     .first();
 }
 
-function mockSource(userId: string): LinkedInSource {
+function mockSource(
+  userId: string,
+  mock: typeof import('../../integrations/connectorsMock'),
+): LinkedInSource {
   const notFound = { ok: false as const, reason: 'not_found' as const, message: 'Not in the demo.' };
   return {
     kind: 'mock',
     profile: async (identifier) => {
-      const p = await mockLinkedInProfile(userId, identifier);
+      const p = await mock.mockLinkedInProfile(userId, identifier);
       return p ? { ok: true, value: p } : notFound;
     },
     company: async (identifier) => {
-      const c = await mockLinkedInCompany(identifier);
+      const c = await mock.mockLinkedInCompany(identifier);
       return c ? { ok: true, value: c } : notFound;
     },
-    search: async (keywords) => ({ ok: true, value: mockLinkedInSearch(keywords) }),
+    search: async (keywords) => ({ ok: true, value: mock.mockLinkedInSearch(keywords) }),
   };
 }
 

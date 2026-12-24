@@ -3,7 +3,7 @@ import { wentQuiet } from '@orbit/core';
 import { db } from '../../db/schema';
 import { outreachFunnelWho } from '../../engine/callsWeek';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { thankedOn } from '../../engine/drafts';
 import { activeGoals } from '../../engine/goals';
 import { recentPaths } from '../../engine/paths';
