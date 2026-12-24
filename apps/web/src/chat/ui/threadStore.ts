@@ -6,7 +6,7 @@
  * truth: opening a conversation loads it from there.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import { withoutButtonTalk } from '../agent/buttonTalk';
 import { isOrbitNote, isOrbitText } from '../agent/orbitNote';
 import { SETUP_CHIPS } from '../agent/setupChips';
@@ -100,13 +100,47 @@ const turnHome = new Map<string, string>();
 let seq = 0;
 const id = () => `t_${++seq}_${Date.now().toString(36)}`;
 
-function set(patch: Partial<ThreadState> | ((s: ThreadState) => Partial<ThreadState>)) {
+/** The shortest time between two draws of an answer that is being written: about one frame. */
+const FRAME_MS = 16;
+let toldAt = 0;
+let telling: (() => void) | undefined;
+function tell() {
+  telling?.();
+  telling = undefined;
+  toldAt = performance.now();
+  for (const fn of listeners) fn();
+}
+/**
+ * Tell the page about a few more words of an answer. Words can arrive many times in one frame and the page can only
+ * show the last of them, so what arrives within a frame of the last draw is shown together at the next one. The store
+ * itself always holds every word already.
+ */
+function tellSoon() {
+  if (telling) return;
+  if (performance.now() - toldAt >= FRAME_MS) {
+    tell();
+    return;
+  }
+  // a tab in the background gets no frames: the timer shows the words there
+  const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tell) : 0;
+  const timer = setTimeout(tell, 100);
+  telling = () => {
+    if (frame) cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+}
+
+function set(
+  patch: Partial<ThreadState> | ((s: ThreadState) => Partial<ThreadState>),
+  opts: { words?: boolean } = {},
+) {
   const next = typeof patch === 'function' ? patch(state) : patch;
   state = { ...state, ...next };
   // a change to the open chat's turns (an approval, a cancel) reaches its running copy too
   const l = state.conversation ? live.get(state.conversation.id) : undefined;
   if (l && next.turns) l.turns = state.turns;
-  for (const fn of listeners) fn();
+  if (opts.words) tellSoon();
+  else tell();
 }
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -114,6 +148,20 @@ const subscribe = (l: () => void) => {
 };
 export function useThread(): ThreadState {
   return useSyncExternalStore(subscribe, () => state);
+}
+/**
+ * A few things about the thread, drawn again only when one of them changes. Everything outside the thread itself (the
+ * sidebar, the home, the message box) reads it this way, so an answer being written draws only the answer.
+ */
+export function useThreadPart<T extends object>(pick: (s: ThreadState) => T): T {
+  const last = useRef<T | undefined>(undefined);
+  return useSyncExternalStore(subscribe, () => {
+    const next = pick(state);
+    const was = last.current;
+    if (was && (Object.keys(next) as (keyof T)[]).every((k) => Object.is(was[k], next[k]))) return was;
+    last.current = next;
+    return next;
+  });
 }
 export function getThread(): ThreadState {
   return state;
@@ -191,27 +239,31 @@ function turnTopic(turnId: string): TurnTopic | undefined {
   };
 }
 
-function updateTurn(turnId: string, fn: (t: AssistantTurn) => AssistantTurn) {
+function updateTurn(turnId: string, fn: (t: AssistantTurn) => AssistantTurn, opts?: { words?: boolean }) {
   const map = (turns: Turn[]) => turns.map((t) => (t.id === turnId && t.role === 'assistant' ? fn(t) : t));
   const home = turnHome.get(turnId);
   const l = home ? live.get(home) : undefined;
   if (l) l.turns = map(l.turns);
   // the screen shows it only while its conversation is the open one
-  if (!home || state.conversation?.id === home) set((s) => ({ turns: l ? l.turns : map(s.turns) }));
+  if (!home || state.conversation?.id === home) set((s) => ({ turns: l ? l.turns : map(s.turns) }), opts);
 }
 
 /** Folds one engine event into the assistant turn it belongs to. Exported for the tests. */
 export function applyEvent(turnId: string, e: TurnEvent) {
   switch (e.type) {
     case 'text':
-      updateTurn(turnId, (t) => {
-        const last = t.blocks[t.blocks.length - 1];
-        const blocks =
-          last?.type === 'text'
-            ? [...t.blocks.slice(0, -1), { type: 'text' as const, text: last.text + e.delta }]
-            : [...t.blocks, { type: 'text' as const, text: e.delta }];
-        return { ...t, blocks };
-      });
+      updateTurn(
+        turnId,
+        (t) => {
+          const last = t.blocks[t.blocks.length - 1];
+          const blocks =
+            last?.type === 'text'
+              ? [...t.blocks.slice(0, -1), { type: 'text' as const, text: last.text + e.delta }]
+              : [...t.blocks, { type: 'text' as const, text: e.delta }];
+          return { ...t, blocks };
+        },
+        { words: true },
+      );
       break;
     case 'progress':
       updateTurn(turnId, (t) => ({ ...t, blocks: [...t.blocks, { type: 'progress', text: e.text }] }));

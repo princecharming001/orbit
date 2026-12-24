@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, memo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { cx } from '../../ui';
 import type { NamedPerson } from './names';
@@ -16,42 +16,47 @@ export function Markdown({
   className?: string;
   people?: NamedPerson[];
 }) {
-  const inline = (s: string) => inlineWith(s, people ?? []);
   const blocks = text.split(/\n{2,}/).filter((b) => b.trim());
   return (
     <div className={cx('leading-[1.7] my-3 first:mt-0 last:mb-0', className)} data-testid="md">
-      {blocks.map((block, i) => {
-        const lines = block.split('\n');
-        if (lines.every((l) => /^\s*[-*]\s+/.test(l)))
-          return (
-            <ul key={i} className="list-disc pl-5 my-3 space-y-1.5 first:mt-0 last:mb-0">
-              {lines.map((l, j) => (
-                <li key={j}>{inline(l.replace(/^\s*[-*]\s+/, ''))}</li>
-              ))}
-            </ul>
-          );
-        if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l)))
-          return (
-            <ol key={i} className="list-decimal pl-5 my-3 space-y-1.5 first:mt-0 last:mb-0">
-              {lines.map((l, j) => (
-                <li key={j}>{inline(l.replace(/^\s*\d+[.)]\s+/, ''))}</li>
-              ))}
-            </ol>
-          );
-        return (
-          <p key={i} className="my-3 first:mt-0 last:mb-0 whitespace-pre-wrap">
-            {lines.map((l, j) => (
-              <Fragment key={j}>
-                {j > 0 && <br />}
-                {inline(l)}
-              </Fragment>
-            ))}
-          </p>
-        );
-      })}
+      {blocks.map((block, i) => (
+        <Paragraph key={i} block={block} people={people} />
+      ))}
     </div>
   );
 }
+
+/** One paragraph or list. While an answer is written only its last one changes; the ones above it are left alone. */
+const Paragraph = memo(function Paragraph({ block, people }: { block: string; people?: NamedPerson[] }) {
+  const inline = (s: string) => inlineWith(s, people ?? []);
+  const lines = block.split('\n');
+  if (lines.every((l) => /^\s*[-*]\s+/.test(l)))
+    return (
+      <ul className="list-disc pl-5 my-3 space-y-1.5 first:mt-0 last:mb-0">
+        {lines.map((l, j) => (
+          <li key={j}>{inline(l.replace(/^\s*[-*]\s+/, ''))}</li>
+        ))}
+      </ul>
+    );
+  if (lines.every((l) => /^\s*\d+[.)]\s+/.test(l)))
+    return (
+      <ol className="list-decimal pl-5 my-3 space-y-1.5 first:mt-0 last:mb-0">
+        {lines.map((l, j) => (
+          <li key={j}>{inline(l.replace(/^\s*\d+[.)]\s+/, ''))}</li>
+        ))}
+      </ol>
+    );
+  return (
+    <p className="my-3 first:mt-0 last:mb-0 whitespace-pre-wrap">
+      {lines.map((l, j) => (
+        <Fragment key={j}>
+          {j > 0 && <br />}
+          {inline(l)}
+        </Fragment>
+      ))}
+    </p>
+  );
+});
 
 function inlineWith(s: string, people: NamedPerson[]): ReactNode[] {
   const out: ReactNode[] = [];

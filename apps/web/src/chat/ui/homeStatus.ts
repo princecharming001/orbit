@@ -1,5 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
+import { pendingSuggestions, sentAround } from '../../db/reads';
+import { peopleNow } from '../../db/rows';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demo';
 import { startWithText } from '../../engine/firstStep';
@@ -8,7 +10,7 @@ import { readWaiting, waitingCount } from '../../engine/waiting';
 import { googleClientId } from '../../integrations/google';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
-import { useThread } from './threadStore';
+import { useThreadPart } from './threadStore';
 
 /**
  * What the home page needs to know about the account to go gentle: is anyone in it yet, and how many people are
@@ -55,38 +57,23 @@ export function resetHomeStatusCache(): void {
 
 export async function readHomeStatus(userId: string, now: Date = new Date()): Promise<HomeStatus> {
   const [people, waiting, integrations] = await Promise.all([
-    db.people
-      .where('userId')
-      .equals(userId)
-      .filter((p) => p.isHuman && !p.hiddenAt)
-      .count(),
+    peopleNow(userId).then(({ list }) => list.some((p) => p.isHuman && !p.hiddenAt)),
     // the one definition of what is waiting (engine/waiting.ts): the Drafts badge counts the same messages
     readWaiting(userId, now),
     db.integrations.where('userId').equals(userId).toArray(),
   ]);
   // the first message Orbit picked by rules (engine/firstStep.ts), named on the home when it is the one thing waiting
-  const card = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter(
-      (s) => s.kind === 'new_outreach' && s.status === 'pending' && !!s.signals.firstStep && !!s.personId,
-    )
-    .first();
+  const card = (await pendingSuggestions(userId)).find(
+    (s) => s.kind === 'new_outreach' && !!s.signals.firstStep && !!s.personId,
+  );
   const who = card ? await db.people.get(card.personId!) : undefined;
   const sentFirsts = who
-    ? firstsThisWeek(
-        await db.outbound
-          .where('userId')
-          .equals(userId)
-          .filter((o) => o.status === 'sent')
-          .toArray(),
-        now,
-      )
+    ? firstsThisWeek(await sentAround(userId, new Date(now.getTime() - 7 * 86_400_000)), now)
     : [];
   // "connected" the way the snapshot's Setup line counts it
   const status: HomeStatus = {
     ready: true,
-    empty: people === 0,
+    empty: !people,
     waiting: waiting.count,
     batches: waiting.batches.length,
     ...(who ? { first: startWithText(who, sentFirsts.length > 0) } : {}),
@@ -129,7 +116,7 @@ export function homeStatusLine(status: HomeStatus): string | undefined {
 
 export function useHomeStatus(): HomeStatus {
   const { userId } = useSession();
-  const thread = useThread();
+  const thread = useThreadPart((t) => ({ running: t.running, historyVersion: t.historyVersion }));
   const [status, setStatus] = useState<HomeStatus>(
     () => (userId ? cache.get(userId) : undefined) ?? { ready: false, ...QUIET },
   );

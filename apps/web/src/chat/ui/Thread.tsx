@@ -1,3 +1,4 @@
+import { dateText } from '@orbit/core';
 import {
   Check,
   ChevronDown,
@@ -13,7 +14,7 @@ import {
   TriangleAlert,
   WifiOff,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
 import { WaitGame } from '../../components/waitGame/WaitGame';
@@ -81,6 +82,13 @@ export function UserBubble({ text }: { text: string }) {
   );
 }
 
+/** The same list as last time while it holds the same things, so what is worked out from it is not worked out again. */
+function useSameList<T>(list: T[]): T[] {
+  const last = useRef(list);
+  if (last.current.length !== list.length || last.current.some((x, i) => x !== list[i])) last.current = list;
+  return last.current;
+}
+
 export function Thread({
   turns,
   actions,
@@ -94,17 +102,18 @@ export function Thread({
   conversation?: ThreadConversation;
 }) {
   // each draft's editor lives in the newest card that shows it; older cards for the same draft fold to a line
+  // (from the cards alone: a word more of the answer being written changes none of them)
+  const tools = useSameList(
+    turns.flatMap((t) => (t.role === 'assistant' ? t.blocks.filter((b) => b.type === 'tool') : [])),
+  );
   const owners = useMemo(() => {
     const m = new Map<string, string>();
-    for (const t of turns)
-      if (t.role === 'assistant')
-        for (const b of t.blocks)
-          if (b.type === 'tool') {
-            const id = editingDraftId(b);
-            if (id) m.set(id, b.toolUseId);
-          }
+    for (const b of tools) {
+      const id = editingDraftId(b);
+      if (id) m.set(id, b.toolUseId);
+    }
     return m;
-  }, [turns]);
+  }, [tools]);
   // what decides the newest answer's suggestions (ui/suggestFacts.ts): read once it is in, not on every word
   const lastAnswer = turns.map((t) => t.role).lastIndexOf('assistant');
   const lastTurn = turns[lastAnswer];
@@ -338,7 +347,7 @@ export function dayLabel(at: string, now = new Date()): string {
   yesterday.setDate(now.getDate() - 1);
   if (key(d) === key(now)) return 'Today';
   if (key(d) === key(yesterday)) return 'Yesterday';
-  return d.toLocaleDateString('en-US', {
+  return dateText(d, 'en-US', {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
@@ -361,7 +370,8 @@ export function questionLast(blocks: Block[]): Block[] {
   return [...blocks.filter((b) => !ask.includes(b)), ...ask];
 }
 
-function Assistant({
+/** One answer. The ones already in are not drawn again while the newest is being written. */
+const Assistant = memo(function Assistant({
   turn,
   actions,
   running,
@@ -400,10 +410,9 @@ function Assistant({
     .map((b) => b.text)
     .join('\n\n');
   // the people this turn's cards named: the answer's words bold and link them
-  const people = useMemo(
-    () => namedPeople(turn.blocks.map((b) => (b.type === 'tool' ? b.envelope?.data : undefined))),
-    [turn.blocks],
-  );
+  // (worked out from the cards, which stay the same while the words come in)
+  const tools = useSameList(turn.blocks.filter((b): b is ToolBlock => b.type === 'tool'));
+  const people = useMemo(() => namedPeople(tools.map((b) => b.envelope?.data)), [tools]);
   // while the turn works it reads as one status line; the cards and words come in once the answer starts
   const revealedRef = useRef(false);
   if (!streaming || showReasoning || answerStarted(turn.blocks)) revealedRef.current = true;
@@ -413,8 +422,8 @@ function Assistant({
     () =>
       new Set(
         // the people this turn shows a full card for: a person card, or a draft to them (its header names them)
-        turn.blocks.flatMap((b) => {
-          if (b.type !== 'tool' || !b.envelope) return [];
+        tools.flatMap((b) => {
+          if (!b.envelope) return [];
           const id =
             b.envelope.kind === 'person'
               ? readPerson(b.envelope.data)?.person.id
@@ -432,7 +441,7 @@ function Assistant({
           return id ? [id] : [];
         }),
       ),
-    [turn.blocks],
+    [tools],
   );
   // the steps this turn's cards offer: each card hands its own over, and the turn shows them as one row of pills
   const [offers, setOffers] = useState<StepOffer[]>([]);
@@ -450,23 +459,23 @@ function Assistant({
   );
   // the model's own suggestions (offer_choices) join the same row instead of drawing one of their own
   const choices = useMemo(
-    () => turn.blocks.flatMap((b) => (isChoices(b) ? readChoices(b.envelope.data) : [])),
-    [turn.blocks],
+    () => tools.flatMap((b) => (isChoices(b) ? readChoices(b.envelope.data) : [])),
+    [tools],
   );
   // the last card's steps count first, then the cards before it
   const cardSteps = useMemo(() => {
-    const at = (o: StepOffer) =>
-      turn.blocks.findIndex((b) => b.type === 'tool' && !!o.origin && b.toolUseId === o.origin);
+    const at = (o: StepOffer) => tools.findIndex((b) => !!o.origin && b.toolUseId === o.origin);
     return offers
       .map((o, n) => ({ o, n, i: at(o) }))
       .sort((a, b) => b.i - a.i || a.n - b.n)
       .map((x) => x.o);
-  }, [offers, turn.blocks]);
+  }, [offers, tools]);
   // two tools of one round can ask the same question (find_routes and search_network both found two Triumphs)
-  const firstClarify = turn.blocks.find(
-    (b): b is Extract<Block, { type: 'tool' }> => b.type === 'tool' && b.envelope?.kind === 'clarify',
-  )?.toolUseId;
-  const choicesState = { running, laterUserText, askText, firstClarify };
+  const firstClarify = tools.find((b) => b.envelope?.kind === 'clarify')?.toolUseId;
+  const choicesState = useMemo(
+    () => ({ running, laterUserText, askText, firstClarify }),
+    [running, laterUserText, askText, firstClarify],
+  );
   return (
     <div className="group min-w-0" data-testid="turn-assistant" data-status={turn.status}>
       <TurnPersonCardsContext.Provider value={personCards}>
@@ -589,7 +598,7 @@ function Assistant({
       )}
     </div>
   );
-}
+});
 
 /**
  * The thumbs under an answer: a tap marks it (the icon fills), a second tap on the same one takes it back, the other
@@ -823,7 +832,7 @@ function TurnStatus({ step, quiet }: { step: string; quiet?: boolean }) {
 }
 
 /** One block of a turn as it reads in the thread. */
-function BlockView({
+const BlockView = memo(function BlockView({
   b,
   i,
   last,
@@ -849,7 +858,7 @@ function BlockView({
   if (QUIET_TOOLS.has(b.toolName) && b.status !== 'pending' && b.envelope?.kind !== 'error')
     return <ProgressLine text="Checked the playbook" live={false} />;
   return <ToolView block={b} actions={actions} />;
-}
+});
 
 /** Read tools whose result is for the assistant, not the student: shown as a line, never a card. */
 const QUIET_TOOLS = new Set(['lookup_playbook']);

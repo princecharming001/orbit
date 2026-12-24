@@ -29,7 +29,8 @@ import { useChatEngine } from '../chat/engineContext';
 import type { ChatConversation } from '../chat/types';
 import { withoutRefs } from '../chat/ui/cards/next';
 import { sentenceCase, tidyRecent } from '../chat/ui/recentChats';
-import { anyTurnRunning, isRunning, threadActions, useThread } from '../chat/ui/threadStore';
+import { anyTurnRunning, isRunning, threadActions, useThreadPart } from '../chat/ui/threadStore';
+import { warmRows } from '../db/rows';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
 import { DEMO_USER_ID } from '../engine/demo';
@@ -313,6 +314,10 @@ export function AppShell() {
     main.addEventListener('scroll', keep, { passive: true });
     return () => main.removeEventListener('scroll', keep);
   }, []);
+  // the student's people and companies, read once before a page asks for them (db/rows.ts)
+  useEffect(() => {
+    if (userId) warmRows(userId);
+  }, [userId]);
   // what waits on the student in Drafts: the same number as the To send tab and the morning brief (engine/waiting.ts)
   const pending = useLiveQuery(async () => (userId ? waitingCount(userId) : 0), [userId]) ?? 0;
   const logOut = useLogOut();
@@ -1003,7 +1008,8 @@ function Recent({
   onOpened?: () => void;
 }) {
   const engine = useChatEngine();
-  const thread = useThread();
+  // not the words of an answer being written: the list has nothing to say about those
+  const thread = useThreadPart((t) => ({ conversation: t.conversation, historyVersion: t.historyVersion }));
   const nav = useNavigate();
   // a running chat is marked whenever the student is not looking at it: another chat is open, or another page is
   const onChat = useLocation().pathname === '/';

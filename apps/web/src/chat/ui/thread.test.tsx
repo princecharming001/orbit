@@ -295,7 +295,8 @@ describe('the chat thread', () => {
     const id = turn!.id;
     act(() => applyEvent(id, { type: 'text', delta: ' One more' }));
     act(() => applyEvent(id, { type: 'text', delta: ' line.' }));
-    await settle(2);
+    // words that arrive within one frame are drawn together at the next
+    await act(() => new Promise((r) => setTimeout(r, 120)));
     const text = $('[data-testid="turn-assistant"]')?.textContent ?? '';
     expect(text).toMatch(/own words\. One more line\.$/);
     // one text block, not three

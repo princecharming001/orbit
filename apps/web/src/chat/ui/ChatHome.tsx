@@ -1,6 +1,5 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowDown, CircleDashed } from 'lucide-react';
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ActivityLine } from '../../components/ActivityLine';
 import { CurrentJobPlan } from '../../components/CurrentJobPlan';
@@ -13,7 +12,7 @@ import {
   withFirstStep,
 } from '../../components/onboarding/firstStep';
 import { ReadinessBanner } from '../../components/sync/ReadinessChip';
-import { db } from '../../db/schema';
+import { usePeople } from '../../db/rows';
 import { isAccountMode } from '../../integrations/orbitApi';
 import { subscribePrefs } from '../../integrations/prefs';
 import { useSession } from '../../state/session';
@@ -23,8 +22,8 @@ import { useChatEngine } from '../engineContext';
 import { Composer } from './Composer';
 import { ConnectStrip, useConnectStripDismissed } from './ConnectStrip';
 import { homeStatusLine, useHomeStatus } from './homeStatus';
-import { Thread } from './Thread';
-import { threadActions, useThread } from './threadStore';
+import { Thread, type ThreadActions } from './Thread';
+import { threadActions, useThread, useThreadPart } from './threadStore';
 import { lastAsk, useThreadScroll } from './useThreadScroll';
 
 export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
@@ -38,7 +37,13 @@ const TEMPORARY_PAGE = { '--color-page': '#f9f8f6' } as CSSProperties;
 export function ChatHome() {
   const { user } = useSession();
   const engine = useChatEngine();
-  const thread = useThread();
+  // not the turns: an answer being written draws the conversation (below), never the message box or the page around it
+  const thread = useThreadPart((t) => ({
+    conversation: t.conversation,
+    temporary: t.temporary,
+    running: t.running,
+    inConversation: t.turns.length > 0,
+  }));
   const toast = useToast();
   const actions = useMemo(() => threadActions(engine), [engine]);
   const status = useHomeStatus();
@@ -69,14 +74,11 @@ export function ChatHome() {
   useEffect(() => subscribePrefs(() => keyChanged((n) => n + 1)), []);
   const mode = engine.mode();
   const modeNote = engine.modeNote();
-  const inConversation = thread.turns.length > 0;
+  const inConversation = thread.inConversation;
   // coming back to the page: pick up anything the engine stored since (a reply that finished while away)
   useEffect(() => {
     actions.refresh();
   }, [actions]);
-  // the thread lands on the question just asked, and holds there while the answer fills in under it
-  const askId = useMemo(() => lastAsk(thread.turns), [thread.turns]);
-  const { scrollRef, onScroll, more, jump } = useThreadScroll(thread.turns, thread.running, askId);
   // The composer floats over the end of the thread. The thread keeps that much room under its last card, measured,
   // so a card that ends the thread is never left behind a composer that grew (a long message, a note under it, a
   // narrow window where its lines wrap).
@@ -334,6 +336,40 @@ export function ChatHome() {
     >
       {/* its own row above the thread, so it never sits on top of a card as the thread scrolls under it */}
       <div className="shrink-0 flex justify-end px-4 sm:px-6 pt-3 sm:pt-4 pb-1">{temporaryPill()}</div>
+      <Conversation actions={cardActions} dockHeight={dockHeight}>
+        <div ref={dockRef} data-testid="composer-dock">
+          {composer('thread')}
+          {footer}
+        </div>
+      </Conversation>
+    </div>
+  );
+}
+
+/**
+ * The conversation itself: the only part of the page that follows the words of an answer as they come in. `children`
+ * is the message box under it, handed in by the page so it is not drawn again with every word.
+ */
+function Conversation({
+  actions,
+  dockHeight,
+  children,
+}: {
+  actions: ThreadActions;
+  dockHeight?: number;
+  children: ReactNode;
+}) {
+  const thread = useThread();
+  // the thread lands on the question just asked, and holds there while the answer fills in under it
+  const askId = useMemo(() => lastAsk(thread.turns), [thread.turns]);
+  const { scrollRef, onScroll, more, jump } = useThreadScroll(thread.turns, thread.running, askId);
+  const open = thread.conversation;
+  const conversation = useMemo(
+    () => (open ? { id: open.id, model: open.model, temporary: thread.temporary } : undefined),
+    [open?.id, open?.model, thread.temporary],
+  );
+  return (
+    <>
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -355,17 +391,9 @@ export function ChatHome() {
         >
           <Thread
             turns={thread.turns}
-            actions={cardActions}
+            actions={actions}
             running={thread.running}
-            conversation={
-              thread.conversation
-                ? {
-                    id: thread.conversation.id,
-                    model: thread.conversation.model,
-                    temporary: thread.temporary,
-                  }
-                : undefined
-            }
+            conversation={conversation}
           />
         </div>
       </div>
@@ -383,13 +411,10 @@ export function ChatHome() {
               </button>
             </div>
           )}
-          <div ref={dockRef} data-testid="composer-dock">
-            {composer('thread')}
-            {footer}
-          </div>
+          {children}
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -409,22 +434,10 @@ export function threadEndRoom(dockHeight: number): number {
  * an import lands, and quiet (false) where the database is not there.
  */
 function useImportedFromLinkedIn(userId: string | undefined): boolean {
-  const found = useLiveQuery(
-    async () => {
-      if (!userId) return false;
-      try {
-        const one = await db.people
-          .where('userId')
-          .equals(userId)
-          .filter((p) => p.isHuman && !p.hiddenAt && (p.sources ?? []).includes('linkedin_csv'))
-          .first();
-        return !!one;
-      } catch {
-        return false;
-      }
-    },
-    [userId],
-    false,
+  const everyone = usePeople(userId);
+  const found = useMemo(
+    () => everyone?.list.some((p) => p.isHuman && !p.hiddenAt && (p.sources ?? []).includes('linkedin_csv')),
+    [everyone],
   );
   return !!found;
 }
