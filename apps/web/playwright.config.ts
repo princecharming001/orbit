@@ -35,8 +35,8 @@ export default defineConfig({
   },
   reporter: [['list']],
   projects: [
-    { name: 'app', testIgnore: [/map-perf\.spec\.ts/, ...benches] },
-    // frame times only mean something on a quiet machine: they run after everything else, on their own
-    { name: 'perf', testMatch: /map-perf\.spec\.ts/, dependencies: ['app'] },
+    { name: 'app', testIgnore: [/map-perf\.spec\.ts/, /(^|[\\/])speed\.spec\.ts/, ...benches] },
+    // frame times and the speed walk only mean something on a quiet machine: they run after everything else, on their own
+    { name: 'perf', testMatch: [/map-perf\.spec\.ts/, /(^|[\\/])speed\.spec\.ts/], dependencies: ['app'] },
   ],
 });
