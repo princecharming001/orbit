@@ -3146,16 +3146,16 @@ test.describe('Morning brief', () => {
     expect(page.url()).toBe(url);
   });
 
-  test('minimized, it waits as one line on Home and comes back at the same step', async ({ page }) => {
+  test('minimized, it waits as an island on Home and comes back at the same step', async ({ page }) => {
     test.setTimeout(180_000);
     const brief = await demoWithMorning(page);
     await brief.getByTestId('morning-next').click();
     await expect(brief).toHaveAttribute('data-step', 'elo');
     await page.keyboard.press('Escape');
     await expect(brief).toBeHidden();
-    // put away, it is one line on Home and on no other page: it never covers the page being read (NU-30)
+    // put away, it is a small island on Home and on no other page (NU-30)
     await expect(page.getByTestId('morning-pill')).toHaveAttribute('data-kind', 'link');
-    await expect(page.getByTestId('morning-resume-title')).toHaveText(/morning brief/);
+    await expect(page.getByTestId('morning-resume-title')).toHaveText(/morning brief/i);
     await page
       .getByTestId('rail')
       .getByRole('link', { name: /^Drafts/ })

@@ -194,7 +194,7 @@ describe('the morning brief on screen', () => {
       await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
       await settle();
       expect(q(document, 'morning-brief')).toBeNull();
-      expect(q(document, 'morning-pill')?.textContent).toMatch(/Finish your morning brief.*left/);
+      expect(q(document, 'morning-pill')?.textContent).toMatch(/Morning brief.*left/);
       await click(q(document, 'morning-resume')!);
       expect(q(document, 'morning-brief')!.getAttribute('data-step')).toBe(step);
       // the arrow keys move, and the backdrop minimizes too

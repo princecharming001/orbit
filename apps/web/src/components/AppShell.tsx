@@ -597,7 +597,7 @@ export function AppShell() {
           {user && <AccountMenu user={user} gmail={gmail} expanded={expanded} />}
         </div>
       </aside>
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="relative flex-1 min-w-0 flex flex-col">
         <header className="md:hidden h-12 shrink-0 border-b border-line bg-canvas/90 backdrop-blur-md flex items-center gap-0.5 px-3">
           {/* the way back to the chat as it stands: a new chat starts only from New chat, never as a side effect */}
           <NavLink to="/" className="inline-flex items-center gap-1.5" aria-label="Orbit home">
@@ -657,7 +657,7 @@ export function AppShell() {
         <OfflineBanner />
         {/* a change Orbit's server would not take: said once, with Try again and Discard, never dropped quietly */}
         <UnsavedNotice />
-        {/* the way back to the morning brief: one slim line in this column, so it never sits over a button or a bar */}
+        {/* the way back to the morning brief: a glass island floating at the bottom of this column, above the message box */}
         <MorningDock />
         <main
           ref={mainRef}
