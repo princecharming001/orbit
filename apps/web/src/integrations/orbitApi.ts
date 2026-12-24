@@ -789,10 +789,49 @@ const SLOW_ROUTES: Record<string, number> = {
 /** refresh this long before the access token expires */
 export const REFRESH_BEFORE_MS = 5 * 60_000;
 
+/**
+ * A press whose page is reloaded or closed right after still reaches the server: a small change is sent with
+ * `keepalive`, which lets the browser finish it without the page. It is the same one request, never a second try, so
+ * it is safe for anything, a LinkedIn message included.
+ *
+ * A browser takes 64 KB of these at once and refuses the rest, and a refusal looks exactly like a lost connection: it
+ * could not be answered by asking again without risking the same message twice. So Orbit keeps well under that itself
+ * (`KEEP_BYTES` for all of them together) and sends anything over it the plain way from the start.
+ */
+const KEEP_BYTES = 32 * 1024;
+const KEEP_AT_ONCE = 12;
+let keptBytes = 0;
+let keptCalls = 0;
+/** Not changes, or ones whose answer is lost with the page and is needed (the session's next token). */
+const plainOnly = (route: string, method: HttpMethod) =>
+  method === 'GET' ||
+  route.startsWith('/auth/') ||
+  route.startsWith('/sync/') ||
+  route === '/actions/result' ||
+  route in READ_KEEP_MS ||
+  OTHER_READS.has(route) ||
+  /\/(list|search|status)$/.test(route);
+
+/** Whether this request may outlive its page; `done` gives its room back. */
+function outlivesPage(route: string, method: HttpMethod, body: string | undefined, streams: boolean) {
+  if (streams || body === undefined || plainOnly(route, method)) return undefined;
+  if (body.length > KEEP_BYTES) return undefined;
+  const bytes = new TextEncoder().encode(body).length;
+  if (keptCalls >= KEEP_AT_ONCE || keptBytes + bytes > KEEP_BYTES) return undefined;
+  keptBytes += bytes;
+  keptCalls++;
+  return {
+    done: () => {
+      keptBytes -= bytes;
+      keptCalls--;
+    },
+  };
+}
+
 async function rawCall(
   route: string,
   body: unknown,
-  opts: { token?: string; method?: HttpMethod; signal?: AbortSignal } = {},
+  opts: { token?: string; method?: HttpMethod; signal?: AbortSignal; streams?: boolean } = {},
 ): Promise<Response | ApiFailure> {
   const waitMs = SLOW_ROUTES[route] ?? REQUEST_TIMEOUT_MS;
   // plan 40: /notify/* lives in its own function (orbit-notify), next to orbit-api, with the same session
@@ -810,12 +849,15 @@ async function rawCall(
     opts.signal && timeout && 'any' in AbortSignal
       ? AbortSignal.any([opts.signal, timeout])
       : (opts.signal ?? timeout);
+  const json = sends ? JSON.stringify(body ?? {}) : undefined;
+  const kept = outlivesPage(route, method, json, !!opts.streams);
   try {
     const res = await doFetch(`${base}${route}`, {
       method,
       headers,
-      body: sends ? JSON.stringify(body ?? {}) : undefined,
+      body: json,
       signal,
+      ...(kept ? { keepalive: true } : {}),
     });
     // an answer of any kind: there is a connection (state/useOnline.ts)
     noteNetworkSuccess();
@@ -825,6 +867,8 @@ async function rawCall(
     void e;
     noteNetworkFailure();
     return failure('network', "Orbit's server could not be reached. Check your connection and try again.");
+  } finally {
+    kept?.done();
   }
 }
 
@@ -1178,7 +1222,8 @@ async function callServer<R extends ClientRoute>(
     if (!ok) return failure('network', "Orbit's server could not be reached. Try again in a moment.");
   }
   const method = methodOf(route);
-  let res = await rawCall(route, body, { token: tokens.accessToken, method, signal: opts.signal });
+  const streams = !!opts.onStream;
+  let res = await rawCall(route, body, { token: tokens.accessToken, method, signal: opts.signal, streams });
   if (!(res instanceof Response)) return res;
   if (res.status === 401) {
     await res.body?.cancel().catch(() => undefined);
@@ -1192,7 +1237,7 @@ async function callServer<R extends ClientRoute>(
       });
     if (!ok)
       return failure('signed_out', 'Your Orbit session ended. Sign in with Google again.', { status: 401 });
-    res = await rawCall(route, body, { token: tokens.accessToken, method, signal: opts.signal });
+    res = await rawCall(route, body, { token: tokens.accessToken, method, signal: opts.signal, streams });
     if (!(res instanceof Response)) return res;
     // a fresh token refused by one route says something about that route, not the session: keep the session (a
     // refresh the server refuses is what ends it, in refreshSession)

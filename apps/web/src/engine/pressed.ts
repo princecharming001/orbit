@@ -1,5 +1,6 @@
-import type { CoffeeChat, User } from '@orbit/core';
+import type { CoffeeChat, OutboundMessage, User } from '@orbit/core';
 import { db } from '../db/schema';
+import { isServerUser } from '../integrations/orbitApi';
 import { lateNotice } from './lateNotice';
 import { giveNoteBack } from './noteDraft';
 import type { CaptureInput } from './notes';
@@ -24,9 +25,35 @@ export type Pressed =
       /** the person's running note (PersonNoteCard): what of it counts as read once this is done */
       running?: { personId: string; key: string; text: string };
     })
-  | (PressedBase & { kind: 'warmup'; personId: string; source: CoffeeChat['source'] });
+  | (PressedBase & { kind: 'warmup'; personId: string; source: CoffeeChat['source'] })
+  /** Send now on a scheduled message (engine/queue.ts); its Cancel is kept with the approvals (approving.ts) */
+  | (PressedBase & {
+      kind: 'send_now';
+      draftId: string;
+      personId: string;
+      channel: OutboundMessage['channel'];
+      /** the time it was waiting for: it still goes then when it could not go now */
+      sendAt: string;
+    })
+  /**
+   * A connection request (engine/connectRequest.ts). `id` is the draft its words are written on, chosen before anything
+   * else, so whatever is asked again is asked for that one draft.
+   */
+  | (PressedBase & {
+      kind: 'connect';
+      /** missing while someone picked from a search is still being saved */
+      personId?: string;
+      note: string;
+      followUp: string;
+      /** the draft was there before the press (a card, the conversation): it is never dropped when the request fails */
+      draftWas?: boolean;
+      /** the student chooses what to do when LinkedIn takes no more notes this month: never sent without one by itself */
+      askOnNoteLimit?: boolean;
+    });
+export type SendNowPress = Extract<Pressed, { kind: 'send_now' }>;
+export type ConnectPress = Extract<Pressed, { kind: 'connect' }>;
 
-/** A warm-up acts on LinkedIn: one pressed longer ago than this is never started late on its own. */
+/** One that sends something: pressed longer ago than this, it is never sent late on its own. */
 const STALE_MS = 10 * 60_000;
 
 const keyOf = (p: Pick<Pressed, 'userId' | 'id'>) => `pressed:${p.userId}:${p.id}`;
@@ -38,8 +65,16 @@ export const keepPressed = async (p: Pressed): Promise<void> => {
   await db.kv.put({ key: keyOf(p), value: p });
 };
 
+export async function keptSendNows(userId: string): Promise<SendNowPress[]> {
+  const rows = await db.kv.where('key').startsWith(`pressed:${userId}:`).toArray();
+  return rows.map((r) => r.value as Pressed).filter((p) => p.kind === 'send_now');
+}
+
 const locks = (): LockManager | undefined =>
   (globalThis.navigator as { locks?: LockManager } | undefined)?.locks;
+
+/** Let go without doing it. */
+export const forgetPressed = (p: Pressed): Promise<void> => db.kv.delete(keyOf(p));
 
 /** Does the work of a kept press, one tab at a time, and forgets it once it has ended, well or not. */
 export async function finishPressed<T>(p: Pressed, work: () => Promise<T>): Promise<T> {
@@ -67,8 +102,47 @@ export async function resumePressed(user: User, now = new Date()): Promise<void>
     const p = row.value as Pressed;
     if (await busyElsewhere(p.id).catch(() => false)) continue;
     if (p.kind === 'note') await resumeNote(user, p);
-    else await resumeWarmUp(user, p, now);
+    else if (p.kind === 'warmup') await resumeWarmUp(user, p, now);
+    // these wait for what the server has first, so nothing else waits for them
+    else void resumeSend(user, p).catch((e) => console.warn('[orbit pressed]', p.kind, e));
   }
+}
+
+/** A pull leaves out what changed on the server in its last moments (2 seconds), and says so: asked again after it. */
+let lagMs = 2500;
+/** Unit-test hook: no waiting between pulls. */
+export function setPullLagForTests(ms: number | undefined): void {
+  lagMs = ms ?? 2500;
+}
+
+/**
+ * What the server has of a press comes before anything is asked again: one it already heard is only brought up to date
+ * here, so a message that went, or that LinkedIn never confirmed, is not asked for a second time.
+ */
+async function hearFirst(p: Pressed): Promise<{ stale: boolean }> {
+  const sync = await import('./serverSync');
+  for (let heard = 0; heard < 4; ) {
+    if (!isServerUser(p.userId)) throw new Error('signed out');
+    const r = await sync.pullNow(p.userId).catch(() => undefined);
+    if (r?.ok && !(r.again || r.more)) break;
+    if (r?.ok) heard++;
+    // no answer: nothing is asked before there is one (the press stays kept, and one that took too long is not sent late)
+    await new Promise((go) => setTimeout(go, r?.ok ? lagMs : lagMs * 6));
+  }
+  return { stale: Date.now() - Date.parse(p.at) > STALE_MS };
+}
+
+async function resumeSend(user: User, p: SendNowPress | ConnectPress): Promise<void> {
+  if (p.kind === 'send_now') {
+    const { finishSendNow } = await import('./queue');
+    await finishPressed(p, async () => {
+      const { stale } = await hearFirst(p);
+      await finishSendNow(user, p, stale);
+    });
+    return;
+  }
+  const { finishConnect } = await import('./connectRequest');
+  await finishConnect(user, p, () => hearFirst(p));
 }
 
 async function resumeNote(user: User, p: Extract<Pressed, { kind: 'note' }>): Promise<void> {

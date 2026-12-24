@@ -472,10 +472,11 @@ test.describe('Send to many, on an account (plan 38)', () => {
     expect(approvals()[4]!.body.sendAt).toBeUndefined();
     expect(approvals()[4]!.body.pickedTime).toBeUndefined();
     // Cancel asks the server to stop one still waiting for its time, and it is a draft again
-    const before = await items.count();
+    // (the row sent now left on the press; the fake server's clock is ahead of the page's, so it is listed again)
+    await expect(items).toHaveCount(3);
     await items.last().getByTestId('scheduled-cancel').click();
     await expect.poll(() => api.calls.filter((c) => c.route === '/drafts/cancel').length).toBe(1);
-    await expect(items).toHaveCount(before - 1);
+    await expect(items).toHaveCount(2);
   });
 });
 

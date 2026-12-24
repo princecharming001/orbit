@@ -16,7 +16,10 @@ import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { nextBatchOpen, seeded, studentDay } from './batchTime';
 import { isScheduled } from './heldForTime';
+import { lateNotice } from './lateNotice';
 import { studentZone } from './linkedinPace';
+import { whenWords } from './pickTime';
+import { finishPressed, keepPressed, type SendNowPress } from './pressed';
 import { cancelScheduled } from './scheduledSends';
 import { approveAndSend, undoQueued } from './send';
 import { personZone } from './timezone';
@@ -109,18 +112,87 @@ export async function reschedule(user: User, o: OutboundMessage, at: Date): Prom
   return setTime(user, o, at, true);
 }
 
-/** An account's waiting send, approved again by this press: it goes now (LinkedIn on the tap, email at once). */
-async function sendNowOnServer(user: User, o: OutboundMessage): Promise<boolean> {
+/**
+ * An account's waiting send, approved again by this press: it goes now (LinkedIn on the tap, email at once). The row
+ * reads as going now from the press on, and the press is kept until the server has answered, so a page reloaded in
+ * the middle does not show it waiting for its old time again (`finishSendNow` at the next start).
+ */
+async function sendNowOnServer(user: User, o: OutboundMessage, now: Date): Promise<boolean> {
   const sync = await import('./serverSync');
-  const id = sync.serverIdOf(o.id);
-  if (!id) return false;
-  const r = await callApi('/drafts/approve', {
-    draftId: id,
-    ...(o.channel === 'linkedin' ? { confirm: true } : { undoSec: 0 }),
+  if (!o.sendAt || !sync.serverIdOf(o.id)) return false;
+  const person = await db.people.get(o.personId);
+  const p: SendNowPress = {
+    kind: 'send_now',
+    id: `send_now:${o.id}`,
+    userId: user.id,
+    at: now.toISOString(),
+    who: person?.firstName || 'them',
+    draftId: o.id,
+    personId: o.personId,
+    channel: o.channel,
+    sendAt: o.sendAt,
+  };
+  const claimed = await db.transaction('rw', db.outbound, db.kv, async () => {
+    const row = await db.outbound.get(o.id);
+    if (row?.status !== 'approved' || row.sendAt !== o.sendAt) return false;
+    await keepPressed(p);
+    await db.outbound.update(o.id, { sendAt: p.at });
+    return true;
   });
-  if (!r.ok) return false;
+  if (!claimed) return false;
+  return finishPressed(p, () => askToSendNow(user, p));
+}
+
+/** The one question for a kept Send now. The server sends a draft once however often it is asked. */
+async function askToSendNow(user: User, p: SendNowPress): Promise<boolean> {
+  const sync = await import('./serverSync');
+  const id = sync.serverIdOf(p.draftId);
+  const r = id
+    ? await callApi('/drafts/approve', {
+        draftId: id,
+        ...(p.channel === 'linkedin' ? { confirm: true } : { undoSec: 0 }),
+      })
+    : undefined;
+  if (!r?.ok) {
+    await waitsAgain(p);
+    return false;
+  }
   await sync.keepServerDraft(r.value.draft, user.id);
   return ['sent', 'sending', 'approved'].includes(r.value.draft.status);
+}
+
+/** It could not go now: it waits for its own time again, as it still does on the server. */
+async function waitsAgain(p: SendNowPress): Promise<boolean> {
+  return db.transaction('rw', db.outbound, async () => {
+    const row = await db.outbound.get(p.draftId);
+    if (row?.status !== 'approved' || row.sendAt !== p.at) return false;
+    await db.outbound.update(p.draftId, { sendAt: p.sendAt });
+    return true;
+  });
+}
+
+/**
+ * A Send now whose page went away before the server had answered, once this browser has what the server knows. Already
+ * sent, stopped or refused there: nothing is asked again. Pressed long ago: it is not sent late on its own.
+ */
+export async function finishSendNow(user: User, p: SendNowPress, stale: boolean): Promise<void> {
+  const row = await db.outbound.get(p.draftId);
+  if (!row) return;
+  const heard = row.status !== 'approved' || row.sendAt !== p.at;
+  if (heard && row.status !== 'failed') return;
+  if (!heard && !stale && (await askToSendNow(user, p))) return;
+  if (stale) await waitsAgain(p);
+  const after = await db.outbound.get(p.draftId);
+  const waits = after?.status === 'approved' && Date.parse(after.sendAt ?? '') > Date.now();
+  lateNotice({
+    text: `Your message to ${p.who} was not sent when you pressed Send now. ${
+      waits
+        ? `It is still scheduled for ${whenWords(new Date(after!.sendAt!))}.`
+        : after?.error || 'Open it to see where it stands.'
+    }`,
+    tone: 'bad',
+    link: { label: 'Open', to: `/inbox?person=${encodeURIComponent(p.personId)}` },
+  });
 }
 
 /**
@@ -129,7 +201,7 @@ async function sendNowOnServer(user: User, o: OutboundMessage): Promise<boolean>
  */
 export async function sendNow(user: User, o: OutboundMessage, now = new Date()): Promise<boolean> {
   if (PACING_ENABLED) return setTime(user, o, new Date(now.getTime() + 5_000));
-  if (o.status === 'approved' && isServerUser(user.id)) return sendNowOnServer(user, o);
+  if (o.status === 'approved' && isServerUser(user.id)) return sendNowOnServer(user, o, now);
   if (o.status !== 'queued' || !(await cancelScheduled(user.id, o.id))) return false;
   const r = await approveAndSend(user, o.id, o.bodyFinal ?? o.bodyDraft, o.subject, now, { undoWindowMs: 0 });
   if (!r.ok) await db.outbound.update(o.id, { error: r.error });
@@ -155,15 +227,23 @@ export async function moveToNextDay(user: User, o: OutboundMessage): Promise<Dat
   return ok ? at : undefined;
 }
 
-/** Take it out of the queue: back to a draft, untouched. */
-export async function cancelSend(user: User, o: OutboundMessage): Promise<boolean> {
+/**
+ * Take it out of the queue: back to a draft, untouched. `background`: the page's Cancel, answered once it is a draft
+ * here; the server is told behind it, and again at the next start when the page goes away first. That it went out
+ * before it could be stopped is then said through lateNotice.
+ */
+export async function cancelSend(
+  user: User,
+  o: OutboundMessage,
+  opts: { background?: boolean } = {},
+): Promise<boolean> {
   // a follow-up waiting for its time after the accept: a ready message again ("Jane accepted your request")
   const afterAccept = sendsAfterAccept(o);
   if (o.status === 'approved' && isServerUser(user.id)) {
-    const ok = await undoQueued(user, o.id);
+    const ok = await undoQueued(user, o.id, opts);
     // stopped on the server by the student: here it is their draft again (the server keeps it approvable). With
     // pacing on (PACING_ENABLED in core) it stays cancelled, as it did then
-    if (ok && (!PACING_ENABLED || afterAccept))
+    if (ok && (!PACING_ENABLED || afterAccept) && (await db.outbound.get(o.id))?.status !== 'draft')
       await db.outbound.update(o.id, {
         status: 'draft',
         sendAt: undefined,
