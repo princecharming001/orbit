@@ -44,6 +44,22 @@ body: string }` (<= 2,000 characters: the approved sample; follow its structure,
 about its recipient), `outreach?: boolean` (rule 2 above). `DraftApproveRequest.pastSafe?`,
 `SourceConnectRequest.pastSafe?`.
 
+### 0.3 The screens (proposed to the owner 2026-12-23, waiting for approval; replaces 5 and 6 where they differ)
+
+One card in the chat, with a step line in its header: People, Who gets what, Samples, Send.
+
+1. **People.** The existing results table. Everyone starts ticked except people with no email. Button "Choose who gets what".
+2. **Who gets what.** "Split by" Role, Connection, School, Company or One group: `/email` starts on Role, `/linkedin` on
+   Connection ("Connected", sent now; "Not connected", sent once they accept). Each group: name, count, faces, one text
+   field, and Personal / Same for all / I write it. `say` starts **empty**; suggestion chips show only under the focused
+   field. "Write 3 samples" is off until every group has something. Opening a group shows its people, a note for each, and
+   "Move 2 to".
+3. **Samples.** One real person per group: edit, "Try someone else", "Tell Orbit what to change", "Use for all 5".
+4. **Send.** People by group, each with a tick. The safe number starts ticked; the others stay in Drafts. Ticking more shows
+   "7 over the safe 15. Some may land in spam." beside "Send 22": one press, no second confirm. LinkedIn: "Send 6 messages,
+   8 requests", then "7 of 14" with Stop.
+5. **Replies.** Replied, Waiting, Not sent (`/linkedin`: Not accepted). A person is in one of them only.
+
 ## 1. What this is
 
 Most chat messages stay as they are: plain words, general orchestration. A **slash command** is an occasional shortcut
