@@ -17,6 +17,13 @@ import { clearPrefs } from '../integrations/prefs';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
 import { AppShell } from './AppShell';
+// the app downloads these after the first page; here they are there from the start
+import '../engine/sync';
+import './ActivityLine';
+import './CommandPalette';
+import './ShellHosts';
+import './ShellWatchers';
+import './tour/GetStarted';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -119,6 +119,10 @@ jobs:
           VITE_ORBIT_CLAUDE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-claude
           VITE_ORBIT_LINKEDIN_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
           VITE_ORBIT_VILLAGE_PROXY: https://nxibeiykcgxpbmkeadth.supabase.co/functions/v1/orbit-connectors
+      # what opening Orbit downloads, held to a limit: a change that puts a big list or a page back into the first
+      # download fails here (docs/plan/47-speed.md)
+      - name: Size of the first opening
+        run: node apps/web/scripts/bundle-size.mjs
       - name: Hand the build to the test machines
         uses: actions/upload-artifact@v4
         with:
@@ -230,10 +234,19 @@ jobs:
       - name: Install Playwright browsers
         if: steps.browser.outputs.cache-hit != 'true'
         run: pnpm --filter @orbit/web exec playwright install --with-deps chromium
-      - name: Map frame times (reported)
+      # the map's frame times, and the speed walk: a day's presses and pages at demo size and with 5,000 people
+      - name: Map frame times and the speed walk (reported)
         run: pnpm --filter @orbit/web exec playwright test --project=perf --no-deps
         env:
           ORBIT_BASE: /${{ github.event.repository.name }}/
+      - name: Keep the speed numbers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: speed-numbers
+          path: apps/web/test-results/speed-*.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   # the site, built once every check has passed (a job skipped because the pull request already passed it counts)
   build:

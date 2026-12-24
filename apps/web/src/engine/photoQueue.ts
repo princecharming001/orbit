@@ -13,7 +13,6 @@
 import type { Person, User } from '@orbit/core';
 import { linkedInSlug } from '@orbit/core';
 import { db } from '../db/schema';
-import { mockLinkedInProfile } from '../integrations/connectorsMock';
 import { type EnrichOutcome, type LinkedInPhoto, linkedInPhoto } from '../integrations/enrichmentProxy';
 import { endActivity, startActivity } from './activity';
 import { liveAccountFor } from './enrichment/sources';
@@ -103,6 +102,7 @@ export async function photoSourceFor(user: Pick<User, 'id'>): Promise<PhotoSourc
     return {
       // the demo's own picture only: its made-up member ids are never written onto people
       photo: async (identifier) => {
+        const { mockLinkedInProfile } = await import('../integrations/connectorsMock');
         const p = await mockLinkedInProfile(user.id, identifier);
         return p
           ? { ok: true, value: { pictureUrl: p.pictureUrl } }

@@ -819,7 +819,8 @@ var arrayTypes = Object.fromEntries(
     }
   ])
 );
-function connectDb(url, max = 4) {
+var BEHIND_IDLE_SEC = 30;
+function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
   const pooled = new URL(url).port === "6543";
   const sql = postgres(url, {
     prepare: !pooled,
@@ -828,9 +829,7 @@ function connectDb(url, max = 4) {
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
-    // kept open between a student's clicks: a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {
     }
@@ -52234,6 +52233,12 @@ async function markBackfillStopped(db2, job, error, now) {
 }
 var HISTORY_PAGES_MAX = 20;
 var DAY21 = 864e5;
+var MIN_PIECE = 25;
+function pieceSize(chunk, tries) {
+  const base2 = Math.min(PAGE_SIZE, Math.max(MIN_PIECE, Math.floor(chunk ?? PAGE_SIZE)));
+  const raw = base2 / 2 ** Math.min(Math.max(0, tries), 30);
+  return { size: Math.max(1, Math.floor(raw)), skip: raw < 0.5 };
+}
 var FILL_STALE_MS = 60 * 6e4;
 function bodyFillDue(state, now) {
   if (!state) return true;
@@ -52337,7 +52342,7 @@ function gmailHandlers(deps) {
     let bf = gm.backfill;
     if (bf?.phase === "complete" && !job.payload.restart) return;
     const first = !bf && !gm.historyId;
-    if (!bf || job.payload.restart)
+    if (!bf || job.payload.restart && bf.startedBy !== job.msgId)
       bf = {
         phase: job.payload.phase === "deep" ? "deep" : "recent",
         pageToken: null,
@@ -52356,41 +52361,84 @@ function gmailHandlers(deps) {
       );
     }
     if (first) await firstRun(api, userId, acct.id, ctx);
-    const page2 = await api.list(phaseQuery(bf, now), {
-      pageToken: bf.pageToken ?? void 0,
-      maxResults: PAGE_SIZE
-    });
-    const refs = page2.messages ?? [];
-    await ingestGmail(
-      {
-        db: ctx.db,
-        queue: ctx.queue,
-        api,
-        userId,
-        accountId: acct.id,
-        now,
-        jobKey: `gmail:${job.msgId}`,
-        history: true,
-        embed
-      },
-      refs
+    const { tries: died = 0, startedBy: _job, ...place } = bf;
+    const { size, skip } = pieceSize(bf.chunk, died);
+    const saveTries = (tries) => patchSyncState(
+      ctx.db,
+      userId,
+      "google",
+      "gmail",
+      { backfill: { ...place, tries, startedBy: job.msgId } },
+      { accountId: acct.id }
     );
-    const done2 = bf.done + refs.length;
+    await saveTries(died + 1);
+    let page2;
+    let taken;
+    let offset;
+    let rest;
+    try {
+      page2 = await api.list(phaseQuery(bf, now), {
+        pageToken: bf.pageToken ?? void 0,
+        maxResults: PAGE_SIZE
+      });
+      const all = page2.messages ?? [];
+      const found = bf.at ? all.findIndex((m) => m.id === bf.at) : -1;
+      offset = found >= 0 ? found : Math.min(bf.offset ?? 0, all.length);
+      const refs = all.slice(offset, offset + size);
+      taken = refs.length;
+      rest = all.slice(offset + taken);
+      if (!skip)
+        await ingestGmail(
+          {
+            db: ctx.db,
+            queue: ctx.queue,
+            api,
+            userId,
+            accountId: acct.id,
+            now,
+            jobKey: `gmail:${job.msgId}`,
+            history: true,
+            embed
+          },
+          refs
+        );
+    } catch (e) {
+      await saveTries(died).catch(() => void 0);
+      throw e;
+    }
+    const done2 = bf.done + taken;
     const estimate = page2.resultSizeEstimate ?? null;
     const total = bf.total ?? (estimate === null ? null : bf.phase === "deep" ? Math.min(estimate, DEEP_CAP) : estimate);
+    const carry = {
+      ...size < PAGE_SIZE ? { chunk: Math.max(size, MIN_PIECE) } : {},
+      ...skip && taken ? { skipped: (bf.skipped ?? 0) + taken } : {}
+    };
+    const { offset: _o, at: _a, ...onPage } = place;
     let next;
-    const more = !!page2.nextPageToken && !(bf.phase === "deep" && done2 >= DEEP_CAP);
-    if (more) next = { ...bf, pageToken: page2.nextPageToken, done: done2, total };
-    else if (bf.phase === "recent" && !bf.recovery)
-      next = { phase: "deep", pageToken: null, done: 0, total: null };
-    else if (bf.recovery && bf.then) next = bf.then;
+    const capped = bf.phase === "deep" && done2 >= DEEP_CAP;
+    const more = (rest.length > 0 || !!page2.nextPageToken) && !capped;
+    if (more && rest.length)
+      next = { ...onPage, done: done2, total, offset: offset + taken, at: rest[0].id, ...carry };
+    else if (more) next = { ...onPage, pageToken: page2.nextPageToken, done: done2, total, ...carry };
+    else if (bf.phase === "recent" && !bf.recovery) {
+      const { chunk, skipped } = { ...onPage, ...carry };
+      next = {
+        phase: "deep",
+        pageToken: null,
+        done: 0,
+        total: null,
+        ...chunk ? { chunk } : {},
+        ...skipped ? { skipped } : {}
+      };
+    } else if (bf.recovery && bf.then) next = bf.then;
     else
       next = {
         phase: "complete",
         pageToken: null,
         done: done2,
         total: total === null ? done2 : Math.max(total, done2),
-        ...bf.phase === "deep" && page2.nextPageToken ? { capped: true } : {}
+        ...bf.phase === "deep" && (page2.nextPageToken || rest.length) ? { capped: true } : {},
+        ...carry.skipped || bf.skipped ? { skipped: carry.skipped ?? bf.skipped } : {}
       };
     await patchSyncState(
       ctx.db,

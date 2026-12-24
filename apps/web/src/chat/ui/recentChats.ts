@@ -1,4 +1,5 @@
-import { CHIPS, SETUP_CHIPS, STARTER_MESSAGE_CHIPS } from '../agent/chips';
+import { CHIPS, STARTER_MESSAGE_CHIPS } from '../agent/chipList';
+import { SETUP_CHIPS } from '../agent/setupChips';
 import type { ChatConversation } from '../types';
 
 /**

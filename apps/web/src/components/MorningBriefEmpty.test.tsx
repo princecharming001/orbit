@@ -9,8 +9,9 @@ import { createLocalUser } from '../engine/account';
 import { deckHasSomething, hasPeopleToBrief, type MorningDeck } from '../engine/morning';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
-import { MorningBrief, openMorningBrief } from './MorningBrief';
+import { MorningBrief } from './MorningBrief';
 import { MorningDock } from './MorningDock';
+import { openMorningBrief } from './morningAsk';
 import { shortWeek } from './WeekPaceCard';
 
 // a day with people in it and nothing to decide: the real deck with its decisions, moves and chats taken out

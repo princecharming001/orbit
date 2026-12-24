@@ -1111,6 +1111,8 @@ for (const vp of [
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await loadDemo(page);
     const fits = async (label: string) => {
+      // the app itself, not the start screen it opens behind (on a slow machine the network is quiet before it draws)
+      await expect(page.locator('.orbit-splash')).toHaveCount(0, { timeout: 20_000 });
       await page.waitForLoadState('networkidle');
       const over = await page.evaluate(() => {
         const main = document.querySelector('main');
@@ -1569,7 +1571,10 @@ test.describe('Setup without Google', () => {
     await page.getByTestId('capture-save').click();
     await expect(page).toHaveURL(/\/people\//, { timeout: 15_000 });
     await page.goto('inbox');
-    await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: 'Sarah Lin' })).toBeVisible();
+    // the page was reloaded while Orbit was still reading the note: it is finished at this start
+    await expect(page.getByTestId('suggestion-thank_you').filter({ hasText: 'Sarah Lin' })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByTestId('suggestion-new_outreach').filter({ hasText: 'Sarah Lin' })).toHaveCount(0);
     // a note that only mentions someone goes on their page, but is no meeting: no chat, no thank-you
     await page.goto('notes/new');

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
 import { stopMovedWarmUps, tellWarmUpDone, tickDemoWarmUps, warmUpsToTell } from '../engine/warmupAuto';
 import { mirrorWarmUpRuns } from '../engine/warmupMirror';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { useSession } from '../state/session';
 import { openWarmUpPlan } from '../state/warmUpPlan';
 import { useToast } from '../ui';

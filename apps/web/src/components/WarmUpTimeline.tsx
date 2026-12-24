@@ -448,7 +448,7 @@ export function WarmUpTimeline({
 }) {
   const toast = useToast();
   const { stop, stopping } = useStopWarmUp(user);
-  const { start, busy } = useStartWarmUp();
+  const { start, isBusy } = useStartWarmUp();
   const [sending, setSending] = useState(false);
   const plan = chat.warmUp;
   const send = plan ? warmUpSendStep(plan) : undefined;
@@ -645,7 +645,7 @@ export function WarmUpTimeline({
             <button
               type="button"
               className={cx(quietBare, 'text-accent decoration-accent/40')}
-              disabled={busy === person.id}
+              disabled={isBusy(person.id)}
               onClick={() => void start(person.id, chat.source)}
               data-testid="warmup-run-it"
             >

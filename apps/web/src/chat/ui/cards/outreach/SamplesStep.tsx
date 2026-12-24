@@ -57,6 +57,7 @@ export function SamplesStep({
   const first = groups.find((g) => !isDone(view, g)) ?? groups[0];
   const g = groups.find((x) => x.id === picked) ?? first;
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [approving, setApproving] = useState(false);
   const batchId = view.batch.id;
 
   const write = async (groupId: string) => {
@@ -75,12 +76,18 @@ export function SamplesStep({
   }, [waiting]);
 
   if (!g) return null;
+  // one press approves the words on screen, once: a second press while that is being kept does nothing
   const approve = async () => {
-    if (!(await approveSample(batchId, g.id))) return;
-    void writeRest(batchId, g.id);
-    const next = groups.find((x) => x.id !== g.id && !isDone(view, x));
-    if (next) setPicked(next.id);
-    else onNext();
+    setApproving(true);
+    try {
+      if (!(await approveSample(batchId, g.id))) return;
+      void writeRest(batchId, g.id);
+      const next = groups.find((x) => x.id !== g.id && !isDone(view, x));
+      if (next) setPicked(next.id);
+      else onNext();
+    } finally {
+      setApproving(false);
+    }
   };
   return (
     <Shell at="samples" onStep={onStep}>
@@ -96,6 +103,7 @@ export function SamplesStep({
         error={errors[g.id]}
         onRetry={() => void write(g.id)}
         onApprove={approve}
+        approving={approving}
       />
     </Shell>
   );
@@ -107,12 +115,14 @@ function Sample({
   error,
   onRetry,
   onApprove,
+  approving,
 }: {
   g: BatchGroup;
   view: OutreachView;
   error?: string;
   onRetry: () => void;
   onApprove: () => Promise<void>;
+  approving: boolean;
 }) {
   const members = membersOf(view, g.id);
   const who = g.sample && view.people.get(g.sample.personId);
@@ -195,7 +205,7 @@ function Sample({
         <Button
           variant="primary"
           className="ml-auto shrink-0"
-          disabled={!!asking || needsLine(draft)}
+          disabled={!!asking || approving || needsLine(draft)}
           title={needsLine(draft) ? 'Fill in the words in brackets first' : undefined}
           onClick={() => void onApprove()}
           data-testid="outreach-approve"

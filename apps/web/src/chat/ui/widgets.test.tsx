@@ -25,6 +25,8 @@ import { ChatEngineProvider } from '../engineContext';
 import { createFakeChatEngine, type FakeChatEngine } from '../testing/fakeEngine';
 import { ChatHome } from './ChatHome';
 import { getThread, resetThread, threadActions } from './threadStore';
+// the app downloads this after the first page; here it is there from the start
+import './Thread';
 
 // the Google sign-in needs the live page; the widget's own states are what is under test
 vi.mock('../../engine/integrations', async (importOriginal) => ({

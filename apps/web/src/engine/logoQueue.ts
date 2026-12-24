@@ -18,7 +18,6 @@
  */
 import { normalizeCompany, type User } from '@orbit/core';
 import { db } from '../db/schema';
-import { mockCompanyByName } from '../integrations/connectorsMock';
 import {
   type CompaniesAnswer,
   type CompanyAnswer,
@@ -81,6 +80,7 @@ export async function companySourceFor(user: Pick<User, 'id'>): Promise<CompanyS
       byNames: async (names) => {
         const companies: Record<string, CompanyAnswer> = {};
         for (const n of names) {
+          const { mockCompanyByName } = await import('../integrations/connectorsMock');
           const c = await mockCompanyByName(n);
           companies[n] = c
             ? {

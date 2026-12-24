@@ -191,7 +191,8 @@ export function FindPeople({
   const setPicked = (next: Set<string> | ((p: Set<string>) => Set<string>)) =>
     change((s) => ({ picked: typeof next === 'function' ? next(s.picked) : next }));
   const [dialog, setDialog] = useState<'filters' | 'criteria'>();
-  const [adding, setAdding] = useState<string>();
+  // rows whose Save was pressed and is still on its way: they read "Saved" at once
+  const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set());
   const [finding, setFinding] = useState<string>();
   const busy = phase !== 'idle';
   const who = { id: userId, school: user?.school ?? '' };
@@ -260,6 +261,14 @@ export function FindPeople({
     void submit(undefined, ask);
   }, [linkedAsk]);
 
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
+
   const patch = (rowKey: string, part: Partial<ResultRow>) =>
     change((s) =>
       s.result
@@ -283,9 +292,18 @@ export function FindPeople({
     if (!ids.length) return { made: {}, people: [] };
     setError(undefined);
     // a save puts them in People at To contact: the card the send page and the warm-ups work from
-    const r = await addSourced({ id: userId }, ids);
+    const r = await (quiet
+      ? addSourced({ id: userId }, ids)
+      : addSourced({ id: userId }, ids, { soon: true }));
     if (!r.ok) {
       setError(r.message);
+      // the row already read "Saved": a student who has moved on is told too
+      if (!onPage.current)
+        toast.push({
+          text: `${todo.length === 1 ? `${todo[0]!.name} was` : `${todo.length} people were`} not saved. ${r.message}`,
+          tone: 'bad',
+          ttl: 9000,
+        });
       return undefined;
     }
     // the server answers in the order asked
@@ -300,8 +318,8 @@ export function FindPeople({
       return { added: { ...s.added, ...made }, picked: nextPicked };
     });
     // someone saved, taken back with Undo and saved again, comes back into view
-    void db.people
-      .bulkGet(r.people.map((p) => p.id))
+    void r.here
+      .then(() => db.people.bulkGet(r.people.map((p) => p.id)))
       .then((back) => Promise.all(back.filter((x) => !!x?.hiddenAt).map((x) => unhidePerson(x!.id))))
       .catch(() => undefined);
     if (!quiet)
@@ -309,7 +327,7 @@ export function FindPeople({
         text: addedWords(r.people),
         tone: 'good',
         ttl: 8000,
-        action: { label: 'Undo', onClick: () => void unsave(todo, r.people) },
+        action: { label: 'Undo', onClick: () => void r.here.then(() => unsave(todo, r.people)) },
       });
     return { made, people: r.people };
   };
@@ -406,12 +424,12 @@ export function FindPeople({
     }
     if (acting.current.has(row.key)) return;
     acting.current.add(row.key);
-    setAdding(row.key);
+    setAdding((s) => new Set([...s, row.key]));
     try {
       await add([row]);
     } finally {
       acting.current.delete(row.key);
-      setAdding((k) => (k === row.key ? undefined : k));
+      setAdding((s) => new Set([...s].filter((k) => k !== row.key)));
     }
   };
 
@@ -921,7 +939,7 @@ export function FindPeople({
                 anchor.current = undefined;
               }}
               added={added}
-              adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
+              adding={saving.size ? new Set([...saving, ...adding]) : adding}
               onAdd={(row, action, at) => void act(row, action, at)}
               canConnect={canConnect}
               requested={requested}
@@ -943,7 +961,7 @@ export function FindPeople({
                 anchor.current = undefined;
               }}
               added={added}
-              adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
+              adding={saving.size ? new Set([...saving, ...adding]) : adding}
               onAdd={(row, action, at) => void act(row, action, at)}
               canConnect={canConnect}
               requested={requested}

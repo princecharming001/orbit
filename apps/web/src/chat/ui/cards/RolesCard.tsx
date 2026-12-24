@@ -10,8 +10,10 @@ import { useNavigate } from 'react-router-dom';
 import { RolesTable } from '../../../components/roles/RolesTable';
 import { db } from '../../../db/schema';
 import { useFeature } from '../../../engine/features';
+import { whyFailed } from '../../../engine/instant';
 import { actOnMatch, pathsFor, roleOpened } from '../../../engine/roles';
 import { useSession } from '../../../state/session';
+import { useToast } from '../../../ui';
 import { usePanel } from '../../panel/PanelProvider';
 import type { ResultEnvelope } from '../../types';
 import { findInternships, wayIntoRole } from './next';
@@ -27,13 +29,13 @@ export function RolesCard({
   send?: (text: string) => Promise<void> | void;
 }) {
   const { userId } = useSession();
+  const toast = useToast();
   const on = useFeature('roles', userId);
   const data = readRoles(env.data);
   const panel = usePanel();
   const nav = useNavigate();
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [active, setActive] = useState<string>();
-  const [busy, setBusy] = useState<string>();
   const anchor = useRef<string | undefined>(undefined);
   const ids = data?.matches.map((m) => `${userId}:${m.id}`) ?? [];
   // the kept copy wins: a role saved or hidden since shows as it stands now
@@ -56,25 +58,24 @@ export function RolesCard({
     else nav(href);
   };
   const act = async (m: RoleMatch, status: RoleMatch['status'], reason?: DismissReason) => {
-    setBusy(m.id);
-    try {
-      await actOnMatch({ id: userId }, m, status, reason);
-    } finally {
-      setBusy(undefined);
-    }
+    // the row changes on the press (actOnMatch keeps it here first); only a refusal says anything
+    const r = await actOnMatch({ id: userId }, m, status, reason).catch((e: unknown) => ({
+      ok: false as const,
+      message: whyFailed(e),
+    }));
+    if (!r.ok)
+      toast.push({
+        text: `${m.job.title} at ${m.job.companyName} did not change. ${r.message}`,
+        tone: 'bad',
+      });
   };
   // the picked rows still on screen (a role saved or hidden since may be gone)
   const chosen = rows.filter((r) => picked.has(r.id));
   const actOnPicked = async (status: RoleMatch['status']) => {
     // saving skips the ones already saved; hiding takes them off the list
     const todo = chosen.filter((m) => (status === 'saved' ? m.status !== 'saved' : true));
-    setBusy('picked');
-    try {
-      for (const m of todo) await actOnMatch({ id: userId }, m, status);
-    } finally {
-      setBusy(undefined);
-      setPicked(new Set());
-    }
+    setPicked(new Set());
+    await Promise.all(todo.map((m) => act(m, status)));
   };
   const pick = (id: string, isOn: boolean, range: boolean) => {
     const from = range && anchor.current ? rows.findIndex((r) => r.id === anchor.current) : -1;
@@ -117,7 +118,6 @@ export function RolesCard({
               <button
                 type="button"
                 className="inline-flex items-center min-h-7 px-2.5 py-1 rounded-[6px] border border-ink bg-ink text-canvas text-[12.5px] font-medium leading-tight hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none"
-                disabled={busy === 'picked'}
                 onClick={() => void actOnPicked('saved')}
                 data-testid="roles-save-picked"
               >
@@ -126,7 +126,6 @@ export function RolesCard({
               <button
                 type="button"
                 className="inline-flex items-center min-h-7 px-2.5 py-1 rounded-[6px] border border-line bg-canvas text-ink text-[12.5px] font-medium leading-tight hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none"
-                disabled={busy === 'picked'}
                 onClick={() => void actOnPicked('dismissed')}
                 data-testid="roles-dismiss-picked"
               >
@@ -153,7 +152,6 @@ export function RolesCard({
           onOpen={open}
           onSave={(m) => void act(m, m.status === 'new' ? 'saved' : 'new')}
           onDismiss={(m, r) => void act(m, 'dismissed', r)}
-          busy={busy}
           compact
           testId="roles-card-table"
         />

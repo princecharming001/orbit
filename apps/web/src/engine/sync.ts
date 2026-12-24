@@ -233,45 +233,20 @@ async function syncGoogleOnce(
   return { messages: total, events: ev.events, failed: failed.size, skipped: gaveUp.size };
 }
 
-let maintaining = 0;
-const maintenanceWatchers = new Set<() => void>();
-const maintenanceChanged = (by: number) => {
-  maintaining += by;
-  for (const w of maintenanceWatchers) w();
-};
-
-/** True while the day's maintenance (strengths, the daily brief) is running: the map waits for it before it lays out. */
-export function maintenanceRunning(): boolean {
-  return maintaining > 0;
-}
-
-export function watchMaintenance(onChange: () => void): () => void {
-  maintenanceWatchers.add(onChange);
-  return () => {
-    maintenanceWatchers.delete(onChange);
-  };
-}
-
 export async function dailyMaintenance(user: User, now = new Date()): Promise<void> {
-  // marked as running before the first await, so a page that mounts with the app already knows to wait
-  maintenanceChanged(1);
-  try {
-    // the cards autopilot raised (an offer to send on its own, a breaker, tomorrow's batch, a plan's ask) are put away
-    await import('./today').then((m) => m.retireOldCards(user.id, now)).catch(() => undefined);
-    const today = now.toISOString().slice(0, 10);
-    const existing = await db.briefs
-      .where('userId')
-      .equals(user.id)
-      .filter((b) => b.kind === 'daily' && b.briefDate === today)
-      .first();
-    if (existing) {
-      // an update that changed who counts as a warm connector builds the stored pool again, once
-      if (!(await connectorPoolCurrent(user.id))) await recomputeAllStrengths(user.id, now);
-      return;
-    }
-    await recomputeAllStrengths(user.id, now);
-    await generateBrief(user, 'daily', now);
-  } finally {
-    maintenanceChanged(-1);
+  // the cards autopilot raised (an offer to send on its own, a breaker, tomorrow's batch, a plan's ask) are put away
+  await import('./today').then((m) => m.retireOldCards(user.id, now)).catch(() => undefined);
+  const today = now.toISOString().slice(0, 10);
+  const existing = await db.briefs
+    .where('userId')
+    .equals(user.id)
+    .filter((b) => b.kind === 'daily' && b.briefDate === today)
+    .first();
+  if (existing) {
+    // an update that changed who counts as a warm connector builds the stored pool again, once
+    if (!(await connectorPoolCurrent(user.id))) await recomputeAllStrengths(user.id, now);
+    return;
   }
+  await recomputeAllStrengths(user.id, now);
+  await generateBrief(user, 'daily', now);
 }

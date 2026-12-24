@@ -64,8 +64,8 @@ import { featureOn } from './features';
 import { barsOfScore } from './peopleSearch';
 import { currentResumeFacets } from './resume';
 import { ensureRolePlaces } from './rolePlaces';
-import { SAMPLE_MORE } from './rolesSample';
-import { createRolesSim, profileKey, type RolesSim, type RolesSimState } from './rolesSim';
+import { profileKey } from './roleProfileKey';
+import type { RolesSim, RolesSimState } from './rolesSim';
 import { withWhere } from './rolesWhere';
 import { ownProfile, readOwnProfile } from './selfProfile';
 import { buildTargetPlan } from './targetPlan';
@@ -87,23 +87,31 @@ export function rolesMode(userId: string | undefined): RolesMode {
 
 type RolesRoute = Extract<keyof ApiRoutes, `/roles/${string}`>;
 
-const sims = new Map<string, RolesSim>();
+const sims = new Map<string, Promise<RolesSim>>();
 const SIM_KEY = (userId: string) => `roles:demo:${userId}`;
 
-/** The demo student's sample server, its state kept in this browser so a reload finds it as it was. */
-function demoSim(userId: string): RolesSim {
+/**
+ * The demo student's sample server, its state kept in this browser so a reload finds it as it was. The sample roles
+ * are downloaded only here, so nobody with an account of their own fetches them.
+ */
+function demoSim(userId: string): Promise<RolesSim> {
   let sim = sims.get(userId);
   if (!sim) {
-    sim = createRolesSim({
-      // a few at a time, so the table is seen filling in as the server's would
-      step: 6,
-      // the wider sample: what a filter or "2 more at Stripe" reaches beyond the roles a search lists
-      more: SAMPLE_MORE,
-      load: async () => (await db.kv.get(SIM_KEY(userId)))?.value as RolesSimState | undefined,
-      save: async (s) => {
-        await db.kv.put({ key: SIM_KEY(userId), value: s });
-      },
-    });
+    sim = Promise.all([import('./rolesSim'), import('./rolesSample')]).then(
+      ([{ createRolesSim }, { SAMPLE_MORE }]) =>
+        createRolesSim({
+          // a few at a time, so the table is seen filling in as the server's would
+          step: 6,
+          // the wider sample: what a filter or "2 more at Stripe" reaches beyond the roles a search lists
+          more: SAMPLE_MORE,
+          load: async () => (await db.kv.get(SIM_KEY(userId)))?.value as RolesSimState | undefined,
+          save: async (s) => {
+            await db.kv.put({ key: SIM_KEY(userId), value: s });
+          },
+        }),
+    );
+    // a download that failed is asked for again next time
+    sim.catch(() => sims.delete(userId));
     sims.set(userId, sim);
   }
   return sim;
@@ -140,7 +148,7 @@ export async function rolesCall<R extends RolesRoute>(
   if (mode === 'server') return callApi(route, body);
   // the sample server matches places by metro, as the real one does
   await ensureRolePlaces();
-  const r = await demoSim(userId).handle(route, body as Record<string, unknown>);
+  const r = await (await demoSim(userId)).handle(route, body as Record<string, unknown>);
   return r.ok
     ? { ok: true, value: r.value as ApiRoutes[R][1] }
     : { ok: false, reason: 'error', message: r.message, status: r.status, code: r.code };
@@ -892,6 +900,11 @@ export function actOnMatch(
   return tracked(actNow(user, match, status, reason));
 }
 
+/** The last call to the server per role: the next one waits for it, so two quick presses land in the order pressed. */
+const actTurns = new Map<string, Promise<unknown>>();
+/** The row as the server last had it, while presses are on their way: what a refusal goes back to. */
+const actSettled = new Map<string, KeptMatchRow | undefined>();
+
 async function actNow(
   user: Pick<User, 'id'>,
   match: RoleMatch,
@@ -912,24 +925,42 @@ async function actNow(
     keptAt: new Date().toISOString(),
     searchId: before?.searchId,
   } as KeptMatchRow);
-  const r = await rolesCall(user.id, '/roles/act', {
-    matchId: match.id,
-    status,
-    ...(status === 'dismissed' ? { dismissReason: reason ?? 'other' } : {}),
-  });
+  if (!actTurns.has(id)) actSettled.set(id, before);
+  const turn = (actTurns.get(id) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() =>
+      rolesCall(user.id, '/roles/act', {
+        matchId: match.id,
+        status,
+        ...(status === 'dismissed' ? { dismissReason: reason ?? 'other' } : {}),
+      }),
+    );
+  actTurns.set(id, turn);
+  let r: Awaited<typeof turn>;
+  try {
+    r = await turn;
+  } finally {
+    if (actTurns.get(id) === turn) actTurns.delete(id);
+  }
+  // pressed again while this was on its way: the row shows the newer press, and this answer must not undo it
+  const overtaken = actTurns.has(id);
   if (!r.ok) {
     // put it back as it was: the server did not take it
-    if (before) await db.roleMatches.put(before);
+    const was = actSettled.get(id);
+    if (was && !overtaken) await db.roleMatches.put(was);
     return { ok: false, message: r.message };
   }
   const out = r.value.match ?? next;
-  await db.roleMatches.put({
+  const row = {
     id,
     userId: user.id,
     match: out,
     keptAt: new Date().toISOString(),
     searchId: before?.searchId,
-  } as KeptMatchRow);
+  } as KeptMatchRow;
+  actSettled.set(id, row);
+  if (overtaken) return { ok: true, match: out };
+  await db.roleMatches.put(row);
   // the day they said they applied, kept here for "Applied Nov 21"; taken back with the status
   const applied = await appliedOf(user.id, match.id);
   if (status === 'applied' && !applied?.at)

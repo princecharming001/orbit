@@ -40,9 +40,54 @@ function allowOrbitApi(): Plugin {
   };
 }
 
+/**
+ * What the first screen needs and the browser would only find late: the text font (named inside the style sheet) is
+ * asked for with the page, and the connection to Orbit's server (account mode) is opened while the app downloads.
+ */
+function openEarly(): Plugin {
+  let base = '/';
+  return {
+    name: 'orbit-open-early',
+    apply: 'build',
+    configResolved: (c) => {
+      base = c.base;
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler: (_html, ctx) => {
+        const font = Object.keys(ctx.bundle ?? {}).find((f) =>
+          /inter-latin-wght-normal-[^/]*\.woff2$/.test(f),
+        );
+        const api = process.env.VITE_ORBIT_API?.trim();
+        const link = (attrs: Record<string, string | boolean>) => ({
+          tag: 'link',
+          attrs,
+          injectTo: 'head' as const,
+        });
+        return [
+          ...(font
+            ? [
+                link({
+                  rel: 'preload',
+                  as: 'font',
+                  type: 'font/woff2',
+                  href: `${base}${font}`,
+                  crossorigin: true,
+                }),
+              ]
+            : []),
+          ...(api && URL.canParse(api)
+            ? [link({ rel: 'preconnect', href: new URL(api).origin, crossorigin: true })]
+            : []),
+        ];
+      },
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   base: process.env.ORBIT_BASE ?? (mode === 'production' ? '/orbit/' : '/'),
-  plugins: [react(), tailwindcss(), stripCspInDev(), allowOrbitApi()],
+  plugins: [react(), tailwindcss(), stripCspInDev(), allowOrbitApi(), openEarly()],
   resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
   build: {
     target: 'es2022',

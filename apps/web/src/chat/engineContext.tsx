@@ -1,16 +1,15 @@
 import type { User } from '@orbit/core';
 import { createContext, type ReactNode, useContext, useMemo, useRef } from 'react';
 import { useSession } from '../state/session';
-import { createChatEngine } from './agent';
-import { execute, registry } from './registry';
+import { lazyChatEngine } from './lazyEngine';
 import type { ChatEngine } from './types';
 import { getChatMode, setLastAutoChoice } from './ui/prefs';
 
 /**
- * The engine the chat UI talks to. By default it is the real one: `createChatEngine` over the tool registry and its
- * `execute()`, following the signed-in student. The e2e tests that script the UI pass the FakeChatEngine instead
- * (see testing/fakeEngine.ts and testing/flag.ts). The UI never imports an engine directly: it only reads this
- * context.
+ * The engine the chat UI talks to. By default it is the real one, following the signed-in student: its chats and its
+ * mode at once, and the part that answers (`createChatEngine` over the tool registry) downloaded in the first idle
+ * moment (lazyEngine.ts). The e2e tests that script the UI pass the FakeChatEngine instead (see testing/fakeEngine.ts
+ * and testing/flag.ts). The UI never imports an engine directly: it only reads this context.
  */
 const EngineCtx = createContext<ChatEngine | undefined>(undefined);
 
@@ -21,9 +20,7 @@ export function ChatEngineProvider({ engine, children }: { engine?: ChatEngine; 
   const value = useMemo(
     () =>
       engine ??
-      createChatEngine({
-        registry,
-        execute,
+      lazyChatEngine({
         user: () => {
           const u = userRef.current;
           if (!u) throw new Error('Sign in or load the demo first.');

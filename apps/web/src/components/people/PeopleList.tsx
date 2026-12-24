@@ -8,7 +8,7 @@ import {
   STAGE_LABELS,
 } from '@orbit/core';
 import { Send } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { contactOf } from '../../engine/contact';
 import { unhidePerson } from '../../engine/people';
@@ -77,6 +77,8 @@ export function SelectionBar({
   blocked,
   onWrite,
   onClear,
+  held,
+  children,
 }: {
   count: number;
   /** picks a search or a filter is hiding: still counted, and said */
@@ -87,9 +89,21 @@ export function SelectionBar({
   blocked?: boolean;
   onWrite: () => void;
   onClear: () => void;
+  /** its room is kept while nobody is picked, so the page does not move under a drag (the board) */
+  held?: boolean;
+  /** what else can be done with them, between Clear and Write to them */
+  children?: ReactNode;
 }) {
+  if (held && !count) return <div className="mt-4 h-12" aria-hidden />;
   return (
-    <div className="sticky bottom-4 z-20 mt-4 flex justify-center pointer-events-none">
+    <div
+      className={cx(
+        'sticky bottom-4 z-20 mt-4 flex pointer-events-none',
+        // over the board the bar steps aside while a new box is drawn, and keeps to the left: the Undo of a move
+        // comes up on the right
+        held ? 'h-12 items-end justify-start in-data-marquee:opacity-0' : 'justify-center',
+      )}
+    >
       <div
         className={cx(
           'pointer-events-auto flex max-w-full flex-col gap-1 border border-line bg-canvas/95 backdrop-blur shadow-[0_8px_30px_rgba(0,0,0,0.1)]',
@@ -110,6 +124,7 @@ export function SelectionBar({
             <Button size="sm" variant="ghost" onClick={onClear}>
               Clear
             </Button>
+            {children}
             <Button
               size="sm"
               variant="primary"

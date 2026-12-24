@@ -391,10 +391,10 @@ export function PersonPage() {
     (params.get('draft') as MessageKind | null) ?? undefined,
   );
   const [draftId, setDraftId] = useState<string>();
-  // Claude writing a draft: a working toast at once, the clicked button spins, a failure says so
+  // each button works on its own: writing to them never holds up another button on the page
   const drafting = useWorking();
   const [sending, setSending] = useState(false);
-  const busy = !!drafting.busy || sending;
+  const busy = sending;
   // the summary rewrite has its own, so it never holds up writing to them
   const summarizing = useWorking();
   const [warmUpChoice, setWarmUpChoice] = useState(false);
@@ -590,7 +590,7 @@ export function PersonPage() {
     });
   const markDone = async (c: CoffeeChat) => {
     const from = c.stage;
-    if ((await moveChat(user, c, 'completed', 'user:select')) === 'applied')
+    if ((await moveChat(user, c, 'completed', 'user:select', { later: true })) === 'applied')
       saidMoved(c.id, from, 'completed');
   };
   /** Drop a draft the student started; `quiet` when nothing of theirs is in it, otherwise with an Undo. */
@@ -699,7 +699,7 @@ export function PersonPage() {
                       onChange={async (e) => {
                         const to = e.target.value as CoffeeChat['stage'];
                         // a chat still ahead is not done yet: ask before drafting a thank-you for it
-                        const r = await moveChatGuarded(user, chat, to, 'user:select');
+                        const r = await moveChatGuarded(user, chat, to, 'user:select', { later: true });
                         if (r.outcome === 'meeting_ahead') setEarly(r.meetingAt);
                         else if (r.outcome === 'applied') {
                           if (r.needsTime) setAsking(true);
@@ -856,7 +856,7 @@ export function PersonPage() {
               variant="primary"
               size="sm"
               disabled={busy}
-              loading={drafting.busy === 'write'}
+              loading={drafting.isBusy('write')}
               onClick={() => {
                 // the stage and the calendar together: no check-in minutes after a thank-you
                 const next = composeKindFor(chat, new Date(), {
@@ -998,8 +998,8 @@ export function PersonPage() {
             {/* the choice stays open while Claude writes, so the click shows; it closes once there is something */}
             <Button
               variant="primary"
-              disabled={busy || !!oneClick.busy}
-              loading={drafting.busy === 'warmup' || oneClick.busy === person.id}
+              disabled={busy || oneClick.isBusy(person.id)}
+              loading={drafting.isBusy('warmup')}
               onClick={async () => {
                 // Orbit can run it: it starts here in one click; the comment waits for the student's OK on the plan
                 if (canAutoWarmUp) {
@@ -1016,7 +1016,7 @@ export function PersonPage() {
             </Button>
             <Button
               disabled={busy}
-              loading={drafting.busy === 'warmup-skip'}
+              loading={drafting.isBusy('warmup-skip')}
               onClick={async () => {
                 await compose('outreach', { confirmed: true, skipWarmUp: true }, 'warmup-skip');
                 setWarmUpChoice(false);
@@ -1149,7 +1149,7 @@ export function PersonPage() {
                     value: k,
                     label: MESSAGE_KIND_LABELS[k],
                     disabled: busy || draft.status !== 'draft',
-                    busy: drafting.busy === `compose:${k}`,
+                    busy: drafting.isBusy(`compose:${k}`),
                     testId: `compose-kind-${k}`,
                   }))}
                 />

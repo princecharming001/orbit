@@ -122,8 +122,8 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     );
     await noShouting(page, 'toasts');
     // the one call that makes the plan and starts it, carrying the words the press approves
+    await expect.poll(() => warmupCalls(api, '/warmups/go').length).toBe(1);
     const went = warmupCalls(api, '/warmups/go');
-    expect(went).toHaveLength(1);
     const body = went[0]!.body as { needsRequest: boolean; note?: string; followUp?: string };
     expect(body.needsRequest).toBe(true);
     expect((body.note ?? '').length).toBeLessThanOrEqual(200);
@@ -245,7 +245,9 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     const api = await signedIn(page);
     await pressWarmUp(page);
     await pressWarmUp(page, BACH, 'Bach Tran');
-    expect(warmupCalls(api, '/warmups/go')).toHaveLength(2);
+    // the page answers before the server does, and one press was followed at once by a full reload: both still run
+    const running = () => api.state.warmups.runs.filter((r) => r.status === 'running').map((r) => r.personId);
+    await expect.poll(() => running().sort(), { timeout: 30_000 }).toEqual([PRIYA, BACH].sort());
     await page.goto('people?view=board');
     const priya = boardCard(page, 'Priya Rao');
     const bach = boardCard(page, 'Bach Tran');
@@ -275,7 +277,9 @@ test.describe('One press of Warm up and Orbit runs it', () => {
     test.setTimeout(180_000);
     const api = await signedIn(page);
     await pressWarmUp(page);
-    const run = api.state.warmups.runs.find((r) => r.personId === PRIYA)!;
+    const find = () => api.state.warmups.runs.find((r) => r.personId === PRIYA);
+    await expect.poll(() => !!find(), { timeout: 20_000 }).toBe(true);
+    const run = find()!;
     // the view, the like and the request, as the server runs them
     advanceWarmup(api, run.id, { steps: 3, at: new Date(BROWSER_NOW + 14 * 60_000).toISOString() });
     await page.goto('people?view=board');

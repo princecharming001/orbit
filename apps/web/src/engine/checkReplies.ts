@@ -15,8 +15,8 @@
  */
 import type { User } from '@orbit/core';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken } from '../integrations/google';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser, type SyncStatus } from '../integrations/orbitApi';
 import { countActivity, endActivity, startActivity } from './activity';
 import { evaluateImmediateSuggestions } from './brief';

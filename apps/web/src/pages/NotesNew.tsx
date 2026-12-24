@@ -1,9 +1,12 @@
+import { newId } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonDialog } from '../components/AddPerson';
 import { chatTimeLabel } from '../components/ScheduleChat';
 import { db } from '../db/schema';
+import { whyFailed } from '../engine/instant';
+import { giveNoteBack, readNoteDraft, writeNoteDraft } from '../engine/noteDraft';
 import {
   ingestNote,
   movedWords,
@@ -13,25 +16,10 @@ import {
   rematchNote,
   STAGES_BEFORE_TALK,
 } from '../engine/notes';
+import { finishPressed, keepPressed, type Pressed } from '../engine/pressed';
 import { useSession } from '../state/session';
 import { Button, Input, Label, PageHeader, Select, Textarea, useToast } from '../ui';
 
-const DRAFT_KEY = 'orbit.capture.draft';
-const readDraft = () => {
-  try {
-    return localStorage.getItem(DRAFT_KEY) ?? '';
-  } catch {
-    return '';
-  }
-};
-const writeDraft = (t: string) => {
-  try {
-    if (t.trim()) localStorage.setItem(DRAFT_KEY, t);
-    else localStorage.removeItem(DRAFT_KEY);
-  } catch {
-    // private window: the note still saves, only the half-typed copy is not kept
-  }
-};
 /** A Date as the value of a datetime-local input, in the browser's time zone. */
 const localInput = (d: Date) =>
   new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
@@ -44,12 +32,12 @@ export function NotesNew() {
   const noteId = params.get('note') ?? undefined;
   const presetPerson = params.get('person') ?? undefined;
   // a half-typed note is kept on this device as it is typed, so leaving the page (a stray tap on the nav) loses nothing
-  const [text, setTextState] = useState(readDraft);
-  const [restored, setRestored] = useState(() => !!readDraft().trim());
+  const [text, setTextState] = useState(readNoteDraft);
+  const [restored, setRestored] = useState(() => !!readNoteDraft().trim());
   const setText = (t: string) => {
     setTextState(t);
     setRestored(false);
-    writeDraft(t);
+    writeNoteDraft(t);
   };
   const [personId, setPersonId] = useState<string>(presetPerson ?? '');
   const [whenManual, setWhenManual] = useState<string | undefined>();
@@ -244,13 +232,56 @@ export function NotesNew() {
       // who the note is filed with: the person picked, or the one person the note names (the button says who)
       const guessed = filedWith || undefined;
       const before = await stageOf(guessed);
-      const n = await ingestNote(user, {
-        text,
+      const about = `note:new:${Date.now()}`;
+      const said = text;
+      const input = {
+        text: said,
         source,
         personIds: guessed ? [guessed] : undefined,
         occurredAt: new Date(when).toISOString(),
-      });
-      writeDraft('');
+      };
+      let press: Pressed | undefined;
+      if (guessed) {
+        // filed with someone: saved as far as the student can tell, and on to their page. Reading it takes Orbit a few
+        // seconds and goes on behind; what it found takes the toast's place. It is kept until then, so a page closed in
+        // the middle finishes it at the next start.
+        const who = people.find((p) => p.id === guessed);
+        const name = who?.displayName;
+        press = {
+          kind: 'note',
+          id: newId('n'),
+          userId: user.id,
+          at: new Date().toISOString(),
+          who: who?.firstName,
+          input,
+        };
+        await keepPressed(press);
+        writeNoteDraft('');
+        toast.push({ text: `Saved${name ? ` for ${name}` : ''}.`, tone: 'good', about, ttl: 8000 });
+        nav(`/people/${guessed}`);
+      }
+      let n: Awaited<ReturnType<typeof ingestNote>>;
+      try {
+        const id = press?.id;
+        n = press
+          ? await finishPressed(press, () => ingestNote(user, { ...input, id }))
+          : await ingestNote(user, input);
+      } catch (e) {
+        // its words go back to this page
+        if (press) giveNoteBack(said);
+        toast.push({
+          text: `Your note was not saved. ${whyFailed(e)}`,
+          tone: 'bad',
+          about,
+          sticky: true,
+          ...(guessed
+            ? { action: { label: 'Open the note', onClick: () => nav(`/notes/new?person=${guessed}`) } }
+            : {}),
+        });
+        return;
+      }
+      // one filed with someone left the page at the press; a new one started since keeps its words
+      if (!press) writeNoteDraft('');
       if (n.matchStatus === 'unmatched') {
         // Orbit is not sure who it was with: ask now, on the note itself
         toast.push({
@@ -293,7 +324,7 @@ export function NotesNew() {
       toast.push({
         text: `Saved${who ? ` for ${who.displayName}` : ''}.${found.length ? ` Orbit noted ${found.join(' and ')}.` : ''}${moved}${thanks ? ' Your thank-you draft is at the top of the page.' : ''}${n.personIds[0] ? '' : ' It is not filed to anyone yet: pick who it was with here.'}${who && n.noteKind === 'mention' ? ' It is on their timeline.' : ''}${askTalked ? ' Did you two talk?' : ''}`,
         tone: 'good',
-        about: `note:${n.id}`,
+        about,
         // a note that moved a chat on is said in the toast, and can be taken back to a plain note
         ...(moved
           ? { action: { label: 'Undo', onClick: () => void takeBack(n.id) }, ttl: 10_000 }
@@ -303,6 +334,7 @@ export function NotesNew() {
       });
       // the person page shows the thank-you draft at its top, so the student lands on it; a note filed to nobody
       // stays open here, where who it was with can be picked
+      if (guessed) return;
       if (n.personIds[0]) nav(`/people/${n.personIds[0]}${facts && !thanks ? '?tab=facts' : ''}`);
       else nav(`/notes/new?note=${n.id}`, { replace: true });
     } finally {

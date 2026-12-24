@@ -106,14 +106,12 @@ function Header({
   now,
   onSkip,
   onOpenPerson,
-  busy,
 }: {
   card: CommentCard;
   now: Date;
   onSkip?: () => void;
   /** the author's page in Orbit */
   onOpenPerson?: () => void;
-  busy?: boolean;
 }) {
   const who = whoLine(card.author);
   const ago = agoShort(card.postedAt, now);
@@ -160,7 +158,6 @@ function Header({
           icon={X}
           label="Skip this post"
           onClick={onSkip}
-          disabled={busy}
           className="-mr-2 shrink-0"
           data-testid="comment-skip"
         />
@@ -341,7 +338,6 @@ export function FeedCard({
   card,
   now,
   me,
-  busy,
   selected,
   onSelect,
   onSend,
@@ -355,8 +351,6 @@ export function FeedCard({
   me: Me;
   /** the author's page in Orbit (added to People when they are not there yet) */
   onOpenPerson?: () => void;
-  /** what is running on this card */
-  busy?: 'skip' | 'dm';
   /** the post the keys act on */
   selected?: boolean;
   onSelect?: () => void;
@@ -388,7 +382,8 @@ export function FeedCard({
     setRewriting(style);
     try {
       const next = await onRedraft(style, text);
-      if (next) setText(next);
+      // what the student typed while it was being written stays theirs
+      if (next) setText((now) => (now === text ? next : now));
     } finally {
       setRewriting(undefined);
     }
@@ -401,7 +396,7 @@ export function FeedCard({
       <div className="flex items-center gap-3">
         <Avatar name={card.author.name} src={card.author.photo} size={40} lazy />
         <div className="min-w-0 flex-1">
-          <Header card={card} now={now} onSkip={onSkipHere} onOpenPerson={onOpenPerson} busy={!!busy} />
+          <Header card={card} now={now} onSkip={onSkipHere} onOpenPerson={onOpenPerson} />
         </div>
       </div>
       <PostText card={card} />
@@ -492,7 +487,7 @@ export function FeedCard({
                 // Cmd or Ctrl with Enter sends, as in X's and LinkedIn's own boxes; Escape leaves the box
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
-                  if (!stop && !busy) onSend(text);
+                  if (!stop) onSend(text);
                 } else if (e.key === 'Escape') e.currentTarget.blur();
               }}
               placeholder="Write a comment"
@@ -507,7 +502,7 @@ export function FeedCard({
                   key={style}
                   type="button"
                   onClick={() => void rewrite(style)}
-                  disabled={!!rewriting || !!busy}
+                  disabled={!!rewriting}
                   className="inline-flex h-6 items-center gap-1 rounded-full border border-line bg-canvas px-2.5 text-[12px] text-ink-2 transition-colors hover:border-[#cfccc6] hover:text-ink disabled:cursor-default disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
                   data-testid={`comment-rewrite-${style}`}
                 >
@@ -571,7 +566,7 @@ export function FeedCard({
             size="sm"
             variant="primary"
             className="rounded-full px-4"
-            disabled={!!stop || !!busy || !!rewriting}
+            disabled={!!stop || !!rewriting}
             title={stop}
             onClick={() => onSend(text)}
             data-testid="comment-post"
@@ -604,7 +599,7 @@ export function FeedCard({
                   size="sm"
                   variant="secondary"
                   className="rounded-full"
-                  disabled={!!dmStop || !!busy}
+                  disabled={!!dmStop}
                   title={dmStop}
                   onClick={() => onDm(dmText)}
                   data-testid="comment-dm-send"

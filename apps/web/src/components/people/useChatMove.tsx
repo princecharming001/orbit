@@ -2,6 +2,7 @@ import type { CalendarEvent, ChatStage, CoffeeChat, Person } from '@orbit/core';
 import { STAGE_LABELS } from '@orbit/core';
 import { type ReactNode, useRef, useState } from 'react';
 import { db } from '../../db/schema';
+import { moveSettled } from '../../engine/move';
 import { allowDetection } from '../../engine/notNetworking';
 import { moveChatGuarded, undoStageMove } from '../../engine/pipeline';
 import { putBackOnPipeline, takeOffPipeline } from '../../engine/pipelineRemove';
@@ -9,6 +10,10 @@ import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { ConfirmEarlyDone, ScheduleChatDialog } from '../ScheduleChat';
 import { useOpenNextStep } from './NextStep';
+
+/** How many cards of a group are worked on at the same time: a stage that brings a draft takes a few seconds each. */
+const AT_ONCE = 6;
+const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
 
 /**
  * Moving a chat to another stage from the board or the list: the move itself, the toast that says what happened
@@ -25,6 +30,9 @@ export function useChatMove({
   move: (chat: CoffeeChat, to: ChatStage, sure?: boolean) => Promise<void>;
   /** take the card off the pipeline; the person stays in People */
   remove: (chat: CoffeeChat) => Promise<void>;
+  /** several cards to one stage, with one toast and one Undo for all of them */
+  moveMany: (chats: CoffeeChat[], to: ChatStage) => Promise<void>;
+  removeMany: (chats: CoffeeChat[]) => Promise<void>;
   setTime: (chat: CoffeeChat) => void;
   dialogs: ReactNode;
 } {
@@ -40,18 +48,8 @@ export function useChatMove({
     if (chat.stage === to || !user || moving.current.has(chat.id)) return;
     moving.current.add(chat.id);
     const first = byId.get(chat.personId)?.firstName;
-    // the card changes column at once, but the draft the new stage brings takes Claude a few seconds: say so
-    const working = toast.push({
-      // (Completed drafts a thank-you only from a note, so it says no more than the move)
-      text:
-        to === 'replied'
-          ? `Writing your reply to ${first ?? 'them'}…`
-          : `Moving ${first ?? 'the chat'} to ${STAGE_LABELS[to]}…`,
-      working: true,
-      sticky: true,
-    });
     try {
-      const r = await moveChatGuarded(user, chat, to, 'user:drag', { force: sure });
+      const r = await moveChatGuarded(user, chat, to, 'user:drag', { force: sure, later: true });
       if (r.outcome === 'meeting_ahead') {
         setEarly({ chat, at: r.meetingAt });
         return;
@@ -66,6 +64,19 @@ export function useChatMove({
         const fresh = await db.chats.get(chat.id);
         if (fresh) setAsking(fresh);
       }
+      const undo = { label: 'Undo', onClick: () => undoStageMove(chat.id, from) };
+      const about = `move:${chat.id}`;
+      const brings = to === 'completed' || to === 'replied';
+      toast.push({
+        text: `Moved ${name} to ${STAGE_LABELS[to]}.`,
+        action: undo,
+        about,
+        ttl: brings ? 10_000 : 6000,
+      });
+      if (!brings) return;
+      // the card the new stage calls for is written behind: once it is there, the same line says where it is
+      await moveSettled(chat.id);
+      if ((await db.chats.get(chat.id))?.stage !== to) return;
       const thanks =
         to === 'completed'
           ? await db.suggestions
@@ -96,10 +107,8 @@ export function useChatMove({
               ? ' Your reply is in Drafts.'
               : ''
         }`,
-        action: {
-          label: 'Undo',
-          onClick: () => undoStageMove(chat.id, from),
-        },
+        action: undo,
+        about,
         ...(step ? { also: { label: 'Open', onClick: () => openStep(step.id) } } : {}),
         ttl: 6000,
       });
@@ -107,7 +116,6 @@ export function useChatMove({
       const m = e instanceof Error ? e.message : '';
       toast.push({ text: m && m.length < 160 ? m : 'That move did not go through. Try again.', tone: 'bad' });
     } finally {
-      toast.dismiss(working);
       moving.current.delete(chat.id);
     }
   };
@@ -136,6 +144,109 @@ export function useChatMove({
       moving.current.delete(chat.id);
     }
   };
+  /** Works through the cards a few at a time: they all change column at once, and none is worked on twice. */
+  const each = async (chats: CoffeeChat[], work: (chat: CoffeeChat) => Promise<void>) => {
+    const queue = chats.filter((c) => !moving.current.has(c.id));
+    for (const c of queue) moving.current.add(c.id);
+    const worker = async () => {
+      for (let c = queue.shift(); c; c = queue.shift())
+        try {
+          await work(c);
+        } finally {
+          moving.current.delete(c.id);
+        }
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, worker));
+  };
+  const moveMany = async (chats: CoffeeChat[], to: ChatStage) => {
+    const going = chats.filter((c) => c.stage !== to);
+    if (!user || !going.length) return;
+    if (going.length === 1) return move(going[0]!, to);
+    const working = toast.push({
+      text: `Moving ${going.length} people to ${STAGE_LABELS[to]}…`,
+      working: true,
+      sticky: true,
+    });
+    const moved: { id: string; from: ChatStage }[] = [];
+    let ahead = 0;
+    let failed = 0;
+    try {
+      await each(going, async (chat) => {
+        try {
+          const r = await moveChatGuarded(user, chat, to, 'user:drag');
+          if (r.outcome === 'meeting_ahead') ahead++;
+          if (r.outcome !== 'applied') return;
+          moved.push({ id: chat.id, from: r.from });
+          if (r.from === 'archived') await allowDetection(user.id, chat.personId);
+        } catch {
+          failed++;
+        }
+      });
+    } finally {
+      toast.dismiss(working);
+    }
+    const said = [
+      moved.length > 0 && `Moved ${people(moved.length)} to ${STAGE_LABELS[to]}.`,
+      ahead > 0 &&
+        `${people(ahead)} stayed: ${ahead === 1 ? 'the meeting is' : 'their meetings are'} still ahead.`,
+      failed > 0 && `${people(failed)} did not move. Try again.`,
+    ].filter(Boolean);
+    if (!said.length) return;
+    toast.push({
+      text: said.join(' '),
+      ...(failed && !moved.length ? { tone: 'bad' as const } : {}),
+      ...(moved.length
+        ? {
+            action: {
+              label: 'Undo',
+              onClick: () => void Promise.all(moved.map((m) => undoStageMove(m.id, m.from))),
+            },
+          }
+        : {}),
+      ttl: 8000,
+    });
+  };
+  const removeMany = async (chats: CoffeeChat[]) => {
+    if (!user || !chats.length) return;
+    if (chats.length === 1) return remove(chats[0]!);
+    const gone: { chat: CoffeeChat; from: ChatStage }[] = [];
+    let stopped = 0;
+    let held = 0;
+    let failed = 0;
+    await each(chats, async (chat) => {
+      try {
+        const r = await takeOffPipeline(user, chat.id);
+        if (!r.ok) {
+          failed++;
+          return;
+        }
+        gone.push({ chat, from: r.from });
+        if (r.stopped) stopped++;
+        held += r.held;
+      } catch {
+        failed++;
+      }
+    });
+    toast.push({
+      text: [
+        gone.length > 0 && `Removed ${people(gone.length)} from your pipeline.`,
+        stopped > 0 && `${stopped === 1 ? 'A LinkedIn warm-up' : `${stopped} LinkedIn warm-ups`} stopped.`,
+        held > 0 && `${held === 1 ? 'A waiting message' : `${held} waiting messages`} will not send.`,
+        failed > 0 && `${people(failed)} could not be removed. Try again.`,
+      ]
+        .filter(Boolean)
+        .join(' '),
+      ...(gone.length
+        ? {
+            action: {
+              label: 'Undo',
+              onClick: () => void Promise.all(gone.map((g) => putBackOnPipeline(user, g.chat, g.from))),
+            },
+          }
+        : { tone: 'bad' as const }),
+      ttl: 8000,
+    });
+  };
   const dialogs = (
     <>
       {asking && (
@@ -161,5 +272,5 @@ export function useChatMove({
       )}
     </>
   );
-  return { move, remove, setTime: setAsking, dialogs };
+  return { move, moveMany, remove, removeMany, setTime: setAsking, dialogs };
 }

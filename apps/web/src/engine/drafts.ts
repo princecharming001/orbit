@@ -20,7 +20,9 @@ import {
 } from './brief';
 import { inTouchAt } from './contact';
 import { latestReply, newer } from './conversation';
+import { settledDraft } from './draftLater';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
+import { talkedOnLinkedIn } from './linkedinReach';
 import { canReach } from './reach';
 import { currentResumeFacets, sharesOrgNow } from './resume';
 import { lastTouch } from './search';
@@ -282,7 +284,8 @@ export async function composeDraft(
         channel,
         settings?.warmUpEnabled ?? true,
         sharesOrgNow(person, await currentResumeFacets(user.id)),
-      )
+      ) &&
+      !(await talkedOnLinkedIn(person))
     )
       return { kind: 'warmup_choice' };
   }
@@ -324,7 +327,10 @@ export async function moveDraftToChannel(
   if (!person) return undefined;
   if (channel === 'gmail' ? !person.primaryEmail : !person.linkedinUrl && !person.linkedinSlug)
     return undefined;
-  const fresh = await draftMessage(user, cur.personId, cur.kind, channel, cur.chatId ?? null);
+  // the draft that stays takes these words whole, so they are waited for
+  const fresh = await settledDraft(
+    await draftMessage(user, cur.personId, cur.kind, channel, cur.chatId ?? null),
+  );
   await db.outbound.delete(fresh.id);
   if (fresh.channel !== channel || fresh.kind !== cur.kind) return undefined;
   const next: OutboundMessage = {
@@ -417,28 +423,26 @@ export async function requestIntro(
     createdAt: now.toISOString(),
   };
   await db.suggestions.add(s);
-  const draft = await draftForSuggestion(user, s, now);
-  if (draft) {
-    // the note the introducer can forward (the student's saved lines, and a last line for this ask), written into the
-    // ask itself: the one message the student edits is exactly what is sent
-    const base = await introNoteBase(user, now);
-    const note = noteForAsk(
-      base.text,
-      user,
-      {
-        firstName: target.firstName || target.displayName,
-        title: target.currentTitle,
-        org: target.currentOrganizationRaw,
-      },
-      opts.posting,
-    );
+  // the note the introducer can forward (the student's saved lines, and a last line for this ask), written into the
+  // ask itself: the one message the student edits is exactly what is sent
+  const base = await introNoteBase(user, now);
+  const note = noteForAsk(
+    base.text,
+    user,
+    {
+      firstName: target.firstName || target.displayName,
+      title: target.currentTitle,
+      org: target.currentOrganizationRaw,
+    },
+    opts.posting,
+  );
+  const { connectionNoteFor } = await import('./send');
+  const draft = await draftForSuggestion(user, s, now, async (body, d) =>
     // a LinkedIn connection note is 200 characters at most: the ask goes alone there, with no pointer to a note
-    const { connectionNoteFor } = await import('./send');
-    draft.bodyDraft = (await connectionNoteFor(draft, connector))
-      ? fitConnectionNote(withoutNotePointer(draft.bodyDraft))
-      : withNoteInline(draft.bodyDraft, note);
-    await db.outbound.update(draft.id, { bodyDraft: draft.bodyDraft });
-  }
+    (await connectionNoteFor(d, connector))
+      ? fitConnectionNote(withoutNotePointer(body))
+      : withNoteInline(body, note),
+  );
   return { suggestion: s, draft, existed: false };
 }
 

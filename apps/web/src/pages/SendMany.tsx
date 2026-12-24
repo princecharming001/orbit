@@ -49,6 +49,7 @@ import {
 import { FIELD_LABELS, fieldsIn, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
+import { DRAFTS_AT_ONCE } from '../engine/instant';
 import { mailAddress } from '../engine/mailAddress';
 import { whenWords } from '../engine/pickTime';
 import { LINKEDIN_NOW_ONLY, scheduleAt } from '../engine/scheduledSends';
@@ -84,6 +85,8 @@ interface Row {
   channel: 'gmail' | 'linkedin';
   draftId?: string;
   writing?: boolean;
+  /** its words so far, while they are being written */
+  soFar?: string;
   error?: string;
   /** fields the student's message could not fill for them */
   missing?: TemplateField[];
@@ -184,7 +187,8 @@ function SendManyNow() {
     line.current = next.catch(() => undefined);
     return next;
   };
-  const writingRef = useRef(false);
+  // the people whose message is being written right now: a few at a time (DRAFTS_AT_ONCE)
+  const writingRef = useRef(new Set<string>());
   // bumped when one message is written, so the next one starts (the row update can land before the flag is down)
   const [pump, setPump] = useState(0);
   const userId = user?.id ?? '';
@@ -289,28 +293,43 @@ function SendManyNow() {
   const patch = (personId: string, change: Partial<Row>) =>
     setRows((rs) => rs?.map((r) => (r.person.id === personId ? { ...r, ...change } : r)));
 
-  // each message written one at a time, so the first ones can be read while the rest arrive
+  // a few messages written side by side, so the first ones can be read while the rest arrive
   useEffect(() => {
-    if (!user || !rows || !batch || writingRef.current) return;
-    const next = rows.find((r) => r.state.state === 'ready' && !r.draftId && !r.writing && !r.error);
+    if (!user || !rows || !batch || writingRef.current.size >= DRAFTS_AT_ONCE) return;
+    const next = rows.find(
+      (r) =>
+        r.state.state === 'ready' &&
+        !r.draftId &&
+        !r.writing &&
+        !r.error &&
+        !writingRef.current.has(r.person.id),
+    );
     if (!next) return;
-    writingRef.current = true;
+    // marking the row runs this again, which starts the one after it until enough are being written
+    writingRef.current.add(next.person.id);
     patch(next.person.id, { writing: true });
     void (async () => {
       try {
-        const r = await draftForBatch(user, next.person.id, new Date(), next.channel);
+        const r = await draftForBatch(user, next.person.id, new Date(), next.channel, undefined, (soFar) =>
+          patch(next.person.id, { soFar }),
+        );
         if (r.draft) {
           // a draft that was there before the batch asked keeps its own words and subject
           patch(next.person.id, { writing: false, draftId: r.draft.id, kept: !!r.reused });
           if (r.reused) await keepDraft(batch.id, r.draft.id);
-          const b = await db.batches.get(batch.id);
-          if (b && !b.draftIds.includes(r.draft.id))
-            await db.batches.update(batch.id, { draftIds: [...b.draftIds, r.draft.id] });
+          const draftId = r.draft.id;
+          // read and written in one step: another message may land in the same moment
+          await db.batches
+            .where('id')
+            .equals(batch.id)
+            .modify((b) => {
+              if (!b.draftIds.includes(draftId)) b.draftIds = [...b.draftIds, draftId];
+            });
         } else patch(next.person.id, { writing: false, error: r.why ?? 'Orbit could not write this one' });
       } catch {
         patch(next.person.id, { writing: false, error: 'Orbit could not write this one' });
       } finally {
-        writingRef.current = false;
+        writingRef.current.delete(next.person.id);
         setPump((n) => n + 1);
       }
     })();
@@ -1165,7 +1184,14 @@ function MessageRow({
             )}
           </span>
         </div>
-        {row.writing || (!draft && !row.error) ? (
+        {row.writing && row.soFar ? (
+          <p
+            className="mt-0.5 line-clamp-2 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-3"
+            data-testid="send-many-so-far"
+          >
+            {previewText(row.soFar, 220)}
+          </p>
+        ) : row.writing || (!draft && !row.error) ? (
           <span className="mt-1 inline-flex items-center gap-1.5 text-[13px] text-ink-3">
             <Working /> Writing
           </span>

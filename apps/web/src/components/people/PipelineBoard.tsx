@@ -26,14 +26,18 @@ import { chatTimeLabel } from '../ScheduleChat';
 import { useAutoWarmUp } from '../WarmUpCard';
 import { WarmUpProgress, warmUpProgressSteps } from '../WarmUpProgress';
 import { WarmUpTimeline, warmUpStatusLine } from '../WarmUpTimeline';
+import { edgeScroller, edgeSpeed } from './marquee';
 import { NextStepPill, WriteFirstButton } from './NextStep';
 import { daysLabel, STAGE_COLOR, wentQuiet } from './shared';
+import { pickModeOf } from './useMarquee';
 
 export type ChatRow = { chat: CoffeeChat; person: Person };
 
 /** A card being dragged: it follows the pointer, and the column under it lights up. */
 type Drag = {
   row: ChatRow;
+  /** every card that goes with it, itself first: the picked ones when it is one of them */
+  rows: ChatRow[];
   x: number;
   y: number;
   /** where on the card it was picked up, so it does not jump under the pointer */
@@ -50,42 +54,72 @@ const DRAG_START_PX = 6;
 
 /**
  * Dragging cards between columns with the mouse or a pen. Touch keeps the Move to menu: a finger drag scrolls.
- * Dropping on another column moves the chat there (with the usual undo); the board scrolls sideways near its edges.
+ * Dropping on another column moves the chat there (with the usual undo); a picked card takes the other picked ones
+ * with it. Held near an edge, the page and the board scroll to the stages off screen.
  */
-function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
+function useCardDrag(drop: (rows: ChatRow[], to: ChatStage) => void, groupOf: (row: ChatRow) => ChatRow[]) {
   const [drag, setDrag] = useState<Drag>();
   const dragRef = useRef<Drag | undefined>(undefined);
   dragRef.current = drag;
+  const latest = useRef({ drop, groupOf });
+  latest.current = { drop, groupOf };
   /** set after a drag, so the click that ends it does not open the person */
   const justDragged = useRef(false);
   useEffect(() => {
     if (!drag) return;
+    // where the pointer is, where it began, and the loop that scrolls while it is held near an edge
+    const from = { x: drag.x + drag.dx, y: drag.y + drag.dy };
+    const at = { ...from };
+    const scroll = edgeScroller();
+    let last = 0;
+    let loop = 0;
+    const place = () => {
+      const d = dragRef.current;
+      if (!d) return;
+      const col = document
+        .elementsFromPoint(at.x, at.y)
+        .map((el) => (el as HTMLElement).closest<HTMLElement>('[data-stage]'))
+        .find(Boolean);
+      const next: Drag = {
+        ...d,
+        rows: d.live ? d.rows : latest.current.groupOf(d.row),
+        live: true,
+        x: at.x - d.dx,
+        y: at.y - d.dy,
+        over: (col?.dataset.stage as ChatStage | undefined) ?? undefined,
+      };
+      if (d.live && next.x === d.x && next.y === d.y && next.over === d.over) return;
+      dragRef.current = next;
+      setDrag(next);
+    };
+    const step = (t: number) => {
+      const ms = last ? t - last : 0;
+      last = t;
+      const board = document.querySelector<HTMLElement>('[data-testid="pipeline-board"]');
+      const main = board?.closest<HTMLElement>('main');
+      if (board) {
+        const r = board.getBoundingClientRect();
+        scroll(board, 'x', edgeSpeed(at.x, from.x, r.left, r.right), ms);
+      }
+      if (main) {
+        const r = main.getBoundingClientRect();
+        scroll(main, 'y', edgeSpeed(at.y, from.y, r.top, r.bottom), ms);
+      }
+      // the column under a still pointer changes as the board scrolls
+      place();
+      loop = requestAnimationFrame(step);
+    };
     const onMove = (e: PointerEvent) => {
       const d = dragRef.current;
       if (!d) return;
-      const live = d.live || Math.hypot(e.clientX - (d.x + d.dx), e.clientY - (d.y + d.dy)) > DRAG_START_PX;
-      if (!live) return;
+      at.x = e.clientX;
+      at.y = e.clientY;
+      if (!d.live && Math.hypot(at.x - from.x, at.y - from.y) <= DRAG_START_PX) return;
       e.preventDefault();
-      const col = document
-        .elementsFromPoint(e.clientX, e.clientY)
-        .map((el) => (el as HTMLElement).closest<HTMLElement>('[data-stage]'))
-        .find(Boolean);
-      // near the board's sides, it scrolls to the stages off screen
-      const board = document.querySelector<HTMLElement>('[data-testid="pipeline-board"]');
-      if (board) {
-        const r = board.getBoundingClientRect();
-        if (e.clientX > r.right - 48) board.scrollBy({ left: 18 });
-        else if (e.clientX < r.left + 48) board.scrollBy({ left: -18 });
-      }
-      setDrag({
-        ...d,
-        live: true,
-        x: e.clientX - d.dx,
-        y: e.clientY - d.dy,
-        over: (col?.dataset.stage as ChatStage | undefined) ?? undefined,
-      });
+      place();
+      if (!loop) loop = requestAnimationFrame(step);
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
       const d = dragRef.current;
       setDrag(undefined);
       if (!d?.live) return;
@@ -94,17 +128,33 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
         justDragged.current = false;
       }, 0);
       document.body.style.cursor = '';
-      if (d.over && d.over !== d.row.chat.stage) move(d.row.chat, d.over);
+      if (e.type === 'pointercancel') return;
+      if (d.over && d.rows.some((r) => r.chat.stage !== d.over)) latest.current.drop(d.rows, d.over);
+    };
+    // Escape puts the cards back where they were
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !dragRef.current?.live) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDrag(undefined);
+      // the button is still down: the click its release brings is not a press on the person
+      justDragged.current = true;
+      window.addEventListener('pointerup', () => setTimeout(() => (justDragged.current = false), 0), {
+        once: true,
+      });
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
+    window.addEventListener('keydown', onKey, true);
     return () => {
+      cancelAnimationFrame(loop);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('keydown', onKey, true);
     };
-  }, [!!drag, move]);
+  }, [!!drag]);
   useEffect(() => {
     document.body.style.cursor = drag?.live ? 'grabbing' : '';
     return () => {
@@ -125,6 +175,7 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
     const r = e.currentTarget.getBoundingClientRect();
     setDrag({
       row,
+      rows: [row],
       x: r.left,
       y: r.top,
       dx: e.clientX - r.left,
@@ -143,6 +194,8 @@ function useCardDrag(move: (chat: CoffeeChat, to: ChatStage) => void) {
 /** Cards a column draws before "Show N more": a stage with hundreds of chats would draw all of them at once. */
 export const COLUMN_CARDS = 12;
 
+const NOBODY: ReadonlySet<string> = new Set();
+
 export function PipelineBoard({
   rows,
   stages,
@@ -151,8 +204,11 @@ export function PipelineBoard({
   nextFor,
   meetingFor,
   move,
+  moveMany,
   remove,
   setTime,
+  picked = NOBODY,
+  onPick,
 }: {
   rows: ChatRow[];
   stages: ChatStage[];
@@ -164,11 +220,32 @@ export function PipelineBoard({
   move: (chat: CoffeeChat, to: ChatStage) => void;
   remove: (chat: CoffeeChat) => void;
   setTime: (chat: CoffeeChat) => void;
+  /** several picked cards dropped on a stage together */
+  moveMany?: (chats: CoffeeChat[], to: ChatStage) => void;
+  /** the chats picked on the board (useMarquee), by id */
+  picked?: ReadonlySet<string>;
+  onPick?: (next: Set<string>) => void;
 }) {
   const { user } = useSession();
   // asked once for the board, not once per card
   const canAuto = useAutoWarmUp(user);
-  const { drag, start, justDragged } = useCardDrag(move);
+  const { drag, start, justDragged } = useCardDrag(
+    (group, to) => {
+      if (group.length > 1 && moveMany)
+        moveMany(
+          group.map((r) => r.chat),
+          to,
+        );
+      else if (group[0]) move(group[0].chat, to);
+    },
+    (row) => {
+      if (picked.has(row.chat.id))
+        return [row, ...rows.filter((r) => r !== row && picked.has(r.chat.id) && r.chat.id !== row.chat.id)];
+      // another card picked up is a new start: what was picked is let go, as on a desktop
+      if (picked.size) onPick?.(new Set());
+      return [row];
+    },
+  );
   const dragging = drag?.live ? drag : undefined;
   // the stages the student opened up to every card
   const [opened, setOpened] = useState<ReadonlySet<ChatStage>>(new Set());
@@ -245,7 +322,7 @@ export function PipelineBoard({
                 <div
                   className={cx(
                     'space-y-2 min-h-[80px] rounded-[12px] p-2 transition-colors',
-                    dragging && dragging.over === stage && dragging.row.chat.stage !== stage
+                    dragging?.over === stage && dragging.rows.some((r) => r.chat.stage !== stage)
                       ? 'bg-accent-soft ring-2 ring-accent/50'
                       : 'bg-canvas-2/70',
                   )}
@@ -257,12 +334,22 @@ export function PipelineBoard({
                       key={chat.id}
                       chat={chat}
                       person={person}
-                      lifted={dragging?.row.chat.id === chat.id}
+                      picked={picked.has(chat.id)}
+                      lifted={dragging?.rows.some((r) => r.chat.id === chat.id)}
                       onPointerDown={(e) => start(e, { chat, person })}
                       onClickCapture={(e) => {
-                        if (!justDragged.current) return;
+                        // Shift and a click picks the card, or lets it go; Cmd too once something is picked (with
+                        // nothing picked it still opens the person in a new tab)
+                        const pick =
+                          !!onPick && (e.shiftKey || (picked.size > 0 && pickModeOf(e) === 'toggle'));
+                        const own = (e.target as HTMLElement).closest('select, button, [role="listbox"]');
+                        if (!justDragged.current && (!pick || own)) return;
                         e.preventDefault();
                         e.stopPropagation();
+                        if (justDragged.current) return;
+                        const next = new Set(picked);
+                        if (!next.delete(chat.id)) next.add(chat.id);
+                        onPick!(next);
                       }}
                       next={nextFor(chat.id, person.id)}
                       canAuto={canAuto}
@@ -295,15 +382,23 @@ export function PipelineBoard({
         // parent can clip it while it is between columns)
         createPortal(
           <div
-            className="pointer-events-none fixed left-0 top-0 z-[100] rounded-[10px] border border-line bg-canvas p-3 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.28)] will-change-transform"
+            className="pointer-events-none fixed left-0 top-0 z-[100] will-change-transform"
             style={{
               width: dragging.width,
               transform: `translate3d(${dragging.x}px, ${dragging.y}px, 0) rotate(1.5deg)`,
             }}
             aria-hidden
             data-testid="board-drag-ghost"
+            data-count={dragging.rows.length}
           >
-            <div className="flex items-center gap-2">
+            {/* several cards in the hand: the edges of one or two more behind the one that was picked up */}
+            {dragging.rows.length > 2 && (
+              <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-[10px] border border-line bg-canvas" />
+            )}
+            {dragging.rows.length > 1 && (
+              <div className="absolute inset-0 translate-x-1 translate-y-1 rounded-[10px] border border-line bg-canvas" />
+            )}
+            <div className="relative flex items-center gap-2 rounded-[10px] border border-line bg-canvas p-3 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.28)]">
               <Avatar
                 name={dragging.row.person.displayName}
                 src={dragging.row.person.photoUrl}
@@ -312,11 +407,16 @@ export function PipelineBoard({
               />
               <div className="min-w-0">
                 <div className="truncate text-[13.5px] font-medium">{dragging.row.person.displayName}</div>
-                {dragging.over && dragging.over !== dragging.row.chat.stage && (
+                {dragging.over && dragging.rows.some((r) => r.chat.stage !== dragging.over) && (
                   <div className="text-[12px] text-accent">Move to {STAGE_LABELS[dragging.over]}</div>
                 )}
               </div>
             </div>
+            {dragging.rows.length > 1 && (
+              <span className="absolute -right-2 -top-2 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[11.5px] font-medium text-white tabular">
+                {dragging.rows.length}
+              </span>
+            )}
           </div>,
           document.body,
         )}
@@ -362,6 +462,7 @@ function BoardCard({
   move,
   remove,
   setTime,
+  picked,
   lifted,
   onPointerDown,
   onClickCapture,
@@ -370,6 +471,8 @@ function BoardCard({
 }: {
   chat: CoffeeChat;
   person: Person;
+  /** picked on the board, alone or with others */
+  picked?: boolean;
   /** this card is being dragged: its place stays, faded */
   lifted?: boolean;
   onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void;
@@ -403,11 +506,15 @@ function BoardCard({
       onDragStart={(e) => e.preventDefault()}
       // pops in on mount, so a card moved to another stage lands visibly in its new column
       className={cx(
-        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent transition-[box-shadow,opacity]',
-        lifted && 'opacity-40',
+        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent transition-[box-shadow,opacity] data-picked:border-accent/55 data-picked:bg-[color-mix(in_srgb,var(--color-accent)_5%,var(--color-canvas))]',
+        // important: the entrance above holds the opacity it ended on
+        lifted && 'opacity-40!',
       )}
       // a card Orbit opened from what it read says so on hover; the person's page has "Not a networking chat"
       title={detectedLabel(chat)}
+      // the box that picks cards (useMarquee) finds them by this, and draws the picked look itself while it moves
+      data-chat-id={chat.id}
+      data-picked={picked ? '' : undefined}
       data-testid={`chat-card-${stage}`}
     >
       {/* the face sits by the name's first line, however many lines the name and title take */}

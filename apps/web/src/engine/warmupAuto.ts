@@ -38,7 +38,8 @@ import {
 } from '@orbit/core';
 import { notify } from '../db/repo';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { callBehind, STILL_WORKING } from '../integrations/behind';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isAccountMode, isServerUser, isSignedIn } from '../integrations/orbitApi';
 import {
   draftMessage,
@@ -48,6 +49,7 @@ import {
   unsentDraftOf,
 } from './brief';
 import { moveChat } from './move';
+import { finishPressed, keepPressed, type Pressed } from './pressed';
 import { freshLinkedinStatus, pushOutbox, serverIdOf } from './serverSync';
 import { retireSuggestions } from './stages';
 import { applyWarmUpRuns } from './warmupMirror';
@@ -360,6 +362,24 @@ async function onChat(
   return { ok: true, run, chat, ...(already ? { already: true } : {}) };
 }
 
+/**
+ * Whether pressing Warm up now asks Orbit's server for a new run: everything this browser can check has passed, and
+ * what is left is the server reading their posts and planning the days (several seconds). The page says it started at
+ * once then. Anything else (a run already going, the demo, a refusal known here) is answered in a moment anyway.
+ */
+export async function asksServerForRun(user: User, personId: string): Promise<boolean> {
+  const person = await db.people.get(personId);
+  if (!person || person.doNotContact || person.hiddenAt) return false;
+  if (!person.linkedinSlug && !person.linkedinMemberId) return false;
+  if ((await autoWarmUpMode(user)) !== 'server') return false;
+  const live = await db.warmups
+    .where('personId')
+    .equals(person.id)
+    .filter((r) => r.status === 'running')
+    .count();
+  return !live && !(await alreadyInTouch(person.id));
+}
+
 /** How long the one quiet retry waits (tests set it to 0). */
 export const GO_RETRY = { ms: 800 };
 
@@ -402,6 +422,26 @@ export async function goAutoWarmUp(
     if (!pre.ok) return pre;
     return startAutoWarmUp(user, pre.preview, undefined, source, now);
   }
+  // kept until the server has answered, so a page reloaded in the middle still starts it (engine/pressed.ts)
+  const press: Pressed = {
+    kind: 'warmup',
+    id: `warmup:${person.id}`,
+    userId: user.id,
+    at: now.toISOString(),
+    who: person.firstName,
+    personId: person.id,
+    source,
+  };
+  await keepPressed(press);
+  return finishPressed(press, () => askServer(user, person, source, now));
+}
+
+async function askServer(
+  user: User,
+  person: Person,
+  source: CoffeeChat['source'],
+  now: Date,
+): Promise<StartOutcome> {
   // how it ends (a request, or a message to someone they can already write to) and the words that go with the
   // request: written here from templates, sent with the press, which approves them
   const needsRequest = await personNeedsRequest(person.id);
@@ -415,14 +455,14 @@ export async function goAutoWarmUp(
   const ask = async () => {
     // someone added a moment ago goes up first, so the server knows who the plan is for
     await pushOutbox().catch(() => undefined);
-    return callApi('/warmups/go', body);
+    return callBehind('/warmups/go', body);
   };
   let r = await ask();
   const again = r.ok
     ? !r.value.ok && (r.value.reason === 'busy' || r.value.reason === 'unknown_person')
     : r.reason === 'network' ||
       r.reason === 'rate_limited' ||
-      (r.reason === 'error' && (r.status ?? 500) >= 500);
+      (r.reason === 'error' && r.code !== STILL_WORKING && (r.status ?? 500) >= 500);
   if (again) {
     if (GO_RETRY.ms) await new Promise((ok) => setTimeout(ok, GO_RETRY.ms));
     r = await ask();
