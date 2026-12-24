@@ -1270,7 +1270,8 @@ export function onlyWidensContact(before: FilterForm, after: FilterForm): boolea
   const rest = ({ contact: _c, contactGroup: _g, ...x }: FilterForm) => JSON.stringify(x);
   if (!isNotFilter(before.contact) || rest(before) !== rest(after)) return false;
   // "Hide them" makes it "never messaged": back to "haven't talked to", or off, only opens it up again
-  if (!after.contact || before.contact !== after.contact) return !after.contact || after.contact === 'not_talked';
+  if (!after.contact || before.contact !== after.contact)
+    return !after.contact || after.contact === 'not_talked';
   return after.contact === 'not_talked' && !!after.contactGroup && !before.contactGroup;
 }
 
