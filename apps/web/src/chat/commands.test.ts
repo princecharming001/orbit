@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readAsks } from '../engine/outreachAsks';
 import {
   guessPurpose,
   matchSlash,
@@ -79,6 +80,51 @@ describe('the words after a command', () => {
     expect(guessPurpose('nurses to try my app')).toBe('beta');
     expect(guessPurpose('analysts', ['fundraising'])).toBe('investors');
     expect(guessPurpose('analysts', ['sales'])).toBe('coffee');
+  });
+
+  it('searches only for who, and keeps the whole message when it names groups', () => {
+    const who = (t: string) => {
+      const a = readOutreach('email', t);
+      return [a.query, !!a.message];
+    };
+    expect(who('20 seed investors in fintech, ask partners for a call and everyone else for advice')).toEqual(
+      ['seed investors in fintech', true],
+    );
+    expect(who('30 people at Stripe: engineers get a question, the rest a hello')).toEqual([
+      'people at Stripe',
+      true,
+    ]);
+    expect(who('founders, investors and operators in NYC, split them by role')).toEqual([
+      'founders, investors and operators in NYC',
+      true,
+    ]);
+    expect(who('ask partners at Sequoia for a call and founders for feedback')).toEqual([
+      'partners at Sequoia, founders',
+      true,
+    ]);
+    expect(who('bankers in two groups, analysts and associates')).toEqual(['bankers', true]);
+    // nothing about groups: the search gets all of it, and nobody is asked
+    for (const t of [
+      'analysts at Goldman Sachs Group',
+      'founders and ask them about hiring',
+      'nurses in St. Louis',
+    ])
+      expect(who(t)).toEqual([t, false]);
+    expect(readOutreach('email', '20 investors, ask partners for a call, the rest for advice').message).toBe(
+      '20 investors, ask partners for a call, the rest for advice',
+    );
+  });
+
+  it('reads who is asked what, in the order said', () => {
+    expect(readAsks('ask partners for a call and a referral, and everyone else for advice')).toEqual([
+      { who: 'partners', say: 'ask them for a call and a referral' },
+      { who: 'everyone else', say: 'ask them for advice' },
+    ]);
+    expect(readAsks('Tell founders about my app; invite the rest to the demo.')).toEqual([
+      { who: 'founders', say: 'tell them about my app' },
+      { who: 'the rest', say: 'invite them to the demo' },
+    ]);
+    expect(readAsks('founders in LA')).toEqual([]);
   });
 
   it('names the conversation without the slash', () => {

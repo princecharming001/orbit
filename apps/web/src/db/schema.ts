@@ -524,7 +524,15 @@ export interface BatchGroup {
   /** mode 'same': the shared message, with fields */
   template?: { subject: string; body: string };
   /** mode 'each': the one draft written first; the rest follow it once `approvedAt` is set */
-  sample?: { personId: string; draftId: string; approvedAt?: number };
+  sample?: {
+    personId: string;
+    draftId: string;
+    approvedAt?: number;
+    /** its words before any change (or the student's own last hand edit) */
+    base?: { subject?: string; body: string };
+  };
+  /** mode 'each': what the student asked to change, one tag each; applies to the sample and everyone after it */
+  changes?: string[];
 }
 /** What makes a batch an outreach batch (`/email`, `/linkedin`): it never changes channel and is kept for 30 days. */
 export interface BatchOutreach {
@@ -538,6 +546,9 @@ export interface BatchOutreach {
   sourceActionId?: string;
   /** looked up, no address found */
   noAddress?: string[];
+  /** how the people are split: one of Orbit's own ways, or `own` for the student's words in `byWords` */
+  by?: 'role' | 'connection' | 'school' | 'company' | 'none' | 'own';
+  byWords?: string;
 }
 
 export interface BatchRow {

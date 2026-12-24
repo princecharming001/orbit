@@ -54,6 +54,16 @@ const sentence = (t: string) => {
   const s = t.replace(/\s+/g, ' ').trim();
   return s ? `${s[0]!.toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}` : '';
 };
+/** "Ask them for a call" is said about them; in their message it is "I'd like to ask you for a call". */
+const toThem = (say: string) => {
+  const t = say.trim();
+  if (!/^(?:ask|tell|invite|thank|offer|remind|show|give)\b/i.test(t)) return say;
+  const you = t
+    .replace(/\bthem\b/gi, 'you')
+    .replace(/\btheir\b/gi, 'your')
+    .replace(/\bthey\b/gi, 'you');
+  return `I'd like to ${you[0]!.toLowerCase()}${you.slice(1)}`;
+};
 const firstOf = (p: Person) => p.firstName || p.displayName.split(/\s+/)[0] || 'there';
 
 /** First names that are also words ("Will you...", "May I..."): only the greeting's is the person. */
@@ -126,7 +136,7 @@ async function freshWords(
   const [hi, me, ...rest] = out.body.split('\n\n');
   const sign = rest.pop();
   const ask = rest.pop();
-  const say = how.brief ? sentence(how.brief) : undefined;
+  const say = how.brief ? sentence(toThem(how.brief)) : undefined;
   return {
     subject: out.subject ?? undefined,
     body: [

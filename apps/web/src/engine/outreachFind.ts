@@ -3,7 +3,7 @@
  * or one they pasted, each person with where they stand for this channel and why someone is left out. Reads only:
  * nobody is saved, looked up or written to here (engine/outreachBatch.ts does that on the student's press).
  */
-import { type GoalKind, normalizeCompany, type Person, reallyKnows, type User } from '@orbit/core';
+import { type GoalKind, normalizeCompany, type Person, type User } from '@orbit/core';
 import type { OutreachAsk, PastedPerson } from '../chat/commands';
 import { sourcingAsk, TABLE_ROWS, withNamed } from '../chat/tools/network';
 import { type BatchOutreach, db } from '../db/schema';
@@ -142,8 +142,6 @@ async function fromPeople(
       location: p.location,
       photoUrl: p.photoUrl,
       email: p.primaryEmail,
-      known: reallyKnows(p),
-      alumni: p.isAlumni,
       connected: connected.has(p.id),
       picked: false,
       ...(await standingOf(user, p, channel, connected.has(p.id), now)),

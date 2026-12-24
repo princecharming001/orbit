@@ -20,6 +20,8 @@ import { discardDraft, nextMessageKind, restoreDraft } from './drafts';
 import { addLinkedInFound, LINKEDIN_FOUND_PREFIX } from './linkedinSearch';
 import type { OutreachPerson } from './outreachFind';
 import {
+  arrange,
+  defaultGroupBy,
   draftsOf,
   type GroupNeed,
   groupIdOf,
@@ -31,6 +33,7 @@ import {
   type SuggestedGroup,
   setPersonNote,
   sharedFor,
+  suggestGroups,
 } from './outreachGroups';
 import { addRowDraft, followSample, registerFor } from './outreachWords';
 import { addPersonByHand, unhidePerson } from './people';
@@ -48,6 +51,9 @@ export interface StartOutreach {
   withNote?: boolean;
   /** the chat action that found these people */
   sourceActionId?: string;
+  /** how `groups` split them, and the student's words when it was those */
+  by?: NonNullable<BatchRow['outreach']>['by'];
+  byWords?: string;
 }
 
 export type StartedOutreach =
@@ -106,7 +112,8 @@ async function savePicked(user: User, picked: OutreachPerson[]): Promise<Map<str
 
 /**
  * The press on the picks: new people are saved, the batch is made with its groups (by the rows' keys, from
- * `suggestGroups`; one for everyone when none are given), and missing addresses are looked up behind.
+ * `suggestGroups` or `groupsFromMessage`; Orbit's own split when none are given), and missing addresses are looked up
+ * behind. Nobody picked is left out of the groups: whoever none has is in "Everyone else".
  */
 export async function startOutreach(
   user: User,
@@ -119,10 +126,13 @@ export async function startOutreach(
   if (typeof ids === 'string') return { ok: false, error: ids };
   const personIds = [...new Set(picked.flatMap((p) => ids.get(p.id) ?? []))];
   if (!personIds.length) return { ok: false, error: 'Orbit could not save them. Try again.' };
+  const own = groups?.length ? groups : suggestGroups(picked, defaultGroupBy(what.channel));
+  const by = groups?.length ? what.by : defaultGroupBy(what.channel);
   const kept = newGroups(
-    (groups?.length ? groups : [{ name: 'Everyone', personIds: picked.map((p) => p.id) }])
-      .map((g) => ({ name: g.name, personIds: g.personIds.flatMap((k) => ids.get(k) ?? []) }))
-      .filter((g) => g.personIds.length),
+    arrange(
+      personIds,
+      own.map((g) => ({ ...g, personIds: g.personIds.flatMap((k) => ids.get(k) ?? []) })),
+    ),
   );
   const batch = await createBatch(user, personIds, {
     name: what.title,
@@ -133,6 +143,8 @@ export async function startOutreach(
       ...(what.count ? { count: what.count } : {}),
       ...(what.channel === 'linkedin' && what.withNote ? { withNote: true } : {}),
       ...(what.sourceActionId ? { sourceActionId: what.sourceActionId } : {}),
+      ...(by ? { by } : {}),
+      ...(by === 'own' && what.byWords ? { byWords: what.byWords } : {}),
     },
     ...kept,
   });
