@@ -318,7 +318,7 @@ export function CompactResults({
   // box, person, way in, the small answers, closeness, button
   const columns = [
     '20px',
-    'minmax(0,1.6fr)',
+    'minmax(0,2.1fr)',
     under ? undefined : 'minmax(0,1fr)',
     checks ? `${checks}px` : undefined,
     '56px',
