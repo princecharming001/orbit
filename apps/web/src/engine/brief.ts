@@ -76,6 +76,7 @@ import { withKeptResume } from './files';
 import { firstStepCount, leadText, withFirstSteps } from './firstStep';
 import { goalRegisterDraft } from './goalDrafts';
 import { bestPathStrength, buildReachGraph, reachPersonIn } from './graph';
+import { DRAFTS_AT_ONCE, limiter } from './instant';
 import {
   introductionQuestionCandidate,
   retireIntroductionQuestion,
@@ -516,26 +517,25 @@ export function isDrafting(id: string): boolean {
  * own at once, so without this two passes could write the same card's draft twice.
  */
 export async function ensureDrafts(user: User, ids: string[], now = new Date()): Promise<void> {
-  for (const id of ids) {
-    const running = drafting.get(id);
-    if (running) {
-      await running.catch(() => undefined);
-      continue;
-    }
-    const job = (async () => {
-      const s = await db.suggestions.get(id);
-      if (!s || s.status !== 'pending' || s.outboundMessageId || !DRAFT_KIND[s.kind]) return;
-      // nothing is written to someone who only pitched the student
-      if (s.personId && isColdPitch(await db.people.get(s.personId))) return;
-      await draftForSuggestion(user, s, now);
-    })();
-    drafting.set(id, job);
-    try {
-      await job;
-    } finally {
-      drafting.delete(id);
-    }
-  }
+  const done = await Promise.allSettled(ids.map((id) => drafting.get(id) ?? draftCard(user, id, now)));
+  // one that failed does not stop the others; the caller still hears of it
+  const failed = done.find((d) => d.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+/** A few cards at a time, whoever asks: the card being read does not wait for the whole list before it. */
+const draftSlot = limiter(DRAFTS_AT_ONCE);
+
+function draftCard(user: User, id: string, now: Date): Promise<void> {
+  const job = draftSlot(async () => {
+    const s = await db.suggestions.get(id);
+    if (!s || s.status !== 'pending' || s.outboundMessageId || !DRAFT_KIND[s.kind]) return;
+    // nothing is written to someone who only pitched the student
+    if (s.personId && isColdPitch(await db.people.get(s.personId))) return;
+    await draftForSuggestion(user, s, now);
+  }).finally(() => drafting.delete(id));
+  drafting.set(id, job);
+  return job;
 }
 
 const DRAFT_KIND: Partial<Record<SuggestionKind, MessageKind>> = {
@@ -1697,6 +1697,71 @@ export async function refreshIfFactsNewer(
   return changed;
 }
 
+/** A draft's words written again for what is known now: what `regenerateDraft` saves, and what a late read brings. */
+async function wordsAgain(
+  user: User,
+  msg: OutboundMessage,
+  person: Person,
+  inputs: DraftInputs,
+  now: Date,
+  opts: { mine?: string; onText?: (text: string) => void } = {},
+): Promise<Partial<OutboundMessage> & { bodyDraft: string }> {
+  const s = msg.suggestionId ? await db.suggestions.get(msg.suggestionId) : undefined;
+  const chat = msg.chatId ? await db.chats.get(msg.chatId) : undefined;
+  const connected = await messageableOnLinkedIn(person);
+  const { onText } = opts;
+  const { out, generatedBy } = await materializeDraft(
+    user,
+    person,
+    msg.kind,
+    msg.channel as 'gmail' | 'linkedin',
+    s,
+    inputs,
+    chat,
+    now,
+    onText ? { onText: (d) => onText(partialBody(d, msg, connected)) } : {},
+  );
+  const merged =
+    opts.mine && inputs.connection?.trim() && WHY_THEM_GAP.test(opts.mine)
+      ? opts.mine.replace(WHY_THEM_GAP, whyThemSentence(inputs.connection))
+      : undefined;
+  return {
+    // the student's own subject stays when their text is kept
+    subject: msg.externalThreadId || merged ? msg.subject : (out.subject ?? msg.subject),
+    bodyDraft: (
+      await orbitWords(
+        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, connected),
+        msg,
+        person,
+        msg.kind,
+      )
+    ).body,
+    bodyFinal: merged,
+    bodyFinalHash: undefined,
+    generatedBy,
+    claims: out.claims,
+    needsInput: out.needsInput.length ? out.needsInput : undefined,
+    opening: out.opening,
+  };
+}
+
+/**
+ * A draft that opened before Orbit knew what the person does: once the read of their profile is in (`known`), it is
+ * written again from it, unless the student has typed or sent by then. It takes the place of a version already being
+ * written without that, so the words on screen change once.
+ */
+export function redraftOnceKnown(user: User, draft: OutboundMessage, known: Promise<unknown>): void {
+  if (draft.status !== 'draft' || draft.bodyFinal !== undefined) return;
+  keepWords(draft.id);
+  writeLater(draft, async (onText) => {
+    await known;
+    const [msg, person] = await Promise.all([db.outbound.get(draft.id), db.people.get(draft.personId)]);
+    if (!msg || !person) return undefined;
+    const words = await wordsAgain(user, msg, person, {}, new Date(), { onText });
+    return words.bodyDraft === msg.bodyDraft ? undefined : words;
+  });
+}
+
 /**
  * Re-draft an existing message with what the student supplied (a connection line, an update). The connection line
  * is kept as a fact on the person so later drafts (bumps, LinkedIn note) can reuse it.
@@ -1739,43 +1804,7 @@ export async function regenerateDraft(
         createdAt: now.toISOString(),
       });
   }
-  const s = msg.suggestionId ? await db.suggestions.get(msg.suggestionId) : undefined;
-  const chat = msg.chatId ? await db.chats.get(msg.chatId) : undefined;
-  const connected = await messageableOnLinkedIn(person);
-  const { onText } = opts;
-  const { out, generatedBy } = await materializeDraft(
-    user,
-    person,
-    msg.kind,
-    msg.channel as 'gmail' | 'linkedin',
-    s,
-    inputs,
-    chat,
-    now,
-    onText ? { onText: (d) => onText(partialBody(d, msg, connected)) } : {},
-  );
-  const merged =
-    opts.mine && inputs.connection?.trim() && WHY_THEM_GAP.test(opts.mine)
-      ? opts.mine.replace(WHY_THEM_GAP, whyThemSentence(inputs.connection))
-      : undefined;
-  const changes: Partial<OutboundMessage> = {
-    // the student's own subject stays when their text is kept
-    subject: msg.externalThreadId || merged ? msg.subject : (out.subject ?? msg.subject),
-    bodyDraft: (
-      await orbitWords(
-        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, connected),
-        msg,
-        person,
-        msg.kind,
-      )
-    ).body,
-    bodyFinal: merged,
-    bodyFinalHash: undefined,
-    generatedBy,
-    claims: out.claims,
-    needsInput: out.needsInput.length ? out.needsInput : undefined,
-    opening: out.opening,
-  };
+  const changes = await wordsAgain(user, msg, person, inputs, now, opts);
   // the new words may now say a file is attached: the kept resume goes with them
   const withFile = await withKeptResume(user.id, { ...msg, ...changes } as OutboundMessage);
   if (withFile.attachments !== msg.attachments) changes.attachments = withFile.attachments;

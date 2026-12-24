@@ -1,10 +1,10 @@
-import type { OutboundMessage, Person, User } from '@orbit/core';
+import type { OutboundMessage, Person, Suggestion, User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { partialField, setLlmClientFactoryForTests } from '../integrations/anthropic';
 import { clearPrefs, writePrefs } from '../integrations/prefs';
 import { createLocalUser } from './account';
-import { regenerateDraft } from './brief';
+import { ensureDrafts, redraftOnceKnown, regenerateDraft } from './brief';
 import { draftsInWriting, keepWords, settledDraft } from './draftLater';
 import { composeDraft, saveDraftEdits } from './drafts';
 
@@ -190,6 +190,72 @@ describe('a draft opens at once and gets better behind the page', () => {
     ai.finish();
     expect((await redraft)!.bodyDraft).toBe(ai.body);
     expect(seen).toEqual(['Hi Pri']);
+  });
+
+  it('a draft opened before Orbit knew what they do is written again once their profile is read', async () => {
+    await clearPrefs();
+    await db.people.update('p1', { currentTitle: undefined, currentOrganizationRaw: undefined });
+    const draft = await compose();
+    let read!: () => void;
+    redraftOnceKnown(user, draft, new Promise<void>((r) => (read = r)));
+    expect((await db.outbound.get(draft.id))!.bodyDraft).toBe(draft.bodyDraft);
+    await db.people.update('p1', {
+      currentTitle: 'Product Manager',
+      currentOrganizationRaw: 'Acme',
+    });
+    read();
+    const now = await settledDraft(draft);
+    expect(now.bodyDraft).not.toBe(draft.bodyDraft);
+    expect(now.bodyDraft).toContain('Acme');
+  });
+
+  it('the profile read never writes over what the student typed while waiting', async () => {
+    await clearPrefs();
+    await db.people.update('p1', { currentTitle: undefined, currentOrganizationRaw: undefined });
+    const draft = await compose();
+    let read!: () => void;
+    redraftOnceKnown(user, draft, new Promise<void>((r) => (read = r)));
+    keepWords(draft.id);
+    await db.people.update('p1', { currentTitle: 'Product Manager', currentOrganizationRaw: 'Acme' });
+    read();
+    await new Promise((r) => setTimeout(r, 30));
+    expect((await db.outbound.get(draft.id))!.bodyDraft).toBe(draft.bodyDraft);
+  });
+});
+
+describe('ensureDrafts', () => {
+  it('writes several cards side by side, each once however often it is asked for', async () => {
+    await clearPrefs();
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const personId = `card_p${i}`;
+      await db.people.add({
+        ...person,
+        id: personId,
+        userId: user.id,
+        firstName: `Ana${i}`,
+        displayName: `Ana${i} Shah`,
+        primaryEmail: `ana${i}@acme.com`,
+      });
+      await db.suggestions.add({
+        id: `card_${i}`,
+        userId: user.id,
+        kind: 'new_outreach',
+        personId,
+        status: 'pending',
+        payload: { channel: 'gmail' },
+        createdAt: '2026-09-01T00:00:00Z',
+      } as unknown as Suggestion);
+      ids.push(`card_${i}`);
+    }
+    await Promise.all([
+      ensureDrafts(user, ids),
+      ensureDrafts(user, ids.slice(0, 3)),
+      ensureDrafts(user, ids),
+    ]);
+    const drafts = await db.outbound.where('userId').equals(user.id).toArray();
+    expect(drafts).toHaveLength(7);
+    expect(new Set(drafts.map((d) => d.personId)).size).toBe(7);
   });
 });
 
