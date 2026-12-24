@@ -6,8 +6,10 @@ import { loadDemo } from './helpers';
 type Card = { id: string; stage: string; left: number; top: number; right: number; bottom: number };
 
 const cards = (page: Page): Promise<Card[]> =>
-  page.locator('[data-chat-id]').evaluateAll((els) =>
-    els.map((el) => {
+  page.locator('[data-chat-id]').evaluateAll((all) => {
+    // a card that is moving can be taken out of its old column between being found and being read
+    const els = all.filter((el) => el.closest('[data-stage]'));
+    return els.map((el) => {
       const r = el.getBoundingClientRect();
       return {
         id: (el as HTMLElement).dataset.chatId!,
@@ -17,8 +19,8 @@ const cards = (page: Page): Promise<Card[]> =>
         right: r.right,
         bottom: r.bottom,
       };
-    }),
-  );
+    });
+  });
 const picked = (page: Page): Promise<string[]> =>
   page
     .locator('[data-chat-id][data-picked]')
