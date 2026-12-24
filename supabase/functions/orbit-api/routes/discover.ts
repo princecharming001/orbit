@@ -24,6 +24,7 @@
  */
 
 import { unnamedProfile } from '../../../../packages/core/src/recommend/quality.ts';
+import { started } from '../../_shared/behind.ts';
 import { badRequest, json } from '../../_shared/http.ts';
 import { linkedInSlugOf } from '../../_shared/providers/unipileResearch.ts';
 import { createUnipileSync, type UnipileFound } from '../../_shared/providers/unipileSync.ts';
@@ -185,6 +186,20 @@ async function refresh(ctx: Ctx): Promise<Response> {
     return known.has(`m:${memberId}`) || (!!slug && known.has(`s:${slug}`));
   };
 
+  // what a LinkedIn search will need, asked for beside the pool
+  const allowance = started(
+    db.sql<{ total: number; discover: number }>`
+      select count(*)::int as total,
+             count(*) filter (where target_table = ${DISCOVER_SEARCH_TABLE})::int as discover
+        from orbit.audit_log
+       where user_id = ${userId}::uuid and action = 'linkedin.search' and created_at > ${dayAgo}::timestamptz`,
+  );
+  const account = started(
+    db.sql<{ status: string; external_account_id: string | null }>`
+      select status, external_account_id from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'linkedin'`,
+  );
+
   // 1. the pool: found before, not shown in the last two weeks
   const pool = await db.sql<PoolRow>`
     select id, external_id, candidate from orbit.recommendations
@@ -230,17 +245,11 @@ async function refresh(ctx: Ctx): Promise<Response> {
   let searches = 0;
   let stopped: Extract<DiscoverRefreshResponse, { ok: true }>['stopped'];
   const progress: Record<string, { cursor?: string; done: boolean }> = {};
-  const [counts] = await db.sql<{ total: number; discover: number }>`
-    select count(*)::int as total,
-           count(*) filter (where target_table = ${DISCOVER_SEARCH_TABLE})::int as discover
-      from orbit.audit_log
-     where user_id = ${userId}::uuid and action = 'linkedin.search' and created_at > ${dayAgo}::timestamptz`;
+  const [counts] = await allowance;
   let all = counts?.total ?? 0;
   let mine = counts?.discover ?? 0;
   if (picked.length < want && queries.length) {
-    const [a] = await db.sql<{ status: string; external_account_id: string | null }>`
-      select status, external_account_id from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider = 'linkedin'`;
+    const [a] = await account;
     const unipile = createUnipileSync({
       fetch: ctx.fetch,
       apiKey: ctx.env.unipileKey,
@@ -250,85 +259,130 @@ async function refresh(ctx: Ctx): Promise<Response> {
     else if (!unipile.configured) stopped = 'unconfigured';
     else {
       const batchId = crypto.randomUUID();
-      for (const q of queries) {
-        if (picked.length >= want || searches >= MAX_SEARCHES_PER_REFRESH) break;
-        // this company already gave its share: another search there adds nobody to the mix, so it is not spent
-        if (!room(mixGroup(q.key, q.company))) continue;
-        if (mine >= DISCOVER_SEARCHES_PER_DAY) {
-          stopped = 'budget';
-          break;
+      const accountId = a.external_account_id;
+      const left = [...queries];
+      while (left.length && picked.length < want && searches < MAX_SEARCHES_PER_REFRESH && !stopped) {
+        // the searches this refresh cannot do without (each gives PER_QUERY_PER_REFRESH people at most) run together,
+        // one per company, so no more is spent than one after another would have
+        const wave: DiscoverQueryIn[] = [];
+        const needed = Math.min(
+          Math.ceil((want - picked.length) / PER_QUERY_PER_REFRESH),
+          MAX_SEARCHES_PER_REFRESH - searches,
+        );
+        const groups = new Set<string>();
+        for (const q of [...left]) {
+          if (wave.length >= needed) break;
+          const group = mixGroup(q.key, q.company);
+          // this company already gave its share: another search there adds nobody to the mix, so it is not spent
+          if (!room(group)) {
+            left.splice(left.indexOf(q), 1);
+            continue;
+          }
+          if (groups.has(group)) continue;
+          if (mine + wave.length >= DISCOVER_SEARCHES_PER_DAY) stopped = 'budget';
+          else if (all + wave.length >= LINKEDIN_SEARCHES_PER_DAY) stopped = 'limit';
+          if (stopped) break;
+          groups.add(group);
+          wave.push(q);
+          left.splice(left.indexOf(q), 1);
         }
-        if (all >= LINKEDIN_SEARCHES_PER_DAY) {
-          stopped = 'limit';
-          break;
-        }
-        // counted before it is made: a search that fails still went to LinkedIn
+        if (!wave.length) break;
+        // counted before they are made: a search that fails still went to LinkedIn
         await db.sql`
           insert into orbit.audit_log (user_id, actor, action, target_table, created_at)
-          values (${userId}::uuid, 'user', 'linkedin.search', ${DISCOVER_SEARCH_TABLE}, ${now}::timestamptz)`;
-        all++;
-        mine++;
-        searches++;
-        // a place has no LinkedIn field without an id lookup: it is searched as words
-        const words = [q.keywords, q.location].filter(Boolean).join(' ');
-        const r = await unipile.searchPeople(a.external_account_id, words, {
-          limit: 10,
-          cursor: q.cursor,
-          company: q.company,
-          title: q.title,
-          school: q.school,
-          distance: [2, 3],
-        });
-        if (!r.ok) {
-          stopped = r.status === 429 ? 'limit' : 'error';
-          break;
+          select ${userId}::uuid, 'user', 'linkedin.search', ${DISCOVER_SEARCH_TABLE}, ${now}::timestamptz
+            from generate_series(1, ${wave.length}::int)`;
+        all += wave.length;
+        mine += wave.length;
+        searches += wave.length;
+        const answers = await Promise.all(
+          wave.map((q) =>
+            unipile.searchPeople(
+              accountId,
+              // a place has no LinkedIn field without an id lookup: it is searched as words
+              [q.keywords, q.location].filter(Boolean).join(' '),
+              {
+                limit: 10,
+                cursor: q.cursor,
+                company: q.company,
+                title: q.title,
+                school: q.school,
+                distance: [2, 3],
+              },
+            ),
+          ),
+        );
+        const seen: { q: DiscoverQueryIn; p: UnipileFound; i: number }[] = [];
+        for (const [n, r] of answers.entries()) {
+          const q = wave[n]!;
+          if (!r.ok) {
+            stopped = r.status === 429 ? 'limit' : (stopped ?? 'error');
+            continue;
+          }
+          const people = r.value.people;
+          progress[q.key] = {
+            ...(r.value.cursor ? { cursor: r.value.cursor } : {}),
+            done: !r.value.cursor || !people.length,
+          };
+          for (const [i, p] of people.entries()) seen.push({ q, p, i });
         }
-        const people = r.value.people;
-        progress[q.key] = {
-          ...(r.value.cursor ? { cursor: r.value.cursor } : {}),
-          done: !r.value.cursor || !people.length,
-        };
-        if (!people.length) continue;
-        const known = await knownOf(
-          people.map((p) => p.memberId),
-          people.map((p) => linkedInSlugOf(p.profileUrl)).filter((s): s is string => !!s),
-        );
+        if (!seen.length) continue;
         // found before (in the pool, shown lately, or acted on): one row per person
-        const had = new Set(
-          (
-            await db.sql<{ external_id: string }>`
-              select external_id from orbit.recommendations
-               where user_id = ${userId}::uuid and source = 'discover'
-                 and external_id = any(${people.map((p) => p.memberId)}::text[])`
-          ).map((x) => x.external_id),
-        );
-        for (const [i, p] of people.entries()) {
+        const [known, before] = await Promise.all([
+          knownOf(
+            seen.map((x) => x.p.memberId),
+            seen.map((x) => linkedInSlugOf(x.p.profileUrl)).filter((x): x is string => !!x),
+          ),
+          db.sql<{ external_id: string }>`
+            select external_id from orbit.recommendations
+             where user_id = ${userId}::uuid and source = 'discover'
+               and external_id = any(${seen.map((x) => x.p.memberId)}::text[])`,
+        ]);
+        const had = new Set(before.map((x) => x.external_id));
+        const fresh: {
+          external_id: string;
+          candidate: Record<string, unknown>;
+          rank: number;
+          why: string[];
+        }[] = [];
+        for (const { q, p, i } of seen) {
           if (had.has(p.memberId) || taken.has(p.memberId) || exclude.has(p.memberId)) continue;
           if (isKnown(known, p.memberId, p.profileUrl)) continue;
           // LinkedIn Member and other unnamed profiles: nothing to write to, and the address does not open
           if (unnamedProfile(p.name)) continue;
           had.add(p.memberId);
-          const candidate = {
-            name: p.name,
-            memberId: p.memberId,
-            ...(p.headline ? { headline: p.headline } : {}),
-            ...(p.location ? { location: p.location } : {}),
-            ...(p.profileUrl ? { linkedinUrl: p.profileUrl } : {}),
-            ...(p.pictureUrl ? { pictureUrl: p.pictureUrl } : {}),
-            ...(p.distance !== undefined ? { distance: p.distance } : {}),
-            ...(p.mutualCount !== undefined ? { mutualCount: p.mutualCount } : {}),
-            queryKey: q.key,
-            ...(q.company ? { queryCompany: q.company } : {}),
-            ...(q.why ? { why: q.why } : {}),
-          };
-          const [row] = await db.sql<{ id: string }>`
-            insert into orbit.recommendations (user_id, candidate, source, external_id, rank, reasons, status, batch_id,
-                                               created_at, updated_at)
-            values (${userId}::uuid, ${candidate}::jsonb, 'discover', ${p.memberId}, ${1 - i / 100}::real,
-                    ${q.why ? [q.why] : []}::text[], 'new', ${batchId}::uuid, ${now}::timestamptz, ${now}::timestamptz)
-            returning id`;
-          const found = { id: row!.id, external_id: p.memberId, candidate };
-          const group = mixGroup(q.key, q.company);
+          fresh.push({
+            external_id: p.memberId,
+            rank: 1 - i / 100,
+            why: q.why ? [q.why] : [],
+            candidate: {
+              name: p.name,
+              memberId: p.memberId,
+              ...(p.headline ? { headline: p.headline } : {}),
+              ...(p.location ? { location: p.location } : {}),
+              ...(p.profileUrl ? { linkedinUrl: p.profileUrl } : {}),
+              ...(p.pictureUrl ? { pictureUrl: p.pictureUrl } : {}),
+              ...(p.distance !== undefined ? { distance: p.distance } : {}),
+              ...(p.mutualCount !== undefined ? { mutualCount: p.mutualCount } : {}),
+              queryKey: q.key,
+              ...(q.company ? { queryCompany: q.company } : {}),
+              ...(q.why ? { why: q.why } : {}),
+            },
+          });
+        }
+        if (!fresh.length) continue;
+        const kept = await db.sql<{ id: string; external_id: string }>`
+          insert into orbit.recommendations (user_id, candidate, source, external_id, rank, reasons, status, batch_id,
+                                             created_at, updated_at)
+          select ${userId}::uuid, x.candidate, 'discover', x.external_id, x.rank, x.why, 'new', ${batchId}::uuid,
+                 ${now}::timestamptz, ${now}::timestamptz
+            from jsonb_to_recordset(${JSON.stringify(fresh)}::jsonb)
+                   as x(external_id text, candidate jsonb, rank real, why text[])
+          returning id, external_id`;
+        const idOf = new Map(kept.map((k) => [k.external_id, k.id]));
+        for (const x of fresh) {
+          const found = { id: idOf.get(x.external_id)!, external_id: x.external_id, candidate: x.candidate };
+          const group = queryOf(found);
           if (picked.length < want && room(group)) take(found, group);
           else waiting.push(found);
         }

@@ -3271,6 +3271,7 @@ var EXPOSE = [
   "anthropic-ratelimit-requests-remaining",
   "anthropic-ratelimit-tokens-remaining"
 ].join(", ");
+var STORE_MS = 8e3;
 async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
   const r = await doFetch(`${url2}/rest/v1/rpc/${name}`, {
     method: "POST",
@@ -3279,7 +3280,8 @@ async function serviceRpc(url2, serviceKey2, name, args, doFetch) {
       apikey: serviceKey2,
       Authorization: `Bearer ${serviceKey2}`
     },
-    body: JSON.stringify(args)
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(STORE_MS)
   });
   if (!r.ok) throw new Error(`${name} ${r.status}`);
   const text = await r.text();
@@ -3310,7 +3312,8 @@ function postgrestSecret(url2, serviceKey2, name, doFetch = fetch, ttlMs = 5 * 6
         apikey: serviceKey2,
         Authorization: `Bearer ${serviceKey2}`
       },
-      body: JSON.stringify({ p_name: name })
+      body: JSON.stringify({ p_name: name }),
+      signal: AbortSignal.timeout(STORE_MS)
     });
     if (!r.ok) throw new Error(`secret store ${r.status}`);
     const value = await r.json() ?? void 0;
@@ -3472,25 +3475,58 @@ function windowStart(window, now) {
 function windowEnd(window, now) {
   return window === "day" ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 }
+var beforeMonth = /* @__PURE__ */ new Map();
 async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date()) {
   const day = windowStart("day", now);
   const month = windowStart("month", now);
-  const rows = await db2.sql`
-    select provider, operation,
-           coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
-           coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
-           coalesce(sum(units), 0)::text as month_units,
-           coalesce(sum(cost_usd), 0)::text as month_usd
-      from orbit.usage_ledger
-     where user_id = ${userId}::uuid and created_at >= ${month}::timestamptz
-     group by provider, operation`;
-  const monthTotal = rows.filter((r) => r.provider !== OWN_LIMIT_PROVIDER).reduce((s, r) => s + Number(r.month_usd), 0);
+  const caps = CAPS.filter(
+    (c) => c.provider === spend.provider && (!c.operation || c.operation === spend.operation)
+  );
+  const shared = caps.some((c) => c.scope === "global") ? spend.provider : null;
+  const iso = now.toISOString();
+  const beforeKey = `${userId}:${iso.slice(0, 7)}`;
+  const known = beforeMonth.get(beforeKey);
+  const chat = `user:${userId}`;
+  const [read] = await db2.sql`
+    with mine as (
+      select provider, operation,
+             coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
+             coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
+             coalesce(sum(units), 0)::text as month_units,
+             coalesce(sum(cost_usd), 0)::text as month_usd
+        from orbit.usage_ledger
+       where user_id = ${userId}::uuid and created_at >= ${month}::timestamptz
+       group by provider, operation),
+    everyone as (
+      select provider, operation,
+             coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
+             coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
+             coalesce(sum(units), 0)::text as month_units,
+             coalesce(sum(cost_usd), 0)::text as month_usd
+        from orbit.usage_ledger
+       where provider = ${shared}::text and created_at >= ${month}::timestamptz
+       group by provider, operation),
+    chat as (
+      select subject, usd from public.orbit_proxy_spend
+       where subject in (${chat}, ${`${chat}:${iso.slice(0, 10)}`}, ${`${chat}:m:${iso.slice(0, 7)}`}))
+    select coalesce((select jsonb_agg(to_jsonb(m)) from mine m), '[]') as mine,
+           coalesce((select jsonb_agg(to_jsonb(e)) from everyone e), '[]') as everyone,
+           case when ${known === void 0}::boolean then
+             (select coalesce(sum(cost_usd), 0) from orbit.usage_ledger
+               where user_id = ${userId}::uuid and created_at < ${month}::timestamptz
+                 and provider <> ${OWN_LIMIT_PROVIDER})::text end as before,
+           coalesce((select usd from chat where subject = ${chat}), 0)::text as chat_total,
+           coalesce((select usd from chat where subject = ${`${chat}:${iso.slice(0, 10)}`}), 0)::text as chat_day,
+           coalesce((select usd from chat where subject = ${`${chat}:m:${iso.slice(0, 7)}`}), 0)::text as chat_month`;
+  const r = read;
+  const before = known ?? Number(r.before ?? 0);
+  if (known === void 0) {
+    if (beforeMonth.size > 2e3) beforeMonth.clear();
+    beforeMonth.set(beforeKey, before);
+  }
+  const monthTotal = r.mine.filter((x) => x.provider !== OWN_LIMIT_PROVIDER).reduce((n, x) => n + Number(x.month_usd), 0);
   const adding = spend.costUsd ?? 0;
-  const [life] = await db2.sql`
-    select (coalesce((select sum(cost_usd) from orbit.usage_ledger
-                       where user_id = ${userId}::uuid and provider <> ${OWN_LIMIT_PROVIDER}), 0)
-          + coalesce((select usd from public.orbit_proxy_spend where subject = ${`user:${userId}`}), 0))::text as usd`;
-  const lifetime = Number(life?.usd ?? 0);
+  const lifetime = before + monthTotal + Number(r.chat_total);
   if (lifetime + adding > USER_TOTAL_USD || lifetime >= USER_TOTAL_USD && adding === 0)
     return {
       ok: false,
@@ -3509,26 +3545,11 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
       used: round(monthTotal),
       resetsAt: windowEnd("month", now).toISOString()
     };
-  let globalRows;
-  for (const cap of CAPS) {
-    if (cap.provider !== spend.provider) continue;
-    if (cap.operation && cap.operation !== spend.operation) continue;
-    let source = rows;
-    if (cap.scope === "global") {
-      globalRows ??= await db2.sql`
-        select provider, operation,
-               coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
-               coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
-               coalesce(sum(units), 0)::text as month_units,
-               coalesce(sum(cost_usd), 0)::text as month_usd
-          from orbit.usage_ledger
-         where provider = ${spend.provider} and created_at >= ${month}::timestamptz
-         group by provider, operation`;
-      source = globalRows;
-    }
+  for (const cap of caps) {
+    const source = cap.scope === "global" ? r.everyone : r.mine;
     const field = cap.window === "month" ? cap.measure === "units" ? "month_units" : "month_usd" : cap.measure === "units" ? "day_units" : "day_usd";
-    let used = source.filter((r) => r.provider === cap.provider && (!cap.operation || r.operation === cap.operation)).reduce((s, r) => s + Number(r[field]), 0);
-    if (cap.includeChat) used += await chatSpend(db2, userId, cap.window, now);
+    let used = source.filter((x) => x.provider === cap.provider && (!cap.operation || x.operation === cap.operation)).reduce((n, x) => n + Number(x[field]), 0);
+    if (cap.includeChat) used += Number(cap.window === "day" ? r.chat_day : r.chat_month);
     const add = cap.measure === "units" ? spend.units ?? 1 : spend.costUsd ?? 0;
     const over = used + add > cap.limit || used >= cap.limit && add === 0;
     if (over && cap.ownerExempt && await isOwner(db2, userId)) continue;
@@ -3550,17 +3571,6 @@ async function isOwner(db2, userId) {
     return !!r?.v && r.v.trim() === userId;
   } catch {
     return false;
-  }
-}
-async function chatSpend(db2, userId, window, now) {
-  const iso = now.toISOString();
-  const subject = window === "day" ? `user:${userId}:${iso.slice(0, 10)}` : `user:${userId}:m:${iso.slice(0, 7)}`;
-  try {
-    const [r] = await db2.sql`
-      select usd::text as usd from public.orbit_proxy_spend where subject = ${subject}`;
-    return Number(r?.usd ?? 0);
-  } catch {
-    return 0;
   }
 }
 async function recordUsage(db2, entry) {
@@ -3631,15 +3641,27 @@ function tokensOf(u) {
 }
 var BATCH_WINDOW_MS = 24 * 3600 * 1e3;
 var BATCH_SUBMIT_MAX = 200;
+var LONG_ANSWER_TOKENS = 4e3;
+var SHORT_ANSWER_MS = [75e3, 14e4];
+var LONG_ANSWER_MS = [18e4, 3e5];
 function makeClaude(deps) {
   const client = deps.apiKey ? deps.client ?? new Anthropic({ apiKey: deps.apiKey, fetch: deps.fetch, maxRetries: 2 }) : void 0;
   const now = deps.now ?? (() => /* @__PURE__ */ new Date());
+  let writing = Promise.resolve();
+  async function record(entry) {
+    if (!deps.db) return;
+    const row = recordUsage(deps.db, entry);
+    if (!deps.behind) return void await row;
+    writing = Promise.allSettled([writing, row]);
+    deps.behind(row);
+  }
   async function structured(req) {
     if (!client) return { ok: false, unconfigured: true };
     if (deps.enabled && !await deps.enabled().catch(() => true))
       return { ok: false, budgetExceeded: true, cap: "provider_off", resetsAt: "9999-12-31T00:00:00.000Z" };
     const setting = TASKS[req.task];
     if (deps.db && req.userId) {
+      await writing;
       const verdict = await checkBudget(
         deps.db,
         req.userId,
@@ -3674,15 +3696,14 @@ function makeClaude(deps) {
       }
       const usage = msg.usage;
       const cost = costUsd(setting.model, usage);
-      if (deps.db)
-        await recordUsage(deps.db, {
-          userId: req.userId,
-          provider: "anthropic",
-          operation: attempt === 0 ? req.task : `${req.task}:retry`,
-          units: usage.input_tokens + usage.output_tokens,
-          costUsd: cost,
-          tokens: tokensOf(usage)
-        });
+      await record({
+        userId: req.userId,
+        provider: "anthropic",
+        operation: attempt === 0 ? req.task : `${req.task}:retry`,
+        units: usage.input_tokens + usage.output_tokens,
+        costUsd: cost,
+        tokens: tokensOf(usage)
+      });
       if (msg.stop_reason === "refusal") {
         const details = msg.stop_details;
         return { ok: false, refused: true, category: details?.category ?? null };
@@ -3701,17 +3722,19 @@ function makeClaude(deps) {
     }
     return { ok: false, error: "max_tokens" };
     function callParse(max) {
-      return client.messages.parse(
-        {
-          model: setting.model,
-          max_tokens: max,
-          system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
-          messages: [{ role: "user", content: req.user }],
-          output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
-        },
-        // a caller with a deadline gets one attempt within it, never a retry that runs past it
-        req.timeoutMs ? { timeout: req.timeoutMs, maxRetries: 0 } : void 0
-      );
+      const params = {
+        model: setting.model,
+        max_tokens: max,
+        system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+        messages: [{ role: "user", content: req.user }],
+        output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
+      };
+      if (req.timeoutMs) return client.messages.parse(params, { timeout: req.timeoutMs, maxRetries: 0 });
+      const [timeout, all] = max > LONG_ANSWER_TOKENS ? LONG_ANSWER_MS : SHORT_ANSWER_MS;
+      const limits = { timeout, signal: AbortSignal.timeout(all) };
+      const { onText } = req;
+      if (!onText) return client.messages.parse(params, limits);
+      return client.messages.stream(params, limits).on("text", (_new, soFar) => onText(soFar)).finalMessage();
     }
   }
   async function structuredBatch(req, job) {
@@ -3721,6 +3744,7 @@ function makeClaude(deps) {
       return { queued: false, reason: "provider_off" };
     const setting = TASKS[req.task];
     if (req.userId) {
+      await writing;
       const verdict = await checkBudget(
         deps.db,
         req.userId,

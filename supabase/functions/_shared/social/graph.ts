@@ -103,6 +103,7 @@ export async function upsertAccounts(
     accounts.map((a) => a.id),
   );
   const out: string[] = [];
+  const listed = new Map<string, { account: SocialAccount; kind: ReturnType<typeof accountKind> }>();
   const expires = new Date(o.now.getTime() + GRAPH_KEEP_MS);
   for (const a of accounts) {
     if (blocked.has(a.id) || a.platform !== platform) continue;
@@ -124,20 +125,34 @@ export async function upsertAccounts(
           picture_hash = coalesce(excluded.picture_hash, orbit.social_accounts.picture_hash),
           default_picture = excluded.default_picture, kind = excluded.kind, read_at = excluded.read_at,
           expires_at = excluded.expires_at`;
-    else
-      await db.sql`
-        insert into orbit.social_accounts (platform, account_id, username, name, verified, is_private, default_picture,
-                                           kind, read_at, expires_at)
-        values (${platform}, ${a.id}, ${a.username}, ${a.name ?? null}, ${!!a.verified}, ${!!a.isPrivate},
-                ${!!a.defaultPicture}, ${kind}, ${o.now}::timestamptz, ${expires}::timestamptz)
-        on conflict (platform, account_id) do update set
-          username = excluded.username, name = coalesce(excluded.name, orbit.social_accounts.name),
-          verified = excluded.verified, is_private = excluded.is_private,
-          kind = case when orbit.social_accounts.kind = 'unknown' or excluded.verified then excluded.kind
-                      else orbit.social_accounts.kind end,
-          expires_at = greatest(orbit.social_accounts.expires_at, excluded.expires_at)`;
+    // one row an account, the last one read: a page can name the same account twice
+    else listed.set(a.id, { account: a, kind });
     out.push(a.id);
   }
+  // a list page is up to a couple of hundred accounts: one statement
+  const page = [...listed.values()].map(({ account: a, kind }) => ({
+    id: a.id,
+    username: a.username,
+    name: a.name ?? null,
+    verified: !!a.verified,
+    private: !!a.isPrivate,
+    default_picture: !!a.defaultPicture,
+    kind,
+  }));
+  if (page.length)
+    await db.sql`
+      insert into orbit.social_accounts (platform, account_id, username, name, verified, is_private, default_picture,
+                                         kind, read_at, expires_at)
+      select ${platform}, x.id, x.username, x.name, x.verified, x.private, x.default_picture, x.kind,
+             ${o.now}::timestamptz, ${expires}::timestamptz
+        from jsonb_to_recordset(${JSON.stringify(page)}::jsonb)
+               as x(id text, username text, name text, verified boolean, private boolean, default_picture boolean, kind text)
+      on conflict (platform, account_id) do update set
+        username = excluded.username, name = coalesce(excluded.name, orbit.social_accounts.name),
+        verified = excluded.verified, is_private = excluded.is_private,
+        kind = case when orbit.social_accounts.kind = 'unknown' or excluded.verified then excluded.kind
+                    else orbit.social_accounts.kind end,
+        expires_at = greatest(orbit.social_accounts.expires_at, excluded.expires_at)`;
   return out;
 }
 

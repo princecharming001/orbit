@@ -16,6 +16,7 @@ import type {
 } from '@orbit/core/server/api';
 import { normalizeEmail } from '@orbit/core/text/normalize';
 import { GOAL_KINDS, type Person } from '@orbit/core/types';
+import type { Behind } from '../behind.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
 import { bestReach, createPerson, loadGraph, resolvePersonRef, type UserGraph } from '../paths/find.ts';
@@ -199,6 +200,8 @@ export async function runSourcing(
   s: Services,
   userId: string,
   req: SourceSearchRequest,
+  /** the id its rows are stored under, when the caller gave it out already (a search in the background) */
+  batchId?: string,
 ): Promise<SourceSearchResponse> {
   if (!GOAL_KINDS.includes(req.purpose)) throw new HttpError(400, 'bad_request', 'unknown purpose');
   const db = s.db;
@@ -405,6 +408,7 @@ export async function runSourcing(
       fetch: s.fetch,
       budget,
       cache,
+      ...(batchId ? { newId: () => batchId } : {}),
       clock: () => now.getTime(),
       knownPerson: knownOf,
       reachOf: async (c) => {
@@ -523,8 +527,16 @@ export function limitsOf(errors: string[]): ('web' | 'linkedin')[] {
  * POST /source/add: one person per recommendation, in People with one chat at `identified` (To contact) with the goal:
  * saving someone and putting them on the pipeline are one thing. Someone who already has an open chat keeps it where
  * it is (never a second card), and its id is returned.
+ *
+ * Their address is looked up now that the student chose them (plan 35 C3). With `behind` the save does not wait for
+ * it: LinkedIn and the email finders can take ten seconds, and the address reaches the person when it is found.
  */
-export async function addSourced(s: Services, userId: string, ids: unknown): Promise<SourceAddResponse> {
+export async function addSourced(
+  s: Services,
+  userId: string,
+  ids: unknown,
+  behind?: Behind,
+): Promise<SourceAddResponse> {
   if (
     !Array.isArray(ids) ||
     !ids.length ||
@@ -542,42 +554,50 @@ export async function addSourced(s: Services, userId: string, ids: unknown): Pro
     candidate: Candidate;
     source: string;
   };
-  const recs: Rec[] = [];
-  for (const id of ids as string[]) {
-    const [rec] = await db.sql<Rec>`
+  const [stored, linkedin] = await Promise.all([
+    db.sql<Rec>`
       select id, goal_id, person_id, candidate, source from orbit.recommendations
-       where id = ${id}::uuid and user_id = ${userId}::uuid`;
+       where id = any(${ids as string[]}::uuid[]) and user_id = ${userId}::uuid`,
+    // the student's LinkedIn account id (null: not linked), for the address lookups and the photo jobs
+    activeLinkedIn(db, userId).then(
+      (a) => a ?? null,
+      () => null,
+    ),
+  ]);
+  const byId = new Map(stored.map((r) => [r.id, r]));
+  const recs = (ids as string[]).map((id) => {
+    const rec = byId.get(id.toLowerCase());
     if (!rec) throw new HttpError(404, 'not_found', 'no such recommendation');
-    recs.push(rec);
-  }
+    return rec;
+  });
   // the student chose them: now their address is worth looking up (plan 35 C3), free sources first, a few at once
   const needs = recs.filter((r) => !r.candidate.email && !r.candidate.emailLookedUp).slice(0, ADD_LOOKUPS);
-  if (needs.length) {
-    const [acct] = await db.sql<{ external_account_id: string | null }>`
-      select external_account_id from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider = 'linkedin' and status = 'active'`;
-    const tools = emailToolsFor(s, userId, acct?.external_account_id ?? undefined);
-    await withDeadline(
-      Promise.all(
-        needs.map(async (r) => {
-          const note: LookupNote = {};
-          const found = await findEmailFor(s, userId, r.candidate, { tools, note }).catch(() => {
-            note.unchecked = true;
-            return undefined;
-          });
-          // a lookup that could not ask a source is not a miss: the row stays "not looked up" for a later try
-          if (!found && note.unchecked) return;
-          r.candidate = found
-            ? { ...r.candidate, email: found.email, emailConfidence: found.confidence, emailLookedUp: true }
-            : { ...r.candidate, emailLookedUp: true };
-          await db.sql`update orbit.recommendations set candidate = ${r.candidate}::jsonb where id = ${r.id}::uuid`;
-        }),
-      ).then(() => undefined),
-      EMAIL_DEADLINE_MS,
-    );
-  }
-  /** the student's LinkedIn account id (null: not linked), looked up once for the photo jobs */
-  let linkedin: string | null | undefined;
+  /** Looks for the addresses still missing and keeps them on the rows; `found` is told of each as it comes. */
+  const lookUp = async (found: (r: Rec) => Promise<void> = async () => {}) => {
+    if (!needs.length) return;
+    const tools = emailToolsFor(s, userId, linkedin ?? undefined);
+    const looked = Promise.all(
+      needs.map(async (r) => {
+        const note: LookupNote = {};
+        const e = await findEmailFor(s, userId, r.candidate, { tools, note }).catch(() => {
+          note.unchecked = true;
+          return undefined;
+        });
+        // a lookup that could not ask a source is not a miss: the row stays "not looked up" for a later try
+        if (!e && note.unchecked) return;
+        r.candidate = e
+          ? { ...r.candidate, email: e.email, emailConfidence: e.confidence, emailLookedUp: true }
+          : { ...r.candidate, emailLookedUp: true };
+        await db.sql`update orbit.recommendations set candidate = ${r.candidate}::jsonb where id = ${r.id}::uuid`;
+        if (e) await found(r);
+      }),
+    ).then(() => undefined);
+    // only an answer that waits for it has a deadline
+    await (behind ? looked : withDeadline(looked, EMAIL_DEADLINE_MS));
+  };
+  if (!behind) await lookUp();
+  /** who each row became, for an address found after the save */
+  const became = new Map<string, string>();
   for (const rec of recs) {
     const c = rec.candidate;
     const personId =
@@ -598,60 +618,99 @@ export async function addSourced(s: Services, userId: string, ids: unknown): Pro
         },
         rec.source.split('+')[0] ?? 'sourcing',
       ));
-    // their open chat whatever its goal, else a new one at To contact: one card per person
-    const [open] = await db.sql<{ id: string }>`
-      select id from orbit.chats
-       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null
-       order by created_at limit 1`;
-    const chatId = open?.id ?? (await ensureChat(db, userId, personId, rec.goal_id, now));
-    // what the page said about them becomes the person's facts (plan 31), the research a first message is written
-    // from; the same line is never written twice
-    for (const text of (c.evidence ?? []).slice(0, 4))
-      await db.sql`
-        insert into orbit.facts (user_id, person_id, type, text, source_table, source_id, confidence)
-        select ${userId}::uuid, ${personId}::uuid, 'sourced', ${text}, 'recommendations', ${rec.id}::uuid, 0.7
-         where not exists (select 1 from orbit.facts where person_id = ${personId}::uuid and text = ${text} and deleted_at is null)`;
-    // how it was found goes with it: a built or guessed address is verified before the first message (send.ts)
-    if (c.email)
-      await keepEmail(
+    became.set(rec.id, personId);
+    const [row] = await db.sql<{ display_name: string; first_name: string | null; chat_id: string | null }>`
+      update orbit.recommendations r set status = 'added', person_id = ${personId}::uuid
+        from (select 1) one left join orbit.people p on p.id = ${personId}::uuid
+       where r.id = ${rec.id}::uuid
+      returning p.display_name, p.first_name,
+                (select h.id from orbit.chats h
+                  where h.user_id = ${userId}::uuid and h.person_id = ${personId}::uuid and h.archived_at is null
+                  order by h.created_at limit 1) as chat_id`;
+    // no research is queued here: research on a person starts only when the student asks for it on their page
+    // (docs/plan/20, the founder's decision: no automatic or background research)
+    const [chatId] = await Promise.all([
+      // their open chat whatever its goal, else a new one at To contact: one card per person
+      row?.chat_id ?? ensureChat(db, userId, personId, rec.goal_id, now),
+      // what the page said about them becomes the person's facts (plan 31), the research a first message is written
+      // from; the same line is never written twice
+      keepFacts(
         db,
         userId,
         personId,
-        { email: c.email, confidence: c.emailConfidence ?? 'page' },
-        { fresh: !rec.person_id },
-      );
-    // an address Orbit built rather than read is said so on the person, so a draft to it is sent knowingly
-    const how =
-      c.email && c.emailConfidence === 'guess'
-        ? `Email ${c.email} is a guess from the usual first.last pattern, not confirmed`
-        : c.email && c.emailConfidence === 'pattern'
-          ? `Email ${c.email} follows the address pattern their company uses`
-          : c.email && c.emailConfidence === 'verified'
-            ? `Email ${c.email} is verified`
-            : undefined;
-    if (how)
-      await db.sql`
-        insert into orbit.facts (user_id, person_id, type, text, source_table, source_id, confidence)
-        select ${userId}::uuid, ${personId}::uuid, 'sourced', ${how}, 'recommendations', ${rec.id}::uuid,
-               ${c.emailConfidence === 'guess' ? 0.3 : c.emailConfidence === 'verified' ? 0.9 : 0.6}
-         where not exists (select 1 from orbit.facts where person_id = ${personId}::uuid and text = ${how} and deleted_at is null)`;
-    await db.sql`
-      update orbit.recommendations set status = 'added', person_id = ${personId}::uuid where id = ${rec.id}::uuid`;
-    // their photo: the one the search listed when it keeps, else one read of their LinkedIn profile in the background
-    // through the student's own account (photos.ts); nothing is queued without a linked LinkedIn
-    linkedin ??= (await activeLinkedIn(db, userId).catch(() => undefined)) ?? null;
-    await photoAfterSave(db, s.queue, userId, personId, c, now, linkedin);
-    // no research is queued here: research on a person starts only when the student asks for it on their page
-    // (docs/plan/20, the founder's decision: no automatic or background research)
-    const [p] = await db.sql<{ display_name: string; first_name: string | null }>`
-      select display_name, first_name from orbit.people where id = ${personId}::uuid`;
+        rec.id,
+        (c.evidence ?? []).slice(0, 4).map((text) => ({ text, confidence: 0.7 })),
+      ),
+      keepFoundEmail(db, userId, personId, rec),
+      // their photo: the one the search listed when it keeps, else one read of their LinkedIn profile in the background
+      // through the student's own account (photos.ts); nothing is queued without a linked LinkedIn
+      photoAfterSave(db, s.queue, userId, personId, c, now, linkedin),
+    ]);
     out.push({
       id: personId,
-      displayName: p?.display_name ?? firstNameOf({ display_name: c.name }),
+      displayName: row?.display_name ?? firstNameOf({ display_name: c.name }),
       chatId,
     });
   }
+  if (behind)
+    behind(
+      lookUp(async (r) => {
+        const personId = became.get(r.id);
+        if (personId) await keepFoundEmail(db, userId, personId, r);
+      }),
+    );
   return { people: out };
+}
+
+/** Lines about a person found on the web, each once. */
+async function keepFacts(
+  db: Db,
+  userId: string,
+  personId: string,
+  recId: string,
+  facts: { text: string; confidence: number }[],
+): Promise<void> {
+  const seen = new Set<string>();
+  const rows = facts.filter((f) => !seen.has(f.text) && seen.add(f.text));
+  if (!rows.length) return;
+  await db.sql`
+    insert into orbit.facts (user_id, person_id, type, text, source_table, source_id, confidence)
+    select ${userId}::uuid, ${personId}::uuid, 'sourced', f.text, 'recommendations', ${recId}::uuid, f.confidence
+      from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as f(text text, confidence real)
+     where not exists (select 1 from orbit.facts x
+                        where x.person_id = ${personId}::uuid and x.text = f.text and x.deleted_at is null)`;
+}
+
+/** The address on a saved row, kept on the person with how it was found. */
+async function keepFoundEmail(
+  db: Db,
+  userId: string,
+  personId: string,
+  rec: { id: string; person_id: string | null; candidate: Candidate },
+): Promise<void> {
+  const c = rec.candidate;
+  if (!c.email) return;
+  // how it was found goes with it: a built or guessed address is verified before the first message (send.ts)
+  await keepEmail(
+    db,
+    userId,
+    personId,
+    { email: c.email, confidence: c.emailConfidence ?? 'page' },
+    { fresh: !rec.person_id },
+  );
+  // an address Orbit built rather than read is said so on the person, so a draft to it is sent knowingly
+  const how =
+    c.emailConfidence === 'guess'
+      ? {
+          text: `Email ${c.email} is a guess from the usual first.last pattern, not confirmed`,
+          confidence: 0.3,
+        }
+      : c.emailConfidence === 'pattern'
+        ? { text: `Email ${c.email} follows the address pattern their company uses`, confidence: 0.6 }
+        : c.emailConfidence === 'verified'
+          ? { text: `Email ${c.email} is verified`, confidence: 0.9 }
+          : undefined;
+  if (how) await keepFacts(db, userId, personId, rec.id, [how]);
 }
 
 /**
@@ -707,14 +766,16 @@ export async function ensureChat(
      order by created_at limit 1`;
   if (c) return c.id;
   const [row] = await db.sql<{ id: string }>`
-    insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
-    values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
-            ${{ source: o.source ?? 'recommendation', goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
-    returning id`;
-  await db.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${row!.id}::uuid, null, 'identified', 'applied', 'user', ${o.reason ?? 'added from sourcing'},
-            ${now}::timestamptz)`;
+    with made as (
+      insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
+      values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
+              ${{ source: o.source ?? 'recommendation', goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+      returning id),
+    logged as (
+      insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+      select ${userId}::uuid, made.id, null, 'identified', 'applied', 'user', ${o.reason ?? 'added from sourcing'},
+             ${now}::timestamptz from made)
+    select id from made`;
   return row!.id;
 }
 

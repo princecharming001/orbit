@@ -573,12 +573,13 @@ async function requirementsFor(s: Services, items: Item[], timeouts: RoleTimeout
     else ask.push({ ...it, hash });
   }
   // what was read by rule is kept for everyone: the sections, and the requirements read from them
-  for (const p of parsed)
+  if (parsed.length)
     await s.db.sql`
-      update orbit_private.jobs set sections = ${JSON.stringify(p.sections)}::jsonb, sections_hash = ${p.hash},
-             requirements = coalesce(${p.reqs ? JSON.stringify(p.reqs) : null}::jsonb, requirements),
-             requirements_hash = case when ${!!p.reqs}::boolean then ${p.hash} else requirements_hash end
-       where id = ${p.id}::uuid`;
+      update orbit_private.jobs j set sections = p.sections, sections_hash = p.hash,
+             requirements = coalesce(p.reqs, j.requirements),
+             requirements_hash = case when p.reqs is not null then p.hash else j.requirements_hash end
+        from jsonb_to_recordset(${JSON.stringify(parsed)}::jsonb) as p(id uuid, sections jsonb, hash text, reqs jsonb)
+       where j.id = p.id`;
   if (!ask.length) return;
   const byText = (it: Item) => {
     it.reqs = requirementsOfText(it.body ?? '');
@@ -670,7 +671,8 @@ export async function refit(db: Db, userId: string, stored: StoredProfile): Prom
       from orbit.role_matches m join orbit_private.jobs j on j.id = m.job_id
      where m.user_id = ${userId}::uuid and m.state = 'read' and m.evidence_hash = ${stored.evidenceHash}
        and m.answers is not null`;
-  for (const r of rows) {
+  // scored in code, then written in one statement: the student is waiting on this after changing a want
+  const scored = rows.map((r) => {
     const job = jobOf({ ...r, id: r.job_id } as JobRow);
     const reqs = r.requirements ?? [];
     const answers = reapply(r.answers!, reqs, stored.profile, job);
@@ -678,11 +680,19 @@ export async function refit(db: Db, userId: string, stored: StoredProfile): Prom
       requirements: askedCount(reqs, r.sections),
       goals: goalsOf(job, stored.profile),
     });
+    return {
+      id: r.id,
+      fit: fitColumn(fit.score),
+      parts: { parts: fit.parts, weights: fit.weights, raw: fit.raw },
+      answers: { ...answers, caps: fit.caps },
+      caps: fit.caps,
+    };
+  });
+  if (scored.length)
     await db.sql`
-      update orbit.role_matches set fit = ${fitColumn(fit.score)}::smallint,
-             parts = ${{ parts: fit.parts, weights: fit.weights, raw: fit.raw }}::jsonb,
-             answers = ${{ ...answers, caps: fit.caps }}::jsonb, caps = ${JSON.stringify(fit.caps)}::jsonb
-       where id = ${r.id}::uuid`;
-  }
+      update orbit.role_matches m set fit = x.fit, parts = x.parts, answers = x.answers, caps = x.caps
+        from jsonb_to_recordset(${JSON.stringify(scored)}::jsonb)
+               as x(id uuid, fit smallint, parts jsonb, answers jsonb, caps jsonb)
+       where m.id = x.id`;
   return rows.length;
 }

@@ -565,6 +565,8 @@ export type WarmUpPreviewResult =
 export type WarmUpStartResult =
   /** `already`: the one click found a run under way for the person, and that run is the answer */
   { ok: true; run: WarmUpRun; already?: boolean } | { ok: false; reason: WarmUpRefusal; run?: WarmUpRun };
+/** The answer to a start asked for with `background: true`: how it went comes from POST /actions/result {jobId}. */
+export type WarmUpGoResult = WarmUpStartResult | { ok: true; pending: true; jobId: string };
 
 /**
  * The student's OK (or Skip) of the drafted comment on a running warm-up. `gone`: no such run of theirs;

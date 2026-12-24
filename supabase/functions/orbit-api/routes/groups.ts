@@ -85,29 +85,35 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
     db.sql<{ school: string | null }>`select school from orbit.users where id = ${me}::uuid`,
   ]);
   const profileGroup = schoolGroupFor(user?.school)?.slug;
-  const views: SchoolGroup[] = [];
-  for (const def of SCHOOL_GROUPS) {
+  const groups = SCHOOL_GROUPS.map((def) => {
     const row = mine.find((r) => r.group_slug === def.slug);
     const joined = row?.status === 'member';
     const byEmail = emails.some((e) => emailInSchoolGroup(e, def));
     // an open group is everyone's: it shows its faces and leads with Join
     const yours = joined || byEmail || profileGroup === def.slug || !!def.open;
-    // faces only for the student's own school: who is at another school on Orbit is not theirs to browse
-    const faces = yours
-      ? await db.query<{
-          id: string;
-          email: string;
-          full_name: string | null;
-          first_name: string | null;
-          avatar_url: string | null;
-        }>(
-          `select u.id, u.email, u.full_name, u.first_name, u.avatar_url from orbit.group_members g
-             join orbit.users u on u.id = g.user_id and u.deleted_at is null
-            where g.group_slug = $2 and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED}
-            order by (u.avatar_url is null), g.joined_at limit ${GROUP_FACES}`,
-          [me, def.slug],
-        )
-      : [];
+    return { def, row, joined, byEmail, yours };
+  });
+  // faces only for the student's own school: who is at another school on Orbit is not theirs to browse. One read for
+  // every group's faces
+  const allFaces = await db.query<{
+    group_slug: string;
+    id: string;
+    email: string;
+    full_name: string | null;
+    first_name: string | null;
+    avatar_url: string | null;
+  }>(
+    `select x.* from unnest($2::text[]) as wanted(slug)
+      cross join lateral (
+        select g.group_slug, u.id, u.email, u.full_name, u.first_name, u.avatar_url from orbit.group_members g
+          join orbit.users u on u.id = g.user_id and u.deleted_at is null
+         where g.group_slug = wanted.slug and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED}
+         order by (u.avatar_url is null), g.joined_at limit ${GROUP_FACES}) x`,
+    [me, groups.filter((g) => g.yours).map((g) => g.def.slug)],
+  );
+  const views: SchoolGroup[] = [];
+  for (const { def, row, joined, byEmail, yours } of groups) {
+    const faces = allFaces.filter((f) => f.group_slug === def.slug);
     views.push({
       slug: def.slug,
       name: def.name,
@@ -133,10 +139,11 @@ async function groupView(db: Db, me: string, def: SchoolGroupDef): Promise<Schoo
 }
 
 async function list(ctx: Ctx): Promise<Response> {
-  const out: SchoolGroupsResponse = {
-    groups: await groupViews(ctx.db, ctx.userId!),
-    standing: await standingOf(ctx.db, ctx.userId!),
-  };
+  const [groups, standing] = await Promise.all([
+    groupViews(ctx.db, ctx.userId!),
+    standingOf(ctx.db, ctx.userId!),
+  ]);
+  const out: SchoolGroupsResponse = { groups, standing };
   return json(200, out);
 }
 

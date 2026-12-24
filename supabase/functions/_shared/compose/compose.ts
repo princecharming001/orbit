@@ -36,6 +36,7 @@ import type { Slot } from '@orbit/core/server/api';
 import { stripQuotedReply } from '@orbit/core/text/email';
 import type { ComposedMessage, GoalKind, MessageKind } from '@orbit/core/types';
 import { z } from 'zod/v4';
+import { started } from '../behind.ts';
 import type { ClaudeResult } from '../claude.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
@@ -57,6 +58,7 @@ import {
   recipientText,
   styleCardOf,
   type UserRow,
+  userContextRows,
   userFirstName,
   voiceText,
 } from './context.ts';
@@ -78,6 +80,7 @@ import {
   retryNote,
   type UserBlocks,
 } from './prompts.ts';
+import { partialStrings } from './stream.ts';
 import { nextSendWindow } from './window.ts';
 
 export const OPT_OUT_LINE = "If this isn't relevant, just say so and I won't follow up.";
@@ -161,10 +164,20 @@ export interface ModelRun {
 }
 
 /** The composed message as a stored draft. Throws HttpError for the refusals above. */
-export async function composeDraft(s: Services, req: ComposeRequest): Promise<ComposeResult> {
+export async function composeDraft(
+  s: Services,
+  req: ComposeRequest,
+  o: { onWords?: OnWords } = {},
+): Promise<ComposeResult> {
   const p = await prepareCompose(s, req);
-  return p.finish(await runComposeModel(s, p));
+  return p.finish(await runComposeModel(s, p, undefined, o.onWords));
 }
+
+/**
+ * The words so far while the model writes them (stream.ts): a preview, before any check. `turn` is 2 when the first
+ * answer did not pass and the message is written again from the start.
+ */
+export type OnWords = (soFar: { subject: string; body: string }, turn: number) => void;
 
 /**
  * The model's turns for a prepared compose (§7.3): an answer, checked; one retry with the issues listed; none at
@@ -174,6 +187,7 @@ export async function runComposeModel(
   s: Services,
   p: Pick<PreparedCompose, 'req' | 'task' | 'system' | 'user' | 'useModel' | 'check'>,
   first?: ClaudeResult<ComposeOutput>,
+  onWords?: OnWords,
 ): Promise<ModelRun> {
   const run: ModelRun = { attempts: 0, lastIssues: [] };
   if (!p.useModel) return run;
@@ -189,6 +203,14 @@ export async function runComposeModel(
             user: turn,
             schema: composeSchema,
             userId: p.req.userId,
+            ...(onWords
+              ? {
+                  onText: (json: string) => {
+                    const { subject, body } = partialStrings(json, ['subject', 'body']);
+                    onWords({ subject: subject ?? '', body: body ?? '' }, i + 1);
+                  },
+                }
+              : {}),
           });
     if (!r.ok) break;
     r.data.body = plainPhrases(r.data.body);
@@ -250,8 +272,9 @@ export async function composeIntroPair(
   s: Services,
   base: Omit<ComposeRequest, 'kind'>,
 ): Promise<{ request: ComposeResult; blurb: ComposeResult }> {
+  const blurbSoon = started(prepareCompose(s, { ...base, kind: 'forwardable_blurb' }));
   const a = await prepareCompose(s, { ...base, kind: 'intro_request' });
-  const b = await prepareCompose(s, { ...base, kind: 'forwardable_blurb' });
+  const b = await blurbSoon;
   if (!a.useModel || !b.useModel)
     return {
       request: await a.finish(await runComposeModel(s, a)),
@@ -311,7 +334,10 @@ export async function composeFromBatch(
   return p.finish(await runComposeModel(s, p, first));
 }
 
-/** Builds a compose's inputs. Throws HttpError for the refusals above. */
+/**
+ * Builds a compose's inputs. Throws HttpError for the refusals above. Every read that needs nothing from another starts
+ * at once; they are waited for one by one below, so whichever refusal comes first in the list is still the one given.
+ */
 export async function prepareCompose(
   s: Services,
   req: ComposeRequest,
@@ -321,8 +347,56 @@ export async function prepareCompose(
   const now = s.now();
   // plan 43 §3.2: what a draft is written from leaves out the optional sources out of use
   const src = await sourcesFor(db, req.userId, offeredOf(s.env));
-  const user = await loadUserRow(db, req.userId);
-  const person = await loadPerson(db, req.userId, req.personId, src.hidden);
+  const { userId, personId } = req;
+  const other = (id: string) => started(loadPerson(db, userId, id, src.hidden));
+  const firstTouch = FIRST_TOUCH_KINDS.has(req.kind);
+  const soon = {
+    user: started(loadUserRow(db, userId)),
+    person: other(personId),
+    replyTo:
+      req.kind === 'reply' && req.replyToMessageId
+        ? started(loadReplyMessage(db, userId, req.replyToMessageId))
+        : undefined,
+    goal: started(resolveGoal(db, req, personId)),
+    history: started(historyWith(db, userId, personId, src.excluded.providers)),
+    declined: firstTouch
+      ? started(db.sql<{ n: number }>`
+          select count(*)::int as n from orbit.chats
+           where user_id = ${userId}::uuid and person_id = ${personId}::uuid and stage = 'declined'
+             and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY)}::timestamptz`)
+      : undefined,
+    target: req.targetPersonId ? other(req.targetPersonId) : undefined,
+    introducer: req.via && req.via.introducerId !== personId ? other(req.via.introducerId) : undefined,
+    research: started(loadResearch(db, userId, personId)),
+    userContext: started(userContextRows(db, userId)),
+    // what the student told Orbit about this person (chat memories tied to them)
+    aboutThem: started(db.sql<{ text: string }>`
+      select text from orbit.memories
+       where user_id = ${userId}::uuid and person_id = ${personId}::uuid and deleted_at is null
+       order by importance desc, last_seen_at desc limit 5`),
+    // a LinkedIn message to someone the student cannot write to yet (core linkedin/reach.ts: not a connection, no
+    // conversation open with them) goes with a connection request (sending/send.ts): a note. Every note Orbit writes
+    // is at most 200 characters (@orbit/core drafts/note). Anyone they can already message gets a plain message.
+    // `asMessage`: the request goes without a note and this waits for them to accept, so it is a plain message too
+    asNote:
+      req.channel === 'linkedin' && req.kind !== 'reply' && !req.asMessage
+        ? started(goesAsConnectionNote(db, userId, personId))
+        : undefined,
+    // how the student types on this channel (finishCompose)
+    typed: started(db.sql<{ b: string }>`
+      select body_text as b from orbit.messages
+       where user_id = ${userId}::uuid and provider = ${req.channel} and direction = 'out'
+         and body_text is not null
+       order by sent_at desc limit 80`),
+  };
+  const chatSoon = req.chatId
+    ? undefined
+    : started(soon.goal.then((g) => chatFor(db, userId, personId, g?.id ?? null)));
+  const threadSoon = started(
+    Promise.resolve(soon.replyTo).then((m) => threadContext(db, userId, personId, req.kind, m, req.channel)),
+  );
+  const user = await soon.user;
+  const person = await soon.person;
   if (person.is_self) throw new HttpError(400, 'bad_request', 'that is you');
   if (person.do_not_contact)
     throw new HttpError(
@@ -335,14 +409,14 @@ export async function prepareCompose(
   let replyTo: ReplyMessage | undefined;
   if (req.kind === 'reply') {
     if (!req.replyToMessageId) throw new HttpError(400, 'bad_request', 'a reply needs replyToMessageId');
-    replyTo = await loadReplyMessage(db, req.userId, req.replyToMessageId);
+    replyTo = await soon.replyTo!;
     if (replyTo.reply_class === 'unsubscribe')
       throw new HttpError(409, 'unsubscribe', 'they asked not to be contacted; no reply is drafted');
   }
 
-  const goal = await resolveGoal(db, req, person.id);
+  const goal = await soon.goal;
   const goalKind: GoalKind = (goal?.kind as GoalKind) ?? 'advice';
-  const chatId = req.chatId ?? (await chatFor(db, req.userId, person.id, goal?.id ?? null));
+  const chatId = req.chatId ?? (await chatSoon!);
   // the niche playbook this message follows (plan 30): one resolver shared with the browser's drafts
   const goalTargets = (goal?.targets ?? {}) as Record<string, string[]>;
   const goalCriteria = (goal?.criteria ?? {}) as Record<string, unknown>;
@@ -360,16 +434,12 @@ export async function prepareCompose(
     goalBrief: typeof goalCriteria.playbook === 'string' ? goalCriteria.playbook : undefined,
   });
 
-  const history = await historyWith(db, req.userId, person.id, src.excluded.providers);
+  const history = await soon.history;
   const sendsToThem = req.kind !== 'forwardable_blurb';
   if (sendsToThem && req.kind !== 'reply' && unansweredBefore(history) >= 3)
     throw new HttpError(409, 'unanswered_limit', 'three messages already went unanswered');
-  const firstTouch = FIRST_TOUCH_KINDS.has(req.kind);
-  if (firstTouch) {
-    const [declined] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.chats
-       where user_id = ${req.userId}::uuid and person_id = ${person.id}::uuid and stage = 'declined'
-         and stage_entered_at > ${new Date(now.getTime() - DECLINE_COOLDOWN_DAYS * DAY)}::timestamptz`;
+  if (soon.declined) {
+    const [declined] = await soon.declined;
     if ((declined?.n ?? 0) > 0)
       throw new HttpError(409, 'declined_recently', 'they declined in the last 180 days');
   }
@@ -383,24 +453,17 @@ export async function prepareCompose(
       'add a postal address in Settings before the first sales email (CAN-SPAM)',
     );
 
-  const target = req.targetPersonId
-    ? await loadPerson(db, req.userId, req.targetPersonId, src.hidden)
-    : undefined;
-  const introducer =
-    req.via && req.via.introducerId !== person.id
-      ? await loadPerson(db, req.userId, req.via.introducerId, src.hidden).catch(() => undefined)
-      : req.via
-        ? person
-        : undefined;
+  const target = await soon.target;
+  const introducer = soon.introducer
+    ? await soon.introducer.catch(() => undefined)
+    : req.via
+      ? person
+      : undefined;
 
-  const research = await loadResearch(db, req.userId, person.id);
-  const userContext = await buildUserContext(db, user);
+  const research = await soon.research;
+  const userContext = await buildUserContext(db, user, soon.userContext);
   const meFirst = userFirstName(user);
-  // what the student told Orbit about this person (chat memories tied to them)
-  const aboutThem = await db.sql<{ text: string }>`
-    select text from orbit.memories
-     where user_id = ${req.userId}::uuid and person_id = ${person.id}::uuid and deleted_at is null
-     order by importance desc, last_seen_at desc limit 5`;
+  const aboutThem = await soon.aboutThem;
   const recipient = [
     recipientText(person),
     aboutThem.length
@@ -415,16 +478,8 @@ export async function prepareCompose(
   const window = frozen?.window ?? nextSendWindow(now, tz, req.channel, s.random);
 
   // thread
-  const thread = await threadContext(db, req.userId, person.id, req.kind, replyTo, req.channel);
-  // a LinkedIn message to someone the student cannot write to yet (core linkedin/reach.ts: not a connection, no
-  // conversation open with them) goes with a connection request (sending/send.ts): a note. Every note Orbit writes
-  // is at most 200 characters (@orbit/core drafts/note). Anyone they can already message gets a plain message.
-  // `asMessage`: the request goes without a note and this waits for them to accept, so it is a plain message too
-  const asNote =
-    req.channel === 'linkedin' &&
-    !replyTo &&
-    !req.asMessage &&
-    (await goesAsConnectionNote(db, req.userId, person.id));
+  const thread = await threadSoon;
+  const asNote = (await soon.asNote) ?? false;
   const replyClass = (replyTo?.reply_class ?? undefined) as ReplyClass | undefined;
   const schedulingLink =
     typeof user.settings.scheduling_link === 'string' ? user.settings.scheduling_link : undefined;
@@ -435,16 +490,11 @@ export async function prepareCompose(
   const answer = replyTo?.answer?.trim() || undefined;
   const confirms = req.kind === 'reply' ? req.confirmSlot : undefined;
   const wantsTimes = !confirms && (replyClass === 'interested' || replyClass === 'scheduling');
-  if (req.kind === 'reply' && wantsTimes && !frozen) {
-    try {
-      const free = await slotsFor(s, req.userId, { personId: person.id, count: 3 });
-      slots = free.slots;
-      windows = free.windows;
-      slotTz = free.tz;
-    } catch {
-      slots = [];
-    }
-  }
+  // Google is asked for the student's free hours while the examples below are found
+  const freeSoon =
+    req.kind === 'reply' && wantsTimes && !frozen
+      ? started(slotsFor(s, req.userId, { personId: person.id, count: 3 }))
+      : undefined;
 
   const askKind = askKindFor(req.kind, goalKind, wantsTimes, playbook.form.ask);
   // the group's approved sample sets the length, unless this is a connection note
@@ -504,6 +554,16 @@ export async function prepareCompose(
             }
           : { replies: false, excludedProviders: src.excluded.providers },
       );
+  if (freeSoon) {
+    try {
+      const free = await freeSoon;
+      slots = free.slots;
+      windows = free.windows;
+      slotTz = free.tz;
+    } catch {
+      slots = [];
+    }
+  }
   // a slot is offered as its start: the call runs as long as they asked, not the calendar hold's 30 minutes
   const slotText = [
     ...slots.map((x) => `${x.start} = ${x.label.replace(/ to \d{1,2}:\d{2}( ?[ap]m)?/i, '')}`),
@@ -663,11 +723,7 @@ export async function prepareCompose(
 
     // one casing start to finish, the way the student types on this channel (@orbit/core drafts/typing)
     if (!askUserMarkers(composed.body).length) {
-      const sent = await db.sql<{ b: string }>`
-      select body_text as b from orbit.messages
-       where user_id = ${req.userId}::uuid and provider = ${req.channel} and direction = 'out'
-         and body_text is not null
-       order by sent_at desc limit 80`;
+      const sent = await soon.typed;
       const style = learnTyping(
         sent.map((r) => r.b),
         meFirst,
@@ -729,20 +785,33 @@ export async function prepareCompose(
     // every draft runs at level 0: the student sends it (the assist and autopilot levels are gone)
     const level = 0;
     const via = req.via ? { ...req.via } : null;
+    const details = {
+      kind: req.kind,
+      channel: req.channel,
+      generated_by: generatedBy,
+      attempts,
+      issues: lastIssues.length,
+      codes: [...new Set(lastIssues.map((i) => i.split(':')[0]))],
+      detail: lastIssues.slice(0, 4).map((i) => i.slice(0, 140)),
+      niche: playbook.niche,
+      hash: messageHash({ channel: req.channel, subject: composed.subject, body }),
+    };
     const [row] = await db.sql<DraftRow>`
-    insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, subject, body, ask, hooks, via,
-                              thread_external_id, in_reply_to, status, autonomy_level, validator, generated_by,
-                              prompt_version, variant, offered_slots, needs)
-    values (${req.userId}::uuid, ${person.id}::uuid, ${chatId}::uuid, ${goal?.id ?? null}::uuid, ${req.channel},
-            ${req.kind}, ${composed.subject}, ${body}, ${meta}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
-            ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null}, 'draft',
-            ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
-            ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${needs}::text[])
-    returning *`;
-    await db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${req.userId}::uuid, ${req.actor ?? 'user'}, 'draft.compose', 'drafts', ${row!.id},
-            ${{ kind: req.kind, channel: req.channel, generated_by: generatedBy, attempts, issues: lastIssues.length, codes: [...new Set(lastIssues.map((i) => i.split(':')[0]))], detail: lastIssues.slice(0, 4).map((i) => i.slice(0, 140)), niche: playbook.niche, hash: messageHash({ channel: req.channel, subject: composed.subject, body }) }}::jsonb)`;
+      with made as (
+        insert into orbit.drafts (user_id, person_id, chat_id, goal_id, channel, kind, subject, body, ask, hooks, via,
+                                  thread_external_id, in_reply_to, status, autonomy_level, validator, generated_by,
+                                  prompt_version, variant, offered_slots, needs)
+        values (${req.userId}::uuid, ${person.id}::uuid, ${chatId}::uuid, ${goal?.id ?? null}::uuid, ${req.channel},
+                ${req.kind}, ${composed.subject}, ${body}, ${meta}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
+                ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null},
+                'draft', ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
+                ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${needs}::text[])
+        returning *),
+      logged as (
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        select made.user_id, ${req.actor ?? 'user'}, 'draft.compose', 'drafts', made.id::text, ${details}::jsonb
+          from made)
+      select * from made`;
     return {
       draft: row!,
       composed: { ...composed, id: row!.id, body, validator },
@@ -913,7 +982,7 @@ export async function historyWith(
   const rows = await db.sql<{ direction: 'in' | 'out'; at: Date; external_id: string | null }>`
     select direction, sent_at as at, external_id from orbit.messages
      where user_id = ${userId}::uuid and provider <> all(${[...excludedProviders]}::text[])
-       and (from_person_id = ${personId}::uuid or ${personId}::uuid = any(to_person_ids))
+       and (from_person_id = ${personId}::uuid or to_person_ids @> array[${personId}]::uuid[])
        and not is_automated
     union all
     select 'out' as direction, d.sent_at as at, d.provider_message_id as external_id from orbit.drafts d
@@ -967,21 +1036,24 @@ async function threadContext(
     const [t] = await db.sql<{ id: string }>`
       select t.id from orbit.threads t
        where t.user_id = ${userId}::uuid and t.provider = ${channel}
-         and ${personId}::uuid = any(t.participant_person_ids)
+         and t.participant_person_ids @> array[${personId}]::uuid[]
        order by t.last_at desc nulls last limit 1`;
     threadId = t?.id;
   }
   if (!threadId) return { text: '', externalId: null };
-  const [t] = await db.sql<{ external_id: string; subject: string | null }>`
-    select external_id, subject from orbit.threads where id = ${threadId}::uuid`;
-  const msgs = await db.sql<{
-    direction: 'in' | 'out';
-    sent_at: Date;
-    body_text: string | null;
-    snippet: string | null;
-  }>`
-    select direction, sent_at, body_text, snippet from orbit.messages
-     where thread_id = ${threadId}::uuid order by sent_at desc limit ${kind === 'reply' ? REPLY_THREAD_MESSAGES : 2}::int`;
+  const [[t], msgs] = await Promise.all([
+    db.sql<{ external_id: string; subject: string | null }>`
+      select external_id, subject from orbit.threads where id = ${threadId}::uuid`,
+    db.sql<{
+      direction: 'in' | 'out';
+      sent_at: Date;
+      body_text: string | null;
+      snippet: string | null;
+    }>`
+      select direction, sent_at, body_text, snippet from orbit.messages
+       where thread_id = ${threadId}::uuid order by sent_at desc
+       limit ${kind === 'reply' ? REPLY_THREAD_MESSAGES : 2}::int`,
+  ]);
   const ordered = msgs.reverse();
   const chars = kind === 'reply' ? REPLY_THREAD_CHARS : 1500;
   const lines = ordered.map(

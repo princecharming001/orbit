@@ -55,7 +55,7 @@ export async function removeSocialRows(
       delete from orbit.people p
        where p.user_id = ${userId}::uuid and p.source_account like ${`${platform}:%`}
          and not exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
-         and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))
+         and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and n.person_ids @> array[p.id])
       returning p.id`;
     await tx.sql`
       update orbit.people set source_account = null, listed = true

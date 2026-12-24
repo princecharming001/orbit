@@ -38,6 +38,7 @@ import {
   loadRow,
   loadSettings,
   ownLinkedin,
+  type PostRow,
   saveSettings,
 } from '../../_shared/comments/store.ts';
 import { writeComment } from '../../_shared/comments/write.ts';
@@ -45,6 +46,7 @@ import {
   buildUserContext,
   loadUserRow,
   styleCardOf,
+  userContextRows,
   userFirstName,
   voiceText,
 } from '../../_shared/compose/context.ts';
@@ -100,6 +102,9 @@ async function act(ctx: Ctx): Promise<Response> {
       card: cardOf((await loadRow(db, userId, id))!),
       ...(problem ? { problem } : {}),
     } satisfies CommentsActResponse);
+  // the row a change gave back, not read again; none when the post had moved on, and then it is
+  const changed = async (rows: PostRow[]): Promise<Response> =>
+    rows[0] ? json(200, { card: cardOf(rows[0]) } satisfies CommentsActResponse) : answer();
 
   if (b.act === 'post') {
     if (typeof b.text !== 'string') throw badRequest('text is the comment to post');
@@ -112,33 +117,36 @@ async function act(ctx: Ctx): Promise<Response> {
     return r.ok ? answer() : answer(r.problem);
   }
   if (b.act === 'skip') {
-    await db.sql`
-      update orbit.comment_posts set status = 'skipped', skip_reason = 'by_student', due_at = null
-       where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed')`;
-    return answer();
+    return changed(
+      await db.sql<PostRow>`
+        update orbit.comment_posts set status = 'skipped', skip_reason = 'by_student', due_at = null
+         where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed') returning *`,
+    );
   }
   if (b.act === 'restore') {
     const fresh = new Date(row.created_at).getTime() > now.getTime() - COMMENT_CAPS.readyDays * 86_400_000;
     if (!['skipped', 'expired'].includes(row.status)) return answer();
     if (!fresh && row.skip_reason === 'old') return answer('That post is too old to bring back.');
-    await db.sql`
-      update orbit.comment_posts set status = 'ready', skip_reason = null, due_at = null,
-             draft_note = case when draft is null then 'not_usable' else draft_note end
-       where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('skipped','expired')`;
-    return answer();
+    return changed(
+      await db.sql<PostRow>`
+        update orbit.comment_posts set status = 'ready', skip_reason = null, due_at = null,
+               draft_note = case when draft is null then 'not_usable' else draft_note end
+         where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('skipped','expired') returning *`,
+    );
   }
   if (b.act === 'copied') {
     if (typeof b.text !== 'string' || !b.text.trim() || b.text.length > COMMENT_MAX_CHARS)
       throw badRequest('text is the comment you pasted');
-    await db.sql`
-      update orbit.comment_posts
-         set status = 'posted', final = ${b.text.trim()}, posted_at_ts = ${now}::timestamptz, error = null, due_at = null,
-             skip_reason = 'by_hand'
-       where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed')`;
-    await db.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'user', 'comments.copied', 'comment_posts', ${id}, ${{ chars: b.text.trim().length }}::jsonb)`;
-    return answer();
+    return changed(
+      await db.sql<PostRow>`
+        with logged as (
+          insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+          values (${userId}::uuid, 'user', 'comments.copied', 'comment_posts', ${id}, ${{ chars: b.text.trim().length }}::jsonb))
+        update orbit.comment_posts
+           set status = 'posted', final = ${b.text.trim()}, posted_at_ts = ${now}::timestamptz, error = null, due_at = null,
+               skip_reason = 'by_hand'
+         where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed') returning *`,
+    );
   }
   if (b.act === 'redraft') {
     const style = COMMENT_REDRAFT_STYLES.find((x) => x === b.style);
@@ -147,29 +155,32 @@ async function act(ctx: Ctx): Promise<Response> {
       throw badRequest('text is the comment as it stands');
     if (!['new', 'ready', 'failed'].includes(row.status)) return answer('That comment has already gone.');
     // each rewrite is a call to the writer: a student gets a fair number an hour
-    const [used] = await db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.audit_log
-       where user_id = ${userId}::uuid and action = 'comments.redraft'
-         and created_at > ${new Date(now.getTime() - 3_600_000)}::timestamptz`;
-    if ((used?.n ?? 0) >= COMMENT_REDRAFTS_PER_HOUR)
+    const counted = await db.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      select ${userId}::uuid, 'user', 'comments.redraft', 'comment_posts', ${id}, ${{ style }}::jsonb
+       where (select count(*) from orbit.audit_log
+               where user_id = ${userId}::uuid and action = 'comments.redraft'
+                 and created_at > ${new Date(now.getTime() - 3_600_000)}::timestamptz) < ${COMMENT_REDRAFTS_PER_HOUR}::int
+      returning 1`;
+    if (!counted.length)
       return answer(
         'That is a lot of rewrites for one hour. Edit this one yourself, or try again a bit later.',
       );
-    await db.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'user', 'comments.redraft', 'comment_posts', ${id}, ${{ style }}::jsonb)`;
-    const user = await loadUserRow(db, userId);
     const services = ctx.services();
-    const recent = (
-      await db.sql<{ final: string | null }>`
+    const context = userContextRows(db, userId);
+    const [user, posted] = await Promise.all([
+      loadUserRow(db, userId),
+      db.sql<{ final: string | null }>`
         select final from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted' and final is not null
-         order by posted_at_ts desc limit 8`
-    ).map((r) => r.final!);
+         order by posted_at_ts desc limit 8`,
+      context,
+    ]);
+    const recent = posted.map((r) => r.final!);
     const current = (typeof b.text === 'string' ? b.text : (row.draft ?? '')).trim();
     const w = await writeComment(services.claude, {
       userId,
       studentFirstName: userFirstName(user),
-      student: await buildUserContext(db, user),
+      student: await buildUserContext(db, user, context),
       voice: voiceText(styleCardOf(user)),
       authorName: row.author_name,
       authorHeadline: row.author_headline,
@@ -183,11 +194,12 @@ async function act(ctx: Ctx): Promise<Response> {
     });
     if (!w.comment)
       return answer('Orbit could not write another version just now. Edit this one, or try again.');
-    await db.sql`
-      update orbit.comment_posts set draft = ${w.comment}, draft_note = null,
-             dm_draft = coalesce(dm_draft, ${w.dm ?? null})
-       where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed')`;
-    return answer();
+    return changed(
+      await db.sql<PostRow>`
+        update orbit.comment_posts set draft = ${w.comment}, draft_note = null,
+               dm_draft = coalesce(dm_draft, ${w.dm ?? null})
+         where id = ${id}::uuid and user_id = ${userId}::uuid and status in ('new','ready','failed') returning *`,
+    );
   }
   throw badRequest('act is post, dm, skip, restore, copied or redraft');
 }
@@ -227,9 +239,9 @@ async function settings(ctx: Ctx): Promise<Response> {
 
 async function look(ctx: Ctx): Promise<Response> {
   const userId = ctx.userId!;
-  const s = await loadSettings(ctx.db, userId);
+  const [s, linkedin] = await Promise.all([loadSettings(ctx.db, userId), ownLinkedin(ctx.db, userId)]);
   if (s.paused) return json(200, { started: false, problem: 'Comments is paused. Turn it on first.' });
-  const problem = accountProblem(await ownLinkedin(ctx.db, userId));
+  const problem = accountProblem(linkedin);
   if (problem)
     return json(200, {
       started: false,
@@ -266,11 +278,8 @@ async function more(ctx: Ctx): Promise<Response> {
     const user = await loadUserRow(db, userId);
     await draftSome(services, userId, user, s.mode === 'auto', MORE_AT_ONCE, done);
   }
-  const cards = [];
-  for (const id of done) {
-    const r = await loadRow(db, userId, id);
-    if (r?.status === 'ready' && r.draft) cards.push(cardOf(r));
-  }
+  const written = await Promise.all(done.map((id) => loadRow(db, userId, id)));
+  const cards = written.flatMap((r) => (r?.status === 'ready' && r.draft ? [cardOf(r)] : []));
   if (cards.length) return json(200, { cards, looking: false } satisfies CommentsMoreResponse);
   // nothing left to write: find more, unless a look ran a few minutes ago or LinkedIn needs attention
   const now = ctx.now();

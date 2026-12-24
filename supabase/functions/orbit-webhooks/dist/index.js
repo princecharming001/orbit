@@ -6722,7 +6722,7 @@ async function wroteSince(db2, userId, personId, since) {
                       and (c.data->>'lastInboundAt') is not null
                       and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
         or exists (select 1 from orbit.threads t
-                    where t.user_id = ${userId}::uuid and ${personId}::uuid = any(t.participant_person_ids)
+                    where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
                       and coalesce(t.participant_count, 2) <= 2
                       and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
   return !!r?.wrote;
@@ -6810,15 +6810,17 @@ async function zoomWebhook(db2, secret, raw, headers, now) {
 // supabase/functions/_shared/slots/slots.ts
 var STATE_TTL_MS = 10 * 6e4;
 async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
-  const [c] = await db2.sql`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
   await db2.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db2.sql`
+    with was as (
+      select id, stage from orbit.chats
+       where id = ${chatId}::uuid and user_id = ${userId}::uuid and stage <> ${to} for update),
+    moved as (
+      update orbit.chats c set stage = ${to}, stage_entered_at = ${now}::timestamptz
+        from was where c.id = was.id
+      returning c.id, was.stage as was)
     insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
+    select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz
+      from moved`;
 }
 
 // packages/core/src/ownWords.ts
@@ -8822,6 +8824,8 @@ var KIND_QUEUE = {
   "sync.x": "orbit_sync",
   "social.words": "orbit_sync",
   "cadence.user": "orbit_cadence",
+  // the safety net of something a press started behind its answer (actions.ts)
+  "action.run": "orbit_cadence",
   "funnel.reply": "orbit_classify",
   "outcomes.roll": "orbit_cadence",
   "voice.card": "orbit_cadence",
@@ -9852,10 +9856,10 @@ async function listAfterExchange(db2, userId, ids) {
         and ($2::uuid[] is null or p.id = any($2::uuid[]))
         and ((exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'in' and m.from_person_id = p.id)
               and exists (select 1 from orbit.messages m where m.user_id = $1::uuid and m.direction = 'out'
-                            and p.id = any(m.to_person_ids)))
-          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and p.id = any(e.attendee_person_ids))
+                            and m.to_person_ids @> array[p.id]))
+          or exists (select 1 from orbit.calendar_events e where e.user_id = $1::uuid and e.attendee_person_ids @> array[p.id])
           or exists (select 1 from orbit.chats c where c.user_id = $1::uuid and c.person_id = p.id)
-          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and p.id = any(n.person_ids)))
+          or exists (select 1 from orbit.notes n where n.user_id = $1::uuid and n.person_ids @> array[p.id]))
       returning p.id`,
     [userId, ids ?? null]
   );
@@ -10326,14 +10330,16 @@ async function ensureChat(db2, userId, personId, goalId, now, o = {}) {
      order by created_at limit 1`;
   if (c) return c.id;
   const [row] = await db2.sql`
-    insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
-    values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
-            ${{ source: o.source ?? "recommendation", goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
-    returning id`;
-  await db2.sql`
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${row.id}::uuid, null, 'identified', 'applied', 'user', ${o.reason ?? "added from sourcing"},
-            ${now}::timestamptz)`;
+    with made as (
+      insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at, data)
+      values (${userId}::uuid, ${personId}::uuid, ${goalId}::uuid, 'identified', ${now}::timestamptz,
+              ${{ source: o.source ?? "recommendation", goalTags: [], bumpCount: 0, priority: 2 }}::jsonb)
+      returning id),
+    logged as (
+      insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+      select ${userId}::uuid, made.id, null, 'identified', 'applied', 'user', ${o.reason ?? "added from sourcing"},
+             ${now}::timestamptz from made)
+    select id from made`;
   return row.id;
 }
 
@@ -10518,7 +10524,7 @@ async function stripeEvent(db2, event) {
 function makeWebhookHandler(deps) {
   const log = deps.log ?? silentLogger;
   return async (req) => {
-    const started = Date.now();
+    const started2 = Date.now();
     const rid = requestId(req);
     const url = new URL(req.url);
     const path = url.pathname.replace(/^.*\/orbit-webhooks(?=\/|$)/, "") || "/";
@@ -10597,7 +10603,7 @@ function makeWebhookHandler(deps) {
       route: path,
       request_id: rid,
       status: res.status,
-      duration_ms: Date.now() - started,
+      duration_ms: Date.now() - started2,
       userId
     });
     return res;

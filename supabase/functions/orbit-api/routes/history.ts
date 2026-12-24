@@ -32,7 +32,7 @@ async function history(ctx: Ctx): Promise<Response> {
   if (!p) throw new HttpError(404, 'not_found', 'no such person');
   const threads = await ctx.db.query<{ row: Row }>(
     `select to_jsonb(t) as row from orbit.threads t
-      where t.user_id = $1::uuid and $2::uuid = any(t.participant_person_ids) and t.provider <> all($4::text[])
+      where t.user_id = $1::uuid and t.participant_person_ids @> array[$2]::uuid[] and t.provider <> all($4::text[])
       order by coalesce(t.last_at, t.created_at) desc limit $3`,
     [userId, personId, HISTORY_THREADS, src.excluded.providers],
   );
@@ -48,7 +48,7 @@ async function history(ctx: Ctx): Promise<Response> {
       : Promise.resolve([] as { row: Row }[]),
     ctx.db.query<{ row: Row }>(
       `select to_jsonb(e) as row from orbit.calendar_events e
-        where e.user_id = $1::uuid and $2::uuid = any(e.attendee_person_ids)
+        where e.user_id = $1::uuid and e.attendee_person_ids @> array[$2]::uuid[]
         order by e.start_at desc limit $3`,
       [userId, personId, HISTORY_EVENTS],
     ),
@@ -158,7 +158,7 @@ async function profileHistory(ctx: Ctx): Promise<Response> {
       where m.sent_at > now() - interval '366 days' and coalesce(m.category, '') <> 'transactional'
         and exists (select 1 from unnest(m.to_person_ids) x where x <> all($2::uuid[]))
         and not (m.provider = 'linkedin' and m.opens and exists (
-              select 1 from orbit.people p where p.id = any(m.to_person_ids)
+              select 1 from orbit.people p where m.to_person_ids @> array[p.id]
                  and abs(extract(epoch from m.sent_at - p.linkedin_connected_on)) <= 120))
      union all
      select true, extract(epoch from e.start_at)::float8 from orbit.calendar_events e
