@@ -164,6 +164,17 @@ export function MailMark({
 }
 
 /** Their LinkedIn page and their email (the mail mark above). */
+/** The way in to someone, or the words that matter more on this list ("No address found"). */
+function PathOrAside({ aside, ...path }: { row: ResultRow; tieOnly?: boolean; aside?: string }) {
+  return aside ? (
+    <span className="block truncate text-ink-3" title={aside} data-testid="find-aside">
+      {aside}
+    </span>
+  ) : (
+    <PathCell {...path} />
+  );
+}
+
 function ProfileLinks({
   row: r,
   finding,
@@ -171,7 +182,7 @@ function ProfileLinks({
 }: {
   row: ResultRow;
   finding?: string;
-  onEmail: (row: ResultRow) => void;
+  onEmail?: (row: ResultRow) => void;
 }) {
   return (
     <span className="flex items-center gap-1.5">
@@ -180,15 +191,24 @@ function ProfileLinks({
       ) : (
         <span className="w-[18px]" />
       )}
-      <MailMark
-        name={r.name}
-        email={r.email}
-        emailConfidence={r.emailConfidence}
-        emailStatus={r.emailStatus}
-        canFind={!!(r.recommendationId || r.personId)}
-        busy={finding === r.key}
-        onPress={() => onEmail(r)}
-      />
+      {onEmail ? (
+        <MailMark
+          name={r.name}
+          email={r.email}
+          emailConfidence={r.emailConfidence}
+          emailStatus={r.emailStatus}
+          canFind={!!(r.recommendationId || r.personId)}
+          busy={finding === r.key}
+          onPress={() => onEmail(r)}
+        />
+      ) : (
+        // a list that is about to be written to as a whole: the mark only says there is an address
+        r.email && (
+          <span className="inline-flex h-[22px] w-[22px] items-center justify-center" title={r.email}>
+            <GmailLogo />
+          </span>
+        )
+      )}
     </span>
   );
 }
@@ -283,6 +303,8 @@ export function ResultsTable({
   waiting,
   finding,
   onEmail,
+  asides,
+  locked,
   compact,
 }: {
   rows: ResultRow[];
@@ -312,8 +334,13 @@ export function ResultsTable({
   waiting?: ReadonlySet<string>;
   /** the row whose mail mark is working: looking the address up, or writing the draft */
   finding?: string;
-  /** the mail mark was pressed: Orbit's own draft to them opens, after the address is looked up when there is none */
-  onEmail: (row: ResultRow) => void;
+  /** the mail mark was pressed: Orbit's own draft to them opens, after the address is looked up when there is none.
+   * Left out, the mark only says whether there is an address */
+  onEmail?: (row: ResultRow) => void;
+  /** row key → words that stand in for the path: why someone cannot be picked, or what to know first */
+  asides?: Record<string, string>;
+  /** rows that cannot be picked */
+  locked?: ReadonlySet<string>;
   /**
    * Inside a chat card, where the table has about 700px or far less: the name, with the job and company under it and
    * the links beside it, the path, the match, one small answer for each check, and the button. The columns have set
@@ -323,7 +350,8 @@ export function ResultsTable({
   compact?: boolean;
 }) {
   // every row can be picked, and none is picked until the student picks it
-  const allOn = rows.length > 0 && rows.every((r) => picked.has(r.key));
+  const allOn =
+    rows.some((r) => picked.has(r.key)) && rows.every((r) => picked.has(r.key) || locked?.has(r.key));
   const someOn = rows.some((r) => picked.has(r.key));
   // in a chat card, a match that is the same for everyone ("100%" when nothing was checked) says nothing: left out
   const showMatch = !compact || criteria.length > 0 || new Set(rows.map((r) => r.match)).size > 1;
@@ -441,19 +469,23 @@ export function ResultsTable({
               <Tr key={r.key} data-testid="find-result" data-own={r.personId ? 'true' : 'false'}>
                 <Td className={cx(cell, pathsUnder && 'h-auto py-1.5')}>
                   <span className={cx('flex items-center min-w-0', compact ? 'gap-2' : 'gap-3')}>
-                    <PickCircle
-                      checked={picked.has(r.key)}
-                      // the whole pick is read from the click, where Shift is known (a range pick)
-                      onChange={() => {}}
-                      onClick={(e) => {
-                        onPick(r.key, !picked.has(r.key), e.shiftKey);
-                        // Shift-click also extends the page's text selection: not wanted here
-                        if (e.shiftKey) window.getSelection()?.removeAllRanges();
-                      }}
-                      label={`Pick ${r.name}`}
-                      size={18}
-                      testId="find-pick"
-                    />
+                    {locked?.has(r.key) ? (
+                      <span className="w-[18px] shrink-0" aria-hidden />
+                    ) : (
+                      <PickCircle
+                        checked={picked.has(r.key)}
+                        // the whole pick is read from the click, where Shift is known (a range pick)
+                        onChange={() => {}}
+                        onClick={(e) => {
+                          onPick(r.key, !picked.has(r.key), e.shiftKey);
+                          // Shift-click also extends the page's text selection: not wanted here
+                          if (e.shiftKey) window.getSelection()?.removeAllRanges();
+                        }}
+                        label={`Pick ${r.name}`}
+                        size={18}
+                        testId="find-pick"
+                      />
+                    )}
                     {!fit?.tight && <Avatar name={r.name} src={r.photoUrl} id={personId} size={24} />}
                     <span className={cx('flex min-w-0 flex-col py-0.5 leading-tight', compact && 'flex-1')}>
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -521,7 +553,7 @@ export function ResultsTable({
                           className="mt-1 block min-w-0 text-[12px] text-ink-2"
                           data-testid="find-path-under"
                         >
-                          <PathCell row={r} tieOnly={knowAll} />
+                          <PathOrAside row={r} tieOnly={knowAll} aside={asides?.[r.key]} />
                         </span>
                       )}
                     </span>
@@ -533,7 +565,7 @@ export function ResultsTable({
                   </Td>
                 )}
                 <Td className={cx(cell, pathsUnder && 'hidden')}>
-                  <PathCell row={r} tieOnly={knowAll} />
+                  <PathOrAside row={r} tieOnly={knowAll} aside={asides?.[r.key]} />
                 </Td>
                 {!compact && (
                   <>

@@ -1,0 +1,261 @@
+/**
+ * Step three: one message a group, written before any other (docs/plan/47-outreach-commands.md §0.1, §6). The student
+ * says what to change, and each thing they said stays as a tag they can take back.
+ */
+import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { BatchGroup } from '../../../../db/schema';
+import { approveSample, type SampleResult, writeSample } from '../../../../engine/outreachBatch';
+import { addChange, MAX_CHANGES, removeChange } from '../../../../engine/outreachChanges';
+import { needsLine } from '../../../../engine/outreachSend';
+import { Avatar, Button, SendVia, SkeletonText } from '../../../../ui';
+import { Letter } from './Letter';
+import { Act, Foot, firstName, Shell, type StepName, Tabs } from './parts';
+import { membersOf, type OutreachView } from './useOutreach';
+import { writeRest } from './work';
+
+/** The groups that have a sample to read: not the ones the student writes, and not an empty one. */
+export const sampledGroups = (view: OutreachView): BatchGroup[] =>
+  view.groups.filter((g) => g.mode !== 'mine' && membersOf(view, g.id).length);
+
+// the samples being written now, so two renders never ask for the same one twice
+const writing = new Map<string, Promise<SampleResult>>();
+function sampleOnce(batchId: string, groupId: string): Promise<SampleResult> {
+  const key = `${batchId}:${groupId}`;
+  const had = writing.get(key);
+  if (had) return had;
+  const p = writeSample(batchId, groupId)
+    .catch((): SampleResult => ({ ok: false, error: 'Orbit could not write this one. Try again.' }))
+    .finally(() => writing.delete(key));
+  writing.set(key, p);
+  return p;
+}
+
+export function SamplesStep({
+  view,
+  onNext,
+  onStep,
+}: {
+  view: OutreachView;
+  onNext: () => void;
+  onStep: (s: StepName) => void;
+}) {
+  const groups = sampledGroups(view);
+  const [picked, setPicked] = useState<string>();
+  const first = groups.find((g) => !g.sample?.approvedAt) ?? groups[0];
+  const g = groups.find((x) => x.id === picked) ?? first;
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const batchId = view.batch.id;
+
+  const write = async (groupId: string) => {
+    setErrors(({ [groupId]: _gone, ...rest }) => rest);
+    const r = await sampleOnce(batchId, groupId);
+    if (!r.ok) setErrors((e) => ({ ...e, [groupId]: r.error }));
+  };
+  // every group's sample is written at once: the second is ready by the time the first is read
+  const waiting = groups
+    .filter((x) => !(x.sample && view.drafts.has(x.sample.personId)) && !errors[x.id])
+    .map((x) => x.id)
+    .join(' ');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: who waits is the whole of it
+  useEffect(() => {
+    for (const id of waiting.split(' ')) if (id) void write(id);
+  }, [waiting]);
+
+  if (!g) return null;
+  const approve = async () => {
+    if (!(await approveSample(batchId, g.id))) return;
+    void writeRest(batchId, g.id);
+    const next = groups.find((x) => x.id !== g.id && !x.sample?.approvedAt);
+    if (next) setPicked(next.id);
+    else onNext();
+  };
+  return (
+    <Shell at="samples" onStep={onStep}>
+      <Tabs
+        items={groups.map((x) => ({ id: x.id, label: x.name, done: !!x.sample?.approvedAt }))}
+        at={g.id}
+        onPick={setPicked}
+      />
+      <Sample
+        key={g.id}
+        g={g}
+        view={view}
+        error={errors[g.id]}
+        onRetry={() => void write(g.id)}
+        onApprove={approve}
+      />
+    </Shell>
+  );
+}
+
+function Sample({
+  g,
+  view,
+  error,
+  onRetry,
+  onApprove,
+}: {
+  g: BatchGroup;
+  view: OutreachView;
+  error?: string;
+  onRetry: () => void;
+  onApprove: () => Promise<void>;
+}) {
+  const members = membersOf(view, g.id);
+  const who = g.sample && view.people.get(g.sample.personId);
+  const draft = g.sample && view.drafts.get(g.sample.personId);
+  /** what the student asked for while it is being written, so its tag is there at once */
+  const [asking, setAsking] = useState<{ add?: string; drop?: string; other?: true }>();
+  const [trouble, setTrouble] = useState<string>();
+  const again = async (what: NonNullable<typeof asking>, work: () => Promise<SampleResult>) => {
+    setAsking(what);
+    setTrouble(undefined);
+    const r = await work().catch(
+      (): SampleResult => ({ ok: false, error: 'Orbit could not write this one. Try again.' }),
+    );
+    if (!r.ok) setTrouble(r.error);
+    setAsking(undefined);
+    return r.ok;
+  };
+  if (error && !draft)
+    return (
+      <Foot note={error} tone="warn">
+        <Button onClick={onRetry}>Try again</Button>
+      </Foot>
+    );
+  if (!who || !draft)
+    return (
+      <div className="px-4 py-5" aria-busy="true" data-testid="outreach-writing">
+        <span className="shimmer text-[14px]">Writing to someone in {g.name}</span>
+        <SkeletonText lines={4} className="mt-4 max-w-[620px]" />
+      </div>
+    );
+  const at = members.findIndex((p) => p.id === who.id);
+  const next = members[(at + 1) % members.length];
+  const changes = (g.changes ?? []).filter((c) => c !== asking?.drop);
+  if (asking?.add) changes.push(asking.add);
+  return (
+    <>
+      <div className="flex h-[64px] items-center gap-2.5 px-4">
+        <Avatar name={who.displayName} src={who.photoUrl} id={who.id} size={32} />
+        <span className="min-w-0 flex-1 leading-tight">
+          <span className="flex items-center gap-1.5 text-[14px] font-medium">
+            <span className="truncate" data-testid="outreach-sample-for">
+              {who.displayName}
+            </span>
+            <SendVia channel={draft.channel} />
+          </span>
+          <span className="block truncate text-[12.5px] text-ink-3">
+            {[who.currentTitle, who.currentOrganizationRaw].filter(Boolean).join(', ')}
+          </span>
+        </span>
+        {next && next.id !== who.id && (
+          <Act
+            disabled={!!asking}
+            onClick={() => void again({ other: true }, () => writeSample(view.batch.id, g.id, next.id))}
+            testId="outreach-other"
+          >
+            Try someone else
+          </Act>
+        )}
+      </div>
+      <div className="border-y border-line-2 px-4 py-4">
+        <Letter
+          key={draft.id}
+          batchId={view.batch.id}
+          draft={draft}
+          name={firstName(who.displayName)}
+          busy={!!asking}
+        />
+      </div>
+      <div className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+        <Changes
+          items={changes}
+          busy={!!asking}
+          onAdd={(text) => again({ add: text }, () => addChange(view.batch.id, g.id, text))}
+          onDrop={(text) => void again({ drop: text }, () => removeChange(view.batch.id, g.id, text))}
+        />
+        <Button
+          variant="primary"
+          className="ml-auto shrink-0"
+          disabled={!!asking || needsLine(draft)}
+          title={needsLine(draft) ? 'Fill in the words in brackets first' : undefined}
+          onClick={() => void onApprove()}
+          data-testid="outreach-approve"
+        >
+          {members.length === 1 ? 'Use this' : `Use for all ${members.length}`}
+        </Button>
+      </div>
+      {trouble && (
+        <p className="px-4 pb-3 text-[13px] text-warn" role="status">
+          {trouble}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** What the student asked to change, a tag each, and the place to say one more. */
+function Changes({
+  items,
+  busy,
+  onAdd,
+  onDrop,
+}: {
+  items: string[];
+  busy: boolean;
+  onAdd: (text: string) => Promise<boolean>;
+  onDrop: (text: string) => void;
+}) {
+  const [text, setText] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const add = async () => {
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (!t || busy) return;
+    if (items.some((i) => i.toLowerCase() === t.toLowerCase())) return setText('');
+    setText('');
+    // not written: the words come back, to try again or change
+    if (!(await onAdd(t))) setText((now) => now || t);
+    field.current?.focus();
+  };
+  return (
+    <span className="flex min-w-[220px] flex-1 flex-wrap items-center gap-x-1.5 gap-y-2">
+      {items.map((c) => (
+        <span
+          key={c}
+          className="pop-in inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-[#f2f0ec] pl-3 pr-1 text-[13px] text-ink"
+          data-testid="outreach-change"
+        >
+          <span className="truncate">{c}</span>
+          <button
+            type="button"
+            onClick={() => onDrop(c)}
+            disabled={busy}
+            aria-label={`Take back "${c}"`}
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-3 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25 disabled:opacity-40"
+          >
+            <X size={13} aria-hidden />
+          </button>
+        </span>
+      ))}
+      {items.length < MAX_CHANGES && (
+        <input
+          ref={field}
+          value={text}
+          maxLength={160}
+          readOnly={busy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add();
+            if (e.key === 'Backspace' && !text && items.length && !busy) onDrop(items.at(-1)!);
+          }}
+          placeholder={items.length ? 'Add another' : 'Tell Orbit what to change'}
+          aria-label="Tell Orbit what to change"
+          className={`h-8 min-w-[120px] flex-1 border-0 bg-transparent p-0 text-[14px] outline-none placeholder:text-ink-3 ${items.length ? 'ml-1.5' : ''}`}
+          data-testid="outreach-change-field"
+        />
+      )}
+    </span>
+  );
+}

@@ -19,6 +19,7 @@ import { inboxTools } from './tools/inbox';
 import { needsYouTools } from './tools/needsYou';
 import { networkTools } from './tools/network';
 import { noteTools } from './tools/notes';
+import { outreachTools } from './tools/outreach';
 import { peopleTools } from './tools/people';
 import { pipelineTools } from './tools/pipeline';
 import { readTools } from './tools/read';
@@ -43,6 +44,7 @@ const all: AnyTool[] = [
   ...connectorTools,
   ...widgetTools,
   ...networkTools,
+  ...outreachTools,
   ...inboxTools,
   ...conversationTools,
   ...goalFirstTools,

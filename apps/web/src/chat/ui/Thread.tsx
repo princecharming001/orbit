@@ -203,6 +203,7 @@ const OUTCOME_KINDS = new Set([
   'plan',
   'prep',
   'import',
+  'outreach',
 ]);
 /** A turn that looked this many things up reads as work, then an answer: the lookups fold into one line. */
 export const WORK_FOLD_AT = 3;

@@ -343,6 +343,7 @@ export const MODEL_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'process_outbox',
   'update_goal',
   'search_network_spec',
+  'outreach',
 ]);
 
 /**
