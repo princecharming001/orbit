@@ -18,7 +18,7 @@ export function useStartWarmUp() {
   const { user } = useSession();
   const toast = useToast();
   const nav = useNavigate();
-  const [busy, setBusy] = useState<string>();
+  const [busy, setBusy] = useState<readonly string[]>([]);
   const running = useRef(new Set<string>());
 
   const start = async (
@@ -29,7 +29,7 @@ export function useStartWarmUp() {
     // a second click while the first is on its way does nothing more
     if (!user || running.current.has(personId)) return undefined;
     running.current.add(personId);
-    setBusy(personId);
+    setBusy([...running.current]);
     try {
       const r = await startWarmUpOneClick(user, personId, source);
       const chatId = r.kind !== 'refused' ? r.chat?.id : undefined;
@@ -61,10 +61,11 @@ export function useStartWarmUp() {
       return r;
     } finally {
       running.current.delete(personId);
-      setBusy(undefined);
+      setBusy([...running.current]);
     }
   };
-  return { start, busy };
+  const isBusy = (personId: string) => busy.includes(personId);
+  return { start, isBusy };
 }
 
 /** A real button that starts a warm-up in one click, with its working state in place. */
@@ -87,13 +88,13 @@ export function StartWarmUpButton({
   onStarted?: (chat: CoffeeChat) => void;
   'data-testid'?: string;
 }) {
-  const { start, busy } = useStartWarmUp();
+  const { start, isBusy } = useStartWarmUp();
   return (
     <Button
       variant={variant}
       size={size}
       className={className}
-      loading={busy === personId}
+      loading={isBusy(personId)}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();

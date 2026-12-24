@@ -133,9 +133,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const openDraft = useOpenDraft();
   const { ask: askIntro } = useAskIntro(user);
   const toast = useToast();
-  // starting someone (Claude writes the first message) and Refresh each take a while: the button spins, a working
-  // toast says what is happening, and a failure says so; Refresh runs apart so a card can start while it works
-  const { busy, run } = useWorking();
+  // each card's button works on its own: a second card can start while the first is on its way, and so can Refresh
+  const { isBusy, run } = useWorking();
   const oneClick = useStartWarmUp();
   const refreshing = useWorking();
   // the network list is brought up to date each time the page opens, so someone just added shows up without a Refresh
@@ -402,7 +401,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     });
   };
   const networkH: NetworkHandlers = {
-    busy,
+    isBusy,
     onStart: (id, opts) => void start(id, opts),
     // the card already names who would introduce them: the request to that person is written here, over the list
     onIntro: (card) =>
@@ -436,7 +435,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     },
   };
   const foundH: FoundHandlers = {
-    busy,
+    isBusy,
     onAct: (card, action) => {
       const first = card.entry.name.split(/\s+/)[0];
       const label =
@@ -588,15 +587,15 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           <IconButton
             icon={RefreshCw}
             label="Refresh"
-            spinning={refreshing.busy === 'refresh'}
-            disabled={refreshing.busy === 'refresh'}
+            spinning={refreshing.isBusy('refresh')}
+            disabled={refreshing.isBusy('refresh')}
             onClick={() => void refresh()}
             data-testid="discover-refresh"
           />
         }
       />
       {tabs}
-      {refreshing.busy === 'refresh' ? (
+      {refreshing.isBusy('refresh') ? (
         <p className="mb-3 text-[13px] text-ink-3" aria-live="polite" data-testid="discover-refreshing">
           Finding new people…
         </p>
@@ -658,8 +657,7 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
               <Button
                 size="sm"
                 variant="primary"
-                disabled={!!busy}
-                loading={busy === actionKey(p.id, 'start')}
+                loading={isBusy(actionKey(p.id, 'start'))}
                 onClick={() => void start(p.id)}
               >
                 Start

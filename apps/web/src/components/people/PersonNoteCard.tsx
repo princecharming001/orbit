@@ -58,7 +58,7 @@ export function PersonNoteCard({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const typed = useRef(false);
   const toast = useToast();
-  const { busy, run } = useWorking();
+  const { isBusy, run } = useWorking();
   // what Orbit last read from this note, so "Save note" reads only what is new
   const read = useLiveQuery(
     async () => ((await db.kv.get(readKey(person.id)))?.value as string) ?? '',
@@ -200,7 +200,7 @@ export function PersonNoteCard({
           <Button
             size="sm"
             variant="primary"
-            loading={busy === 'learn'}
+            loading={isBusy('learn')}
             onClick={() => void learn()}
             title="Orbit picks out what to remember from the note."
             data-testid="person-note-done"

@@ -840,7 +840,7 @@ function RolesBody({ user }: { user: User }) {
             onOpen={open}
             onWatch={(n, on) => void watch(n, on)}
             onWayIn={companyWayIn}
-            busy={working.busy?.startsWith('co:') ? working.busy.slice(3) : undefined}
+            isBusy={(key) => working.isBusy(`co:${key}`)}
           />
         ) : (
           <EmptyState title="No companies yet" body="Companies show here as roles are read." />

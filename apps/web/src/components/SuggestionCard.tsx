@@ -451,7 +451,7 @@ export function SuggestionCard({
           <Button
             size={sm}
             variant="ghost"
-            loading={oneClick.busy === person.id}
+            loading={oneClick.isBusy(person.id)}
             onClick={() => void oneClick.start(person.id, chat.source)}
             data-testid="warmup-hand-over"
           >
@@ -525,7 +525,7 @@ export function SuggestionCard({
           variant="primary"
           size={sm}
           disabled={busy || !!working.busy}
-          loading={working.busy === 'held-yes'}
+          loading={working.isBusy('held-yes')}
           // filing reads the recording's notes with Claude, which takes a moment
           onClick={() =>
             void working.run('held-yes', 'Filing the notes…', () => answerHeldMeeting(user, s.id, true))
@@ -537,7 +537,7 @@ export function SuggestionCard({
         <Button
           size={sm}
           disabled={busy || !!working.busy}
-          loading={working.busy === 'held-no'}
+          loading={working.isBusy('held-no')}
           onClick={() =>
             void working.run('held-no', 'Setting it aside…', () => answerHeldMeeting(user, s.id, false))
           }

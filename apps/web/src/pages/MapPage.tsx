@@ -1948,7 +1948,7 @@ export function MapPage() {
                             variant={selected ? 'primary' : 'secondary'}
                             className={TAP}
                             onClick={() => void writeHere(target.id)}
-                            loading={working.busy === writeKey(target.id)}
+                            loading={working.isBusy(writeKey(target.id))}
                             data-testid="reach-path-action"
                           >
                             Write to {target.firstName} directly
@@ -2157,7 +2157,7 @@ export function MapPage() {
                     }}
                     asking={(w) => isAsking(w.entry.route.path!.hops[0]!.toId, w.entry.person.id)}
                     onWrite={(w) => void writeHere(w.entry.person.id)}
-                    writing={(w) => working.busy === writeKey(w.entry.person.id)}
+                    writing={(w) => working.isBusy(writeKey(w.entry.person.id))}
                     onOpen={(id) => setParams({ reach: id })}
                     onShown={setWaysShown}
                     why={reasons ? WARMER_ROUTES_WHY : undefined}

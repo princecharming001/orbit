@@ -668,8 +668,8 @@ export function InboxPage() {
                       </div>
                       <button
                         className="shrink-0 h-8 px-2 rounded-md text-[12px] text-accent hover:bg-canvas-2 inline-flex items-center gap-1.5"
-                        disabled={!!replying.busy}
-                        aria-busy={replying.busy === c.id || undefined}
+                        disabled={replying.isBusy(c.id)}
+                        aria-busy={replying.isBusy(c.id) || undefined}
                         onClick={() => {
                           // the tab shows where the reply lands at once; the toast waits for Claude to write it
                           setTab('pending');
@@ -684,7 +684,7 @@ export function InboxPage() {
                         }}
                         data-testid="drafts-quiet-replied"
                       >
-                        {replying.busy === c.id && <Working />}
+                        {replying.isBusy(c.id) && <Working />}
                         They replied
                       </button>
                     </li>

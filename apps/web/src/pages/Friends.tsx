@@ -575,7 +575,7 @@ export function FriendsPage() {
             variant="primary"
             className={`mt-3 ${TAP}`}
             onClick={() => void acceptCode()}
-            loading={working.busy === 'accept:code'}
+            loading={working.isBusy('accept:code')}
             data-testid="friends-join-accept"
           >
             Accept

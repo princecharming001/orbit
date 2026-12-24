@@ -1042,7 +1042,7 @@ function After({
   const { user } = useSession();
   const toast = useToast();
   // logging waits on Claude writing the thank-you: the button spins and a working toast says so meanwhile
-  const { busy, run } = useWorking();
+  const { isBusy, run } = useWorking();
   const [suggested, setSuggested] = useState('');
   const [added, setAdded] = useState<string[]>([]);
   const [notSaved, setNotSaved] = useState<string[]>([]);
@@ -1074,7 +1074,7 @@ function After({
             variant="primary"
             className="shrink-0"
             data-testid="prep-log-chat"
-            loading={busy === 'log'}
+            loading={isBusy('log')}
             onClick={() => {
               if (!user) return;
               void run('log', `Writing your thank-you to ${person.firstName}…`, async () => {
