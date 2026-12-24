@@ -89,6 +89,7 @@ import {
 } from '../engine/graph';
 import { checkHops, checkState, hopEvidenceVersion, subscribeHopEvidence } from '../engine/hopEvidence';
 import { addLinkedInFound, type FoundView } from '../engine/linkedinSearch';
+import { maintenanceRunning, watchMaintenance } from '../engine/maintenance';
 import {
   didYouMean,
   findMapPeople,
@@ -102,7 +103,6 @@ import { schoolIndex } from '../engine/networkSearch/data';
 import { subscribePairNotes } from '../engine/pairNotes';
 import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
-import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
 import { introChainNote, introWay } from '../engine/warmIntros';
 import { isWarmTie, warmNote, warmCount as warmPeopleCount } from '../engine/warmWord';

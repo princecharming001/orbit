@@ -23,7 +23,7 @@ import { LinePill } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { warmUpStatusLine } from '../components/WarmUpTimeline';
-import { openWeekReview } from '../components/WeekReview';
+import { openWeekReview } from '../components/weekReviewAsk';
 import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';

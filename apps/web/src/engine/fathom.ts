@@ -10,7 +10,7 @@
 import type { NoteSource, User } from '@orbit/core';
 import { newId, normalizeEmail } from '@orbit/core';
 import { db, type IntegrationAccount } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { type FathomMeeting, fathomMeetingsPage, notesAppsAvailable } from '../integrations/notesApps';
 import { countActivity, endActivity, startActivity } from './activity';
 import { appAuth, signInToApp } from './appSignIn';

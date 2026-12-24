@@ -2,8 +2,7 @@
 // stays where it is (local data in this browser; with an Orbit account, on the server too), so logging back in picks
 // up exactly where they left off. With an Orbit account the server session is ended as well.
 import { useNavigate } from 'react-router-dom';
-import { signOutHere } from '../engine/accountMode';
-import { clearSession, isAccountMode, isSignedIn } from '../integrations/orbitApi';
+import { clearSession, isAccountMode, isSignedIn, signOutAccount } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import { useToast } from '../ui';
 
@@ -16,7 +15,7 @@ export function useLogOut(): () => Promise<void> {
       // The server logout goes out first (its request already carries this session's tokens) but is not waited on:
       // the browser forgets the session and leaves at once, and a slow or unreachable server only means the server
       // session runs out on its own.
-      void signOutHere().catch(() => undefined);
+      void signOutAccount().catch(() => undefined);
       await clearSession();
     }
     await signOut();

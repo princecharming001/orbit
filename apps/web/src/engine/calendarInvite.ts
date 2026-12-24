@@ -12,8 +12,8 @@
 import type { CalendarEvent, CoffeeChat, User } from '@orbit/core';
 import { callAppOfUrl, newId } from '@orbit/core';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
 import { ensureCalendarWrite, gcalInsertEvent, googleClientId } from '../integrations/google';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { createZoomMeeting } from './callNotes';
 import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';

@@ -32,7 +32,11 @@ const files = new Map();
 for (const name of readdirSync(assets))
   if (/\.(js|css)$/.test(name)) {
     const body = readFileSync(join(assets, name));
-    files.set(name, { raw: body.length, gzip: gzipSync(body).length, text: name.endsWith('.js') ? body.toString() : '' });
+    files.set(name, {
+      raw: body.length,
+      gzip: gzipSync(body).length,
+      text: name.endsWith('.js') ? body.toString() : '',
+    });
   }
 
 /** The files this one cannot run without: `import … from "./x.js"` and `import "./x.js"`, never `import("./x.js")`. */
@@ -60,7 +64,9 @@ const html = readFileSync(join(dist, 'index.html'), 'utf8');
 const front = closure([...html.matchAll(/assets\/([\w.-]+\.(?:js|css))/g)].map((m) => m[1]));
 const app = [...files.keys()].filter((n) => /^AppShellRoot-.*\.(js|css)$/.test(n));
 if (!app.some((n) => n.endsWith('.js'))) {
-  console.error('bundle-size: no AppShellRoot file in the build; tell this script what the signed-in app is called now');
+  console.error(
+    'bundle-size: no AppShellRoot file in the build; tell this script what the signed-in app is called now',
+  );
   process.exit(1);
 }
 const first = new Set([...front, ...closure(app)]);
@@ -72,11 +78,18 @@ function check(label, gzip, limit) {
   return bad ? 'OVER' : 'ok';
 }
 
-console.log(`front door:  ${front.size} files, ${kb(sum(front, 'raw'))}, ${kb(sum(front, 'gzip'))} gzip (limit ${LIMITS.frontDoor}) ${check('the front door', sum(front, 'gzip'), LIMITS.frontDoor)}`);
-console.log(`first open:  ${first.size} files, ${kb(sum(first, 'raw'))}, ${kb(sum(first, 'gzip'))} gzip (limit ${LIMITS.firstOpen}) ${check('the first open', sum(first, 'gzip'), LIMITS.firstOpen)}`);
+console.log(
+  `front door:  ${front.size} files, ${kb(sum(front, 'raw'))}, ${kb(sum(front, 'gzip'))} gzip (limit ${LIMITS.frontDoor}) ${check('the front door', sum(front, 'gzip'), LIMITS.frontDoor)}`,
+);
+console.log(
+  `first open:  ${first.size} files, ${kb(sum(first, 'raw'))}, ${kb(sum(first, 'gzip'))} gzip (limit ${LIMITS.firstOpen}) ${check('the first open', sum(first, 'gzip'), LIMITS.firstOpen)}`,
+);
 console.log('\nlargest in the first open:');
 const bySize = (names) => [...names].sort((a, b) => files.get(b).gzip - files.get(a).gzip);
-for (const n of bySize(first).slice(0, 12)) console.log(`  ${n.padEnd(36)} ${kb(files.get(n).raw).padStart(8)} ${kb(files.get(n).gzip).padStart(8)} gzip`);
+for (const n of bySize(first).slice(0, 12))
+  console.log(
+    `  ${n.padEnd(36)} ${kb(files.get(n).raw).padStart(8)} ${kb(files.get(n).gzip).padStart(8)} gzip`,
+  );
 console.log('\nlargest files in the build:');
 for (const n of bySize(files.keys()).slice(0, 12)) {
   const f = files.get(n);

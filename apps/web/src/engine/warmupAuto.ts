@@ -38,7 +38,7 @@ import {
 } from '@orbit/core';
 import { notify } from '../db/repo';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isAccountMode, isServerUser, isSignedIn } from '../integrations/orbitApi';
 import {
   draftMessage,

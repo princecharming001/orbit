@@ -70,8 +70,8 @@ import {
   withoutNote,
 } from '../engine/send';
 import { linkedinStatus } from '../engine/serverSync';
-import { usesMockConnectors } from '../integrations/connectorsMock';
 import { googleClientId } from '../integrations/google';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';

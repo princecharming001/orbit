@@ -170,12 +170,16 @@ async function walk(page: Page, size: Size, rows: Step[]): Promise<void> {
   ] as const) {
     for (const p of pages)
       await step(page, rows, kind, `${label} /${p}`, () => side.locator(`a[href$="/${p}"]`).first().click());
-    await step(page, rows, kind, `${label} home`, () => side.getByRole('button', { name: 'New chat' }).click());
+    await step(page, rows, kind, `${label} home`, () =>
+      side.getByRole('button', { name: 'New chat' }).click(),
+    );
   }
 
   await side.locator('a[href$="/people"]').first().click();
   await page.waitForTimeout(1_500);
-  await step(page, rows, 'small', 'people: open search', () => page.getByTestId('people-search-open').click());
+  await step(page, rows, 'small', 'people: open search', () =>
+    page.getByTestId('people-search-open').click(),
+  );
   for (const key of ['t', 'e', 's', 't'])
     await step(page, rows, 'type', `people: type "${key}"`, () => page.keyboard.press(key));
   await step(page, rows, 'type', 'people: clear search', async () => {
@@ -225,7 +229,10 @@ function report(size: Size, rows: Step[]) {
   console.log(`\n${table}\n`);
   const dir = path.resolve('test-results');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `speed-${size}.json`), JSON.stringify({ size, throttle: THROTTLE, rows }, null, 2));
+  fs.writeFileSync(
+    path.join(dir, `speed-${size}.json`),
+    JSON.stringify({ size, throttle: THROTTLE, rows }, null, 2),
+  );
 }
 
 for (const size of ['demo', '5000'] as const)

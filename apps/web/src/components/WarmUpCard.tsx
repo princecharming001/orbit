@@ -12,7 +12,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { autoWarmUpMode, demoRunNextStep, stopWarmUp } from '../engine/warmupAuto';
 import { followUpAfterRequest } from '../engine/warmupSend';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { Card, useToast } from '../ui';
 import { WarmUpProgress, warmUpProgressSteps } from './WarmUpProgress';
 import { WarmUpTimeline, warmUpStatusLine } from './WarmUpTimeline';

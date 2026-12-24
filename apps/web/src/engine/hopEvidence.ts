@@ -15,8 +15,8 @@
  */
 import type { EngagementItem, PairEvidenceInput, Person, User } from '@orbit/core';
 import { db, type EngagementPost, type EngagementRow } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
 import { linkedInProfile, PREVIEW_SECTIONS, personRecommendations } from '../integrations/enrichmentProxy';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { type EngagementWant, linkedInEngagement, unipileConfigured } from '../integrations/unipile';
 import { countActivity, endActivity, startActivity } from './activity';
 import { readProfileMark } from './enrichment/store';

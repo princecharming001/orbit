@@ -20,7 +20,7 @@ import type { Person, TouchpointKind, User } from '@orbit/core';
 import { newId, TOUCHPOINT_WEIGHTS } from '@orbit/core';
 import { recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
 import {
   type LinkedInDm,

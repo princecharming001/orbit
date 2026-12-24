@@ -53,7 +53,7 @@ import {
   worstGoogle,
 } from '../integrations/orbitApi';
 import { isOnline, subscribeOnline } from '../state/useOnline';
-import { endActivity } from './activity';
+import { endActivity } from './activityLog';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { linkedInImageExpired } from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';

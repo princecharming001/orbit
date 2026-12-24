@@ -10,8 +10,9 @@ import { morningExtras, unansweredReplies } from '../engine/morningExtras';
 import { SessionProvider } from '../state/session';
 import { build, specs } from '../test/morningAccounts';
 import { ToastProvider } from '../ui';
-import { MorningBrief, openMorningBrief, peopleToReach } from './MorningBrief';
+import { MorningBrief, peopleToReach } from './MorningBrief';
 import { MorningDock } from './MorningDock';
+import { openMorningBrief } from './morningAsk';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

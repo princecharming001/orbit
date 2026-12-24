@@ -10,11 +10,11 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useId, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { db } from '../../db/schema';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { useSession } from '../../state/session';
 import { cx } from '../../ui';
 import { heldBack } from './automated';
-import { startTour } from './Tour';
+import { startTour } from './startTour';
 
 export interface Progress {
   people: boolean;

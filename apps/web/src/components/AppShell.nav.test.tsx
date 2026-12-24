@@ -17,6 +17,8 @@ import { clearPrefs } from '../integrations/prefs';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
 import { AppShell } from './AppShell';
+// the app downloads this after the first page; here it is there from the start
+import './CommandPalette';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -18,8 +18,10 @@ import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
 import { AppShell } from '../AppShell';
 import { startedProgress } from './GetStarted';
+import { startTour } from './startTour';
 import { placeCard, tourSteps } from './steps';
-import { startTour } from './Tour';
+// the app downloads this after the first page; here it is there from the start
+import '../ShellHosts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

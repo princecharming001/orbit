@@ -28,7 +28,7 @@ import {
   warmUpSendStep,
 } from '@orbit/core';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi } from '../integrations/orbitApi';
 import { followUpFacts, followUpFor, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown } from './blankRequest';

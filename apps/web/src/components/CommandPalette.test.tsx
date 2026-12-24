@@ -15,7 +15,7 @@ import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
 import { CommandPalette } from './CommandPalette';
 import { matchActions, paletteActions } from './commandActions';
-import { MORNING_EVENT } from './MorningBrief';
+import { onOpenMorningBrief } from './morningAsk';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 30_000 });
@@ -180,14 +180,14 @@ describe('the palette', () => {
 
   it('"morning" opens this morning\'s summary', async () => {
     const asked = vi.fn();
-    window.addEventListener(MORNING_EVENT, asked);
+    const stop = onOpenMorningBrief(asked);
     const input = await openPalette();
     await type(input, 'morning');
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     expect(asked).toHaveBeenCalledTimes(1);
-    window.removeEventListener(MORNING_EVENT, asked);
+    stop();
   });
 
   it('"person" offers Add a person, and Enter opens the dialog through the shell', async () => {

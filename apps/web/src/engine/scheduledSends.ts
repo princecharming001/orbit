@@ -19,7 +19,7 @@
 import type { OutboundMessage, User } from '@orbit/core';
 import { SEND_CAPS } from '@orbit/core';
 import { db } from '../db/schema';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { approveAndSend, emailSendsFromOrbit } from './send';
 import { PLANNED_PER_DAY, planSpread } from './sendSpread';
 import { personZone } from './timezone';

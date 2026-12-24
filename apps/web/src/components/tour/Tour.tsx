@@ -42,12 +42,13 @@ import {
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { useFeature } from '../../engine/features';
-import { friendsAvailable } from '../../engine/friends';
+import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { Button, cx, useToast } from '../../ui';
 import { heldBack } from './automated';
+import { onStartTour } from './startTour';
 import { type Box, PROCESS, placeCard, type Side, type TourIcon, type TourStep, tourSteps } from './steps';
 import { WelcomeScene } from './WelcomeScene';
 
@@ -66,15 +67,9 @@ const ICONS: Record<TourIcon, PhosphorIcon> = {
 };
 
 const tourKey = (userId: string) => `tour:${userId}`;
-const EVENT = 'orbit:tour';
 /** a little room round the lit item, so its edge is not cut tight */
 const PAD = 5;
 const CARD_WIDTH = 336;
-
-/** Opens the tour from the start: the account menu, search and Settings call this. */
-export function startTour(): void {
-  window.dispatchEvent(new Event(EVENT));
-}
 
 /** Whether this student has already been through it or put it away. */
 export async function tourSeen(userId: string): Promise<boolean> {
@@ -103,7 +98,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
   const here = useLocation();
   const toast = useToast();
   const roles = useFeature('roles', userId);
-  const account = friendsAvailable(user ?? undefined);
+  const account = isServerUser(user?.id);
   const steps = useMemo(() => tourSteps({ account, roles, shortcut }), [account, roles, shortcut]);
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
@@ -123,10 +118,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
   }, []);
 
   // replay, from wherever the student asks for it
-  useEffect(() => {
-    window.addEventListener(EVENT, begin);
-    return () => window.removeEventListener(EVENT, begin);
-  }, [begin]);
+  useEffect(() => onStartTour(begin), [begin]);
 
   // the first time: once setup is done and the page has settled, and never over another card (the morning summary)
   useEffect(() => {

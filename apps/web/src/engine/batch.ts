@@ -313,7 +313,7 @@ async function serverWrites(user: Pick<User, 'id'>): Promise<boolean> {
 
 /** Whether a batch can be sent from Orbit here at all (Gmail's send permission, the server's, or the demo's). */
 export async function batchCanSend(user: Pick<User, 'id'>): Promise<boolean> {
-  const { usesMockConnectors } = await import('../integrations/connectorsMock');
+  const { usesMockConnectors } = await import('../integrations/mockFlag');
   if (usesMockConnectors(user.id)) return true;
   return (await googleSendActive(user.id)) || (await serverWrites(user));
 }

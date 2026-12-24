@@ -24,7 +24,7 @@ import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { recomputeAlumni } from './alumni';
 import { regenerateDraft } from './brief';
-import { DEMO_USER_ID } from './demo';
+import { DEMO_USER_ID } from './demoUser';
 import { dropEmptyLinkedInImports } from './linkedin';
 import { noteIsPlanOnly, noteSaysMet, refileNoteAsMention, unfileNote } from './notes';
 import { upsertOrganization } from './people';

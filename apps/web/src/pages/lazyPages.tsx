@@ -1,5 +1,6 @@
-import { lazy } from 'react';
+import { lazy, useEffect } from 'react';
 import { PageOffline } from '../components/ErrorBoundary';
+import { holdOpen, idle } from '../lib/afterOpen';
 import { useOnline, whenOnline } from '../state/useOnline';
 import { Skeleton, SkeletonCards, SkeletonRows } from '../ui';
 
@@ -102,12 +103,6 @@ export function loadOneByOne(pages: (() => Promise<unknown>)[], busy: () => bool
   };
   idle(next);
 }
-function idle(fn: () => void) {
-  const w = globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
-  if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: 2000 });
-  else setTimeout(fn, 200);
-}
-
 /**
  * What shows while a page loads: the outline of that page (its header, then rows, cards or sections in grey), the way
  * Linear, Notion and LinkedIn do, so a click always changes the screen at once and never leaves it blank. It fades in
@@ -116,6 +111,8 @@ function idle(fn: () => void) {
  */
 export function PageLoading({ path = '' }: { path?: string }) {
   const online = useOnline();
+  // the page the student asked for comes first: nothing else starts while its outline is up
+  useEffect(() => holdOpen(), []);
   if (!online)
     return (
       <div className="loading-in">

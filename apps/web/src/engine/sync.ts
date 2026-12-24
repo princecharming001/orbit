@@ -14,6 +14,7 @@ import { generateBrief, recommendationsRefresh } from './brief';
 import { refreshColdPitches } from './coldPitch';
 import { recomputeEdges } from './graph';
 import { ingestEmails, ingestEvents, type RawEmail, type RawEvent } from './ingest';
+import { holdMaintenance } from './maintenance';
 import { learnStyle } from './style';
 
 export interface SyncProgress {
@@ -233,28 +234,11 @@ async function syncGoogleOnce(
   return { messages: total, events: ev.events, failed: failed.size, skipped: gaveUp.size };
 }
 
-let maintaining = 0;
-const maintenanceWatchers = new Set<() => void>();
-const maintenanceChanged = (by: number) => {
-  maintaining += by;
-  for (const w of maintenanceWatchers) w();
-};
-
-/** True while the day's maintenance (strengths, the daily brief) is running: the map waits for it before it lays out. */
-export function maintenanceRunning(): boolean {
-  return maintaining > 0;
-}
-
-export function watchMaintenance(onChange: () => void): () => void {
-  maintenanceWatchers.add(onChange);
-  return () => {
-    maintenanceWatchers.delete(onChange);
-  };
-}
+export { maintenanceRunning, watchMaintenance } from './maintenance';
 
 export async function dailyMaintenance(user: User, now = new Date()): Promise<void> {
   // marked as running before the first await, so a page that mounts with the app already knows to wait
-  maintenanceChanged(1);
+  const done = holdMaintenance();
   try {
     // the cards autopilot raised (an offer to send on its own, a breaker, tomorrow's batch, a plan's ask) are put away
     await import('./today').then((m) => m.retireOldCards(user.id, now)).catch(() => undefined);
@@ -272,6 +256,6 @@ export async function dailyMaintenance(user: User, now = new Date()): Promise<vo
     await recomputeAllStrengths(user.id, now);
     await generateBrief(user, 'daily', now);
   } finally {
-    maintenanceChanged(-1);
+    done();
   }
 }

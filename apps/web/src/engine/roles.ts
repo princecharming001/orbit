@@ -64,8 +64,8 @@ import { featureOn } from './features';
 import { barsOfScore } from './peopleSearch';
 import { currentResumeFacets } from './resume';
 import { ensureRolePlaces } from './rolePlaces';
-import { SAMPLE_MORE } from './rolesSample';
-import { createRolesSim, profileKey, type RolesSim, type RolesSimState } from './rolesSim';
+import { profileKey } from './roleProfileKey';
+import type { RolesSim, RolesSimState } from './rolesSim';
 import { withWhere } from './rolesWhere';
 import { ownProfile, readOwnProfile } from './selfProfile';
 import { buildTargetPlan } from './targetPlan';
@@ -87,23 +87,31 @@ export function rolesMode(userId: string | undefined): RolesMode {
 
 type RolesRoute = Extract<keyof ApiRoutes, `/roles/${string}`>;
 
-const sims = new Map<string, RolesSim>();
+const sims = new Map<string, Promise<RolesSim>>();
 const SIM_KEY = (userId: string) => `roles:demo:${userId}`;
 
-/** The demo student's sample server, its state kept in this browser so a reload finds it as it was. */
-function demoSim(userId: string): RolesSim {
+/**
+ * The demo student's sample server, its state kept in this browser so a reload finds it as it was. The sample roles
+ * are downloaded only here, so nobody with an account of their own fetches them.
+ */
+function demoSim(userId: string): Promise<RolesSim> {
   let sim = sims.get(userId);
   if (!sim) {
-    sim = createRolesSim({
-      // a few at a time, so the table is seen filling in as the server's would
-      step: 6,
-      // the wider sample: what a filter or "2 more at Stripe" reaches beyond the roles a search lists
-      more: SAMPLE_MORE,
-      load: async () => (await db.kv.get(SIM_KEY(userId)))?.value as RolesSimState | undefined,
-      save: async (s) => {
-        await db.kv.put({ key: SIM_KEY(userId), value: s });
-      },
-    });
+    sim = Promise.all([import('./rolesSim'), import('./rolesSample')]).then(
+      ([{ createRolesSim }, { SAMPLE_MORE }]) =>
+        createRolesSim({
+          // a few at a time, so the table is seen filling in as the server's would
+          step: 6,
+          // the wider sample: what a filter or "2 more at Stripe" reaches beyond the roles a search lists
+          more: SAMPLE_MORE,
+          load: async () => (await db.kv.get(SIM_KEY(userId)))?.value as RolesSimState | undefined,
+          save: async (s) => {
+            await db.kv.put({ key: SIM_KEY(userId), value: s });
+          },
+        }),
+    );
+    // a download that failed is asked for again next time
+    sim.catch(() => sims.delete(userId));
     sims.set(userId, sim);
   }
   return sim;
@@ -140,7 +148,7 @@ export async function rolesCall<R extends RolesRoute>(
   if (mode === 'server') return callApi(route, body);
   // the sample server matches places by metro, as the real one does
   await ensureRolePlaces();
-  const r = await demoSim(userId).handle(route, body as Record<string, unknown>);
+  const r = await (await demoSim(userId)).handle(route, body as Record<string, unknown>);
   return r.ok
     ? { ok: true, value: r.value as ApiRoutes[R][1] }
     : { ok: false, reason: 'error', message: r.message, status: r.status, code: r.code };

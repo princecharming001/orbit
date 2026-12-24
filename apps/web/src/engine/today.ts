@@ -9,7 +9,7 @@ import type {
 } from '@orbit/core';
 import { FIRST_TOUCH_KINDS, keptOutOfSuggestions } from '@orbit/core';
 import { db } from '../db/schema';
-import { briefSummaryText, isMessageSuggestion } from './brief';
+import { briefSummaryText, isMessageSuggestion } from './cardWords';
 import { leadText } from './firstStep';
 
 const DAY = 86_400_000;

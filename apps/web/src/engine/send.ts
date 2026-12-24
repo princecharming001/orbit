@@ -48,7 +48,6 @@ import {
 } from '@orbit/core';
 import { addTouchpoint, audit, feedback, notify, recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
-import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/connectorsMock';
 import {
   canSendWith,
   currentGoogleToken,
@@ -58,6 +57,7 @@ import {
   gmailSend,
   messageIdTokens,
 } from '../integrations/google';
+import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { keepFollowUpAfterRequest } from './afterAccept';
 import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequest';
