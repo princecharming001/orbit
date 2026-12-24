@@ -1,6 +1,6 @@
 /** Step one: who was found, and who the student keeps (docs/plan/47-outreach-commands.md §4.5). Nobody is saved yet. */
 import { useMemo, useRef, useState } from 'react';
-import { ResultsTable } from '../../../../components/search/ResultsTable';
+import { CompactResults } from '../../../../components/search/CompactResults';
 import type { OutreachPerson } from '../../../../engine/outreachFind';
 import type { ResultRow } from '../../../../engine/peopleSearch';
 import { Button } from '../../../../ui';
@@ -107,7 +107,7 @@ export function PeopleStep({
   return (
     <Shell at="people" onStep={onStep} aside={<span data-testid="outreach-picked">{aside}</span>}>
       <div className="px-3">
-        <ResultsTable
+        <CompactResults
           rows={shown}
           criteria={(checked && data.result?.form.criteria) || []}
           unchecked={data.result?.unchecked}
@@ -117,10 +117,9 @@ export function PeopleStep({
             setPicked(on ? new Set(rows.filter((r) => !locked.has(r.key)).map((r) => r.key)) : new Set())
           }
           added={{}}
-          onAdd={() => undefined}
           asides={asides}
           locked={locked}
-          compact
+          noMatch={!checked}
         />
       </div>
       <Foot

@@ -1,11 +1,7 @@
 /**
- * CA-17: the table in a chat card has about 700px, so it drops the columns that say again what the name's second line
- * says (Profiles, Title, Company) and folds the checks into one small answer each. The full sheet in Discover keeps
- * every column. Match and the Connect or Save button are in both.
- *
- * The card's table is laid out for the room it has (`compactLayout`): nothing is pushed out of the card at 1280, in
- * a chat beside a panel, or on a phone. The name cuts with an ellipsis, the path keeps a set width or moves under the
- * name, the small answers go first when room runs short, and the match and the button always show.
+ * The people a search found, drawn twice. In a chat card (CompactResults): a quiet list on a fixed grid, the way in
+ * as a mark and a word or two, closeness as bars, the match on the photo, one button. In Discover (ResultsTable):
+ * the full sheet with every column. On a narrow card the way in moves under the name.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -13,7 +9,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newCriterion, type ResultRow } from '../../engine/peopleSearch';
 import { tieWords } from '../../engine/roles';
-import { compactLayout, pathTieWords, ResultsTable } from './ResultsTable';
+import { CompactResults } from './CompactResults';
+import { pathTieWords, ResultsTable } from './ResultsTable';
+import { shortWay } from './wayWords';
 
 vi.mock('../CompanyLogo', () => ({ CompanyLogo: () => null }));
 
@@ -69,23 +67,24 @@ afterEach(() => {
 /** The room the card gives the table (the test page has no layout, so every box is 0 wide until told). */
 const roomIs = (px: number) => vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(px);
 
-async function draw(compact: boolean, over: { rows?: ResultRow[]; criteria?: (typeof works)[] } = {}) {
+async function draw(
+  compact: boolean,
+  over: { rows?: ResultRow[]; criteria?: (typeof works)[]; canConnect?: boolean } = {},
+) {
+  const props = {
+    rows: over.rows ?? rows,
+    criteria: over.criteria ?? [works, went],
+    picked: new Set<string>(),
+    onPick: () => {},
+    onPickAll: () => {},
+    added: {},
+    onAdd: () => {},
+    canConnect: over.canConnect ?? true,
+    onEmail: () => {},
+  };
   await act(async () => {
     root.render(
-      <MemoryRouter>
-        <ResultsTable
-          rows={over.rows ?? rows}
-          criteria={over.criteria ?? [works, went]}
-          picked={new Set()}
-          onPick={() => {}}
-          onPickAll={() => {}}
-          added={{}}
-          onAdd={() => {}}
-          canConnect
-          onEmail={() => {}}
-          compact={compact}
-        />
-      </MemoryRouter>,
+      <MemoryRouter>{compact ? <CompactResults {...props} /> : <ResultsTable {...props} />}</MemoryRouter>,
     );
   });
 }
@@ -94,14 +93,13 @@ const $ = (sel: string, from: ParentNode = host) => from.querySelector<HTMLEleme
 const $$ = (sel: string, from: ParentNode = host) => [...from.querySelectorAll<HTMLElement>(sel)];
 const heads = () => $$('thead th').map((th) => th.textContent?.trim());
 
-describe('the table in a chat card', () => {
-  it('has the name, the path, the match, one column of checks and the button', async () => {
+describe('the list in a chat card', () => {
+  it('has who, the way in, closeness, and puts the job and company under the name', async () => {
     await draw(true);
-    expect(heads()).toEqual(['Name', 'Paths', 'Match', 'Checks', 'Connect or save']);
-  });
-
-  it('puts the job and company under the name, the company a link, the links beside the name', async () => {
-    await draw(true);
+    const box = $('[data-testid="find-results"]')!;
+    expect(box.textContent).toContain('Person');
+    expect(box.textContent).toContain('Way in');
+    expect(box.textContent).toContain('Closeness');
     const first = $$('[data-testid="find-result"]')[0]!;
     expect($('[data-testid="find-name"]', first)?.getAttribute('href')).toBe('/people/p1');
     expect($('[data-testid="find-role"]', first)?.textContent).toBe('Partner at Accel');
@@ -109,78 +107,83 @@ describe('the table in a chat card', () => {
     expect($('[data-testid="find-linkedin"]', first)?.getAttribute('href')).toBe(
       'https://www.linkedin.com/in/ana',
     );
-    // someone new has no page yet: the company opens the map
     const second = $$('[data-testid="find-result"]')[1]!;
     expect($('[data-testid="find-company"]', second)?.getAttribute('href')).toBe(
       '/map?reach=1&company=Seed%20Fund',
     );
+    expect($('[data-testid="result-path-none"]', second)?.textContent).toBe('No one yet');
   });
 
-  it('shows each check as a small answer that says which check it is on hover', async () => {
-    await draw(true);
-    const first = $$('[data-testid="find-result"]')[0]!;
-    const thumbs = $$('[data-testid="find-thumb"]', first);
-    expect(thumbs.map((t) => t.dataset.answer)).toEqual(['yes', 'unknown']);
-    expect(thumbs[0]!.getAttribute('aria-label')).toBe(
-      'Works at a venture capital firm: Yes: Partner at Accel',
-    );
-    expect(thumbs[1]!.getAttribute('aria-label')).toBe('Went to Cornell: Not known');
-  });
-
-  it('keeps the match and the button on every row', async () => {
+  it('keeps the match on the photo, not in a column, and shows no number beside the bars', async () => {
     await draw(true);
     expect($$('[data-testid="find-match"]').map((m) => m.textContent)).toEqual(['100%', '82%']);
-    // someone new has Save (no LinkedIn page to connect to)
-    const second = $$('[data-testid="find-result"]')[1]!;
-    expect($('[data-testid="find-add"]', second)?.textContent?.trim()).toBe('Save');
+    expect($('[data-testid="find-match"]')!.className).toContain('opacity-0');
+    expect($('button[aria-label="Ana Own: 100% match"]')).not.toBeNull();
+    const cell = $('[data-testid="result-closeness"]')!;
+    expect(cell.textContent).toBe($('[data-testid="tie-detail"]', cell)!.textContent);
+    expect($('[data-testid="tie-detail"]', cell)!.textContent).toContain('Strong tie');
+  });
+
+  it('ends a row with one button, a symbol that says what it does', async () => {
+    await draw(true);
+    // someone new with no LinkedIn page is saved, not connected
+    const add = $('[data-testid="find-add"]', $$('[data-testid="find-result"]')[1]!)!;
+    expect(add.dataset.action).toBe('save');
+    expect(add.getAttribute('aria-label')).toBe('Save Maya Chen to People');
+  });
+
+  it('gives someone already in People a saved mark in the same place, never an empty end', async () => {
+    // no LinkedIn linked, so there is no request to offer: the end of the row says they are saved
+    await draw(true, { canConnect: false });
+    const first = $$('[data-testid="find-result"]')[0]!;
+    expect($('[data-testid="find-open"]', first)?.getAttribute('href')).toBe('/people/p1');
+  });
+
+  it('shows each check as a small answer, and counts the ones past four', async () => {
+    const six = Array.from({ length: 6 }, (_, i) => newCriterion(`Check ${i + 1}`, 'nice'));
+    const row: ResultRow = { ...rows[0]!, checks: six.map((c) => ({ id: c.id, answer: 'yes' as const })) };
+    await draw(true, { rows: [row], criteria: six });
+    const cell = $('[data-testid="find-checks"]')!;
+    expect($$('[data-testid="find-thumb"]', cell)).toHaveLength(4);
+    expect(cell.textContent).toContain('+2');
+  });
+
+  it('on a narrow card the way in sits under the name', async () => {
+    roomIs(330);
+    await draw(true, { criteria: [works] });
+    expect($('[data-testid="find-results"]')!.dataset.layout).toBe('under');
+    const first = $$('[data-testid="find-result"]')[0]!;
+    expect($('[data-testid="find-path-under"] [data-testid="result-path"]', first)).not.toBeNull();
+    expect($$('[data-testid="find-checks"]')).toHaveLength(0);
   });
 });
 
-describe('V-15: no column that says the same thing on every row', () => {
-  const known = (key: string, name: string, level: number): ResultRow => ({
-    key,
-    personId: key,
-    name,
-    title: 'Analyst',
-    company: 'Goldman Sachs',
-    path: { kind: 'direct', label: 'You know them', level },
-    match: 100,
-    checks: [],
-  });
-  const people = [known('p:a', 'Ana Own', 3), known('p:b', 'Ben Own', 1)];
-
-  it('a list of people you know, with nothing checked, has no Match column and says how well you know each', async () => {
-    await draw(true, { rows: people, criteria: [] });
-    // (changed on purpose: nobody on this list has a button or a link at the end of their row, and a column of a set
-    // width with nothing in it only took room from the names, so the card leaves it out too)
-    expect(heads()).toEqual(['Name', 'Paths']);
-    expect($$('[data-testid="find-match"]')).toHaveLength(0);
-    expect($$('[data-testid="result-path"]').map((p) => p.textContent)).toEqual(['Strong tie', 'Light tie']);
-    expect(host.textContent).not.toContain('You know them');
-  });
-
-  it('keeps Match when something was checked, or when the matches differ', async () => {
-    await draw(true, { rows: people, criteria: [works] });
-    expect(heads()).toContain('Match');
-    await draw(true, { rows: [people[0]!, { ...people[1]!, match: 70 }], criteria: [] });
-    expect(heads()).toContain('Match');
-  });
-
-  it('a mix of people you know and new people keeps the path words that tell them apart', async () => {
-    await draw(true, { rows: [people[0]!, rows[1]!], criteria: [] });
-    expect(host.textContent).toContain('You know them');
-  });
-
-  it('the full sheet in Discover keeps Match whatever it says', async () => {
-    await draw(false, { rows: people, criteria: [] });
-    expect(heads()).toContain('Match');
+describe('a reason said in a word or two', () => {
+  it('reads what each sentence is about', () => {
+    expect(shortWay('Also from Cornell')).toEqual({ mark: 'logo', of: 'Cornell', words: 'Alum' });
+    expect(shortWay('You both went to Cornell University and worked at Stripe')).toEqual({
+      mark: 'logo',
+      of: 'Cornell University',
+      words: 'Alum',
+    });
+    expect(shortWay('Also worked at Stripe')).toEqual({ mark: 'logo', of: 'Stripe', words: 'Worked there' });
+    expect(shortWay('You both work at Ramp.')).toEqual({ mark: 'logo', of: 'Ramp', words: 'Same company' });
+    expect(shortWay('Same student club: Cornell Venture Capital').words).toBe('Same club');
+    expect(shortWay('Based in Austin, your hometown').words).toBe('Hometown');
+    expect(shortWay('Their page invites students to reach out').words).toBe('Open to students');
+    expect(shortWay('Graduated recently, so likely to remember being a student').words).toBe('Recent grad');
+    // anything else is cut at its first clause
+    expect(shortWay('Works on payments, which is on your resume')).toEqual({
+      mark: 'other',
+      words: 'Works on payments',
+    });
   });
 });
 
 describe('the full sheet', () => {
   it('keeps every column and a column for each check', async () => {
     await draw(false);
-    expect(heads()).toEqual([
+    expect($$('thead th').map((th) => th.textContent?.trim())).toEqual([
       'Name',
       'Profiles',
       'Paths',
@@ -198,7 +201,7 @@ describe('the full sheet', () => {
 
 describe('how close a path is, in the words the rest of Orbit uses', () => {
   it('says "Strong tie with you", not "A strong tie", and matches the Roles words at every level', async () => {
-    await draw(true);
+    await draw(false);
     const first = $$('[data-testid="find-result"]')[0]!;
     expect($('[data-testid="result-path"] [title]', first)?.getAttribute('title')).toBe(
       'Strong tie with you',
@@ -209,122 +212,5 @@ describe('how close a path is, in the words the rest of Orbit uses', () => {
     }
     expect(pathTieWords(1)).toBe('Light tie');
     expect(pathTieWords(99)).toBe('Light tie');
-  });
-});
-
-describe('the card lays its table out for the room it has', () => {
-  const all = { checks: 1, match: true, action: true };
-  const shown = (l: ReturnType<typeof compactLayout>) =>
-    (l.paths === 'column' ? l.widths.paths : 0) +
-    l.widths.match +
-    (l.checks ? l.widths.checks : 0) +
-    l.widths.action;
-
-  it('before it is measured, everything has its column', () => {
-    const l = compactLayout(undefined, all);
-    expect(l).toMatchObject({ paths: 'column', checks: true, tight: false });
-    expect(l.widths.paths).toBeGreaterThan(0);
-  });
-
-  it('at 1280 (a 732px table) and at 700 (624px): every column, the path a set width, room left for the name', () => {
-    for (const width of [732, 624]) {
-      const l = compactLayout(width, all);
-      expect(l, `${width}`).toMatchObject({ paths: 'column', checks: true, tight: false });
-      expect(l.widths.paths, `${width}`).toBeGreaterThanOrEqual(150);
-      expect(l.widths.paths, `${width}`).toBeLessThanOrEqual(280);
-      expect(width - shown(l), `${width}`).toBeGreaterThanOrEqual(226);
-    }
-    // more room gives the path more of it, up to a most
-    expect(compactLayout(732, all).widths.paths).toBeGreaterThan(compactLayout(624, all).widths.paths);
-    expect(compactLayout(2000, all).widths.paths).toBe(280);
-  });
-
-  it('room running short: the small answers go first, then the path moves under the name', () => {
-    // with six criteria the answers take 188px: at 624 they go and the path keeps its column
-    const many = compactLayout(624, { ...all, checks: 6 });
-    expect(many).toMatchObject({ paths: 'column', checks: false });
-    expect(624 - shown(many)).toBeGreaterThanOrEqual(226);
-    // a chat beside a panel (410px): the path sits under the name; the match and the button keep their columns
-    const beside = compactLayout(410, all);
-    expect(beside).toMatchObject({ paths: 'under', checks: false, tight: false });
-    expect(beside.widths.match).toBeGreaterThan(0);
-    expect(beside.widths.action).toBeGreaterThan(0);
-    expect(410 - shown(beside)).toBeGreaterThanOrEqual(226);
-  });
-
-  it('a phone (330px): the same, with tighter cells, and the name still has most of the row', () => {
-    const l = compactLayout(330, all);
-    expect(l).toMatchObject({ paths: 'under', checks: false, tight: true });
-    expect(l.widths.match).toBeGreaterThan(0);
-    expect(l.widths.action).toBeGreaterThan(0);
-    expect(330 - shown(l)).toBeGreaterThanOrEqual(170);
-  });
-
-  it('at any width, with any columns, what is shown fits inside the card with room for the name', () => {
-    for (let width = 300; width <= 1400; width += 7)
-      for (const checks of [0, 1, 3, 6, 12])
-        for (const match of [true, false])
-          for (const action of [true, false]) {
-            const l = compactLayout(width, { checks, match, action });
-            const at = `${width} ${checks} ${match} ${action}`;
-            expect(width - shown(l), at).toBeGreaterThanOrEqual(l.paths === 'column' ? 226 : 140);
-            expect(l.widths.match > 0, at).toBe(match);
-            expect(l.widths.action > 0, at).toBe(action);
-            if (l.paths === 'column') {
-              expect(l.widths.paths, at).toBeGreaterThanOrEqual(150);
-              expect(l.widths.paths, at).toBeLessThanOrEqual(280);
-            }
-            if (!checks) expect(l.checks, at).toBe(false);
-          }
-  });
-
-  it('drawn at 732: columns of a set width, every cell cut rather than pushed out, nothing under the name', async () => {
-    roomIs(732);
-    await draw(true, { criteria: [works] });
-    const box = $('[data-testid="find-results"]')!;
-    expect(box.dataset.layout).toBe('column checks');
-    expect($('table')!.className).toContain('table-fixed');
-    expect(heads()).toEqual(['Name', 'Paths', 'Match', 'Checks', 'Connect or save']);
-    const [name, paths, match, checks, action] = $$('thead th');
-    // the name takes what is left; every other column says how wide it is
-    expect(name!.style.width).toBe('');
-    expect(Number.parseInt(paths!.style.width, 10)).toBeGreaterThanOrEqual(150);
-    for (const th of [match!, checks!, action!])
-      expect(Number.parseInt(th.style.width, 10)).toBeGreaterThan(0);
-    const widths = [paths!, match!, checks!, action!].reduce(
-      (n, th) => n + Number.parseInt(th.style.width, 10),
-      0,
-    );
-    expect(732 - widths).toBeGreaterThanOrEqual(226);
-    for (const td of $$('tbody tr:first-child td')) expect(td.className).toContain('overflow-hidden');
-    expect($('[data-testid="find-name"]')!.className).toContain('truncate');
-    expect($('[data-testid="find-path-under"]')).toBeNull();
-  });
-
-  it('drawn on a phone: the path is under the name, the answers are left out, the match and the button stay', async () => {
-    roomIs(330);
-    await draw(true, { criteria: [works] });
-    const box = $('[data-testid="find-results"]')!;
-    expect(box.dataset.layout).toBe('under');
-    // the path's column is taken out of the table, and each row says its path under the job
-    const pathHead = $$('thead th').find((th) => th.textContent?.trim() === 'Paths')!;
-    expect(pathHead.className).toContain('hidden');
-    const first = $$('[data-testid="find-result"]')[0]!;
-    expect($('[data-testid="find-path-under"] [data-testid="result-path"]', first)).not.toBeNull();
-    expect($$('td', first).filter((td) => td.className.split(' ').includes('hidden'))).toHaveLength(1);
-    expect($$('[data-testid="find-checks"]')).toHaveLength(0);
-    expect(heads()).not.toContain('Checks');
-    expect($$('[data-testid="find-match"]').map((m) => m.textContent)).toEqual(['100%', '82%']);
-    expect($('[data-testid="find-add"]', $$('[data-testid="find-result"]')[1]!)).not.toBeNull();
-  });
-
-  it('more answers than fit are counted, never spilled into the next column', async () => {
-    const eight = Array.from({ length: 8 }, (_, i) => newCriterion(`Check ${i + 1}`, 'nice'));
-    const row: ResultRow = { ...rows[0]!, checks: eight.map((c) => ({ id: c.id, answer: 'yes' as const })) };
-    roomIs(900);
-    await draw(true, { rows: [row], criteria: eight });
-    const cell = $('[data-testid="find-checks"]')!;
-    expect($$('[data-testid="find-thumb"]', cell)).toHaveLength(5);
-    expect(cell.textContent).toContain('+3');
   });
 });

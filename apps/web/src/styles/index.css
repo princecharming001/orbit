@@ -1343,3 +1343,60 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
     opacity: 0;
   }
 }
+
+/* a tick that draws itself when a connection request goes */
+@keyframes draw-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes tick-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  70% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.draw-check {
+  stroke-dasharray: 1;
+  animation: draw-check 0.45s ease-out 0.1s backwards;
+}
+.tick-pop {
+  animation: tick-pop 0.35s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .draw-check,
+  .tick-pop {
+    animation: none;
+  }
+}
+
+/* the results table inside a chat card: rows with hairlines between them, no box and no columns drawn */
+.quiet-table {
+  border-width: 0;
+  border-radius: 0;
+}
+.quiet-table th,
+.quiet-table td {
+  border-right-width: 0;
+}
+.quiet-table td {
+  height: 46px;
+}
+.quiet-table th:first-child,
+.quiet-table td:first-child {
+  padding-left: 6px;
+}
+.quiet-table th {
+  height: 32px;
+  background: transparent;
+  font-size: 11px;
+  color: var(--color-ink-3, #78716c);
+}

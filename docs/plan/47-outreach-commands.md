@@ -75,6 +75,12 @@ One card in the chat, with a step line in its header: People, Who gets what, Sam
    8 requests", then "7 of 14" with Stop.
 5. **Replies.** Replied, Waiting, Not sent (`/linkedin`: Not accepted). A person is in one of them only.
 
+   **Changed after writing.** Every message keeps what it was written from (`wroteFrom`). When the group is told
+   something else, or the sample's words, a change or a line about the person differ, Orbit's own messages count as not
+   written: they cannot be picked or sent, and are written again once the new sample is approved. A message the student
+   edited is theirs and stays. A sample that already went gives way to someone nothing went to yet. Undo of a move, a
+   split or a removed group brings back the messages, the sample and the words, approved only if nothing changed since.
+
 ## 1. What this is
 
 Most chat messages stay as they are: plain words, general orchestration. A **slash command** is an occasional shortcut

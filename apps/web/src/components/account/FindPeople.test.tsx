@@ -479,7 +479,7 @@ describe('Find people inside a chat card: a search that already ran', () => {
     await click($('find-add', $$('find-result')[1]!));
     expect($('find-open', $$('find-result')[1]!)?.getAttribute('href')).toBe('/people/p77');
     await click($$('find-pick')[0]!);
-    expect($('find-act')!.textContent).toBe('Act on 1');
+    expect($('find-bar')!.textContent).toContain('1');
     await click($('find-criteria'));
     await click($('criteria-save'));
     expect(search.runPeopleSearch).toHaveBeenCalledTimes(1);

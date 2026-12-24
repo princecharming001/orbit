@@ -330,6 +330,7 @@ export function PickCircle({
   className,
   testId = 'pick-person',
   onClick,
+  square,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -339,6 +340,8 @@ export function PickCircle({
   className?: string;
   testId?: string;
   onClick?: (e: React.MouseEvent<HTMLInputElement>) => void;
+  /** a box with soft corners, for a table of rows */
+  square?: boolean;
 }) {
   const on = checked || !!mixed;
   return (
@@ -352,16 +355,20 @@ export function PickCircle({
         onChange={(e) => onChange(e.target.checked)}
         onClick={onClick}
         aria-label={label}
-        className="peer absolute inset-0 z-10 m-0 cursor-pointer appearance-none rounded-full opacity-0"
+        className={cx(
+          'peer absolute inset-0 z-10 m-0 cursor-pointer appearance-none opacity-0',
+          square ? 'rounded-[4px]' : 'rounded-full',
+        )}
         data-testid={testId}
       />
       <span
         aria-hidden
         className={cx(
-          'pointer-events-none flex h-full w-full items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out',
+          square ? 'rounded-[4px] border' : 'rounded-full border-[1.5px]',
+          'pointer-events-none flex h-full w-full items-center justify-center transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out',
           'peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 peer-active:scale-90',
           on
-            ? 'border-ink bg-ink text-canvas'
+            ? 'border-accent bg-accent text-canvas'
             : 'border-[#cfccc6] bg-canvas shadow-[inset_0_1px_1px_rgba(0,0,0,0.04)] peer-hover:border-ink-3',
         )}
       >

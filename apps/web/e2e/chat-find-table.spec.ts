@@ -163,7 +163,7 @@ const toEnd = (page: Page) =>
 async function fits(page: Page, at: string) {
   const table = page.getByTestId('find-results').last();
   const m = await table.evaluate((el) => {
-    const row = el.querySelector('tbody tr')!;
+    const row = el.querySelector('[data-testid="find-result"]')!;
     return {
       scroll: el.scrollWidth,
       client: el.clientWidth,
@@ -179,9 +179,9 @@ async function fits(page: Page, at: string) {
   );
   for (const right of m.cells) expect(right, `${at}: a column is cut off`).toBeLessThanOrEqual(m.right + 1);
   await expect(table, at).not.toHaveAttribute('data-more', /.*/);
-  // the match and the button are in view on the first row, inside the box
+  // closeness and the button are in view on the first row, inside the box
   const first = page.getByTestId('find-result').first();
-  for (const part of [first.getByTestId('find-match'), first.getByTestId('find-add')]) {
+  for (const part of [first.getByTestId('result-closeness'), first.getByTestId('find-add')]) {
     await expect(part, at).toBeVisible();
     const b = (await part.boundingBox())!;
     expect(b.x + b.width, at).toBeLessThanOrEqual(m.right + 1);
@@ -356,7 +356,7 @@ test.describe('the find table in a chat card, with a long list', () => {
     await expect(panel).toHaveCount(0);
   });
 
-  test('Connect in the card reads "Request sent" the moment Send request is pressed, before LinkedIn answers', async ({
+  test('Connect is one press: the row ticks at once, before LinkedIn answers, and no note goes with it', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -372,22 +372,19 @@ test.describe('the find table in a chat card, with a long list', () => {
       await route.fallback();
     });
     const row = page.getByTestId('find-result').first();
-    await expect(row.getByTestId('find-add')).toHaveText('Connect');
+    await expect(row.getByTestId('find-add')).toHaveAttribute('data-action', 'connect');
     await row.getByTestId('find-add').click();
-    const composer = page.getByTestId('connect-composer');
-    await expect(composer.getByTestId('connect-note')).toHaveValue(/Rhea/);
-    await composer.getByTestId('connect-send').click();
-    // at once: the composer is gone, the row says it went, and its button is gone
-    await expect(composer).toHaveCount(0);
-    await expect(row.getByTestId('find-requested')).toHaveText('Request sent', { timeout: 1500 });
+    // at once: no box to fill, the row says it went, and its button is gone
+    await expect(page.getByTestId('connect-composer')).toHaveCount(0);
+    await expect(row.getByRole('img', { name: 'Request sent on LinkedIn' })).toBeVisible({ timeout: 1500 });
     await expect(row.getByTestId('find-add')).toHaveCount(0);
     await shot(page, 'connect-sending');
-    // LinkedIn answers: the row becomes the link to their page
     release();
-    await expect(row.getByRole('link', { name: 'Request sent, open' })).toBeVisible({ timeout: 20_000 });
+    await expect(row.getByTestId('find-requested')).toBeVisible();
+    await expect(page.getByTestId('toasts')).not.toContainText('did not go');
   });
 
-  test('a refused request puts the row back to saved, with the reason in a toast', async ({ page }) => {
+  test('a refused request takes the tick back, with the reason in a toast', async ({ page }) => {
     test.setTimeout(180_000);
     const api = await signedIn(page);
     api.state.linkedin.status = 'active';
@@ -396,15 +393,11 @@ test.describe('the find table in a chat card, with a long list', () => {
     await toCard(page);
     const row = page.getByTestId('find-result').first();
     await row.getByTestId('find-add').click();
-    const composer = page.getByTestId('connect-composer');
-    await expect(composer.getByTestId('connect-note')).toHaveValue(/Rhea/);
-    await composer.getByTestId('connect-note').fill('');
-    await composer.getByTestId('connect-follow-up').fill('');
-    await composer.getByTestId('connect-send').click();
     await expect(page.getByTestId('toasts')).toContainText('The request to Rhea did not go.', {
       timeout: 20_000,
     });
-    await expect(row.getByRole('link', { name: 'Saved, open' })).toBeVisible();
     await expect(row.getByTestId('find-requested')).toHaveCount(0);
+    // the row still ends with something to press: try again, or open them now that they are saved
+    await expect(row.getByTestId('find-add').or(row.getByTestId('find-open'))).toBeVisible();
   });
 });

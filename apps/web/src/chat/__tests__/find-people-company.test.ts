@@ -93,7 +93,7 @@ describe('the answer in the chat', () => {
     expect(a.card).toMatch(/at Goldman Sachs/);
     // none of the made-up people at firms nobody asked about
     expect(a.card).not.toMatch(/Brightpath|Lumen Works|Northwind|Kitewing/);
-    expect(a.card.indexOf('You know them')).toBeLessThan(a.card.indexOf('Works on the product'));
+    expect(a.card.indexOf('You know them')).toBeLessThan(a.card.indexOf('Open to students'));
   });
 
   it('the card heading says how many you know, not that all are outside your network', () => {

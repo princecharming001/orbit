@@ -913,7 +913,7 @@ function PipelineCard({
         items={items.map((x) => {
           const draft = written?.get(x.person.id);
           const group = chatGroup(x.stage, x.quiet);
-          if (draft) return { id: draft, testId: 'pipeline-row', group };
+          if (draft) return { id: x.person.id, draftId: draft, testId: 'pipeline-row', group };
           return {
             id: x.person.id,
             testId: 'pipeline-row',

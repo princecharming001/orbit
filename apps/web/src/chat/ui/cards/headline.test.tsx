@@ -230,7 +230,7 @@ describe('other people searches', () => {
       },
       'find_people',
     );
-    const rows = $$('[data-testid="found-person"]');
+    const rows = $$('[data-testid="find-result"]');
     expect(rows).toHaveLength(2);
     expect(rows[0]!.textContent).toContain('Partner at Seed Fund | climate, energy');
     expect(host.textContent).not.toContain('Invests in climate software companies');

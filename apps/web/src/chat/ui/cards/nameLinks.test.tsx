@@ -68,7 +68,9 @@ describe('names in a chat list of people', () => {
         </MemoryRouter>,
       );
     });
-    const names = [...host.querySelectorAll<HTMLAnchorElement>('[data-testid="person-line-name"]')];
+    const names = [
+      ...host.querySelectorAll<HTMLAnchorElement>('[data-testid="find-name"][href^="/people/"]'),
+    ];
     expect(names.map((n) => [n.textContent, n.getAttribute('href')])).toEqual([['Maya Chen', '/people/p7']]);
     const hrefs = [...host.querySelectorAll<HTMLAnchorElement>('a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toContain('/map?reach=p7');

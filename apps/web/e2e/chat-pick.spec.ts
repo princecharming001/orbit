@@ -25,7 +25,7 @@ test.describe('Picking people on a card', () => {
     await ask(page, 'find me mentors at Stripe');
     const list = page.getByTestId('result-list').last();
     await expect(list).toBeVisible({ timeout: 20_000 });
-    const boxes = list.getByTestId('pick-person');
+    const boxes = list.getByTestId('find-pick');
     await expect(boxes.first()).toBeVisible();
     expect(await boxes.count()).toBeGreaterThan(1);
     // nothing picked yet: no count, the usual next steps stay

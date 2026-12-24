@@ -45,7 +45,7 @@ async function pickTwo(page: Page) {
   await ask(page, 'find me mentors at Stripe');
   const list = page.getByTestId('result-list').last();
   await expect(list).toBeVisible({ timeout: 20_000 });
-  const boxes = list.getByTestId('pick-person');
+  const boxes = list.getByTestId('find-pick');
   await boxes.nth(0).check();
   await boxes.nth(1).check();
   return list;
