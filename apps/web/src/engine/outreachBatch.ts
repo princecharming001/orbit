@@ -16,7 +16,7 @@ import {
   recipientState,
   stateWords,
 } from './batch';
-import { discardDraft, nextMessageKind, restoreDraft } from './drafts';
+import { discardDraft, nextMessageKind, restoreDraft, setDraftText } from './drafts';
 import { addLinkedInFound, LINKEDIN_FOUND_PREFIX } from './linkedinSearch';
 import type { OutreachPerson } from './outreachFind';
 import {
@@ -35,7 +35,7 @@ import {
   sharedFor,
   suggestGroups,
 } from './outreachGroups';
-import { addRowDraft, followSample, registerFor } from './outreachWords';
+import { addRowDraft, changeHere, followSample, registerFor } from './outreachWords';
 import { addPersonByHand, unhidePerson } from './people';
 import { addToPipeline } from './pipelineAdd';
 import { addSourced, findEmail } from './sourcing';
@@ -210,6 +210,8 @@ export async function lookAgain(user: User, batchId: string, personId: string): 
 // ---------- writing ----------
 
 const LIMIT = 'Writing limit reached today. Use one message for all, or finish tomorrow.';
+const NO_SAMPLE = 'Write the sample first.';
+const SAMPLE_WENT = 'This one has already gone. Try someone else for a new sample.';
 const NEEDS = 'Say what to tell each group first.';
 
 type Wrote = { draft: OutboundMessage; reused?: boolean } | { why: string; limit?: true };
@@ -235,6 +237,7 @@ function writerFor(
   g: BatchGroup,
   personId: string,
   example?: BatchWriter['example'],
+  plain = false,
 ): BatchWriter {
   const register = registerFor(b.outreach?.purpose ?? 'other');
   const note = b.notes?.[personId]?.trim();
@@ -244,6 +247,7 @@ function writerFor(
     ...(g.say.trim() ? { brief: g.say.trim() } : {}),
     ...(note ? { note } : {}),
     ...(example ? { example } : {}),
+    ...(!plain && g.changes?.length ? { changes: g.changes } : {}),
     ...(b.outreach?.channel === 'linkedin' && !b.outreach.withNote ? { asMessage: true } : {}),
   };
 }
@@ -269,12 +273,14 @@ async function writeOne(
   personId: string,
   now: Date,
   example?: BatchWriter['example'],
+  /** without the group's changes: the sample's words before any */
+  plain = false,
 ): Promise<Wrote> {
   const person = await db.people.get(personId);
   if (!person) return { why: 'Not found' };
   const why = await blockedFor(user, b, person, now);
   if (why) return { why };
-  const r = await draftForBatch(user, personId, now, via(b), writerFor(b, g, personId, example));
+  const r = await draftForBatch(user, personId, now, via(b), writerFor(b, g, personId, example, plain));
   if (!r.draft)
     return { why: r.why ?? 'Orbit could not write this one', ...(r.limit ? { limit: true } : {}) };
   return (await keep(b, r.draft, r.reused))
@@ -323,7 +329,15 @@ async function open(
 }
 
 export type SampleResult =
-  | { ok: true; personId: string; draft: OutboundMessage }
+  | {
+      ok: true;
+      personId: string;
+      draft: OutboundMessage;
+      /** changes asked for that this message does not have: Orbit could not make them without a writer */
+      notApplied?: string[];
+      /** the message is there, but the changes asked for could not be made in it this time */
+      changeError?: string;
+    }
   /** `needs`: groups that still wait for the student's words. `limit`: Orbit has written all it writes today */
   | { ok: false; error: string; needs?: GroupNeed[]; limit?: true };
 
@@ -331,11 +345,20 @@ export type SampleResult =
  * The one message of a group written before any other. Asked again it is the same one; another `personId` writes it
  * for them instead. No sample is written for any group until every group has what it needs (`groupsNeeding`).
  */
-export async function writeSample(
+export function writeSample(
   batchId: string,
   groupId: string,
   personId?: string,
   now = new Date(),
+): Promise<SampleResult> {
+  return inTurn(groupId, () => sampleFor(batchId, groupId, personId, now));
+}
+
+async function sampleFor(
+  batchId: string,
+  groupId: string,
+  personId: string | undefined,
+  now: Date,
 ): Promise<SampleResult> {
   const o = await open(batchId, groupId);
   if (!o) return { ok: false, error: 'That group is gone.' };
@@ -354,7 +377,7 @@ export async function writeSample(
     // a sample is Orbit's own reading of what the student said: not a message that was there, went, or was edited
     if (mine && !mayRewrite(b, mine)) continue;
     if (!personId && !mine && (await startedFor(b, id))) continue;
-    const r: Wrote = mine ? { draft: mine } : await writeOne(user, b, g, id, now);
+    const r: Wrote = mine ? { draft: mine } : await writeOne(user, b, g, id, now, undefined, true);
     if ('why' in r) {
       if (r.limit) return { ok: false, error: LIMIT, limit: true };
       why ??= r.why;
@@ -364,9 +387,104 @@ export async function writeSample(
       const y = groupIn(x, groupId);
       if (y) y.sample = { personId: id, draftId: r.draft.id };
     });
-    return { ok: true, personId: id, draft: (await db.outbound.get(r.draft.id)) ?? r.draft };
+    return changedSample(batchId, groupId, id, (await db.outbound.get(r.draft.id)) ?? r.draft, now);
   }
   return { ok: false, error: why ?? 'Nobody in this group can get a new message now.' };
+}
+
+/** A sample just written, with the changes asked for already made in it. When they could not be, it stands plain. */
+async function changedSample(
+  batchId: string,
+  groupId: string,
+  personId: string,
+  draft: OutboundMessage,
+  now: Date,
+): Promise<Extract<SampleResult, { ok: true }>> {
+  const b = await db.batches.get(batchId);
+  if (!b || !groupIn(b, groupId)?.changes?.length) return { ok: true, personId, draft };
+  const r = await makeChanges(batchId, groupId, now);
+  if (r.ok) return r;
+  const d = await db.outbound.get(draft.id);
+  return { ok: true, personId, draft: d ?? draft, changeError: r.error };
+}
+
+/** One write at a time for a group's sample, so two changes in a row never race. */
+const turns = new Map<string, Promise<unknown>>();
+export function inTurn<T>(groupId: string, run: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(groupId) ?? Promise.resolve()).then(run, run);
+  turns.set(groupId, mine);
+  const done = () => {
+    if (turns.get(groupId) === mine) turns.delete(groupId);
+  };
+  mine.then(done, done);
+  return mine;
+}
+
+/** What each sample here was last written from, so a change that an earlier write already made costs nothing. */
+const madeOf = new Map<string, string>();
+const CHANGE_FAILED = 'Orbit could not make that change just now. Try again.';
+
+/**
+ * Write a group's sample again from its words before any change, with every change asked for so far; with none, those
+ * words come back and nothing is spent. Call it `inTurn`. When it does not work the old words stay.
+ */
+export async function makeChanges(batchId: string, groupId: string, now = new Date()): Promise<SampleResult> {
+  for (let tries = 0; ; tries++) {
+    const o = await open(batchId, groupId);
+    const s = o?.g.sample;
+    const d = s && (await db.outbound.get(s.draftId));
+    if (!o || !s || !d || d.status === 'cancelled') return { ok: false, error: NO_SAMPLE };
+    if (outreachFrozen(d)) return { ok: false, error: SAMPLE_WENT };
+    const { b, g, user } = o;
+    const changes = g.changes ?? [];
+    const base = s.base ?? { ...(d.subject ? { subject: d.subject } : {}), body: wordsOf(d) };
+    const from = JSON.stringify([base, changes]);
+    const here = !changes.length || !isServerUser(user.id);
+    const words = here ? changeHere(base, changes) : undefined;
+    const answer = (draft: OutboundMessage): SampleResult => ({
+      ok: true,
+      personId: s.personId,
+      draft,
+      ...(words?.notApplied.length ? { notApplied: words.notApplied } : {}),
+    });
+    if (madeOf.get(d.id) === from) return answer(d);
+
+    let draft = d;
+    if (words) {
+      const { subject, body } = words;
+      draft = (await setDraftText(d.id, { body, ...(subject ? { subject } : {}) })) ?? d;
+    } else {
+      const example = { ...base, body: base.body.slice(0, 1_800), personId: s.personId };
+      const r = await replace(b, d, async () => {
+        const w = await writeOne(user, b, g, s.personId, now, example);
+        // a template has none of the changes in it: that is the day's writing used up, not a change made
+        if ('why' in w || w.draft.generatedBy !== 'template') return w;
+        await dropFrom(batchId, w.draft.id);
+        return d.generatedBy === 'template' ? { why: CHANGE_FAILED } : { why: LIMIT, limit: true };
+      });
+      if ('why' in r) {
+        // what they typed while it was being written is theirs
+        const typed = groupIn((await db.batches.get(batchId))!, groupId)?.sample?.base;
+        if (typed && JSON.stringify(typed) !== JSON.stringify(base)) await setDraftText(d.id, typed);
+        return r.limit ? { ok: false, error: LIMIT, limit: true } : { ok: false, error: CHANGE_FAILED };
+      }
+      draft = r.draft;
+    }
+    let typed = false;
+    await changeBatch(batchId, (x) => {
+      const y = groupIn(x, groupId);
+      if (y?.sample?.draftId !== d.id) return;
+      const was = y.sample.base;
+      typed = !!was && JSON.stringify(was) !== JSON.stringify(base);
+      y.sample = { personId: s.personId, draftId: draft.id, base: was ?? base };
+      if (y.mode === 'same') delete y.template;
+      // their own words are in it, so nothing else writes over it
+      if (x.editedIds?.includes(d.id) && !x.editedIds.includes(draft.id)) x.editedIds.push(draft.id);
+    });
+    madeOf.set(draft.id, from);
+    if (typed && tries < 3) continue;
+    return answer((await db.outbound.get(draft.id)) ?? draft);
+  }
 }
 
 const wordsOf = (d: OutboundMessage) => (d.bodyFinal ?? d.bodyDraft).trim();
@@ -430,7 +548,7 @@ export async function writeGroup(
   const sample = g.mode === 'mine' ? undefined : g.sample && (await db.outbound.get(g.sample.draftId));
   let example: BatchWriter['example'];
   if (g.mode === 'each') {
-    if (!g.sample?.approvedAt || !sample || !wordsOf(sample))
+    if (!g.sample?.approvedAt || !sample || sample.status === 'cancelled' || !wordsOf(sample))
       return { ok: false, error: 'Approve the sample first.' };
     const note = b.notes?.[sample.personId];
     example = {
@@ -511,7 +629,9 @@ async function replace(
   return r;
 }
 
-export type RewriteResult = { ok: true; draft: OutboundMessage } | { ok: false; error: string; limit?: true };
+export type RewriteResult =
+  | { ok: true; draft: OutboundMessage; notApplied?: string[]; changeError?: string }
+  | { ok: false; error: string; limit?: true };
 
 /**
  * Write one person's message again, with a line about them when one is given. Never one that was edited by hand,
@@ -526,7 +646,18 @@ export async function rewriteOne(
   if (note !== undefined) await setPersonNote(batchId, personId, note);
   const b = await db.batches.get(batchId);
   const groupId = b && groupIdOf(b, personId);
-  const o = groupId ? await open(batchId, groupId) : undefined;
+  return groupId
+    ? inTurn(groupId, () => rewrite(batchId, groupId, personId, now))
+    : { ok: false, error: 'They are not in this outreach.' };
+}
+
+async function rewrite(
+  batchId: string,
+  groupId: string,
+  personId: string,
+  now: Date,
+): Promise<RewriteResult> {
+  const o = await open(batchId, groupId);
   if (!o?.b.personIds.includes(personId)) return { ok: false, error: 'They are not in this outreach.' };
   const { g, user } = o;
   if (g.mode !== 'each')
@@ -558,13 +689,15 @@ export async function rewriteOne(
             ...(about ? { note: about } : {}),
           }
         : undefined,
+      isSample,
     ),
   );
   if ('why' in r) return { ok: false, error: r.limit ? LIMIT : r.why, ...(r.limit ? { limit: true } : {}) };
-  if (isSample)
-    await changeBatch(batchId, (x) => {
-      const y = groupIn(x, g.id);
-      if (y) y.sample = { personId, draftId: r.draft.id };
-    });
-  return { ok: true, draft: (await db.outbound.get(r.draft.id)) ?? r.draft };
+  const draft = (await db.outbound.get(r.draft.id)) ?? r.draft;
+  if (!isSample) return { ok: true, draft };
+  await changeBatch(batchId, (x) => {
+    const y = groupIn(x, g.id);
+    if (y) y.sample = { personId, draftId: draft.id };
+  });
+  return changedSample(batchId, g.id, personId, draft, now);
 }
