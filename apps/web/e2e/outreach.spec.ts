@@ -40,7 +40,8 @@ const connectLinkedIn = (page: Page) =>
       connectedAt: now,
     });
   });
-const group = (page: Page, name: string) => page.locator(`[data-testid="outreach-group"][data-group="${name}"]`);
+const group = (page: Page, name: string) =>
+  page.locator(`[data-testid="outreach-group"][data-group="${name}"]`);
 
 test('/email: people, groups, samples, send', async ({ page }) => {
   await loadDemo(page);
@@ -70,7 +71,7 @@ test('/email: people, groups, samples, send', async ({ page }) => {
     await expect(page.getByTestId('outreach-letter')).toBeVisible({ timeout: 20_000 });
     if (i === 0) {
       await shot(page, 'e4-sample');
-      for (const c of ['Shorter', 'Less formal']) {
+      for (const c of ['Say Hey instead of Hi', 'Mention that I start in June']) {
         await page.getByTestId('outreach-change-field').fill(c);
         await page.getByTestId('outreach-change-field').press('Enter');
         await expect(page.getByTestId('outreach-change').filter({ hasText: c })).toBeVisible();
@@ -89,7 +90,7 @@ test('/email: people, groups, samples, send', async ({ page }) => {
   await page.getByTestId('outreach-open').first().click();
   await shot(page, 'e5-send');
   await press.click();
-  await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 60_000 });
+  await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 15_000 });
   await shot(page, 'e6-after');
   // the card comes back where it stands
   await page.reload();
@@ -102,11 +103,14 @@ test('/email: a group added says who moved, and Undo puts everyone back', async 
   await page.getByTestId('outreach-choose').click();
   await expect(card(page)).toHaveAttribute('data-step', 'groups');
   const counts = () =>
-    page.getByTestId('outreach-group').evaluateAll((els) =>
-      els.map(
-        (el) => `${el.getAttribute('data-group')} ${el.querySelector('[data-testid="outreach-count"]')?.textContent}`,
-      ),
-    );
+    page
+      .getByTestId('outreach-group')
+      .evaluateAll((els) =>
+        els.map(
+          (el) =>
+            `${el.getAttribute('data-group')} ${el.querySelector('[data-testid="outreach-count"]')?.textContent}`,
+        ),
+      );
   const before = await counts();
   await page.getByTestId('outreach-add-group').click();
   await page.getByTestId('outreach-add-words').fill('Product managers');
@@ -159,6 +163,6 @@ test('/linkedin: who is connected gets a message, the others a request first', a
   await expect(page.getByTestId('outreach-send')).toHaveText(/request/, { timeout: 20_000 });
   await shot(page, 'l5-send');
   await page.getByTestId('outreach-send').click();
-  await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 60_000 });
+  await expect(card(page)).toHaveAttribute('data-step', 'replies', { timeout: 15_000 });
   await shot(page, 'l6-after');
 });

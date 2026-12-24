@@ -266,11 +266,14 @@ function GroupRow({
   };
   return (
     <li
-      className={cx('transition-colors duration-200', (focused || mine) && TINT)}
+      className={cx(
+        'transition-colors duration-200 [--who:212px] @[680px]:[--who:244px]',
+        (focused || mine) && TINT,
+      )}
       data-testid="outreach-group"
       data-group={g.name}
     >
-      <div className="grid min-h-[68px] grid-cols-[1fr_auto] items-center gap-x-5 gap-y-1 px-4 py-3 @[560px]:grid-cols-[212px_1fr_auto]">
+      <div className="grid min-h-[68px] grid-cols-[1fr_auto] items-center gap-x-5 gap-y-1 px-4 py-3 @[560px]:grid-cols-[var(--who)_1fr_auto]">
         <div className="flex min-w-0 items-center gap-3">
           <Faces group={g.id} people={faces} ring={focused || mine ? 'ring-[#faf9f7]' : undefined} />
           <span className="fade-up min-w-0 leading-[1.35]">
@@ -307,7 +310,7 @@ function GroupRow({
               onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && e.preventDefault()}
               onFocus={() => onFocus(true)}
               onBlur={() => onFocus(false)}
-              placeholder={`What do you want from ${/^everyone/i.test(g.name) ? g.name.toLowerCase() : lower(g.name)}?`}
+              placeholder={`What do you want from ${called(g.name)}?`}
               aria-label={`What you want from ${g.name}`}
               data-testid="outreach-say"
             />
@@ -326,7 +329,7 @@ function GroupRow({
         />
       </div>
       {focused && !mine && !text.trim() && (
-        <div className="fade-up flex flex-wrap gap-x-5 gap-y-2 px-4 pb-4 @[560px]:-mt-2 @[560px]:pl-[248px]">
+        <div className="fade-up flex flex-wrap gap-x-5 gap-y-2 px-4 pb-4 @[560px]:-mt-2 @[560px]:pl-[calc(var(--who)+36px)]">
           {ASKS.map((a) => (
             <Act
               key={a}
@@ -357,7 +360,12 @@ function GroupRow({
 }
 
 /** "Partners" reads as "partners" in a sentence; "MBA alumni" and "Harbor Row" keep their capitals. */
-const lower = (name: string) => (/^[A-Z][a-z]+(?: [a-z]+)*$/.test(name) ? name.toLowerCase() : name);
+const called = (name: string) =>
+  /^(not )?connected$|^new group$/i.test(name)
+    ? 'them'
+    : /^[A-Z][a-z]+(?: [a-z]+)*$/.test(name)
+      ? name.toLowerCase()
+      : name;
 
 /** A number that changes with a small lift, so the eye catches which groups grew and which shrank. */
 function Count({ n }: { n: number }) {
@@ -434,7 +442,7 @@ function OwnMessage({ g, batchId, subject }: { g: BatchGroup; batchId: string; s
     });
   };
   return (
-    <div className="fade-up px-4 pb-4 text-[14px] leading-[1.6] @[560px]:pl-[248px]">
+    <div className="fade-up px-4 pb-4 text-[14px] leading-[1.6] @[560px]:pl-[calc(var(--who)+36px)]">
       {subject && (
         <Grow
           value={t.subject}
@@ -512,7 +520,7 @@ function Members({
             <span data-face={p.id} data-list="" className="flex">
               <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />
             </span>
-            <span className="w-[120px] min-w-0 shrink-0 leading-tight @[560px]:w-[156px]">
+            <span className="w-[120px] min-w-0 shrink-0 leading-tight @[560px]:w-[calc(var(--who)-56px)]">
               <span className="block truncate text-[13.5px] font-medium">{p.displayName}</span>
               <span className="block truncate text-[12px] text-ink-3">
                 {p.currentOrganizationRaw ?? p.currentTitle}

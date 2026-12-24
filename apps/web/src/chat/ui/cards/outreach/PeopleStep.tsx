@@ -57,15 +57,21 @@ export function PeopleStep({
   const [picked, setPicked] = useState(() => new Set(start));
   const [all, setAll] = useState(false);
   const last = useRef<string>(undefined);
-  const { rows, asides, locked, noEmail, out } = useMemo(() => {
+  const { rows, checked, asides, locked, noEmail, out } = useMemo(() => {
     const found = new Map<string, ResultRow>();
     for (const r of data.result?.rows ?? []) {
       found.set(r.key, r);
       if (r.personId) found.set(r.personId, r);
     }
     const left = data.people.filter((p) => p.state === 'left_out');
+    // a match is shown only when everyone was checked: beside someone who was not, a made-up 0% would say they are a bad fit
+    const checked = data.people.every((p) => found.has(p.id) || (p.personId && found.has(p.personId)));
     return {
-      rows: data.people.map((p) => rowOf(p, found, channel)),
+      checked,
+      rows: data.people.map((p) => ({
+        ...rowOf(p, found, channel),
+        ...(checked ? {} : { match: 0, checks: [] }),
+      })),
       asides: Object.fromEntries(
         data.people.flatMap((p) =>
           p.reason ? [[p.id, p.reason]] : p.pasted ? [[p.id, p.pasted.email]] : [],
@@ -103,7 +109,7 @@ export function PeopleStep({
       <div className="px-3">
         <ResultsTable
           rows={shown}
-          criteria={data.result?.form.criteria ?? []}
+          criteria={(checked && data.result?.form.criteria) || []}
           unchecked={data.result?.unchecked}
           picked={picked}
           onPick={pick}

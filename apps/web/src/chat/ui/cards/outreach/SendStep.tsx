@@ -60,6 +60,13 @@ export function safeLine(
   };
 }
 
+/** "9 did not send. Connect Gmail first.": the reason once when it is the same for all of them; else each row says its own. */
+function didNotSend(failed: ReadonlyMap<string, string>): string | undefined {
+  if (!failed.size) return undefined;
+  const why = new Set(failed.values());
+  return `${failed.size} did not send.${why.size === 1 ? ` ${[...why][0]}` : ''}`;
+}
+
 export function SendStep({
   view,
   onSent,
@@ -119,12 +126,17 @@ export function SendStep({
   const limit = [...writing.values()].flatMap((w) =>
     w.wrote && !w.wrote.ok ? [w.wrote.error] : w.wrote?.ok && w.wrote.limitText ? [w.wrote.limitText] : [],
   )[0];
+  // the number on the button never changes under the pointer: it waits until everyone's message is written
+  const left = [...writing.values()].filter((w) => w.running);
+  const wrote = left.reduce((n, w) => n + w.done, 0);
+  const toWrite = left.reduce((n, w) => n + w.total, 0);
   const press = async () => {
     const r = await send(batch.id, [...picked], safe.tone === 'warn');
     setChosen(undefined);
     if (!r.error && !r.failed.length && !r.limitText) onSent();
   };
-  const after = job && !job.running ? (job.sent?.error ?? job.sent?.limitText) : undefined;
+  const failed = new Map((!sending && job?.sent?.failed.map((f) => [f.personId, f.error] as const)) || []);
+  const after = !sending ? (job?.sent?.error ?? job?.sent?.limitText ?? didNotSend(failed)) : undefined;
   return (
     <Shell at="send" onStep={sending ? undefined : onStep}>
       <div className="border-t border-line-2 pb-1">
@@ -137,6 +149,7 @@ export function SendStep({
             can={can}
             picked={picked}
             sending={sending}
+            failed={failed}
             onPick={set}
           />
         ))}
@@ -149,10 +162,21 @@ export function SendStep({
             </Button>
           </Foot>
         ) : (
-          <Foot note={after ?? limit ?? safe.note} tone={after || limit ? 'warn' : safe.tone}>
+          <Foot
+            note={
+              left.length ? (
+                <span className="shimmer tabular-nums" role="status">
+                  {toWrite ? `Writing ${wrote} of ${toWrite}` : 'Writing'}
+                </span>
+              ) : (
+                (after ?? limit ?? safe.note)
+              )
+            }
+            tone={!left.length && (after || limit) ? 'warn' : safe.tone}
+          >
             <Button
               variant="primary"
-              disabled={!picked.size || !live}
+              disabled={!picked.size || !live || left.length > 0}
               onClick={() => void press()}
               data-testid="outreach-send"
             >
@@ -172,10 +196,12 @@ function Section({
   can,
   picked,
   sending,
+  failed,
   onPick,
 }: {
   g: BatchGroup;
   view: OutreachView;
+  failed: ReadonlyMap<string, string>;
   job?: Job;
   can: ReadonlySet<string>;
   picked: ReadonlySet<string>;
@@ -224,6 +250,7 @@ function Section({
             can={can.has(p.id)}
             picked={picked.has(p.id)}
             sending={sending}
+            failed={failed.get(p.id)}
             open={open === p.id && !sending}
             onOpen={() => setOpen((o) => (o === p.id ? undefined : p.id))}
             onPick={(v) => onPick([p.id], v)}
@@ -243,6 +270,7 @@ function Row({
   can,
   picked,
   sending,
+  failed,
   open,
   onOpen,
   onPick,
@@ -255,6 +283,8 @@ function Row({
   can: boolean;
   picked: boolean;
   sending: boolean;
+  /** why the last press did not reach them */
+  failed?: string;
   open: boolean;
   onOpen: () => void;
   onPick: (on: boolean) => void;
@@ -264,17 +294,19 @@ function Row({
   const draft = view.drafts.get(p.id);
   const s = view.standing.get(p.id);
   const went = !!s && WENT.has(s);
-  const line = draft
-    ? s === 'needs_line'
-      ? 'Needs a line from you'
-      : draft.channel === 'linkedin' || !draft.subject
-        ? wordsOf(draft).replace(/\s+/g, ' ')
-        : draft.subject
-    : s === 'no_address'
-      ? 'No address found'
-      : s === 'needs_address'
-        ? 'Looking for an address'
-        : (why ?? (writing ? 'Writing' : 'No message yet'));
+  const line = failed
+    ? failed
+    : draft
+      ? s === 'needs_line'
+        ? 'Needs a line from you'
+        : draft.channel === 'linkedin' || !draft.subject
+          ? wordsOf(draft).replace(/\s+/g, ' ')
+          : draft.subject
+      : s === 'no_address'
+        ? 'No address found'
+        : s === 'needs_address'
+          ? 'Looking for an address'
+          : (why ?? (writing ? 'Writing' : 'No message yet'));
   const waits = !draft && !why && (s === 'needs_address' || (writing && s === 'to_write'));
   return (
     <li data-testid="outreach-row" data-standing={s}>
@@ -300,7 +332,7 @@ function Row({
           <span className="fade-up inline-flex items-center gap-1 text-[12.5px] text-ink-3">
             <Check size={13} aria-hidden /> {s === 'requested' ? 'Requested' : 'Sent'}
           </span>
-        ) : s === 'failed' ? (
+        ) : failed || s === 'failed' ? (
           <span className="text-[12.5px] text-warn">Did not send</span>
         ) : null}
         {draft && !went && !sending && (
