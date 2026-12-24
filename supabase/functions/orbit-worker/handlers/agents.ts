@@ -1,4 +1,6 @@
 /** The P4–P5 job kinds, bound to the provider keys and fakes in `config`. */
+import { ACTION_KINDS } from '../../_shared/actionKinds.ts';
+import { settleAction } from '../../_shared/actions.ts';
 import { pollClaudeBatches } from '../../_shared/batchJobs.ts';
 import { type AgentConfig, makeServices } from '../../_shared/services.ts';
 import type { JobHandler } from '../worker.ts';
@@ -17,6 +19,19 @@ export function agentHandlers(config: AgentConfig = { env: {} }): Record<string,
     'enrich.dossier': enrichDossier(config),
     'source.search': sourceSearch(config),
     'send.draft': sendDraftHandler(config),
+    // something a press started behind its answer: done here when the isolate that had it died
+    'action.run': async (job, ctx) => {
+      const id = job.payload.id;
+      if (!job.userId || typeof id !== 'string') throw new Error('action.run needs a user and an id');
+      await ctx.queue.setVt(job.queue, job.msgId, 300);
+      const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
+      const again = await settleAction(s, job.userId, id, ACTION_KINDS);
+      if (again)
+        await ctx.queue.enqueue(
+          { kind: 'action.run', userId: job.userId, payload: { id }, dedupeKey: `action:${id}:again` },
+          { delaySec: again },
+        );
+    },
     'cadence.user': cadenceUser(config),
     'funnel.reply': funnelReplyHandler(config),
     'outcomes.roll': outcomesRollHandler(),

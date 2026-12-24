@@ -1576,6 +1576,7 @@ export const API_ROUTES = [
   '/source/search',
   '/source/add',
   '/source/connect',
+  '/actions/result',
   '/paths/find',
   '/paths/close-to',
   '/intros/ask',

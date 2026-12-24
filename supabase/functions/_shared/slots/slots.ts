@@ -431,13 +431,16 @@ export async function moveChat(
   now: Date,
   actor: 'user' | 'system' = 'system',
 ): Promise<void> {
-  const [c] = await db.sql<{ stage: string }>`
-    select stage from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  if (!c || c.stage === to) return;
+  // the move and its history line, in one statement; nothing when the chat is there already
   await db.sql`
-    update orbit.chats set stage = ${to}, stage_entered_at = ${now}::timestamptz
-     where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
-  await db.sql`
+    with was as (
+      select id, stage from orbit.chats
+       where id = ${chatId}::uuid and user_id = ${userId}::uuid and stage <> ${to} for update),
+    moved as (
+      update orbit.chats c set stage = ${to}, stage_entered_at = ${now}::timestamptz
+        from was where c.id = was.id
+      returning c.id, was.stage as was)
     insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    values (${userId}::uuid, ${chatId}::uuid, ${c.stage}, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz)`;
+    select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz
+      from moved`;
 }

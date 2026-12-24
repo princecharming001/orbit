@@ -5,8 +5,11 @@
  * Gmail is a fake answered by URL; nothing here reaches the network.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ACTION_KINDS } from '../../functions/_shared/actionKinds.ts';
+import { STALE_MS, settleAction } from '../../functions/_shared/actions.ts';
 import { approveAndSend, BEHIND_JOB_SEC, sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
+import { connectSourced } from '../../functions/_shared/sourcing/connect.ts';
 import {
   addPerson,
   agentConfig,
@@ -15,6 +18,7 @@ import {
   jsonRes,
   type NetCall,
   signedInUser,
+  UNIPILE,
 } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
@@ -174,5 +178,194 @@ describe('POST /drafts/approve with background', () => {
     expect(sends(g.net)).toHaveLength(0);
     const cancelled = await call<{ draft: { status: string } }>('/drafts/cancel', token, { draftId: id });
     expect(cancelled.body.draft.status).toBe('cancelled');
+  });
+});
+
+/** A net whose LinkedIn answers wait until `open()`. */
+function slowLinkedIn(answer: (c: NetCall) => Response = () => jsonRes(201, { invitation_id: 'inv-1' })) {
+  let open: () => void = () => {};
+  const gate = new Promise<void>((ok) => {
+    open = ok;
+  });
+  const net = fakeNet((c: NetCall) => (c.url.startsWith(UNIPILE) ? gate.then(() => answer(c)) : undefined));
+  return { net, open: () => open() };
+}
+const UNIPILE_ENV = { unipileKey: 'unipile-placeholder', unipileBase: UNIPILE };
+const invites = (net: ReturnType<typeof fakeNet>) =>
+  net.calls.filter((c) => c.url.endsWith('/api/v1/users/invite'));
+
+async function linkedinStudent() {
+  const u = await signedInUser(t);
+  await t.db.sql`
+    insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+    values (${u.userId}::uuid, 'linkedin', ${`acc-${u.userId.slice(0, 8)}`}, 'active')`;
+  const slug = `cara-${u.userId.slice(0, 8)}`;
+  const personId = await addPerson(t, u.userId, {
+    name: 'Cara Connect',
+    linkedinUrl: `https://www.linkedin.com/in/${slug}`,
+    memberId: `ACo${u.userId.slice(0, 8)}`,
+  });
+  return { ...u, personId };
+}
+const markersOf = (userId: string) =>
+  t.db.sql<{ status: string }>`select status from orbit.linkedin_connects where user_id = ${userId}::uuid`;
+const noticesOf = (userId: string) =>
+  t.db.sql<{ title: string; body: string; link: string }>`
+    select title, body, link from orbit.notifications where user_id = ${userId}::uuid`;
+const actionJobs = (id: string) =>
+  t.db.sql`select 1 from pgmq.q_orbit_cadence where message->'payload'->>'id' = ${id}`;
+
+type Pending = { pending?: boolean; jobId?: string; sent?: boolean; code?: string; ok?: boolean };
+type Result = { status: string; result?: Record<string, unknown>; error?: { code: string } };
+
+describe('POST /source/connect with background', () => {
+  it('answers before LinkedIn does, sends one request behind it, and /actions/result says it went', async () => {
+    const li = slowLinkedIn();
+    const rt = runtime();
+    const call = api(t, li.net, { env: UNIPILE_ENV, waitUntil: rt.waitUntil });
+    const { userId, token, personId } = await linkedinStudent();
+    const r = await call<Pending>('/source/connect', token, { personId, background: true });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ sent: false, pending: true });
+    expect(await markersOf(userId)).toEqual([{ status: 'sending' }]);
+    expect(await actionJobs(r.body.jobId!)).toHaveLength(1);
+    // a second press while it goes asks LinkedIn nothing
+    const twice = await call<Pending>('/source/connect', token, { personId, background: true });
+    expect(twice.body.pending).toBeUndefined();
+    expect(twice.body.sent).toBe(false);
+    const ask = () => call<Result>('/actions/result', token, { jobId: r.body.jobId });
+    expect((await ask()).body).toEqual({ status: 'pending' });
+    li.open();
+    await rt.settled();
+    expect((await ask()).body).toMatchObject({ status: 'done', result: { sent: true } });
+    expect(await markersOf(userId)).toEqual([{ status: 'sent' }]);
+    // the job that stood by does nothing more, and there is nothing to tell
+    const s = makeServices(agentConfig(li.net, UNIPILE_ENV), { db: t.db });
+    expect(await settleAction(s, userId, r.body.jobId!, ACTION_KINDS)).toBeUndefined();
+    expect(invites(li.net)).toHaveLength(1);
+    expect(await noticesOf(userId)).toEqual([]);
+    // somebody else's id is not theirs to read
+    const other = await signedInUser(t);
+    expect((await call('/actions/result', other.token, { jobId: r.body.jobId })).status).toBe(404);
+  });
+
+  it('what Orbit refuses by itself comes back at once, with no job', async () => {
+    const li = slowLinkedIn();
+    const call = api(t, li.net, { env: UNIPILE_ENV, waitUntil: runtime().waitUntil });
+    const { userId, token, personId } = await linkedinStudent();
+    await t.db.sql`update orbit.people set do_not_contact = true where id = ${personId}::uuid`;
+    const r = await call<Pending>('/source/connect', token, { personId, background: true });
+    expect(r.body.sent).toBe(false);
+    expect(r.body.code).toBe('do_not_contact');
+    expect(r.body.pending).toBeUndefined();
+    expect(await markersOf(userId)).toEqual([]);
+    expect(li.net.calls).toHaveLength(0);
+  });
+
+  it('an isolate that died before asking LinkedIn leaves it to the job, which sends it once', async () => {
+    const li = slowLinkedIn();
+    li.open();
+    const { userId, personId } = await linkedinStudent();
+    const s = makeServices(agentConfig(li.net, UNIPILE_ENV), { db: t.db });
+    const r = await connectSourced({ ...s, fetch: li.net.fetch }, userId, { personId }, () => {});
+    expect(r.pending).toBe(true);
+    // the work was handed over and never ran: put the row back to where it stood when the isolate died
+    await new Promise((ok) => setTimeout(ok, 50));
+    await t.db.sql`
+      update orbit.research_cache set response = response - 'result' - 'startedAt' || '{"status":"pending"}'::jsonb
+       where key = ${`action:${r.jobId}`}`;
+    await t.db.sql`
+      update orbit.linkedin_connects set status = 'sending', invitation_id = null where user_id = ${userId}::uuid`;
+    const before = invites(li.net).length;
+    expect(await settleAction(s, userId, r.jobId!, ACTION_KINDS)).toBeUndefined();
+    expect(invites(li.net).length - before).toBe(1);
+    expect(await markersOf(userId)).toEqual([{ status: 'sent' }]);
+    await settleAction(s, userId, r.jobId!, ACTION_KINDS);
+    expect(invites(li.net).length - before).toBe(1);
+  });
+
+  it('one that died in the middle is never sent a second time: the student is told to look', async () => {
+    const li = slowLinkedIn();
+    const { userId, personId } = await linkedinStudent();
+    const s = makeServices(agentConfig(li.net, UNIPILE_ENV), { db: t.db });
+    const r = await connectSourced(s, userId, { personId }, () => {});
+    await expect.poll(() => invites(li.net).length).toBe(1);
+    // still inside its time: the job looks again later and does nothing now
+    expect(await settleAction(s, userId, r.jobId!, ACTION_KINDS)).toBeGreaterThan(0);
+    const later = makeServices(agentConfig(li.net, UNIPILE_ENV), {
+      db: t.db,
+      now: () => new Date(Date.now() + STALE_MS + 60_000),
+    });
+    expect(await settleAction(later, userId, r.jobId!, ACTION_KINDS)).toBeUndefined();
+    expect(invites(li.net)).toHaveLength(1);
+    // the marker stays, so a later click asks LinkedIn nothing either
+    expect(await markersOf(userId)).toEqual([{ status: 'sending' }]);
+    const told = await noticesOf(userId);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({
+      title: 'Check your request to Cara Connect on LinkedIn',
+      link: `/people/${personId}`,
+    });
+    li.open();
+  });
+
+  it('a failure nobody collected becomes one notice; one a tab collected does not', async () => {
+    for (const collected of [false, true]) {
+      const li = slowLinkedIn(() => jsonRes(422, { type: 'errors/cannot_resend_yet' }));
+      li.open();
+      const rt = runtime();
+      const call = api(t, li.net, { env: UNIPILE_ENV, waitUntil: rt.waitUntil });
+      const { userId, token, personId } = await linkedinStudent();
+      const r = await call<Pending>('/source/connect', token, { personId, background: true });
+      await rt.settled();
+      if (collected) {
+        const got = await call<Result>('/actions/result', token, { jobId: r.body.jobId });
+        expect(got.body).toMatchObject({ status: 'done', result: { sent: false } });
+      }
+      const s = makeServices(agentConfig(li.net, UNIPILE_ENV), { db: t.db });
+      await settleAction(s, userId, r.body.jobId!, ACTION_KINDS);
+      await settleAction(s, userId, r.body.jobId!, ACTION_KINDS);
+      expect(await noticesOf(userId)).toHaveLength(collected ? 0 : 1);
+    }
+  });
+});
+
+describe('the other slow presses with background', () => {
+  it('/source/search answers at once with the id its people are stored under', async () => {
+    const rt = runtime();
+    const call = api(t, fakeNet(), { env: {}, waitUntil: rt.waitUntil });
+    const { token } = await signedInUser(t);
+    const r = await call<Pending & { batchId: string; results: unknown[] }>('/source/search', token, {
+      purpose: 'advice',
+      query: 'product managers',
+      background: true,
+    });
+    expect(r.body).toMatchObject({ pending: true, results: [], batchId: r.body.jobId });
+    await rt.settled();
+    const got = await call<Result>('/actions/result', token, { jobId: r.body.jobId });
+    expect(got.body).toMatchObject({ status: 'done', result: { batchId: r.body.jobId } });
+  });
+
+  it('/warmups/go says at once why there is none when Orbit knows, and else starts it behind', async () => {
+    const rt = runtime();
+    const li = slowLinkedIn((c) =>
+      c.url.includes('/posts') ? jsonRes(200, { object: 'PostList', items: [] }) : jsonRes(404, {}),
+    );
+    const call = api(t, li.net, { env: UNIPILE_ENV, waitUntil: rt.waitUntil });
+    const { token, personId } = await linkedinStudent();
+    const none = await signedInUser(t);
+    const alone = await addPerson(t, none.userId, { name: 'Nora None' });
+    const no = await call<Pending>('/warmups/go', none.token, { personId: alone, background: true });
+    expect(no.body.ok).toBe(false);
+    expect(no.body.pending).toBeUndefined();
+    const r = await call<Pending>('/warmups/go', token, { personId, background: true });
+    // with the switch off in core there is nothing to start, and that is said at once
+    if (r.body.ok) {
+      expect(r.body).toMatchObject({ ok: true, pending: true });
+      li.open();
+      await rt.settled();
+      const got = await call<Result>('/actions/result', token, { jobId: r.body.jobId });
+      expect(got.body).toMatchObject({ status: 'done', result: { ok: true } });
+    } else expect(r.body.pending).toBeUndefined();
   });
 });
