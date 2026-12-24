@@ -21,7 +21,7 @@ import {
 } from '../engine/pickTime';
 import { cancelSend, isScheduled, reschedule, sendNow, waitsForYou } from '../engine/queue';
 import { canPlanSend } from '../engine/scheduledSends';
-import { orbitSendsEmail } from '../engine/send';
+import { orbitSendsEmail, sendAbout } from '../engine/send';
 import { useSession } from '../state/session';
 import { Button, cx, useToast } from '../ui';
 
@@ -383,9 +383,11 @@ export function DraftScheduledLine({ draft, className }: { draft: OutboundMessag
   const toast = useToast();
   if (!user || !draft.sendAt) return null;
   const cancel = async () => {
-    const ok = await cancelSend(user, draft);
+    const ok = await cancelSend(user, draft, { background: true });
     toast.push(
-      ok ? { text: 'Not scheduled. It is a draft again.' } : { text: 'Too late, it already went out.' },
+      ok
+        ? { text: 'Not scheduled. It is a draft again.', about: sendAbout(draft.id) }
+        : { text: 'Too late, it already went out.' },
     );
   };
   if (waitsForYou(draft))

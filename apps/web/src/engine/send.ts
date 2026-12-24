@@ -90,6 +90,8 @@ import {
 import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
 import { newsSoon } from './newsSoon';
+import { whenWords } from './pickTime';
+import { type ConnectPress, finishPressed, keepPressed } from './pressed';
 import { nextSlotAfter } from './sendSpread';
 import { evaluateTrigger, recordAlreadyDone } from './stages';
 import { personZone } from './timezone';
@@ -921,12 +923,9 @@ function carryApproval(user: User, a: Approving): Promise<void> {
  * not sent it again since. An Undo that came too late, or never reached the server, is said: it is the one thing here
  * that must not be silent.
  */
-async function stopOnServer(
-  user: User,
-  a: Pick<Approving, 'id' | 'userId' | 'serverId' | 'who' | 'personId'>,
-  last: () => boolean = () => true,
-): Promise<void> {
+async function stopOnServer(user: User, a: Approving, last: () => boolean = () => true): Promise<void> {
   const sync = await import('./serverSync');
+  const what = a.channel === 'linkedin' ? 'message' : 'email';
   for (let i = 0; ; i++) {
     const r = await callApi('/drafts/cancel', { draftId: a.serverId });
     if (r.ok) {
@@ -934,6 +933,8 @@ async function stopOnServer(
         await forgetApproving(a);
         await sync.keepServerDraft(r.value.draft, user.id);
       }
+      // a pull that read it before this may still be on its way down
+      newsSoon();
       await audit(user.id, 'message.undone', { objectTable: 'outbound', objectId: a.id });
       return;
     }
@@ -944,38 +945,67 @@ async function stopOnServer(
       continue;
     }
     const late = r.code === 'too_late';
-    // not reached: it is asked again at the next start (resumeApprovals)
     if (late && last()) await forgetApproving(a);
-    lateNotice({
-      text: late
-        ? `Too late, your email to ${a.who} already went out.`
-        : `Orbit could not reach its server to stop your email to ${a.who}. Check your Gmail Sent folder.`,
-      tone: 'bad',
-      about: sendAbout(a.id),
-    });
+    // not reached: it stays kept, and is asked again while Orbit is open and at the next start (resumeApprovals)
+    if (!late && last()) {
+      await keepApproving({ ...a, told: true });
+      setTimeout(() => void stopAgain(user, a), STOP_AGAIN_MS);
+    }
+    if (late || !a.told)
+      lateNotice({
+        text: late
+          ? `Too late, your ${what} to ${a.who} already went out.`
+          : a.goesAt && Date.parse(a.goesAt) > Date.now()
+            ? `Orbit could not reach its server to stop your ${what} to ${a.who}. It keeps trying. Until it gets through, the ${what} still goes ${whenWords(new Date(a.goesAt))}.`
+            : `Orbit could not reach its server to stop your ${what} to ${a.who}. Check your ${a.channel === 'linkedin' ? 'LinkedIn messages' : 'Gmail Sent folder'}.`,
+        tone: 'bad',
+        about: sendAbout(a.id),
+      });
     void sync.pullNow(user.id).catch(() => undefined);
     return;
   }
 }
 
 /**
- * At the app's start: emails whose approval was still on its way when Orbit closed. One pressed a moment ago (or
- * scheduled for a time still ahead) is finished; an older one is never sent late on its own, it is stopped on the
- * server and is a draft again with the reason. An Undo that never got through is carried out.
+ * A message taken back and then sent again with an answer the press waits for: the stop still on its way is over first,
+ * and one that never got through is let go once the new approval has, so it cannot stop the new one later.
+ */
+const stopFirst = (id: string) => approvalJobs.get(id)?.done.catch(() => undefined);
+async function stopNoMore(userId: string, id: string): Promise<void> {
+  const kept = (await keptApprovals(userId)).find((k) => k.id === id);
+  if (kept?.step === 'cancel') await forgetApproving(kept);
+}
+
+/** Between tries at a server that could not be reached to stop a message. */
+const STOP_AGAIN_MS = 30_000;
+async function stopAgain(user: User, a: Approving): Promise<void> {
+  if (approvalJobs.has(a.id) || !isServerUser(user.id)) return;
+  const kept = (await keptApprovals(user.id)).find((k) => k.id === a.id);
+  // not when it was sent again or stopped since
+  if (kept?.step === 'cancel' && kept.at === a.at) await carryApproval(user, kept);
+}
+
+/**
+ * At the app's start: messages whose approval, or whose Cancel, was still on its way when Orbit closed. An email sent
+ * a moment ago (or scheduled for a time still ahead) is finished; an older one is never sent late on its own, it is
+ * stopped on the server and is a draft again with the reason. A Cancel or Undo that never got through is carried out.
  */
 export async function resumeApprovals(user: User, now = new Date()): Promise<void> {
   if (!isServerUser(user.id)) return;
   const kept = await keptApprovals(user.id);
   if (!kept.length) return;
   const sync = await import('./serverSync');
+  const mine = async (a: Approving) =>
+    !approvalJobs.has(a.id) && !(await heldElsewhere(a.id).catch(() => false));
+  // one taken back is told to the server before anything else: its time may be moments away, and asking twice is safe
+  for (const a of kept)
+    if (a.step === 'cancel' && (await mine(a))) void carryApproval(user, { ...a, told: undefined });
+  const sends = kept.filter((a) => a.step === 'approve');
+  if (!sends.length) return;
   // what the server already knows comes first: one that went is recorded as sent, not asked about
   await sync.pullNow(user.id).catch(() => undefined);
-  for (const a of kept) {
-    if (approvalJobs.has(a.id) || (await heldElsewhere(a.id).catch(() => false))) continue;
-    if (a.step === 'cancel') {
-      void carryApproval(user, a);
-      continue;
-    }
+  for (const a of sends) {
+    if (!(await mine(a))) continue;
     const row = await db.outbound.get(a.id);
     if (row?.status !== 'approved') {
       await forgetApproving(a);
@@ -1111,7 +1141,11 @@ async function sendLinkedInOnServer(
     if (!claimed) return { ok: false, error: alreadyText((await db.outbound.get(msg.id))?.status) };
   }
   if (!background) return toServer();
-  void toServer()
+  // a connection request is kept until the server has answered, and asked again for this same draft at the next start
+  // when the page goes away first (connectRequest.ts finishConnect). A message to someone they can already write to
+  // is not: LinkedIn cannot say whether the first one went
+  const press = background.request ? await keepRequest() : undefined;
+  void (press ? finishPressed(press, toServer) : toServer())
     .catch(async (e: unknown): Promise<ApproveResult> => {
       await back();
       const m = e instanceof Error ? e.message : '';
@@ -1165,6 +1199,25 @@ async function sendLinkedInOnServer(
     });
   return { ok: true, status: 'sent', ...(background.request ? { request: true } : {}) };
 
+  async function keepRequest(): Promise<ConnectPress> {
+    const { followUpFor } = await import('./afterAccept');
+    const follow = await followUpFor(msg.personId).catch(() => undefined);
+    const p: ConnectPress = {
+      kind: 'connect',
+      id: msg.id,
+      userId: user.id,
+      at: now.toISOString(),
+      who: background!.who,
+      personId: msg.personId,
+      note: body,
+      followUp: follow?.noteDraftId === msg.id ? follow.text : '',
+      draftWas: true,
+      ...(background!.askOnNoteLimit ? { askOnNoteLimit: true } : {}),
+    };
+    await keepPressed(p);
+    return p;
+  }
+
   async function toServer(): Promise<ApproveResult> {
     if (background?.checkLink) {
       const way = await linkedInSendWay(user, await db.people.get(msg.personId), msg.id, { now: true });
@@ -1180,6 +1233,7 @@ async function sendLinkedInOnServer(
       await sync.pushOutbox().catch(() => undefined);
     } else await sync.flushQueue().catch(() => undefined);
     const personId = sync.serverIdOf(msg.personId);
+    await stopFirst(msg.id);
     const r = await callApi('/drafts/approve', {
       draftId: serverId,
       body,
@@ -1200,6 +1254,7 @@ async function sendLinkedInOnServer(
             : r.message;
       return { ok: false, error, ...(block ? { linkedin: block } : {}) };
     }
+    await stopNoMore(user.id, msg.id);
     const d = r.value.draft;
     if (!mine) await sync.keepServerDraft(d, user.id);
     await audit(user.id, 'message.approved', {
@@ -1660,6 +1715,7 @@ export async function approveAndSend(
           now,
         );
       }
+      await stopFirst(msg.id);
       const viaServer = await approveOnServer(
         user,
         msg,
@@ -1673,6 +1729,7 @@ export async function approveAndSend(
         !!opts.pickedTime,
         !!opts.pastSafe,
       );
+      if (viaServer?.ok) await stopNoMore(user.id, msg.id);
       if (viaServer) return viaServer;
     }
   }
@@ -1882,7 +1939,10 @@ export function withoutNote(body: string, note: string | undefined): string {
 export async function undoQueued(
   user: User,
   messageId: string,
-  /** `background`: the page's Undo, inside the window: the draft is back at once and the server is told behind it */
+  /**
+   * `background`: the page's Undo or Cancel before its time: the draft is back at once and the server is told behind
+   * it, again at the next start when the page goes away first
+   */
   opts: { background?: boolean } = {},
 ): Promise<boolean> {
   // approved on the server (plan 29 §B2.1): the server stops it, and the student can approve it again
@@ -1894,7 +1954,7 @@ export async function undoQueued(
     const job = approvalJobs.get(messageId);
     const onItsWay = !!job && !job.landed && !job.undone;
     const inWindow = !!held.sendAt && Date.parse(held.sendAt) - Date.now() > 1500;
-    if (held.channel === 'gmail' && (onItsWay || (opts.background && inWindow))) {
+    if (onItsWay || (opts.background && inWindow)) {
       const kept = (await keptApprovals(user.id)).find((a) => a.id === messageId);
       const person = await db.people.get(held.personId);
       const stop: Approving = {
@@ -1910,6 +1970,8 @@ export async function undoQueued(
         was: { status: 'draft' },
         ...kept,
         step: 'cancel',
+        channel: held.channel,
+        ...(onItsWay || !held.sendAt ? {} : { goesAt: held.sendAt }),
       };
       if (onItsWay) job.undone = true;
       await keepApproving(stop);
@@ -1919,6 +1981,8 @@ export async function undoQueued(
         sendAt: undefined,
         approvedAt: undefined,
         pickedTime: undefined,
+        // a follow-up waiting for its time after the accept: a ready message again, for the student's tap
+        ...(sendsAfterAccept(held) ? { error: DRAFT_ACCEPTED } : {}),
       });
       if (!back && !onItsWay) {
         await forgetApproving(stop);

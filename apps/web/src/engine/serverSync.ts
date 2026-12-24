@@ -36,6 +36,7 @@ import {
   linkedInProfileUrl,
   normalizeCompany,
   noteToRow,
+  PACING_ENABLED,
   stageEventToRow,
 } from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
@@ -55,7 +56,7 @@ import {
 import { afterOpen } from '../lib/afterOpen';
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activityLog';
-import { staysAsPressed } from './approving';
+import { heldAsPressed } from './approving';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { type LiveChannel, openLiveChannel } from './liveChannel';
 import { linkedInImageExpired } from './photos';
@@ -501,6 +502,7 @@ export async function writeFromServer(
     for (const r of ready) if (isRetiredTieKind(r.type ?? r.kind)) gone.push(String(r.id));
     ready = ready.filter((r) => !isRetiredTieKind(r.type ?? r.kind));
   }
+  const held = table === 'drafts' && ready.length ? await heldAsPressed(userId) : undefined;
   const tables = [t, ...(table === 'tie_scores' ? [db.people] : [])];
   await db.transaction('rw', tables, async (tx) => {
     serverTx.add(tx);
@@ -533,9 +535,21 @@ export async function writeFromServer(
         const old = had[i];
         if (!old) return r;
         // sent or taken back here a moment ago, and the server had not heard when it answered
-        if (staysAsPressed(String(r.id), r.status)) return old;
+        if (held?.(String(r.id), r)) return old;
         // a message the student wrote here: this browser's row is the one they see, the server holds a copy to send
         if (serverIdOf(String(r.id)) !== r.id) return ownDraftAfterServer(old, r);
+        // the student stopped it themselves (Cancel, Undo): their draft again here, as the page said, and the server
+        // takes it when they send it again
+        if (
+          !PACING_ENABLED &&
+          r.status === 'cancelled' &&
+          (!r.cancelReason || r.cancelReason === 'user') &&
+          (old.status === 'draft' || old.status === 'approved')
+        ) {
+          // with the words as they are here, which may have changed since
+          const { sendAt: _s, approvedAt: _a, pickedTime: _p, error: _e, ...mine } = old;
+          return { ...mine, status: 'draft' };
+        }
         return old.attachments ? { ...r, attachments: old.attachments } : r;
       });
     }
@@ -1181,6 +1195,16 @@ export function stuckRetryDelay(attempts: number): number {
   return Math.min(STUCK_RETRY_MS * 2 ** Math.max(0, attempts - MAX_ATTEMPTS), STUCK_RETRY_MAX_MS);
 }
 
+/**
+ * A message taken back (Cancel, Undo) is a draft here, while the server keeps it as stopped, or as waiting until it has
+ * heard, and takes no edits to it. Its words stay in this browser and go up with the approval when it is sent again.
+ */
+async function stoppedDraft(entry: OutboxRow, e: { code: string; message: string }): Promise<boolean> {
+  if (entry.table !== 'drafts' || e.code !== 'conflict') return false;
+  if (!/already (cancelled|approved|scheduled)/.test(e.message)) return false;
+  return (await db.outbound.get(entry.id))?.status === 'draft';
+}
+
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
 const QUIET_TABLES = new Set(['draft_edits']);
 
@@ -1428,7 +1452,9 @@ export function pushOutbox(opts: { stuck?: boolean; only?: string[] } = {}): Pro
       } else if (res?.error && PERMANENT.has(res.error.code)) {
         // already gone on the server, or bookkeeping: nothing of the student's is lost
         const nothingLost =
-          (entry.op === 'delete' && res.error.code === 'not_found') || QUIET_TABLES.has(entry.table);
+          (entry.op === 'delete' && res.error.code === 'not_found') ||
+          QUIET_TABLES.has(entry.table) ||
+          (await stoppedDraft(entry, res.error));
         if (nothingLost) {
           dropped++;
           if (same) await db.outbox.delete(entry.key);

@@ -22,6 +22,7 @@ import {
   type User,
 } from '@orbit/core';
 import { db } from '../db/schema';
+import { isServerUser } from '../integrations/orbitApi';
 import { defaultFollowUp, followUpFor, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { composeDraft, moveDraftToChannel } from './drafts';
@@ -34,6 +35,7 @@ import {
   NOTE_LIMIT_TEXT,
   requestTrouble,
 } from './linkedinSendWords';
+import { type ConnectPress, finishPressed, keepPressed } from './pressed';
 import { approveAndSend, UNDO_WINDOW_MS } from './send';
 import { orbitRunsWarmUp } from './warmupAuto';
 
@@ -263,7 +265,22 @@ async function sendPrepared(
     return { kind: 'sent', text: r.text };
   }
 
-  const r = await approveAndSend(user, draftId, note);
+  const send = () => approveAndSend(user, draftId, note);
+  const press: ConnectPress = {
+    kind: 'connect',
+    id: draftId,
+    userId: user.id,
+    at: new Date().toISOString(),
+    who: first,
+    personId,
+    note,
+    followUp: follow,
+    draftWas: true,
+    askOnNoteLimit: true,
+  };
+  // an account's request is kept until the server has answered, for a page that goes away in the middle
+  if (isServerUser(user.id)) await keepPressed(press);
+  const r = isServerUser(user.id) ? await finishPressed(press, send) : await send();
   if (!r.ok) {
     const trouble = requestTrouble(r.error);
     if (trouble === 'already_invited') return refuse(ALREADY_INVITED_TEXT);

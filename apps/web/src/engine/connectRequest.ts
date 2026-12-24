@@ -22,6 +22,8 @@
  */
 import type { LinkedInFacts, OutboundMessage, Person, User } from '@orbit/core';
 import {
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
   fitNote,
   joinNoteAndFollowUp,
   LINKEDIN_NOTE_TARGET,
@@ -33,13 +35,15 @@ import {
 import { audit } from '../db/repo';
 import { db } from '../db/schema';
 import { callBehind } from '../integrations/behind';
-import { callApi, isServerUser } from '../integrations/orbitApi';
-import { defaultFollowUp, saveFollowUp, writeFollowUp } from './afterAccept';
+import { isServerUser } from '../integrations/orbitApi';
+import { defaultFollowUp, keepFollowUpAfterRequest, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
 import { connectionNoteDraft } from './brief';
+import { lateNotice } from './lateNotice';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
 import { linkedinFactsFor } from './linkedinReach';
 import { blockForStatus, LINKEDIN_BLOCKS, type LinkedInFix, requestTrouble } from './linkedinSendWords';
+import { type ConnectPress, finishPressed, forgetPressed, keepPressed } from './pressed';
 import { approveAndSend, checkSendAllowed } from './send';
 import { addSourced, connectSourced } from './sourcing';
 
@@ -291,13 +295,20 @@ export function sentWords(first: string, followUp: boolean, noteLost = false): s
 }
 
 /** A LinkedIn draft of the student's own, to this person, holding `body` (the note, or the follow-up to keep). */
-async function ownDraft(user: User, person: Person, body: string, kind: OutboundMessage['kind']) {
+async function ownDraft(
+  user: User,
+  person: Person,
+  body: string,
+  kind: OutboundMessage['kind'],
+  /** the press's own id for it: asked again, it is this same draft */
+  id = newId('out'),
+) {
   const chat = (await db.chats.where('personId').equals(person.id).toArray())
     .filter((c) => !c.archivedAt && c.stage !== 'archived')
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const now = new Date().toISOString();
   const msg: OutboundMessage = {
-    id: newId('out'),
+    id,
     userId: user.id,
     personId: person.id,
     chatId: chat?.id,
@@ -311,7 +322,7 @@ async function ownDraft(user: User, person: Person, body: string, kind: Outbound
     draftedAt: now,
     createdAt: now,
   };
-  await db.outbound.add(msg);
+  await db.outbound.put(msg);
   return msg;
 }
 
@@ -383,6 +394,8 @@ async function withoutNote(
   followUp: string,
   now: Date,
   draft?: OutboundMessage,
+  /** the id for the follow-up's draft when there is none yet */
+  id?: string,
 ): Promise<{ ok: true; sent: boolean } | { ok: false; error: string }> {
   if (!followUp) {
     if (draft) await dropDraft(draft.id);
@@ -393,7 +406,7 @@ async function withoutNote(
     // the note did not go: the draft holds the follow-up now, and nothing else is kept for later
     await saveFollowUp(person.id, '', keep.id).catch(() => undefined);
     await db.outbound.update(keep.id, { bodyDraft: followUp, bodyFinal: undefined, kind: 'bump' });
-  } else keep = await ownDraft(user, person, followUp, 'bump');
+  } else keep = await ownDraft(user, person, followUp, 'bump', id);
   const r = await sendRequestWithoutNote(user, keep.id, followUp, now, { alone: true });
   if (!r.ok) {
     await dropDraft(keep.id);
@@ -449,7 +462,36 @@ export async function sendConnectRequest(
   const followUp = words.followUp.trim();
   const outOfNotes = await noteLimitKnown(user.id, now);
   const note = outOfNotes ? '' : fitConnectNote(words.note);
+  const run = (id: string, press?: ConnectPress) =>
+    connectPressed(user, who, { note, followUp, noteWritten: !!words.note.trim() }, id, now, press);
+  const id = newId('out');
+  // someone found by a search with nothing to say is one call the server finishes without the page; a request from
+  // this browser's own LinkedIn is never asked for again, since only a server can say whether the first one went
+  if (!isServerUser(user.id) || ('recommendationId' in who && !note && !followUp)) return run(id);
+  const person = await personOf(user, who);
+  const press: ConnectPress = {
+    kind: 'connect',
+    id,
+    userId: user.id,
+    at: now.toISOString(),
+    who: person ? firstOf(person) : 'them',
+    ...('personId' in who ? { personId: who.personId } : {}),
+    note,
+    followUp,
+  };
+  await keepPressed(press);
+  return finishPressed(press, () => run(id, press));
+}
 
+async function connectPressed(
+  user: User,
+  who: ConnectWho,
+  words: { note: string; followUp: string; noteWritten: boolean },
+  id: string,
+  now: Date,
+  press?: ConnectPress,
+): Promise<ConnectResult> {
+  const { note, followUp } = words;
   // a search row: saved first. With nothing to say, the server saves them and sends the request in one call.
   let personId: string;
   if ('recommendationId' in who) {
@@ -475,7 +517,22 @@ export async function sendConnectRequest(
     const saved = await addSourced(user, [who.recommendationId]);
     if (!saved.ok) return { ok: false, error: saved.message };
     personId = saved.people[0]!.id;
+    // from here on there is someone to ask for
+    if (press) await keepPressed({ ...press, personId });
   } else personId = who.personId;
+  return askConnect(user, personId, id, words, now);
+}
+
+/** The request itself, to someone in People, its words on the one draft `id`. */
+async function askConnect(
+  user: User,
+  personId: string,
+  id: string,
+  words: { note: string; followUp: string; noteWritten: boolean },
+  now: Date,
+): Promise<ConnectResult> {
+  const { note, followUp } = words;
+  const outOfNotes = !note && words.noteWritten;
 
   const person = await db.people.get(personId);
   if (!person) return { ok: false, error: 'Person not found' };
@@ -484,7 +541,7 @@ export async function sendConnectRequest(
   if (state.block) return { ok: false, personId, error: state.block.text };
 
   if (!note) {
-    const r = await withoutNote(user, person, followUp, now);
+    const r = await withoutNote(user, person, followUp, now, undefined, id);
     if (!r.ok) return { ok: false, personId, error: r.error };
     return {
       ok: true,
@@ -492,15 +549,27 @@ export async function sendConnectRequest(
       sent: r.sent,
       requested: true,
       noteWent: false,
-      text: r.sent
-        ? sentWords(first, !!followUp, outOfNotes && !!words.note.trim())
-        : `Your request to ${first} is still waiting.`,
+      text: r.sent ? sentWords(first, !!followUp, outOfNotes) : `Your request to ${first} is still waiting.`,
     };
   }
 
   // the note goes as the request; the follow-up is kept with it, and the same press approves it for after the accept
-  const draft = await ownDraft(user, person, note, 'outreach');
+  const draft = await ownDraft(user, person, note, 'outreach', id);
   if (followUp) await saveFollowUp(personId, followUp, draft.id);
+  return sendNoteDraft(user, person, draft, note, followUp, now);
+}
+
+/** The note's draft sent as the request, and what follows when LinkedIn takes no more notes this month. */
+async function sendNoteDraft(
+  user: User,
+  person: Person,
+  draft: OutboundMessage,
+  note: string,
+  followUp: string,
+  now: Date,
+): Promise<ConnectResult> {
+  const personId = person.id;
+  const first = firstOf(person);
   const r = await approveAndSend(user, draft.id, note, undefined, now, { undoWindowMs: 0 });
   if (r.ok) {
     return {
@@ -514,30 +583,147 @@ export async function sendConnectRequest(
   }
   // LinkedIn refused the note for its limit (remembered by the send): once more with no note, the follow-up kept
   const failed = (await db.outbound.get(draft.id)) ?? draft;
-  if (requestTrouble(r.error) === 'note_limit' || requestTrouble(failed.error) === 'note_limit') {
-    // the note they were never shown leads the kept message, joined with the follow-up as one (core
-    // joinNoteAndFollowUp), so the first thing they read still says who the student is and why them
-    const again = await withoutNote(
-      user,
-      person,
-      followUp ? joinNoteAndFollowUp(note, followUp) : '',
-      now,
-      failed,
-    );
-    if (!again.ok) return { ok: false, personId, error: again.error };
-    return {
-      ok: true,
-      personId,
-      sent: again.sent,
-      requested: true,
-      noteWent: false,
-      fellBack: true,
-      text: sentWords(first, !!followUp, true),
-    };
-  }
+  if (requestTrouble(r.error) === 'note_limit' || requestTrouble(failed.error) === 'note_limit')
+    return withoutRefusedNote(user, person, failed, note, followUp, now);
   await saveFollowUp(personId, '', draft.id).catch(() => undefined);
   await dropDraft(draft.id);
   return { ok: false, personId, error: r.error };
+}
+
+/** The same request once more with no note, on the same draft, after LinkedIn refused the note for its limit. */
+async function withoutRefusedNote(
+  user: User,
+  person: Person,
+  failed: OutboundMessage,
+  note: string,
+  followUp: string,
+  now: Date,
+): Promise<ConnectResult> {
+  const personId = person.id;
+  // the note they were never shown leads the kept message, joined with the follow-up as one (core
+  // joinNoteAndFollowUp), so the first thing they read still says who the student is and why them
+  const again = await withoutNote(
+    user,
+    person,
+    followUp ? joinNoteAndFollowUp(note, followUp) : '',
+    now,
+    failed,
+  );
+  if (!again.ok) return { ok: false, personId, error: again.error };
+  return {
+    ok: true,
+    personId,
+    sent: again.sent,
+    requested: true,
+    noteWent: false,
+    fellBack: true,
+    text: sentWords(firstOf(person), !!followUp, true),
+  };
+}
+
+/**
+ * A Connect whose page went away before it had ended, at the next start. `hear` brings what the server has first: a
+ * request that went, was refused or was never confirmed is not asked for again. Only one the server never heard of is,
+ * for the same draft; nobody is saved again and nothing is written a second time.
+ */
+export async function finishConnect(
+  user: User,
+  p: ConnectPress,
+  hear: () => Promise<{ stale: boolean }>,
+): Promise<void> {
+  const key = whoKey({ personId: p.personId ?? '' });
+  // pressed again on the page before this had its turn: that press is the one that counts
+  if (sendingTo.has(key)) return forgetPressed(p);
+  sendingTo.add(key);
+  try {
+    const r = await finishPressed(p, async () => {
+      const { stale } = await hear();
+      return carryOn(user, p, stale);
+    });
+    const link = p.personId ? { link: { label: 'Open', to: `/people/${p.personId}` } } : {};
+    if (r && !r.ok)
+      lateNotice({ text: `Your request to ${p.who} did not go. ${r.error}`, tone: 'bad', ...link });
+    else if (r?.fellBack) lateNotice({ text: r.text, tone: 'good' });
+  } finally {
+    sendingTo.delete(key);
+  }
+}
+
+const CLOSED = 'Orbit was closed before it was sent.';
+
+/** Undefined when there is nothing left to do and nothing to say. */
+async function carryOn(user: User, p: ConnectPress, stale: boolean): Promise<ConnectResult | undefined> {
+  const now = new Date();
+  const person = p.personId ? await db.people.get(p.personId) : undefined;
+  if (!person) return { ok: false, error: `${CLOSED} Press Connect again.` };
+  const draft = await db.outbound.get(p.id);
+  const no = (error: string): ConnectResult => ({ ok: false, personId: person.id, error });
+  if (!draft) {
+    // no words were written yet, or there were none: a request that went is on their card
+    if ((await connectOrWriteFor(person.id)) !== 'connect') return undefined;
+    if (stale) return no(`${CLOSED} Press Connect again.`);
+    return askConnect(user, person.id, p.id, { ...p, noteWritten: !!p.note }, now);
+  }
+  if (draft.status === 'sent') {
+    await followUpAfter(user, draft, p, now);
+    return undefined;
+  }
+  // kept for after they accept (the request went with no note), or the server is trying again by itself
+  if (draft.error === DRAFT_AFTER_ACCEPT || draft.error === DRAFT_ACCEPTED || draft.status === 'approved')
+    return undefined;
+  if (draft.status === 'failed') {
+    if (!p.askOnNoteLimit && !stale && requestTrouble(draft.error) === 'note_limit')
+      return p.draftWas
+        ? blankFrom(user, person, draft, p.followUp, now)
+        : withoutRefusedNote(user, person, draft, p.note, p.followUp, now);
+    // one Orbit itself gave up on is told by the outbox (send.ts sendDueQueued)
+    return draft.error?.startsWith('Orbit could not confirm') ? undefined : no(draft.error ?? CLOSED);
+  }
+  if (draft.status !== 'sending' && draft.status !== 'draft') return no(CLOSED);
+  if (stale) return no(`${CLOSED} Its words are in Drafts.`);
+  // the server never heard of it: the claim made here is let go, and the same draft is sent
+  if (draft.status === 'sending')
+    await db.outbound.update(draft.id, { status: 'draft', sendAt: undefined, queuedAt: undefined });
+  if (!p.note) {
+    const r = await withoutNote(user, person, p.followUp, now, draft);
+    return r.ok ? undefined : no(r.error);
+  }
+  if (p.draftWas) {
+    const r = await approveAndSend(user, draft.id, p.note, undefined, now, { undoWindowMs: 0 });
+    if (r.ok) return undefined;
+    if (p.askOnNoteLimit || requestTrouble(r.error) !== 'note_limit') return no(r.error);
+    return blankFrom(user, person, draft, p.followUp, now);
+  }
+  return sendNoteDraft(user, person, draft, p.note, p.followUp, now);
+}
+
+/** A card's note LinkedIn refused for its limit: the request with no note, as its own press does (send.ts). */
+async function blankFrom(
+  user: User,
+  person: Person,
+  draft: OutboundMessage,
+  followUp: string,
+  now: Date,
+): Promise<ConnectResult> {
+  const r = await requestWithoutNoteFrom(user, draft.id, followUp, { fellBack: true }, now);
+  if (!r.ok) return { ok: false, personId: person.id, error: r.error };
+  return {
+    ok: true,
+    personId: person.id,
+    sent: true,
+    requested: true,
+    noteWent: false,
+    fellBack: true,
+    text: r.text,
+  };
+}
+
+/** The note went, and the page was gone before its follow-up was approved: approved now, unless it already is. */
+async function followUpAfter(user: User, note: OutboundMessage, p: ConnectPress, now: Date): Promise<void> {
+  if (!p.followUp) return;
+  const rows = await db.outbound.where('personId').equals(note.personId).toArray();
+  if (rows.some((o) => o.id !== note.id && o.channel === 'linkedin' && !!o.afterAccept?.hash)) return;
+  await keepFollowUpAfterRequest(user, { ...note, approvedAt: p.at }, now).catch(() => undefined);
 }
 
 /**
