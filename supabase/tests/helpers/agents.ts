@@ -165,13 +165,14 @@ export function agentConfig(net: ReturnType<typeof fakeNet>, env: AgentEnv = ALL
 
 // ---- the API ---------------------------------------------------------------------------------------------------
 
-export function api(
+/** orbit-api itself, for a test that reads the raw answer (a stream). */
+export function apiHandler(
   t: TestDb,
   net: ReturnType<typeof fakeNet>,
   over: Partial<ApiDeps> & { env?: AgentEnv } = {},
 ) {
   const { env, ...rest } = over;
-  const handler = makeApiHandler({
+  return makeApiHandler({
     env: {
       googleClientId: 'client-id-placeholder.apps.googleusercontent.com',
       googleClientSecret: 'client-secret-placeholder',
@@ -185,6 +186,10 @@ export function api(
     agent: agentConfig(net, env ?? ALL_KEYS),
     ...rest,
   });
+}
+
+export function api(...args: Parameters<typeof apiHandler>) {
+  const handler = apiHandler(...args);
   return async <T = Record<string, unknown>>(path: string, token: string, body: unknown = {}) => {
     const r = await handler(
       new Request(`${BASE}${path}`, {

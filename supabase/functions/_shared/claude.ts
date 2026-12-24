@@ -18,7 +18,8 @@ import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import type { z } from 'zod/v4';
 import { strictSchema } from '../../../packages/core/src/util/strictSchema.ts';
-import { checkBudget, recordUsage } from './budget.ts';
+import type { Behind } from './behind.ts';
+import { checkBudget, recordUsage, type UsageEntry } from './budget.ts';
 import type { Db } from './db.ts';
 import { BATCH_DISCOUNT, costUsd, type Usage } from './prices.ts';
 
@@ -195,6 +196,8 @@ export interface ClaudeDeps {
    * `structuredBatch` answers `{queued: false, reason: 'off'}` and the caller calls synchronously.
    */
   batch?: boolean;
+  /** what an answer cost is written behind it, when the runtime can finish that after the answer has gone */
+  behind?: Behind;
 }
 
 /** What the job that asked for a batched answer needs to run on it later (batchJobs.ts). */
@@ -251,15 +254,34 @@ export interface StructuredRequest<S extends z.ZodType> {
   maxTokens?: number;
   /** give up on the call after this long (a deadline-bound caller, such as a 90-second research brief) */
   timeoutMs?: number;
+  /** the answer as it is written: called with all of its text so far. A second call of the same request starts over */
+  onText?: (soFar: string) => void;
 }
 
 type Safe<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** Above this many tokens of answer (a research brief), a call is work nobody waits on and may take its time. */
+const LONG_ANSWER_TOKENS = 4000;
+/** One attempt's limit, and the limit for all of them together, in milliseconds. */
+const SHORT_ANSWER_MS = [75_000, 140_000] as const;
+const LONG_ANSWER_MS = [180_000, 300_000] as const;
 
 export function makeClaude(deps: ClaudeDeps) {
   const client = deps.apiKey
     ? (deps.client ?? new Anthropic({ apiKey: deps.apiKey, fetch: deps.fetch, maxRetries: 2 }))
     : undefined;
   const now = deps.now ?? (() => new Date());
+
+  // the ledger rows still on their way. A cap is never read before they are in, so an answer that does not wait for
+  // its own row cannot let the next call past a cap
+  let writing: Promise<unknown> = Promise.resolve();
+  async function record(entry: UsageEntry): Promise<void> {
+    if (!deps.db) return;
+    const row = recordUsage(deps.db, entry);
+    if (!deps.behind) return void (await row);
+    writing = Promise.allSettled([writing, row]);
+    deps.behind(row);
+  }
 
   async function structured<S extends z.ZodType>(
     req: StructuredRequest<S>,
@@ -269,6 +291,7 @@ export function makeClaude(deps: ClaudeDeps) {
       return { ok: false, budgetExceeded: true, cap: 'provider_off', resetsAt: '9999-12-31T00:00:00.000Z' };
     const setting = TASKS[req.task];
     if (deps.db && req.userId) {
+      await writing;
       const verdict = await checkBudget(
         deps.db,
         req.userId,
@@ -305,15 +328,14 @@ export function makeClaude(deps: ClaudeDeps) {
       }
       const usage = msg.usage as Usage;
       const cost = costUsd(setting.model, usage);
-      if (deps.db)
-        await recordUsage(deps.db, {
-          userId: req.userId,
-          provider: 'anthropic',
-          operation: attempt === 0 ? req.task : `${req.task}:retry`,
-          units: usage.input_tokens + usage.output_tokens,
-          costUsd: cost,
-          tokens: tokensOf(usage),
-        });
+      await record({
+        userId: req.userId,
+        provider: 'anthropic',
+        operation: attempt === 0 ? req.task : `${req.task}:retry`,
+        units: usage.input_tokens + usage.output_tokens,
+        costUsd: cost,
+        tokens: tokensOf(usage),
+      });
       if (msg.stop_reason === 'refusal') {
         const details = (msg as { stop_details?: { category?: string | null } | null }).stop_details;
         return { ok: false, refused: true, category: details?.category ?? null };
@@ -334,17 +356,24 @@ export function makeClaude(deps: ClaudeDeps) {
     return { ok: false, error: 'max_tokens' };
 
     function callParse(max: number) {
-      return client!.messages.parse(
-        {
-          model: setting.model,
-          max_tokens: max,
-          system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
-          messages: [{ role: 'user', content: req.user }],
-          output_config: { ...(setting.effort ? { effort: setting.effort } : {}), format },
-        },
-        // a caller with a deadline gets one attempt within it, never a retry that runs past it
-        req.timeoutMs ? { timeout: req.timeoutMs, maxRetries: 0 } : undefined,
-      );
+      const params = {
+        model: setting.model,
+        max_tokens: max,
+        system: [{ type: 'text' as const, text: req.system, cache_control: { type: 'ephemeral' as const } }],
+        messages: [{ role: 'user' as const, content: req.user }],
+        output_config: { ...(setting.effort ? { effort: setting.effort } : {}), format },
+      };
+      // a caller with a deadline gets one attempt within it, never a retry that runs past it
+      if (req.timeoutMs) return client!.messages.parse(params, { timeout: req.timeoutMs, maxRetries: 0 });
+      // the rest get this long an attempt and in all, the SDK's own retries included (it would wait ten minutes each)
+      const [timeout, all] = max > LONG_ANSWER_TOKENS ? LONG_ANSWER_MS : SHORT_ANSWER_MS;
+      const limits = { timeout, signal: AbortSignal.timeout(all) };
+      const { onText } = req;
+      if (!onText) return client!.messages.parse(params, limits);
+      return client!.messages
+        .stream(params, limits)
+        .on('text', (_new, soFar) => onText(soFar))
+        .finalMessage();
     }
   }
 
@@ -363,6 +392,7 @@ export function makeClaude(deps: ClaudeDeps) {
       return { queued: false, reason: 'provider_off' };
     const setting = TASKS[req.task];
     if (req.userId) {
+      await writing;
       const verdict = await checkBudget(
         deps.db,
         req.userId,

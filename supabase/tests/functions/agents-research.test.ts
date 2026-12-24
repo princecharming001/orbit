@@ -238,6 +238,39 @@ describe('research (§5)', () => {
     expect((await call('/research/choose', token, { personId: alex, candidateIndex: 0 })).status).toBe(409);
   });
 
+  it('where work can go on behind the answer, a brief starts at once and its job is only a safety net', async () => {
+    const { net, claude } = upstream();
+    const behind: Promise<unknown>[] = [];
+    const call = api(t, net, { waitUntil: (p) => void behind.push(p) });
+    const { userId, token } = await signedInUser(t);
+    await linkedinAccount(userId);
+    const jane = await addPerson(t, userId, {
+      name: 'Jane Doe',
+      title: 'VP Engineering',
+      org: 'Northwind Robotics',
+      memberId: 'ACoAAJaneDoe',
+      linkedinUrl: 'https://www.linkedin.com/in/jane-doe-nw',
+    });
+    const first = await call<{ status: string }>('/research/person', token, { personId: jane });
+    expect(first.status).toBe(202);
+    // a second press while it is written starts nothing more
+    expect((await call('/research/person', token, { personId: jane, refresh: true })).status).toBe(202);
+    expect((await call('/research/person', token, { personId: jane, refresh: true })).status).toBe(202);
+    await Promise.all(behind);
+    const got = await call<{ dossier: { status: string } }>('/research/get', token, { personId: jane });
+    expect(got.body.dossier.status).toBe('ready');
+    const jobs = await t.db.sql<{ msg: { payload: { net?: boolean } }; later: boolean }>`
+      select message as msg, vt > now() + interval '6 minutes' as later from pgmq.q_orbit_enrich
+       where message->>'userId' = ${userId}`;
+    expect(jobs.length).toBeGreaterThan(0);
+    expect(jobs.every((j) => j.msg.payload.net && j.later)).toBe(true);
+    // the net finds the brief written and leaves it
+    const written = claude.requests.length;
+    await t.db.sql`update pgmq.q_orbit_enrich set vt = now() where message->>'userId' = ${userId}`;
+    await tick(net);
+    expect(claude.requests).toHaveLength(written);
+  });
+
   it('§13.8 test 1: with no keys the dossier is the internal fallback and no model is called', async () => {
     const { net, claude } = upstream();
     const call = api(t, net, { env: {} });

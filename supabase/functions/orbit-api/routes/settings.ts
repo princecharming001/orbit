@@ -264,12 +264,11 @@ async function profile(ctx: Ctx): Promise<Response> {
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'user', 'settings.profile', 'users', ${userId}, ${{ fields: changed }}::jsonb)`;
   // warm-ups Orbit is running stop now, not at the next tick: the steps left are the student's again
-  if (warmUpAuto === false) {
-    const running = await ctx.db.sql<{ id: string }>`
-      select id from orbit.warmups where user_id = ${userId}::uuid and status = 'running'`;
-    for (const w of running)
-      await ctx.db.sql`select orbit.warmup_stop(${w.id}::uuid, 'setting_off', ${ctx.now()}::timestamptz)`;
-  }
+  if (warmUpAuto === false)
+    await ctx.db.sql`
+      select orbit.warmup_stop(w.id, 'setting_off', ${ctx.now()}::timestamptz)
+        from (select id from orbit.warmups where user_id = ${userId}::uuid and status = 'running'
+               order by id offset 0) w`;
   // marketers set aside (ingest/marketers.ts): off brings everyone Orbit hid back at once; on looks now, not tonight
   if (hideMarketers === false) await bringMarketersBack(ctx.db, userId);
   else if (hideMarketers === true) await setAsideMarketers(ctx.db, userId, ctx.now()).catch(() => undefined);

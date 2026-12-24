@@ -10,6 +10,7 @@
  */
 import type { OptionalSource } from '@orbit/core/sources';
 import type { JWTVerifyGetKey } from 'jose';
+import { behindOf } from '../_shared/behind.ts';
 import { sha256Hex } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import type { GoogleConfig } from '../_shared/google.ts';
@@ -468,7 +469,7 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         now,
         requestId: rid,
         pullLagMs: deps.pullLagMs ?? 2000,
-        services: () => (services ??= makeServices(agent, { db, now })),
+        services: () => (services ??= makeServices(agent, { db, now, behind: behindOf(deps.waitUntil) })),
         take,
         offered,
         ...(deps.roleSources ? { roleSources: deps.roleSources } : {}),

@@ -93,12 +93,12 @@ export async function refuseSocialMerge(db: Db, userId: string, personIds: strin
 /** Anything a person has that did not come from the account: what makes folding them a decision for the student. */
 async function hasUnstamped(db: Db, userId: string, personId: string, accountId: string): Promise<boolean> {
   const [r] = await db.sql<{ any: boolean }>`
-    select exists (select 1 from orbit.notes where user_id = ${userId}::uuid and ${personId}::uuid = any(person_ids))
+    select exists (select 1 from orbit.notes where user_id = ${userId}::uuid and person_ids @> array[${personId}]::uuid[])
         or exists (select 1 from orbit.chats where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
         or exists (select 1 from orbit.drafts where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
         or exists (select 1 from orbit.tie_labels where user_id = ${userId}::uuid and person_id = ${personId}::uuid)
         or exists (select 1 from orbit.messages m where m.user_id = ${userId}::uuid
-                     and (m.from_person_id = ${personId}::uuid or ${personId}::uuid = any(m.to_person_ids))
+                     and (m.from_person_id = ${personId}::uuid or m.to_person_ids @> array[${personId}]::uuid[])
                      and coalesce(m.social_account_id, '') <> ${accountId}) as any`;
   return !!r?.any;
 }
@@ -123,15 +123,15 @@ async function moveStamped(
   await db.sql`
     update orbit.messages
        set to_person_ids = array(select distinct x from unnest(array_replace(to_person_ids, ${from}::uuid, ${to}::uuid)) x)
-     where user_id = ${userId}::uuid and social_account_id = ${accountId} and ${from}::uuid = any(to_person_ids)`;
+     where user_id = ${userId}::uuid and social_account_id = ${accountId} and to_person_ids @> array[${from}]::uuid[]`;
   await db.sql`
     update orbit.threads t
        set participant_person_ids = array(select distinct x from unnest(array_replace(t.participant_person_ids, ${from}::uuid, ${to}::uuid)) x)
-     where t.user_id = ${userId}::uuid and ${from}::uuid = any(t.participant_person_ids)
+     where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${from}]::uuid[]
        and (t.social_account_id = ${accountId}
          or exists (select 1 from orbit.messages m where m.thread_id = t.id and m.social_account_id = ${accountId}))
        and not exists (select 1 from orbit.messages m where m.thread_id = t.id
-                         and (m.from_person_id = ${from}::uuid or ${from}::uuid = any(m.to_person_ids)))`;
+                         and (m.from_person_id = ${from}::uuid or m.to_person_ids @> array[${from}]::uuid[]))`;
   // the account's id identity always goes with it; an email or phone it added goes with it or is dropped
   await db.sql`
     update orbit.person_identities set person_id = ${to}::uuid
@@ -340,7 +340,7 @@ export async function detachLink(
     const [moved] = await tx.sql<{ n: number }>`
       select count(*)::int as n from orbit.messages
        where user_id = ${userId}::uuid and social_account_id = ${acct}
-         and (from_person_id = ${old}::uuid or ${old}::uuid = any(to_person_ids))`;
+         and (from_person_id = ${old}::uuid or to_person_ids @> array[${old}]::uuid[])`;
     const { droppedContacts } = await moveStamped(tx, userId, platform, acct, old, fresh, {
       facts: 'delete',
       contacts: 'drop',

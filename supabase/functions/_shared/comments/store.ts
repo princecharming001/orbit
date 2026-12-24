@@ -270,11 +270,10 @@ export async function listCards(
   now: Date,
   page: { cursor?: string; limit?: number } = {},
 ): Promise<CommentsListResponse> {
-  let rows: PostRow[];
-  let next: string | undefined;
-  if (view === 'feed') ({ rows, next } = await feedRows(db, userId, page));
-  else
-    rows = await db.sql<PostRow>`
+  // the page is polled: its reads go together, not one after another
+  const cards = async (): Promise<{ rows: PostRow[]; next?: string }> => {
+    if (view === 'feed') return feedRows(db, userId, page);
+    const rows = await db.sql<PostRow>`
       select * from orbit.comment_posts
        where user_id = ${userId}::uuid and status = any(${VIEW[view]!}::text[])
        order by case when status = 'queued' then 0 else 1 end,
@@ -282,17 +281,19 @@ export async function listCards(
                 case when status in ('ready','posting','failed') then score end desc nulls last,
                 created_at desc
        limit 60`;
-  const settings = await loadSettings(db, userId);
-  const tz = await userZone(db, userId);
-  const [c] = await db.sql<{
-    ready: number;
-    drafted: number;
-    skipped: number;
-    posted: number;
-    today: number;
-    fresh: number;
-    first: Date | string | null;
-  }>`
+    return { rows };
+  };
+  const counted = async () => {
+    const tz = await userZone(db, userId);
+    return db.sql<{
+      ready: number;
+      drafted: number;
+      skipped: number;
+      posted: number;
+      today: number;
+      fresh: number;
+      first: Date | string | null;
+    }>`
     select count(*) filter (where status in ('ready','posting','failed'))::int as ready,
            count(*) filter (where status in ('ready','posting','failed') and draft is not null)::int as drafted,
            count(*) filter (where status in ('skipped','expired'))::int as skipped,
@@ -302,16 +303,23 @@ export async function listCards(
                               or (status = 'posted' and posted_at_ts >= ${dayStart(now, tz)}::timestamptz))::int as today,
            min(posted_at_ts) filter (where status = 'posted') as first
       from orbit.comment_posts where user_id = ${userId}::uuid`;
-  const allowed = allowedToday({ settingsCap: settings.dailyCap });
-  const [run] = await db.sql<{
-    created_at: Date | string;
-    found: number;
-    kept: number;
-    stopped: string | null;
-  }>`
+  };
+  const [{ rows, next }, settings, [c], [run], linkedin] = await Promise.all([
+    cards(),
+    loadSettings(db, userId),
+    counted(),
+    db.sql<{
+      created_at: Date | string;
+      found: number;
+      kept: number;
+      stopped: string | null;
+    }>`
     select created_at, found, kept, stopped from orbit.comment_runs
-     where user_id = ${userId}::uuid order by created_at desc limit 1`;
-  const acct = accountProblem(await ownLinkedin(db, userId));
+     where user_id = ${userId}::uuid order by created_at desc limit 1`,
+    ownLinkedin(db, userId),
+  ]);
+  const allowed = allowedToday({ settingsCap: settings.dailyCap });
+  const acct = accountProblem(linkedin);
   return {
     cards: rows.map(cardOf),
     settings: {

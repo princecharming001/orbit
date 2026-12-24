@@ -166,15 +166,15 @@ export async function internalHistory(db: Db, userId: string, personId: string):
   }>`
     select sent_at, direction, subject, body_text, snippet from orbit.messages
      where user_id = ${userId}::uuid
-       and (from_person_id = ${personId}::uuid or ${personId}::uuid = any(to_person_ids))
+       and (from_person_id = ${personId}::uuid or to_person_ids @> array[${personId}]::uuid[])
      order by sent_at desc limit 20`;
   const [span] = await db.sql<{ first: Date | null; last: Date | null }>`
     select min(sent_at) as first, max(sent_at) as last from orbit.messages
      where user_id = ${userId}::uuid
-       and (from_person_id = ${personId}::uuid or ${personId}::uuid = any(to_person_ids))`;
+       and (from_person_id = ${personId}::uuid or to_person_ids @> array[${personId}]::uuid[])`;
   const notes = await db.sql<{ occurred_at: Date; raw_text: string }>`
     select occurred_at, raw_text from orbit.notes
-     where user_id = ${userId}::uuid and ${personId}::uuid = any(person_ids)
+     where user_id = ${userId}::uuid and person_ids @> array[${personId}]::uuid[]
      order by occurred_at desc limit 10`;
   const facts = await db.sql<{ type: string; text: string }>`
     select type, text from orbit.facts
@@ -182,7 +182,7 @@ export async function internalHistory(db: Db, userId: string, personId: string):
      order by created_at desc limit 20`;
   const events = await db.sql<{ start_at: Date; title: string | null }>`
     select start_at, title from orbit.calendar_events
-     where user_id = ${userId}::uuid and ${personId}::uuid = any(attendee_person_ids)
+     where user_id = ${userId}::uuid and attendee_person_ids @> array[${personId}]::uuid[]
      order by start_at desc limit 10`;
   return {
     messages: msgs.reverse().map((m) => ({

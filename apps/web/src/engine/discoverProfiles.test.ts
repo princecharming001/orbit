@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import type { DiscoverCard } from './discoverFeed';
 import { attachProfiles, readCardProfiles } from './discoverProfiles';
-import { DAILY, readBudget, spend } from './enrichment/store';
+import { DAILY, readBudget } from './enrichment/store';
 
 const profile = vi.fn();
 vi.mock('./enrichment/sources', () => ({ linkedInSourceFor: async () => ({ kind: 'live', profile }) }));
@@ -80,7 +80,7 @@ describe('the profile behind a Discover card', () => {
     expect(await readCardProfiles(user, [card('a'), card('b')], { now: NOW })).toBe(2);
   });
 
-  it('leaves part of the day’s allowance for the rest of Orbit, and ends when the page closes', async () => {
+  it('ends when the page closes', async () => {
     profile.mockResolvedValue(answer('Tiny Lamps'));
     let closed = false;
     profile.mockImplementationOnce(async () => {
@@ -89,9 +89,13 @@ describe('the profile behind a Discover card', () => {
     });
     await readCardProfiles(user, [card('a'), card('b')], { now: NOW, stop: () => closed });
     expect(profile).toHaveBeenCalledTimes(1);
-    while ((await readBudget(user.id, NOW)).used.profile! < DAILY.profile - 9)
-      await spend(user.id, 'profile', NOW);
-    await readCardProfiles(user, [card('b'), card('c')], { now: NOW });
-    expect(profile).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads every card in one visit, and nothing past the day’s allowance', async () => {
+    profile.mockResolvedValue(answer('Tiny Lamps'));
+    const many = Array.from({ length: DAILY.profile + 5 }, (_, i) => card(`m${i}`));
+    expect(await readCardProfiles(user, many.slice(0, 25), { now: NOW })).toBe(25);
+    expect(await readCardProfiles(user, many, { now: NOW })).toBe(DAILY.profile - 25);
+    expect(profile).toHaveBeenCalledTimes(DAILY.profile);
   });
 });

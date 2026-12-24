@@ -123,7 +123,13 @@ function windowEnd(window: 'day' | 'month', now: Date): Date {
     : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
 }
 
-/** Whether a call that would add `spend` stays inside every cap that applies to it. */
+/**
+ * What each student spent before this month, by `<user>:<month>`: those rows no longer change, so an instance adds them
+ * up once instead of reading the student's whole ledger before every paid call. This month is always read afresh.
+ */
+const beforeMonth = new Map<string, number>();
+
+/** Whether a call that would add `spend` stays inside every cap that applies to it: one read of what was spent. */
 export async function checkBudget(
   db: Db,
   userId: string,
@@ -132,24 +138,64 @@ export async function checkBudget(
 ): Promise<BudgetVerdict> {
   const day = windowStart('day', now);
   const month = windowStart('month', now);
-  const rows = await db.sql<LedgerSums>`
-    select provider, operation,
-           coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
-           coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
-           coalesce(sum(units), 0)::text as month_units,
-           coalesce(sum(cost_usd), 0)::text as month_usd
-      from orbit.usage_ledger
-     where user_id = ${userId}::uuid and created_at >= ${month}::timestamptz
-     group by provider, operation`;
-  const monthTotal = rows
-    .filter((r) => r.provider !== OWN_LIMIT_PROVIDER)
-    .reduce((s, r) => s + Number(r.month_usd), 0);
+  const caps = CAPS.filter(
+    (c) => c.provider === spend.provider && (!c.operation || c.operation === spend.operation),
+  );
+  const shared = caps.some((c) => c.scope === 'global') ? spend.provider : null;
+  const iso = now.toISOString();
+  const beforeKey = `${userId}:${iso.slice(0, 7)}`;
+  const known = beforeMonth.get(beforeKey);
+  // the chat's spend as orbit-claude metered it: `user:<uuid>` in all, `:<YYYY-MM-DD>` a day, `:m:<YYYY-MM>` a month
+  const chat = `user:${userId}`;
+  const [read] = await db.sql<{
+    mine: LedgerSums[];
+    everyone: LedgerSums[];
+    before: string | null;
+    chat_total: string;
+    chat_day: string;
+    chat_month: string;
+  }>`
+    with mine as (
+      select provider, operation,
+             coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
+             coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
+             coalesce(sum(units), 0)::text as month_units,
+             coalesce(sum(cost_usd), 0)::text as month_usd
+        from orbit.usage_ledger
+       where user_id = ${userId}::uuid and created_at >= ${month}::timestamptz
+       group by provider, operation),
+    everyone as (
+      select provider, operation,
+             coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
+             coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
+             coalesce(sum(units), 0)::text as month_units,
+             coalesce(sum(cost_usd), 0)::text as month_usd
+        from orbit.usage_ledger
+       where provider = ${shared}::text and created_at >= ${month}::timestamptz
+       group by provider, operation),
+    chat as (
+      select subject, usd from public.orbit_proxy_spend
+       where subject in (${chat}, ${`${chat}:${iso.slice(0, 10)}`}, ${`${chat}:m:${iso.slice(0, 7)}`}))
+    select coalesce((select jsonb_agg(to_jsonb(m)) from mine m), '[]') as mine,
+           coalesce((select jsonb_agg(to_jsonb(e)) from everyone e), '[]') as everyone,
+           case when ${known === undefined}::boolean then
+             (select coalesce(sum(cost_usd), 0) from orbit.usage_ledger
+               where user_id = ${userId}::uuid and created_at < ${month}::timestamptz
+                 and provider <> ${OWN_LIMIT_PROVIDER})::text end as before,
+           coalesce((select usd from chat where subject = ${chat}), 0)::text as chat_total,
+           coalesce((select usd from chat where subject = ${`${chat}:${iso.slice(0, 10)}`}), 0)::text as chat_day,
+           coalesce((select usd from chat where subject = ${`${chat}:m:${iso.slice(0, 7)}`}), 0)::text as chat_month`;
+  const r = read!;
+  const before = known ?? Number(r.before ?? 0);
+  if (known === undefined) {
+    if (beforeMonth.size > 2000) beforeMonth.clear();
+    beforeMonth.set(beforeKey, before);
+  }
+  const monthTotal = r.mine
+    .filter((x) => x.provider !== OWN_LIMIT_PROVIDER)
+    .reduce((n, x) => n + Number(x.month_usd), 0);
   const adding = spend.costUsd ?? 0;
-  const [life] = await db.sql<{ usd: string }>`
-    select (coalesce((select sum(cost_usd) from orbit.usage_ledger
-                       where user_id = ${userId}::uuid and provider <> ${OWN_LIMIT_PROVIDER}), 0)
-          + coalesce((select usd from public.orbit_proxy_spend where subject = ${`user:${userId}`}), 0))::text as usd`;
-  const lifetime = Number(life?.usd ?? 0);
+  const lifetime = before + monthTotal + Number(r.chat_total);
   if (lifetime + adding > USER_TOTAL_USD || (lifetime >= USER_TOTAL_USD && adding === 0))
     return {
       ok: false,
@@ -168,23 +214,8 @@ export async function checkBudget(
       used: round(monthTotal),
       resetsAt: windowEnd('month', now).toISOString(),
     };
-  let globalRows: LedgerSums[] | undefined;
-  for (const cap of CAPS) {
-    if (cap.provider !== spend.provider) continue;
-    if (cap.operation && cap.operation !== spend.operation) continue;
-    let source = rows;
-    if (cap.scope === 'global') {
-      globalRows ??= await db.sql<LedgerSums>`
-        select provider, operation,
-               coalesce(sum(units) filter (where created_at >= ${day}::timestamptz), 0)::text as day_units,
-               coalesce(sum(cost_usd) filter (where created_at >= ${day}::timestamptz), 0)::text as day_usd,
-               coalesce(sum(units), 0)::text as month_units,
-               coalesce(sum(cost_usd), 0)::text as month_usd
-          from orbit.usage_ledger
-         where provider = ${spend.provider} and created_at >= ${month}::timestamptz
-         group by provider, operation`;
-      source = globalRows;
-    }
+  for (const cap of caps) {
+    const source = cap.scope === 'global' ? r.everyone : r.mine;
     const field: keyof LedgerSums =
       cap.window === 'month'
         ? cap.measure === 'units'
@@ -194,11 +225,11 @@ export async function checkBudget(
           ? 'day_units'
           : 'day_usd';
     let used = source
-      .filter((r) => r.provider === cap.provider && (!cap.operation || r.operation === cap.operation))
-      .reduce((s, r) => s + Number(r[field]), 0);
+      .filter((x) => x.provider === cap.provider && (!cap.operation || x.operation === cap.operation))
+      .reduce((n, x) => n + Number(x[field]), 0);
     // the chat's Claude spend in the window counts toward the combined caps, never the server-only one, so a student
     // who chatted a lot can still get drafts until chat and server work together reach the combined limit
-    if (cap.includeChat) used += await chatSpend(db, userId, cap.window, now);
+    if (cap.includeChat) used += Number(cap.window === 'day' ? r.chat_day : r.chat_month);
     const add = cap.measure === 'units' ? (spend.units ?? 1) : (spend.costUsd ?? 0);
     const over = used + add > cap.limit || (used >= cap.limit && add === 0);
     if (over && cap.ownerExempt && (await isOwner(db, userId))) continue;
@@ -231,23 +262,6 @@ async function isOwner(db: Db, userId: string): Promise<boolean> {
     return !!r?.v && r.v.trim() === userId;
   } catch {
     return false;
-  }
-}
-
-/**
- * What the student's chat has cost in the window, as orbit-claude metered it: `user:<uuid>:<YYYY-MM-DD>` for the day,
- * `user:<uuid>:m:<YYYY-MM>` for the month (0 before the proxy writes them).
- */
-async function chatSpend(db: Db, userId: string, window: 'day' | 'month', now: Date): Promise<number> {
-  const iso = now.toISOString();
-  const subject =
-    window === 'day' ? `user:${userId}:${iso.slice(0, 10)}` : `user:${userId}:m:${iso.slice(0, 7)}`;
-  try {
-    const [r] = await db.sql<{ usd: string | null }>`
-      select usd::text as usd from public.orbit_proxy_spend where subject = ${subject}`;
-    return Number(r?.usd ?? 0);
-  } catch {
-    return 0;
   }
 }
 

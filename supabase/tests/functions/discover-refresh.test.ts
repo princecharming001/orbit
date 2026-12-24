@@ -240,6 +240,42 @@ describe('/discover/refresh', () => {
     expect(u.calls).toHaveLength(3);
   });
 
+  it('the searches a refresh needs run side by side, and never past what is left of the day', async () => {
+    const names = ['Stripe', 'Ramp', 'Figma', 'Notion', 'Linear'];
+    const queries = names.map((company) => ({
+      key: `company=${company.toLowerCase()}`,
+      company,
+      why: company,
+    }));
+    const u = unipile([], Object.fromEntries(names.map((c, i) => [c, people(10, i * 100)])));
+    let open = 0;
+    let most = 0;
+    const slow: typeof globalThis.fetch = async (url, init) => {
+      open++;
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 30));
+      open--;
+      return u.fetch(url, init);
+    };
+    const a = await signedIn();
+    await linked(a.userId);
+    const mix = ok(await refresh(api(slow), a.token, { queries, exclude: [], want: 12 }));
+    expect(most).toBe(4);
+    expect(mix.searches).toBe(4);
+    expect(mix.people).toHaveLength(12);
+    // one search left of the day: one is made, however many the refresh could use
+    const b = await signedIn();
+    await linked(b.userId);
+    await t.db.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, created_at)
+      select ${b.userId}::uuid, 'user', 'linkedin.search', 'discover', '2026-11-20T10:00:00Z'::timestamptz
+        from generate_series(1, 14)`;
+    u.calls.length = 0;
+    const last = ok(await refresh(api(u.fetch), b.token, { queries, exclude: [], want: 12 }));
+    expect(u.calls).toHaveLength(1);
+    expect(last).toMatchObject({ searches: 1, left: 0, stopped: 'budget' });
+  });
+
   it('never sends anyone in exclude or already in Orbit (the network and the pipeline)', async () => {
     const { userId, token } = await signedIn();
     await linked(userId);

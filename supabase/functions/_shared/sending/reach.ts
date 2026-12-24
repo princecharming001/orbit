@@ -51,7 +51,7 @@ export async function linkedinThreadFacts(
       from orbit.threads t
       left join orbit.messages m on m.thread_id = t.id
      where t.user_id = ${userId}::uuid and t.provider = 'linkedin'
-       and ${personId}::uuid = any(t.participant_person_ids)
+       and t.participant_person_ids @> array[${personId}]::uuid[]
      group by t.id`;
   return rows.map((r) => ({
     chatId: r.external_id,
@@ -66,14 +66,17 @@ export async function linkedinThreadFacts(
 
 /** What Orbit knows about LinkedIn with this person. */
 export async function linkedinFacts(db: Db, userId: string, person: ReachPersonRow): Promise<LinkedInFacts> {
-  const threads = await linkedinThreadFacts(db, userId, person.id);
-  const chats = await db.sql<{
-    stage: string;
-    data: Record<string, unknown> | null;
-    archived_at: Date | null;
-  }>`
-    select stage, data, archived_at from orbit.chats
-     where user_id = ${userId}::uuid and person_id = ${person.id}::uuid`;
+  const [threads, chats, out] = await Promise.all([
+    linkedinThreadFacts(db, userId, person.id),
+    db.sql<{
+      stage: string;
+      data: Record<string, unknown> | null;
+      archived_at: Date | null;
+    }>`
+      select stage, data, archived_at from orbit.chats
+       where user_id = ${userId}::uuid and person_id = ${person.id}::uuid`,
+    requestOut(db, userId, person),
+  ]);
   return {
     threads,
     chats: chats.map((c): LinkedInChatFact => {
@@ -88,7 +91,7 @@ export async function linkedinFacts(db: Db, userId: string, person: ReachPersonR
         ...(c.archived_at ? { archivedAt: new Date(c.archived_at).toISOString() } : {}),
       };
     }),
-    requestOut: await requestOut(db, userId, person),
+    requestOut: out,
   };
 }
 
