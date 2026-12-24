@@ -1,3 +1,4 @@
+import { newsSoon } from '../engine/newsSoon';
 import { type ApiFailure, type ApiResult, type ApiRoutes, type ClientRoute, callApi } from './orbitApi';
 
 /**
@@ -8,13 +9,14 @@ import { type ApiFailure, type ApiResult, type ApiRoutes, type ClientRoute, call
  */
 export type BehindRoute = Extract<ClientRoute, '/warmups/go' | '/source/connect'>;
 
-/** Between looks, and how long one is waited for before it is left to the pull. */
-export const BEHIND = { firstMs: 700, everyMs: 1500, giveUpMs: 150_000 };
-
-type Ending =
-  | { status: 'pending' }
-  | { status: 'done'; result: unknown }
-  | { status: 'failed'; error: { code: string; message: string } };
+/**
+ * Between looks: often for the first minute, then now and then. No screen waits on this, so it goes on past the time
+ * the server itself needs to start again something that was cut off (10 minutes, _shared/actions.ts): what is said at
+ * the end is how it really went.
+ */
+export const BEHIND = { firstMs: 700, everyMs: 1500, oftenMs: 60_000, thenMs: 10_000, giveUpMs: 900_000 };
+/** The code of an action that has still not ended after all that: it may yet, so it is never asked for again. */
+export const STILL_WORKING = 'still_working';
 
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -26,14 +28,13 @@ export async function callBehind<R extends BehindRoute>(
   if (!first.ok) return first;
   const { pending, jobId } = first.value as { pending?: boolean; jobId?: string };
   if (pending !== true || !jobId) return first;
-  const ask = callApi as unknown as (
-    route: '/actions/result',
-    body: { jobId: string },
-  ) => Promise<ApiResult<Ending>>;
-  const until = Date.now() + BEHIND.giveUpMs;
-  for (let wait = BEHIND.firstMs; Date.now() < until; wait = BEHIND.everyMs) {
+  // what it changes on the server comes with the pull, so the app looks for it soon
+  newsSoon();
+  const began = Date.now();
+  for (let wait = BEHIND.firstMs; Date.now() - began < BEHIND.giveUpMs; ) {
     await pause(wait);
-    const r = await ask('/actions/result', { jobId });
+    wait = Date.now() - began < BEHIND.oftenMs ? BEHIND.everyMs : BEHIND.thenMs;
+    const r = await callApi('/actions/result', { jobId });
     if (!r.ok) {
       // a connection that comes and goes: the action goes on without this tab, so it is only looked for again
       if (r.reason === 'network' || r.reason === 'rate_limited' || (r.status ?? 0) >= 500) continue;
@@ -53,7 +54,7 @@ export async function callBehind<R extends BehindRoute>(
   return {
     ok: false,
     reason: 'error',
-    code: 'still_working',
+    code: STILL_WORKING,
     message: 'Orbit is still working on it. It shows up here as soon as it is done.',
   };
 }

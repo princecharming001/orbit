@@ -16,6 +16,8 @@
  * each other the new pair on a BroadcastChannel.
  */
 import type {
+  ActionResultRequest,
+  ActionResultResponse,
   BookRequest,
   BookResponse,
   BountiesResponse,
@@ -614,6 +616,8 @@ export interface ApiRoutes {
   // the owner's cost view (plan 34 E3); anyone else gets 404
   '/admin/costs': [Record<string, never>, CostDigestResponse];
   // the automated LinkedIn warm-up: the plan before anything runs, Start with the approved comment, Stop, and "seen"
+  // how something asked for with `background: true` went (integrations/behind.ts)
+  '/actions/result': [ActionResultRequest, ActionResultResponse];
   '/warmups/go': [
     {
       personId: string;
