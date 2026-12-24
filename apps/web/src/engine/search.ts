@@ -217,8 +217,12 @@ export function filterCounts<P extends Person>(
   everyone: P[],
   opts: { activeChat: Set<string>; targetNames: Set<string>; quiet?: Set<string> },
 ): Record<PeopleFilter, number> {
-  const n = (filter: PeopleFilter) =>
-    filterPeople(filter === 'hidden' ? everyone : known, { ...opts, filter }).length;
+  // counted, not listed: putting everyone in order eight times to read how many there are held the page up
+  const n = (filter: PeopleFilter) => {
+    let count = 0;
+    for (const p of filter === 'hidden' ? everyone : known) if (inFilter(p, filter, opts)) count++;
+    return count;
+  };
   return {
     all: n('all'),
     alumni: n('alumni'),
@@ -229,6 +233,35 @@ export function filterCounts<P extends Person>(
     quiet: n('quiet'),
     hidden: n('hidden'),
   };
+}
+
+/** Whether one filter of the People page keeps this person. */
+function inFilter(
+  p: Person,
+  filter: PeopleFilter,
+  opts: { activeChat: Set<string>; targetNames: Set<string>; quiet?: Set<string> },
+): boolean {
+  if (filter === 'hidden') return !!p.hiddenAt;
+  if (!p.isHuman || p.hiddenAt) return false;
+  switch (filter) {
+    case 'alumni':
+      return !!p.isAlumni;
+    case 'strong':
+      return p.strength >= 0.6;
+    case 'chats':
+      return opts.activeChat.has(p.id);
+    case 'targets':
+      return (
+        opts.targetNames.has((p.currentOrganizationRaw ?? '').toLowerCase()) ||
+        (!!p.currentOrganizationRaw && opts.targetNames.has(normalizeCompany(p.currentOrganizationRaw)))
+      );
+    case 'recruiters':
+      return p.relationshipType === 'recruiter' || isRecruiter(p.currentTitle ?? p.headline ?? undefined);
+    case 'quiet':
+      return !!opts.quiet?.has(p.id);
+    default:
+      return true;
+  }
 }
 
 /** `open`: the people with an open chat first, in the order of the pipeline, then everyone else by closeness. */
@@ -259,35 +292,22 @@ export function filterPeople<P extends Person>(
   const place = (p: P) => opts.stageRank?.get(p.id) ?? Number.MAX_SAFE_INTEGER;
   // a typed search lists the best matches first ("dan" finds Daniel before Jordan); the chosen order breaks ties
   const ranks = new Map<string, number>();
+  const cold = new Set<string>();
   return people
-    .filter((p) => (filter === 'hidden' ? !!p.hiddenAt : p.isHuman && !p.hiddenAt))
     .filter((p) => {
-      if (!terms.length) return true;
-      const r = matchRank(p, terms);
-      if (r !== undefined) ranks.set(p.id, r);
-      return r !== undefined;
+      if (!inFilter(p, filter, opts)) return false;
+      if (terms.length) {
+        const r = matchRank(p, terms);
+        if (r === undefined) return false;
+        ranks.set(p.id, r);
+      }
+      if (isColdPitch(p)) cold.add(p.id);
+      return true;
     })
-    .filter((p) =>
-      filter === 'alumni'
-        ? p.isAlumni
-        : filter === 'strong'
-          ? p.strength >= 0.6
-          : filter === 'chats'
-            ? opts.activeChat.has(p.id)
-            : filter === 'targets'
-              ? opts.targetNames.has((p.currentOrganizationRaw ?? '').toLowerCase()) ||
-                (!!p.currentOrganizationRaw &&
-                  opts.targetNames.has(normalizeCompany(p.currentOrganizationRaw)))
-              : filter === 'recruiters'
-                ? p.relationshipType === 'recruiter' || isRecruiter(p.currentTitle ?? p.headline ?? undefined)
-                : filter === 'quiet'
-                  ? !!opts.quiet?.has(p.id)
-                  : true,
-    )
     .sort(
       (a, b) =>
         // cold pitches stay in the list, after everyone else
-        (isColdPitch(a) ? 1 : 0) - (isColdPitch(b) ? 1 : 0) ||
+        (cold.has(a.id) ? 1 : 0) - (cold.has(b.id) ? 1 : 0) ||
         (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0) ||
         (sort === 'open'
           ? place(a) - place(b) || b.strength - a.strength
