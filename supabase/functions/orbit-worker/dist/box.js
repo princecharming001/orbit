@@ -38741,7 +38741,7 @@ function lastTouchBefore(p2) {
   const b = p2.strengthBreakdown;
   if (b) return b.lastConversationAt;
   const day2 = p2.linkedinConnectedOn?.slice(0, 10);
-  if (day2 && p2.lastInteractionAt?.slice(0, 10) === day2 && (p2.interactionCount ?? 0) <= 1) return void 0;
+  if (day2 && p2.lastInteractionAt?.slice(0, 10) === day2 && p2.interactionCount === 1) return void 0;
   return p2.lastInteractionAt;
 }
 
