@@ -27,6 +27,7 @@ import {
   type Person,
   type Suggestion,
 } from '@orbit/core';
+import { outboundIn, suggestionsIn } from '../db/reads';
 import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
 import { notVolunteeredAmong } from './coldPitch';
@@ -228,15 +229,17 @@ export async function readWaiting(userId: string, now = new Date()): Promise<Wai
 }
 
 async function readWaitingRows(userId: string, now: Date, decisions: boolean): Promise<WaitingOnYou> {
+  // by state, through the index: this is the badge on every page, and most cards were decided and most messages sent
+  // long ago. In a live query it also runs again only when a card or a message enters or leaves one of these states.
   const [suggestions, outbound, briefs, batches] = await Promise.all([
-    db.suggestions.where('userId').equals(userId).toArray(),
-    db.outbound.where('userId').equals(userId).toArray(),
+    suggestionsIn(userId, 'pending', 'snoozed'),
+    outboundIn(userId, 'draft', 'queued', 'sending', 'handed_off', 'failed'),
     db.briefs.where('userId').equals(userId).toArray(),
     db.batches.where('userId').equals(userId).toArray(),
   ]);
   const latest = newestCardsBrief(briefs);
   // only the people the rows are for: reading the whole address book on every change would be the slow part
-  const live = suggestions.filter((s) => s.status === 'pending' || s.status === 'snoozed');
+  const live = suggestions;
   const ids = [
     ...new Set([
       ...live.filter((s) => s.personId).map((s) => s.personId!),

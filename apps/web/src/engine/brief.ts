@@ -55,7 +55,9 @@ import {
   withVoiceNotes,
   zoneFromPlace,
 } from '@orbit/core';
+import { eventsFrom, messagesByThread, pendingSuggestions, sentAround, suggestionsIn } from '../db/reads';
 import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/repo';
+import { peopleNow } from '../db/rows';
 import { db } from '../db/schema';
 import { describeLlmFailure, hasLlm, llmDraft, llmSummary, toLlmError } from '../integrations/anthropic';
 import { refreshColdPitches } from './coldPitch';
@@ -112,12 +114,33 @@ export async function surfaceLlmFailure(userId: string, e: unknown): Promise<und
   return undefined;
 }
 
+/**
+ * What the card rules read. For the whole network (the day's brief) that is every row the student has. For one chat or
+ * one person (`scope`: after a send, a move, a saved note) it is only the rows about the people in it, each through its
+ * index: this runs after almost everything the student does, and used to read thirteen whole tables to work out one
+ * person's next step. The people themselves come from memory (db/rows.ts).
+ */
 async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; personId?: string }) {
+  const chatsRead = scope?.chatId
+    ? db.chats.get(scope.chatId).then((c) => (c?.userId === userId ? [c] : []))
+    : scope?.personId
+      ? db.chats
+          .where('personId')
+          .equals(scope.personId)
+          .filter((c) => c.userId === userId)
+          .toArray()
+      : db.chats.where('userId').equals(userId).toArray();
+  const chats = await chatsRead;
+  // everyone the rules can ask about in this run (undefined: everyone)
+  const about = scope
+    ? [...new Set([...chats.map((c) => c.personId), ...(scope.personId ? [scope.personId] : [])])]
+    : undefined;
+  // a talk can only clash with, or be prepared for, an event that is not over: nothing here looks further back
+  const comingUp = () => eventsFrom(userId, new Date(now.getTime() - 60 * DAY));
   const [
     user,
     settings,
-    people,
-    allChats,
+    { byId: people },
     events,
     actionItems,
     facts,
@@ -127,20 +150,44 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     feedbackRows,
     touchpoints,
     goals,
+    onLinkedIn,
+    onThread,
+    calendar,
   ] = await Promise.all([
     db.users.get(userId),
     db.settings.get(userId),
-    db.people.where('userId').equals(userId).toArray(),
-    db.chats.where('userId').equals(userId).toArray(),
-    db.events.where('userId').equals(userId).toArray(),
+    peopleNow(userId),
+    scope ? comingUp() : db.events.where('userId').equals(userId).toArray(),
     db.actionItems.where('userId').equals(userId).toArray(),
-    db.facts.where('userId').equals(userId).toArray(),
+    about
+      ? db.facts
+          .where('personId')
+          .anyOf(about)
+          .filter((f) => f.userId === userId)
+          .toArray()
+      : db.facts.where('userId').equals(userId).toArray(),
     db.targetCompanies.where('userId').equals(userId).toArray(),
-    db.recommendations.where('userId').equals(userId).toArray(),
-    db.outbound.where('userId').equals(userId).toArray(),
+    about
+      ? db.recommendations
+          .where('personId')
+          .anyOf(about)
+          .filter((r) => r.userId === userId)
+          .toArray()
+      : db.recommendations.where('userId').equals(userId).toArray(),
+    // sent in the last 30 days is as far back as the rules look
+    sentAround(userId, new Date(now.getTime() - 30 * DAY)),
     db.feedback.where('userId').equals(userId).toArray(),
-    db.touchpoints.where('userId').equals(userId).toArray(),
+    about
+      ? db.touchpoints
+          .where('personId')
+          .anyOf(about)
+          .filter((t) => t.userId === userId)
+          .toArray()
+      : db.touchpoints.where('userId').equals(userId).toArray(),
     db.goals.get(userId),
+    linkedInRepliesByPerson(userId, about),
+    messagesByThread(chats.map((c) => c.threadId).filter((id): id is string => !!id)),
+    calendarKnown(userId),
   ]);
   // the last real conversation per person (not a CC, a connection or a like)
   const lastConversationByPerson = new Map<string, string>();
@@ -149,17 +196,10 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     const prev = lastConversationByPerson.get(t.personId);
     if (!prev || prev < t.occurredAt) lastConversationByPerson.set(t.personId, t.occurredAt);
   }
-  const chats = scope?.chatId
-    ? allChats.filter((c) => c.id === scope.chatId)
-    : scope?.personId
-      ? allChats.filter((c) => c.personId === scope.personId)
-      : allChats;
   // a chat's last reply: on its email thread, or on LinkedIn, whichever is newer (plan 25)
   const lastInboundByChat = new Map<string, EmailMessage>();
-  const onLinkedIn = await linkedInRepliesByPerson(userId);
   for (const c of chats) {
-    const msgs = c.threadId ? await db.messages.where('threadId').equals(c.threadId).toArray() : [];
-    const last = msgs
+    const last = ((c.threadId && onThread.get(c.threadId)) || [])
       // an auto-reply or an out-of-office note is not the person answering
       .filter((m) => m.direction === 'inbound' && !m.isAutomated && m.signal !== 'out_of_office')
       .sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
@@ -215,8 +255,8 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     userId,
     now,
     settings: s,
-    people: new Map(people.map((p) => [p.id, p])),
-    chats: scope ? chats : allChats,
+    people,
+    chats,
     lastInboundByChat,
     events: scope
       ? events.filter((e) => !scope.personId || e.attendeePersonIds.includes(scope.personId))
@@ -231,7 +271,7 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     setupDoneAt: user?.onboardingCompletedAt,
     // free time is only known from a calendar: without one, a scheduling draft asks for the student's times instead
     // of offering slots they never chose
-    freeSlotsIso: (await calendarKnown(userId)) ? freeSlots(events, now) : [],
+    freeSlotsIso: calendar ? freeSlots(events, now) : [],
     recentlyContacted,
     timezone: user?.timezone,
     lastConversationByPerson,
@@ -403,11 +443,7 @@ export async function revalidateSuggestions(
   scope?: { chatId?: string; personId?: string },
 ): Promise<number> {
   const keys = new Set(cands.map((c) => c.dedupeKey));
-  const rows = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter((s) => (s.status === 'pending' || s.status === 'snoozed') && isRuleSuggestion(s))
-    .toArray();
+  const rows = (await suggestionsIn(userId, 'pending', 'snoozed')).filter(isRuleSuggestion);
   let retired = 0;
   for (const s of rows) {
     if (keys.has(s.dedupeKey)) continue;
@@ -462,11 +498,9 @@ export async function raiseFirstSteps(user: User, now = new Date()): Promise<Sug
   if (!user.onboardingCompletedAt) return [];
   const inp = await ruleInput(user.id, now);
   if (!firstStepCount(inp)) return [];
-  const open = await db.suggestions
-    .where('userId')
-    .equals(user.id)
-    .filter((s) => s.kind === 'new_outreach' && s.status === 'pending' && !!s.signals.firstStep)
-    .count();
+  const open = (await pendingSuggestions(user.id)).filter(
+    (s) => s.kind === 'new_outreach' && !!s.signals.firstStep,
+  ).length;
   // one at a time: the next person is offered once the one on screen is dealt with
   if (open) return [];
   const mine = withFirstSteps(inp, []).map((c) => ({
@@ -485,11 +519,9 @@ export async function raiseFirstSteps(user: User, now = new Date()): Promise<Sug
 
 /** Bring every pending, untouched fact-led draft up to date with what is now known about the person. */
 async function refreshFactDrafts(userId: string): Promise<void> {
-  const pending = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter((s) => s.status === 'pending' && !!s.outboundMessageId && FACT_DRAFT_KINDS.has(s.kind))
-    .toArray();
+  const pending = (await pendingSuggestions(userId)).filter(
+    (s) => !!s.outboundMessageId && FACT_DRAFT_KINDS.has(s.kind),
+  );
   for (const s of pending) await refreshIfFactsNewer(userId, s);
 }
 
@@ -941,7 +973,7 @@ export async function buildDraftContext(
   let target = s?.payload.target as DraftContext['target'] | undefined;
   if (!target && inputs.target?.trim()) {
     const parsed = parseTargetLine(inputs.target);
-    const known = (await db.people.where('userId').equals(user.id).toArray()).find(
+    const known = (await peopleNow(user.id)).list.find(
       (p) => p.displayName.toLowerCase() === parsed.name.toLowerCase(),
     );
     target = known
@@ -1033,7 +1065,7 @@ export async function buildDraftContext(
   // openings used for the same company in the last 30 days (avoid repeating ourselves across a team), and the
   // people there the student has already spoken with (a recruiter email names them)
   const sameOrg = person.currentOrganizationRaw
-    ? (await db.people.where('userId').equals(user.id).toArray()).filter(
+    ? (await peopleNow(user.id)).list.filter(
         (p) =>
           p.id !== person.id &&
           (p.currentOrganizationRaw ?? '').toLowerCase() === person.currentOrganizationRaw!.toLowerCase(),
@@ -1718,11 +1750,7 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
     closed++;
   }
   // a card can outlive its merge row (or point at one already closed): any open question about two profiles goes
-  const cards = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter((s) => s.kind === 'confirm_merge' && (s.status === 'pending' || s.status === 'snoozed'))
-    .toArray();
+  const cards = (await suggestionsIn(userId, 'pending', 'snoozed')).filter((s) => s.kind === 'confirm_merge');
   const stale: Suggestion[] = [];
   for (const s of cards) {
     const m = typeof s.payload.mergeId === 'string' ? await db.merges.get(s.payload.mergeId) : undefined;
@@ -1812,14 +1840,9 @@ export async function refreshPendingDrafts(
   user: User,
   scope: { personId?: string; kinds?: MessageKind[] } = {},
 ): Promise<number> {
-  const pending = await db.suggestions
-    .where('userId')
-    .equals(user.id)
-    .filter(
-      (s) =>
-        s.status === 'pending' && !!s.outboundMessageId && (!scope.personId || s.personId === scope.personId),
-    )
-    .toArray();
+  const pending = (await pendingSuggestions(user.id)).filter(
+    (s) => !!s.outboundMessageId && (!scope.personId || s.personId === scope.personId),
+  );
   let changed = 0;
   for (const s of pending) {
     const d = await db.outbound.get(s.outboundMessageId!);
@@ -2441,9 +2464,9 @@ async function retireFirstMessageCards(
   keepDraft: boolean,
 ): Promise<void> {
   const cards = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter((x) => x.personId === personId && x.kind === 'new_outreach' && x.status === 'pending')
+    .where('personId')
+    .equals(personId)
+    .filter((x) => x.userId === userId && x.kind === 'new_outreach' && x.status === 'pending')
     .toArray();
   // the card's draft becomes a started draft (edits and all) instead of being cancelled with the card when it is the
   // message being opened, or when the student already wrote in it; an untouched one goes with the card (a warm-up)
@@ -2533,7 +2556,7 @@ export async function recommendationsRefresh(
       db.goals.get(user.id),
       db.targetCompanies.where('userId').equals(user.id).toArray(),
       currentResumeFacets(user.id),
-      db.people.where('userId').equals(user.id).toArray(),
+      peopleNow(user.id).then((x) => x.list),
       db.chats.where('userId').equals(user.id).toArray(),
       db.recommendations.where('userId').equals(user.id).toArray(),
       loadDiscoverSignals(user.id),

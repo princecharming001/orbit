@@ -32,6 +32,7 @@ import {
 } from '@orbit/core';
 import { inUseNow } from '../engine/sources';
 import { isServerUser } from '../integrations/orbitApi';
+import { notesAbout } from './reads';
 import { db } from './schema';
 
 // who is signed in: db/currentUser.ts, apart from this file so the first screen can ask without the rest of it
@@ -270,11 +271,7 @@ async function tieInputOf(
     db.touchpoints.where('personId').equals(personId).toArray(),
     db.affiliations.where('personId').equals(personId).toArray(),
     loadTieContext(person.userId),
-    db.notes
-      .where('userId')
-      .equals(person.userId)
-      .filter((n) => n.personIds.includes(personId))
-      .toArray(),
+    notesAbout(person.userId, personId),
     db.tieLabels.get(personId),
     db.kv.get(calibrationKey(person.userId)),
   ]);

@@ -13,6 +13,7 @@ import {
   linkedinReach,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { messagesByThread, threadsWith } from '../db/reads';
 import { db } from '../db/schema';
 
 type ReachPerson = Pick<Person, 'id' | 'userId'> &
@@ -28,9 +29,9 @@ const textOf = (m: EmailMessage): string => {
   return ((m.bodyText ?? '').trim() || (typeof preview === 'string' ? preview : '')).trim();
 };
 
-/** One stored LinkedIn thread as the rule reads it. */
-async function threadFact(t: EmailThread): Promise<LinkedInThreadFact> {
-  const msgs = (await db.messages.where('threadId').equals(t.id).toArray()).filter((m) => !m.isAutomated);
+/** One stored LinkedIn thread and its messages, as the rule reads it. */
+function threadFact(t: EmailThread, all: readonly EmailMessage[]): LinkedInThreadFact {
+  const msgs = all.filter((m) => !m.isAutomated);
   const mine = msgs.filter((m) => m.direction === 'outbound');
   return {
     chatId: chatIdOf(t),
@@ -59,18 +60,16 @@ export async function linkedinFactsForMany(
   const out = new Map<string, LinkedInFacts>();
   const ids = [...new Set(personIds)];
   if (!ids.length) return out;
-  const wanted = new Set(ids);
   for (const id of ids) out.set(id, { threads: [], chats: [] });
-  const threads = await db.threads
-    .where('userId')
-    .equals(userId)
-    .filter((t) => isLinkedInThread(t) && (t.participantPersonIds ?? []).some((p) => wanted.has(p)))
-    .toArray();
+  const [threads, chats] = await Promise.all([
+    threadsWith(userId, ids).then((all) => all.filter(isLinkedInThread)),
+    db.chats.where('personId').anyOf(ids).toArray(),
+  ]);
+  const messages = await messagesByThread(threads.map((t) => t.id));
   for (const t of threads) {
-    const fact = await threadFact(t);
+    const fact = threadFact(t, messages.get(t.id) ?? []);
     for (const p of t.participantPersonIds ?? []) out.get(p)?.threads?.push(fact);
   }
-  const chats = await db.chats.where('personId').anyOf(ids).toArray();
   for (const c of chats) out.get(c.personId)?.chats?.push(c);
   return out;
 }

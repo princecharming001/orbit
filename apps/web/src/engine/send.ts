@@ -46,6 +46,7 @@ import {
   sha256Hex,
   validateDraft,
 } from '@orbit/core';
+import { outboundIn, sentAround } from '../db/reads';
 import { addTouchpoint, audit, feedback, notify, recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
 import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/connectorsMock';
@@ -128,6 +129,18 @@ function committedAt(o: OutboundMessage): string | undefined {
   return o.queuedAt ?? o.sendAt;
 }
 
+/**
+ * Every message that can count toward the day from `from` to `to`: the ones sent around it, and all still on their way
+ * (few, whenever they are for). Through the indexes, so asking "may I send?" never reads every message ever written.
+ */
+async function committedAround(userId: string, from: Date, to: Date): Promise<OutboundMessage[]> {
+  const [sent, going] = await Promise.all([
+    sentAround(userId, from, to),
+    outboundIn(userId, 'queued', 'sending', 'handed_off', 'approved'),
+  ]);
+  return [...sent.filter((o) => o.status === 'sent'), ...going];
+}
+
 /** "just now", "20 minutes ago", "5 hours ago", "2 days ago" for the cooldown message (never "0 hours ago"). */
 export function timeAgo(ms: number): string {
   const m = Math.round(ms / 60_000);
@@ -194,20 +207,16 @@ export async function roomToday(
   dayStart.setHours(0, 0, 0, 0);
   const dayEnd = new Date(dayStart);
   dayEnd.setDate(dayEnd.getDate() + 1);
-  const used = await db.outbound
-    .where('userId')
-    .equals(userId)
-    .filter((o) => {
-      const at = committedAt(o);
-      return (
-        COMMITTED.includes(o.status) &&
-        o.channel === channel &&
-        !!at &&
-        new Date(at) >= dayStart &&
-        new Date(at) < dayEnd
-      );
-    })
-    .count();
+  const used = (await committedAround(userId, dayStart, dayEnd)).filter((o) => {
+    const at = committedAt(o);
+    return (
+      COMMITTED.includes(o.status) &&
+      o.channel === channel &&
+      !!at &&
+      new Date(at) >= dayStart &&
+      new Date(at) < dayEnd
+    );
+  }).length;
   return Math.max(0, dailyCapFor(channel) - used);
 }
 
@@ -253,17 +262,13 @@ export async function checkSendAllowed(
           .map((g) => g.id),
       )
     : undefined;
-  const sentToday = await db.outbound
-    .where('userId')
-    .equals(userId)
-    .filter((o) => {
-      const at = committedAt(o);
-      if (o.id === opts.excludeMessageId || !COMMITTED.includes(o.status) || o.channel !== channel || !at)
-        return false;
-      if (new Date(at) < dayStart || new Date(at) >= dayEnd) return false;
-      return salesGoalIds ? FIRST_TOUCH_KINDS.has(o.kind) && !!o.goalId && salesGoalIds.has(o.goalId) : true;
-    })
-    .count();
+  const sentToday = (await committedAround(userId, dayStart, dayEnd)).filter((o) => {
+    const at = committedAt(o);
+    if (o.id === opts.excludeMessageId || !COMMITTED.includes(o.status) || o.channel !== channel || !at)
+      return false;
+    if (new Date(at) < dayStart || new Date(at) >= dayEnd) return false;
+    return salesGoalIds ? FIRST_TOUCH_KINDS.has(o.kind) && !!o.goalId && salesGoalIds.has(o.goalId) : true;
+  }).length;
   // the cap table, or (with pacing on) the student's own lower limit, which only pacing's controls set
   const cap = salesGoalIds
     ? SEND_CAPS.gmailSalesFirstTouchesPerDay

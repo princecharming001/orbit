@@ -20,6 +20,7 @@ import type {
   User,
 } from '@orbit/core';
 import { decodeEntities, heuristicSignal, newId } from '@orbit/core';
+import { messagesByThread, threadsWith } from '../db/reads';
 import { db } from '../db/schema';
 import { readReply } from './rapport';
 
@@ -157,20 +158,42 @@ export async function latestReply(
   return [...onThread, ...onLinkedIn].filter(isReply).sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
 }
 
-/** The newest LinkedIn reply from each person, for the card rules (one read for everyone). */
-export async function linkedInRepliesByPerson(userId: string): Promise<Map<string, EmailMessage>> {
-  const threads = await db.threads
-    .where('userId')
-    .equals(userId)
-    .filter((t) => t.channel === 'linkedin')
-    .toArray();
+/**
+ * The newest LinkedIn reply from each person, for the card rules (one read for everyone). With `only`, from these
+ * people alone, through their own messages.
+ */
+export async function linkedInRepliesByPerson(
+  userId: string,
+  only?: readonly string[],
+): Promise<Map<string, EmailMessage>> {
+  let messages: EmailMessage[];
+  if (only) {
+    const theirs = only.length
+      ? await db.messages
+          .where('fromPersonId')
+          .anyOf([...new Set(only)])
+          .filter(isReply)
+          .toArray()
+      : [];
+    const threads = await db.threads.bulkGet([...new Set(theirs.map((m) => m.threadId))]);
+    const onLinkedIn = new Set(
+      threads.filter((t) => t?.userId === userId && t.channel === 'linkedin').map((t) => t!.id),
+    );
+    messages = theirs.filter((m) => onLinkedIn.has(m.threadId));
+  } else {
+    const threads = await db.threads
+      .where('userId')
+      .equals(userId)
+      .filter((t) => t.channel === 'linkedin')
+      .primaryKeys();
+    messages = [...(await messagesByThread(threads as string[])).values()].flat();
+  }
   const out = new Map<string, EmailMessage>();
-  for (const t of threads)
-    for (const m of await db.messages.where('threadId').equals(t.id).toArray()) {
-      if (!isReply(m) || !m.fromPersonId) continue;
-      const prev = out.get(m.fromPersonId);
-      if (!prev || prev.sentAt < m.sentAt) out.set(m.fromPersonId, m);
-    }
+  for (const m of messages) {
+    if (!isReply(m) || !m.fromPersonId) continue;
+    const prev = out.get(m.fromPersonId);
+    if (!prev || prev.sentAt < m.sentAt) out.set(m.fromPersonId, m);
+  }
   return out;
 }
 
@@ -212,14 +235,11 @@ export async function conversationWith(userId: string, personId: string): Promis
   const theirs = new Set(
     [person.primaryEmail, ...person.emails].filter(Boolean).map((e) => e!.toLowerCase()),
   );
-  const threads = await db.threads
-    .where('userId')
-    .equals(userId)
-    .filter((t) => (t.participantPersonIds ?? []).includes(personId))
-    .toArray();
+  const threads = await threadsWith(userId, [personId]);
+  const byThread = await messagesByThread(threads.map((t) => t.id));
   const items: ConversationItem[] = [];
   for (const t of threads) {
-    const msgs = await db.messages.where('threadId').equals(t.id).toArray();
+    const msgs = byThread.get(t.id) ?? [];
     const linkedIn = t.channel === 'linkedin';
     for (const m of msgs) {
       if (m.isAutomated) continue;

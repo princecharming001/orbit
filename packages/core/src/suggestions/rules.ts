@@ -30,7 +30,7 @@ export interface RuleInput {
   userId: string;
   now: Date;
   settings: UserSettings;
-  people: Map<string, Person>;
+  people: ReadonlyMap<string, Person>;
   chats: CoffeeChat[];
   lastInboundByChat: Map<string, EmailMessage>;
   events: CalendarEvent[];
