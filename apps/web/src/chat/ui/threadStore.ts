@@ -519,8 +519,15 @@ export function threadActions(engine: ChatEngine) {
      */
     from?: Turn[],
   ) {
-    if (state.conversation && live.has(state.conversation.id)) return;
-    const c = await ensureConversation();
+    if (state.conversation ? live.has(state.conversation.id) : state.running) return;
+    const mine: Turn = { id: id(), role: 'user', text: userText, at: new Date().toISOString() };
+    // a new chat has no conversation yet: the student's own words show on the press, while it is being made
+    const before = state;
+    if (!before.conversation && !from) set({ running: true, turns: [...before.turns, mine] });
+    const c = await ensureConversation().catch((e) => {
+      set({ running: before.running, turns: before.turns });
+      throw e;
+    });
     if (live.has(c.id)) return;
     const controller = new AbortController();
     const last = from?.at(-1);
@@ -530,7 +537,7 @@ export function threadActions(engine: ChatEngine) {
         : { id: id(), role: 'assistant', blocks: [], status: 'streaming', at: new Date().toISOString() };
     const turns: Turn[] = from
       ? [...(last?.role === 'assistant' ? from.slice(0, -1) : from), assistant]
-      : [...state.turns, { id: id(), role: 'user', text: userText, at: new Date().toISOString() }, assistant];
+      : [...before.turns, mine, assistant];
     live.set(c.id, { conversation: c, turns, controller });
     turnHome.set(assistant.id, c.id);
     set({ running: true, turns });

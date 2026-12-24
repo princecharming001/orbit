@@ -2,9 +2,12 @@ import type { Person, User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { GMAIL_SEND_SCOPE } from '../integrations/google';
+import { setOrbitApiFetchForTests } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
-import { approveAndSend, undoQueued } from './send';
+import { approvalJobs, keepApproving, keptApprovals } from './approving';
+import { type LateNotice, onLateNotice } from './lateNotice';
+import { approveAndSend, resumeApprovals, setSendRetryForTests, undoQueued } from './send';
 import { refreshSyncStatus, writeFromServer } from './serverSync';
 
 /**
@@ -140,5 +143,203 @@ describe('an account approves email on the server (plan 29 §B2.1)', () => {
     expect(r.ok).toBe(true);
     expect(r.ok && r.status).not.toBe('scheduled');
     expect(api.routes()).not.toContain('/drafts/approve');
+  });
+});
+
+describe("the page's Send on an account's email reads as sent at once, and the server hears of it behind", () => {
+  let notices: LateNotice[];
+  let stop: () => void;
+  /** every /drafts/approve waits until `release`, as a slow connection does; `down` makes it unreachable */
+  function slowApprove() {
+    const real = api.fetch as typeof fetch;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const state = { down: 0, asked: 0 };
+    setOrbitApiFetchForTests(async (input, init) => {
+      if (String(input).endsWith('/drafts/approve')) {
+        state.asked++;
+        await gate;
+        if (state.down > 0) {
+          state.down--;
+          throw new TypeError('Failed to fetch');
+        }
+      }
+      return real(input, init);
+    });
+    return { release, state };
+  }
+  const settled = async () => {
+    for (let i = 0; i < 100 && approvalJobs.size; i++) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  const row = async () => (await db.outbound.get(DRAFT_ID))!;
+  const press = async (more: Parameters<typeof approveAndSend>[5] = {}) => {
+    const d = await row();
+    return approveAndSend(user, DRAFT_ID, d.bodyFinal ?? d.bodyDraft, d.subject, new Date(), {
+      background: true,
+      ...more,
+    });
+  };
+  beforeEach(async () => {
+    api.state.status.google.scopes = [GMAIL_SEND_SCOPE];
+    await refreshSyncStatus();
+    notices = [];
+    stop = onLateNotice((n) => notices.push(n));
+    setSendRetryForTests([0, 0]);
+  });
+  afterEach(async () => {
+    await settled();
+    stop();
+    setSendRetryForTests(undefined);
+  });
+
+  it('answers before the server has, with the undo window running', async () => {
+    const net = slowApprove();
+    const r = await press();
+    expect(r).toMatchObject({ ok: true, status: 'scheduled' });
+    expect((await row()).status).toBe('approved');
+    expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('draft');
+    // a second press while it is on its way finds nothing to send
+    expect(await press()).toMatchObject({ ok: false });
+    net.release();
+    await settled();
+    expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('approved');
+    expect((await row()).status).toBe('approved');
+    expect(net.state.asked).toBe(1);
+    expect(await keptApprovals(user.id)).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  it('a check that fails here is said on the spot, and nothing is asked of the server', async () => {
+    const net = slowApprove();
+    const r = await approveAndSend(user, DRAFT_ID, '   ', 'x', new Date(), { background: true });
+    expect(r).toMatchObject({ ok: false, error: 'The message is empty.' });
+    expect(net.state.asked).toBe(0);
+    net.release();
+  });
+
+  it('puts the draft back with the reason when the server refuses, in the place of the countdown', async () => {
+    const net = slowApprove();
+    await press();
+    api.state.drafts.delete(DRAFT_ID);
+    net.release();
+    await settled();
+    expect((await row()).status).toBe('draft');
+    expect((await row()).sendAt).toBeUndefined();
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ tone: 'bad', about: `send:${DRAFT_ID}` });
+    expect(notices[0]!.text).toContain('Your email to Ivy did not go.');
+    expect(await keptApprovals(user.id)).toEqual([]);
+  });
+
+  it('asks again when the server could not be reached, then puts it back and says so', async () => {
+    const net = slowApprove();
+    net.state.down = 1;
+    await press();
+    net.release();
+    await settled();
+    expect(net.state.asked).toBe(2);
+    expect((await row()).status).toBe('approved');
+    expect(notices).toEqual([]);
+
+    await undoQueued(user, DRAFT_ID);
+    const off = slowApprove();
+    off.state.down = 9;
+    off.release();
+    await press();
+    await settled();
+    expect(off.state.asked).toBe(3);
+    expect((await row()).status).not.toBe('approved');
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.text).toContain('did not go');
+  });
+
+  it('Undo while it is on its way: the draft is back at once and the server is told to stop', async () => {
+    const net = slowApprove();
+    await press();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await undoQueued(user, DRAFT_ID, { background: true })).toBe(true);
+    expect((await row()).status).toBe('draft');
+    net.release();
+    await settled();
+    expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('cancelled');
+    expect((await row()).status).not.toBe('approved');
+    expect(await keptApprovals(user.id)).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  it('sent again after an Undo on the way: the second one goes after the first is stopped', async () => {
+    const net = slowApprove();
+    await press();
+    await new Promise((r) => setTimeout(r, 20));
+    await undoQueued(user, DRAFT_ID, { background: true });
+    expect(await press()).toMatchObject({ ok: true });
+    net.release();
+    await settled();
+    expect(api.routes().filter((r) => /drafts\/(approve|cancel)/.test(r))).toEqual([
+      '/drafts/approve',
+      '/drafts/cancel',
+      '/drafts/approve',
+    ]);
+    expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('approved');
+    expect((await row()).status).toBe('approved');
+  });
+
+  it('Undo after the server has it: back at once, stopped behind', async () => {
+    await press();
+    await settled();
+    expect(await undoQueued(user, DRAFT_ID, { background: true })).toBe(true);
+    expect((await row()).status).toBe('draft');
+    await settled();
+    expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('cancelled');
+  });
+
+  describe('Orbit closed in the middle', () => {
+    const left = async (at: Date, step: 'approve' | 'cancel' = 'approve') => {
+      const d = await row();
+      await keepApproving({
+        id: DRAFT_ID,
+        userId: user.id,
+        personId: 'p_ivy',
+        serverId: DRAFT_ID,
+        at: at.toISOString(),
+        step,
+        body: d.bodyDraft,
+        typed: d.bodyDraft,
+        subject: d.subject,
+        undoMs: 10_000,
+        who: 'Ivy',
+        was: { status: 'draft' },
+      });
+      if (step === 'approve')
+        await db.outbound.update(DRAFT_ID, { status: 'approved', sendAt: at.toISOString() });
+    };
+    it('a send of a moment ago is finished', async () => {
+      await left(new Date(Date.now() - 60_000));
+      await resumeApprovals(user);
+      await settled();
+      expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('approved');
+      expect(await keptApprovals(user.id)).toEqual([]);
+    });
+    it('an old one is never sent late: a draft again with the reason', async () => {
+      await left(new Date(Date.now() - 3 * 3_600_000));
+      await resumeApprovals(user);
+      expect(api.routes()).not.toContain('/drafts/approve');
+      const d = await row();
+      expect(d.status).toBe('failed');
+      expect(d.error).toContain('Orbit was closed before this email went');
+      expect(notices).toHaveLength(1);
+      expect(await keptApprovals(user.id)).toEqual([]);
+    });
+    it('an Undo that never got through is carried out', async () => {
+      api.state.drafts.get(DRAFT_ID)!.status = 'approved';
+      await left(new Date(Date.now() - 60_000), 'cancel');
+      await resumeApprovals(user);
+      await settled();
+      expect(api.state.drafts.get(DRAFT_ID)!.status).toBe('cancelled');
+      expect(await keptApprovals(user.id)).toEqual([]);
+    });
   });
 });

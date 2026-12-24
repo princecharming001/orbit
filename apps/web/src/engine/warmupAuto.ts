@@ -38,6 +38,7 @@ import {
 } from '@orbit/core';
 import { notify } from '../db/repo';
 import { db } from '../db/schema';
+import { callBehind } from '../integrations/behind';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi, isAccountMode, isServerUser, isSignedIn } from '../integrations/orbitApi';
 import {
@@ -360,6 +361,24 @@ async function onChat(
   return { ok: true, run, chat, ...(already ? { already: true } : {}) };
 }
 
+/**
+ * Whether pressing Warm up now asks Orbit's server for a new run: everything this browser can check has passed, and
+ * what is left is the server reading their posts and planning the days (several seconds). The page says it started at
+ * once then. Anything else (a run already going, the demo, a refusal known here) is answered in a moment anyway.
+ */
+export async function asksServerForRun(user: User, personId: string): Promise<boolean> {
+  const person = await db.people.get(personId);
+  if (!person || person.doNotContact || person.hiddenAt) return false;
+  if (!person.linkedinSlug && !person.linkedinMemberId) return false;
+  if ((await autoWarmUpMode(user)) !== 'server') return false;
+  const live = await db.warmups
+    .where('personId')
+    .equals(person.id)
+    .filter((r) => r.status === 'running')
+    .count();
+  return !live && !(await alreadyInTouch(person.id));
+}
+
 /** How long the one quiet retry waits (tests set it to 0). */
 export const GO_RETRY = { ms: 800 };
 
@@ -415,7 +434,7 @@ export async function goAutoWarmUp(
   const ask = async () => {
     // someone added a moment ago goes up first, so the server knows who the plan is for
     await pushOutbox().catch(() => undefined);
-    return callApi('/warmups/go', body);
+    return callBehind('/warmups/go', body);
   };
   let r = await ask();
   const again = r.ok

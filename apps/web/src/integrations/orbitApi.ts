@@ -772,6 +772,11 @@ const SLOW_ROUTES: Record<string, number> = {
   '/warmups/start': 60_000,
   // saves the person (an address lookup of up to 12 seconds), then asks LinkedIn, which may be slow to answer
   '/source/connect': 70_000,
+  // the AI writes or thinks before it answers: a slow answer still arrives instead of reading as a lost connection
+  '/drafts/compose': 60_000,
+  '/replies/draft': 60_000,
+  '/intros/ask': 60_000,
+  '/paths/find': 60_000,
 };
 /** refresh this long before the access token expires */
 export const REFRESH_BEFORE_MS = 5 * 60_000;
@@ -831,7 +836,7 @@ async function readBody(res: Response): Promise<unknown> {
 }
 
 /** The server's message when it reads as plain words; a code or a stack never reaches the screen. */
-function plainServerMessage(raw: unknown): string | undefined {
+export function plainServerMessage(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const t = raw.trim();
   if (!t || t.length > 200 || /[_{}<>]|\b[a-z]+\.[a-z]+\(/.test(t)) return undefined;
@@ -1079,7 +1084,11 @@ export function refreshSession(opts: { force?: boolean } = {}): Promise<boolean>
 export async function callApi<R extends ClientRoute>(
   route: R,
   body: ApiRoutes[R][0],
-  opts: { signal?: AbortSignal } = {},
+  opts: {
+    signal?: AbortSignal;
+    /** reads an answer that comes as a stream of events (integrations/draftStream.ts); any other answer is read whole */
+    onStream?: (res: Response) => Promise<ApiResult<ApiRoutes[R][1]>>;
+  } = {},
 ): Promise<ApiResult<ApiRoutes[R][1]>> {
   if (!isAccountMode()) return failure('off', NO_SERVER);
   await loadSession();
@@ -1114,6 +1123,8 @@ export async function callApi<R extends ClientRoute>(
         status: 401,
       });
   }
+  if (opts.onStream && res.ok && res.headers.get('content-type')?.includes('text/event-stream'))
+    return opts.onStream(res);
   return interpret<ApiRoutes[R][1]>(res);
 }
 

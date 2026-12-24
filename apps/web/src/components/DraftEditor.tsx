@@ -34,6 +34,7 @@ import { forgetNoteLimit, noteLimitKnown, sendRequestWithoutNote } from '../engi
 import { regenerateDraft } from '../engine/brief';
 import { requestWithoutNoteFrom, sentWords } from '../engine/connectRequest';
 import { researchOpeners } from '../engine/deepResearch';
+import { draftsInWriting, keepWords } from '../engine/draftLater';
 import { restoreDraftText, saveDraftEdits as saveEdits } from '../engine/drafts';
 import { saysAttached } from '../engine/files';
 import { enableGmailSend } from '../engine/integrations';
@@ -75,6 +76,7 @@ import { googleClientId } from '../integrations/google';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';
+import { useLive } from '../state/useLive';
 import { useOnline } from '../state/useOnline';
 import {
   Avatar,
@@ -199,7 +201,7 @@ export function DraftEditor({
   draft,
   onApprove,
   onCancel,
-  busy,
+  busy: sending,
   approveLabel,
   focusOnOpen,
   compact,
@@ -241,12 +243,27 @@ export function DraftEditor({
   const { user } = useSession();
   const toast = useToast();
   const [body, setBody] = useState(() => withoutNote(draft.bodyFinal ?? draft.bodyDraft, draft.forwardNote));
+  // the model writing its version of this draft (engine/draftLater.ts), or a redraft of it: its words so far stand in
+  // the box, read only and unsaved, until the whole message is there and checked. Send waits those seconds with it, so
+  // half a message can never go; before the first word the draft is the template, to edit or send as it is.
+  const [redraft, setRedraft] = useState<string>();
+  const inWriting = useLive(draftsInWriting).get(draft.id)?.text;
+  const writing = redraft ?? inWriting;
+  const shown = writing ?? body;
+  const locked = writing !== undefined;
+  const busy = sending || locked;
+  // the student's own key: the words they have are the draft from here on, whatever the model still writes
+  const typeBody = (v: string) => {
+    if (locked) return;
+    keepWords(draft.id);
+    setBody(v);
+  };
   const bodyId = useId();
   // the box grows with the message, so the whole draft (sign-off included) is visible without scrolling inside it,
   // which matters on a phone where every line wraps
   // (in the chat's card too: a draft that scrolled inside its box hid the sign-off, and the thread scrolls anyway; it
   // fits again when the box changes width, and the status too: the box mounts again when a hand-off is taken back)
-  useFitHeight(bodyId, [body, draft.status, compact]);
+  useFitHeight(bodyId, [shown, draft.status, compact]);
   // the button that opened the editor is gone, so focus would fall back to the page: put it in the message instead
   // (only after a key press: a tap on a phone would pop the keyboard up over the draft the student wants to read)
   useEffect(() => {
@@ -758,18 +775,22 @@ export function DraftEditor({
     };
     let done: Awaited<ReturnType<typeof regenerateDraft>> | undefined;
     try {
+      keepWords(draft.id);
       // what was typed a moment ago is stored first, so the redraft starts from the student's latest words
       await saveEdits(draft, body, subject);
       const given = Object.fromEntries(needs.map((n) => [n, inputs[n]?.trim()]).filter(([, v]) => v));
       // a redraft that throws reads as one that failed, so the button never stays on "Adding…"
       done = await regenerateDraft(user, draft.id, given, new Date(), {
         mine: keepsMine ? body : undefined,
+        // their own words stay on screen when only the gap in them is filled
+        ...(keepsMine ? {} : { onText: setRedraft }),
       }).catch(() => undefined);
     } catch {
       // the save before it failed: nothing was redrafted, and the message below says so
       done = undefined;
     } finally {
       setRegenerating(false);
+      setRedraft(undefined);
     }
     if (!done) {
       setError('Orbit could not redraft this message. Your text is unchanged.');
@@ -1165,15 +1186,20 @@ export function DraftEditor({
                   id={`subject-${draft.id}`}
                   className="!h-8 !text-[13.5px] !border-transparent !bg-transparent !px-0 focus:!ring-0 hover:!bg-canvas-2/60 focus:!bg-canvas-2/60 focus:!px-2"
                   value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
+                  onChange={(e) => {
+                    keepWords(draft.id);
+                    setSubject(e.target.value);
+                  }}
                   placeholder="Subject"
                 />
               </div>
             )}
             <Textarea
               id={bodyId}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
+              value={shown}
+              readOnly={locked}
+              aria-busy={locked || undefined}
+              onChange={(e) => typeBody(e.target.value)}
               rows={7}
               className="resize-y !rounded-none !border-0 !bg-transparent !text-[14px] !leading-[1.65] !px-1 !py-3 focus:!ring-0"
               aria-label="Message body"
@@ -1185,8 +1211,8 @@ export function DraftEditor({
             draft={draft}
             person={person ?? undefined}
             first={first}
-            body={body}
-            setBody={setBody}
+            body={shown}
+            setBody={typeBody}
             bodyId={bodyId}
             sendsNow={
               direct || (accountLinkedIn && !linkedInBlock) ? true : direct === undefined ? undefined : false
@@ -1198,14 +1224,16 @@ export function DraftEditor({
         {isLinkedIn && !note && (
           <Textarea
             id={bodyId}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
+            value={shown}
+            readOnly={locked}
+            aria-busy={locked || undefined}
+            onChange={(e) => typeBody(e.target.value)}
             rows={6}
             className="resize-y !text-[14px] !leading-[1.65] !px-3 !py-2.5"
             aria-label="Message body"
           />
         )}
-        <ResearchChip personId={draft.personId} body={body} setBody={setBody} fallback={ownLine} />
+        <ResearchChip personId={draft.personId} body={body} setBody={typeBody} fallback={ownLine} />
         <ForwardNote draft={draft} introducer={first} />
         {user && (
           <DraftFiles
@@ -1466,7 +1494,10 @@ export function DraftEditor({
               <input
                 id={`subject-${draft.id}`}
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => {
+                  keepWords(draft.id);
+                  setSubject(e.target.value);
+                }}
                 placeholder="Subject"
                 className="min-w-0 flex-1 h-9 bg-transparent font-medium outline-none placeholder:text-ink-3"
               />
@@ -1478,8 +1509,8 @@ export function DraftEditor({
               draft={draft}
               person={person ?? undefined}
               first={first}
-              body={body}
-              setBody={setBody}
+              body={shown}
+              setBody={typeBody}
               bodyId={bodyId}
               sendsNow={
                 direct || (accountLinkedIn && !linkedInBlock)
@@ -1497,8 +1528,10 @@ export function DraftEditor({
           ) : (
             <textarea
               id={bodyId}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
+              value={shown}
+              readOnly={locked}
+              aria-busy={locked || undefined}
+              onChange={(e) => typeBody(e.target.value)}
               // in the card the box is as tall as the message, from three lines: no empty block under a short one
               rows={card ? 3 : 6}
               className={cx(
@@ -1508,7 +1541,7 @@ export function DraftEditor({
               aria-label="Message body"
             />
           )}
-          <ResearchChip personId={draft.personId} body={body} setBody={setBody} fallback={ownLine} />
+          <ResearchChip personId={draft.personId} body={body} setBody={typeBody} fallback={ownLine} />
           <ForwardNote draft={draft} introducer={first} />
           {user && (
             <DraftFiles
@@ -1920,7 +1953,7 @@ export function OutboxStatus({
         disabled={working}
         onClick={() =>
           act(async () => {
-            const undone = await undoQueued(user, draft.id);
+            const undone = await undoQueued(user, draft.id, { background: true });
             toast.push({ text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.' });
           })
         }

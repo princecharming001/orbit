@@ -1,6 +1,6 @@
 import type { ChatStage, CoffeeChat, StageEvent, User } from '@orbit/core';
 import { db } from '../db/schema';
-import { moveChat, upcomingMeeting } from './move';
+import { moveChat, moveSettled, upcomingMeeting } from './move';
 import { applyStage, type StageEventRow } from './stages';
 
 // went-quiet is a cadence rule (plan 16 §9.2) and lives in core with the rest of the cadence scan
@@ -23,7 +23,8 @@ export async function moveChatGuarded(
   chat: CoffeeChat,
   to: ChatStage,
   reason: string,
-  opts: { force?: boolean; now?: Date } = {},
+  /** `later`: answered once the chat has moved, what the stage calls for follows behind (moveChat) */
+  opts: { force?: boolean; now?: Date; later?: boolean } = {},
 ): Promise<MoveOutcome> {
   const now = opts.now ?? new Date();
   if (chat.stage === to) return { outcome: 'unchanged' };
@@ -33,7 +34,7 @@ export async function moveChatGuarded(
       return { outcome: 'meeting_ahead', meetingAt: ahead.startAt };
   }
   const from = chat.stage;
-  await moveChat(user, chat, to, reason);
+  await moveChat(user, chat, to, reason, { later: opts.later });
   const needsTime = to === 'scheduled' && !(await upcomingMeeting(chat, now));
   return { outcome: 'applied', from, needsTime };
 }
@@ -48,6 +49,8 @@ export async function lastUserMove(chatId: string): Promise<StageEvent | undefin
 
 /** Put a chat back where it was before the last move (the Undo on the toast). Returns the stage it is in now. */
 export async function undoStageMove(chatId: string, from?: ChatStage): Promise<ChatStage | undefined> {
+  // the cards the move called for are written first, so none of them lands after the chat has gone back
+  await moveSettled(chatId);
   const chat = await db.chats.get(chatId);
   if (!chat) return undefined;
   const last = await lastUserMove(chatId);

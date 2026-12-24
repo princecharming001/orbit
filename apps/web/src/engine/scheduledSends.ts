@@ -141,7 +141,11 @@ export function scheduleOne(
   at: Date,
   now = new Date(),
 ) {
-  return approveAndSend(user, draftId, body, subject, now, { scheduleAt: at, pickedTime: true });
+  return approveAndSend(user, draftId, body, subject, now, {
+    scheduleAt: at,
+    pickedTime: true,
+    background: true,
+  });
 }
 
 /** The one reason a LinkedIn draft cannot be scheduled by the student, said the same way everywhere. */

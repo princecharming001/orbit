@@ -23,7 +23,8 @@ import {
   SEND_CAPS,
 } from '@orbit/core';
 import { type BatchGroup, type BatchOutreach, type BatchRow, db } from '../db/schema';
-import { callApi, isServerUser } from '../integrations/orbitApi';
+import { callDraftStream, STREAM_CUT } from '../integrations/draftStream';
+import { isServerUser } from '../integrations/orbitApi';
 import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
 import { fillTemplate } from './batchText';
 import {
@@ -449,6 +450,8 @@ export interface BatchWriter {
 
 /** The server said the day's writing is used up. */
 const WRITING_LIMIT = new Set(['rate_limited', 'budget_exceeded', 'budget']);
+/** After a connection that dropped mid-draft: when the server's own copy is looked for. */
+export const CUT_WAITS_MS = [1500, 3000, 5000, 8000];
 
 /**
  * The draft for one person in a batch: the one already started, else a new one of the kind that fits (a first
@@ -463,6 +466,8 @@ export async function draftForBatch(
   channel: 'gmail' | 'linkedin' = 'gmail',
   /** an outreach batch's own words for it (`limit`: the server has written all it writes in a day) */
   how?: BatchWriter,
+  /** the words so far, while Orbit's server writes them: to read, never to send */
+  onText?: (text: string) => void,
 ): Promise<{ draft?: OutboundMessage; why?: string; reused?: boolean; limit?: true }> {
   const person = await db.people.get(personId);
   if (!person) return { why: 'Not found' };
@@ -487,44 +492,60 @@ export async function draftForBatch(
     const sid = serverIdOf(personId);
     if (sid) {
       // a draft already started here is the one to send
-      const started = await db.outbound
-        .where('personId')
-        .equals(personId)
-        .filter(
-          (o) =>
-            o.status === 'draft' &&
-            o.channel === channel &&
-            !!serverIdOf(o.id) &&
-            // one waiting on a request is not a message to start from
-            !(how && outreachFrozen(o)),
-        )
-        .first();
+      const onServer = () =>
+        db.outbound
+          .where('personId')
+          .equals(personId)
+          .filter(
+            (o) =>
+              o.status === 'draft' &&
+              o.channel === channel &&
+              !!serverIdOf(o.id) &&
+              // one waiting on a request is not a message to start from
+              !(how && outreachFrozen(o)),
+          )
+          .first();
+      const started = await onServer();
       if (started) return found(started);
-      const r = await callApi('/drafts/compose', {
-        personId: sid,
-        kind: next.kind,
-        channel,
-        // with a register of its own, the chat's goal does not decide the words
-        ...(next.chat?.goalId && !how?.register ? { goalId: serverIdOf(next.chat.goalId) } : {}),
-        ...(how
-          ? {
-              outreach: true,
-              ...(how.register ? { register: how.register } : {}),
-              ...(how.brief ? { brief: how.brief } : {}),
-              ...(how.note ? { note: how.note } : {}),
-              ...(how.example
-                ? {
-                    example: {
-                      ...(how.example.subject ? { subject: how.example.subject } : {}),
-                      body: how.example.body,
-                    },
-                  }
-                : {}),
-              ...(how.changes?.length ? { changes: how.changes } : {}),
-              ...(how.asMessage ? { asMessage: true } : {}),
-            }
-          : {}),
-      });
+      const r = await callDraftStream(
+        '/drafts/compose',
+        {
+          personId: sid,
+          kind: next.kind,
+          channel,
+          // with a register of its own, the chat's goal does not decide the words
+          ...(next.chat?.goalId && !how?.register ? { goalId: serverIdOf(next.chat.goalId) } : {}),
+          ...(how
+            ? {
+                outreach: true,
+                ...(how.register ? { register: how.register } : {}),
+                ...(how.brief ? { brief: how.brief } : {}),
+                ...(how.note ? { note: how.note } : {}),
+                ...(how.example
+                  ? {
+                      example: {
+                        ...(how.example.subject ? { subject: how.example.subject } : {}),
+                        body: how.example.body,
+                      },
+                    }
+                  : {}),
+                ...(how.changes?.length ? { changes: how.changes } : {}),
+                ...(how.asMessage ? { asMessage: true } : {}),
+              }
+            : {}),
+        },
+        (d) => onText?.(d.body),
+      );
+      if (!r.ok && r.code === STREAM_CUT) {
+        // the server goes on writing and saves it: that one is waited for, a second is never asked for
+        const { pullNow } = await import('./serverSync');
+        for (const wait of CUT_WAITS_MS) {
+          await new Promise((done) => setTimeout(done, wait));
+          await pullNow(user.id).catch(() => undefined);
+          const d = await onServer();
+          if (d) return found(d);
+        }
+      }
       if (!r.ok)
         return how && (WRITING_LIMIT.has(r.reason) || (!!r.code && WRITING_LIMIT.has(r.code)))
           ? { why: r.message, limit: true }
@@ -550,9 +571,12 @@ export async function draftForBatch(
 
 /** Remember that a draft was there before the batch asked for it: the shared message and Discard leave it alone. */
 export async function keepDraft(batchId: string, draftId: string): Promise<void> {
-  const b = await db.batches.get(batchId);
-  if (!b || b.keptDraftIds?.includes(draftId)) return;
-  await db.batches.update(batchId, { keptDraftIds: [...(b.keptDraftIds ?? []), draftId] });
+  await db.batches
+    .where('id')
+    .equals(batchId)
+    .modify((b) => {
+      if (!b.keptDraftIds?.includes(draftId)) b.keptDraftIds = [...(b.keptDraftIds ?? []), draftId];
+    });
 }
 
 /**

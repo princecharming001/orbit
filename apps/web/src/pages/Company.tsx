@@ -221,7 +221,7 @@ export function CompanyPage() {
             <Button
               variant="primary"
               onClick={setAsTarget}
-              loading={working.busy === 'target'}
+              loading={working.isBusy('target')}
               data-testid="company-set-target"
             >
               Set as target
@@ -250,7 +250,7 @@ export function CompanyPage() {
           setFilter={setFilter}
           onAct={(c) => void act(c)}
           onAskGroup={(g) => void askGroup(g)}
-          busy={working.busy}
+          isBusy={working.isBusy}
           asks={asks}
         />
       )}
@@ -267,7 +267,7 @@ export function CompanyPage() {
                 }),
               )
             }
-            loading={working.busy === 'plan'}
+            loading={working.isBusy('plan')}
             data-testid="company-make-plan"
           >
             Plan my way in
@@ -299,7 +299,7 @@ function CompanyBody({
   setFilter,
   onAct,
   onAskGroup,
-  busy,
+  isBusy,
   asks,
 }: {
   /** where each intro request made here stands, by "connector:target" */
@@ -313,7 +313,7 @@ function CompanyBody({
   /** one ask to the one person who can introduce all of these (best first) */
   onAskGroup: (people: CompanyPerson[]) => void;
   /** the `useWorking` key being worked on: that person's button spins */
-  busy?: string;
+  isBusy: (key: string) => boolean;
 }) {
   const people = reach.people;
   const counts = useMemo(() => {
@@ -412,9 +412,9 @@ function CompanyBody({
           reasons={reasons}
           askState={(viaId, targetId) => asks?.get(`${viaId}:${targetId}`)}
           onAsk={(w) => onAct(w.entry)}
-          asking={(w) => !!busy && busy === actKey(w.entry)}
+          asking={(w) => isBusy(actKey(w.entry))}
           onWrite={(w) => onAct(w.entry)}
-          writing={(w) => !!busy && busy === actKey(w.entry)}
+          writing={(w) => isBusy(actKey(w.entry))}
           onOpen={(id) => navTo(`/map?reach=${id}`)}
           // nothing warm: the people Orbit finds there on LinkedIn, without being asked
           fallback={<CompanyPeopleFound company={name} longShots={longShots(reach)} />}
@@ -474,7 +474,7 @@ function CompanyBody({
                       key={`ask:${item.group[0]!.route.via!.id}`}
                       group={item.group}
                       onAsk={() => onAskGroup(item.group)}
-                      busy={!!busy && busy === actKey(item.group[0]!)}
+                      busy={isBusy(actKey(item.group[0]!))}
                       label={actionLabel(item.group[0]!, asks)}
                     />
                   ) : (
@@ -498,7 +498,7 @@ function CompanyBody({
                           variant={item.c.action === 'save' ? 'secondary' : 'primary'}
                           className="pointer-coarse:min-h-11"
                           onClick={() => onAct(item.c)}
-                          loading={!!busy && busy === actKey(item.c)}
+                          loading={isBusy(actKey(item.c))}
                           data-testid="company-person-action"
                         >
                           {actionLabel(item.c, asks)}

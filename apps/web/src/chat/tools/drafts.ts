@@ -12,6 +12,7 @@ import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
 import { type DraftInputs, regenerateDraft } from '../../engine/brief';
 import { chatWords, keepFullForAfterAccept } from '../../engine/connectionNote';
+import { settledDraft } from '../../engine/draftLater';
 import {
   chatHeld,
   composeDraft,
@@ -342,7 +343,7 @@ export async function draftFor(
   if (r.kind === 'warmup_started') return { skipped: 'warm-up started' };
   if (r.kind === 'no_way_to_reach') return { skipped: 'no email or LinkedIn on file' };
   if (r.kind !== 'draft') return { skipped: 'not found' };
-  const on = await onAskedChannel(ctx, person, r.draft, opts.channel);
+  const on = await onAskedChannel(ctx, person, await settledDraft(r.draft), opts.channel);
   return { draft: on.draft, reopened: r.reopened, ...(on.note ? { note: on.note } : {}) };
 }
 
@@ -421,7 +422,8 @@ export const createDraft = defineTool({
       const r = await requestIntro(ctx.user, person.id, target.id, { now: ctx.now });
       if (!r?.draft) throw new Error(`Orbit could not draft an intro request to ${person.firstName}.`);
       const out = {
-        ...(await draftOut(ctx, r.draft)),
+        // the chat speaks of these words, so it waits for the ones that stay
+        ...(await draftOut(ctx, await settledDraft(r.draft))),
         cardId: r.suggestion.id,
         reopened: r.existed,
         target: personRef(target),
@@ -561,7 +563,7 @@ export const createDraft = defineTool({
       );
     }
     // the channel they named holds: a draft started elsewhere moves, or the result says in a few words why not
-    const on = await onAskedChannel(ctx, person, r.draft, channel);
+    const on = await onAskedChannel(ctx, person, await settledDraft(r.draft), channel);
     let draft = on.draft;
     if (Object.keys(inputs).length && draft.status === 'draft') {
       const re = await regenerateDraft(ctx.user, draft.id, inputs, ctx.now);

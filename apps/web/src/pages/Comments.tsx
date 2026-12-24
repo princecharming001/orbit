@@ -41,9 +41,11 @@ import {
   stoppedWords,
 } from '../engine/comments';
 import { useFeature } from '../engine/features';
+import { instant } from '../engine/instant';
 import { addPersonByHand } from '../engine/people';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
+import { useViewState } from '../state/viewState';
 import { Button, ButtonLink, cx, EmptyState, PageHeader, useToast, Working } from '../ui';
 import { IconButton } from '../ui/IconButton';
 
@@ -84,7 +86,20 @@ export function CommentsPage() {
   return <CommentsBody userId={userId} />;
 }
 
-type Busy = { id: string; what: 'skip' | 'dm' };
+/**
+ * What was pressed and is still on its way, by post: kept outside the page, so a post sent, skipped or brought back a
+ * moment before the student left does not come back as it was (or get sent twice) when they return too soon.
+ */
+const onTheWay = new Map<string, 'post' | 'skip' | 'restore'>();
+
+/** A page of the feed with the presses still on their way applied to it. */
+const asPressed = (page: CommentCard[], have: CommentCard[]) =>
+  page.flatMap((c) => {
+    const what = onTheWay.get(c.id);
+    if (what === 'skip') return [];
+    if (what === 'post') return [have.find((x) => x.id === c.id) ?? c];
+    return [c];
+  });
 
 /** Cards in order with no repeats: a page that overlaps the last one adds only what is new. */
 const merge = (have: CommentCard[], more: CommentCard[]) => {
@@ -95,12 +110,13 @@ const merge = (have: CommentCard[], more: CommentCard[]) => {
 function CommentsBody({ userId }: { userId: string }) {
   const toast = useToast();
   const { user } = useSession();
-  const [meta, setMeta] = useState<Meta>();
-  const [cards, setCards] = useState<CommentCard[]>([]);
-  const [cursor, setCursor] = useState<string>();
+  // the feed is kept while the student is away (state/viewState): it is there at once on the way back, and a press that
+  // turns out to have failed after they left can still be put back
+  const [meta, setMeta] = useViewState<Meta | undefined>(`comments:meta:${userId}`, undefined);
+  const [cards, setCards] = useViewState<CommentCard[]>(`comments:cards:${userId}`, []);
+  const [cursor, setCursor] = useViewState<string | undefined>(`comments:cursor:${userId}`, undefined);
   const [error, setError] = useState<string>();
   const [more, setMore] = useState(false);
-  const [busy, setBusy] = useState<Busy>();
   const [looking, setLooking] = useState(false);
   // the end of the feed: /comments/more is running; a look it started is being waited on; the server has no such route
   const [asking, setAsking] = useState(false);
@@ -112,13 +128,17 @@ function CommentsBody({ userId }: { userId: string }) {
   // one /comments/more at a time, and none for a short while after one that found nothing
   const ask = useRef({ inFlight: false, restUntil: 0 });
   const find = useRef<{ until: number; timer?: ReturnType<typeof setTimeout> }>({ until: 0 });
+  // messages to authors on their way
   const sending = useRef(new Set<string>());
   const [tab, setTab] = useState<'feed' | 'posted' | 'skipped'>('feed');
   // the feed narrowed to one kind of post and to recent ones
   const [kind, setKind] = useState<FeedKind>('all');
   const [time, setTime] = useState<FeedTime>('any');
   const navigate = useNavigate();
-  const [history, setHistory] = useState<{ posted?: CommentCard[]; skipped?: CommentCard[] }>({});
+  const [history, setHistory] = useViewState<{
+    posted?: CommentCard[];
+    skipped?: CommentCard[];
+  }>(`comments:history:${userId}`, {});
   // the post the keys act on: the one last moved to, clicked or typed in
   const [selected, setSelected] = useState<string>();
   const wide = useWide();
@@ -132,20 +152,23 @@ function CommentsBody({ userId }: { userId: string }) {
   const me: Me = { name: user?.fullName ?? '', photo: user?.avatarUrl };
 
   /** The first page, fresh. `keep` keeps the cards already shown (a look that found more adds to the end). */
-  const load = useCallback(async (keep?: boolean): Promise<CommentsListResponse | undefined> => {
-    const r = await commentsFeed(undefined, PAGE);
-    if (!alive.current) return undefined;
-    if (!r.ok) {
-      setError(failureWords(r));
-      return undefined;
-    }
-    const { cards: page, nextCursor, ...rest } = r.value;
-    setError(undefined);
-    setMeta(rest);
-    setCards((have) => (keep ? merge(have, page) : page));
-    setCursor((c) => (keep ? (c ?? nextCursor) : nextCursor));
-    return r.value;
-  }, []);
+  const load = useCallback(
+    async (keep?: boolean): Promise<CommentsListResponse | undefined> => {
+      const r = await commentsFeed(undefined, PAGE);
+      if (!alive.current) return undefined;
+      if (!r.ok) {
+        setError(failureWords(r));
+        return undefined;
+      }
+      const { cards: page, nextCursor, ...rest } = r.value;
+      setError(undefined);
+      setMeta(rest);
+      setCards((have) => (keep ? merge(have, asPressed(page, have)) : asPressed(page, have)));
+      setCursor((c) => (keep ? (c ?? nextCursor) : nextCursor));
+      return r.value;
+    },
+    [setMeta, setCards, setCursor],
+  );
 
   const loadMore = useCallback(async () => {
     if (!cursor || more) return;
@@ -287,16 +310,6 @@ function CommentsBody({ userId }: { userId: string }) {
     [],
   );
 
-  const run = async (b: Busy, fn: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(b);
-    try {
-      await fn();
-    } finally {
-      if (alive.current) setBusy(undefined);
-    }
-  };
-
   /** The author's page in Orbit: found by their LinkedIn, or added to People first. */
   const openPerson = async (card: CommentCard) => {
     const r = await addPersonByHand(
@@ -327,8 +340,8 @@ function CommentsBody({ userId }: { userId: string }) {
    * later) or posted; a refusal puts the card back as it was, with the student's words, and says why in plain words.
    */
   const send = async (card: CommentCard, text: string) => {
-    if (sending.current.has(card.id)) return;
-    sending.current.add(card.id);
+    if (onTheWay.has(card.id)) return;
+    onTheWay.set(card.id, 'post');
     replace({ ...card, status: 'queued', final: text });
     bump({ drafted: -1, posted: 1, postedToday: 1, leftToday: -1 });
     setHistory((h) => ({ ...h, posted: undefined }));
@@ -338,57 +351,103 @@ function CommentsBody({ userId }: { userId: string }) {
       const r = await commentsAct({ id: card.id, act: 'post', text });
       // a refusal is told even after the student left the page (the toast is the app's, not this page's)
       if (!r.ok) {
-        if (alive.current) {
-          replace(card);
-          undo();
-        }
+        replace(card);
+        undo();
         return void toast.push({ text: failureWords(r), tone: 'bad' });
       }
       const back = r.value.card;
       if (r.value.problem) {
-        if (alive.current) {
-          replace(isSent(back.status) ? card : back);
-          undo();
-        }
+        replace(isSent(back.status) ? card : back);
+        undo();
         return void toast.push({ text: r.value.problem, tone: 'bad' });
       }
-      if (!alive.current) return;
       // still on its way out is sent too, as far as the student can tell
       replace(back.status === 'posting' ? { ...back, status: 'queued' } : back);
     } finally {
-      sending.current.delete(card.id);
+      onTheWay.delete(card.id);
     }
   };
 
-  const restore = async (card: CommentCard, at: number) => {
-    const r = await commentsAct({ id: card.id, act: 'restore' });
-    if (!r.ok || r.value.problem)
-      return void toast.push({ text: r.ok ? r.value.problem! : failureWords(r), tone: 'bad' });
-    bump({ skipped: -1, drafted: r.value.card.draft ? 1 : 0 });
-    setHistory((h) => ({ ...h, skipped: h.skipped?.filter((c) => c.id !== card.id) }));
-    if (!r.value.card.draft) return;
+  const putBack = (card: CommentCard, at: number) =>
     setCards((have) => {
       if (have.some((c) => c.id === card.id)) return have;
       const next = [...have];
-      next.splice(Math.min(at, next.length), 0, r.value.card);
+      next.splice(Math.min(at, next.length), 0, card);
       return next;
     });
+  // a skip still on its way when Undo is pressed is let through first, so the two never land in the wrong order
+  const skips = useRef(new Map<string, Promise<unknown>>());
+
+  /** Back in the feed on the press, where it was; a refusal takes it out again and says why. */
+  const restore = (card: CommentCard, at: number) => {
+    const waitFor = skips.current.get(card.id);
+    if (onTheWay.has(card.id) && !waitFor) return;
+    onTheWay.set(card.id, 'restore');
+    const hasDraft = !!card.draft;
+    const listed = history.skipped;
+    bump({ skipped: -1, drafted: hasDraft ? 1 : 0 });
+    setHistory((h) => ({ ...h, skipped: h.skipped?.filter((c) => c.id !== card.id) }));
+    if (hasDraft) putBack({ ...card, status: 'ready' }, at);
+    void instant({
+      key: `comment:restore:${card.id}`,
+      run: async () => {
+        if ((await waitFor?.catch(() => undefined)) === 'failed') return undefined;
+        return commentsAct({ id: card.id, act: 'restore' });
+      },
+      refused: (r) => (!r ? undefined : !r.ok ? failureWords(r) : r.value.problem),
+      settle: (r) => {
+        if (!r?.ok) return;
+        const back = r.value.card;
+        if (back.draft && !hasDraft) {
+          bump({ drafted: 1 });
+          putBack(back, at);
+        } else replace(back);
+      },
+      failed: '',
+      onFail: (why) => {
+        bump({ skipped: 1, drafted: hasDraft ? -1 : 0 });
+        setCards((have) => have.filter((c) => c.id !== card.id));
+        setHistory((h) => ({ ...h, skipped: listed }));
+        toast.push({ text: `The post is still skipped. ${why}`, tone: 'bad' });
+      },
+    }).finally(() => onTheWay.delete(card.id));
   };
 
-  const skip = (card: CommentCard) =>
-    run({ id: card.id, what: 'skip' }, async () => {
-      const r = await commentsAct({ id: card.id, act: 'skip' });
-      if (!r.ok) return void toast.push({ text: failureWords(r), tone: 'bad' });
-      const at = shown.current.findIndex((c) => c.id === card.id);
-      if (selected === card.id) setSelected(nextAfter(card.id));
-      setCards((have) => have.filter((c) => c.id !== card.id));
-      bump({ drafted: -1, skipped: 1 });
-      setHistory((h) => ({ ...h, skipped: undefined }));
-      toast.push({
-        text: 'Skipped.',
-        action: { label: 'Undo', onClick: () => void restore(card, at) },
-      });
+  /** Gone from the feed on the press; a refusal puts it back where it was. */
+  const skip = (card: CommentCard) => {
+    if (onTheWay.has(card.id)) return;
+    onTheWay.set(card.id, 'skip');
+    const at = shown.current.findIndex((c) => c.id === card.id);
+    if (selected === card.id) setSelected(nextAfter(card.id));
+    setCards((have) => have.filter((c) => c.id !== card.id));
+    bump({ drafted: -1, skipped: 1 });
+    setHistory((h) => ({ ...h, skipped: undefined }));
+    const said = toast.push({
+      text: 'Skipped.',
+      action: { label: 'Undo', onClick: () => restore(card, at) },
     });
+    const done = instant({
+      key: `comment:skip:${card.id}`,
+      run: () => commentsAct({ id: card.id, act: 'skip' }),
+      refused: (r) => (r.ok ? r.value.problem : failureWords(r)),
+      settle: () => setHistory((h) => ({ ...h, skipped: undefined })),
+      failed: '',
+      onFail: (why) => {
+        // Undo pressed in the meantime has put it back already
+        if (onTheWay.get(card.id) === 'restore') return;
+        toast.dismiss(said);
+        putBack(card, at);
+        bump({ drafted: 1, skipped: -1 });
+        setHistory((h) => ({ ...h, skipped: undefined }));
+        toast.push({ text: `The post was not skipped. ${why}`, tone: 'bad' });
+      },
+    });
+    skips.current.set(card.id, done);
+    void done.finally(() => {
+      skips.current.delete(card.id);
+      if (onTheWay.get(card.id) === 'skip') onTheWay.delete(card.id);
+    });
+  };
 
   /**
    * Send message reads as sent the moment it is pressed: the card says so and the call to LinkedIn goes on behind. A
@@ -405,11 +464,10 @@ function CommentsBody({ userId }: { userId: string }) {
       const r = await commentsAct({ id: card.id, act: 'dm', text });
       const problem = !r.ok ? failureWords(r) : r.value.problem;
       if (problem) {
-        if (alive.current)
-          replace(r.ok ? r.value.card : { ...card, dm: { status: 'failed', text, problem } });
+        replace(r.ok ? r.value.card : { ...card, dm: { status: 'failed', text, problem } });
         return void toast.push({ text: `Your message to ${who} did not go. ${problem}`, tone: 'bad' });
       }
-      if (alive.current && r.ok) replace(r.value.card);
+      if (r.ok) replace(r.value.card);
     } finally {
       sending.current.delete(key);
     }
@@ -595,7 +653,7 @@ function CommentsBody({ userId }: { userId: string }) {
               cards={history[tab]}
               now={now}
               me={me}
-              onRestore={(c) => void restore(c, shown.current.length)}
+              onRestore={(c) => restore(c, shown.current.length)}
               onOpenPerson={(c) => void openPerson(c)}
             />
           ) : (
@@ -610,9 +668,8 @@ function CommentsBody({ userId }: { userId: string }) {
                         me={me}
                         selected={selected === c.id}
                         onSelect={() => setSelected(c.id)}
-                        busy={busy?.id === c.id ? busy.what : undefined}
                         onSend={(t) => void send(c, t)}
-                        onSkip={() => void skip(c)}
+                        onSkip={() => skip(c)}
                         onDm={(t) => void dm(c, t)}
                         onRedraft={(style, t) => redraft(c, style, t)}
                         onOpenPerson={() => void openPerson(c)}

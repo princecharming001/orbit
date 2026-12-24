@@ -6,7 +6,7 @@ import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { type LateNotice, onLateNotice } from './lateNotice';
 import { linkedInSendActive } from './linkedinLive';
 import { approveAndSend } from './send';
-import { refreshSyncStatus, writeFromServer } from './serverSync';
+import { refreshSyncStatus, resetServerSyncForTests, writeFromServer } from './serverSync';
 
 /**
  * An account's LinkedIn message is sent from Orbit, never copied into LinkedIn by hand: the tap on Send goes to
@@ -179,6 +179,22 @@ describe('the page sends LinkedIn behind', () => {
     expect(notices[0]).toMatchObject({ tone: 'bad' });
     expect(notices[0]!.text).toMatch(/^Your message to Soham did not go\./);
     expect((await db.outbound.get(DRAFT_ID))?.status).not.toBe('sent');
+  });
+
+  it('pressed before Orbit knows whether LinkedIn is linked: answers at once, and is put back when it is not', async () => {
+    const P3 = '9d8c7b6a-5e4f-4a3b-8c2d-1e0f9a8b7c6e';
+    await db.people.put({ ...(await db.people.get('p_soham'))!, id: P3 });
+    await db.outbound.update(DRAFT_ID, { personId: P3 });
+    api.state.linkedin.status = 'none' as never;
+    resetServerSyncForTests();
+    const r = await approveAndSend(user, DRAFT_ID, BODY, undefined, new Date(), { background: true });
+    expect(r).toMatchObject({ ok: true, status: 'sent' });
+    for (let i = 0; i < 100 && !notices.length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ tone: 'bad' });
+    expect((await db.outbound.get(DRAFT_ID))?.status).toBe('draft');
+    // nothing was ever sent
+    expect(api.calls.some((c) => c.route === '/drafts/approve')).toBe(false);
   });
 
   it("LinkedIn's note limit behind the page: the request goes again with no note, and that is said", async () => {

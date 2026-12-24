@@ -199,7 +199,7 @@ describe('sending', () => {
     const r = await sendConnectRequest(user, { personId: PERSON }, { note: '', followUp: '' });
     expect(r).toMatchObject({ ok: true, noteWent: false });
     expect(connects()).toHaveLength(1);
-    expect(connects()[0]!.body).toEqual({ personId: PERSON });
+    expect(connects()[0]!.body).toEqual({ personId: PERSON, background: true });
     expect(api.state.linkedin.connects).toEqual([PERSON]);
   });
 

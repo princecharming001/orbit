@@ -47,7 +47,7 @@ export function useWriteHere(user: User | null | undefined, working?: ReturnType
   const toast = useToast();
   const openDraft = useOpenDraft();
   const own = useWorking();
-  const { busy, run } = working ?? own;
+  const { run } = working ?? own;
   const write = useCallback(
     async (personId: string, kind: MessageKind = 'outreach') => {
       if (!user) return;
@@ -71,7 +71,7 @@ export function useWriteHere(user: User | null | undefined, working?: ReturnType
     },
     [user, run, nav, toast, openDraft],
   );
-  return { write, busy };
+  return { write };
 }
 
 /**

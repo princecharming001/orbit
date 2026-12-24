@@ -389,12 +389,13 @@ export function CompactResults({
             <Done label="Connected on LinkedIn" />
           ) : !isNew && personId && canConnect ? (
             <ConnectOwn personId={personId} name={r.name} onPress={() => onAdd(r, 'connect')} />
+          ) : isNew && busy ? (
+            <Done label="Saved to People" />
           ) : isNew ? (
             <Button
               size="sm"
               className={ICON_BUTTON}
               onClick={(e) => onAdd(r, action, e.currentTarget)}
-              disabled={busy}
               aria-label={
                 action === 'connect' ? `Connect with ${r.name} on LinkedIn` : `Save ${r.name} to People`
               }
@@ -406,13 +407,7 @@ export function CompactResults({
               data-testid="find-add"
               data-action={action}
             >
-              {busy ? (
-                <Spinner />
-              ) : action === 'connect' ? (
-                <UserPlus size={15} aria-hidden />
-              ) : (
-                <Bookmark size={15} aria-hidden />
-              )}
+              {action === 'connect' ? <UserPlus size={15} aria-hidden /> : <Bookmark size={15} aria-hidden />}
             </Button>
           ) : personId ? (
             <Saved personId={personId} name={r.name} note={notes?.[r.key]} />

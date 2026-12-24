@@ -102,7 +102,6 @@ import { schoolIndex } from '../engine/networkSearch/data';
 import { subscribePairNotes } from '../engine/pairNotes';
 import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
-import { maintenanceRunning, watchMaintenance } from '../engine/sync';
 import { planFromInput } from '../engine/targetPlan';
 import { introChainNote, introWay } from '../engine/warmIntros';
 import { isWarmTie, warmNote, warmCount as warmPeopleCount } from '../engine/warmWord';
@@ -154,8 +153,6 @@ const shortDay = (iso: string) =>
 const TAP = 'pointer-coarse:min-h-11';
 /** The first letter in capitals: "major" is Major. */
 const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
-/** The longest the map waits for the day's maintenance before it lays out anyway. */
-const MAINTENANCE_WAIT_MS = 2500;
 /** How long the legend line keeps the news of someone joining or a chat booked. */
 const NEWS_MS = 6000;
 
@@ -334,18 +331,9 @@ export function MapPage() {
         : [],
     [userId],
   );
-  // the day's maintenance recomputes every tie's strength when the app opens: the map waits for it (a little while
-  // at most), so people do not change rings straight after they have landed
-  const maintaining = useSyncExternalStore(watchMaintenance, maintenanceRunning);
-  const [waitedEnough, setWaitedEnough] = useState(false);
-  useEffect(() => {
-    const t = setTimeout(() => setWaitedEnough(true), MAINTENANCE_WAIT_MS);
-    return () => clearTimeout(t);
-  }, []);
   // the arrival waits for everything the map draws, so it plays on a quiet main thread
   const loading =
     !user ||
-    (maintaining && !waitedEnough) ||
     [peopleQ, orgsQ, chatsQ, pendingQ, tcsQ, edges, introThreads, suggestedFacts].some(
       (q) => q === undefined,
     );
@@ -870,8 +858,8 @@ export function MapPage() {
     if (!userId || !asked) return;
     const req = viewReq.current;
     companyRouted.current = (companyRouted.current ?? COMPANY_ROUTED) + 2 * COMPANY_ROUTED;
-    // the loader is drawn before the routes are worked out
-    await new Promise((r) => setTimeout(r, 60));
+    // the loader is drawn before the routes are worked out: one turn of the page, no longer
+    await new Promise((r) => setTimeout(r, 0));
     const found = await reachCompany(userId, asked.query, undefined, {
       pool: poolRef.current,
       routed: companyRouted.current,
@@ -1948,7 +1936,7 @@ export function MapPage() {
                             variant={selected ? 'primary' : 'secondary'}
                             className={TAP}
                             onClick={() => void writeHere(target.id)}
-                            loading={working.busy === writeKey(target.id)}
+                            loading={working.isBusy(writeKey(target.id))}
                             data-testid="reach-path-action"
                           >
                             Write to {target.firstName} directly
@@ -2157,7 +2145,7 @@ export function MapPage() {
                     }}
                     asking={(w) => isAsking(w.entry.route.path!.hops[0]!.toId, w.entry.person.id)}
                     onWrite={(w) => void writeHere(w.entry.person.id)}
-                    writing={(w) => working.busy === writeKey(w.entry.person.id)}
+                    writing={(w) => working.isBusy(writeKey(w.entry.person.id))}
                     onOpen={(id) => setParams({ reach: id })}
                     onShown={setWaysShown}
                     why={reasons ? WARMER_ROUTES_WHY : undefined}

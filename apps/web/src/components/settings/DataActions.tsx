@@ -88,7 +88,7 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
               disabled={!!working.busy}
               testId="settings-export"
             >
-              {working.busy === 'export' ? 'Gathering your data…' : 'Download my data'}
+              {working.isBusy('export') ? 'Gathering your data…' : 'Download my data'}
             </TextAction>
           }
           description={
@@ -108,7 +108,7 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
                 onClick={() => setAsking('demo')}
                 testId="settings-reset-demo"
               >
-                {working.busy === 'demo' ? 'Loading demo…' : 'Reset to demo'}
+                {working.isBusy('demo') ? 'Loading demo…' : 'Reset to demo'}
               </TextAction>
             }
             description="Start the made-up student again. Changes you made to the demo are lost."
@@ -122,7 +122,7 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
               onClick={() => setAsking('delete')}
               testId="settings-delete-data"
             >
-              {working.busy === 'delete' ? 'Deleting…' : 'Delete all data'}
+              {working.isBusy('delete') ? 'Deleting…' : 'Delete all data'}
             </TextAction>
           }
           description="Clears everything Orbit keeps in this browser. It is kept nowhere else."

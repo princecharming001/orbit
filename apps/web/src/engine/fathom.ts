@@ -238,7 +238,13 @@ export async function answerHeldMeeting(
   const held = s?.payload.held as CaptureInput | undefined;
   if (!s || !held) return;
   await db.suggestions.update(s.id, { status: 'done', decidedAt: now.toISOString() });
-  await ingestNote(user, networking ? { ...held, group: false } : { ...held, group: true }, now);
+  try {
+    await ingestNote(user, networking ? { ...held, group: false } : { ...held, group: true }, now);
+  } catch (e) {
+    // the card went on the press: back, so the recording is not lost
+    await db.suggestions.update(s.id, { status: 'pending', decidedAt: undefined });
+    throw e;
+  }
 }
 
 /** The sample student's recorded meetings: two finished chats with people who have an email, made up from the demo. */

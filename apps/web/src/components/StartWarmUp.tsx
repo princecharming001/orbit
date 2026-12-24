@@ -5,33 +5,64 @@
  */
 import { type CoffeeChat, warmUpPressLabel } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
-import { orbitRunsWarmUp } from '../engine/warmupAuto';
-import { type NoticeAction, type OneClickResult, startWarmUpOneClick } from '../engine/warmupOneClick';
+import { asksServerForRun, orbitRunsWarmUp } from '../engine/warmupAuto';
+import {
+  type NoticeAction,
+  type OneClickResult,
+  startWarmUpOneClick,
+  type WarmUpNotice,
+  warmUpsStarting,
+} from '../engine/warmupOneClick';
 import { useSession } from '../state/session';
+import { useLive } from '../state/useLive';
 import { openWarmUpPlan } from '../state/warmUpPlan';
 import { Button, useToast } from '../ui';
+
+/** What a press answers: how the start went, or `starting` when Orbit's server is still planning it behind the page. */
+export type StartAnswer = OneClickResult | { kind: 'starting'; notice: WarmUpNotice };
+
+const starting = (personId: string, on: boolean) =>
+  warmUpsStarting.set((was) => {
+    const next = new Set(was);
+    if (on) next.add(personId);
+    else next.delete(personId);
+    return next;
+  });
 
 export function useStartWarmUp() {
   const { user } = useSession();
   const toast = useToast();
   const nav = useNavigate();
-  const [busy, setBusy] = useState<string>();
-  const running = useRef(new Set<string>());
+  const now = useLive(warmUpsStarting);
 
+  /**
+   * Resolves as soon as the press has an answer to show: at once ("Warm-up started with Ivy.") when only the server's
+   * planning is left, which then goes on behind the page and says the day of the request, or what stopped it.
+   */
   const start = async (
     personId: string,
     source: CoffeeChat['source'] = 'manual',
     opts: { onStarted?: (chat: CoffeeChat) => void } = {},
-  ): Promise<OneClickResult | undefined> => {
+  ): Promise<StartAnswer | undefined> => {
     // a second click while the first is on its way does nothing more
-    if (!user || running.current.has(personId)) return undefined;
-    running.current.add(personId);
-    setBusy(personId);
-    try {
-      const r = await startWarmUpOneClick(user, personId, source);
+    if (!user || warmUpsStarting.get().has(personId)) return undefined;
+    starting(personId, true);
+    const about = `warm-up:${personId}`;
+    let soon: WarmUpNotice | undefined;
+    let first = '';
+    const run = async (): Promise<OneClickResult> => {
+      try {
+        const r = await startWarmUpOneClick(user, personId, source);
+        tell(r);
+        return r;
+      } finally {
+        starting(personId, false);
+      }
+    };
+    const tell = (r: OneClickResult) => {
       const chatId = r.kind !== 'refused' ? r.chat?.id : undefined;
       if (r.kind === 'started' && r.already) {
         openWarmUpPlan({ chatId: r.chat.id });
@@ -51,20 +82,32 @@ export function useStartWarmUp() {
         const a = r.notice.action;
         const onClick = a ? act[a] : undefined;
         toast.push({
-          text: r.notice.text,
+          // the page has already said it started: what it says now is that it did not
+          text: soon && a === 'retry' ? `The warm-up with ${first} did not start. Try again.` : r.notice.text,
           tone: r.notice.tone,
-          ttl: 7000,
+          about,
+          ...(soon && r.kind === 'refused' ? { sticky: true } : { ttl: 7000 }),
           ...(a && onClick ? { action: { label: label[a], onClick } } : {}),
         });
       }
       if (r.kind !== 'refused' && r.chat) opts.onStarted?.(r.chat);
-      return r;
-    } finally {
-      running.current.delete(personId);
-      setBusy(undefined);
+    };
+    try {
+      if (await asksServerForRun(user, personId)) {
+        first = (await db.people.get(personId))?.firstName || 'them';
+        soon = { text: `Warm-up started with ${first}.`, tone: 'good' };
+      }
+    } catch {
+      // the start itself says what is wrong
     }
+    if (!soon) return run();
+    toast.push({ text: soon.text, tone: 'good', about, ttl: 7000 });
+    void run().catch(() => undefined);
+    return { kind: 'starting', notice: soon };
   };
-  return { start, busy };
+  /** this person's warm-up is being started */
+  const isBusy = (personId: string) => now.has(personId);
+  return { start, isBusy };
 }
 
 /** A real button that starts a warm-up in one click, with its working state in place. */
@@ -87,13 +130,13 @@ export function StartWarmUpButton({
   onStarted?: (chat: CoffeeChat) => void;
   'data-testid'?: string;
 }) {
-  const { start, busy } = useStartWarmUp();
+  const { start, isBusy } = useStartWarmUp();
   return (
     <Button
       variant={variant}
       size={size}
       className={className}
-      loading={busy === personId}
+      disabled={isBusy(personId)}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -101,7 +144,7 @@ export function StartWarmUpButton({
       }}
       data-testid={testId}
     >
-      {label}
+      {isBusy(personId) ? 'Warming up' : label}
     </Button>
   );
 }
