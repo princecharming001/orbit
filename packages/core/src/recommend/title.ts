@@ -10,6 +10,7 @@
  */
 import { jaroWinkler } from '../text/jaro';
 import { stripDiacritics } from '../text/normalize';
+import { remembered } from '../util/memo';
 
 /** Words in a title that say a function, by the student's target function codes (labels.ts). */
 export const FUNCTION_TITLE: Record<string, RegExp> = {
@@ -262,7 +263,10 @@ const NEAR: Record<string, string[]> = {
 
 /** Lowercase, accents gone, abbreviations written out, separators as spaces. */
 export function normalizeTitle(title: string | undefined): string {
-  if (!title) return '';
+  return title ? plainTitle(title) : '';
+}
+
+const plainTitle = remembered((title) => {
   let s = ` ${stripDiacritics(title).toLowerCase()} `;
   // "(Contract)", "[Remote]": what the role is, not part of its name
   s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' ');
@@ -271,7 +275,7 @@ export function normalizeTitle(title: string | undefined): string {
     .replace(/[^a-z0-9&+#\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-}
+});
 
 function wordForm(w: string): string {
   const f = WORD_FORM[w];
@@ -283,6 +287,10 @@ function wordForm(w: string): string {
 
 /** The words of a title that say what the role is (level words and filler left out), one form each. */
 export function titleWords(title: string | undefined): string[] {
+  return title ? [...wordsOf(title)] : [];
+}
+
+const wordsOf = remembered((title): readonly string[] => {
   const out: string[] = [];
   for (const raw of normalizeTitle(title).split(' ')) {
     if (!raw || STOP.has(raw) || /^\d+$/.test(raw)) continue;
@@ -291,20 +299,23 @@ export function titleWords(title: string | undefined): string[] {
     if (!out.includes(w)) out.push(w);
   }
   return out;
-}
+});
 
 /** The target functions a title names (codes from labels.ts). */
 export function titleFunctions(title: string | undefined): Set<string> {
+  return new Set(title ? functionsOf(title) : []);
+}
+
+const functionsOf = remembered((title): ReadonlySet<string> => {
   const out = new Set<string>();
-  if (!title) return out;
   const t = `${title} ${normalizeTitle(title)}`;
   for (const [code, re] of Object.entries(FUNCTION_TITLE)) if (re.test(t)) out.add(code);
   return out;
-}
+});
 
 const weight = (w: string) => (GENERIC.has(w) ? 0.5 : 1);
 
-function wordMatch(w: string, others: string[]): number {
+function wordMatch(w: string, others: readonly string[]): number {
   let best = 0;
   for (const o of others) {
     if (o === w) return 1;
@@ -319,7 +330,7 @@ function wordMatch(w: string, others: string[]): number {
 }
 
 /** Weighted soft Dice of two word lists, 0..1. */
-function wordOverlap(a: string[], b: string[]): number {
+function wordOverlap(a: readonly string[], b: readonly string[]): number {
   if (!a.length || !b.length) return 0;
   let num = 0;
   let den = 0;
@@ -340,17 +351,25 @@ function wordOverlap(a: string[], b: string[]): number {
  * role in the same function is half way, and two functions that differ pull it down.
  */
 export function titleSimilarity(a: string | undefined, b: string | undefined): number {
-  const A = titleWords(a);
-  const B = titleWords(b);
+  // either one empty is never alike (and never two titles run together: the mark between them is in no title)
+  return a && b ? alike(`${a}\u0000${b}`) : 0;
+}
+
+const alike = remembered((pair) => {
+  const cut = pair.indexOf('\u0000');
+  const a = pair.slice(0, cut);
+  const b = pair.slice(cut + 1);
+  const A = wordsOf(a);
+  const B = wordsOf(b);
   let s = wordOverlap(A, B);
-  const fa = titleFunctions(a);
-  const fb = titleFunctions(b);
+  const fa = functionsOf(a);
+  const fb = functionsOf(b);
   if (fa.size && fb.size) {
     const shared = [...fa].some((f) => fb.has(f));
     s = shared ? 0.5 + 0.5 * s : s * 0.6;
   }
   return Math.round(Math.max(0, Math.min(1, s)) * 1000) / 1000;
-}
+}, 40_000);
 
 /** Strips the trailing level a ladder adds ("Engineer II", "Analyst 2", "L5"): a step on a ladder is not news. */
 function withoutLadder(t: string): string {
@@ -359,8 +378,12 @@ function withoutLadder(t: string): string {
 
 /** The level a title sits at, from its words; undefined for an empty title. */
 export function titleLevel(title: string | undefined): TitleLevel | undefined {
+  return title ? (levelOf(title) ?? undefined) : undefined;
+}
+
+const levelOf = remembered((title): TitleLevel | null => {
   const t = ` ${withoutLadder(normalizeTitle(title))} `;
-  if (!t.trim()) return undefined;
+  if (!t.trim()) return null;
   if (
     /\b(intern|internship|summer analyst|summer associate|co ?op|student|undergraduate|incoming|aspiring|candidate|trainee)\b/.test(
       t,
@@ -385,7 +408,7 @@ export function titleLevel(title: string | undefined): TitleLevel | undefined {
   if (/\b(senior|engagement manager)\b/.test(t)) return 'senior';
   if (/\b(junior|associate|analyst|entry|apprentice|fellow|assistant|graduate)\b/.test(t)) return 'entry';
   return 'mid';
-}
+});
 
 /**
  * How good a level is for a student's coffee chat: someone one to five years out (an analyst, an associate, an

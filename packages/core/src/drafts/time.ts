@@ -4,6 +4,7 @@
  * when proposed in October), and nothing in the past is ever proposed.
  */
 
+import { dateFormat } from '../util/memo';
 import { zoneNote } from './zone';
 
 export interface Window {
@@ -14,7 +15,7 @@ export interface Window {
 function safeTz(tz: string | undefined): string {
   if (!tz) return 'UTC';
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    dateFormat('en-US', { timeZone: tz });
     return tz;
   } catch {
     return 'UTC';
@@ -23,7 +24,7 @@ function safeTz(tz: string | undefined): string {
 
 /** Wall-clock parts of `d` in `tz`. */
 export function partsIn(d: Date, tz: string) {
-  const f = new Intl.DateTimeFormat('en-US', {
+  const f = dateFormat('en-US', {
     timeZone: safeTz(tz),
     year: 'numeric',
     month: '2-digit',
@@ -51,7 +52,7 @@ export function zonedTime(y: number, m: number, d: number, h: number, min: numbe
 export function tzAbbr(tz: string, at: Date): string {
   try {
     const v =
-      new Intl.DateTimeFormat('en-US', { timeZone: safeTz(tz), timeZoneName: 'short' })
+      dateFormat('en-US', { timeZone: safeTz(tz), timeZoneName: 'short' })
         .formatToParts(at)
         .find((p) => p.type === 'timeZoneName')?.value ?? tz;
     return v.replace(/^GMT([+-]\d+)$/, 'UTC$1').replace(/^GMT$/, 'UTC');
@@ -61,7 +62,7 @@ export function tzAbbr(tz: string, at: Date): string {
 }
 
 export function fmtTime(d: Date, tz: string): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = dateFormat('en-US', {
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,

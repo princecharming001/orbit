@@ -4,6 +4,7 @@ import { bumpDue, thankYouDue } from '../suggestions/rules';
 import { isColdPitch, keptOutOfSuggestions } from '../text/coldPitch';
 import type { ChatStage, CoffeeChat, Goal, GoalKind, MessageKind, Person, UserSettings } from '../types';
 import { todayKey } from '../util/ids';
+import { dateFormat } from '../util/memo';
 import { ACTIVE_STAGES, decideTransition } from './transitions';
 
 /**
@@ -150,7 +151,7 @@ export function nextSendDay(d: Date, tz?: string): Date {
 
 function zoneOffsetMs(d: Date, tz?: string): number {
   if (!tz) return 0;
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = dateFormat('en-US', {
     timeZone: tz,
     hourCycle: 'h23',
     year: 'numeric',

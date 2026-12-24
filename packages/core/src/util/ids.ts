@@ -1,3 +1,5 @@
+import { dateFormat } from './memo';
+
 export function newId(prefix = ''): string {
   const rnd =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -19,7 +21,7 @@ export async function sha256Hex(text: string): Promise<string> {
 
 export function todayKey(d: Date, tz?: string): string {
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
+    const parts = dateFormat('en-CA', {
       timeZone: tz,
       year: 'numeric',
       month: '2-digit',

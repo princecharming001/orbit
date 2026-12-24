@@ -4,11 +4,12 @@
  * zone is not known well enough to name). `zoneFromPlace` reads a zone off a place a person lists ("Ithaca, NY").
  */
 import { zoneForCity } from '../email/when';
+import { dateFormat } from '../util/memo';
 
 function valid(tz: string | undefined): tz is string {
   if (!tz) return false;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    dateFormat('en-US', { timeZone: tz });
     return true;
   } catch {
     return false;
@@ -17,7 +18,7 @@ function valid(tz: string | undefined): tz is string {
 
 /** Day, hour and minute on the wall clock in `tz`. */
 function wall(at: Date, tz: string): string {
-  return new Intl.DateTimeFormat('en-US', {
+  return dateFormat('en-US', {
     timeZone: tz,
     day: '2-digit',
     hour: '2-digit',
@@ -39,7 +40,7 @@ const US_WORDS = /^(Eastern|Central|Mountain|Pacific|Alaska|Hawaii)/;
 export function zoneWords(tz: string | undefined, at: Date): string | undefined {
   if (!valid(tz) || NOT_A_PLACE.test(tz)) return undefined;
   const name = () =>
-    new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'long' })
+    dateFormat('en-US', { timeZone: tz, timeZoneName: 'long' })
       .formatToParts(at)
       .find((p) => p.type === 'timeZoneName')?.value ?? '';
   if (tz.startsWith('America/') || tz === 'Pacific/Honolulu' || tz.startsWith('US/')) {

@@ -1,4 +1,5 @@
 import type { WarmUpAction, WarmUpPlan } from '../types';
+import { dateFormat } from '../util/memo';
 
 /**
  * LinkedIn warm-up: before a cold LinkedIn request, be visible to the person for a day (look at their profile, react
@@ -81,7 +82,7 @@ export function wallClock(ms: number, tz?: string): number {
     const d = new Date(ms);
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
   }
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = dateFormat('en-US', {
     timeZone: tz,
     hourCycle: 'h23',
     year: 'numeric',

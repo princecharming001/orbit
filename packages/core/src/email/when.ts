@@ -1,4 +1,5 @@
 import type { ProposedTime } from '../types';
+import { dateFormat } from '../util/memo';
 
 /**
  * Proposed-time extraction for email bodies.
@@ -96,7 +97,7 @@ const CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, 'i');
 export function isValidTimeZone(tz: string | undefined): tz is string {
   if (!tz) return false;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    dateFormat('en-US', { timeZone: tz });
     return true;
   } catch {
     return false;
@@ -141,7 +142,7 @@ const fmtCache = new Map<string, Intl.DateTimeFormat>();
 function fmt(tz: string): Intl.DateTimeFormat {
   let f = fmtCache.get(tz);
   if (!f) {
-    f = new Intl.DateTimeFormat('en-US', {
+    f = dateFormat('en-US', {
       timeZone: tz,
       hourCycle: 'h23',
       year: 'numeric',

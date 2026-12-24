@@ -1,4 +1,5 @@
 import { looksLikeSchool } from '../resume/schools';
+import { remembered } from '../util/memo';
 
 const HONORIFICS = new Set(['dr', 'mr', 'mrs', 'ms', 'mx', 'prof', 'professor', 'sir']);
 const CREDENTIALS = new Set([
@@ -83,6 +84,8 @@ const LATIN_LETTERS: Record<string, string> = {
 
 /** Letters without their accents ("José Núñez" → "Jose Nunez", "Søren Łukasz" → "Soren Lukasz"); case is kept. */
 export function stripDiacritics(s: string): string {
+  // plain letters, which is nearly every name: nothing to take away
+  if (/^[\x20-\x7e]*$/.test(s)) return s;
   return s
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -718,7 +721,10 @@ function companyKeyOf(text: string): string {
  * student's own list of companies can say "tryclean.ai" is their Clean (companyKeyResolver).
  */
 export function companyIdentity(raw: string | undefined | null): CompanyIdentity {
-  if (!raw) return { key: '' };
+  return raw ? { ...identityOf(raw) } : { key: '' };
+}
+
+const identityOf = remembered((raw: string): CompanyIdentity => {
   const core = stripDiacritics(companyCore(raw)).toLowerCase();
   const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ''));
   if (site) {
@@ -732,7 +738,7 @@ export function companyIdentity(raw: string | undefined | null): CompanyIdentity
   const key = companyKeyOf(core) || companyKeyOf(raw);
   const ai = / ai$/.exec(key);
   return { key, ...(ai && ai.index > 0 ? { withoutAi: key.slice(0, ai.index) } : {}) };
-}
+});
 
 /**
  * The key every name of one company shares: lower case, no accents, legal suffixes, articles and generic tails ("&
@@ -742,7 +748,7 @@ export function companyIdentity(raw: string | undefined | null): CompanyIdentity
  * student's Clean).
  */
 export function normalizeCompany(raw: string | undefined | null): string {
-  return companyIdentity(raw).key;
+  return raw ? identityOf(raw).key : '';
 }
 
 const joinable = (k: string) => k.length >= 3 && !UNJOINABLE.has(k) && !isPlaceholderCompany(k);

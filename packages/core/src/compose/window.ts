@@ -6,6 +6,7 @@
  * answers the same; a test holds the two to it.
  */
 import { usHolidays } from '../suggestions/calendar';
+import { dateFormat } from '../util/memo';
 
 export const WINDOW_START = { hour: 8, minute: 0 };
 export const WINDOW_END = { hour: 10, minute: 30 };
@@ -14,7 +15,7 @@ export const JITTER_MAX_MIN = 20;
 function validZone(tz: string | null | undefined): string | undefined {
   if (!tz) return undefined;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    dateFormat('en-US', { timeZone: tz });
     return tz;
   } catch {
     return undefined;
@@ -26,7 +27,7 @@ export function zonedParts(
   d: Date,
   tz: string,
 ): { key: string; hour: number; minute: number; weekday: number } {
-  const parts = new Intl.DateTimeFormat('en-US', {
+  const parts = dateFormat('en-US', {
     timeZone: tz,
     hourCycle: 'h23',
     year: 'numeric',
