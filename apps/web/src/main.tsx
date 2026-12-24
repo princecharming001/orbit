@@ -4,14 +4,16 @@ import { App } from './App';
 import { fakeEngineRequest } from './chat/testing/flag';
 import type { ChatEngine } from './chat/types';
 import { handlePreloadError } from './components/ErrorBoundary';
-import { CURRENT_USER_KEY } from './db/currentUser';
 import { db } from './db/schema';
 import { installErrorReporting } from './errorReport';
 import { framedByAnotherSite, showOpenOrbitLink } from './frameGuard';
 import { isAccountMode, isSignedIn, loadSession } from './integrations/orbitApi';
 import { loadPrefs } from './integrations/prefs';
+import { isKept, keepFiles } from './keepFiles';
+import { afterOpen, holdOpen } from './lib/afterOpen';
 import { loadApp, loadLanding } from './pages/lazyPages';
 import { watchForNewVersion } from './staleTab';
+import { readOpening } from './state/session';
 import './styles/index.css';
 
 /** Everything that happens before the first render, and only when Orbit is the page itself (not framed). */
@@ -31,6 +33,12 @@ function startup(): void {
 
   // A tab left open across a deploy loads the new version when the student comes back to it (src/staleTab.ts)
   if (import.meta.env.PROD && !navigator.webdriver) watchForNewVersion();
+
+  // Opening Orbit again takes the app's files from this device (public/sw.js), once this opening is out of the way
+  afterOpen(keepFiles);
+
+  // How fast Orbit answers, kept in this browser for Settings, Stop buttons, Speed (lib/speed.ts)
+  afterOpen(() => import('./lib/speed').then((m) => m.startSpeed()));
 
   // End-to-end tests drive live changes (someone new, a stage change) through the same database the app reads.
   if (navigator.webdriver) (window as unknown as { __orbitDb: typeof db }).__orbitDb = db;
@@ -72,19 +80,21 @@ async function chatEngine(): Promise<ChatEngine | undefined> {
  * more on a phone). Log in, setup and the sign-in hand-backs ask for neither. Never an error: a file that cannot be had
  * is left to the page's own message.
  */
-function firstScreen(): Promise<unknown> {
+function firstScreen(who: Promise<string | undefined>): Promise<unknown> {
   const base = import.meta.env.BASE_URL.replace(/\/$/, '');
   const path = location.pathname.startsWith(base)
     ? location.pathname.slice(base.length) || '/'
     : location.pathname;
-  // with no connection nothing can be fetched, and waiting for it would hold the splash for good
-  if (navigator.onLine === false || /^\/(login|remove-me|auth|onboarding)(\/|$)/.test(path))
-    return Promise.resolve();
+  // with no connection only what this device kept can be had, and waiting for the rest would hold the splash for good
+  if (navigator.onLine === false)
+    return who
+      .then(async (userId) => (userId && (await isKept('AppShellRoot')) ? loadApp() : undefined))
+      .catch(() => undefined);
+  if (/^\/(login|remove-me|auth|onboarding)(\/|$)/.test(path)) return Promise.resolve();
   const landing = path === '/' || path === '/welcome' ? loadLanding() : undefined;
   if (path === '/welcome') return landing!.catch(() => undefined);
-  return db.kv
-    .get(CURRENT_USER_KEY)
-    .then((row): Promise<unknown> | undefined => (row ? loadApp() : landing))
+  return who
+    .then((userId): Promise<unknown> | undefined => (userId ? loadApp() : landing))
     .catch(() => undefined);
 }
 
@@ -99,27 +109,36 @@ async function account(): Promise<void> {
   // queue at the start: a visitor who is not does not download it. It watches the tables from the moment sign-in ends
   // (pages/AuthDone.tsx) or the app opens (components/AppShellRoot.tsx).
   if (!isSignedIn()) return;
-  const { installOutboxHooks } = await import('./engine/serverSync');
-  installOutboxHooks();
+  // a file that cannot be had does not keep the app from opening: the shell installs them too, before it draws
+  await import('./engine/serverSync').then(
+    (m) => m.installOutboxHooks(),
+    () => undefined,
+  );
 }
 
 // Clickjacking (src/frameGuard.ts): inside another site's frame Orbit draws one plain link and never starts, so
 // nothing in it (Approve, Send) can be clicked through a page laid over it.
 if (framedByAnotherSite()) showOpenOrbitLink(document, import.meta.env.BASE_URL);
 else {
+  // the first drawing comes before anything that waits its turn (lib/afterOpen.ts)
+  const drawn = holdOpen();
   startup();
+  // who this is, and their own rows, from this browser: the first render then draws the app and not a spinner
+  const who = readOpening().catch(() => undefined);
   Promise.all([
+    who,
     loadPrefs()
       .catch(() => undefined)
       .then(liveKey),
     chatEngine(),
     account(),
-    firstScreen(),
-  ]).then(([, engine]) => {
+    firstScreen(who),
+  ]).then(([, , engine]) => {
     ReactDOM.createRoot(document.getElementById('root')!).render(
       <React.StrictMode>
         <App chatEngine={engine} />
       </React.StrictMode>,
     );
+    setTimeout(drawn, 0);
   });
 }

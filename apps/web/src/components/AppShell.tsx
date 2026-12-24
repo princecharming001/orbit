@@ -48,7 +48,8 @@ import { holdMaintenance } from '../engine/maintenance';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
-import { PageLoading, preloadPages } from '../pages/lazyPages';
+import { markOpening } from '../lib/openMarks';
+import { PageLoading, preloadPages, preloadPointedAt } from '../pages/lazyPages';
 import { useSession } from '../state/session';
 import { keepScroll, scrollOf } from '../state/viewState';
 import { Avatar, calendarDaysBetween, cx, Skeleton, useToast } from '../ui';
@@ -413,6 +414,8 @@ export function AppShell() {
       for (const d of drop) d();
     };
   }, []);
+  useEffect(preloadPointedAt, []);
+  useEffect(markOpening, []);
   useEffect(() => {
     if (settled) preloadPages(anyTurnRunning);
   }, [settled]);

@@ -19,11 +19,11 @@ let holds = 0;
 let heldSince = 0;
 let busy: () => boolean = () => false;
 
-/** One idle moment of the browser, or a short wait where it does not say when it is idle. */
-export function idle(fn: () => void, timeout = 2000): void {
+/** One idle moment of the browser, or `wait` milliseconds where it does not say when it is idle. */
+export function idle(fn: () => void, timeout = 2000, wait = 1): void {
   const w = globalThis as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
   if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout });
-  else setTimeout(fn, 1);
+  else setTimeout(fn, wait);
 }
 
 /** Runs `run` in turn, after the first page. Returns a way to drop it if it has not started. */
@@ -52,6 +52,11 @@ export function holdOpen(): () => void {
 /** What else keeps the queue waiting: an answer being worked out in the chat. */
 export function setAfterOpenBusy(fn: () => boolean): void {
   busy = fn;
+}
+
+/** Whether an answer is being worked out right now. */
+export function afterOpenBusy(): boolean {
+  return busy();
 }
 
 function next(): void {
