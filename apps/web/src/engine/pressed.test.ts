@@ -117,6 +117,7 @@ describe('a press whose page went away in the middle', () => {
       source: 'manual',
     });
     await resumePressed(user, new Date('2026-10-06T18:00:00.000Z'));
+    await expect.poll(() => said.length).toBe(1);
     expect(await kept()).toBe(0);
     expect(said[0]!.text).toContain('before the warm-up with Sarah started');
   });

@@ -362,6 +362,17 @@ async function onChat(
   return { ok: true, run, chat, ...(already ? { already: true } : {}) };
 }
 
+/** A run that ended before the page that pressed for it was open again: shown on the person's chat, nothing asked. */
+export async function showWarmUp(
+  user: User,
+  run: WarmUpRun,
+  source: CoffeeChat['source'],
+  now: Date,
+): Promise<void> {
+  const person = await db.people.get(run.personId);
+  if (person) await onChat(user, person, run, source, now, true);
+}
+
 /**
  * Whether pressing Warm up now asks Orbit's server for a new run: everything this browser can check has passed, and
  * what is left is the server reading their posts and planning the days (several seconds). The page says it started at
@@ -406,9 +417,8 @@ export async function goAutoWarmUp(
     );
   if (person.doNotContact || person.hiddenAt) return refused('blocked');
   if (!person.linkedinSlug && !person.linkedinMemberId) return refused('no_profile');
-  const live = (await db.warmups.where('personId').equals(person.id).toArray()).find(
-    (r) => r.status === 'running',
-  );
+  const runs = await db.warmups.where('personId').equals(person.id).toArray();
+  const live = runs.find((r) => r.status === 'running');
   if (live) return onChat(user, person, live, source, now, true);
   if (await alreadyInTouch(person.id))
     return {
@@ -431,6 +441,7 @@ export async function goAutoWarmUp(
     who: person.firstName,
     personId: person.id,
     source,
+    knew: runs.map((r) => r.id),
   };
   await keepPressed(press);
   return finishPressed(press, () => askServer(user, person, source, now));
