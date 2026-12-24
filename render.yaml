@@ -1,0 +1,32 @@
+# The always-on worker (docs/plan/51-always-on-worker.md, docs/runbook-launch.md section 2).
+# In Render: New, Blueprint, pick this repository. It asks for each value marked `sync: false` once.
+# A value is never written in this file.
+services:
+  - type: worker
+    name: orbit-worker-box
+    runtime: docker
+    dockerfilePath: ./supabase/functions/orbit-worker/Dockerfile
+    dockerContext: .
+    plan: standard
+    region: oregon
+    branch: main
+    autoDeployTrigger: commit
+    # rebuilt only when the worker's bundle changes, not on every push
+    buildFilter:
+      paths:
+        - supabase/functions/orbit-worker/dist/box.js
+        - supabase/functions/orbit-worker/Dockerfile
+    # a stopping box lets the jobs at work finish (ORBIT_BOX_DRAIN_SECONDS, 100 by default)
+    maxShutdownDelaySeconds: 120
+    envVars:
+      # the database through the transaction pooler: Supabase, Connect, "Transaction pooler" (port 6543)
+      - key: SUPABASE_DB_URL
+        sync: false
+      # Supabase, Project Settings: the project's URL and its service role key
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # every other setting the Edge worker holds, with the same value. The box names any it lacks in its log
+      # (step "box_settings") and runs nothing until they are all there; this lists them by name:
+      #   select jsonb_object_keys(settings) from orbit_private.worker_boxes where id = 'edge';

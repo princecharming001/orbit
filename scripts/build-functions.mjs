@@ -14,6 +14,9 @@
  *   node scripts/build-functions.mjs --check   fail when a committed bundle is stale (CI also runs git diff)
  *
  * orbit-claude has no main.ts and is deployed from source, unchanged.
+ *
+ * A function with a box.ts as well (orbit-worker, plan 51) gets dist/box.js the same way: the always-on worker, run
+ * with Deno outside Supabase (supabase/functions/orbit-worker/Dockerfile).
  */
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -104,6 +107,23 @@ for (const fn of functions) {
     [path.join(dir, 'dist/index.js'), result.outputFiles[0].text],
     [path.join(dir, 'index.ts'), INDEX],
   ];
+  if (existsSync(path.join(dir, 'box.ts'))) {
+    const box = await build({
+      entryPoints: [path.join(dir, 'box.ts')],
+      bundle: true,
+      format: 'esm',
+      platform: 'neutral',
+      target: 'es2022',
+      write: false,
+      charset: 'utf8',
+      legalComments: 'none',
+      banner: { js: BANNER.replace('main.ts', 'box.ts') },
+      logLevel: 'error',
+      absWorkingDir: root,
+      plugins: [plugin(imports, fn)],
+    });
+    outputs.push([path.join(dir, 'dist/box.js'), box.outputFiles[0].text]);
+  }
   for (const [file, text] of outputs) {
     const current = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
     if (current === text) continue;

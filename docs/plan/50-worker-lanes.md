@@ -182,7 +182,7 @@ two deploys from the same commit. Going back is `update orbit_private.worker_lan
 = 'score'`. If the scoring function does not answer, the minute's call also goes to the shared worker once scoring's
 work has been due ten minutes, so the lane is never worse off than before.
 
-**Still open: the LinkedIn sync has the same limit.** `sync` is a `cpu` lane on the shared worker, so beside busy
+**The LinkedIn sync has the same limit, and plan 51 is the answer.** (Written before plan 51:) `sync` is a `cpu` lane on the shared worker, so beside busy
 lanes it does one LinkedIn sync a minute: 1,440 a day, which at 37 a student a day is about 39 students. Before
 then, either give it a function of its own the same way (one more deploy a time, one row to change) or spread the
 10-minute syncs (3.4), which lowers what it needs at any one moment but not the total.
@@ -193,3 +193,6 @@ every queue, three runs at most, as before. `docs/runbook-launch.md` (section 2)
 Still open: **D1** now only matters for more than one first import at a time (`slots = 2` on `import`) and for the
 API's own connections as students grow; the lanes themselves fit today's database. **3.4** (spreading the 10-minute
 syncs) is worth building before about 25 students.
+
+**After this plan: [plan 51](51-always-on-worker.md), the always-on worker.** One run at a time a function is as far
+as Edge Functions go; the box runs the same lanes with many jobs side by side, and these lanes stay as its fallback.

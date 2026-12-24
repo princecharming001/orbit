@@ -11,6 +11,7 @@ Plan: `docs/plan/16-network-agent-infrastructure.md` (§9, §11–§13, §16, §
 | `orbit-api` | Account mode: Google sign-in, Orbit sessions, `/sync/*`, `/account/*` | `main.ts` → `dist/index.js` ← `index.ts` | **off**: Orbit sessions are not Supabase JWTs; the function verifies its own HS256 tokens |
 | `orbit-worker` | Drains the pgmq queues every minute (pg_cron) | `main.ts` → `dist/index.js` ← `index.ts` | **off**: requires `x-orbit-cron` = `ORBIT_CRON_SECRET` |
 | `orbit-worker-score` | The scoring lane's own copy of the worker (plan 50 D3), so scoring's CPU is not shared with long jobs | `index.ts` imports `../orbit-worker/dist/index.js`; **deploy it with every `orbit-worker` deploy** | **off**: as `orbit-worker` |
+| (the box) | The always-on worker (plan 51): the same handlers as a process that stays up, outside Supabase | `orbit-worker/box.ts` → `orbit-worker/dist/box.js`, run by Deno (`orbit-worker/Dockerfile`, `render.yaml`); the host rebuilds it when the bundle changes | not a function: it reads the queues itself |
 | `orbit-webhooks` | Gmail Pub/Sub push, Unipile webhooks | `main.ts` → `dist/index.js` ← `index.ts` | **off**: each route checks its own shared secret |
 
 ## Layout and bundling

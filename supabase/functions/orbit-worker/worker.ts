@@ -231,6 +231,15 @@ export interface WorkerDeps {
   sleep?: (ms: number) => Promise<void>;
   /** The lane's queues, in order: the run reads these and no other. Without it, every queue (QUEUES). */
   queues?: readonly QueueName[];
+  /**
+   * Plan 51, a run in the always-on worker. There is no isolate whose CPU allowance the jobs share, so the rules made
+   * for one do not apply: heavy kinds and the LinkedIn sync follow each other in one run. Messages are read one at a
+   * time, so the runs side by side in a lane share its jobs evenly and none waits behind a slow one in another
+   * run's batch.
+   */
+  box?: boolean;
+  /** true once the process is stopping: the run starts no further job */
+  stop?: () => boolean;
 }
 
 /** A tick with nothing left looks this many times more, this far apart: longer than orbit.wake_worker's 2 s between calls. */
@@ -340,10 +349,11 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
   const once = new Set<string>();
   const closed = new Set<QueueName>();
   const order: readonly QueueName[] = deps.queues?.length ? deps.queues : QUEUES;
-  outer: while (clock() < deadline) {
+  const stopping = () => deps.stop?.() === true;
+  outer: while (clock() < deadline && !stopping()) {
     for (const q of order) {
       if (closed.has(q)) continue;
-      const batch = await queue.read(q, VT_SEC, HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
+      const batch = await queue.read(q, VT_SEC, deps.box || HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
       if (!batch.length) continue;
       const readAt = clock();
       // hand messages back right away instead of waiting out their visibility timeout (their read_ct stays raised,
@@ -361,7 +371,7 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
           s.stoppedBy = 'budget';
           break outer;
         }
-        if (kind && ONCE_PER_TICK.has(kind)) {
+        if (!deps.box && kind && ONCE_PER_TICK.has(kind)) {
           if (once.has(kind)) {
             await handBack(batch.slice(i));
             closed.add(q);
@@ -370,7 +380,7 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
           }
           once.add(kind);
         }
-        if (kind && HEAVY_KINDS.has(kind)) {
+        if (!deps.box && kind && HEAVY_KINDS.has(kind)) {
           if (heavy >= HEAVY_PER_TICK || s.processed >= HEAVY_AFTER_JOBS) {
             // CPU-heavy work waits for a fresh isolate: the rest of this queue is left for the next tick
             await handBack(batch.slice(i));
@@ -391,7 +401,7 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
       continue outer;
     }
     // a queue left for a fresh isolate would read as due for ever, so a tick that closed one stops here
-    if (!deps.sleep || closed.size || looks >= LINGER_LOOKS) return s;
+    if (!deps.sleep || closed.size || looks >= LINGER_LOOKS || stopping()) return s;
     // the next job due in this run's own queues: another lane's is that lane's to wait for
     const [next] = deps.queues?.length
       ? await db.sql<{
