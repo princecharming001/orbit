@@ -9,14 +9,14 @@
         "linkedinUrl": "https://www.linkedin.com/in/li-person-1",
         "emailStatus": "not looked up",
         "tier": 1,
-        "why": "You've talked with Ben before",
+        "why": "You know Ben",
         "headline": "Product Designer at Ramp",
         "source": "unipile",
         "rank": 1.2107,
         "fit": 0.77,
         "reach": 0.72,
         "responsiveness": 0.475,
-        "reasons": ["You've talked with Ben before", "Ben Park designs products"],
+        "reasons": ["You know Ben", "Ben Park designs products"],
         "knownPersonId": "known",
         "degree": 3
       },
@@ -532,7 +532,7 @@
         "title": "Product Designer",
         "entity": "person",
         "warmth": {
-          "why": "You've talked with Ben before",
+          "why": "You know Ben",
           "tier": 1
         },
         "domains": [],
@@ -554,7 +554,7 @@
       "fit": 0.77,
       "reach": 0.72,
       "responsiveness": 0.475,
-      "reasons": ["You've talked with Ben before", "Ben Park designs products"],
+      "reasons": ["You know Ben", "Ben Park designs products"],
       "status": "new"
     },
     {

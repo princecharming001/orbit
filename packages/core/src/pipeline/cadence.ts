@@ -1,4 +1,5 @@
 import { maxBumpsFor, sectorOf } from '../drafts/sector';
+import type { ContactState } from '../scoring/contact';
 import { addBusinessDays, businessDaysBetween, isBusinessDayKey } from '../suggestions/calendar';
 import { bumpDue, thankYouDue } from '../suggestions/rules';
 import { isColdPitch, keptOutOfSuggestions } from '../text/coldPitch';
@@ -91,6 +92,8 @@ export interface CadencePerson {
   score: number;
   /** last real contact either way (messages, meetings) */
   lastContactAt?: string;
+  /** whether they have talked (scoring/contact.ts); absent before it is worked out */
+  contact?: ContactState;
   /** a reason to write now (a new role, their post, a dossier "recently" item, the student's own news) */
   nurtureReason?: string;
   /** their time zone, for weekends and send windows; the student's when unknown */
@@ -336,7 +339,14 @@ export function cadenceActions(inp: CadenceInput): CadenceAction[] {
         kind: 'nurture',
         personId: id,
         ...(goal ? { goalId: goal.id } : {}),
-        draftKind: p.score >= 30 && now.getTime() - last >= 180 * DAY ? 'reengage' : 'nurture',
+        // "it has been a while" is only true of someone they have been in touch with
+        draftKind:
+          p.score >= 30 &&
+          now.getTime() - last >= 180 * DAY &&
+          p.contact !== 'none' &&
+          p.contact !== 'reached_out'
+            ? 'reengage'
+            : 'nurture',
         reason: p.nurtureReason,
         dueAt: due(id),
         score: p.score + (goal ? 100 : 0),

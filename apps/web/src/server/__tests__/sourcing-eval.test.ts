@@ -80,9 +80,17 @@ const TIERS: TierCase[] = [
   {
     id: 'T01 talked with, warm',
     c: {},
-    known: { personId: 'p', score: 55 },
+    known: { personId: 'p', score: 55, contact: 'talked' },
     tier: 1,
     why: /talked with Maya/,
+  },
+  // close by a rating or shared rooms, and no conversation Orbit has seen: never said as talking (plan 48)
+  {
+    id: 'T01b known, no conversation seen',
+    c: {},
+    known: { personId: 'p', score: 55, contact: 'reached_out' },
+    tier: 1,
+    why: /^You know Maya$/,
   },
   { id: 'T02 talked with, at the line', c: {}, known: { personId: 'p', score: 20 }, tier: 1 },
   { id: 'T03 seen, barely', c: { headline: 'Geologist' }, known: { personId: 'p', score: 19 }, tier: 5 },
@@ -97,7 +105,7 @@ const TIERS: TierCase[] = [
   {
     id: 'T06 title not first name',
     c: { name: 'Dr. Maya Chen' },
-    known: { personId: 'p', score: 40 },
+    known: { personId: 'p', score: 40, contact: 'talked' },
     tier: 1,
     why: /talked with Maya before/,
   },

@@ -73,19 +73,51 @@ beforeEach(async () => {
   await db.people.bulkPut([
     person('p_new', 'Nora New', { state: 'none' }),
     person('p_talk', 'Tariq Talked', { state: 'talked', lastAt: '2026-09-14T12:00:00.000Z', via: 'meeting' }),
-    person('p_wrote', 'Wren Wrote', { state: 'reached_out', lastAt: '2026-10-03T12:00:00.000Z', via: 'email' }),
-    person('p_they', 'Theo Theywrote', { state: 'they_wrote', lastAt: '2026-10-05T12:00:00.000Z', via: 'email' }),
+    person('p_wrote', 'Wren Wrote', {
+      state: 'reached_out',
+      lastAt: '2026-10-03T12:00:00.000Z',
+      via: 'email',
+    }),
+    person('p_they', 'Theo Theywrote', {
+      state: 'they_wrote',
+      lastAt: '2026-10-05T12:00:00.000Z',
+      via: 'email',
+    }),
     person('p_group', 'Gus Group', { state: 'group', lastAt: '2026-10-06T12:00:00.000Z', via: 'email' }),
     // the LinkedIn record of the person the student talked to under their Gmail record
     person('p_twin', 'Dana Lee', { state: 'none' }),
-    person('p_mail', 'Dana Lee', { state: 'talked', lastAt: '2026-06-01T12:00:00.000Z', via: 'email' }, { currentTitle: undefined, headline: undefined, currentOrganizationRaw: undefined }),
+    person(
+      'p_mail',
+      'Dana Lee',
+      { state: 'talked', lastAt: '2026-06-01T12:00:00.000Z', via: 'email' },
+      { currentTitle: undefined, headline: undefined, currentOrganizationRaw: undefined },
+    ),
     // not worked out yet, with mail on file
-    person('p_old', 'Omar Old', undefined, { lastInteractionAt: '2026-08-01T12:00:00.000Z', interactionCount: 4 }),
+    person('p_old', 'Omar Old', undefined, {
+      lastInteractionAt: '2026-08-01T12:00:00.000Z',
+      interactionCount: 4,
+    }),
     // no message on file, and a card at First message sent
     person('p_card', 'Cara Card', { state: 'none' }),
   ]);
-  await db.chats.put({ id: 'c1', userId: U.id, personId: 'p_card', stage: 'outreach_sent', createdAt: at, updatedAt: at } as never);
-  await db.merges.put({ id: 'm1', userId: U.id, personAId: 'p_mail', personBId: 'p_twin', score: 0.7, features: {}, status: 'pending', createdAt: at });
+  await db.chats.put({
+    id: 'c1',
+    userId: U.id,
+    personId: 'p_card',
+    stage: 'outreach_sent',
+    createdAt: at,
+    updatedAt: at,
+  } as never);
+  await db.merges.put({
+    id: 'm1',
+    userId: U.id,
+    personAId: 'p_mail',
+    personBId: 'p_twin',
+    score: 0.7,
+    features: {},
+    status: 'pending',
+    createdAt: at,
+  });
 });
 
 describe('investors I haven’t talked to', () => {
@@ -95,7 +127,13 @@ describe('investors I haven’t talked to', () => {
     expect(r.form.filters.families).toEqual(['investing']);
     expect(r.form.filters.currentCompanies).toEqual([]);
     expect(r.form.criteria.map((c) => c.text)).toEqual(['Works at good firms']);
-    expect(names(r).sort()).toEqual(['Cara Card', 'Nora New', 'Olga Outside', 'Theo Theywrote', 'Wren Wrote']);
+    expect(names(r).sort()).toEqual([
+      'Cara Card',
+      'Nora New',
+      'Olga Outside',
+      'Theo Theywrote',
+      'Wren Wrote',
+    ]);
     expect(names(r).slice(-2).sort()).toEqual(['Cara Card', 'Wren Wrote']);
     const row = (n: string) => r.rows.find((x) => x.name === n)!;
     expect(row('Wren Wrote').contact).toMatch(/^You wrote Oct 3.*No reply seen$/);
@@ -154,16 +192,19 @@ describe('the other ways to ask', () => {
     const r = await ask("investors I've talked to");
     // Omar has mail on file the server has not worked out yet: listed after them, and said so
     expect(names(r).slice(0, 2).sort()).toEqual(['Dana Lee', 'Tariq Talked']);
-    expect(r.rows.slice(2).map((x) => [x.name, x.contact])).toEqual([['Omar Old', 'Some contact, last Aug 1']]);
+    expect(r.rows.slice(2).map((x) => [x.name, x.contact])).toEqual([
+      ['Omar Old', 'Some contact, last Aug 1'],
+    ]);
     expect(r.form.filters.reach).toBe('mine');
     expect(src.searchPeople).not.toHaveBeenCalled();
   });
 
   it('"who never replied to me" lists who has not answered', async () => {
-    expect(names(await ask('investors who never replied to me')).slice(0, 2).sort()).toEqual([
-      'Cara Card',
-      'Wren Wrote',
-    ]);
+    expect(
+      names(await ask('investors who never replied to me'))
+        .slice(0, 2)
+        .sort(),
+    ).toEqual(['Cara Card', 'Wren Wrote']);
     expect(src.searchPeople).not.toHaveBeenCalled();
   });
 
@@ -176,7 +217,11 @@ describe('the other ways to ask', () => {
 
   it('a time reads the last contact either way', async () => {
     const run = async (rel: object) => {
-      const r = await runNetworkSearch(U, { ask: 'x', positions: [{ role: { families: ['investing'] } }], relationship: rel }, { caller: 'ui' });
+      const r = await runNetworkSearch(
+        U,
+        { ask: 'x', positions: [{ role: { families: ['investing'] } }], relationship: rel },
+        { caller: 'ui' },
+      );
       return r.ok ? r.set.result.rows.filter((x) => x.band !== 'unchecked').map((x) => x.id) : [];
     };
     vi.useFakeTimers({ now: new Date('2026-10-10T12:00:00Z'), toFake: ['Date'] });
@@ -191,13 +236,32 @@ describe('the other ways to ask', () => {
   });
 
   it('an empty answer says who was left out, and widening it never brings them back', async () => {
-    await db.people.bulkDelete(['p_new', 'p_wrote', 'p_they', 'p_card', 'p_old', 'p_twin', 'p_mail', 'p_group']);
-    const r = await runNetworkSearch(U, { ask: 'investors at Accel', positions: [{ role: { families: ['investing'] }, company: { names: ['Accel'] } }], relationship: { contact: 'not_talked' } }, { caller: 'ui' });
+    await db.people.bulkDelete([
+      'p_new',
+      'p_wrote',
+      'p_they',
+      'p_card',
+      'p_old',
+      'p_twin',
+      'p_mail',
+      'p_group',
+    ]);
+    const r = await runNetworkSearch(
+      U,
+      {
+        ask: 'investors at Accel',
+        positions: [{ role: { families: ['investing'] }, company: { names: ['Accel'] } }],
+        relationship: { contact: 'not_talked' },
+      },
+      { caller: 'ui' },
+    );
     if (!r.ok) throw new Error('no set');
     expect(r.set.result.rows).toEqual([]);
     expect(r.set.result.contactOut).toEqual([{ id: 'p_talk', state: 'talked' }]);
     const ladder = await climbLadder(U, r.set);
-    const answers = ladder.rungs.filter((x) => x.tier === 'related' || x.tier === 'former').flatMap((x) => x.rows);
+    const answers = ladder.rungs
+      .filter((x) => x.tier === 'related' || x.tier === 'former')
+      .flatMap((x) => x.rows);
     expect(answers.map((x) => x.name)).not.toContain('Tariq Talked');
   });
 });

@@ -76,23 +76,35 @@ export async function loadWorld(
   opts: { touches?: boolean } = {},
 ): Promise<SearchWorld> {
   const userId = user.id;
-  const [people, affiliations, orgs, chats, facts, schools, places, facets, touches, scans, profiles, merges] =
-    await Promise.all([
-      db.people.where('userId').equals(userId).toArray(),
-      db.affiliations.where('userId').equals(userId).toArray(),
-      db.organizations.toArray(),
-      db.chats.where('userId').equals(userId).toArray(),
-      companyFacts(userId),
-      schoolIndex(),
-      placeIndex(),
-      facetsByPerson(userId),
-      opts.touches
-        ? db.touchpoints.where('userId').equals(userId).toArray()
-        : Promise.resolve([] as Touchpoint[]),
-      loadScans(userId),
-      profilesByPerson(userId),
-      db.merges.where('userId').equals(userId).toArray(),
-    ]);
+  const [
+    people,
+    affiliations,
+    orgs,
+    chats,
+    facts,
+    schools,
+    places,
+    facets,
+    touches,
+    scans,
+    profiles,
+    merges,
+  ] = await Promise.all([
+    db.people.where('userId').equals(userId).toArray(),
+    db.affiliations.where('userId').equals(userId).toArray(),
+    db.organizations.toArray(),
+    db.chats.where('userId').equals(userId).toArray(),
+    companyFacts(userId),
+    schoolIndex(),
+    placeIndex(),
+    facetsByPerson(userId),
+    opts.touches
+      ? db.touchpoints.where('userId').equals(userId).toArray()
+      : Promise.resolve([] as Touchpoint[]),
+    loadScans(userId),
+    profilesByPerson(userId),
+    db.merges.where('userId').equals(userId).toArray(),
+  ]);
   // a complete LinkedIn lookup: a connection it did not list lacks the facet (for people Orbit knows by LinkedIn id)
   const scanSig = scans.map((x) => `${x.kind}:${x.value}:${x.at}`).join('|');
   const orgName = new Map(orgs.map((o) => [o.id, o.name]));

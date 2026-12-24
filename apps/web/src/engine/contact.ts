@@ -4,12 +4,12 @@
  * the student's own mark. All three are rows already here, so asking costs no request and nothing is written.
  */
 import {
+  CONTACT_STATES,
+  type CoffeeChat,
   type ContactFact,
   type ContactMark,
-  type ContactView,
-  CONTACT_STATES,
   type ContactState,
-  type CoffeeChat,
+  type ContactView,
   contactLine,
   contactViewOf,
   type MergeSuggestion,
@@ -51,7 +51,9 @@ export function contactsFrom(
 }
 
 /** What the server worked out, from a pulled tie score row; undefined when the row is from before the columns. */
-export function contactFromScore(row: Record<string, unknown>): { contact: ContactFact | undefined } | undefined {
+export function contactFromScore(
+  row: Record<string, unknown>,
+): { contact: ContactFact | undefined } | undefined {
   if (!('contactState' in row)) return undefined;
   const state = row.contactState as ContactState;
   if (!CONTACT_STATES.includes(state)) return { contact: undefined };

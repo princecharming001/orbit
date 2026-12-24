@@ -429,10 +429,15 @@ export function ruleForm(ask: string): SearchForm {
     const form = formOf(spec);
     // the phrase was read and the rest was not ("climate people I haven't talked to"): the rest is searched as words
     const read = spec.positions || spec.schools || spec.places || spec.keywords || spec.criteria;
-    const words = contact && !read && !onlyContact && !spec.relationship?.alumOfMySchool ? [contact.rest] : undefined;
+    const words =
+      contact && !read && !onlyContact && !spec.relationship?.alumOfMySchool ? [contact.rest] : undefined;
     return {
       ...form,
-      filters: { ...form.filters, reach, ...(words ? { keywords: words, keywordsNeed: 'must' as const } : {}) },
+      filters: {
+        ...form.filters,
+        reach,
+        ...(words ? { keywords: words, keywordsNeed: 'must' as const } : {}),
+      },
     };
   }
   return {
@@ -843,7 +848,10 @@ function heldBack(set: SearchSet): { nothing: number; unread: number } {
   return { nothing, unread };
 }
 
-function contactOfRow(v: ContactView | undefined, filter: ContactFilter): Pick<ResultRow, 'contact' | 'wrote'> {
+function contactOfRow(
+  v: ContactView | undefined,
+  filter: ContactFilter,
+): Pick<ResultRow, 'contact' | 'wrote'> {
   const line = contactLine(v);
   return {
     ...(line ? { contact: line } : {}),
@@ -1249,7 +1257,9 @@ export function outsideQuery(form: SearchForm): string {
   if (!form.filters.contact || !CONTACT_SAID.test(form.ask)) return form.ask;
   // the model read the phrase, so it cannot be cut out: the filters' own words stand for the sentence
   const x = form.filters;
-  return [...x.titles, ...x.currentCompanies, ...x.companies, ...x.schools, ...x.places, ...x.keywords].join(' ');
+  return [...x.titles, ...x.currentCompanies, ...x.companies, ...x.schools, ...x.places, ...x.keywords].join(
+    ' ',
+  );
 }
 
 const linkedinSlug = (url: string | undefined) =>
@@ -1275,7 +1285,9 @@ async function meetsContact(
     .toArray()
     .catch(() => []);
   const wrote = new Set(
-    sent.flatMap((m) => [m.toEmail?.toLowerCase(), linkedinSlug(m.toLinkedinUrl)]).filter((x): x is string => !!x),
+    sent
+      .flatMap((m) => [m.toEmail?.toLowerCase(), linkedinSlug(m.toLinkedinUrl)])
+      .filter((x): x is string => !!x),
   );
   const passes = (view: ContactView) => contactAnswer(view, filter, true, contactGroup) === 'yes';
   return (c) => {

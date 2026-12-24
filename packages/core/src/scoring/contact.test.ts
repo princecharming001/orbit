@@ -32,10 +32,24 @@ const h = (
 
 const CASES: [string, ReturnType<typeof h>, ContactState, string?][] = [
   ['nothing at all', h(), 'none'],
-  ['both wrote in one thread', h([msg('2026-10-03', 'out'), msg('2026-10-04', 'in')]), 'talked', '2026-10-04'],
-  ['they wrote first and the student answered', h([msg('2026-10-03', 'in'), msg('2026-10-04', 'out')]), 'talked'],
+  [
+    'both wrote in one thread',
+    h([msg('2026-10-03', 'out'), msg('2026-10-04', 'in')]),
+    'talked',
+    '2026-10-04',
+  ],
+  [
+    'they wrote first and the student answered',
+    h([msg('2026-10-03', 'in'), msg('2026-10-04', 'out')]),
+    'talked',
+  ],
   ['no reply', h([msg('2026-10-03', 'out')]), 'reached_out', '2026-10-03'],
-  ['three mails, no reply', h([msg('2026-10-03', 'out'), msg('2026-10-09', 'out')]), 'reached_out', '2026-10-09'],
+  [
+    'three mails, no reply',
+    h([msg('2026-10-03', 'out'), msg('2026-10-09', 'out')]),
+    'reached_out',
+    '2026-10-09',
+  ],
   ['only they wrote', h([msg('2026-10-03', 'in')]), 'they_wrote', '2026-10-03'],
   [
     'an old pitch, then the student wrote this year in a new thread',
@@ -49,7 +63,11 @@ const CASES: [string, ReturnType<typeof h>, ContactState, string?][] = [
     'talked',
     '2026-10-20',
   ],
-  ['an automatic reply', h([msg('2026-10-03', 'out'), msg('2026-10-03', 'in', 't1', { automated: true })]), 'reached_out'],
+  [
+    'an automatic reply',
+    h([msg('2026-10-03', 'out'), msg('2026-10-03', 'in', 't1', { automated: true })]),
+    'reached_out',
+  ],
   [
     'a thread of six both wrote in',
     h([
@@ -59,7 +77,11 @@ const CASES: [string, ReturnType<typeof h>, ContactState, string?][] = [
     'group',
     '2026-10-04',
   ],
-  ['a thread of six only they wrote in', h([msg('2026-10-04', 'in', 'g', { threadParticipants: 6 })]), 'none'],
+  [
+    'a thread of six only they wrote in',
+    h([msg('2026-10-04', 'in', 'g', { threadParticipants: 6 })]),
+    'none',
+  ],
   [
     'a list of forty',
     h([
@@ -69,7 +91,11 @@ const CASES: [string, ReturnType<typeof h>, ContactState, string?][] = [
     'none',
   ],
   ['a call', h([], [{ at: '2026-09-14T17:00:00.000Z', attendees: 2 }]), 'talked', '2026-09-14'],
-  ['a call the student declined', h([], [{ at: '2026-09-14T17:00:00.000Z', attendees: 2, declined: true }]), 'none'],
+  [
+    'a call the student declined',
+    h([], [{ at: '2026-09-14T17:00:00.000Z', attendees: 2, declined: true }]),
+    'none',
+  ],
   ['a meeting of six', h([], [{ at: '2026-09-14T17:00:00.000Z', attendees: 6 }]), 'group', '2026-09-14'],
   ['an all-hands', h([], [{ at: '2026-09-14T17:00:00.000Z', attendees: 60 }]), 'none'],
   ['a call next week', h([], [{ at: '2026-12-30T17:00:00.000Z', attendees: 2 }]), 'none'],
@@ -78,7 +104,11 @@ const CASES: [string, ReturnType<typeof h>, ContactState, string?][] = [
     h([msg('2026-10-03', 'out')], [{ at: '2026-11-14T17:00:00.000Z', attendees: 6 }]),
     'reached_out',
   ],
-  ['a text, which Orbit no longer reads', h([msg('2026-10-03', 'in', 't', { channel: 'text' as never })]), 'none'],
+  [
+    'a text, which Orbit no longer reads',
+    h([msg('2026-10-03', 'in', 't', { channel: 'text' as never })]),
+    'none',
+  ],
 ];
 
 describe('contactFactOf', () => {
@@ -91,7 +121,11 @@ describe('contactFactOf', () => {
 
   it('reads a connection request as reaching out, until they write', () => {
     const requestedAt = '2026-11-01T12:00:00.000Z';
-    expect(contactFactOf(h(), NOW, { requestedAt })).toEqual({ state: 'reached_out', lastAt: requestedAt, via: 'request' });
+    expect(contactFactOf(h(), NOW, { requestedAt })).toEqual({
+      state: 'reached_out',
+      lastAt: requestedAt,
+      via: 'request',
+    });
     expect(contactFactOf(h([msg('2026-10-03', 'out')]), NOW, { requestedAt }).via).toBe('request');
     expect(contactFactOf(h([msg('2026-09-03', 'in')]), NOW, { requestedAt }).state).toBe('reached_out');
     expect(contactFactOf(h([msg('2026-11-03', 'in')]), NOW, { requestedAt }).state).toBe('talked');
@@ -167,8 +201,12 @@ describe('contactAnswer', () => {
 
 describe('contactLine', () => {
   it('dates what it says and never says never', () => {
-    expect(contactLine({ state: 'reached_out', lastAt: '2026-10-03T12:00:00Z' }, NOW)).toBe('You wrote Oct 3. No reply seen');
-    expect(contactLine({ state: 'talked', lastAt: '2025-09-14T12:00:00Z' }, NOW)).toBe('In touch Sep 14, 2025');
+    expect(contactLine({ state: 'reached_out', lastAt: '2026-10-03T12:00:00Z' }, NOW)).toBe(
+      'You wrote Oct 3. No reply seen',
+    );
+    expect(contactLine({ state: 'talked', lastAt: '2025-09-14T12:00:00Z' }, NOW)).toBe(
+      'In touch Sep 14, 2025',
+    );
     for (const state of ['none', 'they_wrote', 'reached_out', 'group', 'talked'] as const)
       expect(contactLine({ state }, NOW)).not.toMatch(/never/i);
   });

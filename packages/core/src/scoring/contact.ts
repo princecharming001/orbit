@@ -45,14 +45,15 @@ const PASSES: Record<ContactFilter, ReadonlySet<ContactState>> = {
   contacted: new Set(['reached_out', 'talked']),
   no_reply: new Set(['reached_out']),
 };
-export const contactPasses = (state: ContactState, filter: ContactFilter): boolean => PASSES[filter].has(state);
+export const contactPasses = (state: ContactState, filter: ContactFilter): boolean =>
+  PASSES[filter].has(state);
 
 /** "Haven't talked to" and "haven't contacted": the filters a stranger can meet. The others need the student's own people. */
-export const isNotFilter = (f: ContactFilter | undefined): boolean => f === 'not_talked' || f === 'not_contacted';
+export const isNotFilter = (f: ContactFilter | undefined): boolean =>
+  f === 'not_talked' || f === 'not_contacted';
 
 /** Family and a partner count as talked to: Orbit not seeing it says nothing. */
-export const isAlwaysTalked = (type: string | undefined): boolean =>
-  type === 'family' || type === 'partner';
+export const isAlwaysTalked = (type: string | undefined): boolean => type === 'family' || type === 'partner';
 
 const DAY = 86_400_000;
 /** Everyone on a direct thread, the student included. */
@@ -136,12 +137,9 @@ export function contactFactOf(
   const asked = opts.requestedAt ? time(opts.requestedAt) : undefined;
   // they wrote after the student did, whatever the thread, or after a connection request
   const both =
-    [...direct.values()].some((w) => w === 3) ||
-    lastIn > firstOut ||
-    (asked !== undefined && lastIn > asked);
+    [...direct.values()].some((w) => w === 3) || lastIn > firstOut || (asked !== undefined && lastIn > asked);
   if (met || both) return { state: 'talked', lastAt: iso(lastDirect), via: directVia };
-  if (opts.close)
-    return { state: 'talked', ...(seen ? { lastAt: iso(lastDirect) } : {}), via: 'close' };
+  if (opts.close) return { state: 'talked', ...(seen ? { lastAt: iso(lastDirect) } : {}), via: 'close' };
   if (Number.isFinite(lastOut)) {
     const later = asked !== undefined && asked > lastOut;
     return { state: 'reached_out', lastAt: iso(later ? asked : lastOut), via: later ? 'request' : directVia };
@@ -210,10 +208,13 @@ export function contactViewOf(
     return fact?.state === 'talked'
       ? { ...fact }
       : { state: 'talked', ...(fact?.lastAt ? { lastAt: fact.lastAt } : {}), via: 'mark' };
-  if (mark?.verdict === 'not' && !(fact?.lastAt && fact.lastAt > mark.at)) return { state: 'none', via: 'mark' };
+  if (mark?.verdict === 'not' && !(fact?.lastAt && fact.lastAt > mark.at))
+    return { state: 'none', via: 'mark' };
   if (fact) {
     const state = furtherContact(fact.state, stage);
-    return state === fact.state ? { ...fact } : { state, ...(fact.lastAt ? { lastAt: fact.lastAt } : {}), via: 'chat' };
+    return state === fact.state
+      ? { ...fact }
+      : { state, ...(fact.lastAt ? { lastAt: fact.lastAt } : {}), via: 'chat' };
   }
   const last = lastTouchBefore(p);
   if (stage !== 'none') return { state: stage, ...(last ? { lastAt: last } : {}), via: 'chat' };
@@ -238,7 +239,8 @@ export function contactAnswer(
   withGroup = false,
 ): 'yes' | 'likely' | 'no' | 'unknown' {
   if (v?.state === 'group' && withGroup && isNotFilter(filter)) return 'yes';
-  if (v?.state && (v.state !== 'none' || seen || v.via === 'mark')) return contactPasses(v.state, filter) ? 'yes' : 'no';
+  if (v?.state && (v.state !== 'none' || seen || v.via === 'mark'))
+    return contactPasses(v.state, filter) ? 'yes' : 'no';
   if (v?.touched) return isNotFilter(filter) ? 'no' : 'unknown';
   // no mail, calendar or LinkedIn to tell by: someone with no sign of contact probably had none, and is said as likely
   if (!seen) return isNotFilter(filter) ? 'likely' : 'unknown';
@@ -284,10 +286,7 @@ export const CONTACT_FILTER_LABELS: Record<ContactFilter, string> = {
 };
 
 /** The same person kept as two records shares the further state: pairs Orbit is still asking about. */
-export function shareContact(
-  views: Map<ID, ContactView>,
-  pairs: readonly (readonly [ID, ID])[],
-): void {
+export function shareContact(views: Map<ID, ContactView>, pairs: readonly (readonly [ID, ID])[]): void {
   for (const [a, b] of pairs) {
     const x = views.get(a);
     const y = views.get(b);

@@ -51,7 +51,10 @@ interface Shape {
   kind: ContactFilter;
 }
 const SHAPES: Shape[] = [
-  ...NO_REPLY.map((s) => ({ re: re(`${LEAD}\\s*(?:\\bhave\\s+)?\\b${s.replace(/^\\b/, '')}${TAIL}`), kind: 'no_reply' as const })),
+  ...NO_REPLY.map((s) => ({
+    re: re(`${LEAD}\\s*(?:\\bhave\\s+)?\\b${s.replace(/^\\b/, '')}${TAIL}`),
+    kind: 'no_reply' as const,
+  })),
   { re: re(`${LEAD}\\s*${NOT_ME}${TALK}`), kind: 'not_talked' },
   { re: re(`${LEAD}\\s*${NOT_ME}${WRITE}`), kind: 'not_contacted' },
   { re: re(`${LEAD}\\s*${DID_ME}${TALK}`), kind: 'talked' },
@@ -61,11 +64,26 @@ const SHAPES: Shape[] = [
 ];
 const AFTER = re(`^${TAIL}(?:(?:\\s+(but\\s+not))?\\s+(${SPAN}))?${TAIL}${END}`);
 /** a base verb after "I" is a habit or a plan ("people I meet", "I write to"), not something that happened */
-const BASE_AFTER_I = /\b(?:i|we)\s+(?:\w+\s+)?(?:talk|speak|chat|meet|write|reach|contact|message|email|text|ping|approach|dm|pitch|have)\b(?!ed)/i;
+const BASE_AFTER_I =
+  /\b(?:i|we)\s+(?:\w+\s+)?(?:talk|speak|chat|meet|write|reach|contact|message|email|text|ping|approach|dm|pitch|have)\b(?!ed)/i;
 
 const N: Record<string, number> = {
-  a: 1, an: 1, one: 1, two: 2, couple: 2, few: 3, three: 3, four: 4, five: 5, six: 6,
-  seven: 7, several: 4, eight: 8, nine: 9, ten: 10, twelve: 12,
+  a: 1,
+  an: 1,
+  one: 1,
+  two: 2,
+  couple: 2,
+  few: 3,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  several: 4,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  twelve: 12,
 };
 Object.setPrototypeOf(N, null);
 const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30, year: 365 };
@@ -78,7 +96,8 @@ function daysOf(span: string, now: Date, quiet: boolean): number {
   if (/^since\b/.test(s)) {
     const y = /\d{4}/.exec(s)?.[0];
     // "haven't talked to since 2024": the last time was in 2024, so nothing after it
-    if (y) return Math.max(1, Math.floor((now.getTime() - Date.UTC(Number(y) + (quiet ? 1 : 0), 0, 1)) / DAY));
+    if (y)
+      return Math.max(1, Math.floor((now.getTime() - Date.UTC(Number(y) + (quiet ? 1 : 0), 0, 1)) / DAY));
     const m = MONTHS.findIndex((x) => s.slice(6).trim().startsWith(x));
     const year = m > now.getUTCMonth() ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
     return Math.max(1, Math.floor((now.getTime() - Date.UTC(year, m, 1)) / DAY));
@@ -92,7 +111,10 @@ function daysOf(span: string, now: Date, quiet: boolean): number {
   if (/^last\b/.test(s)) return UNIT_DAYS[unit]! * (quiet ? 1 : 2);
   const n = /\d+/.exec(s)?.[0];
   if (n) return Number(n) * UNIT_DAYS[unit]!;
-  const word = s.split(/\s+/).reverse().find((w) => N[w] !== undefined);
+  const word = s
+    .split(/\s+/)
+    .reverse()
+    .find((w) => N[w] !== undefined);
   return (word ? N[word]! : 1) * UNIT_DAYS[unit]!;
 }
 
@@ -107,17 +129,29 @@ function readOne(text: string, now: Date): ContactAsk | undefined {
     const said = m[0];
     const bare = !/\b(?:i|we|me|my)\b|\b(?:i|we)['’]?(?:ve|m)\b|uncontacted|ghost|ignor/i.test(said);
     // "founders who haven't talked to investors": they are the ones who have not
-    if (bare && (/^\s*,?\s*(?:who|that|which|whom)\b/i.test(said) || OTHERS.test(text.slice(0, m.index)))) continue;
+    if (bare && (/^\s*,?\s*(?:who|that|which|whom)\b/i.test(said) || OTHERS.test(text.slice(0, m.index))))
+      continue;
     if (kind === 'talked' || kind === 'contacted') {
-      if (BASE_AFTER_I.test(said) && !/\b(?:have|ve|did)\b/i.test(said.replace(/\bhave\s+(?:a|an|any)\b/i, ''))) continue;
+      if (
+        BASE_AFTER_I.test(said) &&
+        !/\b(?:have|ve|did)\b/i.test(said.replace(/\bhave\s+(?:a|an|any)\b/i, ''))
+      )
+        continue;
       // "have I talked to Priya" is about one person: only a list is a search
-      if (/\b(?:have|did)\s+(?:i|we)\b/i.test(said) && !/\b(?:who|whom|which|people|anyone|everyone)\b/i.test(text)) {
+      if (
+        /\b(?:have|did)\s+(?:i|we)\b/i.test(said) &&
+        !/\b(?:who|whom|which|people|anyone|everyone)\b/i.test(text)
+      ) {
         if (!/^\s+(?:any|anyone|anybody)\b/i.test(text.slice(m.index + said.length))) continue;
       }
     }
     let after = AFTER.exec(text.slice(m.index + said.length));
     // "have I talked to any investors": the people come after it
-    if (!after && /\b(?:have|did|haven\S*)\s+(?:i|we)\b/i.test(said) && /^\s+(?:any|anyone|anybody)\b/i.test(text.slice(m.index + said.length)))
+    if (
+      !after &&
+      /\b(?:have|did|haven\S*)\s+(?:i|we)\b/i.test(said) &&
+      /^\s+(?:any|anyone|anybody)\b/i.test(text.slice(m.index + said.length))
+    )
       after = [''] as unknown as RegExpExecArray;
     if (!after && kind !== 'no_reply') continue;
     if (best && best.at <= m.index) continue;
@@ -149,7 +183,10 @@ function readOne(text: string, now: Date): ContactAsk | undefined {
 
 /** The contact words of a sentence and the sentence without them; undefined when it has none. */
 export function contactIn(text: string, now: Date = new Date()): ContactAsk | undefined {
-  const plain = text.replace(/[‘’`´]/g, "'").replace(/\s+/g, ' ').trim();
+  const plain = text
+    .replace(/[‘’`´]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
   const first = readOne(plain, now);
   if (!first) return undefined;
   const second = readOne(first.rest, now);

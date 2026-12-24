@@ -4,12 +4,7 @@
  * is not "not at Berkeley", only unchecked, and the card says so.
  */
 import { normalizeTitle } from '../recommend/title';
-import {
-  CONTACT_FILTER_LABELS,
-  type ContactView,
-  contactAnswer,
-  contactLine,
-} from '../scoring/contact';
+import { CONTACT_FILTER_LABELS, type ContactView, contactAnswer, contactLine } from '../scoring/contact';
 import type { RelationshipType } from '../types';
 import {
   type CompanyFact,
@@ -919,8 +914,10 @@ export function checkRelationship(personId: string, r: RelationshipSpec, ctx: Se
       info?.type && info.type !== 'unknown' ? (r.types.includes(info.type) ? 'yes' : 'no') : 'unknown',
       info?.type,
     );
-  const contact = info?.contact ?? (info?.lastConversationAt ? { lastAt: info.lastConversationAt, touched: true } : {});
-  const filter = r.contact ?? (r.everTalked === undefined ? undefined : r.everTalked ? 'talked' : 'not_talked');
+  const contact =
+    info?.contact ?? (info?.lastConversationAt ? { lastAt: info.lastConversationAt, touched: true } : {});
+  const filter =
+    r.contact ?? (r.everTalked === undefined ? undefined : r.everTalked ? 'talked' : 'not_talked');
   if (filter)
     add(
       'contact',

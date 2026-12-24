@@ -301,7 +301,11 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
   if (!open && /\b(map|question|through (?:a |my )?friends?|routes? into|intro(?:duction)?s? to)\b/i.test(t))
     return undefined;
   // "draft a note to PMs I haven't talked to": the list is part of another request
-  if (!open && contact && /^(?:please\s+)?(?:draft|write|message|email|dm|text|send|note|add|move|remind|ask|thank)\b/i.test(t))
+  if (
+    !open &&
+    contact &&
+    /^(?:please\s+)?(?:draft|write|message|email|dm|text|send|note|add|move|remind|ask|thank)\b/i.test(t)
+  )
     return undefined;
   const lower = t.toLowerCase();
   // a bare batch ("W25 founders") is YC too; the case-sensitive capital keeps "s23" in prose out

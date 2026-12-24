@@ -302,11 +302,13 @@ export function runSpec(
       const musts = row.checks.filter((c) => c.need === 'must');
       if (
         musts.some((c) => c.key === 'rel:contact' && c.answer === 'no') &&
-        musts.every((c) =>
+        musts.every(
+          (c) =>
             c.key === 'rel:contact' ||
             // a criterion nobody has read yet does not count against them
             c.unread ||
-            ((c.answer === 'yes' || c.answer === 'likely') && !c.mention))
+            ((c.answer === 'yes' || c.answer === 'likely') && !c.mention),
+        )
       )
         contactOut.push({ id: d.id, state: row.contact?.state ?? 'touched' });
       continue;
@@ -323,5 +325,11 @@ export function runSpec(
     } else counts[row.band]++;
     rows.push(row);
   }
-  return { compiled, rows: orderRows(rows, spec, opts), counts, unknownBy, ...(contactOut.length ? { contactOut } : {}) };
+  return {
+    compiled,
+    rows: orderRows(rows, spec, opts),
+    counts,
+    unknownBy,
+    ...(contactOut.length ? { contactOut } : {}),
+  };
 }
