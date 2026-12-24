@@ -12,6 +12,7 @@ import {
   loadSession,
   parseAuthFragment,
   REFRESH_BEFORE_MS,
+  refreshSession,
   resetSessionForTests,
   sessionTokensForTests,
   setOrbitApiBaseForTests,
@@ -285,6 +286,74 @@ describe('calls with the session', () => {
     });
     const r = await callApi('/goals/archive', { id: 'nope' });
     expect(r.ok ? '' : r.message).toBe('No such goal.');
+  });
+});
+
+describe('a press whose page goes away right after', () => {
+  /** which calls asked the browser to finish them without the page */
+  const watch = () => {
+    const seen: [string, boolean][] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let hold = false;
+    setOrbitApiFetchForTests(async (input, init) => {
+      seen.push([String(input).replace(api.base, ''), init?.keepalive === true]);
+      if (hold) await gate;
+      return api.fetch(input, init);
+    });
+    return { seen, open, hold: () => (hold = true) };
+  };
+
+  it('a small change outlives the page; a read, a stream and the session do not', async () => {
+    await completeSignIn(`#code=${api.code}`);
+    const { seen } = watch();
+    await callApi('/drafts/cancel', { draftId: 'd1' });
+    await callApi('/goals/list', {});
+    await callApi('/sync/pull', {});
+    await callApi(
+      '/drafts/compose',
+      { personId: 'p', kind: 'outreach', channel: 'gmail' },
+      {
+        onStream: async () => ({ ok: false, reason: 'error', message: '' }),
+      },
+    );
+    await refreshSession({ force: true });
+    expect(seen).toEqual([
+      ['/drafts/cancel', true],
+      ['/goals/list', false],
+      ['/sync/pull', false],
+      ['/drafts/compose', false],
+      ['/auth/refresh', false],
+    ]);
+  });
+
+  it('stays under what a browser takes, and sends the rest the plain way, each once', async () => {
+    await completeSignIn(`#code=${api.code}`);
+    const { seen, open, hold } = watch();
+    hold();
+    const words = (n: number) => ({ draftId: 'd1', body: 'x'.repeat(n) });
+    const all = [40_000, 20_000, 20_000, 1_000].map((n) => callApi('/drafts/approve', words(n)));
+    await vi.waitFor(() => expect(seen).toHaveLength(4));
+    expect(seen.map(([, k]) => k)).toEqual([false, true, false, true]);
+    open();
+    await Promise.all(all);
+    // the room is given back
+    await callApi('/drafts/approve', words(20_000));
+    expect(seen.map(([, k]) => k)).toEqual([false, true, false, true, true]);
+  });
+
+  it('a lost connection is never answered by asking again', async () => {
+    await completeSignIn(`#code=${api.code}`);
+    let n = 0;
+    setOrbitApiFetchForTests(async () => {
+      n++;
+      throw new TypeError('Failed to fetch');
+    });
+    expect(await callApi('/comments/act', { postId: 'p1', action: 'dm' } as never)).toMatchObject({
+      ok: false,
+      reason: 'network',
+    });
+    expect(n).toBe(1);
   });
 });
 
