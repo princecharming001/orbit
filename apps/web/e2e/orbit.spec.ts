@@ -1111,6 +1111,8 @@ for (const vp of [
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await loadDemo(page);
     const fits = async (label: string) => {
+      // the app itself, not the start screen it opens behind (on a slow machine the network is quiet before it draws)
+      await expect(page.locator('.orbit-splash')).toHaveCount(0, { timeout: 20_000 });
       await page.waitForLoadState('networkidle');
       const over = await page.evaluate(() => {
         const main = document.querySelector('main');
