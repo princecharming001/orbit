@@ -29,11 +29,10 @@ const markOf = (p: Person, now: Date): LinkedinProfileMark | undefined =>
 export async function setAsideEmptyProfiles(userId: string, now = new Date()): Promise<number> {
   if (isServerUser(userId)) return 0;
   if ((await db.settings.get(userId))?.hideEmptyProfiles === false) return 0;
-  const people = await db.people
-    .where('userId')
-    .equals(userId)
-    .filter((p) => !!p.linkedinMemberId && (!p.hiddenAt || p.hiddenReason === 'empty_profile'))
-    .toArray();
+  // read in one go and filtered here: a filter on the query walks the table a row at a time, seconds at 5,000 people
+  const people = (await db.people.where('userId').equals(userId).toArray()).filter(
+    (p) => !!p.linkedinMemberId && (!p.hiddenAt || p.hiddenReason === 'empty_profile'),
+  );
   const seen = people.map((p) => ({ p, mark: markOf(p, now) }));
   let dealtWith = new Set<string>();
   if (seen.some((x) => x.mark)) {
