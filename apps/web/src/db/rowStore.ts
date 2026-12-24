@@ -182,8 +182,14 @@ export class RowStore<T extends Row> {
           for (const id of this.rowListeners.keys()) this.want(id);
           continue;
         }
-        await this.readAll(who, gen);
-        continue;
+        const read = await this.readAll(who, gen).then(
+          () => true,
+          () => false,
+        );
+        if (read || gen !== this.generation) continue;
+        // the database went away under it: still owed, for the next write or the next ask
+        this.reload = true;
+        return;
       }
       // before the whole table is here, only the rows somebody holds matter
       const ids = [...this.dirty].filter(
@@ -193,7 +199,10 @@ export class RowStore<T extends Row> {
       if (!ids.length) continue;
       const got = await Dexie.ignoreTransaction(() => this.table().bulkGet(ids)).catch(() => undefined);
       if (gen !== this.generation) continue;
-      if (!got) return;
+      if (!got) {
+        for (const id of ids) this.dirty.add(id);
+        return;
+      }
       this.apply(ids, got);
     }
   }
@@ -408,7 +417,7 @@ export class RowStore<T extends Row> {
       if (this.dirty.size || this.reload || this.flushing) await this.flush();
       if (this.full === userId && !this.dirty.size && !this.reload) break;
     }
-    if (untold || this.full !== userId) {
+    if (untold || this.full !== userId || this.dirty.size || this.reload) {
       // the database went away and came back in between, or is being built: a plain read answers
       const f = this.opts.userField;
       const t = this.table();

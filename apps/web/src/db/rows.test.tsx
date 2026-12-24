@@ -217,4 +217,24 @@ describe('one row at a time', () => {
     expect(plaid.result.current?.byId?.logoUrl).toBe('https://example.com/p.png');
     expect(stripeDraws).toBe(before);
   });
+
+  it('a database closed while a change is taken in is no loose error, and the change is not forgotten', async () => {
+    const loose: unknown[] = [];
+    const onLoose = (e: unknown) => loose.push(e);
+    process.on('unhandledRejection', onLoose);
+    const everyone = Array.from({ length: 300 }, (_, i) => person(`p${i}`));
+    await db.people.bulkPut(everyone);
+    const list = renderHook(() => usePeople('u1'));
+    await waitFor(() => expect(list.result.current?.list).toHaveLength(300));
+    // so many at once that the whole table is read again
+    await db.people.bulkPut(everyone.map((p) => ({ ...p, displayName: 'New' })));
+    db.close();
+    await idle();
+    await idle();
+    process.off('unhandledRejection', onLoose);
+    expect(loose).toEqual([]);
+    await db.open();
+    await waitFor(() => expect(list.result.current?.list.every((p) => p.displayName === 'New')).toBe(true));
+    expect((await peopleNow('u1')).list.every((p) => p.displayName === 'New')).toBe(true);
+  });
 });
