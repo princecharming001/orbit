@@ -11,7 +11,7 @@ import { isAccountMode, isSignedIn, loadSession } from './integrations/orbitApi'
 import { loadPrefs } from './integrations/prefs';
 import { isKept, keepFiles } from './keepFiles';
 import { afterOpen, holdOpen } from './lib/afterOpen';
-import { loadApp, loadLanding } from './pages/lazyPages';
+import { loadApp, loadLanding, preloadPage } from './pages/lazyPages';
 import { watchForNewVersion } from './staleTab';
 import { readOpening } from './state/session';
 import './styles/index.css';
@@ -72,6 +72,23 @@ async function chatEngine(): Promise<ChatEngine | undefined> {
   return createFakeChatEngine({ mode: fake.mode });
 }
 
+// Whether someone was signed in here when Orbit last opened. Only a guess about what to download first: who it is comes
+// from the database.
+const OPENED_APP = 'orbit:app';
+function openedApp(): boolean {
+  try {
+    return localStorage.getItem(OPENED_APP) === '1';
+  } catch {
+    return false;
+  }
+}
+function rememberApp(is: boolean): void {
+  try {
+    if (is) localStorage.setItem(OPENED_APP, '1');
+    else localStorage.removeItem(OPENED_APP);
+  } catch {}
+}
+
 /**
  * What this visit draws first, downloaded while the page starts and waited for before it is drawn, so the start-up
  * splash gives way to the screen itself and not to a spinner first. A student who is already signed in opens straight
@@ -91,10 +108,21 @@ function firstScreen(who: Promise<string | undefined>): Promise<unknown> {
       .then(async (userId) => (userId && (await isKept('AppShellRoot')) ? loadApp() : undefined))
       .catch(() => undefined);
   if (/^\/(login|remove-me|auth|onboarding)(\/|$)/.test(path)) return Promise.resolve();
-  const landing = path === '/' || path === '/welcome' ? loadLanding() : undefined;
-  if (path === '/welcome') return landing!.catch(() => undefined);
+  if (path === '/welcome') return loadLanding().catch(() => undefined);
+  // opening the database takes longer than either download needs to begin: the one this browser needed last time is
+  // begun at once, and the other only if that turns out wrong
+  const app = openedApp() ? loadApp() : undefined;
+  // the page in the address too, beside the shell it opens in
+  if (app) preloadPage(path);
+  const landing = path === '/' && !app ? loadLanding() : undefined;
+  app?.catch(() => undefined);
+  landing?.catch(() => undefined);
   return who
-    .then((userId): Promise<unknown> | undefined => (userId ? loadApp() : landing))
+    .then((userId): Promise<unknown> | undefined => {
+      rememberApp(!!userId);
+      if (userId) return app ?? loadApp();
+      return path === '/' ? (landing ?? loadLanding()) : undefined;
+    })
     .catch(() => undefined);
 }
 
@@ -139,6 +167,8 @@ else {
         <App chatEngine={engine} />
       </React.StrictMode>,
     );
-    setTimeout(drawn, 0);
+    // two frames on, it is on screen; a tab opened behind another draws no frames, so there it is a moment
+    requestAnimationFrame(() => requestAnimationFrame(drawn));
+    setTimeout(drawn, 2000);
   });
 }
