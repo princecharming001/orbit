@@ -230,19 +230,20 @@ describe('people found in a search, in the people card look', () => {
 
   it('shows the email and how sure Orbit is, counts them, and says what the search assumed', async () => {
     await render(env);
-    const rows = $$('[data-testid="found-person"]');
+    const rows = $$('[data-testid="find-result"]');
     expect(rows).toHaveLength(3);
     const card = $('[data-testid="result-list"]')!;
     expect(card.textContent).toContain('3 people');
     // the title alone says what the card is: how many of them the student already knows (here one), no count lines
     // under it; a list of only strangers says "outside your network" instead
-    expect(card.textContent).toContain('3 people: 1 you know');
+    expect(card.textContent).toContain('1 you know');
     expect(card.textContent).not.toContain('2 emails, 1 verified');
     expect(card.textContent).not.toContain('No place was named');
-    expect(rows[0]!.querySelector('[data-testid="email-sureness"]')?.textContent).toBe('Verified');
-    expect(rows[1]!.querySelector('[data-testid="email-sureness"]')?.textContent).toBe('Unconfirmed');
+    const mail = (row: Element) => row.querySelector('[data-testid^="find-email"]')?.getAttribute('title');
+    expect(mail(rows[0]!)).toMatch(/\(verified\)$/);
+    expect(mail(rows[1]!)).toBe('Write to ajay@pear.vc (unconfirmed)');
     // something that is not an address is never shown as one
-    expect(rows[2]!.querySelector('[data-testid="person-email"]')).toBeNull();
+    expect(rows[2]!.querySelector('[data-testid="find-email"]')).toBeNull();
     // someone known opens the warm path; a stranger opens the page they were found on
     expect(rows[2]!.querySelector('a[href="/map?reach=p7"]')).not.toBeNull();
     expect(rows[0]!.querySelector('a[href="https://pear.vc/team"]')?.getAttribute('target')).toBe('_blank');
@@ -251,7 +252,7 @@ describe('people found in a search, in the people card look', () => {
   it('picked people are added with their ids, then routes, People or a draft', async () => {
     await render(env);
     expect($('[data-testid="next-steps"]')).not.toBeNull();
-    const boxes = $$('[data-testid="pick-person"]');
+    const boxes = $$('[data-testid="find-pick"]');
     expect(boxes).toHaveLength(3);
     await click(boxes[0]!);
     await click(boxes[2]!);

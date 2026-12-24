@@ -1,9 +1,10 @@
 import type { User } from '@orbit/core';
-import { ListFilter, Search, SearchX, SlidersHorizontal, Square } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { Download, ListFilter, Search, SearchX, SlidersHorizontal, Square } from 'lucide-react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { db } from '../../db/schema';
 import type { ConnectResult } from '../../engine/connectRequest';
+import { sendConnectRequestSoon } from '../../engine/connectRequest';
 import { hidePerson, unhidePerson } from '../../engine/people';
 import {
   type CriterionForm,
@@ -37,6 +38,7 @@ import {
   useEscapeClears,
   writeEmailTo,
 } from '../search/actOnPicked';
+import { CompactResults } from '../search/CompactResults';
 import { CriteriaDialog } from '../search/CriteriaDialog';
 import { FiltersDialog } from '../search/FiltersDialog';
 import { ResultsTable, type RowAction } from '../search/ResultsTable';
@@ -145,6 +147,8 @@ export function FindPeople({
   storeKey,
   seed,
   embedded,
+  heading,
+  aside,
   ask: linkedAsk,
 }: {
   userId: string;
@@ -154,6 +158,9 @@ export function FindPeople({
   seed?: FindSeed;
   /** inside a chat card: the sentence was said in the chat, so there is no search box, only the table and its tools */
   embedded?: boolean;
+  /** in a chat card: what was asked, as the card's title, and the link beside the tools */
+  heading?: string;
+  aside?: ReactNode;
   /**
    * a sentence a link brought ("Find Berkeley math majors" on the Map): it goes in the box and runs once, unless the
    * table already shows that search
@@ -350,7 +357,41 @@ export function FindPeople({
 
   /** A press of the button on a row: one at a time per row, however fast the clicks come. */
   const acting = useRef(new Set<string>());
+  /**
+   * Connect in a chat card is one press: a request with no note and nothing to follow it, so nothing the student has
+   * not seen is ever sent. The row ticks at once; a refusal puts the button back and says why.
+   */
+  const quickConnect = (row: ResultRow) => {
+    if (!user) return;
+    const personId = now().added[row.key] ?? row.personId;
+    const who = personId
+      ? { personId }
+      : {
+          recommendationId: row.recommendationId!,
+          name: row.name,
+          title: row.title,
+          company: row.company,
+          headline: row.headline,
+          linkedinUrl: row.linkedinUrl,
+        };
+    const first = row.name.split(/\s+/)[0] || row.name;
+    const shown = sendConnectRequestSoon(
+      user as User,
+      who,
+      { note: '', followUp: '' },
+      { first, outOfNotes: false },
+      (r) => {
+        sendingAs(row.key, false);
+        if (r.ok) return savedRow(row, r.personId, true);
+        if (r.personId && !personId) savedRow(row, r.personId, false);
+        toast.push({ text: `The request to ${first} did not go. ${r.error}`, tone: 'bad', ttl: 12000 });
+      },
+    );
+    if (shown) sendingAs(row.key, true);
+  };
+
   const act = async (row: ResultRow, action: RowAction, at?: HTMLElement) => {
+    if (action === 'connect' && embedded) return quickConnect(row);
     if (action === 'connect') {
       if (row.recommendationId) setComposing((c) => (c?.row.key === row.key ? c : { row, at }));
       return;
@@ -477,7 +518,8 @@ export function FindPeople({
   // Connect is offered only when Orbit can send a request from the student's own LinkedIn; until that is known,
   // and whenever it cannot, the button is Save
   const [canConnect, setCanConnect] = useState(false);
-  const hasNew = rows.some((r) => r.recommendationId);
+  // in a chat card someone the student already has can be connected with too
+  const hasNew = rows.some((r) => r.recommendationId || (embedded && r.linkedinUrl));
   useEffect(() => {
     if (!hasNew) return;
     let live = true;
@@ -652,7 +694,7 @@ export function FindPeople({
 
   return (
     <div data-testid="find-people">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className={cx('flex flex-wrap items-center gap-y-2', heading ? 'gap-x-1' : 'gap-x-3')}>
         <form
           onSubmit={submit}
           className={cx(
@@ -694,35 +736,44 @@ export function FindPeople({
             </Button>
           )}
         </form>
+        {heading && (
+          <span className="min-w-0 truncate text-[15px] font-semibold first-letter:uppercase" title={heading}>
+            {heading}
+          </span>
+        )}
         {form && (
-          <div className="flex items-center gap-1" data-testid="find-tools">
+          <div className={heading ? 'contents' : 'flex items-center gap-1'} data-testid="find-tools">
             <button
               type="button"
-              className={toolButton}
+              className={cx(toolButton, heading && 'order-3 !h-auto !px-0 ml-auto text-ink-3')}
               onClick={() => setDialog('filters')}
               disabled={busy}
               title="Edit filters"
               aria-label={`Edit filters, ${nFilters} set`}
               data-testid="find-filters"
             >
-              <SlidersHorizontal size={16} />
-              <span className="min-w-5 rounded-full bg-canvas-2 px-1.5 text-center text-[12px] tabular-nums text-ink">
-                {nFilters}
-              </span>
+              <SlidersHorizontal size={heading ? 13 : 16} />
+              {(!heading || nFilters > 0) && (
+                <span className="min-w-5 rounded-full bg-canvas-2 px-1.5 text-center text-[12px] tabular-nums text-ink">
+                  {nFilters}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              className={toolButton}
+              className={cx(toolButton, heading && 'order-4 !h-auto !px-0 ml-1 text-ink-3')}
               onClick={() => setDialog('criteria')}
               disabled={busy}
               title="Edit criteria"
               aria-label={`Edit criteria, ${form.criteria.length} set`}
               data-testid="find-criteria"
             >
-              <ListFilter size={16} />
-              <span className="min-w-5 rounded-full bg-canvas-2 px-1.5 text-center text-[12px] tabular-nums text-ink">
-                {form.criteria.length}
-              </span>
+              <ListFilter size={heading ? 13 : 16} />
+              {(!heading || form.criteria.length > 0) && (
+                <span className="min-w-5 rounded-full bg-canvas-2 px-1.5 text-center text-[12px] tabular-nums text-ink">
+                  {form.criteria.length}
+                </span>
+              )}
             </button>
             {busy && rows.length > 0 ? (
               // a search over rows already here says so where the count is, so the table does not move down
@@ -736,7 +787,11 @@ export function FindPeople({
               </span>
             ) : null}
             {result && !(busy && rows.length > 0) && (
-              <span className="ml-2 text-[14px] text-ink-3" data-testid="find-count" aria-live="polite">
+              <span
+                className={cx('text-ink-3', heading ? 'order-1 ml-1 text-[13px]' : 'ml-2 text-[14px]')}
+                data-testid="find-count"
+                aria-live="polite"
+              >
                 {/* a card in the chat lists the first rows only: the header says how many there are in all
                     ("40 of 60 matches") */}
                 {total > rows.length
@@ -746,8 +801,9 @@ export function FindPeople({
             )}
           </div>
         )}
-        <div className="ml-auto flex items-center gap-2">
-          <ActOnPicked count={pickedAll.length} menu={menu} testId="find-act" />
+        {aside && <span className="order-5 ml-2 flex">{aside}</span>}
+        <div className={cx('flex items-center gap-2', heading ? 'hidden' : 'ml-auto')}>
+          {!embedded && <ActOnPicked count={pickedAll.length} menu={menu} testId="find-act" />}
         </div>
       </div>
 
@@ -798,30 +854,53 @@ export function FindPeople({
       ) : null}
       {rows.length > 0 ? (
         // while a search runs the rows already here stay, a little dimmed, and a comet crosses the table's top edge
-        <div className={cx('relative mt-4', busy && '[&>div]:opacity-70')}>
+        <div className={cx('relative', heading ? 'mt-3' : 'mt-4', busy && '[&>div]:opacity-70')}>
           {busy && <CometEdge testId="find-comet-edge" />}
-          <ResultsTable
-            rows={rows}
-            criteria={form?.criteria ?? []}
-            unchecked={result?.unchecked}
-            picked={picked}
-            onPick={pick}
-            onPickAll={(on) => {
-              setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
-              anchor.current = undefined;
-            }}
-            added={added}
-            adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
-            onAdd={(row, action, at) => void act(row, action, at)}
-            canConnect={canConnect}
-            requested={requested}
-            sending={sending}
-            notes={notes}
-            waiting={waiting}
-            finding={finding}
-            onEmail={(row) => void email(row)}
-            compact={embedded}
-          />
+          {embedded ? (
+            <CompactResults
+              rows={rows}
+              criteria={form?.criteria ?? []}
+              unchecked={result?.unchecked}
+              picked={picked}
+              onPick={pick}
+              onPickAll={(on) => {
+                setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
+                anchor.current = undefined;
+              }}
+              added={added}
+              adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
+              onAdd={(row, action, at) => void act(row, action, at)}
+              canConnect={canConnect}
+              requested={requested}
+              sending={sending}
+              notes={notes}
+              waiting={waiting}
+              finding={finding}
+              onEmail={(row) => void email(row)}
+            />
+          ) : (
+            <ResultsTable
+              rows={rows}
+              criteria={form?.criteria ?? []}
+              unchecked={result?.unchecked}
+              picked={picked}
+              onPick={pick}
+              onPickAll={(on) => {
+                setPicked(on ? new Set(rows.map((r) => r.key)) : new Set());
+                anchor.current = undefined;
+              }}
+              added={added}
+              adding={saving.size ? new Set([...saving, ...(adding ? [adding] : [])]) : adding}
+              onAdd={(row, action, at) => void act(row, action, at)}
+              canConnect={canConnect}
+              requested={requested}
+              sending={sending}
+              notes={notes}
+              waiting={waiting}
+              finding={finding}
+              onEmail={(row) => void email(row)}
+            />
+          )}
           {composing?.row.recommendationId && (
             <ConnectComposer
               key={composing.row.key}
@@ -842,6 +921,35 @@ export function FindPeople({
               onDone={() => sendingAs(composing.row.key, false)}
             />
           )}
+        </div>
+      ) : null}
+      {embedded && pickedAll.length > 0 ? (
+        // it stays in view while the list is longer than the window: picks made at the top are acted on there
+        <div
+          className="sticky bottom-[var(--composer-room,12px)] z-10 mt-3 flex flex-wrap items-center gap-2 rounded-[10px] bg-canvas-2 px-3 py-2"
+          data-testid="find-bar"
+        >
+          <span className="mr-auto text-[13px] font-medium">{pickedAll.length} picked</span>
+          {menu.map((m, i) => {
+            const file = m.label.startsWith('Export');
+            return (
+              <Button
+                key={m.label}
+                size="sm"
+                variant={i === 0 ? 'primary' : file ? 'ghost' : 'secondary'}
+                onClick={m.onSelect}
+                disabled={m.disabled}
+                // how many of the picked it takes is said on hover, so the bar keeps to one line
+                title={
+                  [file ? m.label : undefined, m.detail, m.title].filter(Boolean).join('. ') || undefined
+                }
+                aria-label={file ? m.label : undefined}
+                data-testid={m.testId}
+              >
+                {file ? <Download size={14} aria-hidden /> : m.label}
+              </Button>
+            );
+          })}
         </div>
       ) : null}
       {more && !busy ? (

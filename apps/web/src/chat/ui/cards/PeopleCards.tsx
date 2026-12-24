@@ -3,32 +3,30 @@
  * outside the network (find_people, on the web or LinkedIn) with their email and how sure Orbit is of it, and
  * people the student already has (search_people and the like).
  */
-import type { Person } from '@orbit/core';
+import type { Person, User } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { Loader2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { carryFindPeople, FindPeople, type FindSeed } from '../../../components/account/FindPeople';
 import { PersonCompanyLogo } from '../../../components/CompanyLogo';
+import { writeEmailTo } from '../../../components/search/actOnPicked';
+import { CompactResults } from '../../../components/search/CompactResults';
+import { db } from '../../../db/schema';
+import { sendConnectRequestSoon } from '../../../engine/connectRequest';
+import type { ResultRow } from '../../../engine/peopleSearch';
 import { lastTouch } from '../../../engine/search';
 import { allOf } from '../../../engine/slightly';
+import { addSourced, canConnectOnLinkedIn } from '../../../engine/sourcing';
 import { sharedByAll, taglineOf } from '../../../engine/tagline';
 import { useSession } from '../../../state/session';
-import { Avatar, cx, PickCircle } from '../../../ui';
+import { Avatar, cx, PickCircle, useToast } from '../../../ui';
+import { usePanel } from '../../panel/PanelProvider';
 import type { ResultEnvelope } from '../../types';
 import type { ToolBlock } from '../threadStore';
 import { addPicked, type Picked, routesToEach, writeTo, writeToEach } from './next';
-import { type NextStep, OpenInApp } from './parts';
-import {
-  BatchTag,
-  Dot,
-  EmailLine,
-  NameTag,
-  PeopleFooter,
-  PeopleShell,
-  PersonLine,
-  splitBatch,
-  usePickSet,
-  useRowFold,
-} from './people';
+import { GlassCard, type NextStep, OpenInApp } from './parts';
+import { PeopleFooter, PeopleShell, usePickSet, useRowFold } from './people';
 import { type ListRow, readPeople } from './shapes';
 import { useStepGo } from './stepGo';
 import { cardSteps } from './steps';
@@ -45,17 +43,6 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** Every row of a list card is a person found in a search: draw it as people, not as a plain list. */
 export const isPeopleList = (items: ListRow[]) => items.length > 0 && items.every((it) => !!it.person);
-
-/** The role line: words, with a YC batch as its own tag. */
-function Role({ text }: { text?: string }) {
-  const { text: words, batch } = splitBatch(text);
-  return (
-    <>
-      {batch && <BatchTag batch={batch} />}
-      {words && <span className="truncate">{words}</span>}
-    </>
-  );
-}
 
 /**
  * People the chat found, as the table Discover's Find people draws: the same component over the same search, so the
@@ -75,29 +62,33 @@ export function FoundTableCard({
   if (!userId) return null;
   const key = `chat-find:${block.toolUseId}`;
   return (
-    <div
-      className="rounded-[14px] border border-line bg-canvas p-3 @container"
-      data-testid="result-people-table"
-    >
-      <div className="mb-1 flex items-center justify-between gap-3 px-1">
-        <span className="min-w-0 truncate text-[13px] text-ink-3" title={table.query}>
-          {table.query}
-        </span>
-        {/* the search goes with the student: Discover shows this table, picks and all, not an empty box. It is
-            carried when the press starts: the chat column catches the click itself on its way down (to open the
-            page in the side panel) and stops it there, so a click handler here never ran and Discover opened empty */}
-        <span
-          onPointerDownCapture={() => carryFindPeople(key, userId, table)}
-          onKeyDownCapture={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') carryFindPeople(key, userId, table);
-          }}
-          onClickCapture={() => carryFindPeople(key, userId, table)}
-        >
-          <OpenInApp href={env.href ?? '/discover?tab=find'} label="Discover" className="shrink-0 -mr-1.5" />
-        </span>
-      </div>
-      <FindPeople userId={userId} storeKey={key} seed={table} embedded />
-    </div>
+    <GlassCard kind="people-table" className="@container">
+      <FindPeople
+        userId={userId}
+        storeKey={key}
+        seed={table}
+        embedded
+        heading={table.query}
+        aside={
+          // the search goes with the student: Discover shows this table, picks and all, not an empty box. It is
+          // carried when the press starts: the chat column catches the click itself on its way down (to open the
+          // page in the side panel) and stops it there, so a click handler here never ran and Discover opened empty
+          <span
+            onPointerDownCapture={() => carryFindPeople(key, userId, table)}
+            onKeyDownCapture={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') carryFindPeople(key, userId, table);
+            }}
+            onClickCapture={() => carryFindPeople(key, userId, table)}
+          >
+            <OpenInApp
+              href={env.href ?? '/discover?tab=find'}
+              label="Discover"
+              className="shrink-0 !h-auto !px-0 !text-[12.5px]"
+            />
+          </span>
+        }
+      />
+    </GlassCard>
   );
 }
 
@@ -117,102 +108,166 @@ export function FoundPeopleCard({
 }) {
   const picked = usePickSet();
   const fold = useRowFold(items);
+  const { user } = useSession();
+  const toast = useToast();
+  const panel = usePanel();
   const pickable = items.filter((it) => !!it.id);
-  const canPick = pickable.length > 1;
-  const whyShared = sharedByAll(items.map((it) => it.person?.why));
   const chosen = pickable.filter((it) => picked.has(it.id!));
   // someone found in a search goes by name alone; the id finds them for add_sourced
-  const rows: Picked[] = chosen.map((it) =>
+  const chosenRows: Picked[] = chosen.map((it) =>
     it.known ? { name: it.person!.name, id: it.known } : { name: it.person!.name, rec: it.id },
   );
-  const pickedSteps = [addPicked(rows, 'routes'), addPicked(rows), addPicked(rows, 'drafts')].filter(
-    (s): s is NextStep => !!s,
-  );
+  const pickedSteps = [
+    addPicked(chosenRows, 'routes'),
+    addPicked(chosenRows),
+    addPicked(chosenRows, 'drafts'),
+  ].filter((s): s is NextStep => !!s);
+  // how close the student is to the ones they already have: the bars on their row
+  const knownIds = items.flatMap((it) => (it.known ? [it.known] : []));
+  const held = useLiveQuery(async () => {
+    const people = await db.people.bulkGet(knownIds);
+    return new Map(people.flatMap((p) => (p ? [[p.id, p] as const] : [])));
+  }, [knownIds.join(',')]);
+  const [canConnect, setCanConnect] = useState(false);
+  const userId = user?.id;
+  useEffect(() => {
+    if (!userId) return;
+    let live = true;
+    void canConnectOnLinkedIn({ id: userId })
+      .catch(() => false)
+      .then((ok) => live && setCanConnect(ok));
+    return () => {
+      live = false;
+    };
+  }, [userId]);
+  const [added, setAdded] = useState<Record<string, string>>({});
+  const [requested, setRequested] = useState<Record<string, boolean>>({});
+  const [sending, setSending] = useState<ReadonlySet<string>>(() => new Set());
+  // a reason every row gives tells none of them apart
+  const whyAll = sharedByAll(items.filter((it) => !it.known).map((it) => it.person!.why));
+  const keyOf = (it: ListRow, i: number) => it.id ?? it.known ?? `${it.person!.name}-${i}`;
+  const rows: ResultRow[] = fold.shown.map((it, i) => {
+    const p = it.person!;
+    const mine = it.known ? held?.get(it.known) : undefined;
+    const score = mine ? closenessOf(mine) : 0;
+    const level = score >= 75 ? 4 : score >= 55 ? 3 : score >= 35 ? 2 : score > 0 ? 1 : 0;
+    return {
+      key: keyOf(it, i),
+      personId: it.known,
+      recommendationId: it.known ? undefined : it.id,
+      name: p.name,
+      photoUrl: p.photo ?? mine?.photoUrl,
+      linkedinUrl: p.linkedinUrl ?? mine?.linkedinUrl,
+      title: p.role,
+      email: p.email ?? mine?.primaryEmail,
+      emailConfidence: p.emailConfidence,
+      url: p.url,
+      evidence: p.why,
+      match: 0,
+      checks: [],
+      path: it.known
+        ? { kind: 'direct', label: 'You know them', level }
+        : p.why && !whyAll
+          ? { kind: 'shared', label: p.why, level: 0 }
+          : undefined,
+    };
+  });
+  const mark = (key: string, on: boolean) =>
+    setSending((s) => {
+      const next = new Set(s);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const save = async (row: ResultRow): Promise<string | undefined> => {
+    const known = added[row.key] ?? row.personId;
+    if (known || !user || !row.recommendationId) return known;
+    const r = await addSourced({ id: user.id }, [row.recommendationId]);
+    if (!r.ok) {
+      toast.push({ text: r.message, tone: 'bad' });
+      return undefined;
+    }
+    const id = r.people[0]?.id;
+    if (id) setAdded((a) => ({ ...a, [row.key]: id }));
+    return id;
+  };
+  /** one press: a request with no note and nothing to follow it, so nothing unseen is ever sent */
+  const connect = (row: ResultRow) => {
+    if (!user) return;
+    const personId = added[row.key] ?? row.personId;
+    const who = personId
+      ? { personId }
+      : {
+          recommendationId: row.recommendationId!,
+          name: row.name,
+          title: row.title,
+          linkedinUrl: row.linkedinUrl,
+        };
+    const first = row.name.split(/\s+/)[0] || row.name;
+    const shown = sendConnectRequestSoon(
+      user as User,
+      who,
+      { note: '', followUp: '' },
+      { first, outOfNotes: false },
+      (r) => {
+        mark(row.key, false);
+        if (r.personId && !personId) setAdded((a) => ({ ...a, [row.key]: r.personId! }));
+        if (r.ok) setRequested((q) => ({ ...q, [row.key]: true }));
+        else toast.push({ text: `The request to ${first} did not go. ${r.error}`, tone: 'bad', ttl: 12000 });
+      },
+    );
+    if (shown) mark(row.key, true);
+  };
+  const email = async (row: ResultRow) => {
+    if (!user) return;
+    const personId = await save(row);
+    if (!personId) return;
+    const draft = await writeEmailTo(user as User, personId, row.name, toast);
+    if (draft) panel?.open(`/inbox?draft=${encodeURIComponent(draft)}`, { focus: true });
+  };
+  const shownPicked = new Set(rows.filter((r) => picked.has(r.key)).map((r) => r.key));
   return (
-    <PeopleShell
-      testId="result-list"
-      // one line that tells this card from the network's own: who they are, nothing more
-      title={
-        <>
-          {plural(items.length, 'person', 'people')}
-          <span className="font-normal text-ink-3">
-            {items.some((it) => it.known)
-              ? `: ${items.filter((it) => it.known).length} you know`
-              : ': outside your network'}
-          </span>
-        </>
-      }
-      aside={<OpenInApp href={env.href} className="shrink-0 -mr-1.5" />}
-    >
-      <ul className="px-1.5 pb-1.5" data-testid="list-rows">
-        {fold.shown.map((it, i) => {
-          const p = it.person!;
-          // a reason every row gives ("Invests in climate companies") is the ask again, not a reason: left off
-          const why = whyShared ? undefined : p.why;
-          const close = (p.tier ?? 9) <= 2 || !!it.known;
-          const to = it.known ? `/map?reach=${encodeURIComponent(it.known)}` : undefined;
-          const out = to ? undefined : (p.url ?? p.linkedinUrl);
-          const outLabel = p.url ? 'Open page' : 'LinkedIn';
-          return (
-            <li key={it.id ?? i} className="list-none">
-              <PersonLine
-                name={p.name}
-                avatar={{ id: it.id ?? `${p.name}-${i}`, src: p.photo }}
-                linkedinUrl={p.linkedinUrl}
-                tag={it.chip && <NameTag tone={close ? 'good' : 'quiet'}>{it.chip}</NameTag>}
-                line={<Role text={p.role} />}
-                extra={
-                  p.email ? (
-                    <>
-                      <EmailLine email={p.email} sureness={p.emailConfidence} />
-                      {why && (
-                        <span className="hidden min-w-0 items-center @md:inline-flex">
-                          <Dot />
-                          <span className="truncate">{why}</span>
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    why && <span className="truncate">{why}</span>
-                  )
-                }
-                to={to}
-                profileTo={it.known ? `/people/${it.known}` : undefined}
-                href={out}
-                goLabel={to ? 'Warm path' : out ? outLabel : undefined}
-                linkLabel={
-                  to
-                    ? `Warm path to ${p.name}`
-                    : p.url
-                      ? `The page ${p.name} was found on`
-                      : `${p.name} on LinkedIn`
-                }
-                pick={
-                  canPick && it.id
-                    ? {
-                        picking: picked.size > 0,
-                        picked: picked.has(it.id),
-                        onPick: (on) => picked.set(it.id!, on),
-                      }
-                    : undefined
-                }
-                testId="found-person"
-                data={{ sureness: p.email ? (p.emailConfidence ?? 'page') : undefined }}
-              />
-            </li>
-          );
-        })}
-      </ul>
-      <PeopleFooter
-        fold={fold}
-        total={items.length}
-        picked={chosen.length}
-        onClear={picked.clear}
-        pickedSteps={pickedSteps}
-        steps={cardSteps(block.toolName, env)}
-        send={actions.send}
-      />
-    </PeopleShell>
+    <GlassCard kind="list" className="@container">
+      {/* one line that tells this card from the network's own: who they are, nothing more */}
+      <div className="flex items-center gap-2 mb-3">
+        <span className="text-[15px] font-semibold">{plural(items.length, 'person', 'people')}</span>
+        <span className="min-w-0 truncate text-[13px] text-ink-3">
+          {items.some((it) => it.known)
+            ? `${items.filter((it) => it.known).length} you know`
+            : 'outside your network'}
+        </span>
+        <OpenInApp href={env.href} className="ml-auto shrink-0 !h-auto !px-0 !text-[12.5px]" />
+      </div>
+      <div data-testid="list-rows">
+        <CompactResults
+          noMatch
+          rows={rows}
+          criteria={[]}
+          picked={shownPicked}
+          onPick={(key, on) => picked.set(key, on)}
+          onPickAll={(on) => {
+            for (const it of pickable) picked.set(it.id!, on);
+          }}
+          added={added}
+          onAdd={(row, action) => (action === 'connect' ? connect(row) : void save(row))}
+          canConnect={canConnect}
+          requested={requested}
+          sending={sending}
+          onEmail={(row) => void email(row)}
+        />
+      </div>
+      <div className="-mx-2 -mb-2">
+        <PeopleFooter
+          fold={fold}
+          total={items.length}
+          picked={chosen.length}
+          onClear={picked.clear}
+          pickedSteps={pickedSteps}
+          steps={cardSteps(block.toolName, env)}
+          send={actions.send}
+        />
+      </div>
+    </GlassCard>
   );
 }
 

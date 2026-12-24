@@ -342,7 +342,15 @@ export function ChatHome() {
       >
         <div
           className="@container max-w-[760px] mx-auto pt-2 pb-44"
-          style={dockHeight ? { paddingBottom: threadEndRoom(dockHeight) } : undefined}
+          // --composer-room: how far up the message box reaches, for a bar in a card that has to stay above it
+          style={
+            dockHeight
+              ? ({
+                  paddingBottom: threadEndRoom(dockHeight),
+                  '--composer-room': `${Math.ceil(dockHeight) + 28}px`,
+                } as CSSProperties)
+              : undefined
+          }
           data-testid="thread-column"
         >
           <Thread

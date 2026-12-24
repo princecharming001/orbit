@@ -18,8 +18,10 @@ import type { CardActions } from './ResultCard';
 
 /** A row of the card: a draft, by its id, or something else of the day with what it opens to. */
 export interface QueueItem {
-  /** the draft's id, or the card's */
+  /** the row's own id, which stays put: the draft's, the card's, or the person's */
   id: string;
+  /** the draft it opens as, when that is not its id */
+  draftId?: string;
   testId?: string;
   /** a draft filed under another card's heading (a chat's draft sits with its chat's stage) */
   group?: string;
@@ -86,51 +88,64 @@ export function DraftQueue({
   /** the headings, in order, when they are not the drafts' own */
   groups?: string[];
 }) {
-  const key = items.map((x) => `${x.id}:${x.other?.personId ?? (x.other ? '' : 'draft')}`).join(',');
+  const draftOf = (x: QueueItem) => (x.other ? undefined : (x.draftId ?? x.id));
+  const key = items.map((x) => `${draftOf(x) ?? ''}:${x.other?.personId ?? ''}`).join(',');
+  // kept by the draft and the person, not by position: while a changed list is read, the rows already here stay
   const records = useLiveQuery(async () => {
-    const drafts = await db.outbound.bulkGet(items.map((x) => (x.other ? '' : x.id)));
+    const drafts = await db.outbound.bulkGet(items.map((x) => draftOf(x) ?? ''));
     const people = await db.people.bulkGet(
       items.map((x, i) => x.other?.personId ?? drafts[i]?.personId ?? ''),
     );
-    return { key, drafts, people };
+    return {
+      drafts: new Map(drafts.flatMap((d) => (d ? [[d.id, d] as const] : []))),
+      people: new Map(people.flatMap((p) => (p ? [[p.id, p] as const] : []))),
+      // asked for and not there: a draft taken off this browser
+      asked: new Set(items.flatMap((x) => draftOf(x) ?? [])),
+    };
   }, [key]);
   const [openId, setOpenId] = useState<string>();
-  // read for an earlier set of rows: wait for this one, rather than pair a row with another's person
-  const fresh = records?.key === key ? records : undefined;
-  const rows = fresh
-    ? items.flatMap((item, i): Row[] => {
-        const person = fresh.people[i] ?? item.other?.person;
-        if (item.other) {
-          const { personId, group, name } = item.other;
-          return [
-            { item, id: item.id, personId, person, group, name: person?.displayName ?? name ?? 'Someone' },
-          ];
-        }
-        const draft = fresh.drafts[i];
-        // one the student removed leaves the list, and one brought back returns
-        if (!draft || draft.status === 'cancelled') return [];
-        return [
-          {
-            item,
-            id: item.id,
-            personId: draft.personId,
-            person,
-            draft,
-            group: item.group ?? groupOf(draft.kind),
-            name: person?.displayName ?? draft.toEmail ?? 'Someone',
-          },
-        ];
-      })
-    : undefined;
+  // a draft not read yet: its place is held, so the card is its full height from the first frame
+  let unread = 0;
+  const rows = items.flatMap((item): Row[] => {
+    if (item.other) {
+      const { personId, group, name } = item.other;
+      const person = (personId && records?.people.get(personId)) || item.other.person;
+      return [{ item, id: item.id, personId, person, group, name: person?.displayName ?? name ?? 'Someone' }];
+    }
+    const draftId = draftOf(item)!;
+    const draft = records?.drafts.get(draftId);
+    if (!draft) {
+      if (!records?.asked.has(draftId)) unread++;
+      return [];
+    }
+    // one the student removed leaves the list, and one brought back returns
+    if (draft.status === 'cancelled') return [];
+    const person = records?.people.get(draft.personId);
+    return [
+      {
+        item,
+        id: item.id,
+        personId: draft.personId,
+        person,
+        draft,
+        group: item.group ?? groupOf(draft.kind),
+        name: person?.displayName ?? draft.toEmail ?? 'Someone',
+      },
+    ];
+  });
   // the list and the face row share one order: group by group
-  const ordered = groups.flatMap((g) => (rows ?? []).filter((r) => r.group === g));
+  const ordered = groups.flatMap((g) => rows.filter((r) => r.group === g));
   const fold = useFold(ordered, SHOWN);
-  // the card is there at once, sized quietly, while this browser's rows are read
-  if (!rows)
+  const holding = Math.max(0, Math.min(unread, SHOWN - fold.shown.length));
+  const held = Array.from({ length: holding }, (_, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: blank places, all alike
+    <div key={i} className="h-[49px]" aria-busy="true" />
+  ));
+  if (!ordered.length && unread)
     return (
       <GlassCard kind={kind}>
         {aside && <div className="flex justify-end">{aside}</div>}
-        <div className="h-16" aria-busy="true" />
+        {held}
       </GlassCard>
     );
   if (!ordered.length)
@@ -191,6 +206,7 @@ export function DraftQueue({
               </section>
             );
           })}
+          {held}
           {fold.more}
         </>
       )}
