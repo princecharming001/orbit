@@ -1077,8 +1077,8 @@ function After({
             loading={isBusy('log')}
             onClick={() => {
               if (!user) return;
-              void run('log', `Writing your thank-you to ${person.firstName}…`, async () => {
-                const r = await moveChatGuarded(user, chat, 'completed', 'user:prep');
+              void run('log', 'Logging the chat…', async () => {
+                const r = await moveChatGuarded(user, chat, 'completed', 'user:prep', { later: true });
                 if (r.outcome === 'meeting_ahead')
                   toast.push({
                     text: 'Your chat is still ahead on your calendar. Log it once it has happened.',

@@ -671,10 +671,10 @@ export function InboxPage() {
                         disabled={replying.isBusy(c.id)}
                         aria-busy={replying.isBusy(c.id) || undefined}
                         onClick={() => {
-                          // the tab shows where the reply lands at once; the toast waits for Claude to write it
+                          // the tab shows where the reply lands at once, and the reply is written behind
                           setTab('pending');
-                          void replying.run(c.id, `Writing your reply to ${p.firstName}…`, async () => {
-                            await moveChat(user, c, 'replied', 'user:replied');
+                          void replying.run(c.id, `Moving ${p.firstName} to Replied…`, async () => {
+                            await moveChat(user, c, 'replied', 'user:replied', { later: true });
                             toast.push({
                               text: `Moved ${p.firstName} to Replied. Your reply to ${p.firstName} is now a draft here.`,
                               action: { label: 'Show it', onClick: () => nav(`/inbox?person=${p.id}`) },

@@ -585,7 +585,7 @@ export function PersonPage() {
     });
   const markDone = async (c: CoffeeChat) => {
     const from = c.stage;
-    if ((await moveChat(user, c, 'completed', 'user:select')) === 'applied')
+    if ((await moveChat(user, c, 'completed', 'user:select', { later: true })) === 'applied')
       saidMoved(c.id, from, 'completed');
   };
   /** Drop a draft the student started; `quiet` when nothing of theirs is in it, otherwise with an Undo. */
@@ -694,7 +694,7 @@ export function PersonPage() {
                       onChange={async (e) => {
                         const to = e.target.value as CoffeeChat['stage'];
                         // a chat still ahead is not done yet: ask before drafting a thank-you for it
-                        const r = await moveChatGuarded(user, chat, to, 'user:select');
+                        const r = await moveChatGuarded(user, chat, to, 'user:select', { later: true });
                         if (r.outcome === 'meeting_ahead') setEarly(r.meetingAt);
                         else if (r.outcome === 'applied') {
                           if (r.needsTime) setAsking(true);
