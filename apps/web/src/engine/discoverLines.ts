@@ -1,7 +1,8 @@
 /**
- * What a Discover card says about someone: up to three bullets of a few words each, never a sentence ("Berkeley alum",
- * "Ex-Roblox, Amazon", "6 messages since March", "49 mutuals"). Each is a fact about this one person, read from the
- * account or from their own LinkedIn headline; a detail that is not on record is left out, never filled in.
+ * What a Discover card says about someone: three bullets of a few words each, four when the first is how the two know
+ * each other, never a sentence ("6 messages since March", "Co-founded Tiny Robotics: sold 400 kits", "Ex-Roblox,
+ * Amazon"). Each is a fact about this one person, read from the account, from their LinkedIn profile
+ * (engine/profileLines) or from their headline; a detail that is not on record is left out, never filled in.
  *
  * A link that would fit thousands of people is no link: living in the same city is not said, nor working at the same
  * big company (core isSmallCompany). What is true of anyone the search turns up (a company on the list, a count of
@@ -9,11 +10,14 @@
  */
 import { looksLikeSchool, normalizeCompany, schoolShort, shortDay, type WhyReason } from '@orbit/core';
 import type { DiscoverCard } from './discoverFeed';
+import { profileLines } from './profileLines';
 import { realHow } from './realHow';
 
 const LINES_MAX = 3;
 /** A line longer than this is a sentence: it is left out rather than cut short. */
 const LINE_CHARS = 60;
+/** What they did somewhere, in their own words, takes two rows of a card at most (engine/profileLines). */
+const PROFILE_CHARS = 84;
 
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 const key = (s: string) =>
@@ -129,6 +133,12 @@ const GENERIC = new Set(
 const says = (t: string) =>
   (t.toLowerCase().match(/[a-z0-9]+/g) ?? []).some((w) => w.length > 1 && !GENERIC.has(w));
 
+/** A line that sells instead of telling, a web address, or a tool on its own. */
+const SLOGAN =
+  /^(?:building|making|turning|helping|disrupting|follow|we|i|my|your|monetize|grow|let'?s)\b|\S@\S|\.(?:com|ai|io|co|org)\b|^\S+$/i;
+/** A company's name without what follows it: "Aetos, Inc.". */
+const orgWords = (s?: string | null) => (s ?? '').split(/\s*[,(|]\s*/)[0] ?? '';
+
 /** "Zara Fischer, Priya Hassan +2": two names and how many more. */
 const names = (xs: string[], total = xs.length) => {
   const two = xs.slice(0, 2);
@@ -191,12 +201,14 @@ export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_
   const title = found ? card.role : card.person.currentTitle;
   const school = card.mySchool;
   const facts = headlineFacts(found ? card.entry.headline : card.person.headline, { company, title, school });
+  /** what their LinkedIn profile says, when Orbit has read it */
+  const own = card.profile && profileLines(card.profile, { company, title }, card.me);
   const lines: string[] = [];
   /** kept for the end: true of many people, said only to fill a card that has little else */
   const last: string[] = [];
-  const add = (t: string | undefined, to = lines) => {
+  const add = (t: string | undefined, to = lines, longest = LINE_CHARS) => {
     const s = t && clean(t).replace(/\.$/, '');
-    if (!s || s.length > LINE_CHARS || lines.includes(s) || last.includes(s)) return;
+    if (!s || s.length > longest || lines.includes(s) || last.includes(s)) return;
     if (/^Ex-/.test(s) && lines.some((l) => /^Ex-/.test(l))) return;
     to.push(s);
   };
@@ -213,7 +225,7 @@ export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_
   const studied = facts.study?.mine;
   const classLine = card.why.some((w) => w.kind === 'school' && / \(/.test(w.text));
   const alum = () => {
-    if (!studied && !classLine && school) add(`${schoolShort(school)} alum`);
+    if (!studied && !classLine && school) add(`${schoolShort(school)} alum`, own ? last : lines);
   };
   for (const w of card.why) {
     switch (w.kind) {
@@ -242,7 +254,8 @@ export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_
       case 'goal': {
         if (/^Went to /.test(w.text)) alum();
         const since = / since ([A-Z][a-z]+ \d{4})/.exec(w.text)?.[1];
-        if (company && since && !card.why.some((x) => x.kind === 'role_change')) add(`There since ${since}`);
+        if (company && since && !card.why.some((x) => x.kind === 'role_change'))
+          add(`There since ${since}`, own ? last : lines);
         if (/one of your top target companies/i.test(w.text)) add('Top target company', last);
         else if (/on your target list/i.test(w.text)) add('Target company', last);
         else if (/industries on your list/.test(w.text))
@@ -282,17 +295,64 @@ export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_
     }
   }
 
+  if (own) {
+    // how the two know each other leads, then where both have been and what few others could say
+    const [lead, ...others] = lines.splice(0);
+    add(lead);
+    // "Also worked at Tesla" and "Also at Tesla, 2022" are one fact
+    for (const x of own.shared)
+      if (![lead, ...others].some((l) => l && key(l).includes(key(x.replace(/^Also at |, \d{4}$/g, '')))))
+        add(x);
+    for (const x of own.deep) add(x, lines, PROFILE_CHARS);
+    const strong = lines.length;
+    const said = (t: string) =>
+      (key(t).match(/\w{4,}/g) ?? []).some((w) => !GENERIC.has(w) && lines.some((l) => key(l).includes(w)));
+    for (const x of others) add(x);
+    if (!found)
+      for (const x of card.points)
+        if (x.kind !== 'does' && !/^(?:overlaps with|previously at|studied) /i.test(x.text) && !said(x.text))
+          if (says(x.text)) add(x.text);
+    if (facts.study && !(studied && classLine) && facts.study.field && !said(facts.study.text))
+      add(facts.study.text);
+    // how long they have been there says the least of the profile's facts, and a slogan is not one
+    const since = own.plain.filter((x) => /^There since /.test(x));
+    for (const x of own.plain) if (!since.includes(x)) add(x, lines, PROFILE_CHARS);
+    if (facts.before.length && !own.plain.some((x) => !since.includes(x)))
+      add(`Ex-${facts.before.slice(0, 3).join(', ')}`);
+    const now = key(orgWords(company));
+    for (const x of facts.also)
+      if (
+        says(x) &&
+        !said(x) &&
+        !SLOGAN.test(x) &&
+        !(now && key(x).includes(now)) &&
+        !(title && key(title).includes(key(x)))
+      )
+        add(x);
+    for (const x of since) add(x);
+    // still short: how they put what they do comes before what is true of anyone the search turned up
+    if (lines.length < max)
+      for (const x of facts.also)
+        if (
+          x.split(' ').length > 2 &&
+          !/\S@\S|\.(?:com|ai|io|co|org)\b/i.test(x) &&
+          !(now && key(x).includes(now))
+        )
+          if (!said(x)) add(x);
+    return [...lines, ...last].slice(0, Math.max(max, Math.min(max + (lead ? 1 : 0), strong)));
+  }
+
   // ---- what they say about themselves, after the strongest reason ----
   const rest = lines.splice(1);
   if (facts.study && !(studied && classLine))
     add(facts.study.field ? facts.study.text : `${facts.study.text} alum`);
   if (facts.before.length) add(`Ex-${facts.before.slice(0, 3).join(', ')}`);
   for (const r of rest) add(r);
-  const own = facts.also.find((a) => says(a) && !(title && key(title).includes(key(a))));
-  add(own);
+  const about = facts.also.find((a) => says(a) && !(title && key(title).includes(key(a))));
+  add(about);
   if (!found)
     for (const p of card.points) {
-      if (own && key(p.text).includes(key(own))) continue;
+      if (about && key(p.text).includes(key(about))) continue;
       // "Overlaps with your experience" does not say what overlaps
       if (/^overlaps with your experience/i.test(p.text)) continue;
       // the job is on the card already, and "3 years in the role" is not why to meet them

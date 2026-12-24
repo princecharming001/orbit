@@ -32,6 +32,8 @@ const found = (
     mySchool: SCHOOL,
     colleague: over.colleague,
     crew: over.crew,
+    profile: over.profile,
+    me: over.me,
   }) as unknown as FoundCard;
 
 const network = (person: object, why: WhyReason[], over: Partial<NetworkCard> = {}): NetworkCard =>
@@ -280,6 +282,64 @@ describe('discoverLines', () => {
       'New role in October',
       'Target company',
     ]);
+  });
+});
+
+describe('with their LinkedIn profile', () => {
+  const experience = [
+    { company: 'Google', title: 'APM', current: true, start: '2025-06' },
+    {
+      company: 'Tiny Lamps',
+      title: 'Co-Founder',
+      start: '2022-01',
+      end: '2024-01',
+      description: 'Sold 400+ lamps to dorms.',
+    },
+    { company: 'Kite Club', title: 'President', start: '2021-09', end: '2022-05' },
+    {
+      company: 'Blue Bank',
+      title: 'Analyst Intern',
+      start: '2020-06',
+      end: '2020-09',
+      description: 'Cut loan review time by 35% for a team of 12.',
+    },
+  ];
+  const profile = { experience };
+  const talk: WhyReason = {
+    kind: 'history',
+    text: 'You have written to each other six times by email since March; the last was your message on October 3.',
+    strength: 80,
+  };
+
+  it('leads with what they did, not the school, the target company or the mutuals', () => {
+    expect(discoverLines(found({ profile }), NOW)).toEqual([
+      'Co-founded Tiny Lamps: sold 400+ lamps to dorms',
+      'At Blue Bank: cut loan review time by 35% for a team of 12',
+      'President at Kite Club until 2022',
+    ]);
+  });
+
+  it('starts with how the two know each other, then says three things of theirs', () => {
+    const card = network({ currentOrganizationRaw: 'Google', currentTitle: 'APM' }, [talk], {
+      profile,
+      me: { employers: ['Kite Club', 'Google'] },
+    });
+    expect(discoverLines(card, NOW)).toEqual([
+      '6 messages since March',
+      'Also at Kite Club, 2021',
+      'Co-founded Tiny Lamps: sold 400+ lamps to dorms',
+      'At Blue Bank: cut loan review time by 35% for a team of 12',
+    ]);
+  });
+
+  it('fills three lines from what is there and invents nothing', () => {
+    const thin = { experience: [{ company: 'Google', title: 'APM', current: true, start: '2025-06' }] };
+    expect(discoverLines(found({ profile: thin }), NOW)).toEqual([
+      'There since June 2025',
+      'Berkeley alum',
+      'Top target company',
+    ]);
+    expect(discoverLines(found({ profile: { experience: [] }, why: [] }), NOW)).toEqual([]);
   });
 });
 

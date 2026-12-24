@@ -42,7 +42,9 @@ import {
   shownOf,
   undoFoundSave,
 } from '../engine/discoverFeed';
+import { readCardProfiles } from '../engine/discoverProfiles';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
+import { refreshProfiles } from '../engine/networkSearch/data';
 import { type LoadedPointContext, loadPointContext } from '../engine/personPoints';
 import {
   dismissRecommendation,
@@ -261,6 +263,25 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     const timer = setTimeout(thaw, Math.max(0, t + 8000 - Date.now()));
     return () => clearTimeout(timer);
   }, [frozen, liveView, refreshing.busy]);
+  // what a card says comes from its person's own LinkedIn profile: the ones the server read for search are pulled,
+  // then the cards on the page still without one are read once each, the picks at the top first
+  const liveKey = liveView && cardsKey(liveView);
+  const latest = useRef(liveView);
+  latest.current = liveView;
+  useEffect(() => {
+    if (!user || !liveKey) return;
+    let gone = false;
+    const t = setTimeout(async () => {
+      await refreshProfiles(user.id).catch(() => null);
+      const v = latest.current;
+      if (gone || !v) return;
+      await readCardProfiles(user, [...v.suggestions, ...v.feed], { stop: () => gone }).catch(() => 0);
+    }, 1500);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
+  }, [user?.id, liveKey]);
   const people =
     useLiveQuery(() => (userId ? db.people.where('userId').equals(userId).toArray() : []), [userId]) ?? [];
   const tcCount =
