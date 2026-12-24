@@ -2,7 +2,7 @@
  * orbit-api entry: reads the environment and serves api.ts. Bundled with its imports into dist/index.js by
  * scripts/build-functions.mjs; index.ts loads that bundle. Deploy with verify_jwt off (Orbit checks its own tokens).
  */
-import { connectDb } from '../_shared/db.ts';
+import { CLICKS_IDLE_SEC, connectDb } from '../_shared/db.ts';
 import { featuresFromEnv } from '../_shared/features.ts';
 import { makeLogger } from '../_shared/http.ts';
 import { targetLimitsFrom } from '../_shared/linkedinTargets.ts';
@@ -21,7 +21,7 @@ const num = (name: string, fallback: number) => {
 };
 const supabaseUrl = env('SUPABASE_URL');
 const dbUrl = env('SUPABASE_DB_URL');
-const db = dbUrl ? connectDb(dbUrl) : undefined;
+const db = dbUrl ? connectDb(dbUrl, 4, CLICKS_IDLE_SEC) : undefined;
 // the agent features' keys (Claude, Exa, ...): a function secret, else the copy in orbit_private.secrets.
 // Read with the other secrets below. The swarm limit on LinkedIn reads aimed at one person: ORBIT_LINKEDIN_TARGET_ACCOUNTS_PER_DAY (3) accounts a day,
 // ORBIT_LINKEDIN_TARGET_GAP_SECONDS (1200) between two of them.

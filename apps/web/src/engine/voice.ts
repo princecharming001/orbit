@@ -238,12 +238,15 @@ export async function decideNote(
   if (isServerUser(userId)) {
     const r = await callApi('/voice/notes', { id, action });
     if (!r.ok) return { ok: false, message: r.message };
-    const mine = await storedVoiceNotes(userId);
-    const has = mine.some((n) => n.id === id);
-    await saveNotes(
-      userId,
-      has ? mine.map((n) => (n.id === id ? r.value.note : n)) : [...mine, r.value.note],
-    );
+    // read and written in one step: two notes decided in quick succession both stay decided
+    await db.transaction('rw', db.settings, async () => {
+      const mine = await storedVoiceNotes(userId);
+      const has = mine.some((n) => n.id === id);
+      await saveNotes(
+        userId,
+        has ? mine.map((n) => (n.id === id ? r.value.note : n)) : [...mine, r.value.note],
+      );
+    });
     return { ok: true, note: r.value.note };
   }
   const r = decideVoiceNote(await storedVoiceNotes(userId), id, action, now);

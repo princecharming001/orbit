@@ -14,15 +14,14 @@ export function askIntroKey(connectorId: string, targetId: string): string {
 /**
  * "Ask X for an intro": drafts the request (or finds the one already drafted) and opens it in a panel over the page
  * the student is on (the page renders StepDrawers), where it is read and sent. They stay with the route or the list
- * they were choosing from. Never a click that seems to do nothing: Claude takes a few
- * seconds to write it, so a working toast shows at once, the pair's button spins (`isAsking`), and a failure says so.
- * A page with other slow buttons passes its own `useWorking()` so one click at a time runs across all of them.
+ * they were choosing from. The panel opens at once with Orbit's own words, and the model's version takes their place
+ * while it is read (engine/draftLater.ts). The pair's button spins until then (`isAsking`), and a failure says so.
  */
 export function useAskIntro(user: User | null | undefined, working?: ReturnType<typeof useWorking>) {
   const openStep = useOpenNextStep();
   const toast = useToast();
   const own = useWorking();
-  const { busy, run } = working ?? own;
+  const { isBusy, run } = working ?? own;
   const ask = useCallback(
     async (
       connectorId: string,
@@ -64,8 +63,8 @@ export function useAskIntro(user: User | null | undefined, working?: ReturnType<
     [user, run, openStep, toast],
   );
   const isAsking = useCallback(
-    (connectorId: string, targetId: string) => busy === askIntroKey(connectorId, targetId),
-    [busy],
+    (connectorId: string, targetId: string) => isBusy(askIntroKey(connectorId, targetId)),
+    [isBusy],
   );
-  return { ask, isAsking, busy };
+  return { ask, isAsking };
 }

@@ -18,7 +18,7 @@ import {
   syncLinkedInLive,
 } from '../engine/linkedinLive';
 import { setWarmIntros, villageAvailable, villageOffered } from '../engine/warmIntros';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { subscribePrefs } from '../integrations/prefs';
 import { checkVillage, subscribeVillageHealth, villageHealth, villageRefused } from '../integrations/village';
 import { useStatusMark } from '../state/account';

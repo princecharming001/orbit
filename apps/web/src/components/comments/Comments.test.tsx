@@ -19,7 +19,9 @@ vi.mock('../../state/session', () => ({
 
 import { db, wipeDatabase } from '../../db/schema';
 import { setFeatureForTests } from '../../engine/features';
+import { setOrbitApiFetchForTests } from '../../integrations/orbitApi';
 import { CommentsPage } from '../../pages/Comments';
+import { forgetViews } from '../../state/viewState';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import { commentCard } from '../../test/fakeComments';
 import type { FakeOrbitApi } from '../../test/fakeOrbitApi';
@@ -98,6 +100,7 @@ afterEach(async () => {
   act(() => root?.unmount());
   host?.remove();
   root = undefined;
+  forgetViews();
   setFeatureForTests('comments', undefined);
   await leaveFakeApi();
 });
@@ -367,6 +370,51 @@ describe('a post in the feed', () => {
     expect(calls('/comments/act')[1]).toEqual({ id: first.id, act: 'restore' });
     expect(all('comment-card')).toHaveLength(5);
     expect(all('comment-card')[0]!.textContent).toMatch(first.author.name);
+  });
+
+  it('a skip the server refuses puts the post back where it was, and says why', async () => {
+    api.state.comments.cards = several(4);
+    await mount();
+    const names = all('comment-card').map((c) => c.getAttribute('data-card-id'));
+    const real = api.fetch;
+    let answer: ((r: Response) => void) | undefined;
+    setOrbitApiFetchForTests((async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      String(input).endsWith('/comments/act')
+        ? new Promise<Response>((r) => {
+            answer = r;
+          })
+        : real(input, init)) as typeof fetch);
+    await click(all('comment-skip')[1]);
+    // gone while the call is still out, and the next one can be skipped too
+    expect(all('comment-card')).toHaveLength(3);
+    expect((q('comment-skip') as HTMLButtonElement).disabled).toBe(false);
+    answer!(
+      new Response(JSON.stringify({ error: { code: 'nope', message: 'Not right now' } }), { status: 400 }),
+    );
+    await settle();
+    expect(all('comment-card').map((c) => c.getAttribute('data-card-id'))).toEqual(names);
+    expect(text('toasts')).toMatch(/The post was not skipped\./);
+  });
+
+  it('left and opened again, the feed is there at once', async () => {
+    api.state.comments.cards = several(4);
+    await mount();
+    act(() => root?.unmount());
+    host?.remove();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <MemoryRouter>
+          <ToastProvider>
+            <CommentsPage />
+          </ToastProvider>
+        </MemoryRouter>,
+      ),
+    );
+    expect(all('comment-card')).toHaveLength(4);
+    await settle();
   });
 
   it('a post that asks nothing has no chip', async () => {

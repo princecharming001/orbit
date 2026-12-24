@@ -12,6 +12,7 @@ import type {
   User,
 } from '@orbit/core';
 import { db } from '../db/schema';
+import { callBehind } from '../integrations/behind';
 import { callApi, isAccountMode, isServerUser, NO_SERVER, SIGN_IN_FIRST } from '../integrations/orbitApi';
 import { messageableAmong } from './linkedinReach';
 import { blockForStatus } from './linkedinSendWords';
@@ -98,7 +99,12 @@ export async function searchPeople(
 }
 
 export type AddOutcome =
-  | { ok: true; people: { id: string; displayName: string; chatId?: string }[] }
+  | {
+      ok: true;
+      people: { id: string; displayName: string; chatId?: string }[];
+      /** settles once they are in the browser's own copy (or the few tries for it are over) */
+      here: Promise<boolean>;
+    }
   | { ok: false; message: string };
 
 const PULL_WAITS_MS = [0, 1500, 2500, 4000];
@@ -121,19 +127,26 @@ export async function pullUntilHere(
 /**
  * Save sourced candidates the student picked: each is in People with a chat at To contact that waits for a first
  * message (saving someone and putting them on the pipeline are one thing). Nothing is sent and no research starts.
+ * `soon`: answer as soon as the server has saved them, for a list that only says "Saved"; `here` says when they are in
+ * the browser too.
  */
-export async function addSourced(user: Pick<User, 'id'>, recommendationIds: string[]): Promise<AddOutcome> {
+export async function addSourced(
+  user: Pick<User, 'id'>,
+  recommendationIds: string[],
+  opts: { soon?: boolean } = {},
+): Promise<AddOutcome> {
   if (!isServerUser(user.id)) return notHere();
   if (!recommendationIds.length) return { ok: false, message: 'Pick someone to save first.' };
   const r = await callApi('/source/add', { recommendationIds });
   if (!r.ok) return { ok: false, message: r.message };
   // The new people and their chats come down with a pull, and a pull leaves out rows written in the last couple of
   // seconds (they may still be mid-transaction). So pull until they are here: "Saved, open" must open a page.
-  await pullUntilHere(
+  const here = pullUntilHere(
     user.id,
     r.value.people.map((p) => p.id),
   );
-  return { ok: true, people: r.value.people };
+  if (!opts.soon) await here;
+  return { ok: true, people: r.value.people, here };
 }
 
 /**
@@ -162,7 +175,7 @@ export async function connectSourced(
   recommendationId: string,
 ): Promise<ConnectOutcome> {
   if (!isServerUser(user.id)) return notHere();
-  const r = await callApi('/source/connect', { recommendationId });
+  const r = await callBehind('/source/connect', { recommendationId });
   if (!r.ok) return { ok: false, message: r.message };
   await pullUntilHere(user.id, [r.value.person.id]);
   const { person, sent, code, reason } = r.value;

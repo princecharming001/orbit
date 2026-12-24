@@ -32,6 +32,7 @@ import {
 } from '@orbit/core';
 import { audit } from '../db/repo';
 import { db } from '../db/schema';
+import { callBehind } from '../integrations/behind';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { defaultFollowUp, saveFollowUp, writeFollowUp } from './afterAccept';
 import { noteLimitKnown, sendRequestWithoutNote } from './blankRequest';
@@ -330,7 +331,7 @@ async function bareRequest(
     await sync.flushQueue().catch(() => undefined);
     const personId = sync.serverIdOf(person.id);
     if (!personId) return { ok: false, error: 'Orbit has not saved them to your account yet.' };
-    const r = await callApi('/source/connect', { personId });
+    const r = await callBehind('/source/connect', { personId });
     if (!r.ok) return { ok: false, error: r.message };
     await sync.pullNow(user.id).catch(() => undefined);
     const { sent, code, reason } = r.value;

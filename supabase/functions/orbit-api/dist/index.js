@@ -124,7 +124,9 @@ var arrayTypes = Object.fromEntries(
     }
   ])
 );
-function connectDb(url, max = 4) {
+var CLICKS_IDLE_SEC = 240;
+var BEHIND_IDLE_SEC = 30;
+function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
   const pooled = new URL(url).port === "6543";
   const sql = postgres(url, {
     prepare: !pooled,
@@ -133,9 +135,7 @@ function connectDb(url, max = 4) {
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
-    // kept open between a student's clicks: a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {
     }
@@ -59598,7 +59598,7 @@ var num5 = (name, fallback) => {
 };
 var supabaseUrl = env("SUPABASE_URL");
 var dbUrl = env("SUPABASE_DB_URL");
-var db = dbUrl ? connectDb(dbUrl) : void 0;
+var db = dbUrl ? connectDb(dbUrl, 4, CLICKS_IDLE_SEC) : void 0;
 var extraSources = offeredSources(env("ORBIT_EXTRA_SOURCES"));
 var [agentSecrets, sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri, ownerId] = await Promise.all([
   agentEnvWithSecrets(env, db),

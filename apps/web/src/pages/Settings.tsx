@@ -47,7 +47,7 @@ import { LinkedInLiveCard } from '../components/ConnectorCards';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { GoogleAccounts, useGoogleReturn } from '../components/GoogleAccounts';
 import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow';
-import { openMorningBrief } from '../components/MorningBrief';
+import { openMorningBrief } from '../components/morningAsk';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
 import { ResumeFacetList } from '../components/ResumeFacets';
 import {
@@ -138,8 +138,8 @@ import {
 import { addTargetCompanies } from '../engine/targets';
 import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
-import { usesMockConnectors } from '../integrations/connectorsMock';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { googleRows, isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
 import {
   envGoogleClientId,

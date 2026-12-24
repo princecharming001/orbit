@@ -1,5 +1,12 @@
 import { type OutboundMessage, PACING_ENABLED, type User } from '@orbit/core';
-import { approveAndSend, type HandoffVia, UNDO_WINDOW_MS, undoQueued, withNote } from '../engine/send';
+import {
+  approveAndSend,
+  type HandoffVia,
+  sendAbout,
+  UNDO_WINDOW_MS,
+  undoQueued,
+  withNote,
+} from '../engine/send';
 import type { useToast } from '../ui';
 
 type Toaster = ReturnType<typeof useToast>;
@@ -57,8 +64,7 @@ export function announceSent(
   setTimeout(look, Math.max(0, dueAt - Date.now()) + 1500);
 }
 
-/** The toast key a send's countdown and its "Sent" share, so the second replaces the first. */
-export const sendAbout = (draftId: string) => `send:${draftId}`;
+export { sendAbout };
 
 /** Write to the clipboard; true only when the browser confirmed the write. */
 export async function copyText(text: string): Promise<boolean> {
@@ -207,7 +213,7 @@ export async function runApproval(
       action: {
         label: 'Cancel',
         onClick: () => {
-          undoQueued(user, draft.id).then((undone) =>
+          undoQueued(user, draft.id, { background: true }).then((undone) =>
             toast.push({ text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.' }),
           );
         },
@@ -224,7 +230,7 @@ export async function runApproval(
       action: {
         label: 'Undo',
         onClick: () => {
-          undoQueued(user, draft.id).then((undone) =>
+          undoQueued(user, draft.id, { background: true }).then((undone) =>
             toast.push({ text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.' }),
           );
         },
@@ -256,7 +262,7 @@ export async function runApproval(
       action: {
         label: soon && !busy ? 'Undo' : 'Stop it',
         onClick: () => {
-          undoQueued(user, draft.id).then((undone) =>
+          undoQueued(user, draft.id, { background: true }).then((undone) =>
             toast.push({ text: undone ? 'Not sent. The draft is back.' : 'Too late, it already went out.' }),
           );
         },

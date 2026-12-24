@@ -6,7 +6,7 @@
  */
 import type { PostingInfo } from '@orbit/core';
 import { normalizeLinkedInUrl } from '@orbit/core';
-import { usesMockConnectors } from './connectorsMock';
+import { usesMockConnectors } from './mockFlag';
 import { unipileProxyCall } from './unipile';
 
 export type PostingRead =

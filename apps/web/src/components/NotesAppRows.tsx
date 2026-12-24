@@ -38,7 +38,7 @@ import {
   syncMeetingApp,
 } from '../engine/meetingApps';
 import { setSchedulingLink } from '../engine/settings';
-import { usesMockConnectors } from '../integrations/connectorsMock';
+import { usesMockConnectors } from '../integrations/mockFlag';
 import { Button, Input, relDate, Spinner, useToast } from '../ui';
 import { AppMark, RowStatus } from './IntegrationRow';
 import { SchedulingLinkField } from './SchedulingLinkField';

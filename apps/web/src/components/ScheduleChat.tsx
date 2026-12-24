@@ -59,7 +59,6 @@ export function ScheduleChatDialog({
     return localInput(d);
   });
   const [minutes, setMinutes] = useState('30');
-  const [busy, setBusy] = useState(false);
   const email = useLiveQuery(
     async () => (chat ? (mailAddress(await db.people.get(chat.personId)) ?? '') : ''),
     [chat?.personId],
@@ -87,29 +86,42 @@ export function ScheduleChatDialog({
   const canInvite = !!email && !onCalendar && calendarInvitesAvailable(user);
   const at = new Date(when);
   const past = Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000;
+  // the dialog closes on the press: the time is saved in a moment, and Google's invite (its own few seconds) goes on
+  // behind and says how it ended
   const save = async () => {
-    setBusy(true);
+    onClose();
+    const about = `schedule:${chat.id}`;
     try {
       if (canInvite && invite) {
+        toast.push({ text: `Saved. Sending ${firstName} the invite…`, working: true, sticky: true, about });
         const r = await sendCalendarInvite(user, chat, { at, minutes: Number(minutes) });
         toast.push(
           r.ok
             ? {
                 text: `On your calendar, and Google sent ${firstName} the invite${r.meetUrl ? ` with a ${callLinkName(r.meetUrl)}` : ''}.${r.linkNote ? ` ${r.linkNote}` : ''}`,
                 tone: 'good',
+                about,
               }
-            : { text: `Saved the time, but the invite did not go out: ${r.message}`, tone: 'bad', ttl: 9000 },
+            : {
+                about,
+                text: `Saved the time, but the invite did not go out: ${r.message}`,
+                tone: 'bad',
+                ttl: 9000,
+              },
         );
       } else {
-        await scheduleChatAt(user, chat, at, Number(minutes));
+        await scheduleChatAt(user, chat, at, Number(minutes), new Date(), { later: true });
         toast.push({
           text: `Saved. Your chat with ${firstName} is under Coming up in Drafts, with prep the day before.`,
           tone: 'good',
         });
       }
-      onClose();
-    } finally {
-      setBusy(false);
+    } catch {
+      toast.push({
+        text: `The time of your chat with ${firstName} was not saved. Try again.`,
+        tone: 'bad',
+        about,
+      });
     }
   };
   return (
@@ -172,7 +184,7 @@ export function ScheduleChatDialog({
         )}
         {past && <p className="text-[12px] text-warn">Pick a time that has not passed yet.</p>}
         <div className="flex flex-wrap gap-2 pt-1">
-          <Button variant="primary" onClick={save} disabled={past} loading={busy} data-testid="schedule-save">
+          <Button variant="primary" onClick={save} disabled={past} data-testid="schedule-save">
             {canInvite && invite ? 'Save and send invite' : 'Save time'}
           </Button>
           <Button variant="ghost" onClick={onClose}>

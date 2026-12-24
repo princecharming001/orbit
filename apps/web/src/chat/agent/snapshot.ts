@@ -2,7 +2,7 @@ import type { ChatStage, Suggestion } from '@orbit/core';
 import { CHAT_LINE_ORDER, ownWordsLines, progressLabel, STAGE_LABELS, todayKey } from '@orbit/core';
 import { db } from '../../db/schema';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
-import { DEMO_USER_ID } from '../../engine/demo';
+import { DEMO_USER_ID } from '../../engine/demoUser';
 import { activeGoals, goalLine } from '../../engine/goals';
 import { liveLinkedInAvailable } from '../../engine/linkedinLive';
 import { rememberedLines } from '../../engine/memory';

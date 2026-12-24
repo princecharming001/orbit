@@ -21,6 +21,7 @@ import type {
 } from '@orbit/core';
 import { decodeEntities, heuristicSignal, newId } from '@orbit/core';
 import { db } from '../db/schema';
+import { isScheduled } from './heldForTime';
 import { readReply } from './rapport';
 
 export const LINKEDIN_THREAD_PREFIX = 'linkedin:';
@@ -200,6 +201,9 @@ export interface ConversationItem {
   pending?: boolean;
 }
 
+/** An email Orbit sent is shown from its own record this long, until the mailbox read brings the message itself. */
+const OWN_EMAIL_MS = 15 * 60_000;
+
 const squash = (t: string) => t.replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
@@ -261,7 +265,8 @@ export async function conversationWith(userId: string, personId: string): Promis
     }
   }
   // what the student sent on LinkedIn from Orbit, until the next read of LinkedIn brings the message itself back
-  const sentHere = (await db.outbound.where('personId').equals(personId).toArray()).filter(
+  const mine = await db.outbound.where('personId').equals(personId).toArray();
+  const sentHere = mine.filter(
     (o) => o.channel === 'linkedin' && ['queued', 'sending', 'sent'].includes(o.status),
   );
   const said = new Set(items.filter((i) => i.out && i.channel === 'linkedin').map((i) => squash(i.text)));
@@ -274,6 +279,29 @@ export async function conversationWith(userId: string, personId: string): Promis
       out: true,
       at: o.sentAt ?? o.queuedAt ?? o.approvedAt ?? o.createdAt,
       text,
+      ...(o.status === 'sent' ? {} : { pending: true }),
+    });
+  }
+  // and an email just sent from Orbit, from the press until Gmail's own copy is read back a moment later
+  const now = Date.now();
+  const ownEmails = mine.filter(
+    (o) =>
+      o.channel === 'gmail' &&
+      ((['queued', 'approved', 'sending'].includes(o.status) && !isScheduled(o, now)) ||
+        (o.status === 'sent' && !!o.sentAt && now - Date.parse(o.sentAt) < OWN_EMAIL_MS)),
+  );
+  for (const o of ownEmails) {
+    const at = o.sentAt ?? o.approvedAt ?? o.queuedAt ?? o.createdAt;
+    const since = Date.parse(at) - 120_000;
+    if (items.some((i) => i.out && i.channel === 'gmail' && Date.parse(i.at) >= since)) continue;
+    items.push({
+      id: `out:${o.id}`,
+      ...(o.externalThreadId ? { externalThreadId: o.externalThreadId } : {}),
+      channel: 'gmail',
+      out: true,
+      at,
+      text: o.bodyFinal ?? o.bodyDraft,
+      ...(o.subject ? { subject: o.subject } : {}),
       ...(o.status === 'sent' ? {} : { pending: true }),
     });
   }

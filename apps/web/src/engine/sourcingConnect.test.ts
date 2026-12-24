@@ -71,7 +71,7 @@ describe('Connect', () => {
     const r = await connectSourced(user, 'rec_maya');
     expect(r).toMatchObject({ ok: true, sent: true, requested: true, person: { displayName: 'Maya Chen' } });
     if (!r.ok) throw new Error('expected a sent request');
-    expect(connects().map((c) => c.body)).toEqual([{ recommendationId: 'rec_maya' }]);
+    expect(connects().map((c) => c.body)).toEqual([{ recommendationId: 'rec_maya', background: true }]);
     // nothing else was asked of the server on this click: no draft, no message
     expect(api.calls.some((c) => c.route.startsWith('/drafts/'))).toBe(false);
     // "Request sent, open" opens a page: the person is in the browser's own copy, and so is where the chat stands

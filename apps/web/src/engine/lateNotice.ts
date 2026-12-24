@@ -6,6 +6,8 @@
 export interface LateNotice {
   text: string;
   tone?: 'good' | 'bad';
+  /** the toast it takes the place of (a send's countdown), by the key that toast was shown under */
+  about?: string;
   /** where the fix is (Reconnect LinkedIn), as a page of the app */
   link?: { label: string; to: string };
   /** a button that does something instead (Cancel a message that waits) */
