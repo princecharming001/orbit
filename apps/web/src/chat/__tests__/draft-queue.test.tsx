@@ -20,7 +20,7 @@ import { execute, registry } from '../registry';
 import { tapActionId } from '../types';
 import { groupOf } from '../ui/cards/DraftQueue';
 import { type CardActions, ResultCard } from '../ui/cards/ResultCard';
-import { readDrafts, readSuggestions } from '../ui/cards/shapes';
+import { readDrafts, readPipeline, readSuggestions } from '../ui/cards/shapes';
 import type { ToolBlock } from '../ui/threadStore';
 import { NOW } from './helpers';
 
@@ -135,7 +135,7 @@ describe('the drafts view', () => {
   }, 60_000);
 
   it('the chats card is the same card: a chat with a message written opens as that draft, and can send it', async () => {
-    const { block, e, origin } = await listed('list_pipeline');
+    const { block, env, e, origin } = await listed('list_pipeline');
     const m = await mount(block);
     const list = m.host.textContent!;
     expect(list).toContain('Gone quiet');
@@ -146,8 +146,11 @@ describe('the drafts view', () => {
     expect(m.host.querySelector('textarea')).not.toBeNull();
     expect(m.host.textContent).not.toContain('Dismiss');
     await m.unmount();
-    const id = (await db.suggestions.filter((x) => x.status === 'pending' && !!x.outboundMessageId).first())!
-      .outboundMessageId!;
+    // a message to someone on this card: others are waiting to people it does not list
+    const on = new Set(readPipeline(env.data).items.map((x) => x.person.id));
+    const id = (await db.suggestions
+      .filter((x) => x.status === 'pending' && !!x.outboundMessageId && !!x.personId && on.has(x.personId))
+      .first())!.outboundMessageId!;
     const own = await e.approve(origin, undefined, { draftId: id });
     expect(own.summary).not.toBe('That draft is not on this card.');
   }, 60_000);
