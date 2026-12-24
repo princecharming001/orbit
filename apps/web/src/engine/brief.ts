@@ -57,12 +57,21 @@ import {
 } from '@orbit/core';
 import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/repo';
 import { db } from '../db/schema';
-import { describeLlmFailure, hasLlm, llmDraft, llmSummary, toLlmError } from '../integrations/anthropic';
+import {
+  describeLlmFailure,
+  hasLlm,
+  llmDraft,
+  llmEnabled,
+  llmSummary,
+  type PartialDraft,
+  toLlmError,
+} from '../integrations/anthropic';
 import { refreshColdPitches } from './coldPitch';
 import { keepFullForAfterAccept, orbitWords } from './connectionNote';
 import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from './conversation';
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
+import { keepWords, writeLater } from './draftLater';
 import { withKeptResume } from './files';
 import { firstStepCount, leadText, withFirstSteps } from './firstStep';
 import { goalRegisterDraft } from './goalDrafts';
@@ -1201,6 +1210,12 @@ export async function buildDraftContext(
   };
 }
 
+/** The words of a draft, and where they came from. */
+interface Written {
+  out: ReturnType<typeof generateDraft>;
+  generatedBy: OutboundMessage['generatedBy'];
+}
+
 /**
  * Template first; the LLM may improve voice and specificity only if its result passes the same validator,
  * including the check that it mentions nothing (no name, company, post, mutual connection or figure) that is not in
@@ -1215,17 +1230,21 @@ async function materializeDraft(
   inputs: DraftInputs = {},
   chat?: CoffeeChat,
   now?: Date,
-  /** `model: false`: the template only, never the model (the connect composer's instant prefill) */
-  how: { model?: boolean } = {},
-): Promise<{
-  out: ReturnType<typeof generateDraft>;
-  generatedBy: OutboundMessage['generatedBy'];
-  ctx: DraftContext;
-}> {
+  /**
+   * `model: false`: the template only, never the model (the connect composer's instant prefill). `later`: the template
+   * at once, and `improve` to ask the model for its version afterwards (engine/draftLater.ts). `onText`: the model's
+   * message so far, while it writes.
+   */
+  how: { model?: boolean; later?: boolean; onText?: (d: PartialDraft) => void } = {},
+): Promise<
+  Written & {
+    ctx: DraftContext;
+    /** only with `later`, when there is a model to ask: its version, or undefined when the template stays */
+    improve?: (onText?: (d: PartialDraft) => void) => Promise<Written | undefined>;
+  }
+> {
   const ctx = await buildDraftContext(user, person, kind, channel, s, inputs, chat, now);
   const template = generateDraft(ctx);
-  let out = template;
-  let generatedBy: OutboundMessage['generatedBy'] = 'template';
   const playbook = draftPlaybookFor(ctx);
   const opts = (context: string) => ({
     kind,
@@ -1242,28 +1261,39 @@ async function materializeDraft(
     asks: kind === 'schedule' || kind === 'reply' ? ctx.thread?.asksOfUser : undefined,
     neverDo: ctx.user.neverDo,
   });
-  if (how.model !== false && hasLlm() && !template.needsInput.length) {
-    const llm = await llmDraft(ctx, template).catch((e) => surfaceLlmFailure(user.id, e));
-    if (llm) {
-      const grounded = `${contextText(ctx)}\n${template.subject ?? ''}\n${template.body}\n${template.bodyShort ?? ''}`;
-      const issues = validateDraft(llm, opts(grounded));
-      // a model draft that breaks one of the student's own never rules is not used; the template is
-      if (!isBlocked(issues) && !issues.some((i) => i.code === 'never_do')) {
-        out = { ...llm, needsInput: [], sector: template.sector, register: template.register };
-        generatedBy = 'llm';
-      }
-    }
-  }
   // one casing start to finish, the way the student types on this channel (engine/typing)
-  if (!out.needsInput.length) {
+  const typed = async (out: Written['out']): Promise<Written['out']> => {
+    if (out.needsInput.length) return out;
     const sendsOn = writtenChannel(out, channel, person);
-    out = {
+    return {
       ...out,
       body: await inTheirTyping(user, sendsOn, out.body),
       ...(out.bodyShort ? { bodyShort: await inTheirTyping(user, sendsOn, out.bodyShort) } : {}),
     };
+  };
+  const improve = async (onText?: (d: PartialDraft) => void): Promise<Written | undefined> => {
+    const llm = await llmDraft(ctx, template, onText).catch((e) => surfaceLlmFailure(user.id, e));
+    if (!llm) return undefined;
+    const grounded = `${contextText(ctx)}\n${template.subject ?? ''}\n${template.body}\n${template.bodyShort ?? ''}`;
+    const issues = validateDraft(llm, opts(grounded));
+    // a model draft that breaks one of the student's own never rules is not used; the template is
+    if (isBlocked(issues) || issues.some((i) => i.code === 'never_do')) return undefined;
+    return {
+      out: await typed({ ...llm, needsInput: [], sector: template.sector, register: template.register }),
+      generatedBy: 'llm',
+    };
+  };
+  const asks = how.model !== false && llmEnabled('drafts') && !template.needsInput.length;
+  if (asks && !how.later) {
+    const better = await improve(how.onText);
+    if (better) return { ...better, ctx };
   }
-  return { out, generatedBy, ctx };
+  return {
+    out: await typed(template),
+    generatedBy: 'template',
+    ctx,
+    ...(asks && how.later ? { improve } : {}),
+  };
 }
 
 /**
@@ -1355,6 +1385,8 @@ export async function draftForSuggestion(
   user: User,
   s: Suggestion,
   now = new Date(),
+  /** the last touch on the words before they are saved, the template's and the model's alike (an intro ask's note) */
+  shape?: (body: string, draft: OutboundMessage) => Promise<string>,
 ): Promise<OutboundMessage | undefined> {
   const asked = DRAFT_KIND[s.kind];
   if (!asked || !s.personId) return undefined;
@@ -1367,7 +1399,7 @@ export async function draftForSuggestion(
     ? 'linkedin'
     : ((s.payload.channel as 'gmail' | 'linkedin' | undefined) ??
       (person.primaryEmail ? 'gmail' : 'linkedin'));
-  const { out, generatedBy, ctx } = await materializeDraft(
+  const { out, generatedBy, ctx, improve } = await materializeDraft(
     user,
     person,
     asked,
@@ -1376,6 +1408,7 @@ export async function draftForSuggestion(
     {},
     undefined,
     now,
+    { later: true },
   );
   // the kind the thread called for (a bump to someone who answered is the scheduling reply), and the channel (an
   // introduction made by email is answered on it)
@@ -1383,12 +1416,13 @@ export async function draftForSuggestion(
   const channel = onLinkedIn ? 'linkedin' : writtenChannel(out, asked0Channel, person);
   const chat = s.chatId && kind !== 'report_back' ? await db.chats.get(s.chatId) : undefined;
   const { externalThreadId, inReplyTo } = channel === 'linkedin' ? {} : await threadFor(kind, chat, ctx);
-  const words = await orbitWords(
-    bodyFor(out, channel, kind, await messageableOnLinkedIn(person)),
-    { channel },
-    person,
-    kind,
-  );
+  const connected = await messageableOnLinkedIn(person);
+  const wordsOf = async (w: Written) =>
+    orbitWords(bodyFor(w.out, channel, kind, connected), { channel }, person, kind);
+  const words = await wordsOf({ out, generatedBy });
+  // a reply in an existing thread keeps the thread's subject; anything else carries the subject the template
+  // wrote for its kind (never a generic "Quick question" on a check-in or a thank-you)
+  const ownSubject = !(externalThreadId && kind !== 'outreach');
   const msg: OutboundMessage = {
     id: newId('out'),
     userId: user.id,
@@ -1402,9 +1436,7 @@ export async function draftForSuggestion(
     inReplyToMessageId: inReplyTo,
     toEmail: mailAddress(person),
     toLinkedinUrl: person.linkedinUrl,
-    // a reply in an existing thread keeps the thread's subject; anything else carries the subject the template
-    // wrote for its kind (never a generic "Quick question" on a check-in or a thank-you)
-    subject: externalThreadId && kind !== 'outreach' ? undefined : out.subject,
+    subject: ownSubject ? out.subject : undefined,
     bodyDraft: words.body,
     status: 'draft',
     generatedBy,
@@ -1414,15 +1446,26 @@ export async function draftForSuggestion(
     holdUntil: out.holdUntil,
     createdAt: now.toISOString(),
   };
+  if (shape) msg.bodyDraft = await shape(msg.bodyDraft, msg);
   const withFile = await withKeptResume(user.id, msg);
   await db.outbound.add(withFile);
   await keepFullForAfterAccept(person.id, msg.id, words.full);
   await db.suggestions.update(s.id, { outboundMessageId: msg.id });
   // the request a warm-up ends with: its follow-up is kept with it by default, naming what the warm-up learned
-  if (channel === 'linkedin' && kind === 'outreach' && chat?.warmUp && !person.linkedinConnectedOn)
-    await (await import('./warmupSend'))
-      .keepWarmUpFollowUp(person, chat, { id: msg.id, body: msg.bodyDraft })
-      .catch(() => undefined);
+  const keepFollowUp = async (body: string) => {
+    if (channel === 'linkedin' && kind === 'outreach' && chat?.warmUp && !person.linkedinConnectedOn)
+      await (await import('./warmupSend'))
+        .keepWarmUpFollowUp(person, chat, { id: msg.id, body })
+        .catch(() => undefined);
+  };
+  await keepFollowUp(msg.bodyDraft);
+  // the card has its draft now; the model's version takes its place when it is written
+  if (improve)
+    improveSaved(user, withFile, improve, connected, async (w) => {
+      const better = await wordsOf(w);
+      const bodyDraft = shape ? await shape(better.body, msg) : better.body;
+      return { bodyDraft, full: better.full, ...(ownSubject ? { subject: w.out.subject } : {}) };
+    });
   return withFile;
 }
 
@@ -1502,7 +1545,7 @@ export async function draftMessage(
           .equals(personId)
           .filter((c) => c.stage !== 'archived')
           .first();
-  const { out, generatedBy, ctx } = await materializeDraft(
+  const { out, generatedBy, ctx, improve } = await materializeDraft(
     user,
     person,
     asked,
@@ -1510,6 +1553,8 @@ export async function draftMessage(
     undefined,
     inputs,
     chat,
+    undefined,
+    { later: true },
   );
   const kind = out.kind ?? asked;
   const written = writtenChannel(out, channel, person);
@@ -1521,10 +1566,11 @@ export async function draftMessage(
     written === 'gmail'
       ? await import('./funnels').then((f) => f.funnelWordsForDraft(user, person, kind, chat))
       : undefined;
+  const connected = await messageableOnLinkedIn(person);
   const words = grouped
     ? { body: grouped }
     : await orbitWords(
-        forGoal ? forGoal.body : bodyFor(out, written, kind, await messageableOnLinkedIn(person)),
+        forGoal ? forGoal.body : bodyFor(out, written, kind, connected),
         { channel: written },
         person,
         kind,
@@ -1555,7 +1601,64 @@ export async function draftMessage(
   const withFile = await withKeptResume(user.id, msg);
   await db.outbound.add(withFile);
   await keepFullForAfterAccept(personId, msg.id, 'full' in words ? words.full : undefined);
+  // the editor opens on this now; the model's version takes its place when it is written (words of the group's or the
+  // goal's own are never the model's to change)
+  if (improve && !grouped && !forGoal)
+    improveSaved(user, withFile, improve, connected, async (w) => {
+      const better = await orbitWords(
+        bodyFor(w.out, written, kind, connected),
+        { channel: written },
+        person,
+        kind,
+      );
+      return { bodyDraft: better.body, full: better.full, subject: w.out.subject };
+    });
   return withFile;
+}
+
+/**
+ * The model's version of a draft that is already saved with the template (engine/draftLater.ts). `wordsOf` turns it
+ * into what this draft would hold: the short note or the message, cut to size, with the subject when it has its own.
+ */
+function improveSaved(
+  user: User,
+  saved: OutboundMessage,
+  improve: NonNullable<Awaited<ReturnType<typeof materializeDraft>>['improve']>,
+  connected: boolean,
+  wordsOf: (w: Written) => Promise<{ bodyDraft: string; full?: string; subject?: string }>,
+): void {
+  let full: string | undefined;
+  writeLater(
+    saved,
+    async (onText) => {
+      const better = await improve((d) => onText(partialBody(d, saved, connected)));
+      if (!better) return undefined;
+      const { full: whole, ...words } = await wordsOf(better);
+      full = whole;
+      const next = {
+        ...words,
+        generatedBy: better.generatedBy,
+        claims: better.out.claims,
+        opening: better.out.opening,
+      };
+      // the new words may now say a file is attached: the kept resume goes with them
+      const withFile = await withKeptResume(user.id, { ...saved, ...next });
+      return withFile.attachments === saved.attachments
+        ? next
+        : { ...next, attachments: withFile.attachments };
+    },
+    () => keepFullForAfterAccept(saved.personId, saved.id, full),
+  );
+}
+
+/** What the box shows while the model writes: the note for someone they cannot write to yet, else the message. */
+function partialBody(
+  d: PartialDraft,
+  msg: Pick<OutboundMessage, 'channel' | 'kind'>,
+  connected: boolean,
+): string {
+  if (msg.channel === 'linkedin' && msg.kind === 'outreach' && !connected) return d.bodyShort ?? '';
+  return d.body ?? '';
 }
 
 /** Kinds whose draft leans on what the student knows about the person (what was said, their news). */
@@ -1607,8 +1710,10 @@ export async function regenerateDraft(
    * The text the student has edited. When it still holds the bracketed "Why them" gap, only that gap is filled with
    * their line and the rest of their words stay; the fresh draft becomes what "Reset to suggested" goes back to.
    */
-  opts: { mine?: string } = {},
+  opts: { mine?: string; onText?: (text: string) => void } = {},
 ): Promise<OutboundMessage | undefined> {
+  // a redraft takes the place of whatever is still being written for it
+  keepWords(messageId);
   const msg = await db.outbound.get(messageId);
   if (!msg || msg.userId !== user.id || msg.status !== 'draft') return undefined;
   const person = await db.people.get(msg.personId);
@@ -1636,6 +1741,8 @@ export async function regenerateDraft(
   }
   const s = msg.suggestionId ? await db.suggestions.get(msg.suggestionId) : undefined;
   const chat = msg.chatId ? await db.chats.get(msg.chatId) : undefined;
+  const connected = await messageableOnLinkedIn(person);
+  const { onText } = opts;
   const { out, generatedBy } = await materializeDraft(
     user,
     person,
@@ -1645,6 +1752,7 @@ export async function regenerateDraft(
     inputs,
     chat,
     now,
+    onText ? { onText: (d) => onText(partialBody(d, msg, connected)) } : {},
   );
   const merged =
     opts.mine && inputs.connection?.trim() && WHY_THEM_GAP.test(opts.mine)
@@ -1655,7 +1763,7 @@ export async function regenerateDraft(
     subject: msg.externalThreadId || merged ? msg.subject : (out.subject ?? msg.subject),
     bodyDraft: (
       await orbitWords(
-        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, await messageableOnLinkedIn(person)),
+        bodyFor(out, msg.channel as 'gmail' | 'linkedin', msg.kind, connected),
         msg,
         person,
         msg.kind,

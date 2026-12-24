@@ -62,6 +62,7 @@ import { callApi, isServerUser } from '../integrations/orbitApi';
 import { keepFollowUpAfterRequest } from './afterAccept';
 import { forgetNoteLimit, noteRequestSent, rememberNoteLimit } from './blankRequest';
 import { evaluateImmediateSuggestions, findReferrerFor } from './brief';
+import { keepWords } from './draftLater';
 import { bytesToBase64, draftFileBytes } from './files';
 import { checkIntroNote } from './introNote';
 import { lateNotice } from './lateNotice';
@@ -1184,6 +1185,8 @@ export async function approveAndSend(
     pickedTime?: boolean;
   } = {},
 ): Promise<ApproveResult> {
+  // what the student sends is what they read: nothing the model still writes reaches this draft any more
+  keepWords(messageId);
   const msg = await db.outbound.get(messageId);
   if (!msg || msg.userId !== user.id) return { ok: false, error: 'Message not found' };
   if (!['draft', 'failed', 'cancelled'].includes(msg.status))
