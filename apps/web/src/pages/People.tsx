@@ -10,7 +10,7 @@ import {
   STAGE_LABELS,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, EyeOff, Info, MessagesSquare, Search, SearchX, Users } from 'lucide-react';
+import { Check, EyeOff, Info, MessagesSquare, Search, SearchX, Trash2, Users } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
@@ -298,7 +298,7 @@ export function People() {
   const [reach, setReach] = useState<{ ready: number; line?: string }>();
   const linkedInReady = useRef<Promise<boolean>>(undefined);
   const chatsKey = chats.map((c) => `${c.id}:${c.stage}:${c.updatedAt}`).join('|');
-  const askFor = onBoard ? boardPicked.map((r) => r.person.id) : selecting ? [...selected] : [];
+  const askFor = !onBoard && selecting ? [...selected] : [];
   const pickKey = [...askFor].sort().join(',');
   useEffect(() => {
     if (!user || !askFor.length) return setReach(undefined);
@@ -711,26 +711,33 @@ export function People() {
             picked={boardPickIds}
             onPick={setBoardPicks}
           />
-          <SelectionBar
-            held
-            count={boardPicked.length}
-            note={reachNote}
-            blocked={reach?.ready === 0}
-            onClear={() => setBoardPicks(new Set())}
-            onWrite={() => void writeToSelected(boardPicked.map((r) => r.person.id))}
-          >
+          {/* the board's bar works on the cards: a press on any empty spot lets them go, so there is no Clear */}
+          <SelectionBar held count={boardPicked.length}>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-bad! hover:bg-bad-soft!"
+              onClick={() => {
+                const chats = boardPicked.map((r) => r.chat);
+                setBoardPicks(new Set());
+                void removeMany(chats);
+              }}
+              data-testid="board-remove-picked"
+            >
+              <Trash2 size={13} aria-hidden /> Remove
+            </Button>
             <Select
               value=""
               onChange={(e) => {
-                const to = e.target.value;
-                const chats = boardPicked.map((r) => r.chat);
-                if (to === 'remove') {
-                  setBoardPicks(new Set());
-                  void removeMany(chats);
-                } else if (to) void moveMany(chats, to as ChatStage);
+                const to = e.target.value as ChatStage | '';
+                if (to)
+                  void moveMany(
+                    boardPicked.map((r) => r.chat),
+                    to,
+                  );
               }}
-              aria-label="Move the picked people to another stage, or remove them"
-              className="h-8 w-[132px] text-[13px]"
+              aria-label="Move the picked people to another stage"
+              className="h-8 w-[132px] text-[13px] border-black/8! bg-white/55!"
               data-testid="board-move-picked"
             >
               <option value="" disabled>
@@ -743,8 +750,6 @@ export function People() {
                   {STAGE_LABELS[st]}
                 </option>
               ))}
-              <hr />
-              <option value="remove">Remove from pipeline</option>
             </Select>
           </SelectionBar>
         </>

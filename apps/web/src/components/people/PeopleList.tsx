@@ -87,8 +87,10 @@ export function SelectionBar({
   note?: string;
   /** nobody picked can get a message: Write to them waits */
   blocked?: boolean;
-  onWrite: () => void;
-  onClear: () => void;
+  /** Write to them; left out on the board, which works on the cards' stages */
+  onWrite?: () => void;
+  /** Clear; left out on the board, where a press on any empty spot lets the picks go */
+  onClear?: () => void;
   /** its room is kept while nobody is picked, so the page does not move under a drag (the board) */
   held?: boolean;
   /** what else can be done with them, between Clear and Write to them */
@@ -106,7 +108,7 @@ export function SelectionBar({
     >
       <div
         className={cx(
-          'pointer-events-auto flex max-w-full flex-col gap-1 border border-line bg-canvas/95 backdrop-blur shadow-[0_8px_30px_rgba(0,0,0,0.1)]',
+          'liquid-glass pointer-events-auto flex max-w-full flex-col gap-1',
           note ? 'rounded-[20px] px-4 py-2' : 'rounded-full py-1.5 pl-4 pr-1.5',
         )}
         data-testid="people-selection-bar"
@@ -121,19 +123,23 @@ export function SelectionBar({
             {count} selected{hidden ? ` (${hidden} hidden)` : ''}
           </span>
           <span className="flex items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={onClear}>
-              Clear
-            </Button>
+            {onClear && (
+              <Button size="sm" variant="ghost" onClick={onClear}>
+                Clear
+              </Button>
+            )}
             {children}
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={onWrite}
-              disabled={blocked}
-              data-testid="people-write-selected"
-            >
-              <Send size={13} aria-hidden /> Write to them
-            </Button>
+            {onWrite && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={onWrite}
+                disabled={blocked}
+                data-testid="people-write-selected"
+              >
+                <Send size={13} aria-hidden /> Write to them
+              </Button>
+            )}
           </span>
         </div>
       </div>

@@ -171,3 +171,30 @@ describe('a row an older build left half archived', () => {
     expect((await screens(chat)).onChatsPage).toBe(true);
   });
 });
+
+describe('the board order', () => {
+  it('a move stamps the chat with the time it is given, so a group move keeps its order', async () => {
+    const chat = await chatIn('outreach_sent');
+    const at = new Date(NOW.getTime() - 5);
+    await moveChatGuarded(user, (await db.chats.get(chat.id))!, 'replied', 'user:drag', { now: at });
+    expect((await db.chats.get(chat.id))!.updatedAt).toBe(at.toISOString());
+  });
+
+  it('Undo puts back the last-changed time, so the card returns to the same place in its column', async () => {
+    const was = new Date(NOW.getTime() - 2 * DAY).toISOString();
+    const chat = await chatIn('outreach_sent', { updatedAt: was });
+    await moveChatGuarded(user, (await db.chats.get(chat.id))!, 'replied', 'user:drag');
+    expect((await db.chats.get(chat.id))!.updatedAt).not.toBe(was);
+    await undoStageMove(chat.id, 'outreach_sent', was);
+    const back = (await db.chats.get(chat.id))!;
+    expect(back.stage).toBe('outreach_sent');
+    expect(back.updatedAt).toBe(was);
+  });
+
+  it('a time from the future or no time at all is not put back', async () => {
+    const chat = await chatIn('outreach_sent');
+    await moveChatGuarded(user, (await db.chats.get(chat.id))!, 'replied', 'user:drag');
+    await undoStageMove(chat.id, 'outreach_sent', '2999-01-01T00:00:00Z');
+    expect(new Date((await db.chats.get(chat.id))!.updatedAt).getFullYear()).toBeLessThan(2999);
+  });
+});
