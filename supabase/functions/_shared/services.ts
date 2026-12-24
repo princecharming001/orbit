@@ -6,6 +6,7 @@
  */
 
 import type Anthropic from '@anthropic-ai/sdk';
+import type { Behind } from './behind.ts';
 import { batchFlagOn, type Claude, makeClaude } from './claude.ts';
 import type { Db } from './db.ts';
 import { type GoogleConfig, googleTokenSource, type TokenSource } from './google.ts';
@@ -246,7 +247,10 @@ export function googleConfigOf(
 const tokenSources = new WeakMap<object, TokenSource>();
 const villages = new WeakMap<object, Village>();
 
-export function makeServices(cfg: AgentConfig, base: { db: Db; now?: () => Date; queue?: Queue }): Services {
+export function makeServices(
+  cfg: AgentConfig,
+  base: { db: Db; now?: () => Date; queue?: Queue; behind?: Behind },
+): Services {
   const now = base.now ?? (() => new Date());
   const doFetch = cfg.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
   const p = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
@@ -276,6 +280,7 @@ export function makeServices(cfg: AgentConfig, base: { db: Db; now?: () => Date;
       client: cfg.anthropic,
       enabled: gate('anthropic'),
       batch: env.claudeBatch !== undefined && batchFlagOn(env.claudeBatch),
+      behind: base.behind,
     }),
     exa: createExa({ ...p, apiKey: env.exaKey, gate: gate('exa') }),
     unipile: createUnipileResearch({
