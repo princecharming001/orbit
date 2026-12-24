@@ -4,7 +4,7 @@
  * the button is a small labeled one instead ("Act on 6"), for a menu that holds the main actions of a bar. The menu
  * opens below, or above when a box it sits in would cut it off (a card's last row).
  */
-import { ChevronDown, MoreHorizontal } from 'lucide-react';
+import { Check, ChevronDown, MoreHorizontal } from 'lucide-react';
 import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -27,6 +27,8 @@ export interface RowMenuItem {
   title?: string;
   /** a quiet note at the end of the line, such as "4 of 6" */
   detail?: string;
+  /** the one in use now: a tick at the end of the line */
+  checked?: boolean;
 }
 
 export function RowMenu({
@@ -47,7 +49,8 @@ export function RowMenu({
   testId?: string;
   /** a labeled button (a word and a chevron) instead of the three dots */
   trigger?: ReactNode;
-  triggerVariant?: 'primary' | 'secondary';
+  /** `plain`: only the word and its chevron, no button around them; `link`: the same in the accent color */
+  triggerVariant?: 'primary' | 'secondary' | 'plain' | 'link';
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -122,12 +125,38 @@ export function RowMenu({
   };
   return (
     <div ref={box} className={cx('relative', className)}>
-      {trigger ? (
+      {trigger && (triggerVariant === 'plain' || triggerVariant === 'link') ? (
+        <button
+          ref={button}
+          type="button"
+          onClick={toggle}
+          disabled={disabled}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={label}
+          className={cx(
+            'inline-flex items-center gap-1 whitespace-nowrap rounded-[4px] text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-2 disabled:opacity-40 pointer-coarse:min-h-11',
+            triggerVariant === 'link' ? 'font-medium text-accent' : 'text-ink-2 hover:text-ink',
+          )}
+          data-testid={testId}
+        >
+          {trigger}
+          <ChevronDown
+            size={14}
+            aria-hidden
+            className={cx(
+              'transition-transform duration-150',
+              triggerVariant === 'plain' && 'text-ink-3',
+              open && 'rotate-180',
+            )}
+          />
+        </button>
+      ) : trigger ? (
         <Button
           ref={button}
           type="button"
           size="sm"
-          variant={triggerVariant}
+          variant={triggerVariant === 'primary' ? 'primary' : 'secondary'}
           // a thumb's worth of height on a phone
           className="pointer-coarse:min-h-11"
           onClick={toggle}
@@ -195,6 +224,7 @@ export function RowMenu({
             >
               {it.icon}
               <span className="min-w-0 flex-1">{it.label}</span>
+              {it.checked && <Check size={14} className="shrink-0 text-ink-3" aria-hidden />}
               {it.detail && (
                 <span className="shrink-0 pl-3 text-[12px] text-ink-3 tabular-nums">{it.detail}</span>
               )}

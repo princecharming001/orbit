@@ -512,6 +512,51 @@ Dexie.on('storagemutated', (parts) => {
 });
 
 /** Plan 38: one Send to many batch, as the student scheduled it. */
+/** Who writes a group's messages: Orbit for each person, one shared message, or the student by hand. */
+export type GroupMode = 'each' | 'same' | 'mine';
+/** People in one outreach batch who are told the same kind of thing (docs/plan/47-outreach-commands.md §0.1). */
+export interface BatchGroup {
+  id: string;
+  name: string;
+  mode: GroupMode;
+  /** what to tell or ask this group, the student's words */
+  say: string;
+  /** mode 'same': the shared message, with fields */
+  template?: { subject: string; body: string };
+  /** the message the student wrote (mode 'mine'), kept while Orbit writes instead */
+  own?: { subject: string; body: string };
+  /** mode 'each': the one draft written first; the rest follow it once `approvedAt` is set */
+  sample?: {
+    personId: string;
+    draftId: string;
+    approvedAt?: number;
+    /** its words as approved, hashed: what the rest of the group follows */
+    said?: string;
+    /** what the group was told when it was approved, hashed */
+    asked?: string;
+    /** its words before any change (or the student's own last hand edit) */
+    base?: { subject?: string; body: string };
+  };
+  /** mode 'each': what the student asked to change, one tag each; applies to the sample and everyone after it */
+  changes?: string[];
+}
+/** What makes a batch an outreach batch (`/email`, `/linkedin`): it never changes channel and is kept for 30 days. */
+export interface BatchOutreach {
+  channel: 'email' | 'linkedin';
+  query: string;
+  purpose: 'coffee' | 'investors' | 'beta' | 'other';
+  count?: number;
+  /** LinkedIn: put a note on the request (off by default) */
+  withNote?: boolean;
+  /** the chat action that found these people */
+  sourceActionId?: string;
+  /** looked up, no address found */
+  noAddress?: string[];
+  /** how the people are split: one of Orbit's own ways, or `own` for the student's words in `byWords` */
+  by?: 'role' | 'connection' | 'school' | 'company' | 'none' | 'own';
+  byWords?: string;
+}
+
 export interface BatchRow {
   id: string;
   userId: string;
@@ -537,6 +582,16 @@ export interface BatchRow {
    * shared message and Discard leave them alone, and they keep their own words and subject.
    */
   keptDraftIds?: string[];
+  outreach?: BatchOutreach;
+  groups?: BatchGroup[];
+  /** person id → group id */
+  groupOf?: Record<string, string>;
+  /** one line about one person, for their message only */
+  notes?: Record<string, string>;
+  /** draft id → what it was written from, hashed (`isCurrent`): one written from something else is never sent */
+  wroteFrom?: Record<string, string>;
+  /** drafts the student edited by hand: nothing rewrites them */
+  editedIds?: string[];
 }
 
 export class OrbitDB extends Dexie {

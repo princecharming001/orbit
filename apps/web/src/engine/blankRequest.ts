@@ -31,6 +31,7 @@ import { audit, notify } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { followUpFor, saveFollowUp, watchingForAccepts } from './afterAccept';
+import { invitesRoom } from './invitesRoom';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
 import { messageableOnLinkedIn } from './linkedinReach';
 import { applyStage } from './stages';
@@ -57,7 +58,9 @@ export async function noteLimitKnown(userId: string, now = new Date()): Promise<
 
 export type BlankRequestResult =
   /** `waiting`: the request went or one was out, the message waits; `ready`: they are connected, send it now */
-  { ok: true; state: 'waiting' | 'ready'; text: string } | { ok: false; error: string };
+  | { ok: true; state: 'waiting' | 'ready'; text: string }
+  /** `code`: the limit or reason it was refused for */
+  | { ok: false; error: string; code?: string };
 
 /** "Request sent to Jane. Your message goes out soon after they accept." and the rest, for the toast and the card. */
 export function blankRequestWords(
@@ -109,7 +112,11 @@ export async function sendRequestWithoutNote(
   body: string,
   now = new Date(),
   /** `alone`: keep `body` as it is, never joined by a follow-up kept with the note (the connect composer's rule) */
-  opts: { alone?: boolean } = {},
+  opts: {
+    alone?: boolean;
+    /** the student chose, on this press, to go past the safe number of requests (core OVER_CAPS) */
+    pastSafe?: boolean;
+  } = {},
 ): Promise<BlankRequestResult> {
   const draft = await db.outbound.get(draftId);
   if (!draft || draft.userId !== user.id || draft.channel !== 'linkedin')
@@ -130,8 +137,8 @@ export async function sendRequestWithoutNote(
   const way = await linkedInSendWay(user, person, draft.id, { now: true });
   if (!way.inApp) return { ok: false, error: way.text ?? 'Orbit cannot send LinkedIn requests from here.' };
   return isServerUser(user.id)
-    ? onServer(user, draft, person, first, words, way.serverId!, now)
-    : here(user, draft, person, first, words, now);
+    ? onServer(user, draft, person, first, words, way.serverId!, now, !!opts.pastSafe)
+    : here(user, draft, person, first, words, now, !!opts.pastSafe);
 }
 
 /** An Orbit account: the server sends the request, keeps the note, and moves the card. */
@@ -143,6 +150,7 @@ async function onServer(
   body: string,
   serverId: string,
   now: Date,
+  pastSafe: boolean,
 ): Promise<BlankRequestResult> {
   const sync = await import('./serverSync');
   if (serverId !== draft.id) {
@@ -155,10 +163,11 @@ async function onServer(
   const r = await callApi('/source/connect', {
     personId,
     keep: { draftId: serverId, body, kind: draft.kind },
+    ...(pastSafe ? { pastSafe: true } : {}),
   });
-  if (!r.ok) return { ok: false, error: r.message };
+  if (!r.ok) return { ok: false, error: r.message, ...(r.code ? { code: r.code } : {}) };
   const { sent, code, reason, kept } = r.value;
-  if (!kept) return { ok: false, error: refusalWords(code, reason) };
+  if (!kept) return { ok: false, error: refusalWords(code, reason), ...(code ? { code } : {}) };
   const ready = code === 'already_connected';
   await keepHere(draft, body, ready, now);
   await audit(user.id, 'linkedin.request_without_note', {
@@ -186,6 +195,7 @@ async function here(
   first: string,
   body: string,
   now: Date,
+  pastSafe: boolean,
 ): Promise<BlankRequestResult> {
   if (person.linkedinConnectedOn) {
     await keepHere(draft, body, true, now);
@@ -195,10 +205,17 @@ async function here(
   const waiting = chats.some((c) => c.connectionRequestedAt && !c.archivedAt);
   let outcome: 'sent' | 'already' = 'already';
   if (!waiting) {
+    // no server counts these, so Orbit's own limits hold here
+    const left = await invitesRoom(user.id, now, { pastSafe });
+    if (left.room <= 0) {
+      const code = left.week <= 0 ? 'weekly_limit' : 'daily_limit';
+      return { ok: false, error: refusalWords(code, undefined), code };
+    }
     const r = await sendLinkedInLive(user, person, '', true);
     if (!r.ok && r.code !== 'already_invited') {
-      if (r.code === 'invite_limit') return { ok: false, error: refusalWords('linkedin_limit', undefined) };
-      return { ok: false, error: r.error };
+      if (r.code === 'invite_limit')
+        return { ok: false, error: refusalWords('linkedin_limit', undefined), code: 'linkedin_limit' };
+      return { ok: false, error: r.error, ...(r.code ? { code: r.code } : {}) };
     }
     if (r.ok) outcome = 'sent';
   }

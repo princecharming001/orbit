@@ -96,6 +96,8 @@ import type {
   MessagesFillRequest,
   MessagesFillResponse,
   OptionalSource,
+  OutreachSplitRequest,
+  OutreachSplitResponse,
   PairCorrectionRequest,
   PairCorrectionResponse,
   PathsFindRequest,
@@ -516,6 +518,7 @@ export interface ApiRoutes {
   '/paths/close-to': [CloseToRequest, CloseToResponse];
   '/intros/ask': [IntroAskRequest, IntroAskResponse];
   '/drafts/compose': [DraftComposeRequest, DraftResponse];
+  '/outreach/split': [OutreachSplitRequest, OutreachSplitResponse];
   '/drafts/approve': [DraftApproveRequest, DraftResponse];
   '/drafts/cancel': [DraftIdRequest, DraftResponse];
   '/drafts/discard': [DraftIdRequest, DraftResponse];

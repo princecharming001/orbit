@@ -12,9 +12,17 @@
  * An account's drafts are written on the server (`/drafts/compose`, which also looks for a missing address) and held
  * there until their time, so they go with the tab closed; elsewhere they wait in this browser's outbox.
  */
-import type { ChatStage, MessageKind, OutboundMessage, Person, User } from '@orbit/core';
-import { CLOSED_STAGES, isColdPitch, newId, SEND_CAPS } from '@orbit/core';
-import { type BatchRow, db } from '../db/schema';
+import type { ChatStage, GoalKind, MessageKind, OutboundMessage, Person, User } from '@orbit/core';
+import {
+  afterAcceptState,
+  CLOSED_STAGES,
+  DRAFT_ACCEPTED,
+  DRAFT_AFTER_ACCEPT,
+  isColdPitch,
+  newId,
+  SEND_CAPS,
+} from '@orbit/core';
+import { type BatchGroup, type BatchOutreach, type BatchRow, db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
 import { fillTemplate } from './batchText';
@@ -26,7 +34,7 @@ import {
   studentWeek,
   type TakenSend,
 } from './batchTime';
-import { composeDraft, nextMessageKind, setDraftText } from './drafts';
+import { composeDraft, discardDraft, nextMessageKind, setDraftText } from './drafts';
 import { linkedInSendWay } from './linkedinLive';
 import { blockForStatus } from './linkedinSendWords';
 import { approveAndSend, googleSendActive, revertHandoff, roomToday } from './send';
@@ -36,6 +44,9 @@ export type { BatchRow };
 
 /** Which way a batch tries first: LinkedIn (the default), or email (the pick menu's Email). */
 export type BatchVia = 'linkedin' | 'email';
+
+/** How long an outreach batch (`/email`, `/linkedin`) is kept: LinkedIn takes a few a day, so one lasts for days. */
+export const OUTREACH_DAYS = 30;
 
 /** The kinds of message Send to many writes: a first message, a follow-up to one nobody answered, a check-in. */
 export const FIRST_KINDS: MessageKind[] = ['outreach', 'first_touch', 'warm_first_touch'];
@@ -59,8 +70,11 @@ export type RecipientState =
    * one). Otherwise by email; `unconfirmed`: the address is one Orbit built or guessed and nothing has confirmed it
    */
   | { state: 'ready'; unconfirmed?: true; channel?: 'linkedin' }
-  /** no way to reach them: no address, and no LinkedIn Orbit can send on (`linkedInOff`: they have one, it is off) */
-  | { state: 'no_email'; linkedInOff?: true }
+  /**
+   * no way to reach them: no address, and no LinkedIn Orbit can send on (`linkedInOff`: they have one, it is off).
+   * `only`: the batch goes one way and never another, and this is the way missing
+   */
+  | { state: 'no_email'; linkedInOff?: true; only?: BatchVia }
   /** the only address Orbit has for them failed a check: a message to it would be held, not sent */
   | { state: 'bad_email' }
   | { state: 'do_not_contact' }
@@ -105,13 +119,14 @@ const sameWay = (draft: MessageKind, next: MessageKind): boolean =>
 /**
  * `linkedIn`: Orbit can send LinkedIn messages from the student's own LinkedIn here (`linkedInBatchReady`). `via`: the
  * way to try first; email first still goes on LinkedIn for someone without a working address. `ownDraftIds`: the
- * drafts the batch itself holds, which do not count as "already has a draft".
+ * drafts the batch itself holds, which do not count as "already has a draft". `only`: the one way an outreach batch
+ * goes (`outreach.channel`): someone it cannot reach that way is said to have no way, never moved to the other.
  */
 export async function recipientState(
   user: Pick<User, 'timezone'>,
   person: Person,
   now = new Date(),
-  opts: { linkedIn?: boolean; via?: BatchVia; ownDraftIds?: ReadonlySet<string> } = {},
+  opts: { linkedIn?: boolean; via?: BatchVia; ownDraftIds?: ReadonlySet<string>; only?: BatchVia } = {},
 ): Promise<RecipientState> {
   if (person.hiddenAt) return { state: 'hidden' };
   if (isColdPitch(person)) return { state: 'cold_pitch' };
@@ -125,8 +140,19 @@ export async function recipientState(
   );
   if (mine.some((o) => ON_ITS_WAY.has(o.status))) return { state: 'in_flight' };
   if (mine.some((o) => o.status === 'draft' && !sameWay(o.kind, next.kind))) return { state: 'has_draft' };
+  if (opts.only) {
+    // a message is already waiting for them to accept a request sent some other way: not a second one
+    if (mine.some((o) => afterAcceptState(o, person) !== undefined)) return { state: 'in_flight' };
+    if (opts.only === 'linkedin') {
+      if (!onLinkedIn(person)) return { state: 'no_email', only: 'linkedin' };
+      return opts.linkedIn === false
+        ? { state: 'no_email', linkedInOff: true, only: 'linkedin' }
+        : { state: 'ready', channel: 'linkedin' };
+    }
+    if (!person.primaryEmail) return { state: 'no_email', only: 'email' };
+  }
   const mailable = !!person.primaryEmail && person.emailConfidence !== 'invalid';
-  if (opts.linkedIn && onLinkedIn(person) && (opts.via !== 'email' || !mailable))
+  if (opts.only !== 'email' && opts.linkedIn && onLinkedIn(person) && (opts.via !== 'email' || !mailable))
     return { state: 'ready', channel: 'linkedin' };
   if (!person.primaryEmail)
     return onLinkedIn(person) && opts.linkedIn === false
@@ -157,6 +183,8 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
     case 'ready':
       return s.unconfirmed ? UNCONFIRMED_NOTE : undefined;
     case 'no_email':
+      if (s.only === 'linkedin') return s.linkedInOff ? 'LinkedIn is not connected' : 'No LinkedIn profile';
+      if (s.only === 'email') return 'No email address';
       return s.linkedInOff ? 'No email, and LinkedIn is not connected' : 'No LinkedIn or email';
     case 'bad_email':
       return 'The address Orbit had did not work';
@@ -219,11 +247,13 @@ export function leftOut(states: RecipientState[]): { total: number; parts: { n: 
   for (const s of states) {
     if (s.state === 'ready') continue;
     const words =
-      s.state === 'no_email' && s.linkedInOff
-        ? 'no email, LinkedIn not connected'
-        : s.state === 'closed'
-          ? CLOSED_WORDS[s.stage]
-          : GROUP_WORDS[s.state];
+      s.state === 'no_email' && s.only
+        ? stateWords(s, '')!.replace(/^No/, 'no')
+        : s.state === 'no_email' && s.linkedInOff
+          ? 'no email, LinkedIn not connected'
+          : s.state === 'closed'
+            ? CLOSED_WORDS[s.stage]
+            : GROUP_WORDS[s.state];
     count.set(words, (count.get(words) ?? 0) + 1);
   }
   const order = [...Object.values(GROUP_WORDS), ...Object.values(CLOSED_WORDS)];
@@ -284,7 +314,14 @@ export function batchName(
 export async function createBatch(
   user: Pick<User, 'id'>,
   personIds: string[],
-  opts: { name?: string; draftIds?: string[] } = {},
+  opts: {
+    name?: string;
+    draftIds?: string[];
+    /** an outreach batch: one way only, kept for days, its people in groups */
+    outreach?: BatchOutreach;
+    groups?: BatchGroup[];
+    groupOf?: Record<string, string>;
+  } = {},
 ): Promise<BatchRow> {
   const people = (await db.people.bulkGet(personIds)).filter((p): p is Person => !!p);
   const row: BatchRow = {
@@ -297,9 +334,84 @@ export async function createBatch(
     // drafts handed in were there before the batch: the shared message leaves them as they are
     ...(opts.draftIds?.length ? { keptDraftIds: [...opts.draftIds] } : {}),
     pace: 'steady',
+    ...(opts.outreach ? { outreach: opts.outreach } : {}),
+    ...(opts.groups ? { groups: opts.groups } : {}),
+    ...(opts.groupOf ? { groupOf: opts.groupOf } : {}),
   };
   await db.batches.add(row);
   return row;
+}
+
+/** Change a batch in one step, so a message being written and a person being moved never undo each other. */
+export async function changeBatch(
+  batchId: string,
+  change: (b: BatchRow) => void,
+): Promise<BatchRow | undefined> {
+  await db.batches.where('id').equals(batchId).modify(change);
+  return db.batches.get(batchId);
+}
+
+/**
+ * A message of an outreach batch nothing may rewrite or put back: it went, it is on its way, its request is out (the
+ * words are what goes once they accept, bound by hash) or they accepted and it is about to go.
+ */
+export function outreachFrozen(d: Pick<OutboundMessage, 'status' | 'error'>): boolean {
+  if (d.error === DRAFT_AFTER_ACCEPT || d.error === DRAFT_ACCEPTED) return true;
+  return d.status !== 'draft' && d.status !== 'failed' && d.status !== 'cancelled';
+}
+
+/**
+ * Take someone out of a batch for good: out of its people and its drafts, and the message Orbit wrote for them is set
+ * aside (one that was there before the batch stays in Drafts). Someone already written to, or whose request is out,
+ * stays: false.
+ */
+export async function removeFromBatch(batchId: string, personId: string): Promise<boolean> {
+  const b = await db.batches.get(batchId);
+  if (!b?.personIds.includes(personId)) return false;
+  const mine = (await db.outbound.bulkGet(b.draftIds)).filter(
+    (o): o is OutboundMessage => o?.personId === personId && o.status !== 'cancelled',
+  );
+  if (mine.some(outreachFrozen)) return false;
+  await changeBatch(batchId, (x) => {
+    const gone = new Set(mine.map((o) => o.id));
+    x.personIds = x.personIds.filter((id) => id !== personId);
+    x.draftIds = x.draftIds.filter((id) => !gone.has(id));
+    if (x.keptDraftIds) x.keptDraftIds = x.keptDraftIds.filter((id) => !gone.has(id));
+    if (x.editedIds) x.editedIds = x.editedIds.filter((id) => !gone.has(id));
+    if (x.groupOf) delete x.groupOf[personId];
+    if (x.notes) delete x.notes[personId];
+    for (const g of x.groups ?? []) if (g.sample?.personId === personId) delete g.sample;
+  });
+  for (const o of mine) if (!b.keptDraftIds?.includes(o.id)) await discardDraft(o.id);
+  return true;
+}
+
+/**
+ * The student changed this message by hand: saved, and remembered, so nothing writes over it. In a group's sample it is
+ * also what every later change starts from, even when it came while Orbit was writing the sample again.
+ */
+export async function saveBatchEdit(
+  batchId: string,
+  draftId: string,
+  changes: { body?: string; subject?: string },
+): Promise<OutboundMessage | undefined> {
+  const d = await db.outbound.get(draftId);
+  if (!d || outreachFrozen(d)) return undefined;
+  const saved = await setDraftText(draftId, changes);
+  const subject = changes.subject ?? d.subject;
+  let sample = false;
+  await changeBatch(batchId, (b) => {
+    const g = b.groups?.find((x) => x.sample?.draftId === draftId);
+    if (g?.sample) {
+      sample = true;
+      g.sample.base = {
+        ...(subject ? { subject } : {}),
+        body: changes.body ?? d.bodyFinal ?? d.bodyDraft,
+      };
+    }
+    if ((saved || sample) && !b.editedIds?.includes(draftId)) b.editedIds = [...(b.editedIds ?? []), draftId];
+  });
+  return saved ?? (sample ? d : undefined);
 }
 
 /** Whether this account's drafts are written and held on the server (it may send email there). */
@@ -318,6 +430,26 @@ export async function batchCanSend(user: Pick<User, 'id'>): Promise<boolean> {
   return (await googleSendActive(user.id)) || (await serverWrites(user));
 }
 
+/** What an outreach batch asks for in one message (docs/plan/47-outreach-commands.md §0.2, §6.2). */
+export interface BatchWriter {
+  outreach: true;
+  /** unset: the student's own goal */
+  register?: GoalKind;
+  /** what to say to the group, the student's words */
+  brief?: string;
+  /** one line about this person only */
+  note?: string;
+  /** the group's approved sample, to follow */
+  example?: { subject?: string; body: string; personId?: string; note?: string };
+  /** what the student asked to change in this group's messages */
+  changes?: string[];
+  /** LinkedIn: a full message, not a 200-character note */
+  asMessage?: boolean;
+}
+
+/** The server said the day's writing is used up. */
+const WRITING_LIMIT = new Set(['rate_limited', 'budget_exceeded', 'budget']);
+
 /**
  * The draft for one person in a batch: the one already started, else a new one of the kind that fits (a first
  * message, a follow-up), written on the server for an account, by email or on LinkedIn. Undefined when nothing fits
@@ -329,7 +461,9 @@ export async function draftForBatch(
   personId: string,
   now = new Date(),
   channel: 'gmail' | 'linkedin' = 'gmail',
-): Promise<{ draft?: OutboundMessage; why?: string; reused?: boolean }> {
+  /** an outreach batch's own words for it (`limit`: the server has written all it writes in a day) */
+  how?: BatchWriter,
+): Promise<{ draft?: OutboundMessage; why?: string; reused?: boolean; limit?: true }> {
   const person = await db.people.get(personId);
   if (!person) return { why: 'Not found' };
   const next = await nextMessageKind(user, personId, now);
@@ -343,7 +477,12 @@ export async function draftForBatch(
       .map((o) => o.id),
   );
   const found = (draft: OutboundMessage) => ({ draft, reused: before.has(draft.id) });
-  if (await serverWrites(user)) {
+  // an outreach batch on LinkedIn needs no Gmail to be written on the server
+  if (how ? isServerUser(user.id) : await serverWrites(user)) {
+    // an outreach is never written as a sale, whatever the student's own goal (§0.2)
+    const goal =
+      how && !how.register && next.chat?.goalId ? await db.userGoals.get(next.chat.goalId) : undefined;
+    if (how && goal?.kind === 'sales') how = { ...how, register: 'advice' };
     const { serverIdOf, keepServerDraft } = await import('./serverSync');
     const sid = serverIdOf(personId);
     if (sid) {
@@ -351,26 +490,61 @@ export async function draftForBatch(
       const started = await db.outbound
         .where('personId')
         .equals(personId)
-        .filter((o) => o.status === 'draft' && o.channel === channel && !!serverIdOf(o.id))
+        .filter(
+          (o) =>
+            o.status === 'draft' &&
+            o.channel === channel &&
+            !!serverIdOf(o.id) &&
+            // one waiting on a request is not a message to start from
+            !(how && outreachFrozen(o)),
+        )
         .first();
       if (started) return found(started);
       const r = await callApi('/drafts/compose', {
         personId: sid,
         kind: next.kind,
         channel,
-        ...(next.chat?.goalId ? { goalId: serverIdOf(next.chat.goalId) } : {}),
+        // with a register of its own, the chat's goal does not decide the words
+        ...(next.chat?.goalId && !how?.register ? { goalId: serverIdOf(next.chat.goalId) } : {}),
+        ...(how
+          ? {
+              outreach: true,
+              ...(how.register ? { register: how.register } : {}),
+              ...(how.brief ? { brief: how.brief } : {}),
+              ...(how.note ? { note: how.note } : {}),
+              ...(how.example
+                ? {
+                    example: {
+                      ...(how.example.subject ? { subject: how.example.subject } : {}),
+                      body: how.example.body,
+                    },
+                  }
+                : {}),
+              ...(how.changes?.length ? { changes: how.changes } : {}),
+              ...(how.asMessage ? { asMessage: true } : {}),
+            }
+          : {}),
       });
-      if (!r.ok) return { why: r.message };
+      if (!r.ok)
+        return how && (WRITING_LIMIT.has(r.reason) || (!!r.code && WRITING_LIMIT.has(r.code)))
+          ? { why: r.message, limit: true }
+          : { why: r.message };
       await keepServerDraft(r.value.draft, user.id);
       const d = await db.outbound.get(r.value.draft.id);
       if (d) return found(d);
     }
+    // an outreach message is written on the server or not at all: never in the browser's own words by surprise
+    if (how) return { why: 'Orbit has not saved them to your account yet' };
   }
   const r = await composeDraft(user, personId, next.kind, { confirmed: true, skipWarmUp: true, channel });
   if (r.kind !== 'draft') return { why: 'Orbit could not write this one' };
   // a draft started another way stays where it is, for the student to send from Drafts
   if (r.draft.channel !== channel) return { why: 'A draft to them is already started in Drafts' };
   if (channel === 'gmail' && !person.primaryEmail) return { why: 'No email address' };
+  if (how && !r.reopened) {
+    const { writeHere } = await import('./outreachWords');
+    return found(await writeHere(user, person, r.draft, how));
+  }
   return found(r.draft);
 }
 
@@ -383,12 +557,15 @@ export async function keepDraft(batchId: string, draftId: string): Promise<void>
 
 /**
  * Whether the shared message may be written into this draft: only a first message the batch wrote itself. A thank-you,
- * a reply, a follow-up, or a draft that was there before the batch keeps its own words and its own subject.
+ * a reply, a follow-up, or a draft that was there before the batch keeps its own words and its own subject. So does one
+ * the student edited by hand, and in an outreach batch one whose request is out.
  */
 export function templateMayWrite(
-  draft: Pick<OutboundMessage, 'id' | 'kind' | 'status'>,
-  batch?: Pick<BatchRow, 'keptDraftIds'>,
+  draft: Pick<OutboundMessage, 'id' | 'kind' | 'status'> & Partial<Pick<OutboundMessage, 'error'>>,
+  batch?: Pick<BatchRow, 'keptDraftIds'> & Partial<Pick<BatchRow, 'editedIds' | 'outreach'>>,
 ): boolean {
+  if (batch?.editedIds?.includes(draft.id)) return false;
+  if (batch?.outreach && outreachFrozen(draft)) return false;
   return (
     draft.status === 'draft' && FIRST_KINDS.includes(draft.kind) && !batch?.keptDraftIds?.includes(draft.id)
   );
@@ -403,7 +580,7 @@ export async function applyTemplate(
   draft: OutboundMessage,
   person: Person,
   template: { subject: string; body: string },
-  batch?: Pick<BatchRow, 'keptDraftIds'>,
+  batch?: Parameters<typeof templateMayWrite>[1],
 ): Promise<{ missing: string[]; kept?: true }> {
   if (!templateMayWrite(draft, batch)) return { missing: [], kept: true };
   const fill = { ...person, school: user.school };
@@ -547,6 +724,13 @@ export type SendNowOutcome =
   | { draftId: string; ok: true; channel: OutboundMessage['channel'] }
   | { draftId: string; ok: false; error: string; channel: OutboundMessage['channel']; overLimit?: true };
 
+export interface SendNowOptions {
+  /** the student chose, on this press, to go past the safe daily amount (core OVER_CAPS) */
+  pastSafe?: boolean;
+  /** Stop: the one on its way finishes, and the rest are not tried (they are not in the outcomes) */
+  signal?: AbortSignal;
+}
+
 /** How many messages on each way fit in the student's day now (Gmail's and LinkedIn's own daily limits). */
 export async function batchRoom(
   userId: string,
@@ -569,10 +753,12 @@ export async function sendBatchNow(
   batchId: string | undefined,
   drafts: OutboundMessage[],
   onProgress?: (n: number, total: number) => void,
+  opts: SendNowOptions = {},
 ): Promise<SendNowOutcome[]> {
   const out: SendNowOutcome[] = [];
   const full = new Set<string>();
   for (const [i, d] of drafts.entries()) {
+    if (opts.signal?.aborted) break;
     onProgress?.(i + 1, drafts.length);
     if (full.has(d.channel)) {
       out.push({ draftId: d.id, ok: false, error: OVER_LIMIT, channel: d.channel, overLimit: true });
@@ -585,6 +771,7 @@ export async function sendBatchNow(
     }
     const r = await approveAndSend(user, msg.id, msg.bodyFinal ?? msg.bodyDraft, msg.subject, new Date(), {
       undoWindowMs: 0,
+      ...(opts.pastSafe ? { pastSafe: true } : {}),
     });
     if (r.ok && r.status === 'handed_off') {
       // a send that would open another app is not part of one press: it stays a draft for its own Send
@@ -617,6 +804,8 @@ export interface BatchProgress {
   sent: number;
   scheduled: number;
   replied: number;
+  /** an outreach batch: connection requests out, each message waiting for them to accept */
+  requested?: number;
   /** put back as a draft, failed, or cancelled */
   stopped: number;
   nextAt?: string;
@@ -626,8 +815,11 @@ export interface BatchProgress {
 export async function batchProgress(batch: BatchRow): Promise<BatchProgress> {
   const rows = (await db.outbound.bulkGet(batch.draftIds)).filter((o): o is OutboundMessage => !!o);
   const out: BatchProgress = { total: rows.length, sent: 0, scheduled: 0, replied: 0, stopped: 0 };
+  if (batch.outreach) out.requested = 0;
   for (const o of rows) {
-    if (o.status === 'sent') {
+    // a request that went is not a message put back: its words go once they accept
+    if (batch.outreach && o.status === 'draft' && o.error === DRAFT_AFTER_ACCEPT) out.requested!++;
+    else if (o.status === 'sent') {
       out.sent++;
       const chats = await db.chats.where('personId').equals(o.personId).toArray();
       if (chats.some((c) => !!c.lastInboundAt && !!o.sentAt && c.lastInboundAt > o.sentAt)) out.replied++;
@@ -686,11 +878,13 @@ export async function discardBatch(batchId: string): Promise<DiscardedBatch | un
   const kept = new Set(batch.keptDraftIds ?? []);
   const rows = (await db.outbound.bulkGet(batch.draftIds)).filter((o): o is OutboundMessage => !!o);
   const cancelled: string[] = [];
-  const approved = rows.filter((o) => o.status !== 'draft' && o.status !== 'cancelled');
+  // an outreach batch: a message whose request is out was approved with it, so it stays like one that went
+  const out = (o: OutboundMessage) => !!batch.outreach && outreachFrozen(o);
+  const approved = rows.filter((o) => (o.status !== 'draft' && o.status !== 'cancelled') || out(o));
   // one transaction for the whole batch: forty-seven separate ones took about 2.6 seconds, each one waking every
   // screen that watches the drafts (V-12). Only a draft is set aside, the same rule as `discardDraft`.
   await db.transaction('rw', db.outbound, db.batches, async () => {
-    const mine = rows.filter((o) => o.status === 'draft' && !kept.has(o.id)).map((o) => o.id);
+    const mine = rows.filter((o) => o.status === 'draft' && !kept.has(o.id) && !out(o)).map((o) => o.id);
     if (mine.length)
       await db.outbound
         .where('id')
@@ -723,16 +917,18 @@ export async function undoDiscard(d: DiscardedBatch): Promise<void> {
 
 /**
  * A batch left alone for a day with nothing approved cleans itself up: its drafts are set aside and the batch goes,
- * so a half-built batch never sits in Drafts for good. Returns how many batches went.
+ * so a half-built batch never sits in Drafts for good. An outreach batch is kept OUTREACH_DAYS: it is worked through
+ * a few a day. Returns how many batches went.
  */
 export async function cleanStaleBatches(userId: string, now = new Date()): Promise<number> {
-  const cutoff = now.getTime() - 86_400_000;
+  const DAY = 86_400_000;
   let n = 0;
   for (const b of await db.batches.where('userId').equals(userId).toArray()) {
-    if (Date.parse(b.createdAt) > cutoff) continue;
+    if (Date.parse(b.createdAt) > now.getTime() - (b.outreach ? OUTREACH_DAYS : 1) * DAY) continue;
     if (b.sentAt || b.scheduledAt || b.pacedAt || b.pacedIds?.length) continue;
     const rows = (await db.outbound.bulkGet(b.draftIds)).filter((o): o is OutboundMessage => !!o);
     if (rows.some((o) => o.status !== 'draft' && o.status !== 'cancelled')) continue;
+    if (b.outreach && rows.some(outreachFrozen)) continue;
     await discardBatch(b.id);
     n++;
   }

@@ -243,7 +243,12 @@ function SendManyNow() {
         }
         // who they are to the student now: someone already talking, with a draft of another kind, or with a message
         // on its way is left out, whatever was written for them before
-        const now = await recipientState(user, p, new Date(), { linkedIn, via, ownDraftIds: own });
+        const now = await recipientState(user, p, new Date(), {
+          linkedIn,
+          via,
+          ownDraftIds: own,
+          ...(b.outreach ? { only: b.outreach.channel } : {}),
+        });
         // a draft already written goes the way it was written; a draft to an address Orbit built says so
         const goes = !!d && ['ready', 'wait', 'no_email', 'bad_email'].includes(now.state);
         const state: RecipientState = goes

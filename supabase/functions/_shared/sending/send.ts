@@ -29,6 +29,12 @@
  * (`not_sent_later`) for the student's own Send, a paced LinkedIn message needs a fresh tap like any other, and a daily
  * limit puts the message back as a draft with the reason instead of moving it to the next send window.
  *
+ * Past the safe amount (`pastSafe`, docs/plan/47-outreach-commands.md §8): the student chose, on that press, to send
+ * more than SEND_CAPS today. Kept on the approval (`past_safe`) and honoured only when it is their newest approval of
+ * these words and at most PAST_SAFE_FRESH_MS old: OVER_CAPS then holds instead, over the last 24 hours. It lifts the
+ * Gmail, LinkedIn message and connection request numbers and nothing else: not the sales limit, Instagram's or X's,
+ * and none of the rules above. Never with a time to send at, a paced approval or a follow-up kept for after an accept.
+ *
  * The owner's stop button (switches.ts, Settings → Launch): while `sends` is off nothing goes out at all. A held email
  * stays approved and queued (`sends_paused`), is looked at again every few minutes and at once when the owner turns
  * the switch back on, and is still claimed by one job only, so it is neither lost nor sent twice. A LinkedIn,
@@ -79,7 +85,14 @@ import {
   pacedSlot,
 } from '@orbit/core/safety/linkedinPace';
 import { PACING_ENABLED, SCHEDULE_MAX_DAYS, SCHEDULE_MIN_LEAD_MS } from '@orbit/core/safety/pacing';
-import { checkSend, messageHash, type SafetyViolation, SEND_CAPS } from '@orbit/core/safety/rules';
+import {
+  checkSend,
+  messageHash,
+  OVER_CAPS,
+  PAST_SAFE_FRESH_MS,
+  type SafetyViolation,
+  SEND_CAPS,
+} from '@orbit/core/safety/rules';
 import type { DraftApproveRequest, ServerDraft } from '@orbit/core/server/api';
 import type { CoffeeChat } from '@orbit/core/types';
 import { historyWith } from '../compose/compose.ts';
@@ -144,6 +157,21 @@ export function orbitTimed(approvals: Approval[], hash: string): boolean {
   return at - new Date(last.created_at).getTime() > SOON_MS;
 }
 
+/** Why a send past the safe amount came back as a draft: the press that allowed it was too long ago. */
+export const PAST_SAFE_EXPIRED = 'past_safe_expired';
+
+/**
+ * Whether the student chose to go past the safe amount for these words: their newest approval of them says so, and it
+ * is still fresh. `expired` when it was too long ago, so the ordinary limits hold again.
+ */
+export function pastSafeOf(approvals: Approval[], hash: string, now: Date): 'fresh' | 'expired' | undefined {
+  const last = approvals.find(
+    (a) => a.action === 'draft.approve' && a.actor === 'user' && a.details?.hash === hash,
+  );
+  if (last?.details?.past_safe !== true) return undefined;
+  return now.getTime() - new Date(last.created_at).getTime() <= PAST_SAFE_FRESH_MS ? 'fresh' : 'expired';
+}
+
 /** A LinkedIn send needs the user's tap on that message within this window (a paced one: its own, longer). */
 export const LINKEDIN_CONFIRM_MS = 15 * 60_000;
 /** How far behind the server's clock a paced approval's click time may be and still be believed. */
@@ -154,6 +182,7 @@ const PACED_ROLL_CODES: ReadonlySet<string> = new Set([
   'linkedin_invite_daily_cap',
   'linkedin_invite_weekly_cap',
 ]);
+const DAY_MS = 86_400_000;
 /** Instagram messages a day, every one a tap (plan 43 §4). */
 export const INSTAGRAM_PER_DAY = 10;
 /** X messages a day, every one a tap (plan 43 §5). */
@@ -224,10 +253,14 @@ async function postalAddress(db: Db, userId: string): Promise<string> {
   return typeof v === 'string' ? v.trim() : '';
 }
 
-/** A sales first touch on Gmail is commercial email: it needs the postal address and the opt-out footer. */
+/**
+ * A sales first touch on Gmail is commercial email: it needs the postal address and the opt-out footer. A message of a
+ * mass outreach batch is never one (plan 47 §0), whatever goal it is on.
+ */
 async function salesFirstTouch(db: Db, d: DraftRow): Promise<boolean> {
   return (
     d.channel === 'gmail' &&
+    !d.ask?.outreach &&
     FIRST_TOUCH_KINDS.has(d.kind as never) &&
     (await goalKindOf(db, d.goal_id)) === 'sales'
   );
@@ -241,6 +274,14 @@ export async function approveDraft(
   req: Partial<DraftApproveRequest>,
 ): Promise<ServerDraft> {
   const db = s.db;
+  // past the safe amount only on a press that sends now, never for a time to come
+  const pastSafe = req.pastSafe === true;
+  if (pastSafe && (req.sendAt !== undefined || req.pickedTime || req.paced || req.afterAccept))
+    throw new HttpError(
+      409,
+      'past_safe_now_only',
+      'going past the safe amount is for messages you send now, not for later ones',
+    );
   // a message the student wrote in the app: kept as their draft first, so this tap sends it like any other
   if (req.write) await keepWrittenDraft(db, userId, req);
   let d = await loadDraft(db, userId, req.draftId);
@@ -344,6 +385,7 @@ export async function approveDraft(
     ...clicked,
     ...(picked ? { picked_time: true } : {}),
     ...(heldForAccept ? { after_accept_wait: true } : {}),
+    ...(pastSafe ? { past_safe: true } : {}),
   });
   if (isTap(row.channel))
     await audit(db, userId, 'user', 'draft.confirm', row.id, {
@@ -929,8 +971,11 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     }
   }
   const zone = validZone(u.timezone) ?? 'America/New_York';
-  // 4. caps (the table in core, or the student's own lower limit)
-  const cap = await capReached(db, userId, d, now, u);
+  // 4. caps (the table in core, or the student's own lower limit; past the safe amount on a fresh press that says so)
+  const past = pastSafeOf(approvals, hash, now);
+  const over = past === 'fresh';
+  const reached = await capReached(db, userId, d, now, u, over);
+  const cap = reached && past === 'expired' ? PAST_SAFE_EXPIRED : reached;
   // a paced message over the day's limit goes the next morning, still approved
   if (cap && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap);
   // pacing off: over the day's limit it is a draft again, with the reason; nothing is moved to another day
@@ -1087,7 +1132,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
           ? 'linkedin_already_invited'
           : paced
             ? pacedInviteCapReached(db, userId, now, zone)
-            : inviteCapReached(db, userId, now),
+            : inviteCapReached(db, userId, now, over ? OVER_CAPS : SEND_CAPS),
     });
     // a paced connection request over its day goes the next morning, still approved
     if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
@@ -1231,6 +1276,9 @@ export async function afterSend(db: Db, userId: string, d: DraftRow, now: Date) 
  * The cap that stops this send, if any: the table in core (plan 29 §B2.1), or the student's own lower daily limit.
  * By hand: LinkedIn 10 a day, a sales goal's first touches by email 30 a day, every other email 15 a day. On Orbit's
  * own (`auto`): also at most 5 a day, and first messages 3 a day and 12 a week; LinkedIn never.
+ *
+ * `over`: the student chose to go past the safe amount (pastSafeOf). Email and LinkedIn messages are then held to
+ * OVER_CAPS, over the last 24 hours, so two presses around midnight cannot double it. The other limits stay.
  */
 async function capReached(
   db: Db,
@@ -1238,10 +1286,12 @@ async function capReached(
   d: DraftRow,
   now: Date,
   u: Pick<UserRow, 'timezone' | 'settings'>,
+  over = false,
 ): Promise<string | null> {
   const zone = validZone(u.timezone) ?? 'America/New_York';
   const key = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(now);
   const dayStart = zonedTime(key, 0, 0, zone);
+  const since = over ? new Date(now.getTime() - DAY_MS) : dayStart;
   // sends claimed earlier by another worker and not yet recorded count too, so two at once never pass a cap
   // together (the earlier claim goes first; the later one waits for the next window)
   const [f] = await db.sql<{ n: number; first: number }>`
@@ -1256,8 +1306,10 @@ async function capReached(
     const [r] = await db.sql<{ n: number }>`
       select count(*)::int as n from orbit.drafts
        where user_id = ${userId}::uuid and channel = 'linkedin' and status = 'sent'
-         and sent_at >= ${dayStart}::timestamptz`;
-    const cap = ownCap(u.settings, 'daily_send_cap_linkedin', SEND_CAPS.linkedinPerDay);
+         and sent_at >= ${since}::timestamptz`;
+    const cap = over
+      ? OVER_CAPS.linkedinPerDay
+      : ownCap(u.settings, 'daily_send_cap_linkedin', SEND_CAPS.linkedinPerDay);
     return (r?.n ?? 0) + inFlight >= cap ? 'linkedin_daily_cap' : null;
   }
   if (d.channel === ('instagram' as string)) {
@@ -1280,18 +1332,23 @@ async function capReached(
     const [r] = await db.sql<{ n: number }>`
       select count(*)::int as n from orbit.drafts dr join orbit.goals g on g.id = dr.goal_id
        where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent' and g.kind = 'sales'
-         and dr.kind in ('first_touch', 'warm_first_touch', 'outreach') and dr.sent_at >= ${dayStart}::timestamptz`;
+         and dr.kind in ('first_touch', 'warm_first_touch', 'outreach') and dr.ask->>'outreach' is null
+         and dr.sent_at >= ${dayStart}::timestamptz`;
     return (r?.n ?? 0) + inFlightFirst >= SEND_CAPS.gmailSalesFirstTouchesPerDay
       ? 'gmail_sales_daily_cap'
       : null;
   }
+  // the ceiling past the safe amount is on everything the mailbox sent, a sales goal's first touches too
   const [r] = await db.sql<{ n: number }>`
     select count(*)::int as n from orbit.drafts dr
      where dr.user_id = ${userId}::uuid and dr.channel = 'gmail' and dr.status = 'sent'
-       and dr.sent_at >= ${dayStart}::timestamptz
-       and not (dr.kind in ('first_touch', 'warm_first_touch', 'outreach')
-                and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales'))`;
-  const cap = ownCap(u.settings, 'daily_send_cap_gmail', SEND_CAPS.gmailPerDay);
+       and dr.sent_at >= ${since}::timestamptz
+       and (${over}::boolean or not (dr.kind in ('first_touch', 'warm_first_touch', 'outreach')
+                and dr.ask->>'outreach' is null
+                and exists (select 1 from orbit.goals g where g.id = dr.goal_id and g.kind = 'sales')))`;
+  const cap = over
+    ? OVER_CAPS.gmailPerDay
+    : ownCap(u.settings, 'daily_send_cap_gmail', SEND_CAPS.gmailPerDay);
   return (r?.n ?? 0) + inFlight >= cap ? 'gmail_daily_cap' : null;
 }
 
@@ -1360,16 +1417,22 @@ export async function resumePausedSends(db: Db, queue: Services['queue'], now: D
 /**
  * LinkedIn invites: 15 a day and 60 a week, counted from the audit log (invites go out only on a tap). Asked by
  * `sendDraft` just before a message goes as a connection request, which writes the `linkedin.invite` row it counts.
+ * `caps` is OVER_CAPS when the student chose, on that press, to go past the safe amount.
  */
-export async function inviteCapReached(db: Db, userId: string, now: Date): Promise<string | null> {
+export async function inviteCapReached(
+  db: Db,
+  userId: string,
+  now: Date,
+  caps: { linkedinInvitesPerDay: number; linkedinInvitesPerWeek: number } = SEND_CAPS,
+): Promise<string | null> {
   const [r] = await db.sql<{ day: number; week: number }>`
     select count(*) filter (where created_at >= ${new Date(now.getTime() - 86_400_000)}::timestamptz)::int as day,
            count(*)::int as week
       from orbit.audit_log
      where user_id = ${userId}::uuid and action = 'linkedin.invite'
        and created_at >= ${new Date(now.getTime() - 7 * 86_400_000)}::timestamptz`;
-  if ((r?.day ?? 0) >= SEND_CAPS.linkedinInvitesPerDay) return 'linkedin_invite_daily_cap';
-  if ((r?.week ?? 0) >= SEND_CAPS.linkedinInvitesPerWeek) return 'linkedin_invite_weekly_cap';
+  if ((r?.day ?? 0) >= caps.linkedinInvitesPerDay) return 'linkedin_invite_daily_cap';
+  if ((r?.week ?? 0) >= caps.linkedinInvitesPerWeek) return 'linkedin_invite_weekly_cap';
   return null;
 }
 
@@ -1404,6 +1467,8 @@ type Approval = {
     after_accept?: boolean;
     /** a tap held until 5 minutes after the accept (at most 5 minutes): still the student's own tap */
     after_accept_wait?: boolean;
+    /** the student chose, on that press, to go past the safe daily amount */
+    past_safe?: boolean;
   };
   created_at: Date;
 };
