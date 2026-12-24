@@ -95,6 +95,19 @@ machine was busiest:
 The first opening is clearly faster. On a machine at rest the gain on opening again is small on this line: it was already
 near a second.
 
+"Try the demo", from the press to the app on screen, unslowed, eight runs of each build pressed 9 seconds after the page
+opened and eight pressed at once:
+
+| | Before | After |
+| --- | --- | --- |
+| Pressed after 9 s on the page | 8.4 to 10.5 s | 1.6 to 2.0 s |
+| Pressed at once | 7.7 to 9.0 s | 1.8 to 2.1 s |
+
+The season is still replayed email by email, so its dates and weekdays are always right for today, but over tables in
+memory (`db/memoryStage.ts`): closeness and the duplicate search are worked out once after the last email, and the disk
+is written once, behind the opened page. `memoryStage.test.ts` compares the result with the old way, row for row. A
+reload within about the first second, before that write is done, shows the landing page again.
+
 The walk changes too much from run to run on that machine to compare step by step, so CI reports it and does not fail on
 it. The long freezes it still finds with 5,000 people come from ranking the whole network (Discover's suggestions and
 the next steps), whichever page is open when that runs.

@@ -285,7 +285,8 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await expect(page.getByTestId('friends-requested')).toHaveCount(0);
     await tiles.first().getByTestId('friend-suggestion-add').click();
     await expect(tiles.first().getByTestId('friend-suggestion-add')).toHaveText('Requested');
-    expect(api.state.friendFinder.requests).toEqual(['u_jordan']);
+    // the button changes with the press; the request follows it
+    await expect.poll(() => api.state.friendFinder.requests).toEqual(['u_jordan']);
     // and the request shows in the side column, waiting on Jordan
     const sent = page.getByTestId('friends-requested').getByTestId('friends-requested-row');
     await expect(sent).toHaveCount(1);
@@ -313,7 +314,7 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await expect(sam).toContainText('You know them well');
     await sam.getByTestId('friend-invitee-invite').click();
     await expect(sam.getByTestId('friend-invitee-invite')).toHaveText('Invited');
-    expect(api.state.friendFinder.invitedPeople).toEqual(['p_inv_sam']);
+    await expect.poll(() => api.state.friendFinder.invitedPeople).toEqual(['p_inv_sam']);
     // someone with no address: the invite goes as a LinkedIn message, and the toast says so
     const lee = page.getByTestId('friend-invitee').filter({ hasText: 'Lee Park' });
     await lee.getByTestId('friend-invitee-invite').click();
