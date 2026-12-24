@@ -281,8 +281,9 @@ export function PipelineBoard({
     anchor.current = el ? { el, top: el.getBoundingClientRect().top } : undefined;
     setExpanded((cur) => ({ ...cur, [stage]: cur[stage] === chatId ? undefined : chatId }));
   };
+  // by the column it sits in, which is not always its stage (a warm-up sits in To contact)
   const toggleCard = useSteady((chat: CoffeeChat, el?: HTMLElement | null) =>
-    toggle(chat.stage, chat.id, el),
+    toggle(columnOf(chat.stage), chat.id, el),
   );
   const lift = useSteady(start);
   const pickOrSwallow = useSteady((e: React.MouseEvent, id: string) => {
