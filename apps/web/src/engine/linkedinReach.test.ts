@@ -12,6 +12,8 @@ import { onAskedChannel } from '../chat/tools/drafts';
 import { db, wipeDatabase } from '../db/schema';
 import { followUpFor, saveFollowUp } from './afterAccept';
 import { sendRequestWithoutNote } from './blankRequest';
+import { startsWithWarmUp } from './brief';
+import { composeDraft } from './drafts';
 import { linkedInTaken } from './linkedinPace';
 import {
   linkedinFactsFor,
@@ -222,6 +224,17 @@ describe('who the student can write to', () => {
     expect(isConnectionNote(draftTo(robert, LONG), robert, await linkedinFactsFor(robert))).toBe(false);
     expect(isConnectionNote(draftTo(robert, LONG), robert)).toBe(true);
     expect(isConnectionNote({ channel: 'gmail' }, robert)).toBe(false);
+  });
+
+  it('someone they write with is never a stranger to warm up to, however low the tie reads', async () => {
+    // the nightly look at ties can put a person added by hand under the line
+    for (const p of [robert, nina, kelly]) await db.people.update(p.id, { strength: 0.05 });
+    expect(await startsWithWarmUp(user, robert.id)).toBe(false);
+    expect((await composeDraft(user, robert.id, 'outreach')).kind).toBe('draft');
+    // a bare note nobody answered, and a connection never written to, are still strangers
+    expect(await startsWithWarmUp(user, nina.id)).toBe(true);
+    expect((await composeDraft(user, nina.id, 'outreach')).kind).toBe('warmup_choice');
+    expect(await startsWithWarmUp(user, kelly.id)).toBe(true);
   });
 
   it('the suggestion strip offers a message to them, and a connection request only to a stranger', async () => {
