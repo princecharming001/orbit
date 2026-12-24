@@ -3146,6 +3146,38 @@ test.describe('Morning brief', () => {
     expect(page.url()).toBe(url);
   });
 
+  test('a reply shows what was said before, and someone unwanted leaves every list until Undo', async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const brief = await demoWithMorning(page);
+    const steps = await stepToEnd(page);
+    expect(steps).toContain('replies');
+    while ((await brief.getAttribute('data-step')) !== 'replies') await page.keyboard.press('ArrowLeft');
+    const reply = brief.getByTestId('morning-reply').first();
+    await expect(reply).toHaveAttribute('data-phase', /ready|none/, { timeout: 30_000 });
+    const phase = (await reply.getAttribute('data-phase'))!;
+
+    // the conversation opens above their message, and folds away again
+    await reply.getByTestId('thread-context-toggle').click();
+    await expect(reply.getByTestId('thread-context-all').locator('li').first()).toBeVisible();
+    await reply.getByTestId('thread-context-collapse').click();
+    await expect(reply.getByTestId('thread-context-toggle')).toBeVisible();
+
+    const name = (await reply.getByTestId('morning-reply-name').innerText()).trim();
+    await reply.getByTestId('morning-reply-menu').click();
+    await reply.getByTestId('morning-reply-drop').click();
+    await expect(reply).toHaveAttribute('data-phase', 'dropped');
+    // it is still one line with its Undo after moving between steps
+    await page.keyboard.press('ArrowLeft');
+    await expect(brief).not.toHaveAttribute('data-step', 'replies');
+    await page.keyboard.press('ArrowRight');
+    await expect(reply).toHaveAttribute('data-phase', 'dropped');
+    await reply.getByTestId('morning-reply-undo').click();
+    await expect(reply).toHaveAttribute('data-phase', phase, { timeout: 30_000 });
+    await expect(reply.getByTestId('morning-reply-name')).toHaveText(name);
+  });
+
   test('minimized, it waits as an island on Home and comes back at the same step', async ({ page }) => {
     test.setTimeout(180_000);
     const brief = await demoWithMorning(page);
