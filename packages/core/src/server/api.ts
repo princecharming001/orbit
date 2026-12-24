@@ -254,6 +254,8 @@ export interface SourceSearchRequest {
   criteria?: { text: string; need?: 'must' | 'nice' }[];
   /** people only: companies and funds a provider returned are left out */
   peopleOnly?: boolean;
+  /** answered at once with `pending` and a `jobId`; the search runs behind the answer */
+  background?: boolean;
 }
 export interface SourceSearchResponse {
   batchId: string;
@@ -271,7 +273,19 @@ export interface SourceSearchResponse {
    * `linkedin` (searches through their own LinkedIn). The results are what the other sources found.
    */
   limits?: ('web' | 'linkedin')[];
+  /** with `background`: the search is running, `results` is empty, and POST /actions/result {jobId} has the answer */
+  pending?: true;
+  jobId?: string;
 }
+/** POST /actions/result: how something asked for with `background: true` went */
+export interface ActionResultRequest {
+  jobId: string;
+}
+export type ActionResultResponse<T = unknown> =
+  | { status: 'pending' }
+  /** `result` is what the route answers without `background` */
+  | { status: 'done'; result: T }
+  | { status: 'failed'; error: { code: string; message: string } };
 /** POST /source/email: one person's address looked up on demand (plan 35 C3), by recommendation or by person */
 export interface SourceEmailRequest {
   recommendationId?: string;
@@ -316,6 +330,8 @@ export interface SourceConnectRequest {
    * `body` is the words as the student left them.
    */
   keep?: { draftId: string; body: string; kind: MessageKind };
+  /** answered once the person is saved and the request is claimed (`pending`): LinkedIn is asked behind the answer */
+  background?: boolean;
 }
 /** Why a connection request did not go on this call; the person is saved either way. */
 export type SourceConnectCode =
@@ -355,6 +371,9 @@ export interface SourceConnectResponse {
   reason?: string;
   /** the note from `keep` now waits for them to accept (a request went, or one was already out) */
   kept?: boolean;
+  /** with `background`: LinkedIn is being asked, and POST /actions/result {jobId} has the answer */
+  pending?: true;
+  jobId?: string;
 }
 /**
  * The words for each reason a connection request did not go. Every one says what happened to the person too: they are
@@ -519,10 +538,24 @@ export interface DraftComposeRequest {
   channel: ApiChannel;
   /** reply drafts point at the inbound message */
   replyToMessageId?: string;
+  /** the words as they are written, as server-sent events (DraftStreamEvent), instead of one JSON answer */
+  stream?: boolean;
 }
 export interface DraftResponse {
   draft: ServerDraft;
+  /** POST /drafts/approve with `background`: the send is running behind this answer; how it went is on the draft */
+  pending?: true;
 }
+/**
+ * One event of a streamed draft (`stream: true` on /drafts/compose and /replies/draft), each a `data: <json>` line. The
+ * text that streams is a preview: only the draft in `done` has been checked and saved.
+ */
+export type DraftStreamEvent =
+  | { type: 'delta'; field: 'subject' | 'body'; text: string }
+  /** the first try failed the checks: both texts start again */
+  | { type: 'reset' }
+  | { type: 'done'; draft: ServerDraft }
+  | { type: 'error'; status: number; error: { code: string; message: string } };
 /**
  * POST /drafts/approve: `sendAt` absent = next send window (§7.3); LinkedIn needs `confirm: true` from a tap, and goes
  * at once unless it is `paced` (Send to many's one click), when it waits for its `sendAt`
@@ -567,6 +600,8 @@ export interface DraftApproveRequest {
    * Only for someone with a request out to them who is not yet a connection; the draft waits (`DRAFT_AFTER_ACCEPT`).
    */
   afterAccept?: boolean;
+  /** one that is due now: answered once the approval is recorded (`pending`), and sent behind the answer */
+  background?: boolean;
 }
 /** Who a message the student wrote in the app is for and what kind it is (POST /drafts/approve `write`). */
 export interface DraftWrite {

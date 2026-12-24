@@ -4,7 +4,7 @@
  *                                                       instagram or x (plan 43: a tap to send; Instagram's `note`
  *                                                       when it will land in their requests)
  *   POST /drafts/approve {draftId, sendAt?, pickedTime?, confirm?, body?, subject?, attachments?, write?, paced?,
- *                         clickedAt?}
+ *                         clickedAt?, background?}
  *                                                    → {draft}; no sendAt = the next send window; LinkedIn needs
  *                                                       confirm: true and goes at once, or with paced: true (Send to
  *                                                       many's one click) at its sendAt, paced after the others and
@@ -17,18 +17,24 @@
  *                                                       is kept under draftId and sent on this tap;
  *                                                       afterAccept: true with confirm: a LinkedIn follow-up to
  *                                                       someone with a request out, approved to go on its own a few
- *                                                       minutes after they accept (nothing goes now)
+ *                                                       minutes after they accept (nothing goes now);
+ *                                                       background: true: one that is due now is approved and
+ *                                                       answered at once, {draft (still `approved`), pending: true},
+ *                                                       and sent behind the answer: how it went is on the draft in
+ *                                                       the next pulls (sent, failed with its error, or approved for
+ *                                                       a later time when the provider was busy)
  *   POST /drafts/cancel {draftId}                      → {draft} (an approved send that has not gone out)
  *   POST /drafts/discard {draftId}                     → {draft}
  */
 import type { DraftComposeRequest, DraftWrite } from '@orbit/core/server/api';
 import type { MessageKind } from '@orbit/core/types';
+import { behindOf } from '../../_shared/behind.ts';
 import { composeDraft } from '../../_shared/compose/compose.ts';
 import { type DraftRow, loadDraft, toServerDraft } from '../../_shared/compose/drafts.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { parseIncomingFiles, setDraftFiles } from '../../_shared/sending/files.ts';
 import {
-  approveDraft,
+  approveAndSend,
   cancelDraft,
   discardDraft,
   instagramRequestNote,
@@ -192,7 +198,7 @@ async function approve(ctx: Ctx): Promise<Response> {
     await loadDraft(ctx.db, ctx.userId!, draftId);
     await setDraftFiles(ctx.db, ctx.userId!, draftId, files);
   }
-  const draft = await approveDraft(ctx.services(), ctx.userId!, {
+  const req = {
     draftId,
     sendAt: typeof b.sendAt === 'string' ? b.sendAt : undefined,
     confirm: b.confirm === true,
@@ -206,8 +212,9 @@ async function approve(ctx: Ctx): Promise<Response> {
     ...(b.body !== undefined ? { body: b.body as string } : {}),
     ...(b.subject !== undefined ? { subject: b.subject as string | null } : {}),
     ...(write ? { write } : {}),
-  });
-  return json(200, { draft });
+  };
+  const behind = b.background === true ? behindOf(ctx.waitUntil) : undefined;
+  return json(200, await approveAndSend(ctx.services(), ctx.userId!, req, behind));
 }
 
 async function cancel(ctx: Ctx): Promise<Response> {
