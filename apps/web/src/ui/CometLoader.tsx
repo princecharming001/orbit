@@ -1,13 +1,11 @@
 /**
- * Orbit's own "working on it": the logo, flying. The moon goes once round its planet with a green comet tail behind
- * it, larger as it passes in front and smaller behind; the planet gives a small beat as it passes and sends out one
- * ring; then the tail is gone and, for a moment, it is the logo again. Drawn in the page (no library, no video), so
- * it is sharp at any size and has no box around it. It takes a fixed square, so nothing moves when it appears. With
- * reduced motion it is the logo with its tail out, still (styles: `.lap-*`).
+ * Orbit's own "working on it": the logo in fine lines and dark green, its moon going round and round. It moves the
+ * way a thing on a tilted ring does, quick across the front and the back and slow at the ends, a little larger in
+ * front and smaller behind, with one long tail that fades out. Nothing else moves. Drawn in the page (no library, no
+ * video), so it is sharp at any size. It takes a fixed square, so nothing shifts when it appears. With reduced motion
+ * the moon stands where the logo has it, its tail behind it (styles: `.lap-*`).
  *
- * `CometLoader` is the small mark that sits beside a line of words ("Searching…"). `CometEdge` is the same comet
- * crossing the top edge of a box that is being filled again (a table whose rows stay, dimmed, while a new search
- * runs): put it inside a `relative` box.
+ * It sits beside a line of words ("Searching…"), which say what is happening.
  */
 import type { CSSProperties } from 'react';
 import { cx } from './index';
@@ -23,11 +21,15 @@ const LAP = 100;
 const MOON_AT = LAP / 2;
 
 /**
- * The tail, longest and thinnest first: ten faint strokes, each ending where the moon is, so where they lie over each
- * other near it the tail is solid and wide, and it tapers to nothing behind.
+ * The tail, longest and finest first: many faint strokes, each ending where the moon is, so they build up towards it.
+ * No single one can be seen, and the tail fades out smoothly behind.
  */
-const TAIL = Array.from({ length: 10 }, (_, i) => ({ length: 42 - i * 4, width: 1.2 + i * 0.28 }));
-const TAIL_OPACITY = 0.3;
+const STROKES = 20;
+const TAIL = Array.from({ length: STROKES }, (_, i) => {
+  const near = (i + 1) / STROKES;
+  return { length: 46 * (1 - near) + 3, width: 0.7 + 1.5 * near };
+});
+const TAIL_OPACITY = 0.11;
 
 export function CometLoader({
   size = 24,
@@ -54,57 +56,32 @@ export function CometLoader({
       aria-hidden={label ? undefined : true}
       data-testid={testId}
     >
-      <circle className="lap-ring" cx="16" cy="16" r="15" stroke="var(--color-good)" strokeWidth="1.4" />
-      <g transform={TILT}>
-        <path className="lap-line" d={ORBIT} stroke="var(--color-ink)" strokeWidth="1.8" />
-      </g>
-      <circle className="lap-planet" cx="16" cy="16" r="3.6" fill="var(--color-ink)" />
-      <g transform={TILT} strokeLinecap="round">
-        <g className="lap-tail">
-          {TAIL.map((t) => (
-            <path
-              key={t.length}
-              d={ORBIT}
-              pathLength={LAP}
-              className="lap-fly"
-              stroke="var(--color-good)"
-              strokeWidth={t.width}
-              strokeOpacity={TAIL_OPACITY}
-              strokeDasharray={`${t.length} ${LAP - t.length}`}
-              style={{ '--lap-from': `${t.length - MOON_AT}px` } as CSSProperties}
-            />
-          ))}
-        </g>
+      <g transform={TILT} stroke="var(--color-accent)">
+        <path className="lap-line" d={ORBIT} strokeWidth="1" strokeOpacity="0.2" />
+        {TAIL.map((t) => (
+          <path
+            key={t.length}
+            d={ORBIT}
+            pathLength={LAP}
+            className="lap-fly"
+            strokeWidth={t.width}
+            strokeOpacity={TAIL_OPACITY}
+            strokeDasharray={`${t.length} ${LAP - t.length}`}
+            style={{ '--lap-from': `${t.length - MOON_AT}px` } as CSSProperties}
+          />
+        ))}
         {/* the moon: a dash of no length with a round cap is a dot, and it flies the same way round */}
         <path
           d={ORBIT}
           pathLength={LAP}
           className="lap-fly lap-moon"
-          stroke="var(--color-ink)"
-          strokeWidth="5"
+          strokeWidth="4"
+          strokeLinecap="round"
           strokeDasharray={`0.01 ${LAP - 0.01}`}
           style={{ '--lap-from': `${-MOON_AT}px` } as CSSProperties}
         />
       </g>
+      <circle className="lap-planet" cx="16" cy="16" r="3.2" fill="var(--color-accent)" />
     </svg>
-  );
-}
-
-/**
- * The comet crossing the top edge of a box, left to right, again and again while the box is being filled. It lies
- * over the edge and takes no room. Decoration: the words beside the box say what is happening.
- */
-export function CometEdge({ className, testId }: { className?: string; testId?: string }) {
-  return (
-    <span
-      className={cx('comet-edge pointer-events-none absolute inset-x-2.5 -top-px block h-[3px]', className)}
-      aria-hidden
-      data-testid={testId}
-    >
-      <span className="comet-edge-run">
-        <span className="comet-edge-tail" />
-        <span className="comet-edge-head" />
-      </span>
-    </span>
   );
 }

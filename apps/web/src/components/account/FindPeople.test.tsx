@@ -1585,7 +1585,6 @@ describe('Find people: under the table, and while it loads', () => {
     expect($('find-busy')!.tagName).toBe('P');
     expect($('find-busy')!.textContent).toBe('Searching your network and beyond…');
     expect($('find-comet', $('find-busy')!)!.tagName.toLowerCase()).toBe('svg');
-    expect($('find-comet-edge')).toBeNull();
     await act(async () => finish(result([own, fresh], { unread: 2 })));
     expect($('find-busy')).toBeNull();
     expect($('find-count')!.textContent).toBe('2 matches');
@@ -1599,13 +1598,10 @@ describe('Find people: under the table, and while it loads', () => {
     expect(busy.closest('[data-testid="find-tools"]')).not.toBeNull();
     expect($('find-comet', busy)).not.toBeNull();
     expect($('find-count')).toBeNull();
-    const edge = $('find-comet-edge')!;
-    expect(edge.parentElement).toBe($('find-results')!.parentElement);
-    expect(edge.parentElement!.className).toContain('opacity-70');
+    expect($('find-results')!.parentElement!.className).toContain('opacity-70');
     expect($('find-more')).toBeNull();
     await act(async () => finish(result([own, fresh, other])));
     expect($('find-busy')).toBeNull();
-    expect($('find-comet-edge')).toBeNull();
     expect($('find-results')!.parentElement!.className).not.toContain('opacity-70');
     expect($('find-count')!.textContent).toBe('3 matches');
   });

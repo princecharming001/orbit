@@ -272,32 +272,28 @@ test.describe('the find table in a chat card, with a long list', () => {
     await expect(busy).toBeVisible({ timeout: 10_000 });
     await expect(busy).toHaveText('Searching…');
     await expect(busy.getByTestId('find-comet')).toBeVisible();
-    await expect(page.getByTestId('find-comet-edge')).toBeVisible();
     // the rows are still there, dimmed, and the table is where it was: nothing was put above it
     await expect(page.getByTestId('find-result')).toHaveCount(30);
     const during = (await table.boundingBox())!;
     expect(Math.abs(during.y - before.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(during.height - before.height)).toBeLessThanOrEqual(1);
     expect(await table.evaluate((el) => getComputedStyle(el).opacity)).toBe('0.7');
-    // it moves: the comet round the logo, and the one crossing the table's top edge
+    // it moves: the logo's moon, going round
     const moving = () =>
       page.evaluate(() => ({
         lap: getComputedStyle(document.querySelector('[data-testid="find-comet"] .lap-fly')!).animationName,
-        edge: getComputedStyle(document.querySelector('[data-testid="find-comet-edge"] .comet-edge-run')!)
-          .animationName,
       }));
-    expect(await moving()).toEqual({ lap: 'lap-fly', edge: 'comet-cross' });
+    expect(await moving()).toEqual({ lap: 'lap-fly' });
     await shot(page, 'loading-1280');
     // with reduced motion asked for, the comet is there and still
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    expect(await moving()).toEqual({ lap: 'none', edge: 'none' });
+    expect(await moving()).toEqual({ lap: 'none' });
     await expect(busy.getByTestId('find-comet')).toBeVisible();
     await shot(page, 'loading-1280-reduced-motion');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
 
     release();
     await expect(busy).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByTestId('find-comet-edge')).toHaveCount(0);
     await expect(page.getByTestId('find-count')).toHaveText('30 matches');
     expect(await table.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
   });
