@@ -83,6 +83,47 @@ update orbit_private.worker_lanes set fn = 'orbit-worker' where lane = 'score';
 update orbit_private.worker_lanes set fn = 'orbit-worker-score' where lane = 'score';
 ```
 
+### The always-on worker (the box)
+
+An Edge Function worker has 2 seconds of CPU in all, shared by everything it is serving, so each lane above is safe
+with one run at a time. That carries a few dozen students, not a thousand (plan 51). The box is the same worker code
+as a process that stays up on a host outside Supabase: no CPU allowance, many jobs side by side, scoring on threads
+of its own. It is built from `supabase/functions/orbit-worker/dist/box.js` by `render.yaml` at the repository root.
+
+- The box tells the database it is alive every 15 seconds. While it is, a lane with `box_slots > 0` is the box's and
+  the Edge worker is not called for it. When no box has been heard for a minute the Edge worker is called again, by
+  itself. Stopping the box is the rollback.
+- A box must hold every setting the Edge worker holds, with the same value. It is told which it lacks (its log, step
+  `box_settings`, and the `missing` column below) and runs nothing until none is missing. Values never leave either
+  worker: the comparison is on names and a short digest.
+- Work a box has left due for ten minutes also gets a run a minute on the Edge worker.
+- The box is rebuilt and restarted by the host when `dist/box.js` changes on `main`. A restart lets the jobs at work
+  finish first (up to 100 seconds). **A deploy of `orbit-worker` is still two Edge deploys**; the box needs none.
+
+First start (owner, once): Render, New, Blueprint, this repository. Give it `SUPABASE_DB_URL` (Supabase, Connect,
+Transaction pooler, port 6543), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and each name the first query below
+lists. Then read the second query: `missing` empty and `seen` a few seconds old means it has taken its lanes.
+
+```sql
+-- the settings the Edge worker holds, by name: the box needs each of them
+select jsonb_object_keys(settings) from orbit_private.worker_boxes where id = 'edge' order by 1;
+-- the boxes: when each was last heard, what it is running, what it lacks
+select id, build, now() - seen_at as seen, running, missing from orbit_private.worker_boxes where id <> 'edge';
+-- is a box in charge right now
+select orbit.worker_box_alive();
+-- what the box runs side by side, a lane (score: a thread a slot)
+select lane, box_slots, box_thread from orbit_private.worker_lanes order by pos;
+-- give a lane more, or fewer (the box picks it up within 15 seconds; at most 16)
+update orbit_private.worker_lanes set box_slots = 8 where lane = 'sync';
+-- hand one lane back to the Edge worker, or all of them (no deploy, nothing lost)
+update orbit_private.worker_lanes set box_slots = 0 where lane = 'score';
+update orbit_private.worker_lanes set box_slots = 0;
+```
+
+Settings of the box alone: `ORBIT_BOX_DB_CONNECTIONS` (18: its database connections, beside two a scoring thread),
+`ORBIT_BOX_DRAIN_SECONDS` (100: how long a stopping box waits for its jobs), `PORT` (answers `ok`, for an uptime
+check). Alert when `orbit.worker_box_alive()` turns false: the Edge worker has taken over and is slower.
+
 ## 3. Roll back a function
 
 Supabase has no undo button for a function. Rolling back means deploying the bundle from an earlier commit.

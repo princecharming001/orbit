@@ -2,108 +2,40 @@
  * orbit-worker entry: called by pg_cron every minute and by a job due now (orbit.call_worker), with the x-orbit-cron header.
  * Bundled into dist/index.js by scripts/build-functions.mjs. Deploy with verify_jwt off.
  */
-import { batchFlagOn, makeClaude } from '../_shared/claude.ts';
-import { connectDb } from '../_shared/db.ts';
-import { googleTokenSource } from '../_shared/google.ts';
-import { makeLogger } from '../_shared/http.ts';
-import { targetLimitsFrom } from '../_shared/linkedinTargets.ts';
-import { providerSecret, resolveSecret } from '../_shared/secrets.ts';
-import { agentEnvWithSecrets, makeMailer } from '../_shared/services.ts';
-import { xConfigFromEnv } from '../_shared/social/x/config.ts';
-import { offeredSources } from '../_shared/sources/states.ts';
-import { sqlVault } from '../_shared/vault.ts';
-import { DEFAULT_COST_THRESHOLDS } from './handlers/cost.ts';
-import type { HandlerDeps } from './handlers/deps.ts';
-import { parkDays } from './handlers/unipile.ts';
-import { DEFAULT_BUDGET_MS, defaultHandlers, makeWorkerHandler, runTick } from './worker.ts';
 
-const env = (name: string) => Deno.env.get(name) || undefined;
-const dbUrl = env('SUPABASE_DB_URL');
-const budget = Number(env('ORBIT_WORKER_BUDGET_MS'));
-const salt = env('ORBIT_LOG_SALT') ?? ((env('SUPABASE_SERVICE_ROLE_KEY') ?? '').slice(-16) || 'orbit');
-const log = makeLogger(salt);
+import { wireWorker } from './wire.ts';
+import { makeWorkerHandler, runTick } from './worker.ts';
+
 const runtime = typeof EdgeRuntime !== 'undefined' ? EdgeRuntime : undefined;
-const db = dbUrl ? connectDb(dbUrl, 2) : undefined;
-// the agent features' keys (Claude, Exa, ...): a function secret, else the copy in orbit_private.secrets
-// plan 43 §3.1: the optional sources the owner offers, read once; unset is none and nothing changes
-const offered = offeredSources(env('ORBIT_EXTRA_SOURCES'));
-const xCfg = xConfigFromEnv(env);
-// the swarm limit on LinkedIn reads aimed at one person: ORBIT_LINKEDIN_TARGET_ACCOUNTS_PER_DAY (3) accounts a day,
-// ORBIT_LINKEDIN_TARGET_GAP_SECONDS (1200) between two of them
-const linkedinTarget = targetLimitsFrom(env);
-const agentEnv = { ...(await agentEnvWithSecrets(env, db)), extraSources: offered, x: xCfg, linkedinTarget };
-const cronSecret = await resolveSecret(env, db, 'ORBIT_CRON_SECRET', 'orbit_cron_secret');
-
-// Claude for the reply jobs (classify.message and its rapport reading, rapport.backfill; Haiku, low effort): the
-// function secret when set, else the key Orbit's chat proxy reads from orbit_private.secrets. Only these jobs get it:
-// drafting and research read theirs through agentEnv. Spend goes through the per-user ledger and caps.
-// Unipile (LinkedIn sync) the same way.
-// ORBIT_LINKEDIN_PARK_DAYS (plan 35 E5): days away before a student's LinkedIn link is parked; unset is 21, 0 is off.
-// A function secret, else orbit_private.secrets, so it can be turned off without a redeploy.
-const [claudeKey, unipileKey, unipileBase, ownerId, parkRaw] = await Promise.all([
-  providerSecret(env, db, 'ORBIT_ANTHROPIC_API_KEY'),
-  providerSecret(env, db, 'UNIPILE_API_KEY'),
-  providerSecret(env, db, 'UNIPILE_BASE_URL'),
-  providerSecret(env, db, 'ORBIT_OWNER_ID'),
-  providerSecret(env, db, 'ORBIT_LINKEDIN_PARK_DAYS'),
-]);
-
-// the daily cost digest (plan 34 E2): thresholds from the environment, the owner's email through Resend when set
-const limit = (name: string, fallback: number) => {
-  const v = Number(env(name));
-  return Number.isFinite(v) && v > 0 ? v : fallback;
-};
-const costThresholds = {
-  anthropicUsdDay: limit('ORBIT_COST_ANTHROPIC_USD_DAY', DEFAULT_COST_THRESHOLDS.anthropicUsdDay),
-  hunterMonthCredits: limit('ORBIT_COST_HUNTER_MONTH_CREDITS', DEFAULT_COST_THRESHOLDS.hunterMonthCredits),
-  linkedinShare: limit('ORBIT_COST_LINKEDIN_SHARE', DEFAULT_COST_THRESHOLDS.linkedinShare),
-  isolateDeaths: limit('ORBIT_COST_ISOLATE_DEATHS', DEFAULT_COST_THRESHOLDS.isolateDeaths),
-  deadLetters: limit('ORBIT_COST_DEAD_LETTERS', DEFAULT_COST_THRESHOLDS.deadLetters),
-};
-
-// the ingestion handlers: a provider whose secrets are missing ends its jobs as skipped
-const googleId = env('ORBIT_GOOGLE_CLIENT_ID');
-const googleSecret = env('ORBIT_GOOGLE_CLIENT_SECRET');
-const handlerDeps: HandlerDeps = {
-  google:
-    db && googleId && googleSecret
-      ? googleTokenSource(
-          { clientId: googleId, clientSecret: googleSecret, redirectUri: '' },
-          { db, vault: sqlVault(db) },
-        )
-      : undefined,
-  gmailTopic: env('GMAIL_PUBSUB_TOPIC'),
-  unipile: { apiKey: unipileKey, baseUrl: unipileBase },
-  storage: { url: env('SUPABASE_URL'), serviceKey: env('SUPABASE_SERVICE_ROLE_KEY') },
-  // the background reading pass (search_reading) batches through it too (plan 35 C2)
-  claude: makeClaude({ apiKey: claudeKey, db, batch: batchFlagOn(agentEnv.claudeBatch) }),
-  cost: { mailer: makeMailer(agentEnv, fetch), ownerId, thresholds: costThresholds },
-  park: { days: parkDays(parkRaw) },
-  // plan 43 §5: X's app and limits; DMs go through the personal-lane writer (handlers/x.ts)
-  x: { cfg: xCfg },
-  offered,
-  linkedinTarget,
-};
-const handlers = defaultHandlers({ ...handlerDeps, agents: { env: agentEnv } });
+// two database connections a run (plan 50): the lanes together decide Orbit's share of them
+const w = await wireWorker((name) => Deno.env.get(name) || undefined, 2);
+// Plan 51: what this worker holds, by name and a short digest, so an always-on worker is checked against it before
+// it may take a lane. Written only when it differs from what is there; a failure here never stops the worker.
+if (w.db) {
+  const db = w.db;
+  w.settings()
+    .then((s) => db.sql`select orbit.worker_edge_settings(${JSON.stringify(s)}::jsonb)`)
+    .catch(() => undefined);
+}
 
 Deno.serve(
   makeWorkerHandler({
-    cronSecret,
-    db,
+    cronSecret: w.cronSecret,
+    db: w.db,
     tick: (db, lane) =>
       runTick({
         db,
-        log,
-        handlers,
+        log: w.log,
+        handlers: w.handlers,
         // plan 50: a call that names a lane reads that lane's queues only
         queues: lane?.queues,
-        budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS,
+        budgetMs: w.budgetMs,
         // a student's jobs run only while they are a member; the owner always is
-        ownerId,
+        ownerId: w.ownerId,
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       }),
     limitTicks: true,
     waitUntil: runtime ? (p) => runtime.waitUntil(p) : undefined,
-    log,
+    log: w.log,
   }),
 );
