@@ -46,7 +46,7 @@ import {
   sha256Hex,
   validateDraft,
 } from '@orbit/core';
-import { outboundIn, sentAround } from '../db/reads';
+import { outboundIn, sentAround, threadsWith } from '../db/reads';
 import { addTouchpoint, audit, feedback, notify, recomputePersonStrength } from '../db/repo';
 import { db } from '../db/schema';
 import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/connectorsMock';
@@ -1621,14 +1621,9 @@ export async function switchDraftChannel(
     const thread = await threadForMessage({ ...msg, channel });
     let subject = replySubject(thread?.subject ?? msg.subject);
     if (!thread && !subject) {
-      const threads = await db.threads
-        .where('userId')
-        .equals(msg.userId)
-        .filter(
-          (t) =>
-            t.channel !== 'linkedin' && !!t.subject && (t.participantPersonIds ?? []).includes(msg.personId),
-        )
-        .toArray();
+      const threads = (await threadsWith(msg.userId, [msg.personId])).filter(
+        (t) => t.channel !== 'linkedin' && !!t.subject,
+      );
       const last = threads.sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? ''))[0]
         ?.subject;
       subject = last ? replySubject(last) : 'Following up';
@@ -1929,6 +1924,31 @@ export async function sendDueQueued(
   } finally {
     draining = undefined;
   }
+}
+
+/** A message overdue for longer than this waits on something else (the student, the pace), so it is looked at less often. */
+const OVERDUE_SOON_MS = 2 * 60_000;
+
+/**
+ * How long until `sendDueQueued` has something to do: the time to the next message's hour, a second while one is due
+ * and has not gone yet, and undefined when nothing is waiting (the queue filling up is what starts the clock again).
+ */
+export async function nextQueuedCheck(userId: string, now = new Date()): Promise<number | undefined> {
+  const waiting = await db.outbound
+    .where('status')
+    .anyOf('queued', 'sending')
+    .filter((o) => o.userId === userId && !!o.sendAt)
+    .toArray();
+  let soonest: number | undefined;
+  for (const o of waiting) {
+    // one under way is only looked at again when it has been too long
+    const at = Date.parse(o.sendAt!) + (o.status === 'sending' ? STALE_QUEUE_MS : 0);
+    const left = at - now.getTime();
+    const wait = left > 0 ? left + 5 : left > -OVERDUE_SOON_MS ? 1000 : 15_000;
+    soonest = Math.min(soonest ?? Number.POSITIVE_INFINITY, wait);
+  }
+  // never asleep for long while one waits: a laptop lid or a changed clock moves the hour
+  return soonest === undefined ? undefined : Math.min(soonest, 30_000);
 }
 
 /** The student's LinkedIn sends just before `now` (the last few hours, and any under way), newest first. */
