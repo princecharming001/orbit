@@ -565,6 +565,29 @@ describe('Roles in the browser, against the fake orbit-api', () => {
     expect(log.find((e) => e.action === 'roles.dismissed')?.metadata.reason).toBe('place');
   });
 
+  it('two quick presses reach the server in order, and a refusal goes back to what the server has', async () => {
+    await saveProfile(user, await built(), { search: false });
+    await runSearch(user);
+    const [a] = tableMatches(await keptMatches(user.id), await keptSearch(user.id));
+    const statusHere = async () => (await keptMatches(user.id)).find((m) => m.id === a!.id)!.status;
+    const first = actOnMatch(user, a!, 'saved');
+    const second = actOnMatch(user, a!, 'applied');
+    expect((await first).ok).toBe(true);
+    // the first answer does not undo the second press
+    expect(await statusHere()).toBe('applied');
+    expect((await second).ok).toBe(true);
+    expect(api.state.roles.state().matches[a!.id]?.status).toBe('applied');
+    // both refused: not the first press's guess, but the row as it was before either
+    const real = api.fetch;
+    setOrbitApiFetchForTests((async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      String(input).endsWith('/roles/act')
+        ? new Response(JSON.stringify({ error: { code: 'x', message: 'Not now' } }), { status: 400 })
+        : real(input, init)) as typeof fetch);
+    const refused = await Promise.all([actOnMatch(user, a!, 'interviewing'), actOnMatch(user, a!, 'saved')]);
+    expect(refused.map((r) => r.ok)).toEqual([false, false]);
+    expect(await statusHere()).toBe('applied');
+  });
+
   it('a posting taken down leaves the table and stays in Saved, no longer listed', async () => {
     await saveProfile(user, await built(), { search: false });
     await runSearch(user);

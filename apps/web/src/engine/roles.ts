@@ -892,6 +892,11 @@ export function actOnMatch(
   return tracked(actNow(user, match, status, reason));
 }
 
+/** The last call to the server per role: the next one waits for it, so two quick presses land in the order pressed. */
+const actTurns = new Map<string, Promise<unknown>>();
+/** The row as the server last had it, while presses are on their way: what a refusal goes back to. */
+const actSettled = new Map<string, KeptMatchRow | undefined>();
+
 async function actNow(
   user: Pick<User, 'id'>,
   match: RoleMatch,
@@ -912,24 +917,42 @@ async function actNow(
     keptAt: new Date().toISOString(),
     searchId: before?.searchId,
   } as KeptMatchRow);
-  const r = await rolesCall(user.id, '/roles/act', {
-    matchId: match.id,
-    status,
-    ...(status === 'dismissed' ? { dismissReason: reason ?? 'other' } : {}),
-  });
+  if (!actTurns.has(id)) actSettled.set(id, before);
+  const turn = (actTurns.get(id) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() =>
+      rolesCall(user.id, '/roles/act', {
+        matchId: match.id,
+        status,
+        ...(status === 'dismissed' ? { dismissReason: reason ?? 'other' } : {}),
+      }),
+    );
+  actTurns.set(id, turn);
+  let r: Awaited<typeof turn>;
+  try {
+    r = await turn;
+  } finally {
+    if (actTurns.get(id) === turn) actTurns.delete(id);
+  }
+  // pressed again while this was on its way: the row shows the newer press, and this answer must not undo it
+  const overtaken = actTurns.has(id);
   if (!r.ok) {
     // put it back as it was: the server did not take it
-    if (before) await db.roleMatches.put(before);
+    const was = actSettled.get(id);
+    if (was && !overtaken) await db.roleMatches.put(was);
     return { ok: false, message: r.message };
   }
   const out = r.value.match ?? next;
-  await db.roleMatches.put({
+  const row = {
     id,
     userId: user.id,
     match: out,
     keptAt: new Date().toISOString(),
     searchId: before?.searchId,
-  } as KeptMatchRow);
+  } as KeptMatchRow;
+  actSettled.set(id, row);
+  if (overtaken) return { ok: true, match: out };
+  await db.roleMatches.put(row);
   // the day they said they applied, kept here for "Applied Nov 21"; taken back with the status
   const applied = await appliedOf(user.id, match.id);
   if (status === 'applied' && !applied?.at)
