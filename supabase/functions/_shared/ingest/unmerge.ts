@@ -53,6 +53,8 @@ export const TAKEN_FIELDS = [
   'linkedin_url',
   'linkedin_slug',
   'linkedin_member_id',
+  // the student's "I've talked to them" (plan 48)
+  'contact_mark',
 ] as const;
 
 /** The fields of a person a merge can change, kept as they were. */

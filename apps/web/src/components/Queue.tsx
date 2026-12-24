@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dailyEmailCap } from '../engine/batch';
 import { clockTime } from '../engine/batchTime';
+import { inTouchAt } from '../engine/contact';
 import { dailyLinkedInCap } from '../engine/linkedinPace';
 import { whenWords } from '../engine/pickTime';
 import { cancelSend, moveToNextDay, queueDays, reschedule, sendNow, waitsForYou } from '../engine/queue';
@@ -186,7 +187,7 @@ export function Queue({
                         {o.channel === 'linkedin' && <ChannelMark channel="linkedin" size={13} />}
                         {!sendsAfterAccept(o) && (
                           <span className="text-[12px] text-ink-3 truncate">
-                            {draftKindLabel(o.kind, p && lastTouch(p))}
+                            {draftKindLabel(o.kind, p && inTouchAt(p, lastTouch(p)))}
                           </span>
                         )}
                       </div>

@@ -24,6 +24,7 @@
  */
 import { contactStints, studentStints, type WorkStint } from '@orbit/core/graph/connectors';
 import { ROUTABLE_TIE_KINDS } from '@orbit/core/graph/ties';
+import { contactFactOf } from '@orbit/core/scoring/contact';
 import {
   CALIBRATION_MIN_LABELS,
   fitCalibration,
@@ -103,6 +104,8 @@ export async function loadHistories(
   stints: Map<string, WorkStint[]>;
   /** where the student has worked: the self person's affiliations and users.current_org */
   studentJobs: WorkStint[];
+  /** when a connection request went out through Orbit, for the contact state */
+  requested: Map<string, string>;
 }> {
   const people = (
     await db.query<Record<string, unknown>>(
@@ -117,7 +120,8 @@ export async function loadHistories(
   const histories = new Map<string, TieHistory>();
   const relationship = new Map<string, string | null>();
   const stints = new Map<string, WorkStint[]>();
-  if (!ids.length) return { people: [], histories, relationship, stints, studentJobs: [] };
+  if (!ids.length)
+    return { people: [], histories, relationship, stints, studentJobs: [], requested: new Map() };
 
   const [user] = await db.sql<{
     school: string | null;
@@ -181,18 +185,21 @@ export async function loadHistories(
 
   const events = await db.sql<{
     start_at: unknown;
-    attendees: { responseStatus?: string | null }[];
+    attendees: { responseStatus?: string | null; self?: boolean }[];
     attendee_person_ids: string[];
   }>`
     select start_at, attendees, attendee_person_ids from orbit.calendar_events
      where user_id = ${userId}::uuid and status is distinct from 'cancelled' and start_at <= ${now}::timestamptz
        and attendee_person_ids && ${ids}::uuid[]`;
-  const meetingsBy = new Map<string, { at: string; attendees: number }[]>();
+  const meetingsBy = new Map<string, TieHistory['meetings']>();
   for (const e of events) {
     const going = (e.attendees ?? []).filter((a) => a.responseStatus !== 'declined').length;
     const attendees = Math.max(2, going || e.attendee_person_ids.length + 1);
+    // a meeting the student declined still counts for the score as before; it is not one they talked in
+    const declined = (e.attendees ?? []).some((a) => a.self && a.responseStatus === 'declined');
     for (const p of e.attendee_person_ids)
-      if (idSet.has(p)) push(meetingsBy, p, { at: iso(e.start_at)!, attendees });
+      if (idSet.has(p))
+        push(meetingsBy, p, { at: iso(e.start_at)!, attendees, ...(declined ? { declined } : {}) });
   }
 
   const intros = await db.sql<{ a_person_id: string; b_person_id: string; introducer: string | null }>`
@@ -213,6 +220,18 @@ export async function loadHistories(
          where user_id = ${userId}::uuid and kind = 'linkedin_member' and source = 'linkedin_relation'
            and person_id = any(${ids}::uuid[])
          group by person_id`
+    ).map((r) => [r.person_id, iso(r.at)!]),
+  );
+
+  // a request kept under a record since folded into another is that person's
+  const requested = new Map(
+    (
+      await db.sql<{ person_id: string; at: unknown }>`
+        select coalesce(p.merged_into, p.id) as person_id, max(coalesce(lc.sent_at, lc.created_at)) as at
+          from orbit.linkedin_connects lc join orbit.people p on p.id = lc.person_id
+         where lc.user_id = ${userId}::uuid and lc.status in ('sending', 'sent', 'unconfirmed')
+           and coalesce(p.merged_into, p.id) = any(${ids}::uuid[])
+         group by 1`
     ).map((r) => [r.person_id, iso(r.at)!]),
   );
 
@@ -315,7 +334,7 @@ export async function loadHistories(
       ? [...selfJobs, { name: user.current_org, current: true }]
       : selfJobs,
   );
-  return { people: people.map((p) => p.person), histories, relationship, stints, studentJobs };
+  return { people: people.map((p) => p.person), histories, relationship, stints, studentJobs, requested };
 }
 
 /** Messages of one person as TieMessages, with the reply latency read within each thread. */
@@ -365,7 +384,7 @@ export async function scorePeople(
   const [u] = await db.sql<{ settings: Record<string, unknown> | null }>`
     select settings from orbit.users where id = ${userId}::uuid`;
   let calibration = readCalibration(u?.settings ?? {});
-  const { people, histories, relationship, stints, studentJobs } = await loadHistories(
+  const { people, histories, relationship, stints, studentJobs, requested } = await loadHistories(
     db,
     userId,
     now,
@@ -408,6 +427,10 @@ export async function scorePeople(
     const score = FLOOR_TYPES.has(relationship.get(p.id) ?? '') ? Math.max(80, tie.score) : tie.score;
     const share = shareScore(h, now, TIE_WEIGHTS, calibration);
     const exists = !tie.facts.never || h.linkedinConnected || h.intros > 0;
+    const contact = contactFactOf(h, now, {
+      requestedAt: requested.get(p.id),
+      close: FLOOR_TYPES.has(relationship.get(p.id) ?? ''),
+    });
     const lastAt = [
       ...h.messages.filter((m) => !m.automated && m.threadParticipants <= 9).map((m) => m.at),
       ...h.meetings.map((m) => m.at),
@@ -425,6 +448,9 @@ export async function scorePeople(
       model: tie.modelVersion,
       strength: exists ? score / 100 : 0,
       last: lastAt ?? null,
+      contact: contact.state,
+      contactAt: contact.lastAt ?? null,
+      contactVia: contact.via ?? null,
       hiddenLast: null as string | null,
       connector_reason: connectors.get(p.id)?.reason ?? null,
       connector_strength: connectors.get(p.id)?.strength ?? null,
@@ -459,19 +485,25 @@ export async function scorePeople(
     const json = JSON.stringify(part);
     await db.sql`
       insert into orbit.tie_scores (user_id, person_id, score, share_score, band, features, contributions,
-                                    explanation, model_version, computed_at)
+                                    explanation, model_version, contact_state, last_contact_at, contact_via,
+                                    computed_at)
       select ${userId}::uuid, (r ->> 'id')::uuid, (r ->> 'score')::smallint, (r ->> 'share')::smallint, r ->> 'band',
              r -> 'features', r -> 'contributions', array(select jsonb_array_elements_text(r -> 'explanation')),
-             r ->> 'model', ${now}::timestamptz
+             r ->> 'model', r ->> 'contact', (r ->> 'contactAt')::timestamptz, r ->> 'contactVia',
+             ${now}::timestamptz
         from jsonb_array_elements(${json}::jsonb) r
       on conflict (user_id, person_id) do update set
         score = excluded.score, share_score = excluded.share_score, band = excluded.band, features = excluded.features,
         contributions = excluded.contributions, explanation = excluded.explanation,
-        model_version = excluded.model_version, computed_at = excluded.computed_at
+        model_version = excluded.model_version, contact_state = excluded.contact_state,
+        last_contact_at = excluded.last_contact_at, contact_via = excluded.contact_via,
+        computed_at = excluded.computed_at
       where (orbit.tie_scores.score, orbit.tie_scores.share_score, orbit.tie_scores.band, orbit.tie_scores.features,
-             orbit.tie_scores.contributions, orbit.tie_scores.explanation, orbit.tie_scores.model_version)
+             orbit.tie_scores.contributions, orbit.tie_scores.explanation, orbit.tie_scores.model_version,
+             orbit.tie_scores.contact_state, orbit.tie_scores.last_contact_at, orbit.tie_scores.contact_via)
             is distinct from (excluded.score, excluded.share_score, excluded.band, excluded.features,
-                              excluded.contributions, excluded.explanation, excluded.model_version)`;
+                              excluded.contributions, excluded.explanation, excluded.model_version,
+                              excluded.contact_state, excluded.last_contact_at, excluded.contact_via)`;
     // scored_at marks the run for delta scoring (plan 35 B1); on its own it does not bump updated_at (B2's trigger),
     // so a person whose strength did not move is not sent to the browser again
     await db.sql`
@@ -496,14 +528,27 @@ export const FULL_RESCORE_DAYS = 7;
 
 /**
  * Whether tonight's run rescores everyone: someone's last score is a week old (delta runs leave unchanged people at
- * their old scored_at, so this comes round weekly).
+ * their old scored_at, so this comes round weekly), or someone who is scored has no contact state yet (plan 48: once,
+ * the night after the column came). People known only from a source out of use (`hidden`) are not scored, so they do
+ * not count.
  */
-export async function fullRescoreDue(db: Db, userId: string): Promise<boolean> {
+export async function fullRescoreDue(
+  db: Db,
+  userId: string,
+  hidden: string[] = NO_SOURCES.hidden,
+): Promise<boolean> {
   // the database's clock, as scored_at is
   const [r] = await db.sql<{ due: boolean | null }>`
     select min(scored_at) < now() - make_interval(days => ${FULL_RESCORE_DAYS}) as due from orbit.people
      where user_id = ${userId}::uuid and not is_self and deleted_at is null and merged_into is null`;
-  return r?.due === true;
+  if (r?.due === true) return true;
+  const [blank] = await db.sql`
+    select 1 as one from orbit.tie_scores s join orbit.people p on p.id = s.person_id
+     where s.user_id = ${userId}::uuid and s.contact_state is null
+       and not p.is_self and p.deleted_at is null and p.merged_into is null
+       and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])
+     limit 1`;
+  return !!blank;
 }
 
 /**
@@ -547,6 +592,11 @@ export async function changedPeople(db: Db, userId: string): Promise<string[]> {
       union all
       select i.person_id, i.created_at from orbit.person_identities i, since
        where i.user_id = ${userId}::uuid and i.created_at > since.t
+      union all
+      -- a connection request sent through Orbit: the contact state says so the same night (plan 48)
+      select lc.person_id, coalesce(lc.sent_at, lc.created_at) from orbit.linkedin_connects lc, since
+       where lc.user_id = ${userId}::uuid and lc.person_id is not null
+         and coalesce(lc.sent_at, lc.created_at) > since.t
       -- plan 43: texts a signed-in student's browser sent, and accounts attached to people
       union all
       select d.person_id, d.updated_at from orbit.text_days d, since

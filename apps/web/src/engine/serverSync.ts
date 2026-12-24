@@ -54,6 +54,7 @@ import {
 } from '../integrations/orbitApi';
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activity';
+import { contactFromScore } from './contact';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { type LiveChannel, openLiveChannel } from './liveChannel';
 import { linkedInImageExpired } from './photos';
@@ -233,6 +234,9 @@ function localize(row: Record<string, unknown>, map: Record<string, string>): Re
     out.personIds = out.personIds.map((v) => (typeof v === 'string' && map[v]) || v);
   return out;
 }
+
+/** Fields of a person this browser fills from their tie_scores row. */
+const FROM_TIE_SCORE = ['tieScore', 'tieBand', 'tieExplanation', 'contact'] as const;
 
 // ---- writes from the server ----------------------------------------------------------------------------------------
 
@@ -518,7 +522,16 @@ export async function writeFromServer(
     if (table === 'people' && ready.length) {
       const had = await t.bulkGet(ready.map((r) => String(r.id)));
       ready = ready.map((r, i) => {
-        const mine = had[i]?.photoUrl;
+        // the score and the contact state come with tie_scores, not with the person: a newer row of the person (a new
+        // title) keeps them, or they would be blank until the next score
+        const old = had[i];
+        if (old) {
+          const kept: Record<string, unknown> = {};
+          for (const k of FROM_TIE_SCORE) if (r[k] === undefined && old[k] !== undefined) kept[k] = old[k];
+          if (r.tieScore === undefined && old.tieScore !== undefined) kept.strength = old.strength;
+          r = { ...r, ...kept };
+        }
+        const mine = old?.photoUrl;
         const theirs = r.photoUrl;
         if (typeof mine !== 'string' || mine === theirs || linkedInImageExpired(mine)) return r;
         return typeof theirs !== 'string' || linkedInImageExpired(theirs) ? { ...r, photoUrl: mine } : r;
@@ -558,6 +571,7 @@ export async function writeFromServer(
           tieBand: s.band as Person['tieBand'],
           tieExplanation: Array.isArray(s.explanation) ? (s.explanation as string[]) : undefined,
           strength: score / 100,
+          ...contactFromScore(s),
         });
       }
   });
@@ -1058,6 +1072,8 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
         'private',
         // the student's "Not a cold pitch" or "This is a cold pitch" (core text/coldPitch.ts)
         'coldPitch',
+        // the student's "I've talked to them" (plan 48, engine/contact.ts)
+        'contactMark',
       ]);
       // a photo this browser fetched (an expired LinkedIn link renewed, a missing one found) goes up while it works,
       // so the next pull, and every other device, shows it instead of initials

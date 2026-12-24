@@ -146,6 +146,8 @@ async function strangersAmong(db: Db, userId: string, ids: string[]): Promise<st
     select p.id from orbit.people p join b on b.id = p.id
      where p.user_id = ${userId}::uuid and p.hidden_reason is distinct from 'kept'
        and p.cold_pitch->>'verdict' is distinct from 'not'
+       -- the student said they have talked, somewhere Orbit cannot see (plan 48)
+       and p.contact_mark->>'verdict' is distinct from 'talked'
        and cardinality(p.tags) = 0 and coalesce(p.notes, '') = ''
        and coalesce(p.relationship_type, 'unknown') = 'unknown'
        and not ('manual' = any(p.sources))

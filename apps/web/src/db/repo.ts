@@ -202,6 +202,7 @@ function tieFields(
   | 'tieScore'
   | 'tieBand'
   | 'tieExplanation'
+  | 'contact'
   | 'connectorReason'
   | 'connectorStrength'
   | 'connectorAt'
@@ -212,6 +213,7 @@ function tieFields(
     tieScore: r.tie.score,
     tieBand: r.tie.band,
     tieExplanation: r.tie.explanation,
+    contact: r.contact,
     ...connectorFieldsOf(r.connector),
   };
 }

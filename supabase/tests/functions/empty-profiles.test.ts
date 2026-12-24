@@ -138,6 +138,10 @@ describe('who is set aside', () => {
     await t.db.sql`update orbit.people set relationship_type = 'family_friend' where id = ${family.id}::uuid`;
     const added = await mk('Added By Hand');
     await t.db.sql`update orbit.people set sources = ${['manual']}::text[] where id = ${added.id}::uuid`;
+    const called = await mk('Called Them');
+    await t.db.sql`
+      update orbit.people set contact_mark = ${{ verdict: 'talked', by: 'student', at: NOW.toISOString() }}::jsonb
+       where id = ${called.id}::uuid`;
     await mk('Has Email', { email: 'has@email.com' });
     const guessed = await mk('Guessed Email', { email: 'guess@email.com' });
     await t.db.sql`update orbit.people set email_confidence = 'guess' where id = ${guessed.id}::uuid`;

@@ -170,8 +170,8 @@
             }
           ],
           "names": {
-            "person:Ana Lopez": "Ana Lopez",
             "person:Cara Diaz": "Cara Diaz",
+            "person:Ana Lopez": "Ana Lopez",
             "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
@@ -254,8 +254,8 @@
             }
           ],
           "names": {
-            "person:Ana Lopez": "Ana Lopez",
             "person:Cara Diaz": "Cara Diaz",
+            "person:Ana Lopez": "Ana Lopez",
             "person:Dev Shah": "Dev Shah",
             "user": "You"
           },
@@ -276,6 +276,7 @@
             "connectorAt": "2026-11-01T12:00:00+00:00",
             "connectorReason": "email",
             "connectorStrength": 0.907,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Ramp",
             "currentTitle": "Analyst",
@@ -328,6 +329,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Plaid",
             "currentTitle": "Founder",
@@ -380,6 +382,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Engineer",
@@ -432,6 +435,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Product Designer",
@@ -484,6 +488,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": null,
             "currentTitle": null,
@@ -835,6 +840,9 @@
         "tie_scores": [
           {
             "band": "faint",
+            "contactState": "none",
+            "contactVia": null,
+            "lastContactAt": null,
             "modelVersion": "tie-v2",
             "personId": "person:Ben Ortiz",
             "score": 12,
@@ -842,6 +850,9 @@
           },
           {
             "band": "faint",
+            "contactState": "none",
+            "contactVia": null,
+            "lastContactAt": null,
             "modelVersion": "tie-v2",
             "personId": "person:Cara Diaz",
             "score": 12,
@@ -849,6 +860,9 @@
           },
           {
             "band": "faint",
+            "contactState": "they_wrote",
+            "contactVia": "email",
+            "lastContactAt": "2026-08-03T12:00:00+00:00",
             "modelVersion": "tie-v2",
             "personId": "person:Dev Shah",
             "score": 10,
@@ -856,6 +870,9 @@
           },
           {
             "band": "strong",
+            "contactState": "talked",
+            "contactVia": "email",
+            "lastContactAt": "2026-10-21T12:00:00+00:00",
             "modelVersion": "tie-v2",
             "personId": "person:Ana Lopez",
             "score": 70,
@@ -1027,6 +1044,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stanford",
             "currentTitle": "Student",
@@ -1079,6 +1097,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": "Stripe",
             "currentTitle": "Product Designer",
@@ -1131,6 +1150,7 @@
             "connectorAt": null,
             "connectorReason": null,
             "connectorStrength": null,
+            "contactMark": null,
             "currentOrganizationId": null,
             "currentOrganizationRaw": null,
             "currentTitle": null,
@@ -1193,6 +1213,9 @@
         "tie_scores": [
           {
             "band": "faint",
+            "contactState": "none",
+            "contactVia": null,
+            "lastContactAt": null,
             "modelVersion": "tie-v2",
             "personId": "person:Cara Diaz",
             "score": 8,
@@ -1200,6 +1223,9 @@
           },
           {
             "band": "faint",
+            "contactState": "none",
+            "contactVia": null,
+            "lastContactAt": null,
             "modelVersion": "tie-v2",
             "personId": "person:Eve Ford",
             "score": 8,

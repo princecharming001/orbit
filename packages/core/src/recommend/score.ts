@@ -70,8 +70,13 @@ export function responsePrior(
   const title = (p.currentTitle ?? '').toLowerCase();
   if (/\b(ceo|cfo|coo|cto|partner|managing director|md|founder|chief)\b/.test(title)) z -= 0.6;
   else if (title) z += 0.3;
-  if (p.lastInteractionAt && Date.now() - new Date(p.lastInteractionAt).getTime() < 180 * 86_400_000)
-    z += 0.3;
+  // someone who has answered lately answers again; a message nobody answered says nothing
+  const lastAt = p.contact
+    ? p.contact.state === 'talked'
+      ? p.contact.lastAt
+      : undefined
+    : p.lastInteractionAt;
+  if (lastAt && Date.now() - new Date(lastAt).getTime() < 180 * 86_400_000) z += 0.3;
   if (p.linkedinConnectedOn) z += 0.2;
   // little or nothing on their LinkedIn profile (linkedin/substance.ts): someone kept on purpose still ranks below
   if (p.linkedinProfile) z -= 0.6;

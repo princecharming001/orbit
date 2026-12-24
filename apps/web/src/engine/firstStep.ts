@@ -22,6 +22,7 @@ import {
   weekMondayKey,
   weekPace,
 } from '@orbit/core';
+import { inTouchAt } from './contact';
 import { type Fit, type FitGoals, fitFor, type RankContext, rankContext, rankPeople } from './fitRank';
 import { lastTouch } from './search';
 
@@ -108,7 +109,7 @@ export function pickFirstSteps(inp: FirstStepInput, ctx: RankContext, count: num
       !chatted.has(p.id) &&
       !inp.recentlyContacted.has(p.id) &&
       // someone the student has talked to is not a first message: the check-in they are owed is core's to suggest
-      !lastTouch(p) &&
+      !inTouchAt(p, lastTouch(p)) &&
       !(inp.dismissCounts.get(`new_outreach:${p.id}`) ?? 0) &&
       !!(p.primaryEmail || p.linkedinSlug || p.linkedinUrl),
   );

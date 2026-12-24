@@ -10,6 +10,7 @@ import {
 import { Send } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { contactOf } from '../../engine/contact';
 import { unhidePerson } from '../../engine/people';
 import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../../engine/search';
 import { Avatar, Button, Chip, cx, LinkedInMark, PickCircle, relDate, Select } from '../../ui';
@@ -29,7 +30,15 @@ const role = (p: Person) =>
  */
 export function lastTouchWords(person: Person, chat?: CoffeeChat): string {
   const t = lastTouch(person);
-  if (t) return relDate(t);
+  if (t) {
+    // who wrote, when it only went one way: a date alone would read as a conversation
+    const state = person.contact && contactOf(person, chat).state;
+    return state === 'reached_out'
+      ? `You wrote ${relDate(t)}`
+      : state === 'they_wrote'
+        ? `They wrote ${relDate(t)}`
+        : relDate(t);
+  }
   const step = lastWarmUpStep(chat);
   if (step) return `${step.words} ${relDate(step.at)}`;
   return linkedInConnectedWords(person) ?? 'Not in touch yet';

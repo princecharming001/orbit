@@ -116,7 +116,10 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         const r = await scorePeople(ctx.db, job.userId, { now, personIds: labelled, fit: true, sources });
         refit = r.calibration?.a !== before?.a || r.calibration?.c !== before?.c;
       }
-      const full = job.payload.full === true || refit || (await fullRescoreDue(ctx.db, job.userId));
+      const full =
+        job.payload.full === true ||
+        refit ||
+        (await fullRescoreDue(ctx.db, job.userId, (await sourcesFor(ctx.db, job.userId, offered)).hidden));
       const runKey = job.dedupeKey ?? `score.user:${job.userId}:${now.toISOString()}`;
       // the warm-connector pool: built in full when the rule changed since (or it never was), or the student's own
       // jobs changed (every coworker test reads differently); a person's own changes reach it through their score

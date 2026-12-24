@@ -638,6 +638,7 @@ export async function mergePeople(
          photo_url = coalesce(s.photo_url, l.photo_url), linkedin_url = coalesce(s.linkedin_url, l.linkedin_url),
          linkedin_slug = coalesce(s.linkedin_slug, l.linkedin_slug),
          linkedin_member_id = coalesce(s.linkedin_member_id, l.linkedin_member_id),
+         contact_mark = coalesce(s.contact_mark, l.contact_mark),
          sources = array(select distinct x from unnest(s.sources || l.sources) x),
          first_seen_at = least(s.first_seen_at, l.first_seen_at),
          last_interaction_at = greatest(s.last_interaction_at, l.last_interaction_at),

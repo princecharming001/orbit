@@ -6,6 +6,7 @@
  */
 
 import { unnamedProfile } from '../../../../packages/core/src/recommend/quality.ts';
+import type { ContactState } from '../../../../packages/core/src/scoring/contact.ts';
 import { type Apollo, type ApolloPeopleSearch, type ApolloPerson, apolloName } from '../providers/apollo';
 import {
   type Exa,
@@ -158,6 +159,9 @@ export interface Candidate {
   externalIds: Partial<Record<SourceName, string>>;
 }
 
+/** The student's own person a candidate is, how close they are and whether they have talked. */
+export type KnownPerson = { personId: string; score?: number; contact?: ContactState };
+
 export type CheckAnswer = 'yes' | 'no' | 'unknown';
 
 export interface FitScore {
@@ -191,13 +195,13 @@ export interface SourcingDeps {
   /** the existing responsePrior, 0..1 */
   responsiveness: (c: Candidate) => Promise<number> | number;
   /** the person, when the user already knows them (resolution §2) */
-  knownPerson?: (c: Candidate) => Promise<{ personId: string; score?: number } | null>;
+  knownPerson?: (c: Candidate) => Promise<KnownPerson | null>;
   /** those with nothing on their LinkedIn profile, by key: dropped before anything is spent on them (substance.ts) */
   empty?: (cands: Candidate[]) => Promise<Set<string>>;
   /** already in the pipeline for this goal: dropped */
   inPipeline?: (c: Candidate) => Promise<boolean>;
   /** the warmth tier from the student's own context (warmth.ts); without it every candidate ranks as before */
-  warmthOf?: (c: Candidate, known: { personId: string; score?: number } | null) => Warmth;
+  warmthOf?: (c: Candidate, known: KnownPerson | null) => Warmth;
   /** fills emails for the best candidates who have none (email.ts) */
   fillEmails?: (cands: Candidate[]) => Promise<void>;
   /** one pass over every candidate before ranking, alongside fit: who is known, which orgs have a domain (run.ts) */

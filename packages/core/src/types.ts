@@ -1,4 +1,5 @@
 // Domain types for Orbit. Mirrors docs/orbit/03-data-model.md, trimmed to what the client-side v1 stores.
+import type { ContactFact, ContactMark } from './scoring/contact';
 import type { RapportReading } from './scoring/rapport';
 export type ID = string;
 
@@ -719,6 +720,13 @@ export interface Person {
    * sets it from their messages; the student's own word (`by: 'student'`) is final either way.
    */
   coldPitch?: ColdPitchMark;
+  /**
+   * Whether the student has talked to them, from their mail, meetings and LinkedIn (scoring/contact.ts, plan 48).
+   * Read it with `contactViewOf`, which adds their pipeline cards and the student's own mark. Absent until worked out.
+   */
+  contact?: ContactFact;
+  /** the student's own word on it, for a call or a meeting Orbit cannot see */
+  contactMark?: ContactMark;
   /**
    * How active they are on LinkedIn, from the last time Orbit read their posts (warmup/activity.ts): a warm-up is
    * only worth it for someone who posts often and lately. Read it with `linkedinActivityOf`, which forgets a verdict

@@ -12,6 +12,7 @@ import type { ReplyClass } from '../email/replyClass';
 import type { CloseToEntry } from '../graph/closeTo';
 import type { WarmPath } from '../graph/route';
 import type { OwnWords } from '../ownWords';
+import type { ContactState } from '../scoring/contact';
 import type { TieBand } from '../scoring/tieScore';
 import type { SchoolGroupSlug } from '../text/schoolGroups';
 import type { Dossier, Goal, GoalKind, MessageKind, StyleCard } from '../types';
@@ -204,6 +205,8 @@ export interface SourcedCandidate {
   reasons: string[];
   /** already in the student's network */
   knownPersonId?: string;
+  /** whether the student has talked to that person, as the server sees it (plan 48); absent before it is worked out */
+  contactState?: ContactState;
   /** their LinkedIn photo, when the search that found them gave one (the link expires in a few weeks) */
   photoUrl?: string;
   /** LinkedIn's distance from the student: 1 connected, 2 a connection of a connection, 3 further */

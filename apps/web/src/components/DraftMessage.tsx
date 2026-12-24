@@ -3,6 +3,7 @@ import { acceptedLine, afterAcceptState, draftKindLabel } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { inTouchAt } from '../engine/contact';
 import { discardDraft, restoreDraft } from '../engine/drafts';
 import { lastTouch } from '../engine/search';
 import { useSession } from '../state/session';
@@ -52,7 +53,7 @@ function Chips({ o, person }: { o: OutboundMessage; person?: Person }) {
   return (
     <>
       <Chip className="h-[18px] text-[10.5px] px-1.5 shrink-0">
-        {draftKindLabel(o.kind, person && lastTouch(person))}
+        {draftKindLabel(o.kind, person && inTouchAt(person, lastTouch(person)))}
       </Chip>
     </>
   );

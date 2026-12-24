@@ -54,6 +54,7 @@ describe('an account kept in this browser', () => {
       person('tagged', { tags: ['club'] }),
       person('mail', { primaryEmail: 'a@b.com' }),
       person('talked'),
+      person('called', { contactMark: { verdict: 'talked', by: 'student', at: NOW.toISOString() } }),
       person('kept', { hiddenReason: 'kept' }),
     ]);
     await db.touchpoints.put({ id: 't', userId: 'u1', personId: 'talked', kind: 'linkedin_in' } as never);

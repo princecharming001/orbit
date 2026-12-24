@@ -78,7 +78,7 @@ switch for someone who wants it.
 
 **Never touched, whatever the profile looks like:** anyone in a message with the student either way, met on the
 calendar, on the pipeline, in a note, tagged, noted or rated; anyone whose relationship is set (family included);
-anyone added by hand or warmed up; anyone the student said is not a cold pitch; anyone with an address that was read
+anyone added by hand or warmed up; anyone marked "I've talked to them" (plan 48); anyone the student said is not a cold pitch; anyone with an address that was read
 or verified (D2); anyone with an open "same person?" question; anyone the student brought back (`kept`).
 
 ## 3. What happens to each verdict

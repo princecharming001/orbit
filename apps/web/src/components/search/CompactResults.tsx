@@ -6,7 +6,7 @@
 
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Bookmark, BookmarkCheck, GraduationCap, Hand, Home, UserPlus, Users, Waypoints } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { connectOrWriteFor } from '../../engine/connectRequest';
@@ -14,6 +14,7 @@ import type { CriterionForm, ResultRow } from '../../engine/peopleSearch';
 import { Avatar, Button, cx, GmailLogo, LinkedInGlyph, PickCircle, Spinner } from '../../ui';
 import { Bars, Thumb } from '../../ui/table';
 import { CompanyLogo } from '../CompanyLogo';
+import { ContactLine, firstWrote, pickable, WROTE_HEADING } from './ContactBits';
 import { pathTieWords, type RowAction, rowAction } from './ResultsTable';
 import { type ShortWay, shortWay } from './wayWords';
 
@@ -341,7 +342,8 @@ export function CompactResults({
     .join(' ');
   const grid = { gridTemplateColumns: columns };
   const someOn = rows.some((r) => picked.has(r.key));
-  const allOn = someOn && rows.every((r) => picked.has(r.key) || locked?.has(r.key));
+  const allOn = someOn && pickable(rows).every((r) => picked.has(r.key) || locked?.has(r.key));
+  const headed = firstWrote(rows);
   return (
     <div
       ref={boxRef}
@@ -454,115 +456,125 @@ export function CompactResults({
             </span>
           );
           return (
-            <li
-              key={r.key}
-              // the tick says who is picked: a fill on every row made one grey slab, as most start picked
-              className="grid items-center gap-x-3 py-1.5"
-              style={grid}
-              data-testid="find-result"
-              data-own={r.personId ? 'true' : 'false'}
-            >
-              {locked?.has(r.key) ? (
-                <span aria-hidden />
-              ) : (
-                <PickCircle
-                  className="ml-0.5"
-                  checked={on}
-                  // the whole pick is read from the click, where Shift is known (a range pick)
-                  onChange={() => {}}
-                  onClick={(e) => {
-                    onPick(r.key, !on, e.shiftKey);
-                    // Shift-click also extends the page's text selection: not wanted here
-                    if (e.shiftKey) window.getSelection()?.removeAllRanges();
-                  }}
-                  label={`Pick ${r.name}`}
-                  size={16}
-                  testId="find-pick"
-                />
+            <Fragment key={r.key}>
+              {r.key === headed && (
+                <li
+                  className="pb-1 pt-3 text-[11.5px] font-medium text-ink-3"
+                  data-testid="find-wrote-heading"
+                >
+                  {WROTE_HEADING}
+                </li>
               )}
-              <span className="flex min-w-0 items-center gap-2.5">
-                {noMatch ? (
-                  <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
+              <li
+                // the tick says who is picked: a fill on every row made one grey slab, as most start picked
+                className="grid items-center gap-x-3 py-1.5"
+                style={grid}
+                data-testid="find-result"
+                data-own={r.personId ? 'true' : 'false'}
+              >
+                {locked?.has(r.key) ? (
+                  <span aria-hidden />
                 ) : (
-                  // how well they match stays out of the way until their photo is rested on (or tapped)
-                  <button
-                    type="button"
-                    className="group/face relative flex shrink-0 cursor-default rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                    aria-label={`${r.name}: ${r.match}% match`}
-                    title={`${r.match}% match to what you asked`}
-                  >
-                    <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
-                    {/* the photo turns into the number, so whose it is cannot be mistaken */}
-                    <span
-                      className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/85 text-[10.5px] font-semibold tabular-nums text-white opacity-0 transition-opacity duration-150 group-hover/face:opacity-100 group-focus/face:opacity-100"
-                      data-testid="find-match"
-                    >
-                      {r.match}%
-                    </span>
-                  </button>
+                  <PickCircle
+                    className="ml-0.5"
+                    checked={on}
+                    // the whole pick is read from the click, where Shift is known (a range pick)
+                    onChange={() => {}}
+                    onClick={(e) => {
+                      onPick(r.key, !on, e.shiftKey);
+                      // Shift-click also extends the page's text selection: not wanted here
+                      if (e.shiftKey) window.getSelection()?.removeAllRanges();
+                    }}
+                    label={`Pick ${r.name}`}
+                    size={16}
+                    testId="find-pick"
+                  />
                 )}
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium leading-[1.25]">
-                    {personId ? (
-                      <Link
-                        to={`/people/${personId}`}
-                        className="truncate hover:underline"
-                        title={r.evidence ?? r.name}
-                        data-testid="find-name"
+                <span className="flex min-w-0 items-center gap-2.5">
+                  {noMatch ? (
+                    <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
+                  ) : (
+                    // how well they match stays out of the way until their photo is rested on (or tapped)
+                    <button
+                      type="button"
+                      className="group/face relative flex shrink-0 cursor-default rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                      aria-label={`${r.name}: ${r.match}% match`}
+                      title={`${r.match}% match to what you asked`}
+                    >
+                      <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
+                      {/* the photo turns into the number, so whose it is cannot be mistaken */}
+                      <span
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/85 text-[10.5px] font-semibold tabular-nums text-white opacity-0 transition-opacity duration-150 group-hover/face:opacity-100 group-focus/face:opacity-100"
+                        data-testid="find-match"
                       >
-                        {r.name}
-                      </Link>
-                    ) : r.url ? (
-                      <a
-                        href={r.url}
-                        target="_blank"
-                        rel="noreferrer noopener"
-                        className="truncate hover:underline"
-                        title={r.evidence ?? r.name}
-                        data-testid="find-name"
-                      >
-                        {r.name}
-                      </a>
-                    ) : (
-                      <span className="truncate" title={r.evidence ?? r.name} data-testid="find-name">
-                        {r.name}
+                        {r.match}%
+                      </span>
+                    </button>
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] font-medium leading-[1.25]">
+                      {personId ? (
+                        <Link
+                          to={`/people/${personId}`}
+                          className="truncate hover:underline"
+                          title={r.evidence ?? r.name}
+                          data-testid="find-name"
+                        >
+                          {r.name}
+                        </Link>
+                      ) : r.url ? (
+                        <a
+                          href={r.url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="truncate hover:underline"
+                          title={r.evidence ?? r.name}
+                          data-testid="find-name"
+                        >
+                          {r.name}
+                        </a>
+                      ) : (
+                        <span className="truncate" title={r.evidence ?? r.name} data-testid="find-name">
+                          {r.name}
+                        </span>
+                      )}
+                      <Marks row={r} finding={finding} onEmail={onEmail} />
+                    </span>
+                    {role}
+                    <ContactLine row={r} />
+                    {under && (
+                      <span className="mt-0.5 block min-w-0" data-testid="find-path-under">
+                        {way}
                       </span>
                     )}
-                    <Marks row={r} finding={finding} onEmail={onEmail} />
                   </span>
-                  {role}
-                  {under && (
-                    <span className="mt-0.5 block min-w-0" data-testid="find-path-under">
-                      {way}
-                    </span>
-                  )}
                 </span>
-              </span>
-              {!under && <span className="min-w-0">{way}</span>}
-              {!!checks && (
-                <span className="flex items-center gap-1" data-testid="find-checks">
-                  {r.checks.slice(0, CHECKS_SHOWN).map((k) => (
-                    <Thumb
-                      key={k.id}
-                      answer={k.answer}
-                      label={criteria.find((c) => c.id === k.id)?.text}
-                      detail={k.evidence?.replace(/^"|"$/g, '')}
-                      size="sm"
-                      testId="find-thumb"
-                    />
-                  ))}
-                  {r.checks.length > CHECKS_SHOWN && (
-                    <span className="text-[12px] text-ink-3" title="More checks are on the full sheet">
-                      +{r.checks.length - CHECKS_SHOWN}
-                    </span>
-                  )}
+                {!under && <span className="min-w-0">{way}</span>}
+                {!!checks && (
+                  <span className="flex items-center gap-1" data-testid="find-checks">
+                    {r.checks.slice(0, CHECKS_SHOWN).map((k) => (
+                      <Thumb
+                        key={k.id}
+                        answer={k.answer}
+                        label={criteria.find((c) => c.id === k.id)?.text}
+                        detail={k.evidence?.replace(/^"|"$/g, '')}
+                        size="sm"
+                        testId="find-thumb"
+                      />
+                    ))}
+                    {r.checks.length > CHECKS_SHOWN && (
+                      <span className="text-[12px] text-ink-3" title="More checks are on the full sheet">
+                        +{r.checks.length - CHECKS_SHOWN}
+                      </span>
+                    )}
+                  </span>
+                )}
+                <span className="flex justify-center">
+                  <Closeness row={r} />
                 </span>
-              )}
-              <span className="flex justify-center">
-                <Closeness row={r} />
-              </span>
-              {onAdd && <span className="flex justify-end">{end}</span>}
-            </li>
+                {onAdd && <span className="flex justify-end">{end}</span>}
+              </li>
+            </Fragment>
           );
         })}
       </ul>

@@ -12835,7 +12835,8 @@ function cadenceActions(inp) {
         kind: "nurture",
         personId: id,
         ...goal ? { goalId: goal.id } : {},
-        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY4 ? "reengage" : "nurture",
+        // "it has been a while" is only true of someone they have been in touch with
+        draftKind: p2.score >= 30 && now.getTime() - last >= 180 * DAY4 && p2.contact !== "none" && p2.contact !== "reached_out" ? "reengage" : "nurture",
         reason: p2.nurtureReason,
         dueAt: due2(id),
         score: p2.score + (goal ? 100 : 0)
@@ -14736,7 +14737,7 @@ async function loadPerson(db2, userId, personId, hidden = NO_SOURCES.hidden) {
     select p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.primary_email, p.headline,
            p.title, p.org_raw, o.name as org_name, p.location, p.timezone, p.school, p.is_alumni, p.linkedin_url,
            p.linkedin_slug, p.linkedin_member_id, p.do_not_contact, p.hidden_at, p.last_interaction_at,
-           ts.score::int as score,
+           ts.score::int as score, ts.contact_state, ts.last_contact_at,
            coalesce((select array_agg(i.value_norm order by i.created_at) from orbit.person_identities i
                       where i.person_id = p.id and i.kind = 'email'), '{}') as emails
       from orbit.people p
@@ -14948,6 +14949,9 @@ async function loadResearch(db2, userId, personId) {
     now
   };
 }
+function lastContactOf(p2) {
+  return iso(p2.contact_state ? p2.last_contact_at : p2.last_interaction_at);
+}
 function recipientText(p2) {
   return [
     `name: ${p2.display_name}`,
@@ -14957,7 +14961,7 @@ function recipientText(p2) {
     p2.location ? `location: ${p2.location}` : "",
     p2.school ? `school: ${p2.school}${p2.is_alumni ? " (same school as the user)" : ""}` : "",
     p2.score !== null && p2.score !== void 0 ? `relationship score: ${p2.score}/100` : "",
-    p2.last_interaction_at ? `last contact: ${iso(p2.last_interaction_at).slice(0, 10)}` : ""
+    lastContactOf(p2) ? `last contact: ${lastContactOf(p2).slice(0, 10)}` : ""
   ].filter(Boolean).join("\n");
 }
 
@@ -17358,7 +17362,9 @@ var TAKEN_FIELDS = [
   "photo_url",
   "linkedin_url",
   "linkedin_slug",
-  "linkedin_member_id"
+  "linkedin_member_id",
+  // the student's "I've talked to them" (plan 48)
+  "contact_mark"
 ];
 var KEPT_FIELDS = [...TAKEN_FIELDS, "sources", "first_seen_at", "last_interaction_at"];
 var pick = (row, keys) => Object.fromEntries(keys.map((k) => [k, row[k] ?? null]));
@@ -17759,6 +17765,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
          photo_url = coalesce(s.photo_url, l.photo_url), linkedin_url = coalesce(s.linkedin_url, l.linkedin_url),
          linkedin_slug = coalesce(s.linkedin_slug, l.linkedin_slug),
          linkedin_member_id = coalesce(s.linkedin_member_id, l.linkedin_member_id),
+         contact_mark = coalesce(s.contact_mark, l.contact_mark),
          sources = array(select distinct x from unnest(s.sources || l.sources) x),
          first_seen_at = least(s.first_seen_at, l.first_seen_at),
          last_interaction_at = greatest(s.last_interaction_at, l.last_interaction_at),
@@ -20226,7 +20233,10 @@ function warmthOf(c, input) {
   const free = (id) => (input.uses?.get(id) ?? 0) < MAX_BRIDGE_USES;
   const big = (o) => (input.connections?.get(orgBase(o))?.length ?? 0) >= BIG_EMPLOYER_PEOPLE;
   if (known2 && (known2.score ?? 0) >= KNOWN_SCORE && knows(known2.personId))
-    return { tier: 1, why: `You've talked with ${name} before` };
+    return {
+      tier: 1,
+      why: known2.contact === "talked" ? `You've talked with ${name} before` : `You know ${name}`
+    };
   const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));
   const bigOrg = (o) => isSchoolOrg(o, student.school);
   const theirOrgs = orgsOf(c).filter((o) => !bigOrg(o));
@@ -23534,7 +23544,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
   const peopleRows = await db2.sql`
     select p.id, p.first_name, p.display_name, p.title, p.org_raw, p.hidden_at, p.do_not_contact, p.cold_pitch,
            p.timezone,
-           p.last_interaction_at, ts.score::int as score,
+           p.last_interaction_at, ts.score::int as score, ts.contact_state,
            d.content->'recently' as recently, d.updated_at as dossier_at,
            (select f.text from orbit.facts f where f.person_id = p.id and f.deleted_at is null
                and f.created_at > ${new Date(now.getTime() - 30 * DAY8)}::timestamptz
@@ -23562,6 +23572,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
       },
       score: p2.score ?? 0,
       lastContactAt: iso(p2.last_interaction_at) ?? void 0,
+      contact: p2.contact_state ?? void 0,
       nurtureReason: recent ?? p2.fact ?? void 0,
       timeZone: validZone(p2.timezone)
     });
@@ -24629,6 +24640,55 @@ var ADJACENT_MONTHS = 6;
 var DAY9 = 864e5;
 var YEAR2 = 365.25 * DAY9;
 var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY9;
+
+// packages/core/src/scoring/contact.ts
+var STAGE_STATE = {
+  identified: "none",
+  warming: "none",
+  outreach_sent: "reached_out",
+  no_response: "reached_out",
+  replied: "talked",
+  scheduling: "talked",
+  scheduled: "talked",
+  completed: "talked",
+  followed_up: "talked",
+  nurturing: "talked",
+  declined: "talked",
+  archived: "none"
+};
+var RANK = { none: 0, they_wrote: 1, group: 2, reached_out: 3, talked: 4 };
+function contactOfStages(stages) {
+  let best = "none";
+  for (const s of stages) {
+    const x = s ? STAGE_STATE[s] ?? "none" : "none";
+    if (RANK[x] > RANK[best]) best = x;
+  }
+  return best;
+}
+var furtherContact = (a, b) => RANK[b] > RANK[a] ? b : a;
+function contactViewOf(p2, stages = []) {
+  const stage = contactOfStages(stages);
+  const mark = p2.contactMark;
+  const fact = p2.contact;
+  if (mark?.verdict === "talked")
+    return fact?.state === "talked" ? { ...fact } : { state: "talked", ...fact?.lastAt ? { lastAt: fact.lastAt } : {}, via: "mark" };
+  if (mark?.verdict === "not" && !(fact?.lastAt && fact.lastAt > mark.at))
+    return { state: "none", via: "mark" };
+  if (fact) {
+    const state = furtherContact(fact.state, stage);
+    return state === fact.state ? { ...fact } : { state, ...fact.lastAt ? { lastAt: fact.lastAt } : {}, via: "chat" };
+  }
+  const last = lastTouchBefore(p2);
+  if (stage !== "none") return { state: stage, ...last ? { lastAt: last } : {}, via: "chat" };
+  return last ? { lastAt: last, touched: true } : {};
+}
+function lastTouchBefore(p2) {
+  const b = p2.strengthBreakdown;
+  if (b) return b.lastConversationAt;
+  const day3 = p2.linkedinConnectedOn?.slice(0, 10);
+  if (day3 && p2.lastInteractionAt?.slice(0, 10) === day3 && (p2.interactionCount ?? 0) <= 1) return void 0;
+  return p2.lastInteractionAt;
+}
 
 // packages/core/src/scoring/rapport.ts
 var RAPPORT_CUES = [
@@ -25709,8 +25769,8 @@ function responsePrior(p2, user) {
   const title = (p2.currentTitle ?? "").toLowerCase();
   if (/\b(ceo|cfo|coo|cto|partner|managing director|md|founder|chief)\b/.test(title)) z15 -= 0.6;
   else if (title) z15 += 0.3;
-  if (p2.lastInteractionAt && Date.now() - new Date(p2.lastInteractionAt).getTime() < 180 * 864e5)
-    z15 += 0.3;
+  const lastAt = p2.contact ? p2.contact.state === "talked" ? p2.contact.lastAt : void 0 : p2.lastInteractionAt;
+  if (lastAt && Date.now() - new Date(lastAt).getTime() < 180 * 864e5) z15 += 0.3;
   if (p2.linkedinConnectedOn) z15 += 0.2;
   if (p2.linkedinProfile) z15 -= 0.6;
   return 1 / (1 + Math.exp(-z15));
@@ -28003,7 +28063,7 @@ var TIE_KIND_SET = new Set(TIE_KINDS);
 var personColumns = (hidden) => `p.id, p.is_self, p.display_name, p.first_name, p.title, p.org_raw,
        o.name as org_name, p.is_alumni, p.linkedin_url, p.linkedin_member_id, p.hidden_at, p.do_not_contact,
        (p.cold_pitch->>'verdict' = 'pitch') as cold_pitch, p.last_interaction_at, ts.score::int as score,
-       ts.features->'reciprocity' as reciprocity, p.connector_reason
+       ts.last_contact_at, ts.features->'reciprocity' as reciprocity, p.connector_reason
   from orbit.people p
   left join orbit.organizations o on o.id = p.org_id
   left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
@@ -28070,7 +28130,8 @@ function graphPerson(r, c, now) {
     askedRecently: mine.some((i) => now.getTime() - new Date(i.asked_at).getTime() < 30 * DAY11),
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
-    lastContactAt: iso(r.last_interaction_at) ?? void 0,
+    // the last direct contact once it is worked out (plan 48): a CC or a LinkedIn connection is not one
+    lastContactAt: iso(r.last_contact_at ?? r.last_interaction_at) ?? void 0,
     hidden: !!r.hidden_at || r.do_not_contact || !!r.cold_pitch,
     declinedIntroAt: declined,
     title: r.title ?? void 0,
@@ -29423,6 +29484,17 @@ function gatedWeb(source2, gates) {
 }
 
 // supabase/functions/_shared/sourcing/known.ts
+function knownContact(r) {
+  const state = r.contact_state;
+  const last = r.last_contact_at ? new Date(r.last_contact_at).toISOString() : void 0;
+  return contactViewOf(
+    {
+      ...state ? { contact: { state, ...last ? { lastAt: last } : {} } } : {},
+      ...r.contact_mark ? { contactMark: r.contact_mark } : {}
+    },
+    []
+  ).state;
+}
 function indexKnown(rows) {
   const idx = { bySlug: /* @__PURE__ */ new Map(), byMember: /* @__PURE__ */ new Map(), byEmail: /* @__PURE__ */ new Map(), byName: /* @__PURE__ */ new Map() };
   const set = (m, k, r) => {
@@ -31316,7 +31388,7 @@ function sourcingGoal(req, goal) {
     } : {}
   };
 }
-var toSourced = (id, r) => {
+var toSourced = (id, r, contact) => {
   const c = r.candidate;
   return {
     id,
@@ -31348,6 +31420,7 @@ var toSourced = (id, r) => {
     responsiveness: r.responsiveness,
     reasons: r.reasons,
     ...r.person_id ? { knownPersonId: r.person_id } : {},
+    ...contact ? { contactState: contact } : {},
     ...c.photoUrl ? { photoUrl: c.photoUrl } : {},
     ...c.networkDistance ? { degree: c.networkDistance } : {},
     ...c.checks?.length ? { checks: c.checks } : {}
@@ -31415,6 +31488,7 @@ async function runSourcing(s, userId, req, batchId) {
   };
   const slugOf3 = (c) => linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl)) ?? void 0;
   const uniq = (xs) => [...new Set(xs.filter((x) => !!x))];
+  const contactOf = /* @__PURE__ */ new Map();
   const knownBatch = async (todo) => {
     if (!todo.length) return;
     const slugs = uniq(todo.map((c) => slugOf3(c)?.toLowerCase()));
@@ -31426,8 +31500,12 @@ async function runSourcing(s, userId, req, batchId) {
              coalesce((select array_agg(i.value_norm) from orbit.person_identities i
                         where i.person_id = p.id and i.kind = 'email'), '{}') as emails,
              coalesce((select array_agg(i.value_norm) from orbit.person_identities i
-                        where i.person_id = p.id and i.kind in ('linkedin_slug', 'linkedin_member')), '{}') as linkedin_ids
+                        where i.person_id = p.id and i.kind in ('linkedin_slug', 'linkedin_member')), '{}') as linkedin_ids,
+             p.merged_into, ts.contact_state, ts.last_contact_at,
+             coalesce(m.contact_mark, p.contact_mark) as contact_mark
         from orbit.people p
+        left join orbit.people m on m.id = p.merged_into
+        left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = coalesce(p.merged_into, p.id)
        where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
          and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
          and (lower(p.linkedin_slug) = any(${slugs}::text[]) or p.linkedin_member_id = any(${members2}::text[])
@@ -31445,7 +31523,14 @@ async function runSourcing(s, userId, req, batchId) {
         email: c.email ? normalizeEmail(c.email) : void 0,
         orgDomain: orgDomainsOf(c, ctx.orgDomains)[0]
       });
-      known2.set(c.key, hit ? { personId: hit.id, score: gr?.people.get(hit.id)?.score } : null);
+      if (!hit) {
+        known2.set(c.key, null);
+        continue;
+      }
+      const personId = hit.merged_into ?? hit.id;
+      const contact = knownContact(hit);
+      if (contact) contactOf.set(personId, contact);
+      known2.set(c.key, { personId, score: gr?.people.get(personId)?.score, ...contact ? { contact } : {} });
     }
   };
   const domainBatch = async (todo) => {
@@ -31614,7 +31699,7 @@ async function runSourcing(s, userId, req, batchId) {
               ${r.external_id}, ${r.rank}::real, ${r.fit}::real, ${r.reach}::real, ${r.responsiveness}::real,
               ${r.reasons}::text[], 'new', ${result2.batchId}::uuid)
       returning id`;
-    return toSourced(row.id, r);
+    return toSourced(row.id, r, r.person_id ? contactOf.get(r.person_id) : void 0);
   });
   return {
     batchId: result2.batchId,
@@ -35752,7 +35837,8 @@ function view(c, me2) {
   };
 }
 function inviteReason(r, school, now) {
-  const days = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS8 : null;
+  const last = r.contact_state ? r.contact_state === "talked" ? r.last_contact_at : null : r.last_interaction_at;
+  const days = last ? (now.getTime() - new Date(last).getTime()) / DAY_MS8 : null;
   if ((r.closeness ?? 0) >= 60) return "You know them well";
   if (r.is_alumni && school) return `${school} alum`;
   if (days !== null && days <= 45) return "You talked recently";
@@ -35766,10 +35852,11 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
   const rows = await db2.sql`
     select p.id, p.display_name, p.photo_url, p.title, p.org_raw, p.is_alumni, p.relationship_type,
            p.last_interaction_at, p.primary_email is not null as has_email, p.linkedin_member_id,
-           coalesce(ts.score, round(coalesce(p.strength, 0) * 100))::int as closeness
+           coalesce(ts.score, round(coalesce(p.strength, 0) * 100))::int as closeness, ts.contact_state,
+           ts.last_contact_at
       from orbit.people p
-      left join (select person_id, max(score) as score from orbit.tie_scores
-                  where user_id = ${me2}::uuid group by 1) ts on ts.person_id = p.id
+      left join (select person_id, score, contact_state, last_contact_at from orbit.tie_scores
+                  where user_id = ${me2}::uuid) ts on ts.person_id = p.id
      where p.user_id = ${me2}::uuid and p.deleted_at is null and p.merged_into is null and p.hidden_at is null
        and not p.do_not_contact and not coalesce(p.is_self, false) and not coalesce(p.private, false)
        and p.listed and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])
@@ -55557,6 +55644,8 @@ async function strangersAmong(db2, userId, ids) {
     select p.id from orbit.people p join b on b.id = p.id
      where p.user_id = ${userId}::uuid and p.hidden_reason is distinct from 'kept'
        and p.cold_pitch->>'verdict' is distinct from 'not'
+       -- the student said they have talked, somewhere Orbit cannot see (plan 48)
+       and p.contact_mark->>'verdict' is distinct from 'talked'
        and cardinality(p.tags) = 0 and coalesce(p.notes, '') = ''
        and coalesce(p.relationship_type, 'unknown') = 'unknown'
        and not ('manual' = any(p.sources))
@@ -58614,6 +58703,12 @@ var PUSH = {
           reasons: z14.array(z14.string().max(200)).max(6).optional(),
           at: tsS
         }).nullable()
+      ),
+      // the student's own word on whether they have talked (plan 48): a call or a meeting Orbit cannot see
+      contactMark: f(
+        "contact_mark",
+        "jsonb",
+        z14.object({ verdict: z14.enum(["talked", "not"]), by: z14.literal("student"), at: tsS }).nullable()
       ),
       // a fresh LinkedIn photo (or a Gravatar) the browser fetched for someone whose link had expired or was missing:
       // only those hosts, so a person's picture is never an arbitrary address (another is left out, not the person)

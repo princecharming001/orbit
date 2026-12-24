@@ -63,7 +63,8 @@ export async function setAsideEmptyProfiles(userId: string, now = new Date()): P
       p.relationshipType !== 'unknown' ||
       p.sources.includes('manual') ||
       (!!p.primaryEmail && !['pattern', 'guess', 'invalid'].includes(p.emailConfidence ?? 'verified')) ||
-      p.coldPitch?.verdict === 'not';
+      p.coldPitch?.verdict === 'not' ||
+      p.contactMark?.verdict === 'talked';
     const hide = !!mark && !known;
     if (hide && !p.hiddenAt) {
       Object.assign(changes, { hiddenAt: now.toISOString(), hiddenReason: 'empty_profile' });

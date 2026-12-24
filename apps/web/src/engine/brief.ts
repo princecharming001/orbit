@@ -867,8 +867,11 @@ export async function buildDraftContext(
         lastAt: last.sentAt,
         lastInbound: last.direction === 'inbound',
         // a real exchange: they wrote to the student and the student wrote to them, each directly
+        // (or, further back than the messages kept here, the whole mailbox says so)
         repliedEver:
-          msgs.some((m) => m.direction === 'inbound') && msgs.some((m) => m.direction === 'outbound'),
+          (msgs.some((m) => m.direction === 'inbound') && msgs.some((m) => m.direction === 'outbound')) ||
+          (person.contact?.state === 'talked' &&
+            (person.contact.via === 'email' || person.contact.via === 'linkedin')),
         threadId: recent && lastThread?.externalThreadId ? lastThread.id : undefined,
         // where it last passed, so the draft says "your message", not "your email", about a LinkedIn chat
         channel: last.channel === 'linkedin' ? 'linkedin' : 'email',
