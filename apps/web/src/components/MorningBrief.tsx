@@ -82,6 +82,8 @@ function slidesOf({ deck, extras }: Brief): Slide[] {
  * losing it only loses the pill.
  */
 const PILL_KEY = 'orbit:morning-pill';
+/** A brief with nothing to say is worked out again after this long. */
+const EMPTY_AGAIN_MS = 10 * 60_000;
 type SavedPill = { userId: string; day: string; step: SlideKind; away: boolean };
 function readPill(): SavedPill | undefined {
   try {
@@ -131,6 +133,10 @@ export function MorningBrief() {
   now.current = pathname;
   // today's brief is due and waiting to be asked for (they came by a link): Home says so, quietly
   const [due, setDue] = useState(false);
+  const dueNow = useRef(due);
+  dueNow.current = due;
+  // when a brief was last worked out and had nothing to say
+  const emptyAt = useRef(0);
   const awayFrom = useRef(pathname);
   const [awayAt, setAwayAt] = useState<string>();
   const ref = useRef<HTMLElement>(null);
@@ -206,10 +212,17 @@ export function MorningBrief() {
     const check = () => {
       if (document.hidden || !userId || !morningDue(settings, new Date())) return;
       // nobody in the account yet: there is nothing to brief on, so it stays shut until there is
+      // the brief is worked out from most of what Orbit knows: once it is due it is not worked out again, and one with
+      // nothing in it is looked at again after a while, not on every return to the tab
+      if (dueNow.current || Date.now() - emptyAt.current < EMPTY_AGAIN_MS) return;
       void hasPeopleToBrief(userId).then(async (some) => {
         if (!live || !some || !user) return;
         const built = await buildBrief(user);
-        if (!live || !(deckHasSomething(built.deck) || extrasHaveNews(built.extras))) return;
+        if (!live) return;
+        if (!(deckHasSomething(built.deck) || extrasHaveNews(built.extras))) {
+          emptyAt.current = Date.now();
+          return;
+        }
         if (openedOnHome.current && now.current === '/') void open(true, built);
         else setDue(true);
       });

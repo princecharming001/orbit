@@ -20,7 +20,14 @@ export function useMedalWatch(userId: string | undefined) {
   useEffect(() => {
     if (!userId) return;
     let stopped = false;
+    // a look that came due while the tab was hidden is made when the student is back
+    let owed = false;
     const run = async () => {
+      if (document.hidden) {
+        owed = true;
+        return;
+      }
+      owed = false;
       try {
         const fresh = (await checkMedals(userId)).filter((m) => !MEDAL_BY_ID.get(m.id)?.selfReported);
         if (stopped || !fresh.length) return;
@@ -36,10 +43,15 @@ export function useMedalWatch(userId: string | undefined) {
     };
     const first = setTimeout(run, FIRST_CHECK_MS);
     const every = setInterval(run, EVERY_MS);
+    const back = () => {
+      if (owed && !document.hidden) void run();
+    };
+    document.addEventListener('visibilitychange', back);
     return () => {
       stopped = true;
       clearTimeout(first);
       clearInterval(every);
+      document.removeEventListener('visibilitychange', back);
     };
   }, [userId]);
 }

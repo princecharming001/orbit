@@ -13,6 +13,7 @@ import { X } from 'lucide-react';
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { db } from '../db/schema';
 import { Avatar } from '../ui';
+import { perFrame } from '../ui/perFrame';
 
 export interface MorningLine {
   kind: 'link' | 'back';
@@ -117,12 +118,43 @@ function useLift(anchor: RefObject<HTMLElement | null>, on: boolean): number {
       }
       setLift((x) => (x === next ? x : next));
     };
-    read();
-    const t = setInterval(read, 400);
-    window.addEventListener('resize', read);
+    // measured when something it stands on changes, never on a clock: the parts at the bottom resizing (the message
+    // box grows as the student types), one of them coming or going, the window
+    const later = perFrame(read);
+    const col = anchor.current?.parentElement;
+    const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => later());
+    let looked = false;
+    let watched: (Element | null)[] = [];
+    const look = () => {
+      const found = [...UNDER, '[data-testid="chat-home"]'].map((sel) => document.querySelector(sel));
+      const same = looked && found.every((el, i) => el === watched[i]);
+      if (same) return;
+      looked = true;
+      sizes?.disconnect();
+      if (col) sizes?.observe(col);
+      for (const el of found) if (el) sizes?.observe(el);
+      watched = found;
+      read();
+    };
+    look();
+    let soon: ReturnType<typeof setTimeout> | undefined;
+    const parts =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(() => {
+            soon ??= setTimeout(() => {
+              soon = undefined;
+              look();
+            }, 150);
+          });
+    parts?.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('resize', later);
     return () => {
-      clearInterval(t);
-      window.removeEventListener('resize', read);
+      if (soon) clearTimeout(soon);
+      later.cancel();
+      sizes?.disconnect();
+      parts?.disconnect();
+      window.removeEventListener('resize', later);
     };
   }, [anchor, on]);
   return lift;

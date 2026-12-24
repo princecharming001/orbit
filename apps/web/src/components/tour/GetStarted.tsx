@@ -34,22 +34,22 @@ const hiddenKey = (userId: string) => `getstarted:${userId}`;
 
 /** What the student has done so far, read from their own data. */
 export async function startedProgress(userId: string): Promise<Progress> {
-  const [people, accounts, chats, sent] = await Promise.all([
+  const [people, accounts, warmed, sent] = await Promise.all([
     db.people.where('userId').equals(userId).count(),
     db.integrations.where('userId').equals(userId).toArray(),
-    db.chats.where('userId').equals(userId).toArray(),
-    db.outbound
+    db.chats
       .where('userId')
       .equals(userId)
-      .filter((o) => o.status === 'sent')
-      .count(),
+      .filter((c) => c.stage === 'warming' || !!c.connectionRequestedAt)
+      .first(),
+    db.outbound.where('[userId+status]').equals([userId, 'sent']).count(),
   ]);
   return {
     people: people > 0,
     linkedin: accounts.some(
       (a) => (a.provider === 'linkedin_live' || a.provider === 'linkedin_csv') && a.status === 'active',
     ),
-    warmup: chats.some((c) => c.stage === 'warming' || !!c.connectionRequestedAt),
+    warmup: !!warmed,
     sent: sent > 0,
   };
 }
@@ -87,16 +87,19 @@ export function GetStarted({ compact }: { compact?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const userId = user?.id;
-  const state = useLiveQuery(
-    async () =>
-      userId
-        ? {
-            progress: await startedProgress(userId),
-            hidden: !!(await db.kv.get(hiddenKey(userId)).catch(() => undefined)),
-          }
-        : undefined,
-    [userId],
-  );
+  // finished, put away, or never shown to this account: nothing is read or watched again
+  const [over, setOver] = useState<string>();
+  const off = !userId || over === userId || userId === DEMO_USER_ID || !user?.onboardingCompletedAt;
+  const state = useLiveQuery(async () => {
+    if (off || !userId) return undefined;
+    if (await db.kv.get(hiddenKey(userId)).catch(() => undefined))
+      return { hidden: true, progress: undefined };
+    return { hidden: false, progress: await startedProgress(userId) };
+  }, [userId, off]);
+  const finished = !!state?.progress && STARTED_ITEMS.every((i) => state.progress[i.key]);
+  useEffect(() => {
+    if (finished) setOver(userId);
+  }, [finished, userId]);
 
   useEffect(() => {
     if (!open) return;
@@ -112,7 +115,7 @@ export function GetStarted({ compact }: { compact?: boolean }) {
     };
   }, [open]);
 
-  if (!user || !state || state.hidden || user.id === DEMO_USER_ID || !user.onboardingCompletedAt) return null;
+  if (off || !state?.progress || state.hidden) return null;
   // tests only get it when they ask, so it changes no layout under them
   if (heldBack()) return null;
   const done = STARTED_ITEMS.filter((i) => state.progress[i.key]).length;

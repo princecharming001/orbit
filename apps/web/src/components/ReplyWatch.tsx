@@ -39,15 +39,9 @@ export function ReplyWatch() {
     () =>
       userId && ready
         ? db.suggestions
-            .where('userId')
-            .equals(userId)
-            .filter(
-              (s) =>
-                s.kind === 'needs_you' &&
-                s.status === 'pending' &&
-                !!s.payload.closed &&
-                s.createdAt >= tabOpenedAt,
-            )
+            .where('[userId+status]')
+            .equals([userId, 'pending'])
+            .filter((s) => s.kind === 'needs_you' && !!s.payload.closed && s.createdAt >= tabOpenedAt)
             .toArray()
         : [],
     [userId, ready],
