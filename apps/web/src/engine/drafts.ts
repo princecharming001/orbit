@@ -21,6 +21,7 @@ import {
 import { latestReply, newer } from './conversation';
 import { settledDraft } from './draftLater';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
+import { talkedOnLinkedIn } from './linkedinReach';
 import { canReach } from './reach';
 import { currentResumeFacets, sharesOrgNow } from './resume';
 import { lastTouch } from './search';
@@ -282,7 +283,8 @@ export async function composeDraft(
         channel,
         settings?.warmUpEnabled ?? true,
         sharesOrgNow(person, await currentResumeFacets(user.id)),
-      )
+      ) &&
+      !(await talkedOnLinkedIn(person))
     )
       return { kind: 'warmup_choice' };
   }

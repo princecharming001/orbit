@@ -83,7 +83,7 @@ import {
   retireIntroductionQuestion,
   staleIntroductionQuestion,
 } from './introductions';
-import { messageableOnLinkedIn } from './linkedinReach';
+import { messageableOnLinkedIn, talkedOnLinkedIn } from './linkedinReach';
 import { mailAddress } from './mailAddress';
 import { noteMatchCandidate } from './notes';
 import { isNonPerson, peopleActedOn } from './people';
@@ -2382,7 +2382,9 @@ export async function startsWithWarmUp(
       channel,
       settings?.warmUpEnabled ?? true,
       sharesOrgNow(person, await currentResumeFacets(user.id)),
-    ) && !(await findReferrerFor(user.id, person))
+    ) &&
+    !(await talkedOnLinkedIn(person)) &&
+    !(await findReferrerFor(user.id, person))
   );
 }
 

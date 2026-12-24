@@ -61,7 +61,8 @@ async function demoWithRobertAndNina(page: Page) {
       currentOrganizationRaw: org,
       currentTitle: 'Associate',
       relationshipType: 'unknown',
-      strength: 0.2,
+      // under the line where a first message starts with a warm-up: only a conversation tells the two apart
+      strength: 0.05,
       interactionCount: 0,
       sources: ['manual'],
       isHuman: true,
