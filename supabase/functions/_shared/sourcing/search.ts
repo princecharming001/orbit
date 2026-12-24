@@ -192,6 +192,8 @@ export interface SourcingDeps {
   responsiveness: (c: Candidate) => Promise<number> | number;
   /** the person, when the user already knows them (resolution §2) */
   knownPerson?: (c: Candidate) => Promise<{ personId: string; score?: number } | null>;
+  /** those with nothing on their LinkedIn profile, by key: dropped before anything is spent on them (substance.ts) */
+  empty?: (cands: Candidate[]) => Promise<Set<string>>;
   /** already in the pipeline for this goal: dropped */
   inPipeline?: (c: Candidate) => Promise<boolean>;
   /** the warmth tier from the student's own context (warmth.ts); without it every candidate ranks as before */
@@ -267,6 +269,8 @@ export interface SourcingResult {
   errors: string[];
   /** what the web pass did (plan 31), for the log */
   notes: string[];
+  /** how many were left out for having nothing on their LinkedIn profile */
+  emptyProfiles?: number;
   batchId: string;
   /** how long each stage took, in milliseconds, for the log (plan 39) */
   timings: { gather: number; relax: number; dedupe: number; rank: number; total: number };
@@ -373,6 +377,14 @@ export async function sourcePeople(deps: SourcingDeps, input: SourcingInput): Pr
   // profile address does not resolve outside their network. They are never listed, saved or suggested
   merged = merged.filter((c) => c.entity !== 'person' || !unnamedProfile(c.name));
 
+  // nothing on their profile: left out here, before the fit score, the address lookups and the ranking (plan 49)
+  let emptyProfiles = 0;
+  if (deps.empty && merged.length) {
+    const empty = await deps.empty(merged).catch(() => new Set<string>());
+    emptyProfiles = merged.filter((c) => empty.has(c.key)).length;
+    if (emptyProfiles) merged = merged.filter((c) => !empty.has(c.key));
+  }
+
   // dedupe against the pipeline for this goal: each check is a lookup, so a few run at once (order is kept)
   if (deps.inPipeline) {
     const inPipeline = deps.inPipeline;
@@ -390,6 +402,7 @@ export async function sourcePeople(deps: SourcingDeps, input: SourcingInput): Pr
     ...(ctx.assumedPlace ? { assumedPlace: ctx.assumedPlace } : {}),
     errors: [...ctx.errors].sort(),
     notes: [...ctx.notes],
+    ...(emptyProfiles ? { emptyProfiles } : {}),
     batchId,
     timings: { gather: gatherMs, relax: relaxMs, dedupe: dedupeMs, rank: rankMs, total: Date.now() - t0 },
   };

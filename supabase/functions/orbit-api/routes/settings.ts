@@ -12,7 +12,8 @@
  *          the browser learned (plan 29 §B2.4a) as users.settings.style_card, its shape checked, null removing it;
  *          and the week's first-message target (weeklyOutreachTarget) as users.settings.weekly_target; and
  *          meetingLink (meet, zoom or none) as users.settings.meeting_link, the call link on invites Orbit books
- *          (Google Meet when unset).
+ *          (Google Meet when unset); and hideEmptyProfiles as users.settings.hide_empty_profiles (false only) and
+ *          onlyActiveOnLinkedIn as users.settings.only_active_linkedin (true only), plan 49.
  *   The autopilot settings an older browser may still send (autoKinds, autoReplies, autopilotMode,
  *   autopilotPausedUntil) are ignored: Orbit never sends on its own, so there is nothing for them to change.
  */
@@ -22,6 +23,7 @@ import { cleanAnswer, cleanCurrentJob, OWN_WORDS_KEYS, type OwnWords } from '@or
 import { SEND_CAPS } from '@orbit/core/safety/rules';
 import type { ProfileSettingsResponse } from '@orbit/core/server/api';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
+import { bringEmptyBack, setAsideEmptyProfiles } from '../../_shared/ingest/emptyProfiles.ts';
 import { bringMarketersBack, setAsideMarketers } from '../../_shared/ingest/marketers.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
 import { parseStyleCard } from '../../_shared/voice/voice.ts';
@@ -176,6 +178,12 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (b.hideMarketers !== undefined && typeof b.hideMarketers !== 'boolean')
     throw badRequest('hideMarketers must be true or false');
   const hideMarketers = b.hideMarketers as boolean | undefined;
+  if (b.hideEmptyProfiles !== undefined && typeof b.hideEmptyProfiles !== 'boolean')
+    throw badRequest('hideEmptyProfiles must be true or false');
+  const hideEmpty = b.hideEmptyProfiles as boolean | undefined;
+  if (b.onlyActiveOnLinkedIn !== undefined && typeof b.onlyActiveOnLinkedIn !== 'boolean')
+    throw badRequest('onlyActiveOnLinkedIn must be true or false');
+  const onlyActive = b.onlyActiveOnLinkedIn as boolean | undefined;
   // "Run warm-ups for me": off stops every warm-up Orbit is running for the student within minutes
   if (b.warmUpAuto !== undefined && typeof b.warmUpAuto !== 'boolean')
     throw badRequest('warmUpAuto must be true or false');
@@ -210,6 +218,9 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (tone !== undefined) given.read_reply_tone = tone ? null : false;
   // on is the default here too
   if (hideMarketers !== undefined) given.hide_marketers = hideMarketers ? null : false;
+  if (hideEmpty !== undefined) given.hide_empty_profiles = hideEmpty ? null : false;
+  // off is the default for this one, so only "on" is stored
+  if (onlyActive !== undefined) given.only_active_linkedin = onlyActive ? true : null;
   // and here: only "off" is stored
   if (warmUpAuto !== undefined) given.warmup_auto = warmUpAuto ? null : false;
   if (funnels !== undefined) given.reply_funnels = funnels.length ? funnels : null;
@@ -272,6 +283,9 @@ async function profile(ctx: Ctx): Promise<Response> {
   // marketers set aside (ingest/marketers.ts): off brings everyone Orbit hid back at once; on looks now, not tonight
   if (hideMarketers === false) await bringMarketersBack(ctx.db, userId);
   else if (hideMarketers === true) await setAsideMarketers(ctx.db, userId, ctx.now()).catch(() => undefined);
+  // the same for people with nothing on their LinkedIn profile (ingest/emptyProfiles.ts)
+  if (hideEmpty === false) await bringEmptyBack(ctx.db, userId);
+  else if (hideEmpty === true) await setAsideEmptyProfiles(ctx.db, userId, ctx.now()).catch(() => undefined);
   // the tone reading on or off changes every score: rescore now rather than tonight
   if (tone !== undefined)
     await sqlQueue(ctx.db).enqueue({

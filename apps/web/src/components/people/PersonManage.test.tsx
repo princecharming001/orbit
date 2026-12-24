@@ -263,6 +263,25 @@ describe('the foot of About', () => {
     await until(() => !q('person-hidden'), 'the Hidden mark to go');
   });
 
+  it('someone set aside for an empty profile says what is missing, and Show again brings them back', async () => {
+    await mount();
+    await act(async () => {
+      await db.people.update('lena', {
+        hiddenAt: '2026-12-23T00:00:00.000Z',
+        hiddenReason: 'empty_profile',
+        linkedinProfile: {
+          verdict: 'thin',
+          signs: ['no_about', 'no_photo'],
+          at: '2026-12-23T00:00:00.000Z',
+        },
+      });
+    });
+    await until(() => !!q('person-hidden-why'), 'the reason');
+    expect(q('person-hidden-why')!.textContent).toBe('Empty LinkedIn profile: nothing under About, no photo');
+    await click(q('person-show-again'));
+    await until(async () => !(await db.people.get('lena'))!.hiddenAt, 'Lena to be shown again');
+  });
+
   it('Selling to me keeps them out of suggestions and says so', async () => {
     await mount();
     await openMenu();

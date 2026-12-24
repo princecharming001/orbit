@@ -63,6 +63,7 @@ import { keepFullForAfterAccept, orbitWords } from './connectionNote';
 import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from './conversation';
 import { researchOpeners } from './deepResearch';
 import { draftPlaybookFor } from './draftKnowledge';
+import { refreshEmptyProfiles } from './emptyProfiles';
 import { withKeptResume } from './files';
 import { firstStepCount, leadText, withFirstSteps } from './firstStep';
 import { goalRegisterDraft } from './goalDrafts';
@@ -445,6 +446,7 @@ const SCOPE_GLOBAL_KINDS = new Set<SuggestionKind>([
 /** Re-check everything pending against the current data without building a new brief (Today runs this on open). */
 export async function revalidatePending(userId: string, now = new Date()): Promise<number> {
   await refreshColdPitches(userId, now);
+  await refreshEmptyProfiles(userId, now);
   const inp = await ruleInput(userId, now);
   const retired = await revalidateSuggestions(userId, withFirstSteps(inp, generateCandidates(inp)), now);
   await retireMovedOnConfirmations(userId, now);
@@ -2171,6 +2173,7 @@ export async function generateBrief(user: User, kind: Brief['kind'], now = new D
   await recomputeAllStrengths(user.id, now);
   // people who only pitched the student are marked first: the rules below skip them, and their cards are put away
   await refreshColdPitches(user.id, now);
+  await refreshEmptyProfiles(user.id, now);
   const inp = await ruleInput(user.id, now);
   const cands = withFirstSteps(inp, generateCandidates(inp));
   // validity pass first: nothing stale survives into (or next to) the new brief

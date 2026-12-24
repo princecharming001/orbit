@@ -118,7 +118,7 @@ function accountRefusal(a: OwnAccount | undefined): WarmUpRefusal | undefined {
 }
 
 /** One LinkedIn call made for a warm-up, in the honest daily count (plan 41 F). Never fails the caller. */
-async function countCall(db: Db, accountId: string, kind: string): Promise<void> {
+export async function countCall(db: Db, accountId: string, kind: string): Promise<void> {
   await db.sql`select public.orbit_linkedin_calls_add(${accountId}, ${kind}, 'warmup', 1, 0, 0)`.catch(
     () => undefined,
   );

@@ -401,21 +401,25 @@ export async function saveProfile(
   const experience = experienceOf(raw.work_experience);
   // schools are not part of what the reading step reads, so a change to them keeps the reading
   const education = educationOf(raw.education);
+  const whole = wholeRead(raw);
   await db.sql`
     insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
-      read_at, reading, reading_at, updated_at)
+      read_at, reading, reading_at, updated_at, whole)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb,
-      ${JSON.stringify(education)}::jsonb, 'ok', ${mode}, ${now.toISOString()}::timestamptz, null, null, now())
+      ${JSON.stringify(education)}::jsonb, 'ok', ${mode}, ${now.toISOString()}::timestamptz, null, null, now(),
+      ${whole})
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
       experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
-      read_at = excluded.read_at,
+      read_at = excluded.read_at, whole = excluded.whole,
       reading = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_reads.reading end,
       reading_at = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                         then null else profile_reads.reading_at end,
       updated_at = now()`;
-  // the public text once for every student who has this person (plan 34 B1); a changed text drops the old reading
-  await db.sql`
+  // the public text once for every student who has this person (plan 34 B1); a changed text drops the old reading. An
+  // answer LinkedIn cut short is this student's only: another's read should not copy the gap
+  if (whole !== false)
+    await db.sql`
     insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at)
     values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, ${JSON.stringify(education)}::jsonb, 'ok',
       ${now.toISOString()}::timestamptz)
@@ -429,6 +433,37 @@ export async function saveProfile(
                         then null else profile_pages.reading_at end`;
   await fillSummary(db, userId, personId, about);
   await fillSchool(db, userId, personId, education);
+  await keepCounts(db, userId, personId, raw);
+}
+
+/**
+ * Whether LinkedIn returned the About and the jobs it was asked for. It lists the sections it held back in
+ * `throttled_sections`; an answer without that list says nothing either way, and a blank one is then not believed
+ * (core linkedin/substance.ts).
+ */
+export function wholeRead(raw: Record<string, unknown>): boolean | null {
+  if (!Array.isArray(raw.throttled_sections)) return null;
+  return !raw.throttled_sections.some((s) => /about|summary|experience/i.test(String(s)));
+}
+
+/** The connection and follower counts every profile read carries, kept where they changed: they cost nothing more. */
+async function keepCounts(
+  db: Db,
+  userId: string,
+  personId: string,
+  raw: Record<string, unknown>,
+): Promise<void> {
+  const n = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+  const connections = n(raw.connections_count);
+  const followers = n(raw.follower_count);
+  if (connections === null && followers === null) return;
+  await db.sql`
+    update orbit.people
+       set linkedin_connections_count = coalesce(${connections}::int, linkedin_connections_count),
+           linkedin_follower_count = coalesce(${followers}::int, linkedin_follower_count)
+     where id = ${personId}::uuid and user_id = ${userId}::uuid
+       and (linkedin_connections_count is distinct from coalesce(${connections}::int, linkedin_connections_count)
+         or linkedin_follower_count is distinct from coalesce(${followers}::int, linkedin_follower_count))`;
 }
 
 /**
@@ -497,7 +532,7 @@ export async function copySharedProfile(
       ${page.reading_at}::timestamptz, now())
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
       experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
-      read_at = excluded.read_at,
+      read_at = excluded.read_at, whole = null,
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
   await fillSummary(db, userId, personId, page.about);

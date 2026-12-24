@@ -57,6 +57,7 @@ function badgeWords(p: Person): string {
   if (p.isAlumni) w.push('alum', 'alumni');
   if (p.hiddenAt && p.hiddenReason === 'marketer') w.push('marketer');
   if (p.hiddenAt && p.hiddenReason === 'not_person') w.push('not a person');
+  if (p.hiddenAt && p.hiddenReason === 'empty_profile') w.push('empty profile');
   if (p.hiddenAt) w.push('hidden');
   if (isColdPitch(p)) w.push('cold pitch');
   if (p.relationshipType !== 'unknown') w.push(plain(RELATIONSHIP_LABELS[p.relationshipType]));

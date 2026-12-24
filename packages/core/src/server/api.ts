@@ -273,6 +273,8 @@ export interface SourceSearchResponse {
    * `linkedin` (searches through their own LinkedIn). The results are what the other sources found.
    */
   limits?: ('web' | 'linkedin')[];
+  /** how many were left out because there is nothing on their LinkedIn profile (core linkedin/substance.ts) */
+  emptyProfiles?: number;
   /** with `background`: the search is running, `results` is empty, and POST /actions/result {jobId} has the answer */
   pending?: true;
   jobId?: string;
@@ -299,6 +301,21 @@ export interface SourceEmailResponse {
    * person may well have an address; shown as "Could not check just now", and asking again looks again
    */
   emailStatus: 'found' | 'not found' | 'could not check';
+}
+/**
+ * POST /source/active: of the people at the top of a search, who has posted nothing in a year ("Only people active on
+ * LinkedIn", off unless the student turned it on). Nobody is read twice in a month, and the reads come out of the
+ * day's LinkedIn allowance: whoever could not be read is not in `quiet`.
+ */
+export interface SourceActiveRequest {
+  recommendationIds?: string[];
+  personIds?: string[];
+}
+export interface SourceActiveResponse {
+  /** ids from the request, of either kind */
+  quiet: string[];
+  /** how many of those asked about Orbit does not know: not read yet, or LinkedIn did not say */
+  unread: number;
 }
 /** POST /source/add */
 export interface SourceAddRequest {
@@ -913,6 +930,13 @@ export interface ProfileSettingsRequest {
    * back (users.settings.hide_marketers); on unless turned off
    */
   hideMarketers?: boolean;
+  /**
+   * set aside people with nothing on their LinkedIn profile, and leave them out of searches outside the network: false
+   * turns it off and brings them back (users.settings.hide_empty_profiles); on unless turned off
+   */
+  hideEmptyProfiles?: boolean;
+  /** Find people shows only those who posted in the last year (users.settings.only_active_linkedin); off by default */
+  onlyActiveOnLinkedIn?: boolean;
   /**
    * "Run warm-ups for me": Orbit does the LinkedIn warm-up steps from the student's account after they approve the
    * plan (users.settings.warmup_auto); on unless turned off, and turning it off stops the warm-ups under way

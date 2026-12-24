@@ -64,6 +64,7 @@ import {
   type SourcingGoal,
   sourcePeople,
 } from './search';
+import { candidateMark, emptyCandidates } from './substance';
 import {
   bridgeUse,
   connectionsByOrg,
@@ -228,8 +229,10 @@ export async function runSourcing(
       majors: string[];
       current_org: string | null;
       grad_year: number | null;
+      hide_empty: boolean;
     }>`
-      select first_name, full_name, email, school, majors, current_org, grad_year from orbit.users
+      select first_name, full_name, email, school, majors, current_org, grad_year,
+             coalesce((settings->>'hide_empty_profiles')::boolean, true) as hide_empty from orbit.users
        where id = ${userId}::uuid`,
     db.sql<{ external_account_id: string | null }>`
       select external_account_id from orbit.integration_accounts
@@ -425,9 +428,11 @@ export async function runSourcing(
             ),
             currentTitle: c.title,
             headline: c.headline,
+            linkedinProfile: candidateMark(c, now),
           } as Person,
           user,
         ),
+      ...(u?.hide_empty === false ? {} : { empty: (cands) => emptyCandidates(db, userId, cands, now) }),
       prefetch: async (cands) => {
         await ready();
         const todo = cands.filter((c) => !known.has(c.key));
@@ -488,6 +493,7 @@ export async function runSourcing(
       duration_ms: result.timings.total,
       timings: result.timings,
       results: result.results.length,
+      empty_profiles: result.emptyProfiles ?? 0,
       provider_errors: result.errors.map((e) => e.slice(0, 120)),
       unconfigured: result.unconfigured,
       relaxed: result.relaxed,
@@ -511,6 +517,7 @@ export async function runSourcing(
     relaxed: result.relaxed,
     ...(result.assumedPlace ? { assumedPlace: result.assumedPlace } : {}),
     ...(result.notes.length ? { notes: result.notes } : {}),
+    ...(result.emptyProfiles ? { emptyProfiles: result.emptyProfiles } : {}),
     ...(limitsOf(result.errors).length ? { limits: limitsOf(result.errors) } : {}),
   };
 }

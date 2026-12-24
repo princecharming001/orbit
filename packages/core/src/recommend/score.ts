@@ -73,6 +73,8 @@ export function responsePrior(
   if (p.lastInteractionAt && Date.now() - new Date(p.lastInteractionAt).getTime() < 180 * 86_400_000)
     z += 0.3;
   if (p.linkedinConnectedOn) z += 0.2;
+  // little or nothing on their LinkedIn profile (linkedin/substance.ts): someone kept on purpose still ranks below
+  if (p.linkedinProfile) z -= 0.6;
   return 1 / (1 + Math.exp(-z));
 }
 

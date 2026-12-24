@@ -24,6 +24,7 @@
 import { isUuid } from '../../_shared/crypto.ts';
 import { hasActiveFriend, shareRefreshKey } from '../../_shared/friends/shares.ts';
 import { markColdPitches } from '../../_shared/ingest/coldPitch.ts';
+import { setAsideEmptyProfiles } from '../../_shared/ingest/emptyProfiles.ts';
 import { setAsideMarketers } from '../../_shared/ingest/marketers.ts';
 import { setAsideNonPeople } from '../../_shared/ingest/notPeople.ts';
 import { settleSameCompanies } from '../../_shared/ingest/orgs.ts';
@@ -93,6 +94,10 @@ export function scoreHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       // and who is not part of the network at all: people who only ever pitched the student are set aside
       await setAsideMarketers(ctx.db, job.userId, now).catch((e) =>
         console.warn('[orbit score.user] marketers', e instanceof Error ? e.message : e),
+      );
+      // and people with nothing on their LinkedIn profile, whom the student has had nothing to do with (plan 49)
+      await setAsideEmptyProfiles(ctx.db, job.userId, now).catch((e) =>
+        console.warn('[orbit score.user] empty profiles', e instanceof Error ? e.message : e),
       );
       // and people who cold-pitched (answered or not): kept out of every suggestion, their open cards put away
       await markColdPitches(ctx.db, job.userId, now).catch((e) =>

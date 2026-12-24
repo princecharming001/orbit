@@ -144,6 +144,49 @@ describe('sourcing (§6.6)', () => {
     expect(money.ledger.filter((r) => r.provider === 'exa')).toHaveLength(2);
   });
 
+  it('someone with nothing on their profile is dropped before the fit score and the address lookups (plan 49)', async () => {
+    const net = fakeFetch((c: Call) => {
+      if (c.url.includes('/users/me')) return json({ object: 'AccountOwnerProfile', premium: false });
+      if (c.url.includes('/linkedin/search?')) return json(unipilePeople);
+      return undefined;
+    });
+    const scored: string[] = [];
+    const mailed: string[] = [];
+    const run = (empty?: SourcingDeps['empty']) =>
+      sourcePeople(
+        {
+          ...providers(net.fetch, { exa: false, apollo: false }),
+          fitScorer: async (_g, _u, cs) => {
+            scored.push(...cs.map((c) => c.name));
+            return new Map(cs.map((c) => [c.key, { fit: 0.5, reasons: [] }]));
+          },
+          fillEmails: async (cs) => void mailed.push(...cs.map((c) => c.name)),
+          reachOf: () => null,
+          responsiveness: () => 0.5,
+          ...(empty ? { empty } : {}),
+          clock: manualClock().clock,
+        },
+        {
+          userId: 'u1',
+          goal: { id: 'g2', kind: 'recruiting', title: 'PM', criteria: [], roles: ['Product Manager'] },
+          user: { firstName: 'Ari' },
+          unipileAccountId: 'acc-1',
+        },
+      );
+    const all = (await run()).results.map((r) => r.candidate.name);
+    expect(all.length).toBeGreaterThan(1);
+    const gone = all[0]!;
+    scored.length = 0;
+    mailed.length = 0;
+    const out = await run(async (cs) => new Set(cs.filter((c) => c.name === gone).map((c) => c.key)));
+    expect(out.emptyProfiles).toBe(1);
+    expect(out.results.map((r) => r.candidate.name)).not.toContain(gone);
+    expect(scored).not.toContain(gone);
+    expect(mailed).not.toContain(gone);
+    // the check itself failing drops nobody
+    expect((await run(async () => Promise.reject(new Error('down')))).results).toHaveLength(all.length);
+  });
+
   it('3. with no provider key configured returns no results, the unconfigured list, and no error', async () => {
     const net = fakeFetch();
     const deps: SourcingDeps = {

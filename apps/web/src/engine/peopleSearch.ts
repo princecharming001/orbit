@@ -26,6 +26,7 @@ import { db } from '../db/schema';
 import { claudeReachable, llmSearchJudge } from '../integrations/anthropic';
 import { isServerUser } from '../integrations/orbitApi';
 import { z } from '../zod';
+import { onlyActiveRows } from './emptyProfiles';
 import { activeGoals } from './goals';
 import { mailAddress } from './mailAddress';
 import { runNetworkSearch, type SearchSet, worldOfSet } from './networkSearch';
@@ -1103,6 +1104,11 @@ export async function runPeopleSearch(
       const more = outsideRows(out.value.results, form, new Set(rows.map((r) => r.personId ?? '')));
       found = more.length;
       rows = [...rows, ...more];
+      const empty = out.value.emptyProfiles ?? 0;
+      if (empty)
+        notes.push(
+          `Orbit left out ${empty} ${empty === 1 ? 'person' : 'people'} with an empty LinkedIn profile.`,
+        );
       if (out.value.relaxed?.length)
         notes.push(
           `To find more people outside your network, Orbit left out: ${out.value.relaxed.join(', ')}.`,
@@ -1121,11 +1127,23 @@ export async function runPeopleSearch(
     } else outsideMessage = out.message;
   }
   rows.sort(compareRows);
+  const active = await onlyActiveRows(user.id, rows).catch(() => ({ rows, quiet: 0 }));
+  if (active.quiet) {
+    rows = active.rows;
+    notes.push(
+      `Orbit left out ${active.quiet} ${active.quiet === 1 ? 'person' : 'people'} with no LinkedIn post in a year.`,
+    );
+  }
   await linkCompanies(rows).catch(() => undefined);
   return {
     form,
     rows,
-    counts: { network, outside: found },
+    counts: active.quiet
+      ? {
+          network: rows.filter((r) => r.key.startsWith('p:')).length,
+          outside: rows.filter((r) => r.key.startsWith('r:')).length,
+        }
+      : { network, outside: found },
     notes: [...new Set(notes)],
     outsideMessage,
     unchecked,

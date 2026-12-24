@@ -59,6 +59,18 @@ export function warmUpWorthIt(posts: ActivityPost[], now: Date): boolean {
   return Date.parse(newestAt) >= now.getTime() - WARMUP_ACTIVITY.newestWithinDays * DAY_MS;
 }
 
+/**
+ * Nothing on their feed in the last year, a bare repost included: passing on someone else's post is still being there.
+ * One with no readable date is not held against them.
+ */
+export function quietForAYear(posts: ActivityPost[], now: Date): boolean {
+  const from = now.getTime() - 365 * DAY_MS;
+  return !posts.some((p) => {
+    const t = p.at ? Date.parse(p.at) : Number.NaN;
+    return !Number.isFinite(t) || t >= from;
+  });
+}
+
 /** The verdict to keep on the person after a read of their posts. */
 export function linkedinActivityMark(posts: ActivityPost[], now: Date): LinkedinActivityMark {
   const { count, newestAt } = ownRecentPosts(posts, now);
@@ -67,6 +79,7 @@ export function linkedinActivityMark(posts: ActivityPost[], now: Date): Linkedin
     at: now.toISOString(),
     posts: count,
     ...(newestAt ? { newestAt } : {}),
+    ...(quietForAYear(posts, now) ? { yearQuiet: true as const } : {}),
   };
 }
 

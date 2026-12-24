@@ -98,6 +98,11 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
   // "Run warm-ups for me" is on unless the student turned it off (on any device)
   if (s.warmup_auto === false) ladder.warmUpAuto = false;
   else if (local?.warmUpAuto === false && 'warmup_auto' in s) ladder.warmUpAuto = true;
+  // people with nothing on their LinkedIn profile are hidden unless the student said otherwise, on any device
+  if (local && (local.hideEmptyProfiles !== false) !== (s.hide_empty_profiles !== false))
+    ladder.hideEmptyProfiles = s.hide_empty_profiles !== false;
+  if (local && !!local.onlyActiveOnLinkedIn !== (s.only_active_linkedin === true))
+    ladder.onlyActiveOnLinkedIn = s.only_active_linkedin === true;
   if (local && Object.keys(ladder).length) await db.settings.update(user.id, ladder);
   // the student's own words from setup (plan 24), on a device that has none yet
   const about = ownWordsOf(a.settings?.about as Partial<RecruitingGoals> | undefined);

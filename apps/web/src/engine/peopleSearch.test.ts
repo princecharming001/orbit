@@ -821,6 +821,17 @@ describe('one run: the network and beyond, as one list', () => {
     for (const n of r.notes) expect(n).not.toMatch(/[—!]/);
   });
 
+  it('says how many were left out for an empty profile, and nothing when nobody was', async () => {
+    network([]);
+    const value = { batchId: 'b', relaxed: [], unconfigured: [], results: [] };
+    src.searchPeople.mockResolvedValue({ ok: true, value: { ...value, emptyProfiles: 3 } });
+    expect((await runPeopleSearch({ id: 'u1', school: '' }, asked)).notes).toEqual([
+      'Orbit left out 3 people with an empty LinkedIn profile.',
+    ]);
+    src.searchPeople.mockResolvedValue({ ok: true, value });
+    expect((await runPeopleSearch({ id: 'u1', school: '' }, asked)).notes).toEqual([]);
+  });
+
   it('a search for a job never lists someone with no sign of that job, whatever else about them fits', async () => {
     const people2 = new Map([
       ['a', { id: 'a', currentTitle: 'Investor', currentOrganizationRaw: 'Anfa' }],

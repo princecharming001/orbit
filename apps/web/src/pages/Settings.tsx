@@ -129,6 +129,8 @@ import {
   removeTargetCompany,
   restoreTargetCompany,
   saveGoals,
+  setHideEmptyProfiles,
+  setOnlyActiveOnLinkedIn,
   setReadReplyTone,
   setSchedulingLink,
   splitList,
@@ -1511,7 +1513,15 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
           data-testid="settings-sources"
         >
           {isServerUser(user.id) ? <GoogleAccountRow /> : <GoogleLocalRow user={user} google={google} />}
-          <LinkedInLiveCard user={user} settings={<LinkedInWarmUps />} />
+          <LinkedInLiveCard
+            user={user}
+            settings={
+              <>
+                <LinkedInWarmUps />
+                <LinkedInProfiles />
+              </>
+            }
+          />
         </SettingsCard>
         <details
           open={more}
@@ -1878,6 +1888,47 @@ function LinkedInWarmUps() {
               }
             />
           )}
+      </div>
+    </PanelSection>
+  );
+}
+
+/**
+ * Which LinkedIn profiles are worth listing, in LinkedIn's panel: empty ones are hidden unless the student says
+ * otherwise; leaving out people who never post is theirs to ask for, since it reads LinkedIn.
+ */
+function LinkedInProfiles() {
+  const { user, settings } = useLimitSettings();
+  if (!settings) return null;
+  return (
+    <PanelSection title="Profiles" testId="settings-profiles">
+      <div className="divide-y divide-line-2">
+        <PanelRow
+          label="Hide empty profiles"
+          description="No photo, no headline or nothing filled in. Anyone you have talked to stays."
+          control={
+            <Switch
+              checked={settings.hideEmptyProfiles !== false}
+              onChange={(on) => void setHideEmptyProfiles(user.id, on)}
+              label="Hide empty LinkedIn profiles"
+              data-testid="settings-empty-profiles"
+            />
+          }
+        />
+        {isServerUser(user.id) && (
+          <PanelRow
+            label="Only people active on LinkedIn"
+            description="Find people leaves out anyone with no post in a year. Searches take longer, and people who answer but never post are left out too."
+            control={
+              <Switch
+                checked={settings.onlyActiveOnLinkedIn === true}
+                onChange={(on) => void setOnlyActiveOnLinkedIn(user.id, on)}
+                label="Only people active on LinkedIn"
+                data-testid="settings-only-active"
+              />
+            }
+          />
+        )}
       </div>
     </PanelSection>
   );

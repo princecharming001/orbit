@@ -147,6 +147,8 @@ import type {
   SearchReadResponse,
   SlotsRequest,
   SlotsResponse,
+  SourceActiveRequest,
+  SourceActiveResponse,
   SourceAddRequest,
   SourceAddResponse,
   SourceConnectRequest,
@@ -514,6 +516,7 @@ export interface ApiRoutes {
   '/source/add': [SourceAddRequest, SourceAddResponse];
   '/source/connect': [SourceConnectRequest, SourceConnectResponse];
   '/source/email': [SourceEmailRequest, SourceEmailResponse];
+  '/source/active': [SourceActiveRequest, SourceActiveResponse];
   '/paths/find': [PathsFindRequest, PathsFindResponse];
   '/paths/close-to': [CloseToRequest, CloseToResponse];
   '/intros/ask': [IntroAskRequest, IntroAskResponse];

@@ -1042,7 +1042,12 @@ describe('is a warm-up worth it (who is active on LinkedIn)', () => {
   it('keeps the verdict with what it counted, and forgets it after 14 days', () => {
     const mark = linkedinActivityMark([post(3), post(20), post(50)], now);
     expect(mark).toEqual({ verdict: 'active', at: now.toISOString(), posts: 2, newestAt: ago(3) });
-    expect(linkedinActivityMark([], now)).toEqual({ verdict: 'quiet', at: now.toISOString(), posts: 0 });
+    expect(linkedinActivityMark([], now)).toEqual({
+      verdict: 'quiet',
+      at: now.toISOString(),
+      posts: 0,
+      yearQuiet: true,
+    });
     const later = (days: number) => new Date(now.getTime() + days * 86_400_000);
     expect(activityMarkFresh(mark, later(13))).toBe(true);
     expect(activityMarkFresh(mark, later(14))).toBe(false);

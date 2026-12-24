@@ -3,6 +3,7 @@ import {
   ACTIVE_STAGES,
   CLOSED_STAGES,
   companyDisplayName,
+  profileSignWords,
   RELATIONSHIP_LABELS,
   STAGE_LABELS,
 } from '@orbit/core';
@@ -400,6 +401,15 @@ export function PeopleList({
                               title="An organisation, an event or a system, not someone you know"
                             >
                               Not a person
+                            </Chip>
+                          )}
+                          {/* nothing on their LinkedIn profile: what is missing is in the title */}
+                          {p.hiddenAt && p.hiddenReason === 'empty_profile' && (
+                            <Chip
+                              className="h-5 shrink-0"
+                              title={profileSignWords(p.linkedinProfile?.signs ?? []) || undefined}
+                            >
+                              Empty profile
                             </Chip>
                           )}
                           {p.isAlumni && (
