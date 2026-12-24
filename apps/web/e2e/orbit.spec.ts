@@ -1033,12 +1033,15 @@ test.describe('Keyboard, dead ends and plain words', () => {
     const name = await link.innerText();
     await link.focus();
     await expect(link).toBeFocused();
-    await card.getByTestId('chat-card-move').selectOption('identified');
-    await expect(page.getByTestId('chat-card-identified').filter({ hasText: name })).toBeVisible();
+    // a warm-up already sits in To contact, so its menu offers the columns after it
+    await card.getByTestId('chat-card-move').selectOption('outreach_sent');
+    await expect(page.getByTestId('chat-card-outreach_sent').filter({ hasText: name })).toBeVisible();
     // the move says what happened and can be undone
-    await expect(page.getByTestId('toasts')).toContainText(`Moved ${name.split(' ')[0]} to To contact`);
+    await expect(page.getByTestId('toasts')).toContainText(
+      `Moved ${name.split(' ')[0]} to First message sent`,
+    );
     await page
-      .getByTestId('chat-card-identified')
+      .getByTestId('chat-card-outreach_sent')
       .filter({ hasText: name })
       .getByRole('link')
       .first()
