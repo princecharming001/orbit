@@ -12,6 +12,7 @@
  */
 import {
   type CoffeeChat,
+  dateText,
   functionOf,
   normalizeCompany,
   type PostingInfo,
@@ -196,8 +197,8 @@ function stepRoute(c: CompanyPerson): TargetPlanStep['route'] {
 function pipelineLine(chat: PlanInput['chats'][number], now: Date, tz?: string): string {
   const day = (iso: string) =>
     Math.abs(now.getTime() - Date.parse(iso)) < 6 * DAY
-      ? new Date(iso).toLocaleDateString('en-US', { weekday: 'short', timeZone: tz })
-      : new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz });
+      ? dateText(new Date(iso), 'en-US', { weekday: 'short', timeZone: tz })
+      : dateText(new Date(iso), 'en-US', { month: 'short', day: 'numeric', timeZone: tz });
   const when = chat.lastInboundAt ?? chat.updatedAt;
   const what =
     chat.stage === 'scheduled'
@@ -350,7 +351,7 @@ export function whenText(s: TargetPlanStep, nameOf: (id: string) => string, now:
   const days = Math.round((d.getTime() - now.getTime()) / DAY);
   if (days <= 0) return 'today';
   if (days === 1) return 'tomorrow';
-  return d.toLocaleDateString('en-US', { weekday: 'short', timeZone: tz });
+  return dateText(d, 'en-US', { weekday: 'short', timeZone: tz });
 }
 
 /** The posting in one line, as the plan's header and the drafts' reason name it. */

@@ -14,6 +14,7 @@
  */
 import type { ChatStage, MessageKind, OutboundMessage, Person, User } from '@orbit/core';
 import { CLOSED_STAGES, isColdPitch, newId, SEND_CAPS } from '@orbit/core';
+import { outboundIn, sentAround } from '../db/reads';
 import { type BatchRow, db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { addressUnconfirmed, UNCONFIRMED_NOTE } from './addressNote';
@@ -429,17 +430,17 @@ export async function takenSends(
   now = new Date(),
 ): Promise<TakenSend[]> {
   const dayStart = new Date(`${studentWeek(now)}T00:00:00`);
-  const rows = await db.outbound
-    .where('userId')
-    .equals(userId)
-    .filter(
-      (o) =>
-        !except.has(o.id) &&
-        o.channel === 'gmail' &&
-        ((['queued', 'approved', 'sending'].includes(o.status) && !!o.sendAt) ||
-          (o.status === 'sent' && !!o.sentAt && new Date(o.sentAt) >= dayStart)),
-    )
-    .toArray();
+  const [sent, planned] = await Promise.all([
+    sentAround(userId, dayStart),
+    outboundIn(userId, 'queued', 'approved', 'sending'),
+  ]);
+  const rows = [...sent.filter((o) => o.status === 'sent'), ...planned].filter(
+    (o) =>
+      !except.has(o.id) &&
+      o.channel === 'gmail' &&
+      ((['queued', 'approved', 'sending'].includes(o.status) && !!o.sendAt) ||
+        (o.status === 'sent' && !!o.sentAt && new Date(o.sentAt) >= dayStart)),
+  );
   const people = new Map(
     (await db.people.bulkGet([...new Set(rows.map((r) => r.personId))]))
       .filter((p): p is Person => !!p)
@@ -626,11 +627,17 @@ export interface BatchProgress {
 export async function batchProgress(batch: BatchRow): Promise<BatchProgress> {
   const rows = (await db.outbound.bulkGet(batch.draftIds)).filter((o): o is OutboundMessage => !!o);
   const out: BatchProgress = { total: rows.length, sent: 0, scheduled: 0, replied: 0, stopped: 0 };
+  const written = [...new Set(rows.filter((o) => o.status === 'sent').map((o) => o.personId))];
+  const theirChats = written.length ? await db.chats.where('personId').anyOf(written).toArray() : [];
   for (const o of rows) {
     if (o.status === 'sent') {
       out.sent++;
-      const chats = await db.chats.where('personId').equals(o.personId).toArray();
-      if (chats.some((c) => !!c.lastInboundAt && !!o.sentAt && c.lastInboundAt > o.sentAt)) out.replied++;
+      if (
+        theirChats.some(
+          (c) => c.personId === o.personId && !!c.lastInboundAt && !!o.sentAt && c.lastInboundAt > o.sentAt,
+        )
+      )
+        out.replied++;
     } else if (['queued', 'approved', 'sending'].includes(o.status) && o.sendAt) {
       out.scheduled++;
       if (!out.nextAt || o.sendAt < out.nextAt) out.nextAt = o.sendAt;

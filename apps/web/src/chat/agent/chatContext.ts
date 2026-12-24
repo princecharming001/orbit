@@ -11,6 +11,7 @@
  * here calls a model or leaves the browser by itself; the lines ride along in the snapshot the turn already sends.
  */
 import MiniSearch from 'minisearch';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { neutralizeTags } from '../../integrations/anthropic';
@@ -161,7 +162,7 @@ export async function recentActivityLine(
   const since = new Date(now.getTime() - ACTIVITY_DAYS * DAY).toISOString();
   const [mail, people, outbound] = await Promise.all([
     db.messages.where('sentAt').aboveOrEqual(since).toArray(),
-    db.people.where('userId').equals(userId).toArray(),
+    allPeople(userId),
     // what went out through Orbit, for an account whose mail is not kept in this browser
     db.outbound.where('sentAt').aboveOrEqual(since).toArray(),
   ]);

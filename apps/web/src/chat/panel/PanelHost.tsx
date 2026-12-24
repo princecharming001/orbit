@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowUpRight, Maximize2, Minimize2, X } from 'lucide-react';
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { cx } from '../../ui';
+import { perFrame } from '../../ui/perFrame';
 import { escapeKeptByFocus } from './escapeKey';
 import { usePanel } from './PanelProvider';
 import { PanelRouter, PanelRoutes } from './PanelRouter';
@@ -170,11 +171,13 @@ export function PanelHost() {
     let latest = startW;
     const move = (ev: PointerEvent) => {
       latest = Math.round(Math.min(maxW, Math.max(MIN_WIDTH, startW + (startX - ev.clientX))));
-      setWidth(latest);
+      draw(latest);
     };
+    const draw = perFrame(setWidth);
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      draw.flush();
       try {
         window.localStorage.setItem(WIDTH_KEY, String(latest));
       } catch {

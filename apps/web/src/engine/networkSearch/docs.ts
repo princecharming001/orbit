@@ -15,6 +15,7 @@ import {
   type RelInfo,
   type SearchContext,
 } from '@orbit/core/search';
+import { allCompanies, allPeople } from '../../db/rows';
 import { db, type FacetRow } from '../../db/schema';
 import { aboutMe, schoolsOf } from '../selfProfile';
 import { companyFacts, facetsByPerson, placeIndex, profilesByPerson, schoolIndex } from './data';
@@ -77,9 +78,9 @@ export async function loadWorld(
   const userId = user.id;
   const [people, affiliations, orgs, chats, facts, schools, places, facets, touches, scans, profiles] =
     await Promise.all([
-      db.people.where('userId').equals(userId).toArray(),
+      allPeople(userId),
       db.affiliations.where('userId').equals(userId).toArray(),
-      db.organizations.toArray(),
+      allCompanies(),
       db.chats.where('userId').equals(userId).toArray(),
       companyFacts(userId),
       schoolIndex(),

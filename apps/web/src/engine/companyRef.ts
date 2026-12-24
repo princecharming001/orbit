@@ -10,6 +10,7 @@
 import type { Affiliation, Organization, Person, TargetCompany } from '@orbit/core';
 import { keysFor, orgKey } from '@orbit/core/search';
 import type { ChatConversation, Resolution } from '../chat/types';
+import { allCompanies, allPeople } from '../db/rows';
 import { db } from '../db/schema';
 
 export interface CompanyOption {
@@ -177,8 +178,8 @@ export async function resolveCompanyRef(
   conversationId?: string,
 ): Promise<CompanyRef> {
   const [people, orgs, affiliations, targets, resolved] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
-    db.organizations.toArray(),
+    allPeople(userId),
+    allCompanies(),
     db.affiliations.where('userId').equals(userId).toArray(),
     db.targetCompanies.where('userId').equals(userId).toArray(),
     resolutionsFor(conversationId),

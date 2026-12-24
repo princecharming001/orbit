@@ -6,6 +6,7 @@
  * the student's own writing); it only stops pointing at a person who is gone, and points at them again on Undo.
  */
 import type { MeetingNote, Person } from '@orbit/core';
+import { notesAbout } from '../db/reads';
 import { db } from '../db/schema';
 
 export interface RemovedPerson {
@@ -32,11 +33,7 @@ export async function aboutPerson(
 ): Promise<{ messages: number; notes: number }> {
   const [messages, notes] = await Promise.all([
     db.outbound.where('personId').equals(personId).count(),
-    db.notes
-      .where('userId')
-      .equals(userId)
-      .filter((n) => n.personIds.includes(personId))
-      .count(),
+    notesAbout(userId, personId).then((n) => n.length),
   ]);
   return { messages, notes };
 }
@@ -71,11 +68,7 @@ export async function removePerson(userId: string, personId: string): Promise<Re
       rows.merges = merges;
       await db.merges.bulkDelete(merges.map((m) => m.id));
     }
-    const named = await db.notes
-      .where('userId')
-      .equals(userId)
-      .filter((n: MeetingNote) => n.personIds.includes(personId))
-      .toArray();
+    const named = await notesAbout(userId, personId);
     for (const n of named) {
       notes.push({ id: n.id, personIds: n.personIds });
       await db.notes.update(n.id, { personIds: n.personIds.filter((id) => id !== personId) });

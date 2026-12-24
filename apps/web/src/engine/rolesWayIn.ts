@@ -13,6 +13,7 @@ import {
   storedConnector,
   type User,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import {
   addCompanyFind,
@@ -332,11 +333,7 @@ async function joinFind(user: User, f: RoleFind): Promise<string | undefined> {
 }
 
 async function knownFind(user: User, f: RoleFind): Promise<string | undefined> {
-  const had = await db.people
-    .where('userId')
-    .equals(user.id)
-    .filter((p) => p.linkedinMemberId === f.find.memberId)
-    .first();
+  const had = await allPeople(user.id).then((all) => all.find((p) => p.linkedinMemberId === f.find.memberId));
   return had?.id ?? f.find.personId;
 }
 

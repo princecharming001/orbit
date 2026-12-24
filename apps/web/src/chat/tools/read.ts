@@ -42,6 +42,8 @@ import {
   wordsIn,
 } from '@orbit/core';
 import { keysFor, kindOfOrg } from '@orbit/core/search';
+import { eventsWith, notesAbout } from '../../db/reads';
+import { allCompanies } from '../../db/rows';
 import { db } from '../../db/schema';
 import { raiseFirstSteps } from '../../engine/brief';
 import { outreachFunnel } from '../../engine/callsWeek';
@@ -885,16 +887,8 @@ export const getPerson = defineTool({
       db.touchpoints.where('personId').equals(person.id).toArray(),
       db.actionItems.where('personId').equals(person.id).toArray(),
       db.outbound.where('personId').equals(person.id).toArray(),
-      db.events
-        .where('userId')
-        .equals(ctx.user.id)
-        .filter((e) => e.attendeePersonIds.includes(person.id) && e.status !== 'cancelled')
-        .toArray(),
-      db.notes
-        .where('userId')
-        .equals(ctx.user.id)
-        .filter((n) => n.personIds.includes(person.id))
-        .toArray(),
+      eventsWith(ctx.user.id, person.id).then((all) => all.filter((e) => e.status !== 'cancelled')),
+      notesAbout(ctx.user.id, person.id),
       db.suggestions
         .where('personId')
         .equals(person.id)
@@ -1407,9 +1401,9 @@ export async function routesToPerson(ctx: ToolContext, personId: string): Promis
     const chat = direct
       ? (
           await db.chats
-            .where('userId')
-            .equals(userId)
-            .filter((c) => c.personId === target.id)
+            .where('personId')
+            .equals(target.id)
+            .filter((c) => c.userId === userId)
             .toArray()
         ).sort((a, b) => (b.lastOutboundAt ?? b.updatedAt).localeCompare(a.lastOutboundAt ?? a.updatedAt))[0]
       : undefined;
@@ -1677,10 +1671,7 @@ export const findRoutes = defineTool({
     if (!personId && !company) {
       const q = input.query?.trim();
       if (!q) throw new Error('Say who or which company to reach.');
-      const [people, orgs] = await Promise.all([
-        userRows<Person>(db.people, userId),
-        db.organizations.toArray(),
-      ]);
+      const [people, orgs] = await Promise.all([userRows<Person>(db.people, userId), allCompanies()]);
       const cands = rankReachTargets(q, people, orgs);
       if (!cands.length)
         return ok(

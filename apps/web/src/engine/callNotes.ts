@@ -258,8 +258,7 @@ async function asMeeting(
 ): Promise<FathomMeeting> {
   const invitees: FathomMeeting['invitees'] = [{ name: user.fullName, email: user.email }];
   const seen = new Set([normalizeEmail(user.email ?? '')]);
-  for (const id of ev.attendeePersonIds) {
-    const p = await db.people.get(id);
+  for (const p of await db.people.bulkGet(ev.attendeePersonIds)) {
     const email = p?.primaryEmail ?? p?.emails?.[0];
     if (!p || (email && seen.has(normalizeEmail(email)))) continue;
     if (email) seen.add(normalizeEmail(email));
@@ -378,11 +377,9 @@ async function askApp(
 ): Promise<{ ok: true; notes: CallNote[]; none: string[] } | { ok: false; needs: boolean }> {
   if (usesMockConnectors(user.id)) return { ok: true, ...(await mockCallNotes(user, app, events, now)) };
   const people = new Map<string, { name?: string; email?: string }>();
-  for (const ev of events)
-    for (const id of ev.attendeePersonIds) {
-      const p = await db.people.get(id);
-      if (p) people.set(id, { name: p.displayName, email: p.primaryEmail });
-    }
+  const attending = [...new Set(events.flatMap((ev) => ev.attendeePersonIds))];
+  for (const p of await db.people.bulkGet(attending))
+    if (p) people.set(p.id, { name: p.displayName, email: p.primaryEmail });
   const body = {
     events: events.map((ev) => ({
       id: ev.id,

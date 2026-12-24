@@ -1,5 +1,6 @@
 /** Notes: save what was said in a conversation, and say who an unmatched note was with. */
 import { type ChatStage, type Person, STAGE_LABELS } from '@orbit/core';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { ingestNote, mentionedPeople, noteSaysMet, rematchNote } from '../../engine/notes';
 import { z } from '../../zod';
@@ -124,7 +125,7 @@ export const addNote = defineTool({
   capabilities: ['note_save', 'note_upload_file', 'person_add_note', 'note_clear_draft'],
   progress: 'Saving your notes',
   async execute(input, ctx) {
-    const everyone = await db.people.where('userId').equals(ctx.user.id).toArray();
+    const everyone = await allPeople(ctx.user.id);
     // "from my chat with Lena: ..." is the command's leftover: the name picks the person, the rest is the note
     const split = splitNotePrefix(input.text, everyone);
     const said = split?.text ?? input.text;
@@ -166,9 +167,9 @@ export const addNote = defineTool({
     const who = n.personIds[0] ? await db.people.get(n.personIds[0]) : undefined;
     const thanks = who
       ? await db.suggestions
-          .where('userId')
-          .equals(ctx.user.id)
-          .filter((x) => x.status === 'pending' && x.kind === 'thank_you' && x.personId === who.id)
+          .where('personId')
+          .equals(who.id)
+          .filter((x) => x.userId === ctx.user.id && x.status === 'pending' && x.kind === 'thank_you')
           .first()
       : undefined;
     const thankDraft = thanks?.outboundMessageId
@@ -250,9 +251,9 @@ export const rematchNoteTool = defineTool({
     const after = await stageOf(person?.id);
     const thanks = person
       ? await db.suggestions
-          .where('userId')
-          .equals(ctx.user.id)
-          .filter((x) => x.status === 'pending' && x.kind === 'thank_you' && x.personId === person.id)
+          .where('personId')
+          .equals(person.id)
+          .filter((x) => x.userId === ctx.user.id && x.status === 'pending' && x.kind === 'thank_you')
           .first()
       : undefined;
     const out = {

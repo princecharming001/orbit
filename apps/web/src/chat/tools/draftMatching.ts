@@ -11,6 +11,7 @@
 import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
 import type { QuerySpec } from '@orbit/core/search';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { flagOn } from '../../engine/flags';
 import { runNetworkSearch } from '../../engine/networkSearch';
@@ -136,7 +137,7 @@ export const draftToMatching = defineTool({
       shown: 0,
     });
     if (!out.ok) return err(out.message);
-    const everyone = await db.people.where('userId').equals(ctx.user.id).toArray();
+    const everyone = await allPeople(ctx.user.id);
     const people = new Map(everyone.map((p) => [p.id, p]));
     const who = whoFor(stated, out.set.spec);
     let candidates: Candidate[] = ranked(out.set.result.rows, people).map((personId) => ({ personId }));

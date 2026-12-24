@@ -25,6 +25,7 @@ import type {
   WarmPath,
 } from '@orbit/core';
 import { newId } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
 import { forgetFriendPaths, forgetGroupPaths, keepPaths, type ServerPath } from './paths';
@@ -354,11 +355,9 @@ export async function markSharedPrivate(
   on: boolean,
 ): Promise<boolean> {
   if (await db.people.get(sharedPersonId)) return markPrivate(sharedPersonId, on);
-  const row = await db.people
-    .where('userId')
-    .equals(user.id)
-    .filter((p) => serverIdOf(p.id) === sharedPersonId.toLowerCase())
-    .first();
+  const row = await allPeople(user.id).then((all) =>
+    all.find((p) => serverIdOf(p.id) === sharedPersonId.toLowerCase()),
+  );
   return row ? markPrivate(row.id, on) : false;
 }
 

@@ -8,6 +8,7 @@
  * them (engine/coldPitch.ts `notVolunteeredAmong`). So nothing built on this list can raise a pitcher as "waiting on
  * you" or hand the model their name for it. A student who asks about that person by name still sees the thread.
  */
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { notVolunteeredAmong } from './coldPitch';
 
@@ -42,7 +43,7 @@ export async function waitingOnYou(
   const since = new Date(now.getTime() - (opts.days ?? WAITING_DAYS) * DAY).toISOString();
   const [mail, people, outbound] = await Promise.all([
     db.messages.where('sentAt').aboveOrEqual(since).toArray(),
-    db.people.where('userId').equals(userId).toArray(),
+    allPeople(userId),
     db.outbound.where('userId').equals(userId).toArray(),
   ]);
   const byId = new Map(

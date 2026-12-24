@@ -15,6 +15,7 @@ import {
   normalizeLinkedInUrl,
   peopleNamed,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db, type IntegrationAccount } from '../db/schema';
 import {
   MOCK_ACCOUNT_ID,
@@ -618,12 +619,7 @@ async function syncLinkedInLiveOnce(
   let known: ((c: LiveConnection) => boolean) | undefined;
   if (newest) {
     const ids = new Set<string>();
-    await db.people
-      .where('userId')
-      .equals(user.id)
-      .each((p) => {
-        if (p.linkedinMemberId) ids.add(p.linkedinMemberId);
-      });
+    for (const p of await allPeople(user.id)) if (p.linkedinMemberId) ids.add(p.linkedinMemberId);
     known = (c) => !!c.memberId && ids.has(c.memberId);
   }
   setProgress({ phase: 'reading', count: 0 });
@@ -890,7 +886,7 @@ export async function mutualsFor(
   person: Person,
   opts: { signal?: AbortSignal; now?: Date } = {},
 ): Promise<MutualsResult> {
-  const people = await db.people.where('userId').equals(user.id).toArray();
+  const people = await allPeople(user.id);
   const resolve = (m: Mutual): MutualView => {
     const slug = linkedInSlug(normalizeLinkedInUrl(m.url));
     const byMember = m.memberId ? people.find((p) => p.linkedinMemberId === m.memberId) : undefined;

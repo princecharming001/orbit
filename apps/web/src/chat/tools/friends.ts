@@ -5,6 +5,7 @@
  * needs an Orbit account; without one they say so in a line, since nothing leaves the browser in local mode.
  */
 import type { Friend, FriendIntroAsk, FriendShare, FriendShareMode } from '@orbit/core';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import {
   askFriendForIntro,
@@ -146,11 +147,9 @@ export const listFriendsTool = defineTool({
     const co = input.company?.trim().toLowerCase();
     const mine = co
       ? (
-          await db.people
-            .where('userId')
-            .equals(ctx.user.id)
-            .filter((p) => !!p.isHuman && (p.currentOrganizationRaw ?? '').toLowerCase().includes(co))
-            .toArray()
+          await allPeople(ctx.user.id).then((all) =>
+            all.filter((p) => !!p.isHuman && (p.currentOrganizationRaw ?? '').toLowerCase().includes(co)),
+          )
         ).sort((a, b) => (b.tieScore ?? 0) - (a.tieScore ?? 0))
       : [];
     const own = mine[0];
@@ -339,11 +338,9 @@ export const setFriendSharingTool = defineTool({
     // everyone a friend could be shown: the people in Orbit who are not hidden, private or do not contact
     const count =
       mode === 'all'
-        ? await db.people
-            .where('userId')
-            .equals(ctx.user.id)
-            .filter((p) => p.isHuman && !p.hiddenAt && !p.private && !p.doNotContact)
-            .count()
+        ? await allPeople(ctx.user.id).then(
+            (all) => all.filter((p) => p.isHuman && !p.hiddenAt && !p.private && !p.doNotContact).length,
+          )
         : undefined;
     return {
       text: shareIntent(mode, {

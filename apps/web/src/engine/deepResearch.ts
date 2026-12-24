@@ -16,6 +16,7 @@
  */
 import type { Dossier, DossierResearch, Person, PersonFact, User } from '@orbit/core';
 import { newId } from '@orbit/core';
+import { notesAbout } from '../db/reads';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { isServerUser } from '../integrations/orbitApi';
@@ -152,13 +153,7 @@ export async function historyDigest(user: Pick<User, 'id'>, personId: string): P
   ]
     .sort((a, b) => a.at.localeCompare(b.at))
     .slice(-5);
-  const notes = (
-    await db.notes
-      .where('userId')
-      .equals(user.id)
-      .filter((n) => n.personIds.includes(personId))
-      .toArray()
-  )
+  const notes = (await notesAbout(user.id, personId))
     .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
     .slice(-3);
   const lines = [

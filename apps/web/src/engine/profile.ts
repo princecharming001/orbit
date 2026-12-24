@@ -23,6 +23,7 @@ import {
   profileSummary,
   withoutSelf,
 } from '@orbit/core/profile';
+import { allCompanies, allPeople } from '../db/rows';
 import type { ProfileMarkRow } from '../db/schema';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -104,8 +105,8 @@ export async function loadProfileInput(
     db.users.get(userId),
     db.settings.get(userId),
     db.goals.get(userId),
-    db.people.where('userId').equals(userId).toArray(),
-    db.organizations.toArray(),
+    allPeople(userId),
+    allCompanies(),
     db.chats.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
     db.outbound.where('userId').equals(userId).toArray(),

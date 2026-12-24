@@ -28,6 +28,7 @@ import {
   quoteIsFrom,
   sensitiveTopic,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db, type LocalMemory } from '../db/schema';
 import { claudeReachable, llmExtractMemories, overDailyCap } from '../integrations/anthropic';
 import { dailyLlmCaps, readPrefs, todaysLlmUsage } from '../integrations/prefs';
@@ -79,7 +80,7 @@ function budgetLeft(): boolean {
 async function personNamed(userId: string, name: string | null | undefined): Promise<string | undefined> {
   const n = name?.trim().toLowerCase();
   if (!n) return undefined;
-  const people = await db.people.where('userId').equals(userId).toArray();
+  const people = await allPeople(userId);
   const full = people.filter((p) => !p.hiddenAt && p.displayName.trim().toLowerCase() === n);
   if (full.length === 1) return full[0]!.id;
   if (n.includes(' ')) return undefined;

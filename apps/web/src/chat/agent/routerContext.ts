@@ -1,5 +1,7 @@
 import type { CalendarEvent, ChatStage, CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { wentQuiet } from '@orbit/core';
+import { outboundIn, pendingSuggestions } from '../../db/reads';
+import { allCompanies, allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { outreachFunnelWho } from '../../engine/callsWeek';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
@@ -23,19 +25,20 @@ export async function routerContextFor(
   userId: string,
   now: Date,
 ): Promise<Omit<RouterContext, 'registry' | 'thread'>> {
-  const [all, companies, extra, user, more, settings, orgs, funnel] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
-    companiesFor(userId),
+  const all = await allPeople(userId);
+  const [companies, extra, user, more, settings, orgs, funnel] = await Promise.all([
+    companiesFor(userId, all),
     routerExtras(userId, now),
     db.users.get(userId),
     routerMore(userId),
     db.settings.get(userId),
-    db.organizations.toArray(),
+    allCompanies(),
     outreachFunnelWho(userId, now).catch(() => undefined),
   ]);
   const humans = all.filter((p) => p.isHuman);
+  const byId = new Map(all.map((p) => [p.id, p]));
   const firstName = (id: string) => {
-    const p = all.find((x) => x.id === id);
+    const p = byId.get(id);
     return p?.firstName || p?.displayName.split(' ')[0] || undefined;
   };
   const named = new Set(companies.map((c) => c.toLowerCase()));
@@ -63,11 +66,8 @@ export async function routerContextFor(
   };
 }
 
-async function companiesFor(userId: string): Promise<string[]> {
-  const [targets, people] = await Promise.all([
-    db.targetCompanies.where('userId').equals(userId).toArray(),
-    db.people.where('userId').equals(userId).toArray(),
-  ]);
+async function companiesFor(userId: string, people: readonly Person[]): Promise<string[]> {
+  const targets = await db.targetCompanies.where('userId').equals(userId).toArray();
   const names = new Set<string>();
   for (const t of targets) names.add(t.nameRaw);
   for (const p of people) if (p.currentOrganizationRaw) names.add(p.currentOrganizationRaw);
@@ -80,22 +80,10 @@ const saidWhen = (s: string) =>
 
 /** The open cards, unsent drafts and next booked chat the router can name. */
 async function routerExtras(userId: string, now: Date) {
-  const [cards, drafts, events, integrations, allChats, allEvents, targetRows] = await Promise.all([
-    db.suggestions
-      .where('userId')
-      .equals(userId)
-      .filter((s) => s.status === 'pending')
-      .toArray(),
-    db.outbound
-      .where('userId')
-      .equals(userId)
-      .filter((o) => ['draft', 'failed', 'handed_off'].includes(o.status))
-      .toArray(),
-    db.events
-      .where('userId')
-      .equals(userId)
-      .filter((e) => e.status !== 'cancelled' && !!e.chatId && new Date(e.startAt).getTime() > now.getTime())
-      .toArray(),
+  const [cards, drafts, integrations, allChats, allEvents, targetRows] = await Promise.all([
+    pendingSuggestions(userId),
+    outboundIn(userId, 'draft', 'failed', 'handed_off'),
+
     db.integrations.where('userId').equals(userId).toArray(),
     db.chats.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
@@ -116,7 +104,9 @@ async function routerExtras(userId: string, now: Date) {
     // the one definition of what is waiting (engine/waiting.ts): the Drafts badge, the Home line and every answer
     readWaiting(userId, now),
   ]);
-  const next = events.sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
+  const next = allEvents
+    .filter((e) => e.status !== 'cancelled' && !!e.chatId && new Date(e.startAt).getTime() > now.getTime())
+    .sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
   const nextChat = next?.chatId ? await db.chats.get(next.chatId) : undefined;
   const writing = await writingFacts({ cards: open, drafts, chats: allChats, events: allEvents, now, quiet });
   return {
@@ -243,10 +233,10 @@ async function routerMore(userId: string) {
     db.targetCompanies.where('userId').equals(userId).toArray(),
     db.recommendations.where('userId').equals(userId).toArray(),
     db.chats
-      .where('userId')
-      .equals(userId)
+      .where('[userId+stage]')
+      .equals([userId, 'warming'])
       // a warm-up Orbit runs itself has no step for the student to mark or skip
-      .filter((c) => c.stage === 'warming' && !!c.warmUp && c.warmUp.auto?.status !== 'running')
+      .filter((c) => !!c.warmUp && c.warmUp.auto?.status !== 'running')
       .toArray(),
     db.merges
       .where('userId')

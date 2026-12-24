@@ -1,5 +1,5 @@
 import type { CoffeeChat, OutboundMessage, Person, Suggestion } from '@orbit/core';
-import { CHANNEL_LABELS, MESSAGE_KIND_LABELS, STAGE_LABELS } from '@orbit/core';
+import { CHANNEL_LABELS, dateText, MESSAGE_KIND_LABELS, STAGE_LABELS } from '@orbit/core';
 import type { z } from 'zod/v4';
 import { db } from '../../db/schema';
 import type { ResultEnvelope, ResultKind, ToolContext, ToolSpec } from '../types';
@@ -102,7 +102,7 @@ export function fmtWhen(iso: string | undefined, ctx: Pick<ToolContext, 'user'>)
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return undefined;
   try {
-    return d.toLocaleString('en-US', {
+    return dateText(d, 'en-US', {
       weekday: 'short',
       month: 'short',
       day: 'numeric',
@@ -127,7 +127,7 @@ export function sendsByDay(
   const zone = ctx.user.timezone || undefined;
   const key = (d: Date) => {
     try {
-      return d.toLocaleDateString('en-CA', { timeZone: zone });
+      return dateText(d, 'en-CA', { timeZone: zone });
     } catch {
       return d.toISOString().slice(0, 10);
     }
@@ -137,7 +137,7 @@ export function sendsByDay(
     if (k === key(ctx.now)) return 'Today';
     if (k === key(new Date(ctx.now.getTime() + 86_400_000))) return 'Tomorrow';
     try {
-      return d.toLocaleDateString('en-US', {
+      return dateText(d, 'en-US', {
         weekday: 'short',
         month: 'short',
         day: 'numeric',
@@ -149,9 +149,10 @@ export function sendsByDay(
   };
   const time = (d: Date) => {
     try {
-      return d
-        .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone })
-        .replace(/\s?([AP])M$/i, (_, x: string) => ` ${x.toLowerCase()}m`);
+      return dateText(d, 'en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).replace(
+        /\s?([AP])M$/i,
+        (_, x: string) => ` ${x.toLowerCase()}m`,
+      );
     } catch {
       return d.toISOString().slice(11, 16);
     }
@@ -176,7 +177,7 @@ export function fmtDay(iso: string | undefined, ctx: Pick<ToolContext, 'user'>):
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return undefined;
   try {
-    return d.toLocaleDateString('en-US', {
+    return dateText(d, 'en-US', {
       weekday: 'short',
       month: 'short',
       day: 'numeric',

@@ -2,6 +2,9 @@
  * Plan 23's tools: the plan from a job posting, and the week's chats. The weekly review's numbers come from
  * week_review (engine/weekReview.ts).
  */
+
+import { pendingSuggestions } from '../../db/reads';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { afterText, type ChatRow, clockOf, dayKey, dayLabel, upcomingChats } from '../../engine/chatsView';
 import { companyFindsForTurn, planPathsWeak } from '../../engine/companyFinds';
@@ -164,14 +167,10 @@ export const listUpcomingChats = defineTool({
     const [events, chats, people, notes, facts, suggestions, taker] = await Promise.all([
       db.events.where('userId').equals(userId).toArray(),
       db.chats.where('userId').equals(userId).toArray(),
-      db.people.where('userId').equals(userId).toArray(),
+      allPeople(userId),
       db.notes.where('userId').equals(userId).toArray(),
       db.facts.where('userId').equals(userId).toArray(),
-      db.suggestions
-        .where('userId')
-        .equals(userId)
-        .filter((s) => s.status === 'pending')
-        .toArray(),
+      pendingSuggestions(userId),
       connectedNotetaker(userId),
     ]);
     const v = upcomingChats(

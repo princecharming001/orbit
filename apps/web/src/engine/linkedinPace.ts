@@ -7,6 +7,7 @@
  */
 import type { OutboundMessage, PacedSend, PaceTaken, Person, User } from '@orbit/core';
 import { addDaysKey, LINKEDIN_PACE, paceDay, planLinkedInPace, SEND_CAPS, zonedParts } from '@orbit/core';
+import { outboundIn, sentAround } from '../db/reads';
 import { db } from '../db/schema';
 import type { BatchOutcome } from './batch';
 import { companyKey, seeded } from './batchTime';
@@ -38,19 +39,19 @@ export async function linkedInTaken(
   except: Set<string> = new Set(),
 ): Promise<PaceTaken[]> {
   const today = paceDay(now, zone);
-  const rows = await db.outbound
-    .where('userId')
-    .equals(userId)
-    .filter(
-      (o) =>
-        !except.has(o.id) &&
-        o.channel === 'linkedin' &&
-        ((o.status === 'sent' && !!o.sentAt && paceDay(new Date(o.sentAt), zone) === today) ||
-          (['queued', 'approved', 'sending'].includes(o.status) &&
-            !!o.sendAt &&
-            Date.parse(o.sendAt) >= now.getTime() - 6 * HOUR)),
-    )
-    .toArray();
+  const [sent, planned] = await Promise.all([
+    sentAround(userId, now, now),
+    outboundIn(userId, 'queued', 'approved', 'sending'),
+  ]);
+  const rows = [...sent.filter((o) => o.status === 'sent'), ...planned].filter(
+    (o) =>
+      !except.has(o.id) &&
+      o.channel === 'linkedin' &&
+      ((o.status === 'sent' && !!o.sentAt && paceDay(new Date(o.sentAt), zone) === today) ||
+        (['queued', 'approved', 'sending'].includes(o.status) &&
+          !!o.sendAt &&
+          Date.parse(o.sendAt) >= now.getTime() - 6 * HOUR)),
+  );
   const people = new Map(
     (await db.people.bulkGet([...new Set(rows.map((o) => o.personId))]))
       .filter((p): p is Person => !!p)

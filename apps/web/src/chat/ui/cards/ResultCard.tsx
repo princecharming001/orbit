@@ -37,6 +37,7 @@ import { NeedsYouCard, useAskedQuestion } from '../../../components/NeedsYouCard
 import { useOpenPrep } from '../../../components/people/PrepHost';
 import { KIND_LABEL, SuggestionCard } from '../../../components/SuggestionCard';
 import { TargetPlanCard } from '../../../components/TargetPlanCard';
+import { usePeople } from '../../../db/rows';
 import { db } from '../../../db/schema';
 import { isMessageSuggestion } from '../../../engine/brief';
 import { conversationWith } from '../../../engine/conversation';
@@ -1502,16 +1503,17 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
   const [all, setAll] = useState(false);
   // the people as Orbit has them now (photo, title), and the ones a path goes through, by id or name
   const throughNames = [...new Set(rows.flatMap((r) => (r.via ? [r.via.name] : [])))];
-  const live = useLiveQuery(async () => {
-    const found = await db.people.bulkGet(rows.map((r) => r.p.id));
-    const byId = new Map(found.filter((x): x is Person => !!x).map((x) => [x.id, x]));
+  const { userId } = useSession();
+  const everyone = usePeople(userId ?? undefined);
+  const live = useMemo(() => {
+    if (!everyone) return undefined;
     const wanted = new Set(throughNames);
     const byName = new Map<string, Person>();
     if (wanted.size)
-      for (const p of await db.people.filter((p) => wanted.has(p.displayName)).toArray())
-        if (!byName.has(p.displayName)) byName.set(p.displayName, p);
-    return { byId, byName };
-  }, [rows.map((r) => r.p.id).join(','), throughNames.join(',')]);
+      for (const p of everyone.list)
+        if (wanted.has(p.displayName) && !byName.has(p.displayName)) byName.set(p.displayName, p);
+    return { byId: everyone.byId, byName };
+  }, [everyone, throughNames.join(',')]);
   if (!name) return <Summary env={env} />;
   // Orbit has nothing on this name: said in words, with no card to put a slip on
   if (companyKnown === false)

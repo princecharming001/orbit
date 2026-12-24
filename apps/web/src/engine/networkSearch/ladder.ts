@@ -10,6 +10,7 @@
 import type { Organization, Person, User } from '@orbit/core';
 import { withoutRetiredTies } from '@orbit/core';
 import { INDUSTRY_WORDS, industryTerms, type QuerySpec, runSpec } from '@orbit/core/search';
+import { allCompanies } from '../../db/rows';
 import { db } from '../../db/schema';
 import { reachCompany } from '../graph';
 import { warmIntrosFor } from '../warmIntros';
@@ -537,7 +538,7 @@ export async function climbLadder(
   const topic = topicOf(set.spec);
   const world = worldOfSet(set.id);
   if (!world || !hasSubject(set.spec)) return { topic, rungs: [], nearFit: false };
-  const orgs = new Map((await db.organizations.toArray().catch(() => [])).map((o) => [o.id, o]));
+  const orgs = new Map((await allCompanies().catch(() => [])).map((o) => [o.id, o]));
   const shown = new Set<string>();
   const rungs: LadderRung[] = [];
   const push = (tier: LadderTier, rows: LadderRow[]) => {

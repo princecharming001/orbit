@@ -20,6 +20,7 @@
  */
 import type { Person, User } from '@orbit/core';
 import { DEMO_ORGS, isRecruiter, looksLikeHeadline, roleFromHeadline } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { recomputeAlumni } from './alumni';
@@ -118,7 +119,7 @@ async function clearSummaries(ids: string[]): Promise<number> {
  */
 export async function retractAlumniClaims(user: User, onlyIds: string[] | undefined, now = new Date()) {
   if (onlyIds && !onlyIds.length) return;
-  const people = await db.people.where('userId').equals(user.id).toArray();
+  const people = await allPeople(user.id);
   const notAlum = new Set(
     people.filter((p) => !p.isAlumni && (!onlyIds || onlyIds.includes(p.id))).map((p) => p.id),
   );

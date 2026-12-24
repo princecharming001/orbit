@@ -6,7 +6,7 @@
  * The sample student picks from the demo's made-up companies.
  */
 import { normalizeCompany, type User } from '@orbit/core';
-import { db } from '../db/schema';
+import { allCompanies } from '../db/rows';
 import { mockCompanyByName } from '../integrations/connectorsMock';
 import {
   type CompanyOption,
@@ -47,7 +47,7 @@ export function companyOptions(user: Pick<User, 'id'>, name: string): Promise<Op
     if (live === 'mock') {
       // the demo: its own company of that name, and the made-up namesakes it carries
       const norm = normalizeCompany(q);
-      const orgs = await db.organizations.toArray();
+      const orgs = await allCompanies();
       const options: CompanyOption[] = [];
       for (const o of orgs) {
         const n = normalizeCompany(o.name);

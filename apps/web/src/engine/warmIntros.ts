@@ -20,6 +20,7 @@ import {
   normalizeLinkedInUrl,
   storedConnector,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { mockVillagePaths, usesMockConnectors } from '../integrations/connectorsMock';
 import { readPrefs, writePrefs } from '../integrations/prefs';
@@ -267,7 +268,7 @@ async function allWarmIntros(
           : { company },
       )) ?? [];
     if (opts.signal?.aborted || !paths.length) return [];
-    const people = await db.people.where('userId').equals(user.id).toArray();
+    const people = await allPeople(user.id);
     const find = (name: string | undefined, url?: string): Person | undefined => {
       const slug = linkedInSlug(normalizeLinkedInUrl(url));
       if (slug) {

@@ -10,7 +10,9 @@ import {
   STAGE_LABELS,
   stripDiacritics,
 } from '@orbit/core';
-import { addTouchpoint, notify, recomputePersonStrength } from '../db/repo';
+import { eventsFrom, eventsWith } from '../db/reads';
+import { addTouchpoint, notify, recomputePeopleStrength, recomputePersonStrength } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { hasLlm, llmNoteExtraction } from '../integrations/anthropic';
 import {
@@ -338,11 +340,9 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
       } else if (a.name) {
         const n = parseName(a.name);
         if (n.normalized === parseName(user.fullName).normalized) continue;
-        const hit = await db.people
-          .where('userId')
-          .equals(user.id)
-          .filter((p) => p.nameNormalized === n.normalized)
-          .toArray();
+        const hit = await allPeople(user.id).then((all) =>
+          all.filter((p) => p.nameNormalized === n.normalized),
+        );
         if (hit.length === 1) {
           personIds.add(hit[0]!.id);
           confidence = Math.max(confidence, 0.8);
@@ -353,26 +353,22 @@ export async function ingestNote(user: User, inp: CaptureInput, now = new Date()
   if (RECORDED.has(inp.source) && attendees.length) met = true;
   let calendarEventId: string | undefined;
   const t = new Date(occurredAt).getTime();
-  const everyone = inp.group ? [] : await db.people.where('userId').equals(user.id).toArray();
+  const everyone = inp.group ? [] : await allPeople(user.id);
   // a meeting the student went to, with a few people, a few hours either side of the note, or any time the day before
   // (a note written that evening or the next morning is about that meeting, not a second one: audit F-8)
   const nearby = inp.group
     ? []
-    : await db.events
-        .where('userId')
-        .equals(user.id)
-        .filter(
-          (e) =>
-            e.status !== 'cancelled' &&
-            (Math.abs(new Date(e.startAt).getTime() - t) < 3 * 3_600_000 ||
-              (new Date(e.startAt).getTime() <= t && t - new Date(e.startAt).getTime() < 24 * 3_600_000)) &&
-            e.attendeePersonIds.length > 0 &&
-            e.attendees.filter((a) => !a.self && normalizeEmail(a.email) !== self).length <= 3 &&
-            !e.attendees.some(
-              (a) => (a.self || normalizeEmail(a.email) === self) && a.responseStatus === 'declined',
-            ),
-        )
-        .toArray();
+    : (await eventsFrom(user.id, new Date(t - 24 * 3_600_000), new Date(t + 3 * 3_600_000))).filter(
+        (e) =>
+          e.status !== 'cancelled' &&
+          (Math.abs(new Date(e.startAt).getTime() - t) < 3 * 3_600_000 ||
+            (new Date(e.startAt).getTime() <= t && t - new Date(e.startAt).getTime() < 24 * 3_600_000)) &&
+          e.attendeePersonIds.length > 0 &&
+          e.attendees.filter((a) => !a.self && normalizeEmail(a.email) !== self).length <= 3 &&
+          !e.attendees.some(
+            (a) => (a.self || normalizeEmail(a.email) === self) && a.responseStatus === 'declined',
+          ),
+      );
   if (nearby.length) {
     // the note goes with a nearby meeting only when it names someone who was there, or the meeting was one-on-one
     // and the note names nobody else in full
@@ -633,9 +629,9 @@ async function retireNoteEffects(note: MeetingNote, now: Date): Promise<void> {
       if (opened && opened.stage === 'completed' && !opened.lastOutboundAt && !opened.lastInboundAt) {
         await db.chats.delete(opened.id);
         await db.suggestions
-          .where('userId')
-          .equals(note.userId)
-          .filter((x) => x.chatId === opened.id && (x.status === 'pending' || x.status === 'snoozed'))
+          .where('chatId')
+          .equals(opened.id)
+          .filter((x) => x.userId === note.userId && (x.status === 'pending' || x.status === 'snoozed'))
           .modify({ status: 'expired', decidedAt: at });
         continue;
       }
@@ -665,11 +661,11 @@ async function retireNoteEffects(note: MeetingNote, now: Date): Promise<void> {
   // suggestions raised because the chat had happened no longer hold
   for (const chatId of reverted) {
     const stale = await db.suggestions
-      .where('userId')
-      .equals(note.userId)
+      .where('chatId')
+      .equals(chatId)
       .filter(
         (x) =>
-          x.chatId === chatId &&
+          x.userId === note.userId &&
           (x.status === 'pending' || x.status === 'snoozed') &&
           ['thank_you', 'ask_referral', 'report_back'].includes(x.kind),
       )
@@ -754,7 +750,7 @@ export async function refileNoteAsMention(user: User, noteId: string, now = new 
       .equals(user.id)
       .filter((a) => a.sourceTable === 'notes' && a.sourceId === noteId && a.text === d.text)
       .modify({ status: d.status });
-  for (const id of note.personIds) await recomputePersonStrength(id, now);
+  await recomputePeopleStrength(note.personIds, now);
   return true;
 }
 
@@ -866,17 +862,8 @@ export async function unfileNote(user: User, noteId: string, now = new Date()): 
 /** A chat with this person is booked to start after `at`: a note from then is not about that chat. */
 export async function bookedAfter(userId: string, personId: string, at: string): Promise<boolean> {
   const t = new Date(at).getTime() + 15 * 60_000;
-  const later = await db.events
-    .where('userId')
-    .equals(userId)
-    .filter(
-      (e) =>
-        e.status !== 'cancelled' &&
-        e.attendeePersonIds.includes(personId) &&
-        new Date(e.startAt).getTime() > t,
-    )
-    .first();
-  return !!later;
+  const theirs = await eventsWith(userId, personId);
+  return theirs.some((e) => e.status !== 'cancelled' && new Date(e.startAt).getTime() > t);
 }
 
 export async function processNote(
@@ -1173,7 +1160,10 @@ export async function processNote(
     );
     if (!chat.completedAt) await db.chats.update(chat.id, { completedAt: note.occurredAt });
   }
-  for (const p of notePeople) await recomputePersonStrength(p.id, now);
+  await recomputePeopleStrength(
+    notePeople.map((p) => p.id),
+    now,
+  );
   for (const id of touched) await refreshPersonSummary(user, id);
   if (meeting)
     await notify(

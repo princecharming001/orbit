@@ -15,6 +15,7 @@
 import type { CoffeeChat, User } from '@orbit/core';
 import { AWAITING_FIRST_REPLY, answersOutreach, heuristicSignal, sentForChat } from '@orbit/core';
 import { notify, recomputePersonStrength } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { isServerUser } from '../integrations/orbitApi';
@@ -133,7 +134,7 @@ export async function recordLinkedInMessages(
   now = new Date(),
 ): Promise<string[]> {
   if (!messages.length) return [];
-  const people = await db.people.where('userId').equals(user.id).toArray();
+  const people = await allPeople(user.id);
   // by member id only: the same name is not the same person, and no member id is ever taken from a name
   const byMember = new Map(
     people.filter((p) => p.linkedinMemberId && !p.hiddenAt).map((p) => [p.linkedinMemberId!, p]),

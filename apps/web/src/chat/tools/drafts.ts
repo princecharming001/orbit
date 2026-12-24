@@ -184,8 +184,8 @@ async function fitKind(
 
 /** The messages already started for this person and not sent, newest first. */
 async function startedFor(ctx: Pick<ToolContext, 'user'>, personId: string): Promise<OutboundMessage[]> {
-  const mine = (await db.outbound.where('userId').equals(ctx.user.id).toArray()).filter(
-    (o) => o.personId === personId && o.status === 'draft',
+  const mine = (await db.outbound.where('personId').equals(personId).toArray()).filter(
+    (o) => o.userId === ctx.user.id && o.status === 'draft',
   );
   return mine.sort((a, b) => (b.draftedAt ?? b.createdAt).localeCompare(a.draftedAt ?? a.createdAt));
 }

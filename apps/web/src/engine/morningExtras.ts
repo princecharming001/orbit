@@ -11,6 +11,7 @@ import {
   personalElo,
   profileStats,
 } from '@orbit/core/profile';
+import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { liveMarks, loadProfileInput, momentsOf, profileHistory, WATCH_HISTORY_MS } from './profile';
 import { answersSince } from './today';
@@ -77,21 +78,13 @@ export async function comingUpFor(userId: string, now = new Date()): Promise<Mor
       .between(from, until)
       .filter((e) => e.userId === userId && e.status !== 'cancelled' && e.attendeePersonIds.length > 0)
       .toArray(),
-    db.outbound
-      .where('userId')
-      .equals(userId)
-      .filter(
-        (o) =>
-          (o.status === 'queued' || o.status === 'approved') &&
-          !!o.sendAt &&
-          o.sendAt > from &&
-          o.sendAt < until,
-      )
-      .toArray(),
+    outboundIn(userId, 'queued', 'approved').then((all) =>
+      all.filter((o) => !!o.sendAt && o.sendAt > from && o.sendAt < until),
+    ),
     db.chats
-      .where('userId')
-      .equals(userId)
-      .filter((c) => c.stage === 'outreach_sent' && !!c.lastOutboundAt && c.bumpCount < 2)
+      .where('[userId+stage]')
+      .equals([userId, 'outreach_sent'])
+      .filter((c) => !!c.lastOutboundAt && c.bumpCount < 2)
       .toArray(),
   ]);
   // a first message with no answer yet: the day its follow-up comes due (as bumpDue counts it), if that is this week

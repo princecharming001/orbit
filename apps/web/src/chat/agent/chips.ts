@@ -1,3 +1,4 @@
+import { eventsFrom, pendingSuggestions } from '../../db/reads';
 import { db } from '../../db/schema';
 import type { ChipSpec, ToolSpec } from '../types';
 import { routePick, WHO_TODAY_LEAD } from './routePick';
@@ -138,22 +139,14 @@ const DAY = 86_400_000;
 
 /** The person with the newest open thank-you card, else the most recent finished chat. */
 const thankYou: Resolver = async (userId) => {
-  const card = (
-    await db.suggestions
-      .where('userId')
-      .equals(userId)
-      .filter((s) => s.kind === 'thank_you' && s.status === 'pending' && !!s.personId)
-      .toArray()
-  ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const card = (await pendingSuggestions(userId))
+    .filter((s) => s.kind === 'thank_you' && !!s.personId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const personId =
     card?.personId ??
-    (
-      await db.chats
-        .where('userId')
-        .equals(userId)
-        .filter((c) => c.stage === 'completed')
-        .toArray()
-    ).sort((a, b) => (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt))[0]?.personId;
+    (await db.chats.where('[userId+stage]').equals([userId, 'completed']).toArray()).sort((a, b) =>
+      (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt),
+    )[0]?.personId;
   if (personId) return { tool: 'create_draft', input: { personId, kind: 'thank_you' } };
   return {
     tool: 'list_pipeline',
@@ -177,19 +170,15 @@ const NOTE_HOW = 'Or use the + button, then Add a note.';
 
 /** The person from the most recent chat that already happened, so the note page opens on them. */
 const addNote: Resolver = async (userId, now) => {
-  const recent = (
-    await db.events
-      .where('userId')
-      .equals(userId)
-      .filter(
-        (e) =>
-          e.status !== 'cancelled' &&
-          !!e.chatId &&
-          new Date(e.startAt).getTime() <= now.getTime() &&
-          new Date(e.startAt).getTime() > now.getTime() - 7 * DAY,
-      )
-      .toArray()
-  ).sort((a, b) => b.startAt.localeCompare(a.startAt))[0];
+  const recent = (await eventsFrom(userId, new Date(now.getTime() - 7 * DAY), now))
+    .filter(
+      (e) =>
+        e.status !== 'cancelled' &&
+        !!e.chatId &&
+        new Date(e.startAt).getTime() <= now.getTime() &&
+        new Date(e.startAt).getTime() > now.getTime() - 7 * DAY,
+    )
+    .sort((a, b) => b.startAt.localeCompare(a.startAt))[0];
   const chat = recent?.chatId ? await db.chats.get(recent.chatId) : undefined;
   const person = chat ? await db.people.get(chat.personId) : undefined;
   if (person)
@@ -207,13 +196,9 @@ const addNote: Resolver = async (userId, now) => {
 
 /** The person of the next booked chat. */
 const prep: Resolver = async (userId, now) => {
-  const next = (
-    await db.events
-      .where('userId')
-      .equals(userId)
-      .filter((e) => e.status !== 'cancelled' && !!e.chatId && new Date(e.startAt).getTime() > now.getTime())
-      .toArray()
-  ).sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
+  const next = (await eventsFrom(userId, now))
+    .filter((e) => e.status !== 'cancelled' && !!e.chatId && new Date(e.startAt).getTime() > now.getTime())
+    .sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
   const chat = next?.chatId ? await db.chats.get(next.chatId) : undefined;
   if (chat) return { tool: 'get_person', input: { personId: chat.personId, include: ['prep', 'facts'] } };
   return {

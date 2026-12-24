@@ -25,6 +25,7 @@ import {
   roleFromHeadline,
   transliterate,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { type LinkedInFound, searchLinkedIn, unipileConfigured } from '../integrations/unipile';
@@ -112,7 +113,7 @@ export async function enrichFromLinkedIn(
   if (left <= 0) return out;
   const tried = ((await db.kv.get(triedKey))?.value as Tried | undefined) ?? {};
   const chats = new Set((await db.chats.where('userId').equals(user.id).toArray()).map((c) => c.personId));
-  const candidates = (await db.people.where('userId').equals(user.id).toArray())
+  const candidates = (await allPeople(user.id))
     .filter(
       (p) =>
         !p.linkedinUrl &&
@@ -143,15 +144,13 @@ export async function enrichFromLinkedIn(
     // the profile is already someone in Orbit (from the LinkedIn export or the live sync): the two are probably one
     // person, which the student confirms; the profile is not copied onto a second record
     const slug = linkedInSlug(url);
-    const owner = await db.people
-      .where('userId')
-      .equals(user.id)
-      .filter(
+    const owner = await allPeople(user.id).then((all) =>
+      all.find(
         (o) =>
           o.id !== p.id &&
           (o.linkedinSlug === slug || (!!hit.memberId && o.linkedinMemberId === hit.memberId)),
-      )
-      .first();
+      ),
+    );
     if (owner) {
       const asked = await db.merges
         .where('userId')

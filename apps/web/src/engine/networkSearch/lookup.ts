@@ -12,6 +12,7 @@
 
 import type { FacetScanWire } from '@orbit/core';
 import type { CompiledSpec } from '@orbit/core/search';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { usesMockConnectors } from '../../integrations/connectorsMock';
 import { callApi, isServerUser } from '../../integrations/orbitApi';
@@ -127,7 +128,7 @@ async function browserLookup(userId: string): Promise<OneLookup | undefined> {
   if (usesMockConnectors(userId)) return undefined;
   const row = await liveLinkedInAccount(userId);
   if (!row?.externalAccountId || !row.accessToken || row.status === 'revoked') return undefined;
-  const mine = await db.people.where('userId').equals(userId).toArray();
+  const mine = await allPeople(userId);
   const byMember = new Map(mine.filter((p) => p.linkedinMemberId).map((p) => [p.linkedinMemberId!, p.id]));
   const filterOf = (l: Lookup) =>
     l.kind === 'company'

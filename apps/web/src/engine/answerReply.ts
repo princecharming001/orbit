@@ -6,6 +6,7 @@
  */
 import type { OutboundMessage, ServerDraft, User } from '@orbit/core';
 import { newId } from '@orbit/core';
+import { pendingSuggestions } from '../db/reads';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { mailAddress } from './mailAddress';
@@ -28,17 +29,12 @@ export async function answerReply(
   if (!answer) return { ok: false, message: 'Say what the answer is, in a line.' };
   const card = req.suggestionId
     ? await db.suggestions.get(req.suggestionId)
-    : await db.suggestions
-        .where('userId')
-        .equals(user.id)
-        .filter(
-          (s) =>
-            s.kind === 'needs_you' &&
-            s.status === 'pending' &&
-            ((!!req.messageId && s.payload.messageId === req.messageId) ||
-              (!!req.draftId && (s.payload.draftId === req.draftId || s.outboundMessageId === req.draftId))),
-        )
-        .first();
+    : (await pendingSuggestions(user.id)).find(
+        (s) =>
+          s.kind === 'needs_you' &&
+          ((!!req.messageId && s.payload.messageId === req.messageId) ||
+            (!!req.draftId && (s.payload.draftId === req.draftId || s.outboundMessageId === req.draftId))),
+      );
   const messageId = req.messageId ?? (card?.payload.messageId as string | undefined);
   const draftId = req.draftId ?? (card?.payload.draftId as string | undefined);
   if (isServerUser(user.id)) {
@@ -102,13 +98,13 @@ async function settleOlderAsks(
 ): Promise<void> {
   if (!card.personId) return;
   await db.suggestions
-    .where('userId')
-    .equals(card.userId)
+    .where('personId')
+    .equals(card.personId)
     .filter(
       (s) =>
         s.id !== card.id &&
+        s.userId === card.userId &&
         s.kind === 'needs_you' &&
-        s.personId === card.personId &&
         s.status === 'pending' &&
         !s.payload.closed,
     )

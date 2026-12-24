@@ -28,6 +28,14 @@ export async function introOutcomes(userId: string, now: Date = new Date()): Pro
     .equals(userId)
     .filter((s) => s.kind === 'intro_request' && !!(s.payload as { path?: unknown }).path)
     .toArray();
+  // the introductions seen in the mail, read once for every ask
+  const introductions = asks.length
+    ? await db.threads
+        .where('userId')
+        .equals(userId)
+        .filter((t) => !!t.introduction)
+        .toArray()
+    : [];
   const out: IntroExample[] = [];
   for (const s of asks) {
     const path = (s.payload as { path: PathSnapshot & { at?: string } }).path;
@@ -48,17 +56,12 @@ export async function introOutcomes(userId: string, now: Date = new Date()): Pro
       snapshot: { score: path.score, hops: path.hops },
     };
     // an introduction email from them to the target after the ask is the best outcome there is
-    const made = await db.threads
-      .where('userId')
-      .equals(userId)
-      .filter(
-        (t) =>
-          !!t.introduction &&
-          t.introduction.introducerId === connectorId &&
-          t.introduction.introducedIds.includes(targetId) &&
-          t.introduction.at > askedAt,
-      )
-      .first();
+    const made = introductions.find(
+      (t) =>
+        t.introduction!.introducerId === connectorId &&
+        t.introduction!.introducedIds.includes(targetId) &&
+        t.introduction!.at > askedAt,
+    );
     if (made) {
       out.push({ ...base, outcome: 'intro_made' });
       continue;

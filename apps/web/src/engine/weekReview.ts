@@ -13,6 +13,7 @@ import {
   type Brief,
   type CalendarEvent,
   type CoffeeChat,
+  dateText,
   type EmailMessage,
   type EmailThread,
   type MeetingNote,
@@ -46,7 +47,7 @@ const WAITING_KINDS = new Set<Suggestion['kind']>([
 
 /** "2026-10-25" in the student's zone. */
 export function dayKeyIn(d: Date | string, tz: string): string {
-  return new Date(d).toLocaleDateString('en-CA', { timeZone: tz });
+  return dateText(new Date(d), 'en-CA', { timeZone: tz });
 }
 
 /** The local hour and weekday (0 = Sunday) in the student's zone. */
@@ -141,8 +142,7 @@ export function weekReviewFrom(rows: WeekRows, now: Date, tz: string): WeekRevie
   const named = (id: string): Named => ({ personId: id, name: people.get(id)?.displayName ?? 'Someone' });
   const first = (id: string) => people.get(id)?.firstName || people.get(id)?.displayName || 'Someone';
   const uniq = (ids: (string | undefined)[]) => [...new Set(ids.filter((x): x is string => !!x))];
-  const weekday = (iso: string) =>
-    new Date(iso).toLocaleDateString('en-US', { weekday: 'short', timeZone: tz });
+  const weekday = (iso: string) => dateText(new Date(iso), 'en-US', { weekday: 'short', timeZone: tz });
   const chatsById = new Map(rows.chats.map((c) => [c.id, c]));
 
   const reached = uniq(

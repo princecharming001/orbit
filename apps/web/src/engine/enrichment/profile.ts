@@ -12,6 +12,7 @@
  */
 import type { Affiliation, Person, PersonField, User } from '@orbit/core';
 import { linkedInSlug, newId, normalizeCompany, normalizeEmail, sameSchool } from '@orbit/core';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import {
   type LinkedInPosition,
@@ -120,16 +121,14 @@ export async function applyLinkedInProfile(
   const emails = [...new Set((profile.contact?.emails ?? []).map((e) => normalizeEmail(e)))];
   const phones = [...new Set((profile.contact?.phones ?? []).map(phoneKey).filter((p): p is string => !!p))];
   if (opts.merge !== false && (emails.length || phones.length)) {
-    const others = await db.people
-      .where('userId')
-      .equals(user.id)
-      .filter(
+    const others = await allPeople(user.id).then((all) =>
+      all.filter(
         (p) =>
           p.id !== found.id &&
           (emails.some((e) => p.primaryEmail === e || p.emails.includes(e)) ||
             phones.some((n) => (p.phones ?? []).includes(n))),
-      )
-      .toArray();
+      ),
+    );
     for (const other of others) {
       // a record with another LinkedIn profile is someone else (rule 4), whatever address they share
       if (other.linkedinSlug && person.linkedinSlug && other.linkedinSlug !== person.linkedinSlug) continue;

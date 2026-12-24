@@ -33,6 +33,7 @@ import {
   whySummary,
   whyThem,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
 import { outreachFunnel } from './callsWeek';
@@ -320,7 +321,7 @@ export async function morningDeck(
       db.suggestions.where('userId').equals(user.id).toArray(),
       db.outbound.where('userId').equals(user.id).toArray(),
       db.chats.where('userId').equals(user.id).toArray(),
-      db.people.where('userId').equals(user.id).toArray(),
+      allPeople(user.id),
       db.briefs.where('userId').equals(user.id).toArray(),
       db.events.where('userId').equals(user.id).toArray(),
       db.recommendations

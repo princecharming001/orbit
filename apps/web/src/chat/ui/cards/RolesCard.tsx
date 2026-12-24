@@ -8,6 +8,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RolesTable } from '../../../components/roles/RolesTable';
+import { usePeople } from '../../../db/rows';
 import { db } from '../../../db/schema';
 import { useFeature } from '../../../engine/features';
 import { actOnMatch, pathsFor, roleOpened } from '../../../engine/roles';
@@ -43,9 +44,10 @@ export function RolesCard({
     [ids.join('|')],
   );
   const companies = data?.matches.map((m) => m.job.companyName) ?? [];
+  const everyone = usePeople(userId);
   const paths = useLiveQuery(
-    () => (userId ? pathsFor(userId, companies) : undefined),
-    [userId, companies.join('|')],
+    () => (userId && everyone ? pathsFor(userId, companies, everyone.list) : undefined),
+    [userId, companies.join('|'), everyone],
   );
   if (!on || !userId || !data) return null;
   const rows = data.matches.map((m) => kept?.get(m.id) ?? m).filter((m) => m.status !== 'dismissed');

@@ -2,6 +2,7 @@
  * What each setup widget needs to know about the student's account: read by the `show_setup` tool (so the card can
  * render without another call) and again, live, by the card itself. Never holds a key: only whether one is saved.
  */
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { DEMO_USER_ID } from '../engine/demo';
 import { googleAccount } from '../engine/integrations';
@@ -106,11 +107,9 @@ export async function readSetupStatus(userId: string, what: SetupWhat): Promise<
         .equals(userId)
         .filter((i) => i.provider === 'linkedin_csv')
         .first();
-      const people = await db.people
-        .where('userId')
-        .equals(userId)
-        .filter((p) => p.isHuman && !p.hiddenAt)
-        .count();
+      const people = await allPeople(userId).then(
+        (all) => all.filter((p) => p.isHuman && !p.hiddenAt).length,
+      );
       const rows = (li?.syncState as { rows?: unknown } | undefined)?.rows;
       const user = await db.users.get(userId);
       const live = user ? await linkedInLiveStatus(user) : undefined;

@@ -32,6 +32,7 @@ import {
   type MatchStatus,
   normalizeCompany,
   ownCareers,
+  type Person,
   type PostingInfo,
   type ProfileLevel,
   type ProfileLines,
@@ -51,6 +52,7 @@ import {
   type User,
 } from '@orbit/core';
 import { audit } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db, type RoleMatchRow } from '../db/schema';
 import {
   type ApiFailure,
@@ -1343,14 +1345,21 @@ export function tieWords(k: { level: number; score?: number }): string {
   return `${TIE_BAND_LABELS[tieBand(score)]} tie`;
 }
 
-/** The Path for each company named (keyed by normalizeCompany), from the people in this browser. */
-export async function pathsFor(userId: string, companies: string[]): Promise<Map<string, RolePath>> {
+/**
+ * The Path for each company named (keyed by normalizeCompany), from the people in this browser. `known`: everyone,
+ * when the page already has them.
+ */
+export async function pathsFor(
+  userId: string,
+  companies: string[],
+  known?: readonly Person[],
+): Promise<Map<string, RolePath>> {
   const keys = [...new Set(companies.map((c) => normalizeCompany(c)).filter(Boolean))];
   const out = new Map<string, RolePath>();
   if (!keys.length) return out;
   const [orgs, people] = await Promise.all([
     db.organizations.where('nameNormalized').anyOf(keys).toArray(),
-    db.people.where('userId').equals(userId).toArray(),
+    known ?? allPeople(userId),
   ]);
   const orgKey = new Map(orgs.map((o) => [o.id, o.nameNormalized]));
   for (const k of keys)

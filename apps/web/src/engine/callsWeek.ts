@@ -4,6 +4,7 @@
  * browser's events, messages and chats; an account's come down with each pull.
  */
 import type { CalendarEvent, CoffeeChat, OutboundMessage } from '@orbit/core';
+import { eventsFrom, sentAround } from '../db/reads';
 import { db } from '../db/schema';
 
 const DAY = 86_400_000;
@@ -39,11 +40,9 @@ export function isCall(e: CalendarEvent): boolean {
 
 /** Every call between two times, by start, one per person and time (a booking and the calendar's copy are one). */
 export async function callsBetween(userId: string, from: Date, to: Date): Promise<WeekCall[]> {
-  const events = await db.events
-    .where('userId')
-    .equals(userId)
-    .filter((e) => isCall(e) && e.startAt >= from.toISOString() && e.startAt < to.toISOString())
-    .toArray();
+  const events = (await eventsFrom(userId, from, to)).filter(
+    (e) => isCall(e) && e.startAt >= from.toISOString() && e.startAt < to.toISOString(),
+  );
   const seen = new Set<string>();
   const out: WeekCall[] = [];
   for (const e of events.sort((a, b) => a.startAt.localeCompare(b.startAt))) {
@@ -208,11 +207,9 @@ export async function outreachFunnelWho(
   days = 30,
 ): Promise<OutreachFunnelWho> {
   const since = now.getTime() - days * DAY;
-  const sent = await db.outbound
-    .where('userId')
-    .equals(userId)
-    .filter((o) => o.status === 'sent' && time(o.sentAt) >= since && FIRST.includes(o.kind))
-    .toArray();
+  const sent = (await sentAround(userId, new Date(since))).filter(
+    (o) => o.status === 'sent' && time(o.sentAt) >= since && FIRST.includes(o.kind),
+  );
   const firstAt = new Map<string, number>();
   const note = (personId: string, t: number) => {
     if (Number.isFinite(t) && t < (firstAt.get(personId) ?? Number.POSITIVE_INFINITY))
@@ -240,9 +237,10 @@ export async function outreachFunnelWho(
       .map((m) => m.fromPersonId!),
   );
   const events = await db.events
-    .where('userId')
-    .equals(userId)
-    .filter((e) => isCall(e) && e.attendeePersonIds.some((p) => firstAt.has(p)))
+    .where('attendeePersonIds')
+    .anyOf(ids)
+    .filter((e) => e.userId === userId && isCall(e))
+    .distinct()
     .toArray();
   const repliedIds: string[] = [];
   let booked = 0;

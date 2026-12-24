@@ -22,6 +22,7 @@ import {
   generateDraft,
   wordsIn,
 } from '@orbit/core';
+import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { llmDraft, llmEnabled, llmStyleFeedback, toLlmError } from '../integrations/anthropic';
 import { asNote, changesFromLlm, interpretFeedback } from './coachTuning';
@@ -109,13 +110,9 @@ export async function claudeSampleFor(
  * beyond.
  */
 export async function sentForCoach(userId: string, now = new Date()): Promise<CoachMessage[]> {
-  const sent = (
-    await db.outbound
-      .where('userId')
-      .equals(userId)
-      .filter((o) => o.status === 'sent' && !!o.sentAt)
-      .toArray()
-  ).sort((a, b) => a.sentAt!.localeCompare(b.sentAt!));
+  const sent = (await outboundIn(userId, 'sent'))
+    .filter((o) => !!o.sentAt)
+    .sort((a, b) => a.sentAt!.localeCompare(b.sentAt!));
   if (!sent.length) return [];
   const personIds = [...new Set(sent.map((o) => o.personId))];
   const chatIds = [...new Set(sent.map((o) => o.chatId).filter((c): c is string => !!c))];

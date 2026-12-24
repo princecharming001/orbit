@@ -5,6 +5,8 @@
  */
 import type { Goal, GoalKind, MemoryKind, Person, ReplyClass, SourcedCandidate } from '@orbit/core';
 import { GOAL_KINDS, newId, REPLY_CLASSES } from '@orbit/core';
+import { notesAbout } from '../../db/reads';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { calendarInvitesAvailable, callLinkName, sendCalendarInvite } from '../../engine/calendarInvite';
 import { CLOSENESS_LABELS, type Closeness, explainScore, rateCloseness } from '../../engine/closeness';
@@ -1577,7 +1579,7 @@ async function aboutPerson(
   let person = input.personId ? await db.people.get(input.personId) : undefined;
   if (!person) {
     const q = ` ${input.query.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ')} `;
-    const hits = (await db.people.where('userId').equals(ctx.user.id).toArray()).filter(
+    const hits = (await allPeople(ctx.user.id)).filter(
       (p) =>
         p.isHuman &&
         !p.hiddenAt &&
@@ -1593,11 +1595,7 @@ async function aboutPerson(
       .equals(person.id)
       .filter((f) => !f.deletedAt)
       .toArray(),
-    db.notes
-      .where('userId')
-      .equals(ctx.user.id)
-      .filter((n) => n.personIds.includes(person.id))
-      .toArray(),
+    notesAbout(ctx.user.id, person.id),
   ]);
   const byNewest = <T extends { createdAt: string }>(a: T, b: T) => b.createdAt.localeCompare(a.createdAt);
   return {

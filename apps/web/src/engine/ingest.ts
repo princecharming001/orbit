@@ -32,7 +32,8 @@ import {
   stripDiacritics,
   stripQuotedReply,
 } from '@orbit/core';
-import { addTouchpoint, notify, recomputePersonStrength } from '../db/repo';
+import { addTouchpoint, notify, recomputePeopleStrength, recomputePersonStrength } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { llmEnabled, llmSignal, llmTriage } from '../integrations/anthropic';
 import { evaluateImmediateSuggestions, refreshPendingDrafts, surfaceLlmFailure } from './brief';
@@ -404,7 +405,7 @@ export async function ingestEmails(
         await processNetworkingThread(user, thread, newMessages, all, useLlm, now);
       // replies outside networking threads count toward closeness too (plan 27): a lexical reading each
       else if (small) await readReplies(user, newMessages, all);
-      for (const pid of thread.participantPersonIds) await recomputePersonStrength(pid, now);
+      await recomputePeopleStrength(thread.participantPersonIds, now);
     }
     done++;
     opts.onProgress?.(done, byThread.size);
@@ -431,11 +432,9 @@ async function retireSchedulingCards(
 ): Promise<void> {
   const others = new Set(emails.map((e) => e.toLowerCase()).filter((e) => !userEmails.has(e)));
   if (!others.size) return;
-  const people = await db.people
-    .where('userId')
-    .equals(userId)
-    .filter((p) => p.emails.some((e) => others.has(e.toLowerCase())))
-    .toArray();
+  const people = await allPeople(userId).then((all) =>
+    all.filter((p) => p.emails.some((e) => others.has(e.toLowerCase()))),
+  );
   for (const p of people) {
     const open = await db.suggestions
       .where('personId')
@@ -1110,7 +1109,7 @@ export async function ingestEvents(
     }
     await evaluateImmediateSuggestions(user.id, { chatId: chat.id, personId: pid }, now);
   }
-  for (const id of met) await recomputePersonStrength(id, now);
+  await recomputePeopleStrength(met, now);
   // proposed windows were drafted against the old calendar
   if (count) await refreshPendingDrafts(user, { kinds: ['schedule', 'reply'] });
   return { events: count, chats: chatCount };

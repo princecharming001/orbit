@@ -1,5 +1,6 @@
 import type { CalendarEvent, ChatStage, CoffeeChat, User } from '@orbit/core';
 import { newId } from '@orbit/core';
+import { eventsWith } from '../db/reads';
 import { db } from '../db/schema';
 import { evaluateImmediateSuggestions } from './brief';
 import { mailAddress } from './mailAddress';
@@ -28,16 +29,15 @@ export async function upcomingMeeting(
   chat: CoffeeChat,
   now = new Date(),
 ): Promise<CalendarEvent | undefined> {
-  const evs = await db.events
-    .where('userId')
-    .equals(chat.userId)
-    .filter(
-      (e) =>
-        e.status !== 'cancelled' &&
-        (e.chatId === chat.id || e.attendeePersonIds.includes(chat.personId)) &&
-        new Date(e.endAt).getTime() > now.getTime(),
-    )
-    .toArray();
+  // the chat's own events and the person's: one that is both counts once
+  const [ofChat, theirs] = await Promise.all([
+    db.events.where('chatId').equals(chat.id).toArray(),
+    eventsWith(chat.userId, chat.personId),
+  ]);
+  const evs = [...new Map([...ofChat, ...theirs].map((e) => [e.id, e])).values()].filter(
+    (e) =>
+      e.userId === chat.userId && e.status !== 'cancelled' && new Date(e.endAt).getTime() > now.getTime(),
+  );
   return evs.sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
 }
 

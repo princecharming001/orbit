@@ -55,11 +55,20 @@ import {
   withVoiceNotes,
   zoneFromPlace,
 } from '@orbit/core';
-import { eventsFrom, messagesByThread, pendingSuggestions, sentAround, suggestionsIn } from '../db/reads';
+import {
+  eventsFrom,
+  messagesByThread,
+  outboundIn,
+  pendingSuggestions,
+  sentAround,
+  suggestionsIn,
+  threadsWith,
+} from '../db/reads';
 import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/repo';
 import { peopleNow } from '../db/rows';
 import { db } from '../db/schema';
 import { describeLlmFailure, hasLlm, llmDraft, llmSummary, toLlmError } from '../integrations/anthropic';
+import { pacer, sliced } from './breathe';
 import { refreshColdPitches } from './coldPitch';
 import { keepFullForAfterAccept, orbitWords } from './connectionNote';
 import { conversationWith, latestReply, linkedInRepliesByPerson, newer } from './conversation';
@@ -642,11 +651,11 @@ export async function findReferrerFor(
 ): Promise<Person | undefined> {
   const intro = (
     await db.suggestions
-      .where('userId')
-      .equals(userId)
+      .where('kind')
+      .equals('intro_request')
       .filter(
         (x) =>
-          x.kind === 'intro_request' &&
+          x.userId === userId &&
           ['sent', 'approved', 'edited'].includes(x.status) &&
           (x.payload.target as { name?: string } | undefined)?.name === person.displayName,
       )
@@ -863,14 +872,8 @@ export async function buildDraftContext(
   let history: DraftContext['history'];
   if (kind === 'outreach' && !chat?.threadId) {
     const mine = normalizeEmail(user.email);
-    const theirThreads = await db.threads
-      .where('userId')
-      .equals(user.id)
-      .filter((t) => (t.participantPersonIds ?? []).includes(person.id))
-      .toArray();
-    const msgs = (
-      await Promise.all(theirThreads.map((t) => db.messages.where('threadId').equals(t.id).toArray()))
-    )
+    const theirThreads = await threadsWith(user.id, [person.id]);
+    const msgs = [...(await messagesByThread(theirThreads.map((t) => t.id))).values()]
       .flat()
       // only what passed directly between the student and this person: on a group thread (an intro that CC'd
       // them, a club list) the introducer's note is not something they wrote, and a CC is not a conversation
@@ -1503,13 +1506,9 @@ export async function draftTypedMessage(
 }
 
 async function lastSubjectWith(userId: string, personId: string): Promise<string | undefined> {
-  const threads = await db.threads
-    .where('userId')
-    .equals(userId)
-    .filter(
-      (t) => t.channel !== 'linkedin' && !!t.subject && (t.participantPersonIds ?? []).includes(personId),
-    )
-    .toArray();
+  const threads = (await threadsWith(userId, [personId])).filter(
+    (t) => t.channel !== 'linkedin' && !!t.subject,
+  );
   const last = threads.sort((a, b) => (b.lastMessageAt ?? '').localeCompare(a.lastMessageAt ?? ''))[0]
     ?.subject;
   return last ? `Re: ${last.replace(/^\s*(re|fwd?)\s*:\s*/i, '')}` : undefined;
@@ -1781,17 +1780,11 @@ export async function retireTwoProfileMerges(userId: string, now = new Date()): 
  */
 export async function fillWhyThemGaps(user: User, now = new Date()): Promise<number> {
   const asks = (d: OutboundMessage) => (d.needsInput ?? []).some((n) => n !== 'resume' && n !== 'post');
-  const gapped = await db.outbound
-    .where('userId')
-    .equals(user.id)
-    .filter(
-      (d) =>
-        d.status === 'draft' &&
-        (d.bodyFinal === undefined || d.bodyFinal === d.bodyDraft
-          ? !!placeholderIn(d.bodyDraft) || asks(d)
-          : !!placeholderIn(d.bodyFinal)),
-    )
-    .toArray();
+  const gapped = (await outboundIn(user.id, 'draft')).filter((d) =>
+    d.bodyFinal === undefined || d.bodyFinal === d.bodyDraft
+      ? !!placeholderIn(d.bodyDraft) || asks(d)
+      : !!placeholderIn(d.bodyFinal),
+  );
   let changed = 0;
   for (const d of gapped) {
     const person = await db.people.get(d.personId);
@@ -1889,11 +1882,7 @@ export async function refreshPendingDrafts(
 export async function refreshDatedDrafts(user: User, now = new Date()): Promise<number> {
   const tz = user.timezone || 'UTC';
   const today = todayKey(now, tz);
-  const drafts = await db.outbound
-    .where('userId')
-    .equals(user.id)
-    .filter((o) => o.status === 'draft' && !!o.suggestionId)
-    .toArray();
+  const drafts = (await outboundIn(user.id, 'draft')).filter((o) => !!o.suggestionId);
   let changed = 0;
   for (const d of drafts) {
     const since = new Date(d.draftedAt ?? d.createdAt);
@@ -2550,7 +2539,7 @@ export async function recommendationsRefresh(
   now = new Date(),
   opts: { batchSize?: number; exclude?: Iterable<string>; floor?: { match: number; score: number } } = {},
 ): Promise<number> {
-  const { recommendPeople } = await import('@orbit/core');
+  const { recommendSteps } = await import('@orbit/core');
   const [goals, targetCompanies, resumeFacets, people, chats, existing, signals, touches] = await Promise.all(
     [
       db.goals.get(user.id),
@@ -2577,30 +2566,33 @@ export async function recommendationsRefresh(
       .map((r) => r.personId),
   );
   for (const id of opts.exclude ?? []) recent.add(id);
-  const ranked = recommendPeople({
-    userId: user.id,
-    user: {
-      school: user.school,
-      majors: user.majors,
-      gradYear: user.graduationYear,
-      currentCity: user.currentCity,
-      homeCity: user.homeCity,
-    },
-    goals,
-    targetCompanies,
-    resumeFacets,
-    people,
-    chats,
-    pathStrength: (id) => bestPathStrength(g, id),
-    recentlyRecommended: recent,
-    now,
-    // with a floor, everyone is ranked and the batch is cut after it (the order, alumni and per-company caps kept)
-    batchSize: opts.floor ? Number.MAX_SAFE_INTEGER : opts.batchSize,
-    outreach: signals.outreach,
-    dismissed: signals.dismissed,
-    // written to lately with no answer yet: not suggested again
-    contacted: waitingSet(touches, now),
-  });
+  // everyone in the network is scored: a stretch at a time, so Discover answers while it runs
+  const ranked = await sliced(
+    recommendSteps({
+      userId: user.id,
+      user: {
+        school: user.school,
+        majors: user.majors,
+        gradYear: user.graduationYear,
+        currentCity: user.currentCity,
+        homeCity: user.homeCity,
+      },
+      goals,
+      targetCompanies,
+      resumeFacets,
+      people,
+      chats,
+      pathStrength: (id) => bestPathStrength(g, id),
+      recentlyRecommended: recent,
+      now,
+      // with a floor, everyone is ranked and the batch is cut after it (the order, alumni and per-company caps kept)
+      batchSize: opts.floor ? Number.MAX_SAFE_INTEGER : opts.batchSize,
+      outreach: signals.outreach,
+      dismissed: signals.dismissed,
+      // written to lately with no answer yet: not suggested again
+      contacted: waitingSet(touches, now),
+    }),
+  );
   const floor = opts.floor;
   const recs = floor
     ? ranked.filter((r) => r.fitScore >= floor.match && r.score >= floor.score).slice(0, opts.batchSize ?? 10)
@@ -2617,7 +2609,9 @@ export async function recommendationsRefresh(
     });
   };
   const fresh: typeof recs = [];
+  const pace = pacer();
   for (const r of recs) {
+    if (pace.due()) await pace.rest();
     r.bestPath = undefined;
     // someone the student met pointed them at this person: that comes first, and no warm-up is needed
     const person = named.get(r.personId);

@@ -14,6 +14,7 @@ import {
   tieBand,
 } from '@orbit/core';
 import { recomputePersonConnector } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db, type TieLabelRow } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { writeFromServer } from './serverSync';
@@ -193,7 +194,7 @@ export async function rateCloseness(
  */
 export async function peopleToRate(userId: string, n = 10): Promise<Person[]> {
   const [people, labels] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
+    allPeople(userId),
     db.tieLabels.where('userId').equals(userId).toArray(),
   ]);
   const rated = new Set(labels.map((l) => l.personId));

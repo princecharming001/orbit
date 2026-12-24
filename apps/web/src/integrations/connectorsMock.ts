@@ -10,6 +10,7 @@
  */
 import type { Person } from '@orbit/core';
 import { normalizeCompany, titleSimilarity } from '@orbit/core';
+import { allCompanies, allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { DEMO_USER_ID } from '../engine/demo';
 import { reachCompany, reachPerson } from '../engine/graph';
@@ -76,11 +77,7 @@ const memberIdFor = (p: Pick<Person, 'linkedinMemberId' | 'linkedinSlug' | 'id'>
   p.linkedinMemberId ?? `mock_${p.linkedinSlug ?? p.id}`;
 
 async function visiblePeople(userId: string): Promise<Person[]> {
-  return db.people
-    .where('userId')
-    .equals(userId)
-    .filter((p) => p.isHuman && !p.hiddenAt)
-    .toArray();
+  return allPeople(userId).then((all) => all.filter((p) => p.isHuman && !p.hiddenAt));
 }
 
 /** A believable live sync: the demo's LinkedIn connections, plus a few people connected since. */
@@ -705,7 +702,7 @@ export async function mockLinkedInProfile(
   userId: string,
   identifier: string,
 ): Promise<LinkedInProfile | undefined> {
-  const people = await db.people.where('userId').equals(userId).toArray();
+  const people = await allPeople(userId);
   const p = people.find(
     (x) =>
       memberIdFor(x) === identifier || x.linkedinSlug === identifier || x.linkedinMemberId === identifier,
@@ -713,7 +710,7 @@ export async function mockLinkedInProfile(
   if (!p) return undefined;
   const affs = await db.affiliations.where('personId').equals(p.id).toArray();
   const extra = p.linkedinSlug ? NEW_PROFILES[p.linkedinSlug] : undefined;
-  const orgs = new Map((await db.organizations.toArray()).map((o) => [normalizeCompany(o.name), o]));
+  const orgs = new Map((await allCompanies()).map((o) => [normalizeCompany(o.name), o]));
   const company = (name: string | undefined) => {
     const o = orgs.get(normalizeCompany(name));
     const slug = o?.linkedinSlug ?? (name ? slugOf(name) : undefined);
@@ -771,7 +768,7 @@ export async function mockLinkedInProfile(
 /** A demo company found by its name, as LinkedIn's company search would find it: one with a demo logo. */
 export async function mockCompanyByName(name: string): Promise<LinkedInCompany | undefined> {
   const norm = normalizeCompany(name);
-  const org = (await db.organizations.toArray()).find((o) => normalizeCompany(o.name) === norm);
+  const org = (await allCompanies()).find((o) => normalizeCompany(o.name) === norm);
   const slug = org?.linkedinSlug ?? slugOf(name);
   const logoUrl = mockLogo(slug);
   if (!logoUrl) return undefined;
@@ -781,7 +778,7 @@ export async function mockCompanyByName(name: string): Promise<LinkedInCompany |
 /** A demo company's LinkedIn page: its name, public name and logo. */
 export async function mockLinkedInCompany(identifier: string): Promise<LinkedInCompany | undefined> {
   const slug = identifier.replace(/^mock_company_/, '');
-  const org = (await db.organizations.toArray()).find(
+  const org = (await allCompanies()).find(
     (o) => o.linkedinSlug === slug || o.linkedinCompanyId === identifier,
   );
   if (!org) return undefined;

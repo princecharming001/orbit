@@ -24,6 +24,7 @@ import {
   fitConnectionNoteParts,
   LINKEDIN_NOTE_TARGET,
 } from '@orbit/core';
+import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { followUpFor, saveFollowUp } from './afterAccept';
 
@@ -107,18 +108,13 @@ export async function chatWords(
  * accept are left alone. Returns how many were fitted.
  */
 export async function refitLongNotes(user: Pick<User, 'id'>): Promise<number> {
-  const long = await db.outbound
-    .where('userId')
-    .equals(user.id)
-    .filter(
-      (d) =>
-        d.status === 'draft' &&
-        d.channel === 'linkedin' &&
-        d.bodyFinal === undefined &&
-        Array.isArray(d.claims) &&
-        (d.bodyDraft?.length ?? 0) > LINKEDIN_NOTE_TARGET,
-    )
-    .toArray();
+  const long = (await outboundIn(user.id, 'draft')).filter(
+    (d) =>
+      d.channel === 'linkedin' &&
+      d.bodyFinal === undefined &&
+      Array.isArray(d.claims) &&
+      (d.bodyDraft?.length ?? 0) > LINKEDIN_NOTE_TARGET,
+  );
   let changed = 0;
   for (const d of long) {
     const person = await db.people.get(d.personId);

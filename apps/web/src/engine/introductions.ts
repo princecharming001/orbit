@@ -12,6 +12,7 @@ import type {
 } from '@orbit/core';
 import { newId, possibleIntroduction, readIntroduction } from '@orbit/core';
 import { addTouchpoint, feedback } from '../db/repo';
+import { allCompanies, allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { evaluateImmediateSuggestions, upsertSuggestions } from './brief';
 import { detectionBlocked } from './notNetworking';
@@ -474,7 +475,7 @@ export function parseSuggestedNames(text: string): SuggestedName[] {
  */
 export async function knownOrganisations(userId: string): Promise<string[]> {
   const [orgs, targets, user] = await Promise.all([
-    db.organizations.toArray(),
+    allCompanies(),
     db.targetCompanies.where('userId').equals(userId).toArray(),
     db.users.get(userId),
   ]);
@@ -508,7 +509,7 @@ export async function saveSuggestedContacts(
   const from = await db.people.get(fromPersonId);
   if (!from) return [];
   const out: Person[] = [];
-  const people = await db.people.where('userId').equals(userId).toArray();
+  const people = await allPeople(userId);
   for (const s of suggested) {
     const known = people.find(
       (p) =>

@@ -12,13 +12,14 @@ import type { CompanyFact, FactsIndex, PlaceIndex, SchoolIndex } from '@orbit/co
 import {
   buildFactsIndex,
   buildPlaceIndex,
-  buildSchoolIndex,
+  schoolIndexSteps,
   YC_OSS_URL,
   ycOssFact,
 } from '@orbit/core/search';
 import { loadSchools } from '../../data/schools';
 import { db, type FacetRow, type ProfileReadRow } from '../../db/schema';
 import { callApi, isServerUser } from '../../integrations/orbitApi';
+import { sliced } from '../breathe';
 import { keepScans } from './lookup';
 
 const FACTS_KEY = 'companyFacts';
@@ -245,7 +246,11 @@ export async function keepFacets(
 let schoolsMem: Promise<SchoolIndex> | undefined;
 export function schoolIndex(): Promise<SchoolIndex> {
   schoolsMem ??= loadSchools().then((rows) =>
-    buildSchoolIndex(rows.map((r) => ({ name: r.name, domain: r.domain, aliases: r.aliases, kind: r.kind }))),
+    sliced(
+      schoolIndexSteps(
+        rows.map((r) => ({ name: r.name, domain: r.domain, aliases: r.aliases, kind: r.kind })),
+      ),
+    ),
   );
   return schoolsMem;
 }

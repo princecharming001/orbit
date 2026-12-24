@@ -23,6 +23,7 @@
  */
 import type { Person, PersonField, User } from '@orbit/core';
 import { hasRealName, isKnownContact, linkedInSlug, newId, roleFromHeadline } from '@orbit/core';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { automationOverride } from '../../integrations/connectorOutcome';
 import { usesMockConnectors } from '../../integrations/connectorsMock';
@@ -197,8 +198,7 @@ async function priorityTiers(userId: string): Promise<{ tiers: Map<string, numbe
   }
   for (const r of await db.recommendations.where('userId').equals(userId).toArray())
     if (r.status === 'new' || r.status === 'saved') set(r.personId, 1);
-  for (const p of await db.people.where('userId').equals(userId).toArray())
-    if ((p.tieScore ?? 0) >= 50 || p.strength >= 0.5) set(p.id, 2);
+  for (const p of await allPeople(userId)) if ((p.tieScore ?? 0) >= 50 || p.strength >= 0.5) set(p.id, 2);
   return { tiers, chats };
 }
 
@@ -397,7 +397,7 @@ async function joinMatch(
   confidence: number,
 ): Promise<StepResult> {
   const slug = profile?.publicIdentifier ?? linkedInSlug(hit.profileUrl);
-  const people = await db.people.where('userId').equals(ctx.user.id).toArray();
+  const people = await allPeople(ctx.user.id);
   const holder = people.find(
     (x) =>
       x.id !== p.id &&
@@ -611,10 +611,7 @@ async function enrichOne(ctx: Ctx, personId: string, chats: Set<string>): Promis
 async function queueFor(ctx: Ctx, chats: Set<string>): Promise<string[]> {
   const q = await readQueue(ctx.user.id);
   if (q?.ids.length && age(q.builtAt, ctx.now) < QUEUE_TTL_MS) return q.ids;
-  const [people, recs] = await Promise.all([
-    db.people.where('userId').equals(ctx.user.id).toArray(),
-    allRecords(ctx.user.id),
-  ]);
+  const [people, recs] = await Promise.all([allPeople(ctx.user.id), allRecords(ctx.user.id)]);
   const ids = people
     .filter((p) => !p.hiddenAt && p.isHuman)
     .filter((p) => needsOf(ctx, p, recs.get(p.id) ?? newRecord(ctx.user.id, p.id), chats.has(p.id)).size > 0)
@@ -754,7 +751,7 @@ async function runOnce(user: User, opts: RunOptions): Promise<RunResult> {
     const left = budgetLeft(await readBudget(user.id, ctx.now), 'company', ctx.limits);
     if (left > 0) {
       const people = await db.people.bulkGet(touched);
-      const all = opts.only ? [] : await db.people.where('userId').equals(user.id).toArray();
+      const all = opts.only ? [] : await allPeople(user.id);
       const orgIds = [...people, ...all].map((p) => p?.currentOrganizationId).filter((x): x is string => !!x);
       // a look at one page stays quiet: it never ends or starts the background run's status line
       if (!opts.only) endActivity('enrich');

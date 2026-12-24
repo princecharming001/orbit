@@ -1,6 +1,7 @@
 /** Writes on the day's cards: the brief, drafts for cards, snooze, dismiss, the yes/no cards, warm-up steps. */
 import type { CoffeeChat, OutboundStatus, Suggestion } from '@orbit/core';
 import { newId, STAGE_LABELS, STAGE_ORDER, warmUpProgress } from '@orbit/core';
+import { pendingSuggestions } from '../../db/reads';
 import { db } from '../../db/schema';
 import { ensureDrafts, generateBrief, markWarmUpAction, revalidatePending } from '../../engine/brief';
 import { markPrepOpened, unsnoozeSuggestion } from '../../engine/drafts';
@@ -53,11 +54,7 @@ export const refreshBrief = defineTool({
     const brief = await generateBrief(ctx.user, input.kind ?? 'daily', ctx.now);
     await revalidatePending(ctx.user.id, ctx.now).catch(() => undefined);
     const due = await sendDueQueued(ctx.user, ctx.now);
-    const pending = await db.suggestions
-      .where('userId')
-      .equals(ctx.user.id)
-      .filter((s) => s.status === 'pending')
-      .toArray();
+    const pending = await pendingSuggestions(ctx.user.id);
     const { cards } = todayCards(pending, brief, ctx.now);
     const out = await Promise.all(cards.map(cardOut));
     const view = {
@@ -96,11 +93,7 @@ export const ensureCardDrafts = defineTool({
   async execute(input, ctx) {
     let ids = input.cardIds ?? [];
     if (!ids.length) {
-      const pending = await db.suggestions
-        .where('userId')
-        .equals(ctx.user.id)
-        .filter((s) => s.status === 'pending' && !s.outboundMessageId)
-        .toArray();
+      const pending = (await pendingSuggestions(ctx.user.id)).filter((s) => !s.outboundMessageId);
       ids = (input.scope === 'today_more' ? pending.filter((s) => s.deferred) : pending).map((s) => s.id);
     }
     await ensureDrafts(ctx.user, ids, ctx.now);

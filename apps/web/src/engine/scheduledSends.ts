@@ -18,6 +18,7 @@
  */
 import type { OutboundMessage, User } from '@orbit/core';
 import { SEND_CAPS } from '@orbit/core';
+import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { approveAndSend, emailSendsFromOrbit } from './send';
@@ -37,11 +38,7 @@ export async function canPlanSend(user: User, msg: OutboundMessage): Promise<boo
 
 /** Sends already planned, soonest first. */
 export async function scheduledSends(userId: string): Promise<OutboundMessage[]> {
-  const rows = await db.outbound
-    .where('userId')
-    .equals(userId)
-    .filter((o) => o.status === 'queued' && !!o.autopilot && !!o.sendAt)
-    .toArray();
+  const rows = (await outboundIn(userId, 'queued')).filter((o) => !!o.autopilot && !!o.sendAt);
   return rows.sort((a, b) => a.sendAt!.localeCompare(b.sendAt!));
 }
 

@@ -27,6 +27,7 @@ import {
   junkProfile,
   keptOutOfSuggestions,
   normalizeCompany,
+  type Person,
   peopleNamed,
   type ReachPath,
   roleFromHeadline,
@@ -36,6 +37,7 @@ import {
   titleStatus,
   type User,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { callApi, isServerUser } from '../integrations/orbitApi';
@@ -427,11 +429,10 @@ export function rankCompanyFinds(people: LinkedInFound[], goals: RankGoals): Com
 export async function companyFindsView(
   user: Pick<User, 'id' | 'school'>,
   record: CompanyFindsRecord,
+  /** everyone, when the page already has them */
+  listed?: readonly Person[],
 ): Promise<CompanyFind[]> {
-  const [goals, people] = await Promise.all([
-    db.goals.get(user.id),
-    db.people.where('userId').equals(user.id).toArray(),
-  ]);
+  const [goals, people] = await Promise.all([db.goals.get(user.id), listed ?? allPeople(user.id)]);
   const byMember = new Map(people.filter((p) => p.linkedinMemberId).map((p) => [p.linkedinMemberId!, p.id]));
   const ranked = rankCompanyFinds(record.people, {
     targetRoles: goals?.targetRoles,

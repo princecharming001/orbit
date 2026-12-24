@@ -1,5 +1,7 @@
 import type { ChatStage, Suggestion } from '@orbit/core';
 import { CHAT_LINE_ORDER, ownWordsLines, progressLabel, STAGE_LABELS, todayKey } from '@orbit/core';
+import { outboundIn, pendingSuggestions } from '../../db/reads';
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demo';
@@ -136,19 +138,11 @@ export async function buildSnapshot(
       db.users.get(userId),
       db.goals.get(userId),
       db.chats.where('userId').equals(userId).toArray(),
-      db.suggestions
-        .where('userId')
-        .equals(userId)
-        .filter((s) => s.status === 'pending')
-        .toArray(),
+      pendingSuggestions(userId),
       db.briefs.where('userId').equals(userId).toArray(),
-      db.outbound
-        .where('userId')
-        .equals(userId)
-        .filter((o) => o.status === 'draft' || o.status === 'queued' || o.status === 'handed_off')
-        .toArray(),
+      outboundIn(userId, 'draft', 'queued', 'handed_off'),
       db.integrations.where('userId').equals(userId).toArray(),
-      db.people.where('userId').equals(userId).toArray(),
+      allPeople(userId),
       db.targetCompanies.where('userId').equals(userId).toArray(),
       db.resumes.where('userId').equals(userId).count(),
       activeGoals(userId),

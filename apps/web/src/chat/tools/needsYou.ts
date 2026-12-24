@@ -2,6 +2,7 @@
  * Needs you in the chat (plan 29 §B2.3): the student's answer to a question someone asked in a reply. Orbit drafts the
  * reply around the answer; nothing is sent until the student sends it.
  */
+import { pendingSuggestions } from '../../db/reads';
 import { db } from '../../db/schema';
 import { answerReply } from '../../engine/answerReply';
 import { listReplies } from '../../engine/replies';
@@ -22,11 +23,9 @@ export const answerReplyTool = defineTool({
   capabilities: ['reply_answer'],
   progress: 'Drafting the reply around your answer',
   async execute(input, ctx) {
-    const cards = await db.suggestions
-      .where('userId')
-      .equals(ctx.user.id)
-      .filter((s) => s.kind === 'needs_you' && s.status === 'pending' && !s.payload.closed)
-      .toArray();
+    const cards = (await pendingSuggestions(ctx.user.id)).filter(
+      (s) => s.kind === 'needs_you' && !s.payload.closed,
+    );
     const want = (input.personName ?? '').toLowerCase().trim();
     // "Dan" names Daniel: a word of the name that starts with the word said, or the other way round
     const named = (name: string) =>

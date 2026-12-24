@@ -1,3 +1,4 @@
+import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { readClarify } from '../clarify';
 import type { ChatAction, ChoiceOption, ResultEnvelope } from '../types';
@@ -107,9 +108,7 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
   const spoken = async (): Promise<PersonRef | undefined> => {
     const text = saidText;
     if (!text || !lastSaid) return undefined;
-    const people = (await db.people.where('userId').equals(lastSaid.userId).toArray()).filter(
-      (p) => p.isHuman && !p.hiddenAt,
-    );
+    const people = (await allPeople(lastSaid.userId)).filter((p) => p.isHuman && !p.hiddenAt);
     const m = mentioned(text, people);
     return m.person ? { id: m.person.id, name: m.person.displayName } : undefined;
   };
@@ -315,7 +314,10 @@ async function peopleIn(
   }
   const skipped = readSkipped(d);
   if (skipped.length === 1) {
-    const p = (await db.people.toArray()).find((x) => x.displayName === skipped[0]!.name);
+    const p = await db.people
+      .toCollection()
+      .filter((x) => x.displayName === skipped[0]!.name)
+      .first();
     if (p) return { one: { id: p.id, name: p.displayName } };
   }
   return {};

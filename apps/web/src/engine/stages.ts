@@ -176,7 +176,7 @@ async function retireHandOffs(chat: CoffeeChat, to: ChatStage, now: Date): Promi
     .toArray();
   if (!stale.length) return;
   const ids = new Set(stale.map((o) => o.id));
-  for (const o of stale) await db.outbound.update(o.id, { status: 'cancelled' });
+  await db.outbound.bulkUpdate(stale.map((o) => ({ key: o.id, changes: { status: 'cancelled' as const } })));
   const cards = await db.suggestions
     .where('personId')
     .equals(chat.personId)

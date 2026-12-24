@@ -12,6 +12,7 @@ import type {
 } from '@orbit/core';
 import {
   cleanAnswer,
+  dateText,
   expandShorthand,
   financeFirmKind,
   functionPhrase,
@@ -63,7 +64,7 @@ function splitTitle(title: string): { main: string; team?: string } {
 }
 
 function dayKey(d: Date, tz: string): string {
-  return d.toLocaleDateString('en-CA', { timeZone: tz });
+  return dateText(d, 'en-CA', { timeZone: tz });
 }
 
 /** "today", "yesterday", "on Tuesday", "on Aug 13", "in Feb 2023" in the user's timezone. */
@@ -72,14 +73,13 @@ export function sayWhen(iso: string, now: Date, tz: string): string {
   if (dayKey(d, tz) === dayKey(now, tz)) return 'today';
   if (dayKey(d, tz) === dayKey(new Date(now.getTime() - DAY), tz)) return 'yesterday';
   const ago = now.getTime() - d.getTime();
-  if (ago > 0 && ago < 6 * DAY)
-    return `on ${d.toLocaleDateString('en-US', { weekday: 'long', timeZone: tz })}`;
+  if (ago > 0 && ago < 6 * DAY) return `on ${dateText(d, 'en-US', { weekday: 'long', timeZone: tz })}`;
   const sameYear =
-    d.toLocaleDateString('en-US', { year: 'numeric', timeZone: tz }) ===
-    now.toLocaleDateString('en-US', { year: 'numeric', timeZone: tz });
+    dateText(d, 'en-US', { year: 'numeric', timeZone: tz }) ===
+    dateText(now, 'en-US', { year: 'numeric', timeZone: tz });
   if (sameYear || Math.abs(ago) < 300 * DAY)
-    return `on ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: tz })}`;
-  return `in ${d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: tz })}`;
+    return `on ${dateText(d, 'en-US', { month: 'short', day: 'numeric', timeZone: tz })}`;
+  return `in ${dateText(d, 'en-US', { month: 'short', year: 'numeric', timeZone: tz })}`;
 }
 
 const sentence = (s: string) => {
@@ -214,7 +214,7 @@ export function personSummary(args: {
       );
   } else if (connected)
     parts.push(
-      `You're connected on LinkedIn (since ${new Date(connected.occurredAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: tz })}) but haven't talked yet.`,
+      `You're connected on LinkedIn (since ${dateText(new Date(connected.occurredAt), 'en-US', { month: 'short', year: 'numeric', timeZone: tz })}) but haven't talked yet.`,
     );
   else parts.push(`You haven't been in touch yet.`);
   const adv = facts.find((f) => f.type === 'advice');
@@ -600,7 +600,7 @@ export function buildPrep(args: {
 
   const logistics = args.event
     ? {
-        when: `${new Date(args.event.startAt).toLocaleString('en-US', {
+        when: `${dateText(new Date(args.event.startAt), 'en-US', {
           weekday: 'long',
           month: 'short',
           day: 'numeric',

@@ -36,7 +36,9 @@ import {
   storedPersonVerdict,
 } from '@orbit/core';
 import { isEmailShape } from '../data/profileInput';
+import { suggestionsIn } from '../db/reads';
 import { feedback, recomputePersonStrength } from '../db/repo';
+import { allCompanies, allPeople } from '../db/rows';
 import { db, type TextThread } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { journalWrites, recordMerge } from './mergeUndo';
@@ -66,9 +68,7 @@ export async function upsertOrganization(
   }
   // rows keyed before the normalisation learned "& Company" / aliases: match on the name and re-key them (the map,
   // when there is one, already holds those under their names)
-  const legacy = known
-    ? undefined
-    : (await db.organizations.toArray()).find((o) => normalizeCompany(o.name) === norm);
+  const legacy = known ? undefined : (await allCompanies()).find((o) => normalizeCompany(o.name) === norm);
   if (legacy) {
     await db.organizations.update(legacy.id, { nameNormalized: norm });
     return { ...legacy, nameNormalized: norm };
@@ -79,13 +79,14 @@ export async function upsertOrganization(
   const id = companyIdentity(nameRaw);
   const alts = companyKeyAlternatives(id);
   if (id.domain || alts.length) {
-    const all = known ? [...new Set(known.values())] : await db.organizations.toArray();
+    const all = known ? [...new Set(known.values())] : await allCompanies();
     const alt =
       (id.domain ? all.find((o) => o.domains.includes(id.domain!)) : undefined) ??
       alts.map((k) => known?.get(k) ?? all.find((o) => o.nameNormalized === k)).find((o) => o !== undefined);
     if (alt) {
       known?.set(norm, alt);
-      return alt;
+      // a copy when it came from the rows in memory: the caller may write onto what it is given
+      return known ? alt : { ...alt };
     }
   }
   const org: Organization = {
@@ -158,11 +159,15 @@ export interface PeopleCache {
   doNotMerge?: Set<string>;
 }
 export async function loadPeopleCache(userId: string): Promise<PeopleCache> {
-  const [people, orgs, doNotMerge] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
-    db.organizations.toArray(),
+  const [shared, sharedOrgs, doNotMerge] = await Promise.all([
+    allPeople(userId),
+    allCompanies(),
     loadDoNotMerge(userId),
   ]);
+  // the cache's own copies: an import writes what it learned about someone onto them as it goes (upsertPerson), and
+  // the rows in memory belong to every page
+  const people = shared.map((p) => ({ ...p }));
+  const orgs = sharedOrgs.map((o) => ({ ...o }));
   const byName = new Map<string, Organization>();
   for (const o of orgs) {
     if (o.nameNormalized && !byName.has(o.nameNormalized)) byName.set(o.nameNormalized, o);
@@ -1056,16 +1061,9 @@ export async function settleSamePeople(userId: string, now = new Date()): Promis
       now,
     });
     await db.merges.update(m.id, { status: 'accepted' });
-    const cards = await db.suggestions
-      .where('userId')
-      .equals(userId)
-      .filter(
-        (s) =>
-          s.kind === 'confirm_merge' &&
-          s.payload.mergeId === m.id &&
-          (s.status === 'pending' || s.status === 'snoozed'),
-      )
-      .toArray();
+    const cards = (await suggestionsIn(userId, 'pending', 'snoozed')).filter(
+      (s) => s.kind === 'confirm_merge' && s.payload.mergeId === m.id,
+    );
     for (const s of cards)
       await db.suggestions.update(s.id, { status: 'done', decidedAt: now.toISOString() });
     people = people.filter((p) => p.id !== lose.id);
@@ -1211,7 +1209,7 @@ export async function editPersonDetails(
   if (edit.linkedinUrl.trim() && !li) return { ok: false, reason: 'linkedin' };
   const slug = linkedInSlug(li);
   // someone else already has this address or profile: two records with one address is what Merge is for
-  const others = (await db.people.where('userId').equals(userId).toArray()).filter((o) => o.id !== p.id);
+  const others = (await allPeople(userId)).filter((o) => o.id !== p.id);
   if (email) {
     const dup = others.find((o) =>
       [o.primaryEmail, ...o.emails].some((e) => e && normalizeEmail(e) === email),

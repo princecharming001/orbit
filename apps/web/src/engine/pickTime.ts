@@ -2,7 +2,7 @@
  * Schedule send's times: the two quick picks, the words a picked time is said in, and the date and time fields read
  * back into a time. Always the student's own clock (the browser's zone), the way Gmail's Schedule send works.
  */
-import { SCHEDULE_MAX_DAYS, SCHEDULE_MIN_LEAD_MS } from '@orbit/core';
+import { dateText, SCHEDULE_MAX_DAYS, SCHEDULE_MIN_LEAD_MS } from '@orbit/core';
 
 /** The question when the student asked to schedule without a time: Orbit never picks one itself. */
 export const ASK_SEND_TIME = 'When should they go? Say a day and a time, like Tuesday 9am.';
@@ -65,14 +65,13 @@ export function quickPicks(now = new Date()): QuickPick[] {
 
 /** "Tue, Dec 9, 9:00 am" (with the year when it is not this year's). */
 export function whenWords(d: Date, now = new Date()): string {
-  const day = d.toLocaleDateString('en-US', {
+  const day = dateText(d, 'en-US', {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
     ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
   });
-  const time = d
-    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const time = dateText(d, 'en-US', { hour: 'numeric', minute: '2-digit' })
     .replace(/\s?AM$/, ' am')
     .replace(/\s?PM$/, ' pm');
   return `${day}, ${time}`;
@@ -80,9 +79,8 @@ export function whenWords(d: Date, now = new Date()): string {
 
 /** "Sat 8:00 am": a quick pick's time beside its label. */
 export function shortWhen(d: Date): string {
-  const day = d.toLocaleDateString('en-US', { weekday: 'short' });
-  const time = d
-    .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const day = dateText(d, 'en-US', { weekday: 'short' });
+  const time = dateText(d, 'en-US', { hour: 'numeric', minute: '2-digit' })
     .replace(/\s?AM$/, ' am')
     .replace(/\s?PM$/, ' pm');
   return `${day} ${time}`;
