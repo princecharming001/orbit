@@ -380,7 +380,7 @@ describe('the sync.gmail.fill_bodies job', () => {
     // stored from its metadata: no text yet
     expect((await bodyOf(t.db, u, 'ig-m1'))!.body_text).toBeNull();
     const [queued] = await t.db.sql<{ message: { kind: string; payload: { threadIds: string[] } } }>`
-      select message from pgmq.q_orbit_sync where message ->> 'kind' = ${FILL_JOB}`;
+      select message from pgmq.q_orbit_import where message ->> 'kind' = ${FILL_JOB}`;
     expect(queued!.message.payload.threadIds).toEqual([thread]);
 
     await drain(t, env.handlers, env.time.now);

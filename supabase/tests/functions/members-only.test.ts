@@ -32,7 +32,15 @@ import { freshDb, makeUser, type TestDb } from '../helpers/pglite.ts';
 const ORIGIN = 'https://tryorbit.today';
 // the real time, to the second: the sessions the helper makes are checked against the handlers' clocks
 const NOW = new Date(Math.floor(Date.now() / 1000) * 1000);
-const QUEUES = ['orbit_send', 'orbit_classify', 'orbit_sync', 'orbit_cadence', 'orbit_score', 'orbit_enrich'];
+const QUEUES = [
+  'orbit_send',
+  'orbit_classify',
+  'orbit_sync',
+  'orbit_cadence',
+  'orbit_import',
+  'orbit_score',
+  'orbit_enrich',
+];
 
 let t: TestDb;
 let g: FakeGoogle;
@@ -53,7 +61,9 @@ const join = (userId: string, status = 'paid') =>
 const queued = async (kind: string) =>
   (
     await t.db.query<{ user_id: string; key: string | null }>(
-      `select message->>'userId' as user_id, message->>'dedupeKey' as key from pgmq.q_orbit_sync
+      // everyday syncs, and a mailbox's first import on its own queue (plan 50)
+      `select message->>'userId' as user_id, message->>'dedupeKey' as key
+         from (select * from pgmq.q_orbit_sync union all select * from pgmq.q_orbit_import) q
         where message->>'kind' = '${kind}'`,
     )
   ).map((r) => r.user_id);

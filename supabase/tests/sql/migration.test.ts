@@ -9,7 +9,15 @@ afterAll(async () => {
   await t.pg.close();
 });
 
-const QUEUES = ['orbit_send', 'orbit_classify', 'orbit_sync', 'orbit_cadence', 'orbit_score', 'orbit_enrich'];
+const QUEUES = [
+  'orbit_send',
+  'orbit_classify',
+  'orbit_sync',
+  'orbit_cadence',
+  'orbit_import',
+  'orbit_score',
+  'orbit_enrich',
+];
 
 describe('orbit core migration', () => {
   it('applies cleanly and creates every table of §11.3 with RLS on', async () => {
@@ -142,7 +150,7 @@ describe('orbit core migration', () => {
     ]);
   });
 
-  it('creates the six queues', async () => {
+  it('creates the queues', async () => {
     const rows = await t.db.sql<{ queue_name: string }>`select queue_name from pgmq.meta order by 1`;
     expect(rows.map((r) => r.queue_name).sort()).toEqual([...QUEUES].sort());
   });

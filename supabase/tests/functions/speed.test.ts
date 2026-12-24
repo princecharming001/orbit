@@ -281,10 +281,15 @@ describe('the worker', () => {
   });
 
   it('is woken by a queued job, at most once in two seconds, and not for one due later', async () => {
+    // noop is on the enrich queue, and a queued job calls its own lane (plan 50; worker-lanes.test.ts has the rest)
     const at = async () =>
-      (await t.db.sql<{ at: string }>`select at::text as at from orbit_private.worker_wakes`)[0]!.at;
+      (
+        await t.db.sql<{
+          at: string;
+        }>`select woken_at::text as at from orbit_private.worker_lanes where lane = 'enrich'`
+      )[0]!.at;
     await t.db.sql`delete from orbit_private.worker_ticks`;
-    await t.db.sql`update orbit_private.worker_wakes set at = '-infinity'`;
+    await t.db.sql`update orbit_private.worker_lanes set woken_at = '-infinity'`;
     const q = sqlQueue(t.db);
     await q.enqueue({ kind: 'noop', userId: null, payload: {} }, { delaySec: 600 });
     expect(await at()).toBe('-infinity');

@@ -2325,6 +2325,8 @@ var QUEUES = [
   "orbit_classify",
   "orbit_sync",
   "orbit_cadence",
+  // the first import of a mailbox: 30 to 200 jobs of about a minute each, on their own so nothing waits behind them
+  "orbit_import",
   "orbit_score",
   "orbit_enrich"
 ];
@@ -2332,10 +2334,10 @@ var KIND_QUEUE = {
   "send.draft": "orbit_send",
   "classify.message": "orbit_classify",
   "rapport.backfill": "orbit_classify",
-  "sync.gmail.backfill": "orbit_sync",
+  "sync.gmail.backfill": "orbit_import",
   "sync.gmail.incremental": "orbit_sync",
   // the text of Gmail messages in networking threads stored without it (ingest/fillBodies.ts)
-  "sync.gmail.fill_bodies": "orbit_sync",
+  "sync.gmail.fill_bodies": "orbit_import",
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
@@ -2396,6 +2398,11 @@ var KIND_QUEUE = {
   "warmup.step": "orbit_cadence",
   noop: "orbit_enrich"
 };
+function knownQueues(names) {
+  if (!Array.isArray(names)) return [];
+  const known = new Set(QUEUES);
+  return [...new Set(names)].filter((q) => typeof q === "string" && known.has(q));
+}
 function queueFor(kind) {
   const q = KIND_QUEUE[kind];
   if (!q) throw new Error(`no queue for job kind ${kind}`);
@@ -60447,6 +60454,16 @@ var LINGER_MS = 1500;
 var LINGER_DUE_SEC = 30;
 var TICKS_WOKEN = 2;
 var TICKS_MAX = 3;
+var LANE_SLOTS_MAX = 4;
+function laneOf(called) {
+  const c = called && typeof called === "object" ? called : {};
+  if (c.lane === void 0 || c.lane === null) return void 0;
+  if (typeof c.lane !== "string" || !/^[a-z][a-z_]{0,23}$/.test(c.lane)) return false;
+  const queues = knownQueues(c.queues);
+  if (!queues.length) return false;
+  const slots = Number.isInteger(c.slots) ? Math.min(LANE_SLOTS_MAX, Math.max(1, c.slots)) : 1;
+  return { name: c.lane, queues, slots };
+}
 var WITHOUT_MEMBERSHIP = /* @__PURE__ */ new Set(["friend_shares_refresh", "sources.switch"]);
 function parse(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return void 0;
@@ -60491,8 +60508,9 @@ async function runTick(deps) {
   let looks = 0;
   const once = /* @__PURE__ */ new Set();
   const closed = /* @__PURE__ */ new Set();
+  const order = deps.queues?.length ? deps.queues : QUEUES;
   outer: while (clock() < deadline) {
-    for (const q of QUEUES) {
+    for (const q of order) {
       if (closed.has(q)) continue;
       const batch = await queue.read(q, VT_SEC, HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
       if (!batch.length) continue;
@@ -60536,7 +60554,7 @@ async function runTick(deps) {
       continue outer;
     }
     if (!deps.sleep || closed.size || looks >= LINGER_LOOKS) return s;
-    const [next] = await db2.sql`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int) as sec`;
+    const [next] = deps.queues?.length ? await db2.sql`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int, ${[...deps.queues]}::text[]) as sec` : await db2.sql`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int) as sec`;
     const due = next?.sec == null ? null : Number(next.sec) * 1e3 + 50;
     if (due === null) looks++;
     const wait = due ?? LINGER_MS;
@@ -60693,9 +60711,11 @@ function makeWorkerHandler(deps) {
       if (!called) await req.body?.cancel();
       const db2 = deps.db;
       let slot;
+      const lane = called ? laneOf(called) : void 0;
+      if (lane === false) return json(202, { started: false });
       if (called) {
         const max = called.reason === "enqueue" ? TICKS_WOKEN : TICKS_MAX;
-        const [got] = await db2.sql`select orbit.worker_tick_start(${max}::int) as id`;
+        const [got] = lane ? await db2.sql`select orbit.worker_tick_start(${lane.slots}::int, ${lane.name}::text) as id` : await db2.sql`select orbit.worker_tick_start(${max}::int) as id`;
         if (got?.id == null) return json(202, { started: false });
         slot = Number(got.id);
       }
@@ -60703,10 +60723,12 @@ function makeWorkerHandler(deps) {
         if (slot !== void 0)
           await db2.sql`select orbit.worker_tick_end(${slot}::bigint)`.catch(() => void 0);
       };
-      const run = deps.tick(db2).finally(release2).then(async (summary) => {
+      const run = deps.tick(db2, lane).finally(release2).then(async (summary) => {
+        if (lane && summary.processed > 0)
+          await db2.sql`select orbit.worker_chain(${lane.name}::text)`.catch(() => void 0);
         await log2.log({
           fn: "orbit-worker",
-          route: "tick",
+          route: lane ? `tick:${lane.name}` : "tick",
           status: summary.stoppedBy,
           duration_ms: Date.now() - started2
         });
@@ -60785,10 +60807,12 @@ Deno.serve(
   makeWorkerHandler({
     cronSecret,
     db,
-    tick: (db2) => runTick({
+    tick: (db2, lane) => runTick({
       db: db2,
       log,
       handlers,
+      // plan 50: a call that names a lane reads that lane's queues only
+      queues: lane?.queues,
       budgetMs: Number.isFinite(budget) && budget > 0 ? budget : DEFAULT_BUDGET_MS,
       // a student's jobs run only while they are a member; the owner always is
       ownerId,

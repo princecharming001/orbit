@@ -152,10 +152,16 @@ const rows = (userId: string) =>
 
 const secretOf = async (id: string | null) => (id ? await sqlVault(t.db).get(id) : null);
 
-const jobs = (queue = 'orbit_sync') =>
+// everyday syncs and a mailbox's first import (its own queue since plan 50), in the order they were queued
+const jobs = (queue?: string) =>
   t.db.query<{
     message: { kind: string; userId: string; payload: Record<string, unknown>; dedupeKey: string };
-  }>(`select message from pgmq.q_${queue} order by msg_id`);
+  }>(
+    queue
+      ? `select message from pgmq.q_${queue} order by msg_id`
+      : `select message from (select * from pgmq.q_orbit_sync union all select * from pgmq.q_orbit_import) q
+          order by enqueued_at, msg_id`,
+  );
 
 describe('POST /google/accounts/add/start', () => {
   it('needs a session', async () => {

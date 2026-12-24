@@ -20,7 +20,7 @@ import type { Db } from '../_shared/db.ts';
 import { HttpError, json, type Logger, silentLogger, unconfigured } from '../_shared/http.ts';
 import { isOwnerId } from '../_shared/membership.ts';
 import { isPaidError } from '../_shared/paid.ts';
-import { KIND_QUEUE, QUEUES, type Queue, type QueueName, sqlQueue } from '../_shared/queue.ts';
+import { KIND_QUEUE, knownQueues, QUEUES, type Queue, type QueueName, sqlQueue } from '../_shared/queue.ts';
 import type { AgentConfig } from '../_shared/services.ts';
 import { agentHandlers } from './handlers/agents.ts';
 import { calendarHandlers } from './handlers/calendar.ts';
@@ -229,6 +229,8 @@ export interface WorkerDeps {
    * queued a moment after it was called, or an email still in its undo window, runs now and not at the next minute.
    */
   sleep?: (ms: number) => Promise<void>;
+  /** The lane's queues, in order: the run reads these and no other. Without it, every queue (QUEUES). */
+  queues?: readonly QueueName[];
 }
 
 /** A tick with nothing left looks this many times more, this far apart: longer than orbit.wake_worker's 2 s between calls. */
@@ -236,9 +238,36 @@ export const LINGER_LOOKS = 2;
 export const LINGER_MS = 1_500;
 /** A job due within this long is waited for (the undo window is 10 s). */
 export const LINGER_DUE_SEC = 30;
-/** Ticks at once: two called by queued jobs, and one more for the minute's own (orbit.worker_tick_start). */
+/**
+ * Ticks at once when a call names no lane (the half-hourly heartbeat, or the calls of before plan 50): two called by
+ * queued jobs, and one more for the minute's own (orbit.worker_tick_start).
+ */
 export const TICKS_WOKEN = 2;
 export const TICKS_MAX = 3;
+
+/**
+ * Plan 50. A call names its lane, the lane's queues and how many runs the lane may have at once (a row of
+ * orbit_private.worker_lanes, so the numbers change with an update, not a deploy). Each run is its own isolate with
+ * at most two database connections (main.ts), so the lanes together decide Orbit's share of them.
+ */
+export interface Lane {
+  name: string;
+  queues: QueueName[];
+  slots: number;
+}
+/** no lane may ask for more runs at once than this, whatever its row says */
+export const LANE_SLOTS_MAX = 4;
+
+/** The lane a call names; undefined when it names none, `false` when it names one this worker has no queue of. */
+export function laneOf(called: unknown): Lane | false | undefined {
+  const c = (called && typeof called === 'object' ? called : {}) as Record<string, unknown>;
+  if (c.lane === undefined || c.lane === null) return undefined;
+  if (typeof c.lane !== 'string' || !/^[a-z][a-z_]{0,23}$/.test(c.lane)) return false;
+  const queues = knownQueues(c.queues);
+  if (!queues.length) return false;
+  const slots = Number.isInteger(c.slots) ? Math.min(LANE_SLOTS_MAX, Math.max(1, c.slots as number)) : 1;
+  return { name: c.lane, queues, slots };
+}
 
 /**
  * The student-scoped kinds that still run for someone without a membership. Only clean-up that takes data away and
@@ -310,8 +339,9 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
   let looks = 0;
   const once = new Set<string>();
   const closed = new Set<QueueName>();
+  const order: readonly QueueName[] = deps.queues?.length ? deps.queues : QUEUES;
   outer: while (clock() < deadline) {
-    for (const q of QUEUES) {
+    for (const q of order) {
       if (closed.has(q)) continue;
       const batch = await queue.read(q, VT_SEC, HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
       if (!batch.length) continue;
@@ -362,9 +392,12 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
     }
     // a queue left for a fresh isolate would read as due for ever, so a tick that closed one stops here
     if (!deps.sleep || closed.size || looks >= LINGER_LOOKS) return s;
-    const [next] = await db.sql<{
-      sec: number | null;
-    }>`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int) as sec`;
+    // the next job due in this run's own queues: another lane's is that lane's to wait for
+    const [next] = deps.queues?.length
+      ? await db.sql<{
+          sec: number | null;
+        }>`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int, ${[...deps.queues]}::text[]) as sec`
+      : await db.sql<{ sec: number | null }>`select orbit.queue_next_sec(${LINGER_DUE_SEC}::int) as sec`;
     const due = next?.sec == null ? null : Number(next.sec) * 1000 + 50;
     if (due === null) looks++;
     const wait = due ?? LINGER_MS;
@@ -525,8 +558,8 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
 export interface WorkerHttpDeps {
   cronSecret: string | undefined;
   db: Db | undefined;
-  /** runs one tick (bound to the database and handlers) */
-  tick: (db: Db) => Promise<TickSummary>;
+  /** runs one tick (bound to the database and handlers), on the lane's queues when the call named a lane */
+  tick: (db: Db, lane?: Lane) => Promise<TickSummary>;
   /** hold the number of ticks running at once (orbit.worker_tick_start); off in tests */
   limitTicks?: boolean;
   /** EdgeRuntime.waitUntil when available: answer at once and keep draining in the background */
@@ -552,11 +585,16 @@ export function makeWorkerHandler(deps: WorkerHttpDeps): (req: Request) => Promi
       if (!called) await req.body?.cancel();
       const db = deps.db;
       let slot: number | undefined;
+      const lane = called ? laneOf(called) : undefined;
+      // a lane none of whose queues this worker knows (a newer database than this bundle): nothing here can run it
+      if (lane === false) return json(202, { started: false });
       if (called) {
         const max = (called as { reason?: unknown }).reason === 'enqueue' ? TICKS_WOKEN : TICKS_MAX;
-        const [got] = await db.sql<{
-          id: number | string | null;
-        }>`select orbit.worker_tick_start(${max}::int) as id`;
+        const [got] = lane
+          ? await db.sql<{
+              id: number | string | null;
+            }>`select orbit.worker_tick_start(${lane.slots}::int, ${lane.name}::text) as id`
+          : await db.sql<{ id: number | string | null }>`select orbit.worker_tick_start(${max}::int) as id`;
         // enough ticks are at work, and each looks again before it stops: they take the job
         if (got?.id == null) return json(202, { started: false });
         slot = Number(got.id);
@@ -566,12 +604,17 @@ export function makeWorkerHandler(deps: WorkerHttpDeps): (req: Request) => Promi
           await db.sql`select orbit.worker_tick_end(${slot}::bigint)`.catch(() => undefined);
       };
       const run = deps
-        .tick(db)
+        .tick(db, lane)
         .finally(release)
         .then(async (summary) => {
+          // Work still due in this lane (the run stopped for a job that needs a fresh isolate, or ran out of time):
+          // the next run starts now, not at the next minute. Only after a run that did something, so a job that
+          // cannot start never spins; the slot is given back first, so the lane's count still decides.
+          if (lane && summary.processed > 0)
+            await db.sql`select orbit.worker_chain(${lane.name}::text)`.catch(() => undefined);
           await log.log({
             fn: 'orbit-worker',
-            route: 'tick',
+            route: lane ? `tick:${lane.name}` : 'tick',
             status: summary.stoppedBy,
             duration_ms: Date.now() - started,
           });

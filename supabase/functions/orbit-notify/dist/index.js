@@ -2954,6 +2954,7 @@ var CHECK_MAX_MS = 60 * 6e4;
 var DAY2 = 864e5;
 var IMPORT_QUEUES = [
   "orbit_sync",
+  "orbit_import",
   "orbit_classify",
   "orbit_score",
   "orbit_enrich"

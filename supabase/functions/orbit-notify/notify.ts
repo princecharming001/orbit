@@ -60,6 +60,7 @@ const DAY = 86_400_000;
 /** the queues the first import's work runs on; sends and cadence are what Orbit does later, not the import */
 export const IMPORT_QUEUES: readonly QueueName[] = [
   'orbit_sync',
+  'orbit_import',
   'orbit_classify',
   'orbit_score',
   'orbit_enrich',

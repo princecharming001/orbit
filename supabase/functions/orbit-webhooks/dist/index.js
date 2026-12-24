@@ -8810,10 +8810,10 @@ var KIND_QUEUE = {
   "send.draft": "orbit_send",
   "classify.message": "orbit_classify",
   "rapport.backfill": "orbit_classify",
-  "sync.gmail.backfill": "orbit_sync",
+  "sync.gmail.backfill": "orbit_import",
   "sync.gmail.incremental": "orbit_sync",
   // the text of Gmail messages in networking threads stored without it (ingest/fillBodies.ts)
-  "sync.gmail.fill_bodies": "orbit_sync",
+  "sync.gmail.fill_bodies": "orbit_import",
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
