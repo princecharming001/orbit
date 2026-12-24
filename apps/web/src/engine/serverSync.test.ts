@@ -19,6 +19,7 @@ import {
   refreshSyncStatus,
   rememberAlias,
   repairStoredCompanies,
+  resetSyncState,
   retryStuckChanges,
   STATUS_EVERY_MS,
   STUCK_RETRY_MS,
@@ -188,6 +189,26 @@ describe('the loop (plan 35 B3)', () => {
     await vi.waitFor(() => expect(syncStatusNow()?.marks?.linkedin).toBe('l2'));
     await new Promise((r) => setTimeout(r, 20));
     expect(count('/sync/pull')).toBe(2);
+  });
+
+  it('mends what older versions left once, not on every open, and again after a sign-out', async () => {
+    const old = (id: string) =>
+      db.organizations.put({ id, name: 'Stripe', nameNorm: 'stripe', createdAt: at } as never);
+    const named = async (id: string) => (await db.organizations.get(id))?.nameNormalized;
+    const done = () => db.kv.get('serverSync.repairs');
+    await old('o1');
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(async () => expect(await done()).toBeTruthy());
+    expect(await named('o1')).toBe('stripe');
+    stop();
+    await old('o2');
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await named('o2')).toBeUndefined();
+    stop();
+    await resetSyncState();
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(async () => expect(await named('o2')).toBe('stripe'));
   });
 
   it('runs no poll while the tab is hidden, and reads the status at once when it is back', async () => {

@@ -66,6 +66,7 @@ import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../componen
 import { StartWarmUpOffer, useStartWarmUp } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
 import { useAutoWarmUp, WarmUpCard } from '../components/WarmUpCard';
+import { eventsWith, notesAbout } from '../db/reads';
 import { db } from '../db/schema';
 import { isMessageSuggestion, refreshPersonSummary } from '../engine/brief';
 import {
@@ -371,18 +372,7 @@ export function PersonPage() {
   // the tabs' own reads: until they answer, a tab shows its shape, never "No interactions yet"
   const tabsLoading =
     tpsQ === undefined || factsQ === undefined || edgesQ === undefined || neighboursQ === undefined;
-  const notes =
-    useLiveQuery(
-      () =>
-        id
-          ? db.notes
-              .where('userId')
-              .equals(user?.id ?? '')
-              .filter((n) => n.personIds.includes(id))
-              .toArray()
-          : [],
-      [id, user?.id],
-    ) ?? [];
+  const notes = useLiveQuery(() => (id && user ? notesAbout(user.id, id) : []), [id, user?.id]) ?? [];
   const [composing, setComposing] = useState<MessageKind | undefined>(
     (params.get('draft') as MessageKind | null) ?? undefined,
   );
@@ -418,14 +408,7 @@ export function PersonPage() {
     ) ?? false;
   const events =
     useLiveQuery(
-      () =>
-        id
-          ? db.events
-              .where('userId')
-              .equals(user?.id ?? '')
-              .filter((e) => e.attendeePersonIds.includes(id) && e.status !== 'cancelled')
-              .toArray()
-          : [],
+      async () => (id && user ? (await eventsWith(user.id, id)).filter((e) => e.status !== 'cancelled') : []),
       [id, user?.id],
     ) ?? [];
   const resumeFacets =

@@ -12,6 +12,7 @@ import { keepTouch, MESSAGE_KIND_LABELS, TOUCHPOINT_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useContext, useMemo } from 'react';
 import { Link, type LinkProps, useLocation, useNavigate } from 'react-router-dom';
+import { eventsWith } from '../../db/reads';
 import { db } from '../../db/schema';
 import type { PrepCardKind } from '../../engine/prepDeck';
 import { useSources } from '../../engine/sources';
@@ -101,12 +102,7 @@ function PrepFor({
   const drafts =
     useLiveQuery(() => db.outbound.where('personId').equals(personId).toArray(), [personId]) ?? [];
   const eventsQ = useLiveQuery(
-    () =>
-      db.events
-        .where('userId')
-        .equals(userId)
-        .filter((e) => e.attendeePersonIds.includes(personId) && e.status !== 'cancelled')
-        .toArray(),
+    async () => (await eventsWith(userId, personId)).filter((e) => e.status !== 'cancelled'),
     [personId, userId],
   );
   const events = eventsQ ?? [];

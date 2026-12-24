@@ -676,9 +676,9 @@ async function ensureBookedEvent(
 ): Promise<string> {
   const startAt = new Date(slot).toISOString();
   const had = await db.events
-    .where('userId')
-    .equals(user.id)
-    .filter((e) => e.startAt === startAt && (!r.personId || e.attendeePersonIds.includes(r.personId)))
+    .where('startAt')
+    .equals(startAt)
+    .filter((e) => e.userId === user.id && (!r.personId || e.attendeePersonIds.includes(r.personId)))
     .first();
   if (had) return had.id;
   const id = `ev_${eventId ?? `booked_${r.messageId}`}`;

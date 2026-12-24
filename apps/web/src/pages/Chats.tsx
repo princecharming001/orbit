@@ -50,7 +50,7 @@ export function useChatsView() {
   return useLiveQuery(async () => {
     if (!userId || !everyone) return undefined;
     const t = Date.now();
-    const [events, chats, notes, facts, suggestions, messages, taker, callApps] = await Promise.all([
+    const [events, chats, notes, facts, suggestions, taker, callApps] = await Promise.all([
       eventsFrom(userId, new Date(t - CHATS_BACK_MS), new Date(t + CHATS_AHEAD_MS)).then((all) =>
         all.filter((e) => {
           const s = Date.parse(e.startAt);
@@ -65,14 +65,16 @@ export function useChatsView() {
         .toArray(),
       db.facts.where('userId').equals(userId).toArray(),
       pendingSuggestions(userId),
-      db.messages
-        .where('userId')
-        .equals(userId)
-        .filter((m) => m.direction === 'inbound')
-        .toArray(),
       connectedNotetaker(userId),
       connectedCallApps(userId),
     ]);
+    // what each of them last wrote: only the people a row can be about, not the whole inbox with its text
+    const about = new Set([...events.flatMap((e) => e.attendeePersonIds), ...chats.map((c) => c.personId)]);
+    const messages = await db.messages
+      .where('fromPersonId')
+      .anyOf([...about])
+      .filter((m) => m.userId === userId && m.direction === 'inbound')
+      .toArray();
     return upcomingChats(
       {
         events,

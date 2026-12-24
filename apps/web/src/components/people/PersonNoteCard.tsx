@@ -98,9 +98,9 @@ export function PersonNoteCard({
           .filter((f) => f.sourceId === n.id)
           .count(),
         db.suggestions
-          .where('userId')
-          .equals(user.id)
-          .filter((x) => x.status === 'pending' && x.kind === 'thank_you' && x.personId === person.id)
+          .where('personId')
+          .equals(person.id)
+          .filter((x) => x.userId === user.id && x.status === 'pending' && x.kind === 'thank_you')
           .first(),
       ]);
       const moved = movedWords(first, before, await stageOf());

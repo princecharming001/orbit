@@ -115,9 +115,11 @@ export function PrepDeck({
     let live = true;
     void (async () => {
       const edges = await db.edges
-        .where('userId')
-        .equals(userId)
-        .filter((e) => e.personAId === person.id || e.personBId === person.id)
+        .where('personAId')
+        .equals(person.id)
+        .or('personBId')
+        .equals(person.id)
+        .filter((e) => e.userId === userId)
         .toArray()
         .then(withoutRetiredTies);
       const ids = [...new Set(edges.map((e) => (e.personAId === person.id ? e.personBId : e.personAId)))];
