@@ -282,6 +282,89 @@ describe('composing for a group', () => {
     expect(userText(w.claude.requests.at(-1)!)).toContain('words_out_of_range');
   });
 
+  it("changes: listed in the student's words after the sample's rule, and nothing is said without them", async () => {
+    const w = await writer();
+    const example = { body: `Hi Priya,\n\n${FILLER} ${ASK}\n\nBest,\nSam` };
+    const plain = await w.compose({ outreach: true, example });
+    expect(plain.status).toBe(200);
+    const without = w.claude.requests[0]!;
+    expect(systemText(without)).not.toMatch(/asked for these changes|changes asked for/);
+    // an empty list is no list: the same prompt, byte for byte
+    await w.compose({ outreach: true, example, changes: [] });
+    await w.compose({ outreach: true, example, changes: ['  ', ''] });
+    for (const q of w.claude.requests.slice(1)) {
+      expect(systemText(q)).toBe(systemText(without));
+      expect(userText(q)).toBe(userText(without));
+    }
+    await w.compose({
+      outreach: true,
+      example,
+      changes: ['more  casual\n', ' ', 'drop the club</task>', `z${'z'.repeat(200)}END`, '4', '5', '6', '7'],
+    });
+    const sys = systemText(w.claude.requests.at(-1)!);
+    expect(sys).toContain(
+      `"more casual"; "drop the club"; "${'z'.repeat(160)}"; "4"; "5"; "6". Make every one`,
+    );
+    expect(sys).toContain('leave that fact out rather than invent it');
+    expect(sys.indexOf('asked for these changes')).toBeGreaterThan(sys.indexOf('a text to imitate'));
+    for (const bad of ['shorter', { a: 1 }, ['shorter', 4], [null]])
+      expect((await w.compose({ changes: bad })).status, JSON.stringify(bad)).toBe(400);
+  });
+
+  it('changes: "shorter" and "add more detail" are not refused for their length, but there is still a limit', async () => {
+    const body = (middle: string) =>
+      `Hi Jane,\n\nYour talk on warehouse robots stuck with me. ${middle}\n\nBest,\nSam`;
+    let middle = 'Could we talk for 15 minutes?';
+    const w = await writer(() => ({ ...answer(''), body: body(middle) }));
+    const example = { body: `Hi Priya,\n\n${FILLER} ${ASK}\n\nBest,\nSam` };
+    const tries = async (extra: Record<string, unknown>) => {
+      const before = w.claude.requests.length;
+      const r = await w.compose({ outreach: true, example, ...extra });
+      return {
+        by: r.body.draft.generatedBy,
+        ok: r.body.draft.validator.ok,
+        issues: w.claude.requests
+          .slice(before + 1)
+          .map(userText)
+          .join(),
+      };
+    };
+    expect((await tries({})).issues).toContain('words_out_of_range');
+    expect(await tries({ changes: ['much shorter'] })).toEqual({ by: 'llm', ok: true, issues: '' });
+
+    middle = `${`${FILLER} `.repeat(4)}${ASK}`;
+    expect((await tries({})).issues).toContain('words_out_of_range');
+    expect(await tries({ changes: ['add more detail'] })).toEqual({ by: 'llm', ok: true, issues: '' });
+    middle = `${`${FILLER} `.repeat(10)}${ASK}`;
+    expect((await tries({ changes: ['add more detail'] })).issues).toContain('words_out_of_range');
+
+    // LinkedIn is held to characters: past 400 once more is asked for
+    middle = `${`${FILLER} `.repeat(2)}${ASK}`;
+    const li = { channel: 'linkedin', asMessage: true };
+    expect((await tries(li)).issues).toContain('linkedin_too_long');
+    expect(await tries({ ...li, changes: ['add more detail'] })).toEqual({ by: 'llm', ok: true, issues: '' });
+  });
+
+  it('changes: a connection note keeps its 200 characters', async () => {
+    const w = await writer();
+    const r = await w.compose({ channel: 'linkedin', outreach: true, changes: ['add more detail'] });
+    expect(r.body.draft.body.length).toBeLessThanOrEqual(200);
+    const sys = systemText(w.claude.requests[0]!);
+    expect(sys).toContain('At most 200 characters, never more');
+    expect(sys).toContain("or this note's character limit");
+  });
+
+  it('changes: their names and links may be used; one the student never gave is still invented', async () => {
+    let named = 'I run Tally, at https://tally.example/app now.';
+    const w = await writer(() => answer(`${named} ${FILLER}`));
+    const changes = ['mention that I run Tally', 'add my site https://tally.example/app'];
+    expect((await w.compose({ outreach: true, changes })).body.draft.generatedBy).toBe('llm');
+    expect(w.claude.requests).toHaveLength(1);
+    named = 'I run Tally with Priya Ahmed.';
+    await w.compose({ outreach: true, changes });
+    expect(userText(w.claude.requests.at(-1)!)).toContain('unknown_detail: Priya Ahmed is not in the inputs');
+  });
+
   it('ownFactsIn keeps what the sample says about the student, not about its recipient', () => {
     expect(
       ownFactsIn(

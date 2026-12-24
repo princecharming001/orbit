@@ -4,7 +4,7 @@
  *                                                       instagram or x (plan 43: a tap to send; Instagram's `note`
  *                                                       when it will land in their requests).
  *                                                       For a mass outreach batch (plan 47 §0.2) also {outreach?,
- *                                                       register?, brief?, note?, example?, asMessage?}
+ *                                                       register?, brief?, note?, example?, changes?, asMessage?}
  *   POST /drafts/approve {draftId, sendAt?, pickedTime?, confirm?, body?, subject?, attachments?, write?, paced?,
  *                         clickedAt?, pastSafe?}
  *                                                    → {draft}; no sendAt = the next send window; LinkedIn needs
@@ -65,7 +65,7 @@ const KINDS: readonly MessageKind[] = [
 /** What a message of a mass outreach batch adds (plan 47 §0.2): words cleaned and cut at their lengths, never refused. */
 function groupFields(
   b: Record<string, unknown>,
-): Pick<ComposeRequest, 'outreach' | 'register' | 'brief' | 'note' | 'example' | 'asMessage'> {
+): Pick<ComposeRequest, 'outreach' | 'register' | 'brief' | 'note' | 'example' | 'changes' | 'asMessage'> {
   const register = b.register === undefined || b.register === null ? undefined : (b.register as GoalKind);
   if (register && !GOAL_KINDS.includes(register)) throw badRequest('register is not a goal kind');
   const brief = optWords(b.brief, 'brief', 550);
@@ -74,12 +74,20 @@ function groupFields(
   if (e && (typeof e !== 'object' || Array.isArray(e))) throw badRequest('example is {subject?, body}');
   const words = optWords(e?.body, 'example.body', 2000, true);
   const subject = optWords(e?.subject, 'example.subject', 200);
+  const asked = b.changes ?? [];
+  if (!Array.isArray(asked) || asked.some((c) => typeof c !== 'string'))
+    throw badRequest('changes is a list of text');
+  const changes = asked
+    .map((c) => optWords(c, 'changes', 160))
+    .filter((c) => c !== undefined)
+    .slice(0, 6);
   return {
     ...(b.outreach === true ? { outreach: true } : {}),
     ...(register ? { register } : {}),
     ...(brief ? { brief } : {}),
     ...(note ? { note } : {}),
     ...(words ? { example: { ...(subject ? { subject } : {}), body: words } } : {}),
+    ...(changes.length ? { changes } : {}),
     ...(b.asMessage === true ? { asMessage: true } : {}),
   };
 }

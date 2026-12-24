@@ -59,6 +59,11 @@ export interface ComposeContext {
    * follows it is never refused for being as long, as dense, or asking as much as it does
    */
   like?: string;
+  /**
+   * the student asked for changes to this message ("shorter", "add more detail"): the limits on its length, asks and
+   * grade widen, so a draft is never refused for doing what they asked
+   */
+  changed?: boolean;
 }
 
 export const READING_GRADE_MAX = 7;
@@ -119,6 +124,16 @@ export function sampleLimits(sample: string): {
     grade: Math.ceil(fleschKincaidGrade(sample)),
     exclamations: (sample.match(/!/g) ?? []).length,
   };
+}
+
+/** The outer bounds of a message the student asked to change: whatever they asked for, never under or over these. */
+const CHANGED_WORDS: [number, number] = [8, 300];
+const CHANGED_CHARS = 1500;
+
+/** The longest a LinkedIn message (not a connection note) may be: the approved sample and asked changes raise it. */
+export function linkedinMax(o: Pick<ComposeContext, 'like' | 'changed'>): number {
+  const max = Math.max(LINKEDIN_MESSAGE_MAX, o.like?.trim() ? sampleLimits(o.like).chars : 0);
+  return o.changed ? Math.max(max, Math.min(CHANGED_CHARS, max * 2)) : max;
 }
 
 /** Niches whose subject names an area or a role as well as the student, so it gets eight words and 60 characters. */
@@ -230,6 +245,7 @@ export function validateComposed(
   const grade = Math.round(fleschKincaidGrade(body) * 10) / 10;
   // a connection note keeps its own limit, whatever the sample was
   const like = ctx.like?.trim() && !ctx.connectionNote ? sampleLimits(ctx.like) : undefined;
+  const changed = !!ctx.changed && !ctx.connectionNote;
 
   // v1 checks that still apply; length, hooks and the ask's length are judged by the v2 rules below
   const v1 = validateDraft(
@@ -259,21 +275,30 @@ export function validateComposed(
   for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
 
   if (msg.channel === 'linkedin') {
-    const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : Math.max(LINKEDIN_MESSAGE_MAX, like?.chars ?? 0);
+    const max = ctx.connectionNote ? CONNECTION_NOTE_MAX : linkedinMax(ctx);
     if (body.length > max)
       block(
         ctx.connectionNote ? 'connection_note_too_long' : 'linkedin_too_long',
         `${body.length} characters, at most ${max}`,
       );
-    if (FIRST_TOUCH_KINDS.has(msg.kind) && words < Math.min(12, like?.words[0] ?? 12))
+    if (
+      FIRST_TOUCH_KINDS.has(msg.kind) &&
+      words < Math.min(changed ? CHANGED_WORDS[0] : 12, like?.words[0] ?? 12)
+    )
       block('words_out_of_range', `${words} words`);
   } else {
     const range = wordRange(msg.kind, ctx.goal, ctx.niche);
-    const min = Math.min(range[0], like?.words[0] ?? range[0]);
-    const max = Math.max(range[1], like?.words[1] ?? range[1]);
+    let min = Math.min(range[0], like?.words[0] ?? range[0]);
+    let max = Math.max(range[1], like?.words[1] ?? range[1]);
+    if (changed) {
+      min = Math.min(min, CHANGED_WORDS[0]);
+      max = Math.max(max, Math.min(CHANGED_WORDS[1], max * 2));
+    }
     if (words < min || words > max) block('words_out_of_range', `${words} words, want ${min}–${max}`);
   }
-  const gradeMax = Math.max(ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX, like?.grade ?? 0);
+  const gradeMax =
+    Math.max(ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX, like?.grade ?? 0) +
+    (changed ? 3 : 0);
   if (grade > gradeMax + READING_GRADE_SLACK)
     block('reading_grade', `grade ${grade}, want ${gradeMax} or lower`);
   else if (grade > gradeMax)
@@ -288,8 +313,8 @@ export function validateComposed(
   if (wantsNone) {
     if (asks.length) block('several_asks', `a re-engage note asks nothing: ${asks[0]}`);
   } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === 'reengage') {
-    if (!asks.length && like?.asks !== 0) block('no_ask', 'no ask');
-    else if (asks.length > Math.max(1, like?.asks ?? 1))
+    if (!asks.length && like?.asks !== 0 && !changed) block('no_ask', 'no ask');
+    else if (asks.length > Math.max(1, like?.asks ?? 1) + (changed ? 1 : 0))
       block('several_asks', `${asks.length} asks: ${asks.join(' | ')}`);
   } else if (asks.length > 1) block('several_asks', `${asks.length} asks: ${asks.join(' | ')}`);
 
@@ -335,7 +360,10 @@ export function validateComposed(
   for (const p of COMPOSE_BANNED_PHRASES) if (wordHit(lower, p)) block('banned_phrase', p);
   if (/[—–]/.test(body)) block('em_dash', 'no dashes; use a comma or a period');
   const bangs = (body.match(/!/g) ?? []).length;
-  const allowed = Math.max((ctx.style?.exclamationsPerMessage ?? 0) > 0 ? 1 : 0, like?.exclamations ?? 0);
+  const allowed = Math.max(
+    (ctx.style?.exclamationsPerMessage ?? 0) > 0 || changed ? 1 : 0,
+    like?.exclamations ?? 0,
+  );
   if (bangs > allowed)
     block('exclamation', `${bangs} exclamation marks${allowed ? ', at most one in your voice' : ''}`);
 

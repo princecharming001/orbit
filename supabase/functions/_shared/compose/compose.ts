@@ -11,9 +11,8 @@
 import {
   cleanSubject,
   FIRST_TOUCH_KINDS,
-  LINKEDIN_MESSAGE_MAX,
+  linkedinMax,
   plainPhrases,
-  sampleLimits,
   validateComposed,
   wordRange,
 } from '@orbit/core/drafts/compose';
@@ -114,6 +113,8 @@ export interface ComposeRequest {
   note?: string;
   /** the group's sample the student approved: its shape is followed, its facts never */
   example?: { subject?: string; body: string };
+  /** what the student asked to change in the group's message, each in their words */
+  changes?: string[];
   /** LinkedIn: a full message even to someone the student cannot write to yet, not a connection note */
   asMessage?: boolean;
 }
@@ -448,16 +449,18 @@ export async function prepareCompose(
   const askKind = askKindFor(req.kind, goalKind, wantsTimes, playbook.form.ask);
   // the group's approved sample sets the length, unless this is a connection note
   const sample = req.example?.body.trim() ? req.example : undefined;
-  const like = sample && !asNote ? sampleLimits(sample.body) : undefined;
-  const sampleWords = sample && like ? `about ${wordsIn(sample.body)}` : '';
+  const sampleWords = sample ? `about ${wordsIn(sample.body)}` : '';
+  // what the student asked to change comes before any length ("shorter", "add more detail")
+  const changed = !!req.changes?.length;
+  const orAsked = (length: string) =>
+    changed ? `as many as the changes asked for below need, else ${length}` : length;
+  const limits = { ...(sample ? { like: sample.body } : {}), ...(changed ? { changed } : {}) };
   const range =
     req.channel === 'linkedin'
       ? asNote
         ? `At most ${LINKEDIN_NOTE_TARGET} characters, never more (it goes with a connection request, and LinkedIn cuts a longer note): the greeting, who the student is or the tie, the ask, with no thanks line and no courtesy closer; few`
-        : like
-          ? `At most ${Math.max(LINKEDIN_MESSAGE_MAX, like.chars)} characters, ${sampleWords}`
-          : 'At most 400 characters,'
-      : sampleWords || wordRangeText(req.kind, goalKind, playbook.niche);
+        : `At most ${linkedinMax(limits)} characters,${sample || changed ? ` ${orAsked(sampleWords || 'few')}` : ''}`
+      : orAsked(sampleWords || wordRangeText(req.kind, goalKind, playbook.niche));
   const viaText = introducer
     ? `${introducer.display_name}${req.via?.pathScore !== undefined ? ` (path score ${req.via.pathScore.toFixed(2)})` : ''}`
     : '';
@@ -549,6 +552,7 @@ export async function prepareCompose(
       brief: req.brief,
       outreach: req.outreach,
       sample: !!sample,
+      changes: req.changes,
       asNote,
     }),
   ]
@@ -571,6 +575,7 @@ export async function prepareCompose(
     answer ?? '',
     confirms?.label ?? '',
     req.brief ?? '',
+    ...(req.changes ?? []),
     // only what the sample says about the student: a detail about its recipient still reads as invented here
     sample ? ownFactsIn(sample.body) : '',
   ].join('\n');
@@ -581,11 +586,16 @@ export async function prepareCompose(
     recipientFullName: person.display_name,
     recipientEmail: person.primary_email ?? undefined,
     inputs,
-    allowedUrls: [...(schedulingLink ? [schedulingLink] : []), ...linksIn(userContext)],
+    allowedUrls: [
+      ...(schedulingLink ? [schedulingLink] : []),
+      ...linksIn(userContext),
+      // a link the student typed themselves ("add my site https://...")
+      ...linksIn([req.brief, req.note, ...(req.changes ?? [])].filter(Boolean).join('\n')),
+    ],
     style: card,
     userFirstName: meFirst,
     ...(asNote ? { connectionNote: true } : {}),
-    ...(sample ? { like: sample.body } : {}),
+    ...limits,
   };
   // a note is judged as it will be saved: fitted (finishCompose below), so a little over 200 costs no second turn
   const check = (out: ComposeOutput) =>

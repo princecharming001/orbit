@@ -534,6 +534,8 @@ export interface DraftComposeRequest {
   note?: string;
   /** the group's sample the student approved: its structure, length, tone and ask, never its facts (cut at 2,000) */
   example?: { subject?: string; body: string };
+  /** what the student asked to change in this group's message, each in their words: at most 6, 160 characters each */
+  changes?: string[];
   /** LinkedIn: write a full message, not a 200-character connection note, even to someone not connected yet */
   asMessage?: boolean;
 }
