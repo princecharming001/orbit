@@ -142,3 +142,34 @@ describe('Reset on a connection note', () => {
     ui.unmount();
   });
 });
+
+describe('a draft opened a moment before the page hears of its last save', () => {
+  it('shows the newer words, and never writes the older ones back', async () => {
+    const ui = await mount();
+    const newer = `${SUGGESTED} What I typed just before closing it.`;
+    await act(async () => {
+      await db.outbound.update(draftId, { bodyFinal: newer });
+    });
+    await until(() => ui.area().value === newer, 'the newer words');
+    ui.unmount();
+    await settle();
+    expect((await db.outbound.get(draftId))!.bodyFinal).toBe(newer);
+  });
+
+  it('leaves the words the student is typing alone', async () => {
+    const ui = await mount();
+    const mine = `${SUGGESTED} Mine.`;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      set.call(ui.area(), mine);
+      ui.area().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      await db.outbound.update(draftId, { bodyFinal: `${SUGGESTED} From somewhere else.` });
+    });
+    await settle();
+    expect(ui.area().value).toBe(mine);
+    ui.unmount();
+    await settle();
+  });
+});

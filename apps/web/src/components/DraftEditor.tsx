@@ -259,8 +259,10 @@ export function DraftEditor({
   const typeBody = (v: string) => {
     if (locked) return;
     keepWords(draft.id);
+    typed.current = true;
     setBody(v);
   };
+  const typed = useRef(false);
   const bodyId = useId();
   // the box grows with the message, so the whole draft (sign-off included) is visible without scrolling inside it,
   // which matters on a phone where every line wraps
@@ -368,10 +370,23 @@ export function DraftEditor({
     setSubject(draft.subject ?? '');
   }, [draft.id, draft.bodyDraft]);
   // what the editor showed when it opened, so Cancel knows whether anything changed since
-  const [opened] = useState(() => ({
+  const [opened, setOpened] = useState(() => ({
     body: withoutNote(draft.bodyFinal ?? draft.bodyDraft, draft.forwardNote),
     subject: draft.subject ?? '',
   }));
+  // a draft closed and opened again at once can be handed over a moment before the list hears of its last save: the
+  // newer words replace the older ones while nothing was typed here, or the next save would write the old ones back
+  useEffect(() => {
+    const now = {
+      body: withoutNote(draft.bodyFinal ?? draft.bodyDraft, draft.forwardNote),
+      subject: draft.subject ?? '',
+    };
+    if (now.body === opened.body && now.subject === opened.subject) return;
+    if (typed.current || body !== opened.body || subject !== opened.subject) return;
+    setBody(now.body);
+    setSubject(now.subject);
+    setOpened(now);
+  }, [draft.bodyFinal, draft.subject]);
   const [confirmingRedraft, setConfirmingRedraft] = useState(false);
   const [showAllLines, setShowAllLines] = useState(false);
   const [copying, setCopying] = useState(false);

@@ -111,6 +111,8 @@ test.describe('Automatic stages', () => {
     // the timer checks again on its own within 7 to 13 minutes, and nothing moves twice
     for (let i = 0; i < 14; i++) {
       await page.clock.runFor(60_000);
+      // the clock jumps, the database does not: a check that began in this minute gets a moment to end in it
+      await page.waitForTimeout(250);
       if (
         /Checked for replies (just now|1 min ago)/.test(
           (await page.getByTestId('replies-checked-at').getAttribute('title')) ?? '',
