@@ -19,9 +19,9 @@ import { gzipSync } from 'node:zlib';
 
 /** In kB (1000 bytes) after gzip. A little above today's numbers: raise one only on purpose, and say why. */
 const LIMITS = {
-  frontDoor: 230,
-  firstOpen: 1500,
-  largestChunk: 360,
+  frontDoor: 215,
+  firstOpen: 560,
+  largestChunk: 290,
 };
 /** Files allowed to be bigger than `largestChunk`: loaded only by the one feature that needs them. */
 const BIG_ON_PURPOSE = [];
