@@ -26,7 +26,7 @@ import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { readView, useViewState, writeView } from '../../state/viewState';
 import { Button, cx, EmptyState, Spinner, useToast } from '../../ui';
-import { CometEdge, CometLoader } from '../../ui/CometLoader';
+import { CometLoader } from '../../ui/CometLoader';
 import { ConnectComposer } from '../ConnectComposer';
 import { DraftPanel } from '../DraftDrawer';
 import {
@@ -853,9 +853,8 @@ export function FindPeople({
         </div>
       ) : null}
       {rows.length > 0 ? (
-        // while a search runs the rows already here stay, a little dimmed, and a comet crosses the table's top edge
+        // while a search runs the rows already here stay, a little dimmed
         <div className={cx('relative', heading ? 'mt-3' : 'mt-4', busy && '[&>div]:opacity-70')}>
-          {busy && <CometEdge testId="find-comet-edge" />}
           {embedded ? (
             <CompactResults
               rows={rows}
