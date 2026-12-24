@@ -60,6 +60,8 @@ export interface DraftMeta {
   reason?: string;
   /** the compliance footer added to a sales first touch (§7.7) */
   footer?: string;
+  /** a mass outreach message (plan 47 §0): never a sales first touch, so it needs no address or footer to go */
+  outreach?: true;
   /** the question the draft asks the student ([ASK USER], §8.6), as data */
   question?: string;
   /** the student's answer the reply was drafted around (plan 29 §B2.3) */

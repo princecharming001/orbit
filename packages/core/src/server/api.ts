@@ -534,6 +534,8 @@ export interface DraftComposeRequest {
   note?: string;
   /** the group's sample the student approved: its structure, length, tone and ask, never its facts (cut at 2,000) */
   example?: { subject?: string; body: string };
+  /** what the student asked to change in this group's message, each in their words: at most 6, 160 characters each */
+  changes?: string[];
   /** LinkedIn: write a full message, not a 200-character connection note, even to someone not connected yet */
   asMessage?: boolean;
 }
@@ -1937,4 +1939,29 @@ export interface TextDaysResponse {
   people: Record<string, string>;
   /** people made for texts alone */
   created: number;
+}
+
+/** POST /outreach/split: sorts the people of a mass outreach batch into groups by the student's own words. */
+export interface OutreachSplitRequest {
+  /** `message`: the whole /email or /linkedin message, which may name groups and what each gets; `split`: how to split everyone; `group`: one new group, who belongs in it */
+  use: 'message' | 'split' | 'group';
+  /** the student's words, at most 600 characters */
+  words: string;
+  /** at most 60 */
+  people: OutreachSplitPerson[];
+}
+export interface OutreachSplitPerson {
+  id: string;
+  name: string;
+  title?: string;
+  company?: string;
+  school?: string;
+  headline?: string;
+  connected?: boolean;
+}
+export interface OutreachSplitResponse {
+  /** none when the words name no groups; `say` only when the student said what that group gets */
+  groups: { name: string; say?: string; personIds: string[] }[];
+  /** people the facts could not place; they are in no group above */
+  unsure: string[];
 }

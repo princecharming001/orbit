@@ -115,6 +115,8 @@ async function connect(ctx: Ctx): Promise<Response> {
       recommendationId,
       personId,
       ...(keep ? { keep } : {}),
+      // past the safe number of requests, chosen on this press
+      ...(b.pastSafe === true ? { pastSafe: true } : {}),
     }),
   );
 }

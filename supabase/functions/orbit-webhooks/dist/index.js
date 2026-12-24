@@ -5511,6 +5511,7 @@ function messageHash(m) {
   }
   return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
 }
+var PAST_SAFE_FRESH_MS = 15 * 6e4;
 
 // packages/core/src/text/schoolGroups.ts
 var SCHOOL_GROUPS = [
