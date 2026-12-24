@@ -325,7 +325,9 @@ export function CompactResults({
     return () => watch?.disconnect();
   }, []);
   const under = width !== undefined && width < UNDER;
-  const checks = !under && criteria.length > 0 ? Math.min(criteria.length, CHECKS_SHOWN + 1) * 24 : 0;
+  // never narrower than its heading, which one check alone would be
+  const checks =
+    !under && criteria.length > 0 ? Math.max(40, Math.min(criteria.length, CHECKS_SHOWN + 1) * 24) : 0;
   // box, person, way in, the small answers, closeness, button
   const columns = [
     '20px',
