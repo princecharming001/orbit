@@ -227,13 +227,26 @@ describe('the morning brief on screen', () => {
       externalMessageId: id,
       direction,
       fromEmail: direction === 'inbound' ? 'sam@example.com' : 'me@example.com',
-      toEmails: [],
+      toEmails: direction === 'inbound' ? ['me@example.com'] : ['sam@example.com'],
       ccEmails: [],
       fromPersonId: direction === 'inbound' ? p.id : undefined,
       sentAt: at(h),
       bodyText: body,
       headers: {},
       isAutomated: false,
+    });
+    await db.threads.put({
+      id: 't-reply',
+      userId: b.user.id,
+      externalThreadId: 't-reply',
+      messageCount: 2,
+      participantEmails: ['sam@example.com'],
+      participantPersonIds: [p.id],
+      category: 'networking',
+      categoryConfidence: 1,
+      isNetworking: true,
+      classifiedAt: at(5),
+      classifiedBy: 'heuristic',
     });
     await db.messages.bulkPut([
       msg('m-out', 'outbound', 30, 'Would love to hear how you got into product.'),
@@ -265,6 +278,25 @@ describe('the morning brief on screen', () => {
         'the answer Orbit writes',
       );
       expect(row.dataset.phase).toBe('ready');
+
+      // the messages before it are one tap away, and fold back
+      const all = () => q(dialog, 'thread-context-toggle');
+      expect(q(row, 'morning-reply-theirs')?.textContent).toContain('Would love to hear');
+      expect(all()?.getAttribute('aria-expanded')).toBe('false');
+      await click(all()!);
+      expect(all()).toBeNull();
+      await click(q(dialog, 'thread-context-collapse')!);
+      expect(all()).not.toBeNull();
+
+      // done with them: the card becomes one line, they are hidden and off the list, and Undo brings the card back
+      await click(q(dialog, 'morning-reply-menu')!);
+      await click(q(dialog, 'morning-reply-selling')!);
+      await until(() => q(dialog, 'morning-reply')?.dataset.phase === 'dropped', 'the card to go');
+      expect((await db.people.get(p.id))?.hiddenAt).toBeTruthy();
+      expect(await unansweredReplies(b.user.id, new Date())).toEqual([]);
+      await click(q(dialog, 'morning-reply-undo')!);
+      await until(() => q(dialog, 'morning-reply')?.dataset.phase === 'ready', 'the card to come back');
+      expect((await db.people.get(p.id))?.hiddenAt).toBeUndefined();
     } finally {
       unmount();
       vi.useRealTimers();

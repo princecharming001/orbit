@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, MessagesSquare } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type ConversationItem, conversationWith, textInstead } from '../engine/conversation';
 import { cx, relDate } from '../ui';
@@ -40,15 +40,29 @@ export function ThreadContext({
   personId,
   firstName,
   className,
+  undated,
+  clamp,
+  fallback = null,
 }: {
   userId: string;
   personId: string;
   firstName: string;
   className?: string;
+  /** the card around it already says when the last message came */
+  undated?: boolean;
+  /** a long last message is cut to a few lines until the conversation is opened */
+  clamp?: boolean;
+  /** what stands there while the messages are read, or when there are none */
+  fallback?: ReactNode;
 }) {
   const items = useLiveQuery(() => conversationWith(userId, personId), [userId, personId]);
   const [open, setOpen] = useState(false);
-  if (!items?.length) return null;
+  const list = useRef<HTMLOListElement>(null);
+  // what came just before the last message is what matters: the list opens at its end
+  useLayoutEffect(() => {
+    if (open && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [open]);
+  if (!items?.length) return fallback;
   const sorted = [...items].sort((a, b) => a.at.localeCompare(b.at));
   const last = sorted[sorted.length - 1]!;
   const earlier = sorted.slice(-SHOWN, -1);
@@ -63,7 +77,11 @@ export function ThreadContext({
       )}
     >
       {/* never an empty bubble: an email Orbit has no words of shows its subject */}
-      {preview(m.text) || textInstead(m)}
+      {clamp && more && !open && m === last ? (
+        <span className="line-clamp-4">{preview(m.text) || textInstead(m)}</span>
+      ) : (
+        preview(m.text) || textInstead(m)
+      )}
     </span>
   );
   return (
@@ -93,6 +111,7 @@ export function ThreadContext({
             </button>
           </div>
           <ol
+            ref={list}
             className="max-h-[260px] overflow-y-auto scroll-thin space-y-0.5 pb-1.5"
             data-testid="thread-context-all"
           >
@@ -112,7 +131,7 @@ export function ThreadContext({
         className={cx('flex flex-col', last.out ? 'items-end' : 'items-start')}
         data-testid="thread-context-last"
       >
-        <span className="mb-0.5 px-1 text-[11px] text-ink-3">{day(last.at)}</span>
+        {!undated && <span className="mb-0.5 px-1 text-[11px] text-ink-3">{day(last.at)}</span>}
         {more && !open ? (
           <button
             type="button"

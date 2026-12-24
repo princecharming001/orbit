@@ -8968,7 +8968,9 @@ var TAKEN_FIELDS = [
   "photo_url",
   "linkedin_url",
   "linkedin_slug",
-  "linkedin_member_id"
+  "linkedin_member_id",
+  // the student's "I've talked to them" (plan 48)
+  "contact_mark"
 ];
 var KEPT_FIELDS = [...TAKEN_FIELDS, "sources", "first_seen_at", "last_interaction_at"];
 var pick = (row, keys) => Object.fromEntries(keys.map((k) => [k, row[k] ?? null]));
@@ -9372,6 +9374,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
          photo_url = coalesce(s.photo_url, l.photo_url), linkedin_url = coalesce(s.linkedin_url, l.linkedin_url),
          linkedin_slug = coalesce(s.linkedin_slug, l.linkedin_slug),
          linkedin_member_id = coalesce(s.linkedin_member_id, l.linkedin_member_id),
+         contact_mark = coalesce(s.contact_mark, l.contact_mark),
          sources = array(select distinct x from unnest(s.sources || l.sources) x),
          first_seen_at = least(s.first_seen_at, l.first_seen_at),
          last_interaction_at = greatest(s.last_interaction_at, l.last_interaction_at),
