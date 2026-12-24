@@ -61,28 +61,50 @@ export async function loadCadence(
   now: Date,
   src: SourcesInUse = NO_SOURCES,
 ): Promise<CadenceState> {
-  const [u] = await db.sql<{ timezone: string; settings: Record<string, unknown> }>`
-    select timezone, settings from orbit.users where id = ${userId}::uuid`;
+  // none of these needs another's answer: they are asked for together
+  const [[u], chatRows, goalRows, draftRows, msgRows, unsynced, awaiting] = await Promise.all([
+    db.sql<{ timezone: string; settings: Record<string, unknown> }>`
+      select timezone, settings from orbit.users where id = ${userId}::uuid`,
+    db.sql<Record<string, unknown>>`
+      select * from orbit.chats where user_id = ${userId}::uuid and archived_at is null`,
+    db.sql<Record<string, unknown>>`
+      select * from orbit.goals where user_id = ${userId}::uuid and deleted_at is null`,
+    db.sql<{
+      id: string;
+      person_id: string;
+      chat_id: string | null;
+      kind: string;
+      status: string;
+      send_at: Date | null;
+      created_at: Date;
+    }>`
+      select id, person_id, chat_id, kind, status, send_at, created_at from orbit.drafts
+       where user_id = ${userId}::uuid
+         and (status in ('draft', 'approved', 'scheduled', 'sending') or created_at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz)`,
+    db.sql<{
+      direction: 'in' | 'out';
+      sent_at: Date;
+      provider: string;
+      from_person_id: string | null;
+      to_person_ids: string[];
+    }>`
+      select direction, sent_at, provider, from_person_id, to_person_ids from orbit.messages
+       where user_id = ${userId}::uuid and not is_automated and provider <> all(${src.excluded.providers}::text[])
+         and sent_at > ${new Date(now.getTime() - 365 * DAY)}::timestamptz`,
+    // sends sync has not seen yet still count toward the unanswered limit
+    db.sql<{ person_id: string; sent_at: Date; channel: string }>`
+      select d.person_id, d.sent_at, d.channel from orbit.drafts d
+       where d.user_id = ${userId}::uuid and d.status = 'sent' and d.sent_at is not null and d.kind <> 'forwardable_blurb'
+         and not exists (select 1 from orbit.messages m where m.user_id = d.user_id and m.external_id = d.provider_message_id)`,
+    // people whose reply asked the student something that is still unanswered (plan 29 §B2.3): no bump meanwhile
+    db.sql<{ person_id: string }>`
+      select distinct person_id from orbit.suggestions
+       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`,
+  ]);
   const tz = validZone(u?.timezone) ?? 'America/New_York';
   const settings = u?.settings ?? {};
-  const chatRows = await db.sql<Record<string, unknown>>`
-    select * from orbit.chats where user_id = ${userId}::uuid and archived_at is null`;
   const chats = chatRows.map((r) => chatFromRow(isoRow(r) as unknown as Row.Chats));
-  const goalRows = await db.sql<Record<string, unknown>>`
-    select * from orbit.goals where user_id = ${userId}::uuid and deleted_at is null`;
   const goals = goalRows.map(goalFrom);
-  const draftRows = await db.sql<{
-    id: string;
-    person_id: string;
-    chat_id: string | null;
-    kind: string;
-    status: string;
-    send_at: Date | null;
-    created_at: Date;
-  }>`
-    select id, person_id, chat_id, kind, status, send_at, created_at from orbit.drafts
-     where user_id = ${userId}::uuid
-       and (status in ('draft', 'approved', 'scheduled', 'sending') or created_at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz)`;
   const drafts: CadenceDraft[] = draftRows.map((d) => ({
     id: d.id,
     personId: d.person_id,
@@ -92,16 +114,6 @@ export async function loadCadence(
     sendAt: iso(d.send_at) ?? undefined,
     createdAt: iso(d.created_at)!,
   }));
-  const msgRows = await db.sql<{
-    direction: 'in' | 'out';
-    sent_at: Date;
-    provider: string;
-    from_person_id: string | null;
-    to_person_ids: string[];
-  }>`
-    select direction, sent_at, provider, from_person_id, to_person_ids from orbit.messages
-     where user_id = ${userId}::uuid and not is_automated and provider <> all(${src.excluded.providers}::text[])
-       and sent_at > ${new Date(now.getTime() - 365 * DAY)}::timestamptz`;
   const messages: CadenceMessage[] = [];
   for (const m of msgRows) {
     const channel = m.provider === 'linkedin' ? ('linkedin' as const) : ('email' as const);
@@ -111,11 +123,6 @@ export async function loadCadence(
     } else
       for (const p of m.to_person_ids ?? []) messages.push({ personId: p, direction: 'out', at, channel });
   }
-  // sends sync has not seen yet still count toward the unanswered limit
-  const unsynced = await db.sql<{ person_id: string; sent_at: Date; channel: string }>`
-    select d.person_id, d.sent_at, d.channel from orbit.drafts d
-     where d.user_id = ${userId}::uuid and d.status = 'sent' and d.sent_at is not null and d.kind <> 'forwardable_blurb'
-       and not exists (select 1 from orbit.messages m where m.user_id = d.user_id and m.external_id = d.provider_message_id)`;
   for (const d of unsynced)
     messages.push({
       personId: d.person_id,
@@ -181,10 +188,6 @@ export async function loadCadence(
   const nurtured = draftRows
     .filter((d) => d.kind === 'nurture' || d.kind === 'reengage')
     .map((d) => iso(d.created_at)!);
-  // people whose reply asked the student something that is still unanswered (plan 29 §B2.3): no bump meanwhile
-  const awaiting = await db.sql<{ person_id: string }>`
-    select distinct person_id from orbit.suggestions
-     where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`;
   const maxBumps = num(settings.max_bumps, 2);
   const quiet = typeof settings.quiet_until === 'string' ? settings.quiet_until : undefined;
   return {

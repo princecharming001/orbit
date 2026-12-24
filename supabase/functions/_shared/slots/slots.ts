@@ -294,33 +294,30 @@ export async function bookSlot(
   if (start.getTime() <= s.now().getTime()) throw new HttpError(409, 'slot_past', 'that time has passed');
   const end = new Date(start.getTime() + SLOT_MINUTES * 60_000);
   // booked already (the funnel and a tap can meet here): the event that exists is the answer, never a second invite
-  const [had] = await s.db.sql<{ external_id: string }>`
-    select external_id from orbit.calendar_events
-     where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
-       and ${d.person_id}::uuid = any(attendee_person_ids) and coalesce(status, 'confirmed') <> 'cancelled'
-     limit 1`;
+  const [[had], [acct], [p], [u]] = await Promise.all([
+    s.db.sql<{ external_id: string }>`
+      select external_id from orbit.calendar_events
+       where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
+         and attendee_person_ids @> array[${d.person_id}]::uuid[] and coalesce(status, 'confirmed') <> 'cancelled'
+       limit 1`,
+    s.db.sql<{ scopes: string[]; status: string }>`
+      select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+       order by is_primary desc, created_at, id limit 1`,
+    s.db.sql<{ display_name: string; first_name: string | null; primary_email: string | null }>`
+      select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`,
+    s.db.sql<{
+      first_name: string | null;
+      full_name: string | null;
+      timezone: string;
+      meeting_link: string | null;
+    }>`
+      select first_name, full_name, timezone, settings->>'meeting_link' as meeting_link
+        from orbit.users where id = ${userId}::uuid`,
+  ]);
   if (had) return { eventId: had.external_id };
-
-  const [acct] = await s.db.sql<{ scopes: string[]; status: string }>`
-    select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
-     order by is_primary desc, created_at, id limit 1`;
   if (!acct?.scopes.some((x) => x.endsWith('calendar.events')))
     return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
 
-  const [p] = await s.db.sql<{
-    display_name: string;
-    first_name: string | null;
-    primary_email: string | null;
-  }>`
-    select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`;
-  const [u] = await s.db.sql<{
-    first_name: string | null;
-    full_name: string | null;
-    timezone: string;
-    meeting_link: string | null;
-  }>`
-    select first_name, full_name, timezone, settings->>'meeting_link' as meeting_link
-      from orbit.users where id = ${userId}::uuid`;
   if (!p?.primary_email) throw new HttpError(409, 'no_email', 'this person has no email address to invite');
   const tz = validZone(u?.timezone) ?? 'America/New_York';
   const mine = u?.first_name ?? u?.full_name?.split(/\s+/)[0] ?? 'Me';
@@ -362,19 +359,20 @@ export async function bookSlot(
     throw new HttpError(502, 'upstream', `calendar ${r.status}`);
   const eventId = r.json.id;
   const meetingUrl = link.kind === 'zoom' ? link.url : link.kind === 'meet' ? hangoutUrl(r.json) : undefined;
+  // kept, logged and counted in one statement: the sent message whose time was picked ends in a call, and the weekly
+  // review counts it (plan 29 §B2.5)
   await s.db.sql`
+    with logged as (
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, ${opts.actor ?? 'user'}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start) }}::jsonb)),
+    booked as (
+      update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent')
     insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees,
                                        attendee_person_ids, attendee_count, is_one_on_one, chat_id, conference_url)
     values (${userId}::uuid, ${eventId}, ${title}, ${start}::timestamptz, ${end}::timestamptz, 'confirmed',
             ${JSON.stringify([{ email: p.primary_email }])}::jsonb, ${[d.person_id]}::uuid[], 2, true,
             ${d.chat_id}::uuid, ${meetingUrl ?? null})
     on conflict (user_id, external_id) do nothing`;
-  await s.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, ${opts.actor ?? 'user'}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start) }}::jsonb)`;
-  // the sent message whose time was picked ends in a call: the weekly review counts it (plan 29 §B2.5)
-  await s.db.sql`
-    update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent'`;
   if (d.chat_id) await moveChat(s.db, userId, d.chat_id, 'scheduled', 'call booked', s.now());
   return meetingUrl ? { eventId, meetingUrl } : { eventId };
 }
