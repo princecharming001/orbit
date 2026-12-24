@@ -3,7 +3,5 @@
  * looks for news every few seconds for a while instead of at its usual pace. Nothing here waits for it.
  */
 export function newsSoon(): void {
-  void import('./serverSync')
-    .then((sync) => (sync as { expectNews?: () => unknown }).expectNews?.())
-    .catch(() => undefined);
+  void import('./serverSync').then((sync) => sync.expectNews()).catch(() => undefined);
 }

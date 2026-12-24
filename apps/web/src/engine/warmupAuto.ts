@@ -38,7 +38,7 @@ import {
 } from '@orbit/core';
 import { notify } from '../db/repo';
 import { db } from '../db/schema';
-import { callBehind } from '../integrations/behind';
+import { callBehind, STILL_WORKING } from '../integrations/behind';
 import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isAccountMode, isServerUser, isSignedIn } from '../integrations/orbitApi';
 import {
@@ -441,7 +441,7 @@ export async function goAutoWarmUp(
     ? !r.value.ok && (r.value.reason === 'busy' || r.value.reason === 'unknown_person')
     : r.reason === 'network' ||
       r.reason === 'rate_limited' ||
-      (r.reason === 'error' && (r.status ?? 500) >= 500);
+      (r.reason === 'error' && r.code !== STILL_WORKING && (r.status ?? 500) >= 500);
   if (again) {
     if (GO_RETRY.ms) await new Promise((ok) => setTimeout(ok, GO_RETRY.ms));
     r = await ask();
