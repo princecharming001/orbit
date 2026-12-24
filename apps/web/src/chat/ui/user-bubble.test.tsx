@@ -49,3 +49,32 @@ describe('a long message from the student (CA-12)', () => {
     expect(bubble().textContent).not.toContain('THE END');
   });
 });
+
+describe('a message that ran a command', () => {
+  const name = () => bubble().querySelector<HTMLElement>('span');
+
+  it('shows the name in the command look, and says the same words', async () => {
+    await mount('/email 20 seed investors\nin fintech');
+    expect(bubble().textContent).toBe('/email 20 seed investors\nin fintech');
+    expect(name()?.textContent).toBe('/email');
+    expect(name()?.className).toBe('font-semibold text-accent');
+  });
+
+  it('a long one keeps the look and its Show more', async () => {
+    const text = `/linkedin ${'alumni at climate startups '.repeat(40)}THE END`;
+    await mount(text);
+    expect(name()?.textContent).toBe('/linkedin');
+    expect(bubble().textContent).toContain('/linkedin alumni at climate startups');
+    await act(async () => more()!.click());
+    expect(bubble().textContent).toBe(`${text}Show less`);
+  });
+
+  it.each(['/etc/hosts', '/emails to send', 'use /email for this'])(
+    'any other text is plain: %s',
+    async (text) => {
+      await mount(text);
+      expect(bubble().textContent).toBe(text);
+      expect(name()).toBeNull();
+    },
+  );
+});
