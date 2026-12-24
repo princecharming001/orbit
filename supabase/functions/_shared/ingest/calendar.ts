@@ -11,7 +11,7 @@ import type { CalendarApiEvent } from '../calendar.ts';
 import type { Db } from '../db.ts';
 import type { Queue } from '../queue.ts';
 import { type Incoming, resolvePeople } from './people.ts';
-import { loadSelf } from './util.ts';
+import { loadSelf, rowsJson, STORE_AT_ONCE } from './util.ts';
 
 export const MEETING_MAX = 8;
 
@@ -87,6 +87,7 @@ export async function ingestEvents(
   const personOf = (email: string) => created.byKey.get(email) ?? known.byKey.get(email);
 
   const touched = new Set<string>();
+  const rows = new Map<string, { startAt: string; pids: string[]; row: Record<string, unknown> }>();
   for (const e of live) {
     const attendees = (e.attendees ?? [])
       .filter((a) => !a.resource && a.email)
@@ -106,14 +107,40 @@ export async function ingestEvents(
       ),
     ];
     const status = e.status === 'tentative' ? 'tentative' : 'confirmed';
-    const [row] = await db.sql<{ id: string }>`
+    // the same event twice in one page: the later one stands
+    rows.set(e.id, {
+      startAt: e.startAt,
+      pids,
+      row: {
+        external_id: e.id,
+        title: e.summary ?? null,
+        description: e.description ?? null,
+        start_at: e.startAt,
+        end_at: e.endAt,
+        status,
+        organizer_email: e.organizer?.email ? normalizeEmail(e.organizer.email) : null,
+        attendees,
+        attendee_person_ids: pids,
+        attendee_count: attendees.length,
+        conference_url: conference(e),
+        is_one_on_one: going.length === 2 && going.some((a) => a.self),
+      },
+    });
+  }
+  const all = [...rows.values()];
+  const stored = new Set<string>();
+  for (let i = 0; i < all.length; i += STORE_AT_ONCE)
+    for (const r of await db.sql<{ external_id: string }>`
       insert into orbit.calendar_events (user_id, external_id, title, description, start_at, end_at, status,
                                          organizer_email, attendees, attendee_person_ids, attendee_count,
                                          conference_url, is_one_on_one, account_id)
-      values (${userId}::uuid, ${e.id}, ${e.summary ?? null}, ${e.description ?? null}, ${e.startAt}::timestamptz,
-              ${e.endAt}::timestamptz, ${status}, ${e.organizer?.email ? normalizeEmail(e.organizer.email) : null},
-              ${JSON.stringify(attendees)}::jsonb, ${pids}::uuid[], ${attendees.length}::int, ${conference(e)},
-              ${going.length === 2 && going.some((a) => a.self)}, ${d.accountId ?? null}::uuid)
+      select ${userId}::uuid, r.external_id, r.title, r.description, r.start_at, r.end_at, r.status, r.organizer_email,
+             r.attendees, r.attendee_person_ids, r.attendee_count, r.conference_url, r.is_one_on_one,
+             ${d.accountId ?? null}::uuid
+        from jsonb_to_recordset(${rowsJson(all.slice(i, i + STORE_AT_ONCE).map((x) => x.row))}::jsonb)
+          as r(external_id text, title text, description text, start_at timestamptz, end_at timestamptz, status text,
+               organizer_email text, attendees jsonb, attendee_person_ids uuid[], attendee_count int,
+               conference_url text, is_one_on_one boolean)
       on conflict (user_id, external_id) do update set
         title = excluded.title, description = excluded.description, start_at = excluded.start_at,
         end_at = excluded.end_at, status = excluded.status, organizer_email = excluded.organizer_email,
@@ -126,16 +153,24 @@ export async function ingestEvents(
         is distinct from
             (excluded.title, excluded.description, excluded.start_at, excluded.end_at, excluded.status,
              excluded.attendees, excluded.attendee_person_ids, excluded.conference_url)
-      returning id`;
-    if (!row) continue;
-    out.stored++;
-    for (const p of pids) touched.add(p);
-    if (pids.length)
+      returning external_id`)
+      stored.add(r.external_id);
+  out.stored += stored.size;
+  for (const id of stored) for (const p of rows.get(id)!.pids) touched.add(p);
+  // an introduction the student asked for that led to one of these meetings; few have one open
+  const waiting = touched.size
+    ? await db.sql<{ id: string }>`
+        select target_person_id as id from orbit.intro_requests
+         where user_id = ${userId}::uuid and target_person_id = any(${[...touched]}::uuid[])
+           and status in ('asked', 'agreed', 'intro_made')`
+    : [];
+  const open = new Set(waiting.map((w) => w.id));
+  for (const [id, { startAt, pids }] of rows)
+    if (stored.has(id) && pids.some((p) => open.has(p)))
       await db.sql`
-        update orbit.intro_requests set status = 'meeting', outcome_at = ${e.startAt}::timestamptz
+        update orbit.intro_requests set status = 'meeting', outcome_at = ${startAt}::timestamptz
          where user_id = ${userId}::uuid and target_person_id = any(${pids}::uuid[])
-           and status in ('asked', 'agreed', 'intro_made') and asked_at <= ${e.startAt}::timestamptz`;
-  }
+           and status in ('asked', 'agreed', 'intro_made') and asked_at <= ${startAt}::timestamptz`;
   if (touched.size)
     await d.queue.enqueue({
       kind: 'score.person',

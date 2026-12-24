@@ -20,7 +20,7 @@ import { readyAfterAccept } from '../sending/requests.ts';
 import { keepChatTimesQuietly } from './chatTimes.ts';
 import { recountThread } from './gmail.ts';
 import { type Incoming, resolvePeople, upsertOrganization } from './people.ts';
-import type { SelfInfo } from './util.ts';
+import { rowsJson, type SelfInfo } from './util.ts';
 
 export const CHAT_MAX_ATTENDEES = 3;
 
@@ -307,18 +307,35 @@ export async function storeChat(
     returning id`;
   const threadId = thread!.id;
   const out: StoredChat = { threadId, inbound: [], inserted: 0, personIds: otherIds };
-  for (const { m, text, sentAt, own, from } of fresh) {
-    const to = own ? otherIds : [];
-    const [row] = await db.sql<{ id: string }>`
-      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
-                                  sent_at, snippet, body_text)
-      values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${m.id}, ${own ? 'out' : 'in'}, ${from}::uuid,
-              ${to}::uuid[], ${sentAt}::timestamptz, ${text.slice(0, 200)}, ${text})
-      on conflict (user_id, provider, external_id) do nothing
-      returning id`;
-    if (!row) continue;
+  const stored = new Map(
+    fresh.length
+      ? (
+          await db.sql<{ id: string; external_id: string }>`
+            insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id,
+                                        to_person_ids, sent_at, snippet, body_text)
+            select ${userId}::uuid, ${threadId}::uuid, 'linkedin', r.id, case when r.own then 'out' else 'in' end,
+                   r.from_id, case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end, r.at, r.snippet, r.body
+              from jsonb_to_recordset(${rowsJson(
+                fresh.map(({ m, text, sentAt, own, from }) => ({
+                  id: m.id,
+                  own,
+                  from_id: from,
+                  at: sentAt,
+                  snippet: text.slice(0, 200),
+                  body: text,
+                })),
+              )}::jsonb) as r(id text, own boolean, from_id uuid, at timestamptz, snippet text, body text)
+            on conflict (user_id, provider, external_id) do nothing
+            returning id, external_id`
+        ).map((r) => [r.external_id, r.id])
+      : [],
+  );
+  for (const { m, sentAt, own } of fresh) {
+    const id = stored.get(m.id);
+    if (!id) continue;
+    stored.delete(m.id);
     out.inserted++;
-    if (!own) out.inbound.push({ id: row.id, externalId: m.id, sentAt });
+    if (!own) out.inbound.push({ id, externalId: m.id, sentAt });
   }
   await recountThread(db, threadId, self);
   // everyone in the chat is on the thread, written or not
@@ -386,6 +403,6 @@ export async function recordLinkedinSend(
     update orbit.threads set
       participant_person_ids = array(select distinct x from unnest(participant_person_ids || ${[sent.personId]}::uuid[]) x),
       participant_count = greatest(participant_count, 1)
-     where id = ${threadId}::uuid and not (${sent.personId}::uuid = any(participant_person_ids))`;
+     where id = ${threadId}::uuid and not (participant_person_ids @> array[${sent.personId}::uuid])`;
   return threadId;
 }

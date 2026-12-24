@@ -52,8 +52,8 @@ export async function markColdPitches(
              or exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id
                           and coalesce(c.data->>'source', 'detected') <> 'detected')) as warm,
            (exists (select 1 from orbit.calendar_events e
-                     where e.user_id = p.user_id and p.id = any(e.attendee_person_ids))
-             or exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))) as met,
+                     where e.user_id = p.user_id and e.attendee_person_ids @> array[p.id])
+             or exists (select 1 from orbit.notes n where n.user_id = p.user_id and n.person_ids @> array[p.id])) as met,
            (select min(i.created_at) from orbit.person_identities i
              where i.user_id = p.user_id and i.person_id = p.id and i.source = 'linkedin_relation') as connected_at
       from orbit.people p

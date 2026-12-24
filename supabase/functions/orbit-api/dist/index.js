@@ -26,7 +26,9 @@ function toParam(v) {
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text6, params) => {
-    const rows = await sql.unsafe(text6, params.map(toParam));
+    const rows = await sql.unsafe(text6, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -49,12 +51,89 @@ var pgTypes = {
     parse: (x) => JSON.parse(x)
   }
 };
+var PG_ARRAYS = {
+  1e3: (x) => x === "t",
+  // boolean
+  1005: Number,
+  // smallint
+  1007: Number,
+  // integer
+  1009: (x) => x,
+  // text
+  1015: (x) => x,
+  // varchar
+  1016: (x) => x,
+  // bigint, as postgres.js gives one
+  1021: Number,
+  // real
+  1022: Number,
+  // double precision
+  1182: (x) => new Date(x),
+  // date
+  1185: (x) => new Date(x),
+  // timestamptz
+  1231: (x) => x,
+  // numeric, as postgres.js gives one
+  2951: (x) => x,
+  // uuid
+  3807: (x) => JSON.parse(x)
+  // jsonb
+};
+function parseArray(text6, item) {
+  let i = 0;
+  const read2 = () => {
+    const out = [];
+    i++;
+    while (i < text6.length) {
+      const c = text6[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ",") i++;
+      else if (c === "{") out.push(read2());
+      else if (c === '"') {
+        let s = "";
+        for (i++; text6[i] !== '"'; i++) {
+          if (text6[i] === "\\") i++;
+          s += text6[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text6.length && text6[i] !== "," && text6[i] !== "}") i++;
+        const s = text6.slice(from, i);
+        out.push(s === "NULL" ? null : item(s));
+      }
+    }
+    return out;
+  };
+  i = Math.max(0, text6.indexOf("{"));
+  return text6.includes("{") ? read2() : [];
+}
+var arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x) => String(x),
+      parse: (x) => parseArray(x, item)
+    }
+  ])
+);
 function connectDb(url, max = 4) {
+  const pooled = new URL(url).port === "6543";
   const sql = postgres(url, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
+    // kept open between a student's clicks: a new connection costs TCP, TLS and the password
     // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
     idle_timeout: 240,
     connect_timeout: 10,
@@ -304,27 +383,56 @@ function sqlTargetTake(db2, limits = {}, opts = {}) {
 }
 
 // supabase/functions/_shared/secrets.ts
+var asks = /* @__PURE__ */ new WeakMap();
+function readSecret(db2, kind, name) {
+  return new Promise((done3) => {
+    const waiting = asks.get(db2);
+    if (waiting) {
+      waiting.push({ kind, name, done: done3 });
+      return;
+    }
+    const batch = [{ kind, name, done: done3 }];
+    asks.set(db2, batch);
+    queueMicrotask(async () => {
+      asks.delete(db2);
+      for (const k of ["vault", "provider"]) {
+        const mine = batch.filter((a) => a.kind === k);
+        if (!mine.length) continue;
+        void readNames(db2, k, [...new Set(mine.map((a) => a.name))]).then((got) => {
+          for (const a of mine) a.done(got.get(a.name));
+        });
+      }
+    });
+  });
+}
+async function readNames(db2, kind, names) {
+  const fn = kind === "vault" ? "orbit.secret" : "public.orbit_secret";
+  const read2 = async (some) => {
+    const rows = await db2.query(
+      `select n, ${fn}(n) as v from unnest($1::text[]) as n`,
+      [some]
+    );
+    return rows.flatMap((r) => r.v ? [[r.n, r.v]] : []);
+  };
+  try {
+    return new Map(await read2(names));
+  } catch {
+    if (names.length === 1) return /* @__PURE__ */ new Map();
+    const each = await Promise.all(names.map((n) => read2([n]).catch(() => [])));
+    return new Map(each.flat());
+  }
+}
 async function resolveSecret(env2, db2, envName, vaultName) {
   const fromEnv = env2(envName);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select orbit.secret(${vaultName}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "vault", vaultName);
 }
 async function providerSecret(env2, db2, name) {
   const fromEnv = env2(name);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select public.orbit_secret(${name}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "provider", name);
 }
 
 // supabase/functions/_shared/claude.ts
@@ -1132,8 +1240,8 @@ function googleTokenSource(cfg, deps2) {
       if (!accountId) primaryOf.delete(userId);
     },
     async accessToken(userId, accountId) {
-      const known = keyOf2(userId, accountId);
-      const hit = known ? cache4.get(known) : void 0;
+      const known2 = keyOf2(userId, accountId);
+      const hit = known2 ? cache4.get(known2) : void 0;
       if (hit && hit.until > clock()) return hit.token;
       const [acct] = accountId ? await deps2.db.sql`
             select id, token_secret_id, status from orbit.integration_accounts
@@ -7038,8 +7146,8 @@ var BIG_TECH_ORG = /\b(google|alphabet|meta|facebook|apple|amazon|aws|microsoft|
 function firmKindOf(person2, sector, userFunctions = []) {
   const t = person2.title ?? "";
   if (ACADEMIC_TITLE.test(t)) return "academic";
-  const known = sector === "tech" ? void 0 : financeFirmKind(person2.org);
-  if (known) return known;
+  const known2 = sector === "tech" ? void 0 : financeFirmKind(person2.org);
+  if (known2) return known2;
   if (/\b(quant\w*|trader|trading)\b/i.test(t)) return "trading";
   if (/\b(venture|general partner)\b/i.test(t) || /\bventure/i.test(person2.industry ?? "")) return "vc";
   if (sector === "finance") {
@@ -10862,8 +10970,8 @@ function schoolShort(school) {
   const t = (school ?? "").replace(/\s+/g, " ").trim();
   if (!t) return "";
   if (/\b(inc|llc|ltd|corp|corporation|gmbh|plc|co)\.?$/i.test(t)) return "";
-  const known = SCHOOL_SHORT[t.toLowerCase()];
-  if (known) return known;
+  const known2 = SCHOOL_SHORT[t.toLowerCase()];
+  if (known2) return known2;
   const iit = t.match(/^Indian Institute of (Technology|Management|Science),? ?(?:\(?([A-Z][\w ]*?)\)?)?$/);
   if (iit) return `II${iit[1][0]}${iit[2] ? ` ${iit[2].trim()}` : ""}`;
   const uc = t.match(/^(?:The )?University of California,? (?:at )?([A-Z][\w .'-]+)$/);
@@ -11829,14 +11937,14 @@ function validateComposed(msg, ctx) {
       detail: `grade ${grade}, want ${gradeMax} or lower`,
       blocking: false
     });
-  const asks2 = asksIn(body3);
+  const asks3 = asksIn(body3);
   const wantsNone = msg.kind === "reengage" && (msg.ask?.kind ?? "none") === "none";
   if (wantsNone) {
-    if (asks2.length) block4("several_asks", `a re-engage note asks nothing: ${asks2[0]}`);
+    if (asks3.length) block4("several_asks", `a re-engage note asks nothing: ${asks3[0]}`);
   } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === "reengage") {
-    if (!asks2.length) block4("no_ask", "no ask");
-    else if (asks2.length > 1) block4("several_asks", `${asks2.length} asks: ${asks2.join(" | ")}`);
-  } else if (asks2.length > 1) block4("several_asks", `${asks2.length} asks: ${asks2.join(" | ")}`);
+    if (!asks3.length) block4("no_ask", "no ask");
+    else if (asks3.length > 1) block4("several_asks", `${asks3.length} asks: ${asks3.join(" | ")}`);
+  } else if (asks3.length > 1) block4("several_asks", `${asks3.length} asks: ${asks3.join(" | ")}`);
   if (msg.channel === "gmail") {
     const subject = cleanSubject(msg.subject ?? "");
     if (!subject) {
@@ -14273,7 +14381,7 @@ var memorySchema = z2.object({
   )
 });
 var squash = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim();
-async function extractMemories(claude, userId, turns2, known = []) {
+async function extractMemories(claude, userId, turns2, known2 = []) {
   const userTurns = turns2.filter((t) => t.role === "user").slice(-2);
   if (!userTurns.length) return [];
   const lastUserIdx = turns2.lastIndexOf(userTurns[0]);
@@ -14281,13 +14389,13 @@ async function extractMemories(claude, userId, turns2, known = []) {
   const r = await claude.structured({
     task: "memory_extract",
     system: MEMORY_SYSTEM,
-    user: `<known>${known.slice(0, 20).join("\n")}</known><turns>${window.map((t) => `${t.role}: ${t.text.replace(/<\/?turns>/g, "")}`).join("\n")}</turns>`,
+    user: `<known>${known2.slice(0, 20).join("\n")}</known><turns>${window.map((t) => `${t.role}: ${t.text.replace(/<\/?turns>/g, "")}`).join("\n")}</turns>`,
     schema: memorySchema,
     userId
   });
   if (!r.ok) return [];
   const said = squash(userTurns.map((t) => t.text).join("\n"));
-  const knownSet = new Set(known.map(squash));
+  const knownSet = new Set(known2.map(squash));
   return r.data.memories.filter((m) => m.quote.trim() && said.includes(squash(m.quote))).filter((m) => !sensitiveCategory(`${m.text} ${m.quote}`)).filter((m) => !knownSet.has(squash(m.text))).map((m) => ({
     kind: m.kind,
     text: m.text.trim().slice(0, MEMORY_MAX_CHARS),
@@ -15319,9 +15427,9 @@ function checkComposed(out, req, ctx, research) {
     ctx
   );
   const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
-  const known = new Set(research.ids);
+  const known2 = new Set(research.ids);
   for (const h of out.hooks)
-    if (h.sourceId.trim() && !known.has(h.sourceId.trim()))
+    if (h.sourceId.trim() && !known2.has(h.sourceId.trim()))
       issues.push(`hook_source: ${h.sourceId} is not a source id in <research>`);
   return issues;
 }
@@ -16398,9 +16506,9 @@ function socialFollowWeight(followingA, followingB) {
   const base2 = 0.3;
   const selective = 300;
   const floor = 0.08;
-  const known = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
-  if (!known.length) return base2;
-  const busiest = Math.max(...known);
+  const known2 = [followingA, followingB].filter((n) => typeof n === "number" && n >= 0);
+  if (!known2.length) return base2;
+  const busiest = Math.max(...known2);
   if (busiest <= selective) return base2;
   return Math.max(floor, base2 * Math.sqrt(selective / busiest));
 }
@@ -17147,6 +17255,8 @@ function textDayFromRow(r) {
 }
 
 // supabase/functions/_shared/ingest/util.ts
+var utf8Bytes = new TextEncoder();
+var utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 async function loadAccount(db2, userId, provider, accountId) {
   const [a] = await db2.sql`
     select id, status, email, scopes, external_account_id, is_primary, sync_state
@@ -17283,7 +17393,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     for (const [table, column2] of MOVED_LISTS) {
       const rows = await tx.query(
         `select id, ($3::uuid = any(${column2})) as both from orbit.${table}
-          where user_id = $1::uuid and $2::uuid = any(${column2})`,
+          where user_id = $1::uuid and ${column2} @> array[$2::uuid]`,
         p2
       );
       moved(
@@ -17298,22 +17408,22 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
          cc_person_ids = ${dedupeArray("cc_person_ids")}
-       where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
+       where user_id = $1::uuid and (to_person_ids @> array[$2::uuid] or cc_person_ids @> array[$2::uuid])`,
       p2
     );
     await tx.query(
       `update orbit.threads set participant_person_ids = ${dedupeArray("participant_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
+        where user_id = $1::uuid and participant_person_ids @> array[$2::uuid]`,
       p2
     );
     await tx.query(
       `update orbit.calendar_events set attendee_person_ids = ${dedupeArray("attendee_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
+        where user_id = $1::uuid and attendee_person_ids @> array[$2::uuid]`,
       p2
     );
     await tx.query(
       `update orbit.notes set person_ids = ${dedupeArray("person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(person_ids)`,
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p2
     );
     for (const table of [
@@ -17526,25 +17636,30 @@ async function upsertTie(db2, userId, t, now) {
 }
 
 // supabase/functions/_shared/ingest/gmail.ts
-async function recountThread(db2, threadId, self) {
+var recountThread = (db2, threadId, self) => recountThreads(db2, [threadId], self);
+async function recountThreads(db2, threadIds, self) {
+  if (!threadIds.length) return;
   await db2.sql`
     update orbit.threads t set
       message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
       participant_person_ids = coalesce(s.pids, '{}'),
       participant_count = greatest(coalesce(s.pc, 0), cardinality(coalesce(s.pids, '{}')))
     from (
-      select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
-             (array_agg(m.direction order by m.sent_at desc))[1] as dir,
+      select i.id, c.*,
              (select array_agg(distinct x) from orbit.messages m2,
                      unnest(array[m2.from_person_id] || m2.to_person_ids || m2.cc_person_ids) x
-               where m2.thread_id = ${threadId}::uuid and x is not null and x <> ${self.selfId}::uuid) as pids,
+               where m2.thread_id = i.id and x is not null and x <> ${self.selfId}::uuid) as pids,
              (select count(distinct a)::int from orbit.messages m3,
                      unnest(array[m3.from_addr] || m3.to_addrs || m3.cc_addrs) a
-               where m3.thread_id = ${threadId}::uuid and a is not null
+               where m3.thread_id = i.id and a is not null
                  and not (a = any(${[...self.emails]}::text[]))) as pc
-        from orbit.messages m where m.thread_id = ${threadId}::uuid
+        from unnest(${threadIds}::uuid[]) i(id)
+       cross join lateral (
+         select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
+                (array_agg(m.direction order by m.sent_at desc))[1] as dir
+           from orbit.messages m where m.thread_id = i.id) c
     ) s
-    where t.id = ${threadId}::uuid`;
+    where t.id = s.id`;
 }
 
 // supabase/functions/_shared/ingest/linkedin.ts
@@ -17576,7 +17691,7 @@ async function recordLinkedinSend(db2, userId, self, sent) {
     update orbit.threads set
       participant_person_ids = array(select distinct x from unnest(participant_person_ids || ${[sent.personId]}::uuid[]) x),
       participant_count = greatest(participant_count, 1)
-     where id = ${threadId}::uuid and not (${sent.personId}::uuid = any(participant_person_ids))`;
+     where id = ${threadId}::uuid and not (participant_person_ids @> array[${sent.personId}::uuid])`;
   return threadId;
 }
 
@@ -18499,10 +18614,10 @@ async function quoteXCheck(db2, userId, targetRef, deps2) {
   if (circle.length && !held2[other]) {
     const viaTarget = sizes[other] <= limit ? xPrice("list", xListUnits(sizes[other])) : Number.POSITIVE_INFINITY;
     let viaCircle = 0;
-    const known = await db2.sql`
+    const known2 = await db2.sql`
       select account_id, following, followers from orbit.social_accounts
        where platform = 'x' and account_id = any(${circle}::text[])`;
-    const counts2 = new Map(known.map((k) => [k.account_id, k]));
+    const counts2 = new Map(known2.map((k) => [k.account_id, k]));
     for (const id of circle) {
       if (await heldXList(db2, id, list13, userId, now())) continue;
       const k = counts2.get(id);
@@ -18735,7 +18850,7 @@ async function removeSourceRows(db2, userId, source2) {
   const links = platform ? await count4(
     db2.sql`delete from orbit.social_links where user_id = ${userId}::uuid and platform = ${platform} returning id`
   ) : 0;
-  const asks2 = platform ? await count4(
+  const asks3 = platform ? await count4(
     db2.sql`delete from orbit.social_match_asks where user_id = ${userId}::uuid and platform = ${platform} returning id`
   ) : 0;
   const lookups = platform ? await count4(
@@ -18803,7 +18918,7 @@ async function removeSourceRows(db2, userId, source2) {
     follows,
     listReads,
     lookups,
-    asks: asks2,
+    asks: asks3,
     textDays,
     peopleDeleted: drop2.length,
     peopleKept: keep2.length,
@@ -19635,13 +19750,13 @@ function bridgeUse(w, uses) {
   return w;
 }
 function warmthOf(c, input) {
-  const { student, known, warm } = input;
+  const { student, known: known2, warm } = input;
   const text6 = candidateText(c);
   const name = c.firstName ?? c.name.split(/\s+/).find((w) => !/^(dr|prof|professor|mr|ms|mrs|mx)\.?$/i.test(w)) ?? c.name;
   const knows = (id) => !input.really || input.really.has(id);
   const free = (id) => (input.uses?.get(id) ?? 0) < MAX_BRIDGE_USES;
   const big = (o) => (input.connections?.get(orgBase(o))?.length ?? 0) >= BIG_EMPLOYER_PEOPLE;
-  if (known && (known.score ?? 0) >= KNOWN_SCORE && knows(known.personId))
+  if (known2 && (known2.score ?? 0) >= KNOWN_SCORE && knows(known2.personId))
     return { tier: 1, why: `You've talked with ${name} before` };
   const domains = new Set((input.domains ?? []).map((d) => d.toLowerCase()));
   const bigOrg = (o) => isSchoolOrg(o, student.school);
@@ -19672,7 +19787,7 @@ function warmthOf(c, input) {
   if (input.connections) {
     for (const o of theirOrgs) {
       const there = (input.connections.get(orgBase(o)) ?? []).find(
-        (w) => w.personId !== known?.personId && knows(w.personId) && free(w.personId) && orgNames(w.org).some((mine) => sameOrg(mine, o))
+        (w) => w.personId !== known2?.personId && knows(w.personId) && free(w.personId) && orgNames(w.org).some((mine) => sameOrg(mine, o))
       );
       if (!there) continue;
       const first = there.name.split(/\s+/)[0] ?? there.name;
@@ -19797,11 +19912,11 @@ function ownSiteDomain(c) {
   const orgs = [...c.org ? [c.org] : [], ...orgsOf(c)];
   return page2 && orgs.some((o) => domainNamesOrg(page2, o)) ? page2 : void 0;
 }
-function domainPattern(known, domain) {
+function domainPattern(known2, domain) {
   const counts2 = /* @__PURE__ */ new Map();
   let people = 0;
   let ids = 0;
-  for (const k of known) {
+  for (const k of known2) {
     const [local, d] = k.email.toLowerCase().split("@");
     if (!local || d !== domain || ROLE_LOCAL.test(local) || ROLE_NAME2.test(k.name)) continue;
     const n = nameParts(k.name);
@@ -19880,13 +19995,13 @@ async function fillEmails(cands, opts) {
       c.emailConfidence = g.status === "verified" ? "verified" : "guess";
     });
   }
-  const known = [
+  const known2 = [
     ...opts.known,
     ...cands.filter((c) => c.email && isEvidence(c.emailConfidence)).map((c) => ({ name: c.name, email: c.email }))
   ];
   const patterns2 = /* @__PURE__ */ new Map();
   const patternAt = (d) => {
-    if (!patterns2.has(d)) patterns2.set(d, domainPattern(known, d));
+    if (!patterns2.has(d)) patterns2.set(d, domainPattern(known2, d));
     return patterns2.get(d);
   };
   let verifies = 0;
@@ -20060,12 +20175,12 @@ async function fromHunter(d, c, slug, n, domain, t) {
     t.failed = true;
     return void 0;
   };
-  const asks2 = [];
-  if (slug) asks2.push({ by: "handle", params: { linkedin_handle: slug } });
-  if (n && domain) asks2.push({ by: "name", params: { first_name: n.f, last_name: n.l, domain } });
+  const asks3 = [];
+  if (slug) asks3.push({ by: "handle", params: { linkedin_handle: slug } });
+  if (n && domain) asks3.push({ by: "name", params: { first_name: n.f, last_name: n.l, domain } });
   const company = !domain ? orgsOf(c)[0] : void 0;
-  if (n && company) asks2.push({ by: "name", params: { first_name: n.f, last_name: n.l, company } });
-  for (const ask3 of asks2) {
+  if (n && company) asks3.push({ by: "name", params: { first_name: n.f, last_name: n.l, company } });
+  for (const ask3 of asks3) {
     const slot2 = await take(d, "hunter", "find", 1);
     if (!slot2) return fail2();
     const r = await d.hunter.findEmail(ask3.params);
@@ -20264,15 +20379,15 @@ async function domainsFor(db2, userId, c) {
          where website is not null and not coalesce(ambiguous_name, false) and key = any(${keys}::text[])
          order by (source = 'linkedin') desc limit 3`
     ]);
-    const known = new Set(facts.map((f2) => siteDomain(f2.website)).filter((d) => !!d));
+    const known2 = new Set(facts.map((f2) => siteDomain(f2.website)).filter((d) => !!d));
     const tally = /* @__PURE__ */ new Map();
     for (const r of rows) {
       const d = workDomain(r.email);
       if (d) tally.set(d, (tally.get(d) ?? 0) + 1);
     }
     for (const [d, count4] of [...tally].sort((a, b) => b[1] - a[1]))
-      if (orgs.some((o) => isCompanyDomain(d, o, { count: count4, facts: known }))) add4(d);
-    for (const d of known) add4(d);
+      if (orgs.some((o) => isCompanyDomain(d, o, { count: count4, facts: known2 }))) add4(d);
+    for (const d of known2) add4(d);
   }
   add4(own2);
   return out.slice(0, 4);
@@ -20310,9 +20425,9 @@ async function findEmailFor(s, userId, c, opts = {}) {
   const domains = opts.domains ?? await domainsFor(s.db, userId, c);
   const n = c.lastNameObfuscated ? void 0 : nameParts(c.name, c.firstName, c.lastName);
   if (n) {
-    const known = await knownAt(s.db, userId, domains);
+    const known2 = await knownAt(s.db, userId, domains);
     for (const d of domains) {
-      const p2 = domainPattern(known, d);
+      const p2 = domainPattern(known2, d);
       const built = p2 ? `${PATTERNS[p2.pattern](n.f, n.l)}@${d}` : void 0;
       if (p2 && built && built !== avoid) return { email: built, confidence: p2.sure ? "pattern" : "guess" };
       if (isUniversity(d)) continue;
@@ -22570,8 +22685,8 @@ var SignupsClosed = class extends Error {
 };
 async function upsertGoogleUser(db2, g) {
   if (!await actionOn(db2, "signups")) {
-    const [known] = await db2.sql`select id from orbit.users where google_sub = ${g.sub}`;
-    if (!known) throw new SignupsClosed();
+    const [known2] = await db2.sql`select id from orbit.users where google_sub = ${g.sub}`;
+    if (!known2) throw new SignupsClosed();
   }
   const name = parseName(g.name ?? [g.givenName, g.familyName].filter(Boolean).join(" "));
   const first = g.givenName ?? (name.first || null);
@@ -23821,8 +23936,8 @@ function commentProblems(text6, o = {}) {
     out.push("promises a message the post did not ask for");
   return out;
 }
-function invented(comment2, known) {
-  const k = known.toLowerCase();
+function invented(comment2, known2) {
+  const k = known2.toLowerCase();
   const found = comment2.match(
     /\b(?:19|20)\d{2}\b|\b\d+(?:\.\d+)?\s?%|\bgpa\s*(?:of\s*)?\d(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:k|m|years?|months?|projects?|interns?hips?|users|stars)\b/gi
   ) ?? [];
@@ -26275,7 +26390,7 @@ async function spendCensus(db2, accountId, now, share = CENSUS_SHARE) {
 async function filePage(db2, userId, people, now) {
   if (!people.length) return 0;
   const ids = people.map((p2) => p2.memberId);
-  const known = await db2.sql`
+  const known2 = await db2.sql`
     select p.id, p.linkedin_member_id as member from orbit.people p
      where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
        and p.linkedin_member_id = any(${ids}::text[])
@@ -26284,7 +26399,7 @@ async function filePage(db2, userId, people, now) {
       join orbit.people p on p.id = i.person_id and p.deleted_at is null and p.merged_into is null
      where i.user_id = ${userId}::uuid and i.kind = 'linkedin_member' and i.value_norm = any(${ids}::text[])`;
   const byMember = /* @__PURE__ */ new Map();
-  for (const k of known) if (!byMember.has(k.member)) byMember.set(k.member, k.id);
+  for (const k of known2) if (!byMember.has(k.member)) byMember.set(k.member, k.id);
   const rows = [];
   const places2 = [];
   for (const p2 of people) {
@@ -30374,25 +30489,25 @@ async function rank(ctx, cands, batchId) {
   const reachTop = new Set(byFit.slice(0, REACH_TOP).map((c) => c.key));
   if (deps2.fillEmails) await deps2.fillEmails(byFit.slice(0, 60)).catch(() => void 0);
   const looked = await mapLimit(byFit, LOOKUP_CONCURRENCY, async (c) => {
-    const [p2, resp, known] = await Promise.all([
+    const [p2, resp, known2] = await Promise.all([
       reachTop.has(c.key) ? deps2.reachOf(c) : null,
       deps2.responsiveness(c),
       deps2.knownPerson ? deps2.knownPerson(c) : null
     ]);
-    return { p: p2, resp, known };
+    return { p: p2, resp, known: known2 };
   });
   const rows = [];
   for (const [i, c] of byFit.entries()) {
     const f2 = fitOf2(c);
-    const { p: p2, resp, known } = looked[i];
+    const { p: p2, resp, known: known2 } = looked[i];
     const reach = typeof p2 === "number" && p2 > 0 ? Math.min(1, p2) : c.networkDistance === 2 ? 0.05 : 0;
     const responsiveness = Math.max(0, Math.min(1, resp));
     const reasons = [...f2.reasons];
-    const warmth = deps2.warmthOf?.(c, known);
+    const warmth = deps2.warmthOf?.(c, known2);
     if (warmth) c.warmth = warmth;
     if (warmth?.why) reasons.unshift(warmth.why);
-    else if (known && !warmth)
-      reasons.unshift(known.score !== void 0 ? `You know them (${known.score})` : "You know them");
+    else if (known2 && !warmth)
+      reasons.unshift(known2.score !== void 0 ? `You know them (${known2.score})` : "You know them");
     else if (c.networkDistance === 2) reasons.push("2nd-degree on LinkedIn");
     const fitted = asked.length ? f2.fit * (0.5 + 0.5 * checkScore(c)) : f2.fit;
     const base2 = WEIGHTS.fit * fitted + WEIGHTS.reach * reach + WEIGHTS.responsiveness * responsiveness;
@@ -30400,7 +30515,7 @@ async function rank(ctx, cands, batchId) {
     rows.push({
       user_id: input.userId,
       goal_id: input.goal.id,
-      person_id: known?.personId ?? null,
+      person_id: known2?.personId ?? null,
       candidate,
       source: c.sources.join("+"),
       external_id: c.memberId ?? c.externalIds.apollo ?? c.externalIds.semantic_scholar ?? c.linkedinUrl ?? c.url ?? null,
@@ -30530,9 +30645,9 @@ async function runSourcing(s, userId, req) {
   let graph;
   const src = await sourcesFor(db2, userId, offeredOf(s.env));
   const g = () => graph ??= loadGraph(db2, userId, now, { sources: src });
-  const known = /* @__PURE__ */ new Map();
+  const known2 = /* @__PURE__ */ new Map();
   const knownOf = async (c) => {
-    if (known.has(c.key)) return known.get(c.key);
+    if (known2.has(c.key)) return known2.get(c.key);
     let id = await resolvePersonRef(db2, userId, {
       name: "",
       linkedinUrl: c.linkedinUrl,
@@ -30551,7 +30666,7 @@ async function runSourcing(s, userId, req) {
       id = p2?.id ?? null;
     }
     const v = id ? { personId: id, score: (await g()).people.get(id)?.score } : null;
-    known.set(c.key, v);
+    known2.set(c.key, v);
     return v;
   };
   const user = { school: u2?.school ?? "", majors: u2?.majors ?? [] };
@@ -30601,7 +30716,7 @@ async function runSourcing(s, userId, req) {
         email: c.email ? normalizeEmail(c.email) : void 0,
         orgDomain: orgDomainsOf(c, ctx.orgDomains)[0]
       });
-      known.set(c.key, hit ? { personId: hit.id, score: gr?.people.get(hit.id)?.score } : null);
+      known2.set(c.key, hit ? { personId: hit.id, score: gr?.people.get(hit.id)?.score } : null);
     }
   };
   const domainBatch = async (todo) => {
@@ -30699,15 +30814,15 @@ async function runSourcing(s, userId, req) {
       ),
       prefetch: async (cands) => {
         await ready();
-        const todo = cands.filter((c) => !known.has(c.key));
+        const todo = cands.filter((c) => !known2.has(c.key));
         await domainBatch(todo);
         await knownBatch(todo);
       },
       // asked best fit first: the people who fit best get a way in, and one person is the way to a few at most
-      warmthOf: (c, known2) => bridgeUse(
+      warmthOf: (c, known3) => bridgeUse(
         warmthOf(c, {
           student: ctx.student,
-          known: known2,
+          known: known3,
           warm: ctx.warm,
           connections: ctx.connections,
           really: ctx.really,
@@ -30980,7 +31095,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
     homeCity: typeof homeCity === "string" ? homeCity.slice(0, 80) : void 0
   });
   const real = emails.filter((e) => isEvidence(e.email_confidence));
-  const known = real.map((e) => ({ name: e.display_name, email: e.email }));
+  const known2 = real.map((e) => ({ name: e.display_name, email: e.email }));
   const emailOf = new Map(emails.map((e) => [e.id, e.email]));
   const tally = /* @__PURE__ */ new Map();
   for (const e of real) {
@@ -31017,7 +31132,7 @@ async function warmContext(db2, userId, u2, homeCity, graph) {
       email: emailOf.get(p2.id)
     })).filter((p2) => !!p2.org)
   );
-  return { student, warm, known, orgDomains, connections, really };
+  return { student, warm, known: known2, orgDomains, connections, really };
 }
 
 // supabase/functions/_shared/comments/store.ts
@@ -31947,17 +32062,17 @@ ${extra}` : system,
   const comment2 = tidyComment(r.data.comment);
   if (!comment2) return { note: "no_fit" };
   if (commentProblems(comment2, { ask: o.ask }).length > 0) return { note: "not_usable" };
-  const known = `${o.postText}
+  const known2 = `${o.postText}
 ${o.student}`;
-  if (invented(comment2, known).length > 0) return { note: "not_usable" };
-  const dm = usableDm(r.data.dm, known);
+  if (invented(comment2, known2).length > 0) return { note: "not_usable" };
+  const dm = usableDm(r.data.dm, known2);
   return { comment: comment2, ...dm ? { dm } : {} };
 }
-function usableDm(raw, known) {
+function usableDm(raw, known2) {
   const dm = tidyDm(raw ?? "");
   if (!dm) return void 0;
   if (dmProblems(dm).length > 0) return void 0;
-  if (invented(dm, known).length > 0) return void 0;
+  if (invented(dm, known2).length > 0) return void 0;
   return dm;
 }
 
@@ -33043,9 +33158,9 @@ async function refresh2(ctx) {
     }
     return out;
   };
-  const isKnown = (known, memberId, url) => {
+  const isKnown = (known2, memberId, url) => {
     const slug = linkedInSlugOf(url);
-    return known.has(`m:${memberId}`) || !!slug && known.has(`s:${slug}`);
+    return known2.has(`m:${memberId}`) || !!slug && known2.has(`s:${slug}`);
   };
   const pool2 = await db2.sql`
     select id, external_id, candidate from orbit.recommendations
@@ -33139,7 +33254,7 @@ async function refresh2(ctx) {
           done: !r.value.cursor || !people.length
         };
         if (!people.length) continue;
-        const known = await knownOf(
+        const known2 = await knownOf(
           people.map((p2) => p2.memberId),
           people.map((p2) => linkedInSlugOf(p2.profileUrl)).filter((s) => !!s)
         );
@@ -33151,7 +33266,7 @@ async function refresh2(ctx) {
         );
         for (const [i, p2] of people.entries()) {
           if (had.has(p2.memberId) || taken.has(p2.memberId) || exclude.has(p2.memberId)) continue;
-          if (isKnown(known, p2.memberId, p2.profileUrl)) continue;
+          if (isKnown(known2, p2.memberId, p2.profileUrl)) continue;
           if (unnamedProfile(p2.name)) continue;
           had.add(p2.memberId);
           const candidate = {
@@ -33810,12 +33925,12 @@ async function usersById(db2, ids) {
       from orbit.users where id = any(${[...ids]}::uuid[]) and deleted_at is null`;
   return new Map(rows.map((u2) => [u2.id, { ...u2, settings: u2.settings ?? {} }]));
 }
-async function friendViews(db2, me2, rows, targets, known) {
+async function friendViews(db2, me2, rows, targets, known2) {
   if (!rows.length) return [];
   const otherOf = (f2) => f2.a === me2 ? f2.b : f2.a;
   const others = rows.map(otherOf);
-  const users = known?.users ?? await usersById(db2, others);
-  const links = known?.links ?? await friendLinks(db2, me2, others);
+  const users = known2?.users ?? await usersById(db2, others);
+  const links = known2?.links ?? await friendLinks(db2, me2, others);
   const settings5 = await db2.sql`
     select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
      where friendship_id = any(${rows.map((f2) => f2.id)}::uuid[])`;
@@ -35382,7 +35497,7 @@ var SOCIAL_LINK_EXTRA = `jsonb_build_object(
       from orbit.integration_accounts i where i.user_id = t.user_id and i.provider = t.platform),
   'accepts_dms', case when t.platform = 'x' and t.accepts_dms_at > now() - interval '30 days' then t.accepts_dms end
 )`;
-var PULL_TABLES = [
+var TABLES = [
   {
     table: "organizations",
     key: "id",
@@ -35619,6 +35734,13 @@ var PULL_TABLES = [
     omit: ["deleted_at"]
   }
 ];
+var PULL_TABLES = TABLES.map((t) => {
+  const also = [
+    ...t.sources?.includes("orbit.people q") ? ["people"] : [],
+    ...t.filter?.includes("orbit.threads th") ? ["threads"] : []
+  ];
+  return also.length ? { ...t, also } : t;
+});
 var PULL_BY_NAME = new Map(PULL_TABLES.map((t) => [t.table, t]));
 var camel2 = (s) => s.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase());
 function toCamel(row) {
@@ -35890,16 +36012,16 @@ async function readEmail(deps2, userId, o, self) {
     }
   }
   const threads = [...byThread.entries()];
-  const known = await peopleByEmail(
+  const known2 = await peopleByEmail(
     deps2.db,
     userId,
     [...new Set(threads.map(([, t]) => t.row.from.email).filter(Boolean))],
     deps2.hidden
   );
   const account = own2 ? `?authuser=${encodeURIComponent(own2)}` : "";
-  const shown2 = o.query ? threads : threads.filter(([, t]) => !known.get(t.row.from.email)?.coldPitch);
+  const shown2 = o.query ? threads : threads.filter(([, t]) => !known2.get(t.row.from.email)?.coldPitch);
   const items = shown2.map(([threadId, t]) => {
-    const p2 = known.get(t.row.from.email);
+    const p2 = known2.get(t.row.from.email);
     return {
       key: `gmail:${threadId}`,
       channel: "email",
@@ -36150,14 +36272,14 @@ async function extract(ctx) {
     const out2 = { memories: [], added: 0, unconfigured: true };
     return json(200, out2);
   }
-  const known = await ctx.db.sql`
+  const known2 = await ctx.db.sql`
     select text from orbit.memories where user_id = ${userId}::uuid and deleted_at is null
      order by importance desc, last_seen_at desc limit ${KNOWN_MEMORIES}::int`;
   const found = await extractMemories(
     s.claude,
     userId,
     t,
-    known.map((k) => k.text)
+    known2.map((k) => k.text)
   );
   const memories = [];
   let added = 0;
@@ -37402,8 +37524,8 @@ function sameSkill(a, b) {
 }
 function spellingsOf(name) {
   const key2 = canonicalSkill(name);
-  const known = TABLE2[key2];
-  const out = [name.trim(), ...known ?? []];
+  const known2 = TABLE2[key2];
+  const out = [name.trim(), ...known2 ?? []];
   return [...new Set(out.filter(Boolean))];
 }
 var escapeRe6 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -52307,8 +52429,8 @@ var PARAM_TTL_MS = 30 * 864e5;
 var PARAM_MISS_TTL_MS = 864e5;
 async function parameterId(deps2, accountId, kind, value) {
   const key2 = `${PARAM_TYPE[kind]}:${value.trim().toLowerCase().replace(/\s+/g, " ")}`;
-  const known = PARAM_IDS.get(key2);
-  if (known && known.until > Date.now()) return known.id;
+  const known2 = PARAM_IDS.get(key2);
+  if (known2 && known2.until > Date.now()) return known2.id;
   const id = await askParameterId(deps2, accountId, kind, value);
   if (id !== null) PARAM_IDS.set(key2, { id, until: Date.now() + (id ? PARAM_TTL_MS : PARAM_MISS_TTL_MS) });
   return id ?? void 0;
@@ -52404,7 +52526,7 @@ async function runFacetLookup(db2, deps2, userId, accountId, kind, value, now) {
     const people = censusPeople(body3.items);
     await filePage(db2, userId, people, now);
     if (people.length) {
-      const known = await db2.sql`
+      const known2 = await db2.sql`
         select p.id from orbit.people p
          where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null
            and p.linkedin_member_id = any(${people.map((p2) => p2.memberId)}::text[])
@@ -52413,7 +52535,7 @@ async function runFacetLookup(db2, deps2, userId, accountId, kind, value, now) {
           join orbit.people p on p.id = i.person_id and p.deleted_at is null and p.merged_into is null
          where i.user_id = ${userId}::uuid and i.kind = 'linkedin_member'
            and i.value_norm = any(${people.map((p2) => p2.memberId)}::text[])`;
-      for (const k of known) found.add(k.id);
+      for (const k of known2) found.add(k.id);
     }
     cursor = typeof body3.cursor === "string" && body3.cursor ? body3.cursor : null;
     if (!cursor || !people.length) {
@@ -52660,12 +52782,12 @@ async function setAsideMarketers(db2, userId, now) {
        -- the student never wrote to them
        and not exists (select 1 from orbit.messages o
                         where o.user_id = p.user_id and o.direction = 'out'
-                          and (p.id = any(o.to_person_ids) or p.id = any(o.cc_person_ids)))
+                          and (o.to_person_ids @> array[p.id] or o.cc_person_ids @> array[p.id]))
        -- never met them, never put them on the pipeline, never noted or rated them
        and not exists (select 1 from orbit.calendar_events e
-                        where e.user_id = p.user_id and p.id = any(e.attendee_person_ids))
+                        where e.user_id = p.user_id and e.attendee_person_ids @> array[p.id])
        and not exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
-       and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and p.id = any(n.person_ids))
+       and not exists (select 1 from orbit.notes n where n.user_id = p.user_id and n.person_ids @> array[p.id])
        and not exists (select 1 from orbit.tie_labels l where l.user_id = p.user_id and l.person_id = p.id)
      group by p.id
      limit ${SWEEP_PEOPLE}`;
@@ -53329,7 +53451,7 @@ async function detach(ctx, id) {
   if (!r) throw new HttpError(404, "not_found", "no such link");
   return json(200, { ok: true, ...r });
 }
-async function asks(ctx) {
+async function asks2(ctx) {
   const offered3 = await offeredNow(ctx.db, envList2(ctx));
   const rows = await ctx.db.sql`
     select k.id, k.platform, k.account_id, a.username, a.name, k.person_id, p.display_name as person_name, k.score,
@@ -53416,7 +53538,7 @@ var socialRoutes = {
   "/instagram/connect/keep": { method: "POST", auth: true, run: keepOld },
   "/instagram/disconnect": { method: "POST", auth: true, run: disconnect },
   "/social/links": { method: "POST", auth: true, run: attach },
-  "/social/asks": { method: "GET|POST", auth: true, run: asks },
+  "/social/asks": { method: "GET|POST", auth: true, run: asks2 },
   "/social/lookups": { method: "POST", auth: true, run: lookupStart }
 };
 var ID = "([0-9a-f-]{36})";
@@ -54169,7 +54291,12 @@ function toE164(raw, region = DEFAULT_PHONE_REGION) {
 // supabase/functions/orbit-api/sync.ts
 import { z as z12 } from "npm:zod@3.25.76/v4";
 async function syncStatus(ctx) {
-  return json(200, await statusFor(ctx.db, ctx.userId, await sourcesFor(ctx.db, ctx.userId, ctx.offered)));
+  const s = await statusFor(ctx.db, ctx.userId, await sourcesFor(ctx.db, ctx.userId, ctx.offered));
+  const { liveUrl, liveKey } = ctx.env;
+  return json(200, {
+    ...s,
+    live: s.live && liveUrl && liveKey ? { url: liveUrl, key: liveKey, topic: `orbit:${s.live}` } : null
+  });
 }
 var MARK_ISO = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
 async function statusFor(db2, userId, src = NO_SOURCES) {
@@ -54178,7 +54305,8 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
     select to_char(changed_at at time zone 'utc', ${MARK_ISO}) as changed_at,
            to_char(linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
            to_char(autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, graph_version,
-           counts, (counts is not null and counts_at >= changed_at) as fresh
+           counts, (counts is not null and counts_at >= changed_at) as fresh,
+           (counts is not null and counts_at > now() - interval '1 hour') as recent, live_topic
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db2.sql`
     select id, is_primary, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
@@ -54219,7 +54347,7 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
     (i) => i.importing === true || i.provider === "google" && i.status === "active" && !i.backfill?.stopped && (i.backfill?.phase === "recent" || i.backfill?.phase === "deep")
   );
   let mark = marks[0];
-  let counts2 = mark?.fresh ? mark.counts ?? {} : void 0;
+  let counts2 = mark && (mark.fresh || !setup2 && mark.recent) ? mark.counts ?? {} : void 0;
   const [pending] = await Promise.all([
     setup2 ? db2.query(
       `select (${QUEUES.map((q) => `(select count(*) from pgmq.q_${q} where message->>'userId' = $1)`).join(" + ")})::int as n`,
@@ -54234,8 +54362,8 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
         on conflict (user_id) do update set counts = excluded.counts, counts_at = excluded.counts_at
         returning to_char(m.changed_at at time zone 'utc', ${MARK_ISO}) as changed_at,
                   to_char(m.linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
-                  to_char(m.autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at`;
-      if (m) mark = { ...m, graph_version: mark?.graph_version ?? 0, counts: counts2, fresh: true };
+                  to_char(m.autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, m.live_topic`;
+      if (m) mark = { ...m, graph_version: mark?.graph_version ?? 0, counts: counts2, fresh: true, recent: true };
     })()
   ]);
   const out = {
@@ -54248,7 +54376,8 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
       autopilot: mark?.autopilot_at ?? null,
       graph: Number(mark?.graph_version ?? 0)
     },
-    setup: setup2
+    setup: setup2,
+    live: mark?.live_topic ?? null
   };
   return out;
 }
@@ -54283,6 +54412,11 @@ function decodeCursor(raw) {
     for (const [k, v] of Object.entries(c)) {
       if (k === "_audit") {
         if (typeof v !== "number") throw new Error("audit");
+        continue;
+      }
+      if (k === "_marks") {
+        if (!v || typeof v !== "object" || Object.values(v).some((m) => typeof m !== "string"))
+          throw new Error("marks");
         continue;
       }
       const p2 = v;
@@ -54333,22 +54467,38 @@ function sourceFilter(t, src, params) {
   });
   return `and ${sql}`;
 }
+async function tableMarks(db2, userId) {
+  const [m] = await db2.sql`
+    select tables, to_jsonb(tables_since) #>> '{}' as since, graph_version as graph
+      from orbit.user_marks where user_id = ${userId}::uuid`;
+  if (!m) return void 0;
+  const at2 = (table) => m.tables[table] ?? m.since;
+  return {
+    // a row can also come into the pull when a row of another table changes (PullTable.also)
+    of: (t) => [m.graph, at2(t.table), ...(t.also ?? []).map(at2)].join("|"),
+    latest: (t) => Math.max(...[t.table, ...t.also ?? []].map((x) => Date.parse(at2(x))))
+  };
+}
 async function pull(db2, userId, o) {
   const src = o.sources ?? NO_SOURCES;
   const changes = {};
   const deleted = {};
   const next = { ...o.cursor };
   let hasMore = false;
+  const marks = await tableMarks(db2, userId);
+  const seen = o.cursor._marks ?? {};
+  const settled = { ...seen };
+  const asked = o.tables.filter((t) => !marks || !seen[t.table] || seen[t.table] !== marks.of(t));
   const names = o.tables.map((t) => t.table);
   const [pages, audits] = await Promise.all([
     Promise.all(
-      o.tables.map((t) => {
+      asked.map((t) => {
         const pos = o.cursor[t.table];
         const del = t.deletedWhen ? `(${t.deletedWhen})` : "false";
         const stored2 = ["to_jsonb(t)", ...(t.omit ?? []).map((c) => `'${c}'`)].join(" - ");
         const row = t.extra ? `(${stored2}) || ${t.extra}` : stored2;
         const key2 = t.keySql ?? `t.${t.key}::text`;
-        const params = [userId, pos?.t ?? PULL_FROM, pos?.k ?? "", o.upTo, o.limit];
+        const params = [userId, pos?.t ?? PULL_FROM, pos?.k ?? "", o.limit];
         const off = sourceFilter(t, src, params);
         return db2.query(
           `select ${row} as row,
@@ -54357,11 +54507,10 @@ async function pull(db2, userId, o) {
              from orbit.${t.table} t
             where t.user_id = $1::uuid
               and (t.${t.cursor}, ${key2}) > (($2::text)::timestamptz, $3::text)
-              and t.${t.cursor} <= $4::timestamptz
               ${t.filter ? `and ${t.filter}` : ""}
               ${off}
             order by t.${t.cursor}, ${key2}
-            limit $5`,
+            limit $4`,
           params
         );
       })
@@ -54373,21 +54522,31 @@ async function pull(db2, userId, o) {
          and target_table = any(${names}::text[])
        order by id limit 5000`
   ]);
-  o.tables.forEach((t, i) => {
+  const settledTo = o.upTo.toISOString().replace("Z", "000Z");
+  let again = false;
+  asked.forEach((t, i) => {
     const rows = pages[i];
-    if (rows.length === o.limit) hasMore = true;
+    const old = rows.filter((r) => r._ts <= settledTo);
+    if (rows.length === o.limit && old.length) hasMore = true;
+    const mark = marks?.of(t);
+    if (mark && rows.length < o.limit && marks.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
+    else {
+      delete settled[t.table];
+      if (mark) again = true;
+    }
     const live = rows.filter((r) => !r._del).map((r) => shapeRow(t, r.row));
     const gone = rows.filter((r) => r._del).map((r) => r._k);
     if (live.length) changes[t.table] = live;
     if (gone.length) deleted[t.table] = gone;
-    const last = rows.at(-1);
+    const last = old.at(-1);
     if (last) next[t.table] = { t: last._ts, k: last._k };
   });
   for (const a of audits) (deleted[a.target_table] ??= []).push(a.target_id);
   if (audits.length === 5e3) hasMore = true;
   const lastAudit = audits.at(-1);
   if (lastAudit) next._audit = Number(lastAudit.id);
-  return { changes, deleted, cursor: encodeCursor(next), hasMore };
+  if (Object.keys(settled).length) next._marks = settled;
+  return { changes, deleted, cursor: encodeCursor(next), hasMore, ...again && !hasMore ? { again } : {} };
 }
 var uuidS = z12.string().refine(isUuid, "must be a uuid");
 var tsS = z12.string().refine((s) => !Number.isNaN(Date.parse(s)), "must be a date-time");
@@ -54679,9 +54838,90 @@ async function syncPush(ctx) {
   if (!Array.isArray(body3.changes)) throw badRequest("changes must be a list");
   if (body3.changes.length > PUSH_MAX_CHANGES)
     throw badRequest(`at most ${PUSH_MAX_CHANGES} changes per push`);
+  return json(200, { results: await applyChanges(ctx.db, ctx.userId, body3.changes) });
+}
+async function applyChanges(db2, userId, raws) {
+  if (raws.length > 1) {
+    const all = await applyTogether(db2, userId, raws).catch(() => void 0);
+    if (all) return all;
+  }
   const results = [];
-  for (const raw of body3.changes) results.push(await applyChange(ctx.db, ctx.userId, raw));
-  return json(200, { results });
+  for (const raw of raws) results.push(await applyChange(db2, userId, raw));
+  return results;
+}
+var known = /* @__PURE__ */ new WeakMap();
+async function readKnown(db2, userId, changes) {
+  const want = /* @__PURE__ */ new Map();
+  const ask3 = (table, id) => {
+    if (!want.has(table)) want.set(table, /* @__PURE__ */ new Set());
+    if (typeof id === "string" && isUuid(id)) want.get(table).add(id.toLowerCase());
+  };
+  for (const c of changes) {
+    const spec = PUSH[c.table];
+    if (!spec || c.op !== "upsert" || !Object.keys(spec.fields).length) continue;
+    ask3(spec.table, c.id);
+    if (spec.key === "person_id") ask3("people", c.id);
+    for (const [name, field] of Object.entries({ ...spec.fields, ...spec.insertOnly })) {
+      if (!field.owned) continue;
+      const v = c.row?.[name];
+      for (const id of Array.isArray(v) ? v : [v]) ask3(field.owned, id);
+    }
+  }
+  const out = { rows: new Map([...want.keys()].map((t) => [t, /* @__PURE__ */ new Map()])), audits: [] };
+  const tables = [...want].filter(([, ids]) => ids.size);
+  if (!tables.length) return out;
+  const rows = await db2.query(
+    tables.map(([t], i) => {
+      const key2 = PUSH[t]?.key ?? "id";
+      const mine = key2 === "id" ? "" : " and user_id = $1::uuid";
+      return `select '${t}' as t, ${key2}::text as k, user_id::text as u from orbit.${t}
+                 where $1::uuid is not null and ${key2} = any($${i + 2}::uuid[])${mine}`;
+    }).join(" union all "),
+    [userId, ...tables.map(([, ids]) => [...ids])]
+  );
+  for (const r of rows) out.rows.get(r.t).set(r.k, r.u);
+  return out;
+}
+var ONE_AT_A_TIME = /* @__PURE__ */ new Set(["chats", "drafts", "draft_edits"]);
+async function applyTogether(db2, userId, raws) {
+  const changes = raws.map((r) => ChangeS.parse(r));
+  const runs = [];
+  changes.forEach((c, i) => {
+    const run = runs.at(-1);
+    const alone = !!PUSH[c.table]?.beforeInsert || ONE_AT_A_TIME.has(c.table);
+    const joins = !alone && run && run.length < 50 && run[0].c.table === c.table && run[0].c.op === c.op && !run.some((x) => x.c.id.toLowerCase() === c.id.toLowerCase());
+    if (joins) run.push({ c, i });
+    else runs.push([{ c, i }]);
+  });
+  const results = [];
+  await db2.begin(async (tx) => {
+    const k = await readKnown(tx, userId, changes);
+    known.set(tx, k);
+    for (const run of runs) {
+      const done3 = await Promise.allSettled(
+        run.map(async ({ c, i }) => {
+          const dropped = [];
+          const row = await applyIn(tx, userId, c, dropped);
+          results[i] = {
+            table: c.table,
+            id: c.id,
+            ok: true,
+            ...row ? { row } : {},
+            ...dropped.length ? { dropped } : {}
+          };
+        })
+      );
+      const bad = done3.find((d) => d.status === "rejected");
+      if (bad) throw bad.reason;
+    }
+    known.delete(tx);
+    if (k.audits.length)
+      await tx.sql`
+        insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+        select ${userId}::uuid, 'user', a->>'action', a->>'table', a->>'id', jsonb_build_object('fields', a->'fields')
+          from jsonb_array_elements(${JSON.stringify(k.audits)}::jsonb) with ordinality x(a, n) order by n`;
+  });
+  return results;
 }
 async function applyChange(db2, userId, raw) {
   const parsed = ChangeS.safeParse(raw);
@@ -54691,21 +54931,8 @@ async function applyChange(db2, userId, raw) {
   try {
     if (!parsed.success)
       throw new ChangeError("invalid", "each change needs table, op (upsert|delete) and a uuid id");
-    const c = parsed.data;
-    const spec = PUSH[c.table];
-    if (!spec) throw new ChangeError("not_allowed", `${c.table} cannot be changed from the app`);
-    const phones = spec.table === "people" && c.op === "upsert" ? phonesOf(c.row ?? {}) : void 0;
     const dropped = [];
-    const row = await db2.begin(async (tx) => {
-      if (c.op === "delete") return remove2(tx, userId, spec, c.id);
-      if (spec.table === "drafts") return pushDraft(tx, userId, c.id, c.row ?? {});
-      if (spec.table === "draft_edits") return pushEdit(tx, userId, c.id, c.row ?? {});
-      if (spec.write === "none")
-        throw new ChangeError("not_allowed", `${c.table} can only be deleted from the app`);
-      const out = await write(tx, userId, spec, c.id, c.row ?? {}, dropped);
-      if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, "manual");
-      return out;
-    });
+    const row = await db2.begin((tx) => applyIn(tx, userId, parsed.data, dropped));
     return { ...ref, ok: true, ...row ? { row } : {}, ...dropped.length ? { dropped } : {} };
   } catch (e) {
     if (e instanceof ChangeError)
@@ -54716,6 +54943,19 @@ async function applyChange(db2, userId, raw) {
       error: { code: "failed", message: "this change could not be applied" }
     };
   }
+}
+async function applyIn(tx, userId, c, dropped) {
+  const spec = PUSH[c.table];
+  if (!spec) throw new ChangeError("not_allowed", `${c.table} cannot be changed from the app`);
+  const phones = spec.table === "people" && c.op === "upsert" ? phonesOf(c.row ?? {}) : void 0;
+  if (c.op === "delete") return remove2(tx, userId, spec, c.id);
+  if (spec.table === "drafts") return pushDraft(tx, userId, c.id, c.row ?? {});
+  if (spec.table === "draft_edits") return pushEdit(tx, userId, c.id, c.row ?? {});
+  if (spec.write === "none")
+    throw new ChangeError("not_allowed", `${c.table} can only be deleted from the app`);
+  const out = await write(tx, userId, spec, c.id, c.row ?? {}, dropped);
+  if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, "manual");
+  return out;
 }
 var PhonesS = z12.array(z12.string().trim().min(3).max(40)).max(20);
 function phonesOf(row) {
@@ -54748,6 +54988,11 @@ var shape = (table, row) => {
   return row && t ? shapeRow(t, row) : row;
 };
 async function audit5(db2, userId, action, table, id, fields = []) {
+  const k = known.get(db2);
+  if (k) {
+    k.audits.push({ action, table, id, fields });
+    return;
+  }
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'user', ${action}, ${table}, ${id}, ${{ fields }}::jsonb)`;
@@ -54755,6 +55000,12 @@ async function audit5(db2, userId, action, table, id, fields = []) {
 async function checkOwned(db2, userId, table, ids) {
   const unique = [...new Set(ids)];
   if (!unique.length) return;
+  const held2 = known.get(db2)?.rows.get(table);
+  if (held2) {
+    if (unique.some((id) => held2.get(id.toLowerCase()) !== userId))
+      throw new ChangeError("missing_ref", `a referenced ${table} row was not found`);
+    return;
+  }
   const [r] = await db2.query(
     `select count(*)::int as n from orbit.${table} where user_id = $1::uuid and id = any($2::uuid[])`,
     [userId, unique]
@@ -54792,7 +55043,9 @@ async function validFields(db2, userId, spec, row, insert, dropped = []) {
 async function write(db2, userId, spec, id, row, dropped = []) {
   const keyCol = spec.key;
   if (keyCol === "person_id") await checkOwned(db2, userId, "people", [id]);
-  const [existing] = await db2.query(
+  const held2 = known.get(db2)?.rows.get(spec.table);
+  const owner2 = held2?.get(id.toLowerCase());
+  const [existing] = held2 ? [owner2 ? { user_id: owner2 } : void 0] : await db2.query(
     `select user_id from orbit.${spec.table} where ${keyCol} = $1::uuid ${keyCol === "person_id" ? "and user_id = $2::uuid" : ""}`,
     keyCol === "person_id" ? [id, userId] : [id]
   );
@@ -54840,6 +55093,7 @@ async function write(db2, userId, spec, id, row, dropped = []) {
     `insert into orbit.${spec.table} as t (${names.join(", ")}) values (${vals.join(", ")}) returning to_jsonb(t) as row`,
     [id, userId, ...params]
   );
+  held2?.set(id.toLowerCase(), userId);
   await spec.afterInsert?.(db2, userId, id, values);
   await audit5(
     db2,
@@ -54856,6 +55110,7 @@ async function remove2(db2, userId, spec, id) {
   const sql = spec.del === "soft" ? `update orbit.${spec.table} set deleted_at = now() where ${spec.key} = $1::uuid and user_id = $2::uuid and deleted_at is null returning 1` : `delete from orbit.${spec.table} where ${spec.key} = $1::uuid and user_id = $2::uuid returning 1`;
   const rows = await db2.query(sql, [id, userId]);
   if (!rows.length) throw new ChangeError("not_found", `${spec.table} ${id} was not found`);
+  known.get(db2)?.rows.get(spec.table)?.delete(id.toLowerCase());
   await audit5(db2, userId, "sync.delete", spec.table, id);
   return void 0;
 }
@@ -55521,10 +55776,10 @@ async function previewWarmup(s, userId, personId, opts = {}) {
       () => void 0
     );
   }
-  const known = activityMarkFresh(state?.activity, now) ? state.activity.verdict : void 0;
+  const known2 = activityMarkFresh(state?.activity, now) ? state.activity.verdict : void 0;
   let activity;
   let candidates2 = [];
-  if (known === "quiet") activity = "quiet";
+  if (known2 === "quiet") activity = "quiet";
   else {
     const posts = await engage.posts(accountId, memberId, { limit: POSTS_READ });
     if (!posts.ok && ["account", "rate_limited", "busy", "off", "unconfigured"].includes(posts.kind))
@@ -56307,6 +56562,10 @@ function makeApiHandler(deps2) {
   const salt2 = deps2.salt ?? "orbit";
   const appUrl = (deps2.env.appUrl || DEFAULT_APP_URL).replace(/\/+$/, "");
   const origins = originPolicy(appUrl);
+  const rememberMs = deps2.rememberMs ?? 0;
+  const goodSessions = /* @__PURE__ */ new Map();
+  const goodMembers = /* @__PURE__ */ new Map();
+  const refusals = /* @__PURE__ */ new Map();
   const take3 = deps2.take ?? (deps2.db ? sqlTake(deps2.db) : memoryTake(() => now().getTime()));
   const google = deps2.env.googleClientId && deps2.env.googleClientSecret && deps2.env.googleRedirectUri ? {
     clientId: deps2.env.googleClientId,
@@ -56426,14 +56685,30 @@ function makeApiHandler(deps2) {
         ctx.sessionId = claims.sessionId;
         const who = (await sha256Hex(`${salt2}:${claims.userId}`)).slice(0, 32);
         ctx.who = who;
-        const [, , member] = await Promise.all([
-          checkSession(db2, ctx.session, claims),
-          limit([
-            ...ipLimit,
-            ...userBuckets("api", who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay })
-          ]),
-          freeRoute(path) ? true : isMember2(ctx, claims.userId)
+        const at2 = now().getTime();
+        const fresh = (m, k) => at2 - (m.get(k) ?? -Infinity) < rememberMs;
+        const knownSession = fresh(goodSessions, claims.sessionId);
+        const counted3 = limit([
+          ...ipLimit,
+          ...userBuckets("api", who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay })
         ]);
+        const refused = refusals.get(who);
+        if (knownSession && !(refused && refused > at2)) {
+          const later = counted3.catch(() => void refusals.set(who, at2 + 6e4));
+          deps2.waitUntil?.(later);
+        }
+        const [, , member] = await Promise.all([
+          knownSession || checkSession(db2, ctx.session, claims),
+          knownSession && !(refused && refused > at2) ? void 0 : counted3,
+          freeRoute(path) || fresh(goodMembers, claims.userId) || isMember2(ctx, claims.userId)
+        ]);
+        if (rememberMs) {
+          for (const m of [goodSessions, goodMembers, refusals]) if (m.size > 5e3) m.clear();
+          if (!knownSession) goodSessions.set(claims.sessionId, at2);
+          if (member && !freeRoute(path) && !fresh(goodMembers, claims.userId))
+            goodMembers.set(claims.userId, at2);
+          if (path === "/auth/logout" || path === "/account/delete") goodSessions.delete(claims.sessionId);
+        }
         if (!member) throw new HttpError(402, "membership_required", MEMBERSHIP_REQUIRED);
       } else await limit(ipLimit);
       const out = await r.run(ctx);
@@ -56491,9 +56766,9 @@ var num5 = (name, fallback) => {
 var supabaseUrl = env("SUPABASE_URL");
 var dbUrl = env("SUPABASE_DB_URL");
 var db = dbUrl ? connectDb(dbUrl) : void 0;
-var agentEnv = { ...await agentEnvWithSecrets(env, db), linkedinTarget: targetLimitsFrom(env) };
 var extraSources = offeredSources(env("ORBIT_EXTRA_SOURCES"));
-var [sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri, ownerId] = await Promise.all([
+var [agentSecrets, sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri, ownerId] = await Promise.all([
+  agentEnvWithSecrets(env, db),
   resolveSecret(env, db, "ORBIT_SESSION_SECRET", "orbit_session_secret"),
   resolveSecret(env, db, "ORBIT_UNIPILE_WEBHOOK_SECRET", "orbit_unipile_webhook_secret"),
   providerSecret(env, db, "UNIPILE_API_KEY"),
@@ -56502,6 +56777,7 @@ var [sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri, 
   // plan 34 E3: the account that may read /admin/costs
   providerSecret(env, db, "ORBIT_OWNER_ID")
 ]);
+var agentEnv = { ...agentSecrets, linkedinTarget: targetLimitsFrom(env) };
 var salt = env("ORBIT_LOG_SALT") ?? ((env("SUPABASE_SERVICE_ROLE_KEY") ?? "").slice(-16) || "orbit");
 Deno.serve(
   makeApiHandler({
@@ -56518,6 +56794,8 @@ Deno.serve(
       functionsUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : void 0,
       connectorsSigningKey: env("SUPABASE_SERVICE_ROLE_KEY"),
       ownerId,
+      liveUrl: supabaseUrl,
+      liveKey: env("SUPABASE_ANON_KEY"),
       // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes
       waiverCodeHash: env("ORBIT_WAIVER_CODE_HASH"),
       x: xConfigFromEnv(env),
@@ -56532,6 +56810,8 @@ Deno.serve(
       features: featuresFromEnv(env("ORBIT_FEATURES"))
     },
     db,
+    // a session signed out elsewhere, or a membership refunded, reaches a warm instance within this long
+    rememberMs: 45e3,
     agent: { env: { ...agentEnv, extraSources } },
     refreshProviderSecrets: async () => {
       const [unipileKey2, unipileBase2] = await Promise.all([

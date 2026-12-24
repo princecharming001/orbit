@@ -86,6 +86,8 @@ export interface PullTable {
   cursor: 'updated_at' | 'created_at';
   /** SQL (over alias t) true for rows the client should drop rather than store */
   deletedWhen?: string;
+  /** the other tables whose changes let a row of this one into the pull (its filters read them) */
+  also?: string[];
   /** extra SQL filter (over alias t) on what is synced at all */
   filter?: string;
   /** columns never sent to the browser */
@@ -95,7 +97,7 @@ export interface PullTable {
   map?: (row: Record<string, unknown>) => Record<string, unknown>;
 }
 
-export const PULL_TABLES: PullTable[] = [
+const TABLES: PullTable[] = [
   {
     table: 'organizations',
     key: 'id',
@@ -335,6 +337,15 @@ export const PULL_TABLES: PullTable[] = [
     omit: ['deleted_at'],
   },
 ];
+
+export const PULL_TABLES: PullTable[] = TABLES.map((t) => {
+  // a row held back while its person is out of use, or its thread is not networking, comes in when that changes
+  const also = [
+    ...(t.sources?.includes('orbit.people q') ? ['people'] : []),
+    ...(t.filter?.includes('orbit.threads th') ? ['threads'] : []),
+  ];
+  return also.length ? { ...t, also } : t;
+});
 
 export const PULL_BY_NAME = new Map(PULL_TABLES.map((t) => [t.table, t]));
 

@@ -10,9 +10,12 @@ import {
   autoRetryStuck,
   describeChange,
   discardStuckChanges,
+  expectNews,
   flushQueue,
   installOutboxHooks,
   isMissingRef,
+  NEWS_EVERY_MS,
+  NEWS_FOR_MS,
   pullNow,
   pushablePhoto,
   pushOutbox,
@@ -203,6 +206,26 @@ describe('the loop (plan 35 B3)', () => {
     setHidden(false);
     await vi.waitFor(() => expect(count('/sync/status')).toBe(2));
     expect(vi.getTimerCount()).toBe(timers + 1);
+  });
+
+  it('looks every few seconds for a minute after the student does something the server finishes', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    // the poll's timer and the outbox's
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(2));
+    const before = vi.getTimerCount();
+    expectNews();
+    expectNews();
+    expect(vi.getTimerCount()).toBe(before + 1);
+    api.state.status.marks = { changed: 'm2', linkedin: 'l1', autopilot: 'a1' };
+    vi.advanceTimersByTime(NEWS_EVERY_MS);
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(2));
+    const later = Date.now() + NEWS_FOR_MS + 1;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    vi.advanceTimersByTime(NEWS_EVERY_MS);
+    clock.mockRestore();
+    expect(vi.getTimerCount()).toBe(before);
   });
 
   it('pulls by the counts from a server that sends no marks', async () => {

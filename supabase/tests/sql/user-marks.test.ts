@@ -147,7 +147,7 @@ describe('logos.sweep schedule', () => {
   it('runs weekly and queues one job a week', async () => {
     const [job] = await t.db.sql<{ schedule: string; command: string }>`
       select schedule, command from cron.job where jobname = 'orbit-logos-weekly'`;
-    expect(job).toMatchObject({ schedule: '17 9 * * 0', command: 'select orbit.enqueue_logos_sweep()' });
+    expect(job).toMatchObject({ schedule: '5 11 * * 0', command: 'select orbit.enqueue_logos_sweep()' });
     const [a] = await t.db.sql<{ n: number }>`select orbit.enqueue_logos_sweep() as n`;
     const [b] = await t.db.sql<{ n: number }>`select orbit.enqueue_logos_sweep() as n`;
     expect([a!.n, b!.n]).toEqual([1, 0]);

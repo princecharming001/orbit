@@ -85,7 +85,9 @@ function toParam(v) {
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(text, params.map(toParam));
+    const rows = await sql.unsafe(text, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -108,12 +110,89 @@ var pgTypes = {
     parse: (x) => JSON.parse(x)
   }
 };
+var PG_ARRAYS = {
+  1e3: (x) => x === "t",
+  // boolean
+  1005: Number,
+  // smallint
+  1007: Number,
+  // integer
+  1009: (x) => x,
+  // text
+  1015: (x) => x,
+  // varchar
+  1016: (x) => x,
+  // bigint, as postgres.js gives one
+  1021: Number,
+  // real
+  1022: Number,
+  // double precision
+  1182: (x) => new Date(x),
+  // date
+  1185: (x) => new Date(x),
+  // timestamptz
+  1231: (x) => x,
+  // numeric, as postgres.js gives one
+  2951: (x) => x,
+  // uuid
+  3807: (x) => JSON.parse(x)
+  // jsonb
+};
+function parseArray(text, item) {
+  let i = 0;
+  const read = () => {
+    const out = [];
+    i++;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ",") i++;
+      else if (c === "{") out.push(read());
+      else if (c === '"') {
+        let s = "";
+        for (i++; text[i] !== '"'; i++) {
+          if (text[i] === "\\") i++;
+          s += text[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text.length && text[i] !== "," && text[i] !== "}") i++;
+        const s = text.slice(from, i);
+        out.push(s === "NULL" ? null : item(s));
+      }
+    }
+    return out;
+  };
+  i = Math.max(0, text.indexOf("{"));
+  return text.includes("{") ? read() : [];
+}
+var arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x) => String(x),
+      parse: (x) => parseArray(x, item)
+    }
+  ])
+);
 function connectDb(url2, max = 4) {
+  const pooled = new URL(url2).port === "6543";
   const sql = postgres(url2, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
+    // kept open between a student's clicks: a new connection costs TCP, TLS and the password
     // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
     idle_timeout: 240,
     connect_timeout: 10,

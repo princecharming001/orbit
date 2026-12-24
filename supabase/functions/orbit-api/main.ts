@@ -23,17 +23,17 @@ const supabaseUrl = env('SUPABASE_URL');
 const dbUrl = env('SUPABASE_DB_URL');
 const db = dbUrl ? connectDb(dbUrl) : undefined;
 // the agent features' keys (Claude, Exa, ...): a function secret, else the copy in orbit_private.secrets.
-// The swarm limit on LinkedIn reads aimed at one person: ORBIT_LINKEDIN_TARGET_ACCOUNTS_PER_DAY (3) accounts a day,
+// Read with the other secrets below. The swarm limit on LinkedIn reads aimed at one person: ORBIT_LINKEDIN_TARGET_ACCOUNTS_PER_DAY (3) accounts a day,
 // ORBIT_LINKEDIN_TARGET_GAP_SECONDS (1200) between two of them.
-const agentEnv = { ...(await agentEnvWithSecrets(env, db)), linkedinTarget: targetLimitsFrom(env) };
 // plan 43 §3.1: the optional sources the owner offers, read once; unset is none and nothing changes
 const extraSources = offeredSources(env('ORBIT_EXTRA_SOURCES'));
 // read together, so a cold start waits on one round trip to the database, not five in a row.
 // Unipile (account-mode LinkedIn), and where Google sends sign-in back: a function secret, else the value stored in
 // orbit_private.secrets. The redirect stays this function's own address until ORBIT_GOOGLE_REDIRECT_URI is stored
 // (https://tryorbit.today/auth/google/callback, the site page that passes sign-in on, once Google lists it).
-const [sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri, ownerId] =
+const [agentSecrets, sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri, ownerId] =
   await Promise.all([
+    agentEnvWithSecrets(env, db),
     resolveSecret(env, db, 'ORBIT_SESSION_SECRET', 'orbit_session_secret'),
     resolveSecret(env, db, 'ORBIT_UNIPILE_WEBHOOK_SECRET', 'orbit_unipile_webhook_secret'),
     providerSecret(env, db, 'UNIPILE_API_KEY'),
@@ -42,6 +42,7 @@ const [sessionSecret, unipileWebhookSecret, unipileKey, unipileBase, redirectUri
     // plan 34 E3: the account that may read /admin/costs
     providerSecret(env, db, 'ORBIT_OWNER_ID'),
   ]);
+const agentEnv = { ...agentSecrets, linkedinTarget: targetLimitsFrom(env) };
 const salt = env('ORBIT_LOG_SALT') ?? ((env('SUPABASE_SERVICE_ROLE_KEY') ?? '').slice(-16) || 'orbit');
 
 Deno.serve(
@@ -61,6 +62,8 @@ Deno.serve(
       functionsUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : undefined,
       connectorsSigningKey: env('SUPABASE_SERVICE_ROLE_KEY'),
       ownerId,
+      liveUrl: supabaseUrl,
+      liveKey: env('SUPABASE_ANON_KEY'),
       // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes
       waiverCodeHash: env('ORBIT_WAIVER_CODE_HASH'),
       x: xConfigFromEnv(env),
@@ -75,6 +78,8 @@ Deno.serve(
       features: featuresFromEnv(env('ORBIT_FEATURES')),
     },
     db,
+    // a session signed out elsewhere, or a membership refunded, reaches a warm instance within this long
+    rememberMs: 45_000,
     agent: { env: { ...agentEnv, extraSources } },
     refreshProviderSecrets: async () => {
       const [unipileKey, unipileBase] = await Promise.all([

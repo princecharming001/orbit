@@ -55,6 +55,7 @@ import {
 import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activity';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
+import { type LiveChannel, openLiveChannel } from './liveChannel';
 import { linkedInImageExpired } from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';
 import { mirrorWarmUpRuns } from './warmupMirror';
@@ -579,6 +580,8 @@ export interface PullOutcome {
   tables: string[];
   /** pages remain: the pull stopped at its page cap, and the next pull carries on from the cursor */
   more?: boolean;
+  /** the server asks to be pulled from once more in a moment (SyncPullResponse.again) */
+  again?: boolean;
   message?: string;
 }
 
@@ -684,6 +687,7 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
     let changed = 0;
     let pages = 0;
     let more = true;
+    let again = false;
     const tables = new Set<string>();
     for (; pages < MAX_PAGES && more; ) {
       const cursor = (await db.kv.get(CURSOR_KEY))?.value as string | undefined;
@@ -709,11 +713,12 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
       }
       await db.kv.put({ key: CURSOR_KEY, value: r.value.cursor });
       more = !!hasMore;
+      again = !!r.value.again;
       // a warm-up Orbit runs moved (a step ran, it finished or stopped), or its chat arrived: the chat's plan follows
       if (!more && (tables.has('warmups') || tables.has('chats')))
         await mirrorWarmUpRuns(userId).catch((e) => console.warn('[orbit sync] warm-ups', e));
     }
-    return { ok: true, changed, pages, tables: [...tables], more };
+    return { ok: true, changed, pages, tables: [...tables], more, ...(again ? { again } : {}) };
   }).finally(() => {
     pulling = undefined;
   });
@@ -1720,6 +1725,20 @@ export const STATUS_EVERY_ONBOARDING_MS = 3_000;
  */
 export const STATUS_EVERY_MS = 5 * 60_000;
 export const PUSH_EVERY_MS = 10_000;
+/** After an action whose result the server works out (a send, a lookup), it is asked this often, for this long. */
+export const NEWS_EVERY_MS = 2_500;
+export const NEWS_FOR_MS = 60_000;
+/** Long enough that whatever the last pull might have missed is in (the server's pull lag is 2 s). */
+export const PULL_AGAIN_MS = 2_500;
+
+let wantNews: (() => void) | undefined;
+/**
+ * The student just did something the server finishes in the background: look for its result soon, not at the next poll.
+ * Does nothing without an Orbit account.
+ */
+export function expectNews(): void {
+  wantNews?.();
+}
 /** after a pull that changed rows, the brief is rebuilt at most this often */
 const DERIVED_EVERY_MS = 5 * 60_000;
 
@@ -1773,6 +1792,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     lastDerived = now;
     await o.onPulled(out);
   };
+  let againTimer: ReturnType<typeof setTimeout> | undefined;
   const pull = async () => {
     if (stopped) return;
     let out = await pullNow(o.user.id).catch(() => undefined);
@@ -1782,6 +1802,10 @@ export function startServerSync(o: SyncLoopOptions): () => void {
       if (!next) break;
       changed += next.changed;
       out = { ...next, changed, tables: [...new Set([...out.tables, ...next.tables])] };
+    }
+    if (out?.again && !stopped) {
+      clearTimeout(againTimer);
+      againTimer = setTimeout(() => void pull(), PULL_AGAIN_MS);
     }
     if (out?.ok) await derived(out).catch(() => undefined);
     // the first pull that worked: what is stuck from before is tried once more by this build (autoRetryStuck)
@@ -1802,6 +1826,43 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     stopTimer();
     if (!stopped && !hidden()) statusTimer = setInterval(() => void poll(), every);
   };
+  // the live channel, held while the tab is visible; each change it tells of is a poll
+  let live: LiveChannel | undefined;
+  let liveTo = '';
+  const listen = (s: SyncStatus | undefined = lastStatus) => {
+    const to = s?.live;
+    const next = to && !stopped && !hidden() && typeof WebSocket !== 'undefined' ? JSON.stringify(to) : '';
+    if (next === liveTo) return;
+    liveTo = next;
+    live?.close();
+    live = next && to ? openLiveChannel(to, news) : undefined;
+  };
+  // a change that lands while a poll is under way may be too late for it: one more follows
+  let newsWaiting = false;
+  const news = () => {
+    if (!polling) void poll();
+    else if (!newsWaiting) {
+      newsWaiting = true;
+      void polling.finally(() => {
+        newsWaiting = false;
+        void poll();
+      });
+    }
+  };
+  let newsTimer: ReturnType<typeof setInterval> | undefined;
+  let newsUntil = 0;
+  wantNews = () => {
+    newsUntil = Date.now() + NEWS_FOR_MS;
+    if (newsTimer || stopped) return;
+    let tick = 0;
+    newsTimer = setInterval(() => {
+      if (stopped || Date.now() > newsUntil) {
+        clearInterval(newsTimer);
+        newsTimer = undefined;
+      } else if (!live?.on() || ++tick % 8 === 0) void poll(); // the live channel says when; a look every 20 s besides
+    }, NEWS_EVERY_MS);
+  };
+  const myNews = wantNews;
   let polling: Promise<SyncStatus | undefined> | undefined;
   const poll = (): Promise<SyncStatus | undefined> => {
     if (stopped || hidden()) return Promise.resolve(undefined);
@@ -1812,6 +1873,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
         every = STATUS_EVERY_MS;
         startTimer();
       }
+      listen(s);
       if (s) {
         const key = pullKey(s);
         if (key !== lastKey) {
@@ -1840,8 +1902,10 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   const onVisibility = () => {
     if (hidden()) {
       stopTimer();
+      listen();
       push();
     } else {
+      listen();
       void poll();
       startTimer();
     }
@@ -1860,6 +1924,10 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   return () => {
     stopped = true;
     stopTimer();
+    listen(undefined);
+    clearTimeout(againTimer);
+    clearInterval(newsTimer);
+    if (wantNews === myNews) wantNews = undefined;
     clearInterval(pushTimer);
     offOnline();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);

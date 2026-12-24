@@ -26,7 +26,9 @@ function toParam(v) {
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text2, params) => {
-    const rows = await sql.unsafe(text2, params.map(toParam));
+    const rows = await sql.unsafe(text2, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -49,12 +51,89 @@ var pgTypes = {
     parse: (x) => JSON.parse(x)
   }
 };
+var PG_ARRAYS = {
+  1e3: (x) => x === "t",
+  // boolean
+  1005: Number,
+  // smallint
+  1007: Number,
+  // integer
+  1009: (x) => x,
+  // text
+  1015: (x) => x,
+  // varchar
+  1016: (x) => x,
+  // bigint, as postgres.js gives one
+  1021: Number,
+  // real
+  1022: Number,
+  // double precision
+  1182: (x) => new Date(x),
+  // date
+  1185: (x) => new Date(x),
+  // timestamptz
+  1231: (x) => x,
+  // numeric, as postgres.js gives one
+  2951: (x) => x,
+  // uuid
+  3807: (x) => JSON.parse(x)
+  // jsonb
+};
+function parseArray(text2, item) {
+  let i = 0;
+  const read = () => {
+    const out = [];
+    i++;
+    while (i < text2.length) {
+      const c = text2[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ",") i++;
+      else if (c === "{") out.push(read());
+      else if (c === '"') {
+        let s = "";
+        for (i++; text2[i] !== '"'; i++) {
+          if (text2[i] === "\\") i++;
+          s += text2[i];
+        }
+        i++;
+        out.push(item(s));
+      } else {
+        const from = i;
+        while (i < text2.length && text2[i] !== "," && text2[i] !== "}") i++;
+        const s = text2.slice(from, i);
+        out.push(s === "NULL" ? null : item(s));
+      }
+    }
+    return out;
+  };
+  i = Math.max(0, text2.indexOf("{"));
+  return text2.includes("{") ? read() : [];
+}
+var arrayTypes = Object.fromEntries(
+  Object.entries(PG_ARRAYS).map(([oid, item]) => [
+    `array${oid}`,
+    {
+      to: Number(oid),
+      from: [Number(oid)],
+      // toParam has already written an array as Postgres's own text
+      serialize: (x) => String(x),
+      parse: (x) => parseArray(x, item)
+    }
+  ])
+);
 function connectDb(url, max = 4) {
+  const pooled = new URL(url).port === "6543";
   const sql = postgres(url, {
-    prepare: false,
-    types: pgTypes,
+    prepare: !pooled,
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
+    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    types: { ...pgTypes, ...arrayTypes },
+    fetch_types: false,
     max,
-    // kept open across the app's polls (every 3 to 60 s): a new connection costs TCP, TLS and the password
+    // kept open between a student's clicks: a new connection costs TCP, TLS and the password
     // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
     idle_timeout: 240,
     connect_timeout: 10,
@@ -144,27 +223,56 @@ var silentLogger = { log: async () => {
 } };
 
 // supabase/functions/_shared/secrets.ts
+var asks = /* @__PURE__ */ new WeakMap();
+function readSecret(db2, kind, name) {
+  return new Promise((done) => {
+    const waiting = asks.get(db2);
+    if (waiting) {
+      waiting.push({ kind, name, done });
+      return;
+    }
+    const batch = [{ kind, name, done }];
+    asks.set(db2, batch);
+    queueMicrotask(async () => {
+      asks.delete(db2);
+      for (const k of ["vault", "provider"]) {
+        const mine = batch.filter((a) => a.kind === k);
+        if (!mine.length) continue;
+        void readNames(db2, k, [...new Set(mine.map((a) => a.name))]).then((got) => {
+          for (const a of mine) a.done(got.get(a.name));
+        });
+      }
+    });
+  });
+}
+async function readNames(db2, kind, names) {
+  const fn = kind === "vault" ? "orbit.secret" : "public.orbit_secret";
+  const read = async (some) => {
+    const rows = await db2.query(
+      `select n, ${fn}(n) as v from unnest($1::text[]) as n`,
+      [some]
+    );
+    return rows.flatMap((r) => r.v ? [[r.n, r.v]] : []);
+  };
+  try {
+    return new Map(await read(names));
+  } catch {
+    if (names.length === 1) return /* @__PURE__ */ new Map();
+    const each = await Promise.all(names.map((n) => read([n]).catch(() => [])));
+    return new Map(each.flat());
+  }
+}
 async function resolveSecret(env2, db2, envName, vaultName) {
   const fromEnv = env2(envName);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select orbit.secret(${vaultName}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "vault", vaultName);
 }
 async function providerSecret(env2, db2, name) {
   const fromEnv = env2(name);
   if (fromEnv) return fromEnv;
   if (!db2) return void 0;
-  try {
-    const rows = await db2.sql`select public.orbit_secret(${name}) as v`;
-    return rows[0]?.v || void 0;
-  } catch {
-    return void 0;
-  }
+  return readSecret(db2, "provider", name);
 }
 
 // packages/core/src/resume/schools.ts
@@ -6087,6 +6195,14 @@ function iso2(v) {
   const d = v instanceof Date ? v : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
+function rowsJson(rows) {
+  return JSON.stringify(
+    rows,
+    (_k, v) => typeof v === "string" ? utf8.decode(utf8Bytes.encode(v)).replaceAll("\0", "") : v
+  );
+}
+var utf8Bytes = new TextEncoder();
+var utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 async function loadSelf(db2, userId) {
   const [u2] = await db2.sql`
     select email, full_name, first_name, last_name, school, current_city, timezone, settings
@@ -9275,7 +9391,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     for (const [table, column] of MOVED_LISTS) {
       const rows = await tx.query(
         `select id, ($3::uuid = any(${column})) as both from orbit.${table}
-          where user_id = $1::uuid and $2::uuid = any(${column})`,
+          where user_id = $1::uuid and ${column} @> array[$2::uuid]`,
         p
       );
       moved(
@@ -9290,22 +9406,22 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
     await tx.query(
       `update orbit.messages set to_person_ids = ${dedupeArray("to_person_ids")},
          cc_person_ids = ${dedupeArray("cc_person_ids")}
-       where user_id = $1::uuid and ($2::uuid = any(to_person_ids) or $2::uuid = any(cc_person_ids))`,
+       where user_id = $1::uuid and (to_person_ids @> array[$2::uuid] or cc_person_ids @> array[$2::uuid])`,
       p
     );
     await tx.query(
       `update orbit.threads set participant_person_ids = ${dedupeArray("participant_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(participant_person_ids)`,
+        where user_id = $1::uuid and participant_person_ids @> array[$2::uuid]`,
       p
     );
     await tx.query(
       `update orbit.calendar_events set attendee_person_ids = ${dedupeArray("attendee_person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(attendee_person_ids)`,
+        where user_id = $1::uuid and attendee_person_ids @> array[$2::uuid]`,
       p
     );
     await tx.query(
       `update orbit.notes set person_ids = ${dedupeArray("person_ids")}
-        where user_id = $1::uuid and $2::uuid = any(person_ids)`,
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p
     );
     for (const table of [
@@ -9484,25 +9600,30 @@ async function moveSocialRows(tx, p) {
 }
 
 // supabase/functions/_shared/ingest/gmail.ts
-async function recountThread(db2, threadId, self) {
+var recountThread = (db2, threadId, self) => recountThreads(db2, [threadId], self);
+async function recountThreads(db2, threadIds, self) {
+  if (!threadIds.length) return;
   await db2.sql`
     update orbit.threads t set
       message_count = s.n, first_at = s.first_at, last_at = s.last_at, last_direction = s.dir,
       participant_person_ids = coalesce(s.pids, '{}'),
       participant_count = greatest(coalesce(s.pc, 0), cardinality(coalesce(s.pids, '{}')))
     from (
-      select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
-             (array_agg(m.direction order by m.sent_at desc))[1] as dir,
+      select i.id, c.*,
              (select array_agg(distinct x) from orbit.messages m2,
                      unnest(array[m2.from_person_id] || m2.to_person_ids || m2.cc_person_ids) x
-               where m2.thread_id = ${threadId}::uuid and x is not null and x <> ${self.selfId}::uuid) as pids,
+               where m2.thread_id = i.id and x is not null and x <> ${self.selfId}::uuid) as pids,
              (select count(distinct a)::int from orbit.messages m3,
                      unnest(array[m3.from_addr] || m3.to_addrs || m3.cc_addrs) a
-               where m3.thread_id = ${threadId}::uuid and a is not null
+               where m3.thread_id = i.id and a is not null
                  and not (a = any(${[...self.emails]}::text[]))) as pc
-        from orbit.messages m where m.thread_id = ${threadId}::uuid
+        from unnest(${threadIds}::uuid[]) i(id)
+       cross join lateral (
+         select count(*)::int as n, min(m.sent_at) as first_at, max(m.sent_at) as last_at,
+                (array_agg(m.direction order by m.sent_at desc))[1] as dir
+           from orbit.messages m where m.thread_id = i.id) c
     ) s
-    where t.id = ${threadId}::uuid`;
+    where t.id = s.id`;
 }
 
 // supabase/functions/_shared/ingest/linkedin.ts
@@ -9648,18 +9769,31 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
     returning id`;
   const threadId = thread.id;
   const out = { threadId, inbound: [], inserted: 0, personIds: otherIds };
-  for (const { m, text: text2, sentAt, own, from } of fresh) {
-    const to = own ? otherIds : [];
-    const [row] = await db2.sql`
-      insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
-                                  sent_at, snippet, body_text)
-      values (${userId}::uuid, ${threadId}::uuid, 'linkedin', ${m.id}, ${own ? "out" : "in"}, ${from}::uuid,
-              ${to}::uuid[], ${sentAt}::timestamptz, ${text2.slice(0, 200)}, ${text2})
-      on conflict (user_id, provider, external_id) do nothing
-      returning id`;
-    if (!row) continue;
+  const stored = new Map(
+    fresh.length ? (await db2.sql`
+            insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id,
+                                        to_person_ids, sent_at, snippet, body_text)
+            select ${userId}::uuid, ${threadId}::uuid, 'linkedin', r.id, case when r.own then 'out' else 'in' end,
+                   r.from_id, case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end, r.at, r.snippet, r.body
+              from jsonb_to_recordset(${rowsJson(
+      fresh.map(({ m, text: text2, sentAt, own, from }) => ({
+        id: m.id,
+        own,
+        from_id: from,
+        at: sentAt,
+        snippet: text2.slice(0, 200),
+        body: text2
+      }))
+    )}::jsonb) as r(id text, own boolean, from_id uuid, at timestamptz, snippet text, body text)
+            on conflict (user_id, provider, external_id) do nothing
+            returning id, external_id`).map((r) => [r.external_id, r.id]) : []
+  );
+  for (const { m, sentAt, own } of fresh) {
+    const id = stored.get(m.id);
+    if (!id) continue;
+    stored.delete(m.id);
     out.inserted++;
-    if (!own) out.inbound.push({ id: row.id, externalId: m.id, sentAt });
+    if (!own) out.inbound.push({ id, externalId: m.id, sentAt });
   }
   await recountThread(db2, threadId, self);
   if (otherIds.length)

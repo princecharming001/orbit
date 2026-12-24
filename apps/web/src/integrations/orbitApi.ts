@@ -287,6 +287,8 @@ export interface SyncStatus {
   marks?: { changed: string | null; linkedin: string | null };
   /** setup is still running on the server (onboarding unfinished, an import going) */
   setup?: boolean;
+  /** the student's live channel (engine/liveChannel.ts); null or missing when the server has none */
+  live?: { url: string; key: string; topic: string } | null;
 }
 
 /** POST /notify/status: the first import's readiness as the server works it out, and how the student is told. */
@@ -328,6 +330,8 @@ export interface SyncPullResponse {
   deleted: Record<string, string[]>;
   cursor: string;
   hasMore: boolean;
+  /** something changed in the last moments, which the server may not have sent all of yet: ask again shortly */
+  again?: boolean;
 }
 
 /** One change for POST /sync/push */
