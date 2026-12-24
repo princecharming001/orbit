@@ -20,9 +20,6 @@ import { ownProfile } from './selfProfile';
 
 /** People change jobs: a kept profile is read again after this. */
 const FRESH_MS = 60 * 86_400_000;
-/** Reads for one visit to Discover, and what the day's allowance keeps for the rest of Orbit. */
-export const READS_PER_VISIT = 12;
-const LEAVE = 8;
 
 interface KeptProfile {
   at: string;
@@ -90,8 +87,9 @@ const deepOf = (p: LinkedInProfile): DeepProfile => ({
 const running = new Map<string, Promise<number>>();
 
 /**
- * Reads the profiles these cards still lack, best card first. Returns how many it kept; `stop` ends it between two
- * reads (the page closed). One run at a time per student: a second waits for the first, so nobody is read twice.
+ * Reads the profile of every one of these cards that still lacks one, best card first, until the day's allowance
+ * ends. Returns how many it kept; `stop` ends it between two reads (the page closed). One run at a time per student:
+ * a second waits for the first, so nobody is read twice.
  */
 export function readCardProfiles(
   user: Pick<User, 'id'>,
@@ -108,13 +106,12 @@ export function readCardProfiles(
 interface ReadOptions {
   stop?: () => boolean;
   now?: Date;
-  max?: number;
 }
 
 async function readAll(
   user: Pick<User, 'id'>,
   cards: DiscoverCard[],
-  { stop = () => false, now = new Date(), max = READS_PER_VISIT }: ReadOptions,
+  { stop = () => false, now = new Date() }: ReadOptions,
 ): Promise<number> {
   if (stop() || isOffline()) return 0;
   let kept = 0;
@@ -128,10 +125,10 @@ async function readAll(
   if (!missing.length) return 0;
   const source = await linkedInSourceFor(user);
   if (!source) return 0;
-  for (const id of missing.slice(0, max)) {
+  for (const id of missing) {
     if (stop()) break;
     const b = await readBudget(user.id, now);
-    if (linkedInPaused(b, now) || budgetLeft(b, 'profile') <= LEAVE) break;
+    if (linkedInPaused(b, now) || !budgetLeft(b, 'profile')) break;
     await spend(user.id, 'profile', now);
     // what anyone would see: another student's read from today will do
     const r = await source.profile(id, FULL_SECTIONS, { shared: true, recommendations: true });
