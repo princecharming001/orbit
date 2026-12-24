@@ -1,4 +1,4 @@
-import type { CalendarEvent, CoffeeChat, Person, Suggestion, TargetCompany } from '@orbit/core';
+import type { CalendarEvent, ChatStage, CoffeeChat, Person, Suggestion, TargetCompany } from '@orbit/core';
 import {
   ACTIVE_STAGES,
   CLOSED_STAGES,
@@ -21,6 +21,7 @@ import { PeopleList, SelectionBar } from '../components/people/PeopleList';
 import { BoardSkeleton, type ChatRow, PipelineBoard } from '../components/people/PipelineBoard';
 import { QUIET_DAYS, STAGE_COLOR, useNarrow, wentQuiet } from '../components/people/shared';
 import { useChatMove } from '../components/people/useChatMove';
+import { useMarquee } from '../components/people/useMarquee';
 import { type PeopleFilter, type PeopleView, peopleFilterOf, peopleViewOf } from '../components/people/view';
 import { CheckNowButton, RepliesChecked } from '../components/RepliesChecked';
 import { loadSchoolIndex } from '../data/schoolMatch';
@@ -153,7 +154,7 @@ export function People() {
     }
     return m;
   }, [chats]);
-  const { move, remove, setTime, dialogs } = useChatMove({ byId, meetingFor });
+  const { move, moveMany, remove, removeMany, setTime, dialogs } = useChatMove({ byId, meetingFor });
   // the rows are drawn again only when their own person, chat or card changes, so what they are given stays the same
   const moveRow = useSteady(move);
   const chatFor = useCallback((id: string) => chatByPerson.get(id), [chatByPerson]);
@@ -267,18 +268,37 @@ export function People() {
   ];
   const shownList = useMemo(() => list.slice(0, limit), [list, limit]);
   const hiddenPicks = [...selected].filter((id) => !shownIds.has(id)).length;
+  // the board: cards picked by dragging a box over them, or with Shift and a click (kept while a person is open)
+  const [boardPicks, setBoardPicks] = useViewState<ReadonlySet<string>>(
+    `people:board-picked:${userId ?? ''}`,
+    new Set(),
+  );
+  const onBoard = view === 'board';
+  const boardPicked = useMemo(
+    () =>
+      onBoard
+        ? rows.filter(
+            (r) => boardPicks.has(r.chat.id) && (showClosed || !CLOSED_STAGES.includes(r.chat.stage)),
+          )
+        : [],
+    [onBoard, rows, boardPicks, showClosed],
+  );
+  // only what is on the board counts: a card a filter or another device took away is not picked unseen
+  const boardPickIds = useMemo(() => new Set(boardPicked.map((r) => r.chat.id)), [boardPicked]);
+  useMarquee({ root: rootRef, on: onBoard && !loading, selected: boardPickIds, onChange: setBoardPicks });
   // who among the picks can get a message from Send to many, and why the rest cannot: said here before the page opens
   const [reach, setReach] = useState<{ ready: number; line?: string }>();
   const linkedInReady = useRef<Promise<boolean>>(undefined);
   const chatsKey = chats.map((c) => `${c.id}:${c.stage}:${c.updatedAt}`).join('|');
-  const pickKey = [...selected].sort().join(',');
+  const askFor = onBoard ? boardPicked.map((r) => r.person.id) : selecting ? [...selected] : [];
+  const pickKey = [...askFor].sort().join(',');
   useEffect(() => {
-    if (!user || !selecting || !selected.size) return setReach(undefined);
+    if (!user || !askFor.length) return setReach(undefined);
     let live = true;
     const t = setTimeout(() => {
       linkedInReady.current ??= linkedInBatchReady(user).catch(() => false);
       void linkedInReady.current
-        .then((linkedIn) => batchReach(user, [...selected], new Date(), { linkedIn }))
+        .then((linkedIn) => batchReach(user, askFor, new Date(), { linkedIn }))
         .then((r) => live && setReach({ ready: r.ready, line: leftOutLine([...r.states.values()]) }))
         .catch(() => undefined);
     }, 250);
@@ -286,10 +306,11 @@ export function People() {
       live = false;
       clearTimeout(t);
     };
-  }, [selecting, pickKey, userId, chatsKey]);
-  const writeToSelected = async () => {
-    if (!user || !selected.size) return;
-    const ids = pickedIds();
+  }, [pickKey, userId, chatsKey]);
+  const reachNote =
+    reach?.ready === 0 ? `Nobody here can get a message now. ${reach.line ?? ''}`.trim() : reach?.line;
+  const writeToSelected = async (ids = pickedIds()) => {
+    if (!user || !ids.length) return;
     linkedInReady.current ??= linkedInBatchReady(user).catch(() => false);
     const r = await batchReach(user, ids, new Date(), { linkedIn: await linkedInReady.current });
     // nobody can get a message: stay here, and the bar says who is left out and why
@@ -298,6 +319,7 @@ export function People() {
     // the picks became the batch: the list is back to a plain list for the next visit
     setSelecting(false);
     setSelected(new Set());
+    setBoardPicks(new Set());
     nav(`/send?batch=${b.id}`);
   };
   // a new filter is a new list: the picks of the last one do not carry over unseen
@@ -306,6 +328,7 @@ export function People() {
     if (lastFilter.current === filter) return;
     lastFilter.current = filter;
     setSelected(new Set());
+    setBoardPicks(new Set());
   }, [filter]);
   const updateParams = (change: (p: URLSearchParams) => void) => {
     const next = new URLSearchParams(latestParams.current);
@@ -581,11 +604,7 @@ export function People() {
               <SelectionBar
                 count={selected.size}
                 hidden={hiddenPicks}
-                note={
-                  reach?.ready === 0
-                    ? `Nobody here can get a message now. ${reach.line ?? ''}`.trim()
-                    : reach?.line
-                }
+                note={reachNote}
                 blocked={reach?.ready === 0}
                 onClear={() => setSelected(new Set())}
                 onWrite={() => void writeToSelected()}
@@ -665,17 +684,58 @@ export function People() {
           closedHidden={rows.length - companyRows.length}
         />
       ) : boardRows.length ? (
-        <PipelineBoard
-          rows={boardRows}
-          stages={stages}
-          filtering={filtering}
-          narrow={narrow}
-          nextFor={nextFor}
-          meetingFor={meetingFor}
-          move={move}
-          remove={remove}
-          setTime={setTime}
-        />
+        <>
+          <PipelineBoard
+            rows={boardRows}
+            stages={stages}
+            filtering={filtering}
+            narrow={narrow}
+            nextFor={nextFor}
+            meetingFor={meetingFor}
+            move={move}
+            moveMany={(chats, to) => void moveMany(chats, to)}
+            remove={remove}
+            setTime={setTime}
+            picked={boardPickIds}
+            onPick={setBoardPicks}
+          />
+          <SelectionBar
+            held
+            count={boardPicked.length}
+            note={reachNote}
+            blocked={reach?.ready === 0}
+            onClear={() => setBoardPicks(new Set())}
+            onWrite={() => void writeToSelected(boardPicked.map((r) => r.person.id))}
+          >
+            <Select
+              value=""
+              onChange={(e) => {
+                const to = e.target.value;
+                const chats = boardPicked.map((r) => r.chat);
+                if (to === 'remove') {
+                  setBoardPicks(new Set());
+                  void removeMany(chats);
+                } else if (to) void moveMany(chats, to as ChatStage);
+              }}
+              aria-label="Move the picked people to another stage, or remove them"
+              className="h-8 w-[132px] text-[13px]"
+              data-testid="board-move-picked"
+            >
+              <option value="" disabled>
+                Move to…
+              </option>
+              {STAGE_ORDER.filter(
+                (st) => st !== 'archived' && boardPicked.some((r) => r.chat.stage !== st),
+              ).map((st) => (
+                <option key={st} value={st}>
+                  {STAGE_LABELS[st]}
+                </option>
+              ))}
+              <hr />
+              <option value="remove">Remove from pipeline</option>
+            </Select>
+          </SelectionBar>
+        </>
       ) : (
         <StateCard
           tone="empty"
