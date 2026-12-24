@@ -28,7 +28,7 @@ import {
   HOP_WEIGHTS,
   hasHistoryWith,
   hopBand,
-  inferEdges,
+  inferEdgeSteps,
   keptOutOfSuggestions,
   kShortestPaths,
   MEDIUM_TIE,
@@ -57,7 +57,9 @@ import {
   type WeightedGraph,
   withoutRetiredTies,
 } from '@orbit/core';
+import { allCompanies, allPeople, peopleNow, peopleStamp } from '../db/rows';
 import { db, writeStamp } from '../db/schema';
+import { sliced } from './breathe';
 import { storedEvidence } from './hopEvidence';
 import { pairNotesFor } from './pairNotes';
 
@@ -99,15 +101,39 @@ export function targetCompanyMatcher(
   };
 }
 
-export async function recomputeEdges(userId: string): Promise<number> {
+/** Only the ties that are new, changed or gone are written: a graph worked out again and found the same writes nothing. */
+async function writeTies(next: Edge[], had: Edge[]): Promise<void> {
+  const before = new Map(had.map((e) => [e.id, e]));
+  const say = (e: Edge) => JSON.stringify(Object.entries(e).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  const changed: Edge[] = [];
+  for (const e of next) {
+    const old = before.get(e.id);
+    before.delete(e.id);
+    if (!old || say(old) !== say(e)) changed.push(e);
+  }
+  if (before.size) await db.edges.bulkDelete([...before.keys()]);
+  if (changed.length) await db.edges.bulkPut(changed);
+}
+
+/** One run at a time: they take turns now that a run lets the page breathe, so an older answer never lands last. */
+let tiesTurn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const next = tiesTurn.then(run, run);
+  tiesTurn = next.catch(() => undefined);
+  return next;
+}
+
+export const recomputeEdges = (userId: string): Promise<number> => inTurn(() => recomputeEdgesNow(userId));
+
+async function recomputeEdgesNow(userId: string): Promise<number> {
   const [people, affiliations, orgs, threads, events] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
+    allPeople(userId),
     db.affiliations.where('userId').equals(userId).toArray(),
-    db.organizations.toArray(),
+    allCompanies(),
     db.threads.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
   ]);
-  const edges = inferEdges({
+  const steps = inferEdgeSteps({
     userId,
     people,
     affiliations,
@@ -115,9 +141,12 @@ export async function recomputeEdges(userId: string): Promise<number> {
     threads,
     events,
   });
+  const edges = await sliced(steps);
   await db.transaction('rw', db.edges, async () => {
-    await db.edges.where('userId').equals(userId).delete();
-    await db.edges.bulkAdd(edges.map((e) => ({ ...e, id: `${userId}:${e.id}` })));
+    await writeTies(
+      edges.map((e) => ({ ...e, id: `${userId}:${e.id}` })),
+      await db.edges.where('userId').equals(userId).toArray(),
+    );
   });
   return edges.length;
 }
@@ -127,43 +156,52 @@ export async function recomputeEdges(userId: string): Promise<number> {
  * inference runs over everyone (it is pure, and a person's company and school edges need the whole group), but only
  * the edges touching these people are rewritten, so the rest of the stored graph is left as it was.
  */
-export async function updateEdgesFor(userId: string, personIds: string[]): Promise<number> {
+export const updateEdgesFor = (userId: string, personIds: string[]): Promise<number> =>
+  inTurn(() => updateEdgesNow(userId, personIds));
+
+async function updateEdgesNow(userId: string, personIds: string[]): Promise<number> {
   const ids = new Set(personIds);
   if (!ids.size) return 0;
   const [people, affiliations, orgs, threads, events] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
+    allPeople(userId),
     db.affiliations.where('userId').equals(userId).toArray(),
-    db.organizations.toArray(),
+    allCompanies(),
     db.threads.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
   ]);
   const touches = (e: Pick<Edge, 'personAId' | 'personBId'>) => ids.has(e.personAId) || ids.has(e.personBId);
-  const edges = inferEdges({
+  const steps = inferEdgeSteps({
     userId,
     people,
     affiliations,
     organizations: new Map(orgs.map((o) => [o.id, o])),
     threads,
     events,
-  }).filter(touches);
+  });
+  const edges = (await sliced(steps)).filter(touches);
   await db.transaction('rw', db.edges, async () => {
     const touched = [...ids];
-    await db.edges
+    const had = await db.edges
       .where('personAId')
       .anyOf(touched)
       .or('personBId')
       .anyOf(touched)
       .filter((e) => e.userId === userId)
-      .delete();
-    await db.edges.bulkPut(edges.map((e) => ({ ...e, id: `${userId}:${e.id}` })));
+      .toArray();
+    await writeTies(
+      edges.map((e) => ({ ...e, id: `${userId}:${e.id}` })),
+      had,
+    );
   });
   return edges.length;
 }
 
 type ReachGraph = { g: WeightedGraph; people: Map<string, Person>; edges: Edge[] };
 
-/** Every table the reach graph reads: a write to any of them builds it again. */
-const REACH_TABLES = ['people', 'edges', 'users', 'chats', 'outbound', 'pairNotes', 'engagement'] as const;
+/** Every table the reach graph reads besides the people: a write to any of them builds it again. */
+const REACH_TABLES = ['edges', 'users', 'chats', 'outbound', 'pairNotes', 'engagement'] as const;
+/** The people count only when something but a photo changed: photos arrive all day and move nobody on the graph. */
+const reachStamp = (userId: string): string => `${writeStamp(REACH_TABLES)}|${peopleStamp(userId)}`;
 /** A graph built for "now" serves later asks for "now" this long, while none of its tables changed. */
 export const REACH_GRAPH_REUSE_MS = 60_000;
 
@@ -182,7 +220,13 @@ const reachBuilds = new Map<string, ReachBuild>();
  * caller's own reuses only a graph built for that same time. Callers only read it.
  */
 export function buildReachGraph(userId: string, now?: Date): Promise<ReachGraph> {
-  const stamp = writeStamp(REACH_TABLES);
+  // someone was written to a moment ago: known first whether it changes anything here
+  if (peopleStamp(userId) === undefined) return peopleNow(userId).then(() => sharedReachGraph(userId, now));
+  return sharedReachGraph(userId, now);
+}
+
+function sharedReachGraph(userId: string, now?: Date): Promise<ReachGraph> {
+  const stamp = reachStamp(userId);
   const at = (now ?? new Date()).getTime();
   const prev = reachBuilds.get(userId);
   if (
@@ -198,7 +242,7 @@ export function buildReachGraph(userId: string, now?: Date): Promise<ReachGraph>
   // a write while it was being read: the graph answers this ask, but is not kept for the next one
   build.graph.then(
     () => {
-      if (writeStamp(REACH_TABLES) !== stamp && reachBuilds.get(userId) === build) reachBuilds.delete(userId);
+      if (reachStamp(userId) !== stamp && reachBuilds.get(userId) === build) reachBuilds.delete(userId);
     },
     () => {
       if (reachBuilds.get(userId) === build) reachBuilds.delete(userId);
@@ -213,7 +257,7 @@ export function resetReachGraphForTests(): void {
 
 async function buildReachGraphNow(userId: string, now: Date): Promise<ReachGraph> {
   const [people, edges, user, chats, asks] = await Promise.all([
-    db.people.where('userId').equals(userId).toArray(),
+    allPeople(userId),
     db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
     db.users.get(userId),
     db.chats.where('userId').equals(userId).toArray(),
@@ -990,7 +1034,7 @@ export async function reachCompany(
 ): Promise<CompanyReach> {
   const now = asked ?? new Date();
   const pool = opts.pool ?? 'close';
-  const orgs = await db.organizations.toArray();
+  const orgs = await allCompanies();
   const org = resolveOrg(orgs, orgQuery);
   // everyone at the company under any of its names: the organization rows and the raw names that name it
   const keyOf = orgKeyResolver(orgs);

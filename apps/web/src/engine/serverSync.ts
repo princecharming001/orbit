@@ -548,17 +548,21 @@ export async function writeFromServer(
     }
     if (ready.length) await t.bulkPut(ready);
     if (gone.length) await t.bulkDelete(gone);
-    if (table === 'tie_scores')
+    if (table === 'tie_scores') {
+      // everyone's score in one write: a page of them used to be a page of writes, each telling every open list
+      const scored = new Map<string, Partial<Person>>();
       for (const s of ready) {
         const score = Number(s.score);
         if (!Number.isFinite(score) || typeof s.personId !== 'string') continue;
-        await db.people.update(s.personId, {
+        scored.set(s.personId, {
           tieScore: score,
           tieBand: s.band as Person['tieBand'],
           tieExplanation: Array.isArray(s.explanation) ? (s.explanation as string[]) : undefined,
           strength: score / 100,
         });
       }
+      if (scored.size) await db.people.bulkUpdate([...scored].map(([key, changes]) => ({ key, changes })));
+    }
   });
   // an Orbit account's timeline: the touchpoints a browser account records while it reads mail and meetings
   if ((table === 'messages' || table === 'calendar_events') && ready.length)
@@ -726,7 +730,7 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
  */
 export async function resetSyncState(): Promise<void> {
   madeHereCache.clear();
-  await db.kv.bulkDelete([CURSOR_KEY, CURSOR_OWNER_KEY]);
+  await db.kv.bulkDelete([CURSOR_KEY, CURSOR_OWNER_KEY, REPAIRS_KEY]);
   await db.outbox.clear();
 }
 
@@ -1746,6 +1750,30 @@ export interface SyncLoopOptions {
 
 let lastDerived = 0;
 
+/** Goes up when a repair below is added or changed: every browser then runs them once more. */
+const REPAIRS = 1;
+const REPAIRS_KEY = 'serverSync.repairs';
+/** They also run again now and then, in case a row an older tab wrote needs one. */
+const REPAIRS_AGAIN_MS = 7 * 86_400_000;
+
+/** Mend what older versions left in this browser. Between them they read nine whole tables, so not on every open. */
+async function repairStored(): Promise<void> {
+  const last = (await db.kv.get(REPAIRS_KEY))?.value as { v?: number; at?: number } | undefined;
+  if (last?.v === REPAIRS && Date.now() - (last.at ?? 0) < REPAIRS_AGAIN_MS) return;
+  const ran = await Promise.allSettled([
+    repairStoredCompanies(),
+    repairStoredMessages(),
+    dropRetiredTies(),
+    repairDoubledRows(),
+    repairLinkedInMembers(),
+    repairStoredNames(),
+  ]);
+  for (const r of ran) if (r.status === 'rejected') console.warn('[orbit sync] repair', r.reason);
+  // one that failed runs again at the next open
+  if (ran.every((r) => r.status === 'fulfilled'))
+    await db.kv.put({ key: REPAIRS_KEY, value: { v: REPAIRS, at: Date.now() } });
+}
+
 /**
  * Start syncing for the signed-in user: the status at once (and a pull when it says something changed, or when it
  * cannot be read), the status poll while the tab is visible, the outbox flush on a timer and when the tab hides.
@@ -1754,12 +1782,7 @@ let lastDerived = 0;
 export function startServerSync(o: SyncLoopOptions): () => void {
   installOutboxHooks();
   syncUserId = o.user.id;
-  void repairStoredCompanies().catch(() => undefined);
-  void repairStoredMessages().catch(() => undefined);
-  void dropRetiredTies().catch(() => undefined);
-  void repairDoubledRows().catch((e) => console.warn('[orbit sync] repair doubles', e));
-  void repairLinkedInMembers().catch(() => undefined);
-  void repairStoredNames()
+  void repairStored()
     .catch(() => undefined)
     .then(() => backfillServerTouchpoints(o.user.id))
     .catch(() => undefined);

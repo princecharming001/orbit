@@ -30,6 +30,7 @@ import {
   warmthValue,
   withoutRetiredTies,
 } from '@orbit/core';
+import { pacer } from '../engine/breathe';
 import { inUseNow } from '../engine/sources';
 import { isServerUser } from '../integrations/orbitApi';
 import { notesAbout } from './reads';
@@ -235,17 +236,24 @@ export async function connectorPoolCurrent(userId: string): Promise<boolean> {
 export async function recomputePersonStrength(
   personId: string,
   now = new Date(),
+  shared?: SharedTieInput,
 ): Promise<Person | undefined> {
   const person = await db.people.get(personId);
   if (!person) return undefined;
   // account mode: orbit-api scores from the whole mailbox; this browser only holds a slice of it
   if (isServerUser(person.userId)) return person;
-  const { input, calibration, touches } = await tieInputOf(person);
+  const { input, calibration, touches } = await tieInputOf(person, shared);
   const r = tieStrength(input, now, calibration);
   const last = r.breakdown.lastInteractionAt;
   const fields = { ...tieFields(r), lastInteractionAt: last, interactionCount: touches };
   await db.people.update(personId, { ...fields, updatedAt: now.toISOString() });
   return { ...person, ...fields };
+}
+
+/** Rescore several people one after another: what they share (the student's resume, the sources in use) is read once. */
+export async function recomputePeopleStrength(personIds: Iterable<string>, now = new Date()): Promise<void> {
+  const shared: SharedTieInput = {};
+  for (const id of new Set(personIds)) await recomputePersonStrength(id, now, shared);
 }
 
 /**
@@ -261,16 +269,29 @@ export async function recomputePersonConnector(personId: string, now = new Date(
   await db.people.update(personId, connectorFieldsOf(connector));
 }
 
+/** What scoring reads that is the same for everyone of one student's; filled by the first person scored. */
+interface SharedTieInput {
+  userId?: string;
+  inUse?: Awaited<ReturnType<typeof inUseNow>>;
+  ctx?: TieContext;
+}
+
 /** What scoring one person reads: their touches (sources in use), jobs, notes, rating, replies and the calibration. */
 async function tieInputOf(
   person: Person,
+  shared: SharedTieInput = {},
 ): Promise<{ input: TieHistoryInput; calibration?: TieCalibration; touches: number }> {
   const personId = person.id;
-  const inUse = await inUseNow(person.userId);
+  if (shared.userId !== person.userId) {
+    shared.userId = person.userId;
+    shared.inUse = await inUseNow(person.userId);
+    shared.ctx = await loadTieContext(person.userId);
+  }
+  const inUse = shared.inUse!;
   const [all, affiliations, ctx, notes, label, calibration] = await Promise.all([
     db.touchpoints.where('personId').equals(personId).toArray(),
     db.affiliations.where('personId').equals(personId).toArray(),
-    loadTieContext(person.userId),
+    shared.ctx!,
     notesAbout(person.userId, personId),
     db.tieLabels.get(personId),
     db.kv.get(calibrationKey(person.userId)),
@@ -368,18 +389,39 @@ export async function recomputeAllStrengths(userId: string, now = new Date()): P
       .map((p) => ({ z: score(p).tie.z, closeness: labels.get(p.id)!.closeness })),
   );
   await db.kv.put({ key: calibrationKey(userId), value: calibration ?? null });
-  const updates = people.map((p) => {
+  const pace = pacer();
+  const updates: { id: string; changes: Partial<Person> }[] = [];
+  for (const p of people) {
+    // everyone is scored: a stretch at a time, so the page answers while it runs
+    if (pace.due()) await pace.rest();
     const r = score(p, calibration);
-    return {
+    updates.push({
       id: p.id,
       changes: {
         ...tieFields(r),
         lastInteractionAt: r.breakdown.lastInteractionAt,
         interactionCount: (byPerson.get(p.id) ?? []).length,
       },
-    };
+    });
+  }
+  // most people score the same as yesterday: only the ones that moved are written
+  const moved = updates.filter(({ id, changes }) => {
+    const before = byId.get(id)! as unknown as Record<string, unknown>;
+    return Object.entries(changes).some(([k, v]) => JSON.stringify(before[k]) !== JSON.stringify(v));
   });
-  await db.people.bulkUpdate(updates.map((u) => ({ key: u.id, changes: u.changes })));
+  if (moved.length)
+    await db.transaction('rw', db.people, async () => {
+      const now = await db.people.bulkGet(moved.map((u) => u.id));
+      // someone scored by themselves while this ran (a note saved just now) keeps that newer score
+      const still = moved.filter((u, i) => {
+        const before = byId.get(u.id)!;
+        const at = now[i];
+        return !!at && at.tieScore === before.tieScore && at.lastInteractionAt === before.lastInteractionAt;
+      });
+      // a few hundred at a time, in one transaction: the lists hear of it once, and no single write holds the page
+      for (let i = 0; i < still.length; i += 250)
+        await db.people.bulkUpdate(still.slice(i, i + 250).map((u) => ({ key: u.id, changes: u.changes })));
+    });
   // the whole pool was built just now, under this rule
   await db.kv.put({ key: poolKey(userId), value: CONNECTOR_RULE_VERSION });
 }

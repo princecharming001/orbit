@@ -22,6 +22,8 @@ import {
   type PitchMessage,
   studentColdPitchMark,
 } from '@orbit/core';
+import { suggestionsIn } from '../db/reads';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { retireSuggestions } from './stages';
@@ -53,12 +55,12 @@ interface PitchRead {
  * limits the read to those people (the chat asks about a handful at a time); without it, everyone.
  */
 async function readPitchInputs(userId: string, only?: ReadonlySet<string>): Promise<PitchRead[]> {
-  const [allPeople, allThreads, outbound, events, notes, labels, chats] = await Promise.all([
+  const [found, allThreads, outbound, events, notes, labels, chats] = await Promise.all([
     only
       ? db.people
           .bulkGet([...only])
           .then((rows) => rows.filter((p): p is Person => !!p && p.userId === userId))
-      : db.people.where('userId').equals(userId).toArray(),
+      : allPeople(userId),
     db.threads.where('userId').equals(userId).toArray(),
     db.outbound.where('userId').equals(userId).toArray(),
     db.events.where('userId').equals(userId).toArray(),
@@ -66,7 +68,7 @@ async function readPitchInputs(userId: string, only?: ReadonlySet<string>): Prom
     db.tieLabels.where('userId').equals(userId).toArray(),
     db.chats.where('userId').equals(userId).toArray(),
   ]);
-  const people = only ? allPeople.filter((p) => only.has(p.id)) : allPeople;
+  const people = only ? found.filter((p) => only.has(p.id)) : found;
   let messages: EmailMessage[];
   if (only) {
     // their threads, and anything they sent on a thread that does not list them (an account keeps the sender only)
@@ -169,15 +171,17 @@ export async function sweepColdPitches(
 ): Promise<{ flagged: string[]; cleared: string[] }> {
   const out = { flagged: [] as string[], cleared: [] as string[] };
   if (isServerUser(userId)) return out;
+  const writes: { key: string; changes: Partial<Person> }[] = [];
   for (const { person: p, input, any } of await readPitchInputs(userId)) {
     if (p.coldPitch?.by === 'student') continue;
     if (!any && !p.coldPitch) continue;
     const next = nextColdPitchMark(p.coldPitch, coldPitchVerdict(input), now);
     if (next === undefined) continue;
-    await db.people.update(p.id, { coldPitch: next ?? undefined });
+    writes.push({ key: p.id, changes: { coldPitch: next ?? undefined } });
     if (next) out.flagged.push(p.id);
     else out.cleared.push(p.id);
   }
+  if (writes.length) await db.people.bulkUpdate(writes);
   return out;
 }
 
@@ -209,18 +213,11 @@ export async function notVolunteeredAmong(
  * with each), and their Discover picks. Returns how many cards were retired.
  */
 export async function settleColdPitches(userId: string, now = new Date()): Promise<number> {
-  const flagged = new Set(
-    (await db.people.where('userId').equals(userId).toArray()).filter(isColdPitch).map((p) => p.id),
-  );
+  const flagged = new Set((await allPeople(userId)).filter(isColdPitch).map((p) => p.id));
   if (!flagged.size) return 0;
-  const cards = await db.suggestions
-    .where('userId')
-    .equals(userId)
-    .filter(
-      (s: Suggestion) =>
-        (s.status === 'pending' || s.status === 'snoozed') && !!s.personId && flagged.has(s.personId),
-    )
-    .toArray();
+  const cards = (await suggestionsIn(userId, 'pending', 'snoozed')).filter(
+    (s: Suggestion) => !!s.personId && flagged.has(s.personId),
+  );
   if (cards.length) await retireSuggestions(cards, 'cold_pitch', now);
   await db.recommendations
     .where('userId')

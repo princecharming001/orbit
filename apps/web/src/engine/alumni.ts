@@ -10,6 +10,7 @@
  */
 import type { Affiliation, Person, User } from '@orbit/core';
 import { isAlumniAddress, loadSchoolIndex, sameSchool, schoolDomainOf } from '../data/schoolMatch';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 
 export type SchoolTie = 'alum' | 'same_school';
@@ -55,7 +56,7 @@ export async function recomputeAlumni(
 ): Promise<{ lost: string[]; gained: string[] }> {
   await loadSchoolIndex().catch(() => undefined);
   const [people, affiliations] = await Promise.all([
-    db.people.where('userId').equals(user.id).toArray(),
+    allPeople(user.id),
     db.affiliations.where('userId').equals(user.id).toArray(),
   ]);
   const education = new Map<string, Affiliation[]>();
@@ -66,9 +67,14 @@ export async function recomputeAlumni(
   for (const p of people) {
     const alum = schoolTie(p, education.get(p.id) ?? [], user, now) === 'alum';
     if (alum === !!p.isAlumni) continue;
-    await db.people.update(p.id, { isAlumni: alum });
     (alum ? gained : lost).push(p.id);
   }
+  // one write for everyone whose label changed
+  if (gained.length || lost.length)
+    await db.people.bulkUpdate([
+      ...gained.map((key) => ({ key, changes: { isAlumni: true } })),
+      ...lost.map((key) => ({ key, changes: { isAlumni: false } })),
+    ]);
   return { lost, gained };
 }
 

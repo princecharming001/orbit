@@ -19,8 +19,8 @@ const pkPart = (dbName: string, table: string) => `idb://${dbName}/${table}/`;
 
 /** Rows read in one go: small enough that taking them in is never a freeze, even on a slow laptop. */
 const PIECE = 400;
-/** More changed rows than this and the table is read again in pieces. */
-const PATCH_MAX = 4000;
+/** Changed rows are asked for one by one up to this many, or a quarter of the table: past both, the pieces are cheaper. */
+const PATCH_FEW = 64;
 
 const SAFE_KEY = 'id';
 type Row = { id: string };
@@ -91,6 +91,8 @@ export class RowStore<T extends Row> {
   private generation = 0;
   /** goes up with every row that changed, quiet or not */
   version = 0;
+  /** goes up only when something a list shows changed */
+  loud = 0;
 
   constructor(
     private readonly dbName: string,
@@ -117,7 +119,6 @@ export class RowStore<T extends Row> {
         if (from === to && typeof from === 'string') this.dirty.add(from);
         else this.reload = true;
       });
-    if (this.dirty.size > PATCH_MAX) this.reload = true;
     // emptied or rewritten while no page is looking: read again when one is, not now
     if (this.reload && !this.watched) {
       this.reset();
@@ -136,6 +137,7 @@ export class RowStore<T extends Row> {
   /** The database was closed, wiped or opened again: nothing held here can be trusted. */
   reset(): void {
     this.generation++;
+    this.loud++;
     const again = this.full ?? this.loading?.for;
     this.rows = new Map();
     this.missing.clear();
@@ -159,6 +161,8 @@ export class RowStore<T extends Row> {
   private async flushNow(): Promise<void> {
     while (this.reload || this.dirty.size) {
       const gen = this.generation;
+      if (this.full !== undefined && this.dirty.size > Math.max(PATCH_FEW, this.rows.size / 4))
+        this.reload = true;
       if (this.reload) {
         this.reload = false;
         this.dirty.clear();
@@ -226,6 +230,7 @@ export class RowStore<T extends Row> {
   }
 
   private tell(loud: boolean, touched?: string[]): void {
+    if (loud) this.loud++;
     if (loud && this.full !== undefined) {
       this.take();
       for (const fn of [...this.listeners]) fn();
@@ -321,6 +326,11 @@ export class RowStore<T extends Row> {
   /** Whether every row is here. */
   ready(userId = ''): boolean {
     return this.full === userId;
+  }
+
+  /** Whether every row is here and no write is still being taken in. */
+  settled(userId = ''): boolean {
+    return this.full === userId && !this.timer && !this.dirty.size && !this.reload && !this.flushing;
   }
 
   /** The rows as they are now, quiet changes included, in the database's order. */

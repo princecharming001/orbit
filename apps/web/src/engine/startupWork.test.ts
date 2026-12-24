@@ -70,7 +70,7 @@ const BUDGET: Record<string, Work> = {
   buildDemo: {
     transactions: 7_850, // 6,266
     reads: 8_300, // 6,637
-    rowsRead: 54_000, // 43,203
+    rowsRead: 22_200, // 17,706 (43,203 before the people and companies were kept in memory, db/rows.ts)
     writes: 3_900, // 3,127
     storedPersonVerdict: 50, // 0: only people in a likely duplicate pair are read (8,740 when it was everyone)
     findDuplicatePairs: 115, // 92
@@ -79,9 +79,9 @@ const BUDGET: Record<string, Work> = {
   // the demo opened for the first time that day: every closeness score again, and the day's brief
   firstOpen: {
     transactions: 250, // 200
-    reads: 580, // 463 (653 before the import kept every company in memory instead of asking for each)
+    reads: 375, // 298 (463 before the scores of everyone were written in one go)
     rowsRead: 7_500, // 5,974
-    writes: 275, // 218
+    writes: 55, // 44 (218 when a score that had not moved was written again)
     storedPersonVerdict: 50, // 0
     findDuplicatePairs: 2, // 0
     tieStrength: 240, // 190
@@ -99,9 +99,9 @@ const BUDGET: Record<string, Work> = {
   // a student's own profile opened for the first time: the one-time cleanup (engine/cleanup.ts) and the repairs
   ownFirstOpen: {
     transactions: 2_030, // 1,625
-    reads: 2_375, // 1,899
+    reads: 1_715, // 1,372 (1,899 before what scoring shares was read once for everyone)
     rowsRead: 9_700, // 7,757
-    writes: 295, // 234
+    writes: 175, // 140 (234 when a score that had not moved was written again)
     storedPersonVerdict: 120, // 95: everyone once, when the rule's version changes
     findDuplicatePairs: 2, // 0
     tieStrength: 240, // 190
@@ -110,7 +110,7 @@ const BUDGET: Record<string, Work> = {
   ownLaterOpen: {
     transactions: 39, // 31
     reads: 37, // 29
-    rowsRead: 940, // 752 (1,001 with three whole tables read on every open)
+    rowsRead: 600, // 477 (752 before the people were kept in memory, 1,001 with three whole tables read on every open)
     writes: 5, // 2
     storedPersonVerdict: 0,
     findDuplicatePairs: 0,

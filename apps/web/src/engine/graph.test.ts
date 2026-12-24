@@ -233,10 +233,11 @@ describe('with the demo network', () => {
   it('a company opened on the Map shares the graph the Map already built, and finds the same people (MP-18)', async () => {
     resetReachGraphForTests();
     await buildReachGraph(user.id);
-    const read = vi.spyOn(db.people, 'where');
+    // the edges: the people themselves come from memory either way
+    const read = vi.spyOn(db.edges, 'where');
     try {
       const shared = await reachCompany(user.id, 'Stripe');
-      // no second read of everyone: the graph came from the one the Map built
+      // no second read of the network: the graph came from the one the Map built
       expect(read).not.toHaveBeenCalled();
       // a time of the caller's own still builds for that time
       await reachCompany(user.id, 'Stripe', new Date());

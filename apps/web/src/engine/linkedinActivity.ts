@@ -18,7 +18,8 @@
  */
 import type { Person, TouchpointKind, User } from '@orbit/core';
 import { newId, TOUCHPOINT_WEIGHTS } from '@orbit/core';
-import { recomputePersonStrength } from '../db/repo';
+import { recomputePeopleStrength } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { isServerUser } from '../integrations/orbitApi';
@@ -175,7 +176,7 @@ async function recordPostTouch(
 
 /** Everyone the student has, by LinkedIn member id (hidden people are left alone). */
 async function peopleByMember(userId: string): Promise<Map<string, Person>> {
-  const people = await db.people.where('userId').equals(userId).toArray();
+  const people = await allPeople(userId);
   return new Map(
     people.filter((p) => p.linkedinMemberId && !p.hiddenAt).map((p) => [p.linkedinMemberId!, p] as const),
   );
@@ -287,7 +288,7 @@ export async function syncLinkedInActivity(
     if (ok) next.postsCheckedAt = now.toISOString();
   }
 
-  for (const id of touched) await recomputePersonStrength(id, now);
+  await recomputePeopleStrength(touched, now);
   // the connection sync and the reply reader write this row too: merge into what is there now
   const fresh = await liveLinkedInAccount(user.id);
   await db.integrations.update(row.id, { syncState: { ...(fresh?.syncState ?? row.syncState), ...next } });

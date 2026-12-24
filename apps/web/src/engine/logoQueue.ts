@@ -17,6 +17,7 @@
  * come from the mock connector.
  */
 import { normalizeCompany, type User } from '@orbit/core';
+import { allCompanies, allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { mockCompanyByName } from '../integrations/connectorsMock';
 import {
@@ -136,7 +137,7 @@ async function namesToSend(
   tried: Tried,
   now: Date,
 ): Promise<{ key: string; name: string }[]> {
-  const orgs = await db.organizations.toArray();
+  const orgs = await allCompanies();
   const asked = await logosAskedAt();
   // a LinkedIn link that has expired shows nothing: the company is asked for again (the answer is Orbit's own copy)
   const done = new Set(
@@ -263,7 +264,7 @@ export async function pullKnownLogos(
   const source = opts.source ?? (await companySourceFor(user));
   if (!source) return 0;
   const pulled = ((await db.kv.get(pulledKey(user.id)))?.value as Record<string, number> | undefined) ?? {};
-  const orgs = await db.organizations.toArray();
+  const orgs = await allCompanies();
   const byKey = new Map<string, string>();
   for (const o of orgs) {
     const key = o.nameNormalized || normalizeCompany(o.name);
@@ -277,10 +278,10 @@ export async function pullKnownLogos(
   // the companies the most people work at first, so a short visit still fills the rows seen most
   const keyOf = new Map(orgs.map((o) => [o.id, o.nameNormalized || normalizeCompany(o.name)] as const));
   const count = new Map<string, number>();
-  await db.people.each((p) => {
+  for (const p of await allPeople(user.id)) {
     const k = p.currentOrganizationId ? keyOf.get(p.currentOrganizationId) : undefined;
     if (k) count.set(k, (count.get(k) ?? 0) + 1);
-  });
+  }
   const todo = [...byKey].sort((a, b) => (count.get(b[0]) ?? 0) - (count.get(a[0]) ?? 0));
   let put = 0;
   let calls = 0;

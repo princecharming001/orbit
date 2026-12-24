@@ -1,5 +1,5 @@
 import { type EmailMessage, type RapportReading, replyRapport, type User, type Valence } from '@orbit/core';
-import { recomputeAllStrengths, recomputePersonStrength } from '../db/repo';
+import { recomputeAllStrengths, recomputePeopleStrength } from '../db/repo';
 import { db } from '../db/schema';
 import { claudeReachable, llmRapport } from '../integrations/anthropic';
 import { isServerUser } from '../integrations/orbitApi';
@@ -67,7 +67,7 @@ export async function refineRapport(userId: string, now = new Date()): Promise<n
     await db.messages.update(m.id, { extraction: { ...fresh.extraction, rapport: reading } });
     people.add(m.fromPersonId!);
   }
-  for (const pid of people) await recomputePersonStrength(pid, now);
+  await recomputePeopleStrength(people, now);
   return todo.length && people.size ? people.size : 0;
 }
 

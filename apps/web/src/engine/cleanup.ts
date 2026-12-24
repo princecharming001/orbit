@@ -19,7 +19,9 @@
  * stays. Every open "Possible duplicate" question about such a record is closed.
  */
 import type { User } from '@orbit/core';
-import { recomputePersonStrength } from '../db/repo';
+import { suggestionsIn } from '../db/reads';
+import { recomputePeopleStrength } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { recomputeAlumni } from './alumni';
@@ -55,23 +57,20 @@ export async function setAsideNonPeople(user: User, now = new Date()): Promise<n
   let marked = 0;
   if (!isServerUser(user.id)) {
     const acted = await peopleActedOn(user.id);
-    const people = await db.people.where('userId').equals(user.id).toArray();
+    const people = await allPeople(user.id);
     const gone = new Set<string>();
     for (const p of people) {
       if (!p.isHuman || !isNonPerson(p, acted)) continue;
-      await db.people.update(p.id, { isHuman: false });
       gone.add(p.id);
     }
+    // all at once: one write, not one for each of them
+    if (gone.size) await db.people.bulkUpdate([...gone].map((key) => ({ key, changes: { isHuman: false } })));
     marked = gone.size;
     if (gone.size) {
       // what was waiting about them goes with them: cards in the brief, and people-to-meet picks
-      const cards = await db.suggestions
-        .where('userId')
-        .equals(user.id)
-        .filter(
-          (c) => !!c.personId && gone.has(c.personId) && (c.status === 'pending' || c.status === 'snoozed'),
-        )
-        .toArray();
+      const cards = (await suggestionsIn(user.id, 'pending', 'snoozed')).filter(
+        (c) => !!c.personId && gone.has(c.personId),
+      );
       if (cards.length) await retireSuggestions(cards, 'not_a_person', now);
       await db.recommendations
         .where('userId')
@@ -148,10 +147,8 @@ export async function cleanUpGuesses(user: User, now = new Date()): Promise<Clea
 
   // 3. closeness under the new rule
   const ids = await db.people.where('userId').equals(user.id).primaryKeys();
-  for (const id of ids) {
-    await recomputePersonStrength(id, now);
-    stats.people++;
-  }
+  await recomputePeopleStrength(ids, now);
+  stats.people += ids.length;
 
   // 4. the demo's sample rows left behind
   if (await db.users.get(DEMO_USER_ID)) {

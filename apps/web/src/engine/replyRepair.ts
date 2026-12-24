@@ -15,7 +15,7 @@
  */
 import type { ChatStage, CoffeeChat, StageEvent, User } from '@orbit/core';
 import { AWAITING_FIRST_REPLY, kindAllowedInStage, sentForChat } from '@orbit/core';
-import { recomputePersonStrength } from '../db/repo';
+import { recomputePeopleStrength } from '../db/repo';
 import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/connectorsMock';
 import { isServerUser } from '../integrations/orbitApi';
@@ -224,10 +224,8 @@ export async function repairFalseReplies(
   }
 
   // 3. closeness without them
-  for (const id of rescore) {
-    await recomputePersonStrength(id, now);
-    stats.people++;
-  }
+  await recomputePeopleStrength(rescore, now);
+  stats.people += rescore.size;
   await db.kv.put({ key, value: { at: now.toISOString(), ...stats } });
   return stats;
 }

@@ -14,6 +14,7 @@ import {
   normalizeLinkedInUrl,
   roleFromHeadline,
 } from '@orbit/core';
+import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import {
   mockLinkedInFoundAt,
@@ -126,17 +127,16 @@ export async function searchLinkedInLive(
     cursor = r.value.cursor;
     total = r.value.total;
   }
-  const mine = await db.people.where('userId').equals(user.id).toArray();
+  const mine = await allPeople(user.id);
   const known = new Map(mine.filter((p) => p.linkedinMemberId).map((p) => [p.linkedinMemberId!, p]));
   // someone Orbit already has, found again: a fresh LinkedIn photo, and the headline where Orbit had none
-  for (const f of people) {
+  const fresher = people.flatMap((f) => {
     const p = known.get(f.memberId);
-    if (p && (freshPhoto(p.photoUrl, f.pictureUrl) !== p.photoUrl || (!p.headline && f.headline)))
-      await db.people.update(p.id, {
-        photoUrl: freshPhoto(p.photoUrl, f.pictureUrl),
-        headline: p.headline ?? f.headline,
-      });
-  }
+    if (!p || (freshPhoto(p.photoUrl, f.pictureUrl) === p.photoUrl && (p.headline || !f.headline))) return [];
+    const changes = { photoUrl: freshPhoto(p.photoUrl, f.pictureUrl), headline: p.headline ?? f.headline };
+    return [{ key: p.id, changes }];
+  });
+  if (fresher.length) await db.people.bulkUpdate(fresher);
   return {
     ok: true,
     people: people.map((p) => {
@@ -365,7 +365,7 @@ export function lookUpLinkedInPeople(
       people = r.people;
       cursor = r.cursor;
     }
-    const mine = await db.people.where('userId').equals(user.id).toArray();
+    const mine = await allPeople(user.id);
     const known = new Map(mine.filter((p) => p.linkedinMemberId).map((p) => [p.linkedinMemberId!, p.id]));
     return {
       ok: true,
@@ -393,7 +393,7 @@ export type ProfileLookup =
 export async function personAtLinkedInUrl(userId: string, url: string): Promise<Person | undefined> {
   const slug = linkedInSlug(url);
   if (!slug) return undefined;
-  const mine = await db.people.where('userId').equals(userId).toArray();
+  const mine = await allPeople(userId);
   return mine.find(
     (p) =>
       p.isHuman &&
@@ -480,7 +480,7 @@ export async function lookUpLinkedInProfile(user: Pick<User, 'id'>, link: string
   if (!r.ok) return r;
   const found = r.found;
   // someone Orbit has under their member id, whose link was kept in another form
-  const mine = await db.people.where('userId').equals(user.id).toArray();
+  const mine = await allPeople(user.id);
   const known = mine.find((p) => p.linkedinMemberId === found.memberId && p.isHuman && !p.hiddenAt);
   if (known) return { ok: true, person: known };
   return { ok: true, found: { ...found, id: rememberFound(found) } };

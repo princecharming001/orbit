@@ -15,6 +15,10 @@ import { db } from './schema';
  */
 
 const DAY = 86_400_000;
+/** The ends of a range of times; a time that is no time at all leaves its side open. */
+const from = (d: Date) => (Number.isNaN(d.getTime()) ? '' : new Date(d.getTime() - DAY).toISOString());
+const to = (d?: Date) =>
+  !d || Number.isNaN(d.getTime()) ? '\uffff' : new Date(d.getTime() + DAY).toISOString();
 
 /** The student's cards in these states, by the index on state. */
 export const suggestionsIn = (userId: string, ...states: Suggestion['status'][]): Promise<Suggestion[]> =>
@@ -42,12 +46,7 @@ export const outboundIn = (
 export const sentAround = (userId: string, since: Date, until?: Date): Promise<OutboundMessage[]> =>
   db.outbound
     .where('[userId+sentAt]')
-    .between(
-      [userId, new Date(since.getTime() - DAY).toISOString()],
-      [userId, until ? new Date(until.getTime() + DAY).toISOString() : '\uffff'],
-      true,
-      true,
-    )
+    .between([userId, from(since)], [userId, to(until)], true, true)
     .toArray();
 
 /** The notes about this person. */
@@ -72,12 +71,7 @@ export const eventsWith = (userId: string, personId: string): Promise<CalendarEv
 export const eventsFrom = (userId: string, since: Date, until?: Date): Promise<CalendarEvent[]> =>
   db.events
     .where('[userId+startAt]')
-    .between(
-      [userId, new Date(since.getTime() - DAY).toISOString()],
-      [userId, until ? new Date(until.getTime() + DAY).toISOString() : '\uffff'],
-      true,
-      true,
-    )
+    .between([userId, from(since)], [userId, to(until)], true, true)
     .toArray();
 
 /** The conversations any of these people are in, each once. */

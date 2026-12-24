@@ -11,6 +11,7 @@ import {
   titleChangedMeaningfully,
 } from '@orbit/core';
 import { addTouchpoint, recomputeAllStrengths } from '../db/repo';
+import { allPeople } from '../db/rows';
 import { db, type IntegrationAccount } from '../db/schema';
 import { generateBrief, recommendationsRefresh } from './brief';
 import { recomputeEdges } from './graph';
@@ -210,13 +211,10 @@ export async function importLiveConnections(
   const printOf = (c: (typeof kept)[number]) =>
     [c.company?.trim() ?? '', c.position?.trim() ?? '', c.firstName.trim(), c.lastName.trim()].join('|');
   const stored = new Map<string, string>();
-  await db.people
-    .where('userId')
-    .equals(user.id)
-    .each((p) => {
-      if (p.linkedinMemberId) stored.set(p.linkedinMemberId, p.id);
-      if (p.linkedinSlug) stored.set(p.linkedinSlug, p.id);
-    });
+  for (const p of await allPeople(user.id)) {
+    if (p.linkedinMemberId) stored.set(p.linkedinMemberId, p.id);
+    if (p.linkedinSlug) stored.set(p.linkedinSlug, p.id);
+  }
   const known = kept.map((c) => {
     const k = keyOf(c);
     return k && seen[k] === printOf(c) ? stored.get(k) : undefined;
@@ -237,6 +235,13 @@ export async function importLiveConnections(
   // stretch marked as imported
   const at = new Date().toISOString();
   const finish = async (idx: number[], ids: (string | undefined)[]) => {
+    // read together and written together: a connection list is thousands of people
+    const now = new Map(
+      (await db.people.bulkGet([...new Set(ids.filter((id): id is string => !!id))])).flatMap((p) =>
+        p ? [[p.id, p] as const] : [],
+      ),
+    );
+    const writes = new Map<string, Partial<Person>>();
     for (let n = 0; n < idx.length; n++) {
       const i = idx[n]!;
       const { memberId, photoUrl } = kept[i]!;
@@ -245,16 +250,20 @@ export async function importLiveConnections(
       const k = keyOf(kept[i]!);
       if (id && k) seen[k] = printOf(kept[i]!);
       if ((!memberId && !photoUrl && !headline) || !id) continue;
-      const p = await db.people.get(id);
+      const p = now.get(id);
       if (!p) continue;
-      const patch: Partial<typeof p> = {};
+      const patch: Partial<Person> = {};
       if (memberId && p.linkedinMemberId !== memberId) patch.linkedinMemberId = memberId;
       // their LinkedIn photo (the map and every list show it); a newer link replaces an expiring one
       const photo = freshPhoto(p.photoUrl, photoUrl);
       if (photo !== p.photoUrl) patch.photoUrl = photo;
       if (headline) Object.assign(patch, await roleFromLiveHeadline(p, headline));
-      if (Object.keys(patch).length) await db.people.update(id, { ...patch, updatedAt: at });
+      if (!Object.keys(patch).length) continue;
+      // the same person twice in the list: the second line reads what the first one wrote
+      now.set(id, { ...p, ...patch });
+      writes.set(id, { ...writes.get(id), ...patch, updatedAt: at });
     }
+    if (writes.size) await db.people.bulkUpdate([...writes].map(([key, changes]) => ({ key, changes })));
     await db.kv.put({ key: seenKey, value: seen });
   };
   // the unchanged first, then the rest in stretches, each saved as it lands: a sync cut short (the tab closed)
