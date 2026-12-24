@@ -155,11 +155,19 @@ const arrayTypes = Object.fromEntries(
 );
 
 /**
+ * How long an unused connection stays open. The API keeps its own between a student's clicks: a new one costs TCP, TLS
+ * and the password handshake across regions, about 0.6 s, which was most of /sync/status's time at 20 s. Nobody waits
+ * on the other functions, and each of their short-lived instances held its share of the 60 for as long.
+ */
+export const CLICKS_IDLE_SEC = 240;
+export const BEHIND_IDLE_SEC = 30;
+
+/**
  * The production database: one small pool per function instance. The connections are the database's own (60 for every
  * app on the project, about half of them taken at rest), so a pool stays small: prepared statements share a connection's
  * wire, so four carry more than they did.
  */
-export function connectDb(url: string, max = 4): Db {
+export function connectDb(url: string, max = 4, idleSec = BEHIND_IDLE_SEC): Db {
   // A statement with parameters takes two round trips the first time a connection sees it (what types are they, then
   // run it) and one from then on, and only then can several share the wire. The transaction pooler (port 6543) keeps no
   // statements between transactions, so there every one takes two.
@@ -171,9 +179,7 @@ export function connectDb(url: string, max = 4): Db {
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
-    // kept open between a student's clicks: a new connection costs TCP, TLS and the password
-    // handshake across regions, about 0.6 s, which was most of /sync/status's time with a 20 s idle timeout
-    idle_timeout: 240,
+    idle_timeout: idleSec,
     connect_timeout: 10,
     onnotice: () => {},
   });
