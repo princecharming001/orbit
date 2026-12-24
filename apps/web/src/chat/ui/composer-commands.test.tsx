@@ -288,7 +288,7 @@ describe('the command in the box', () => {
     expect(token()!.textContent).toBe('/email');
     expect(has(box())).toBe(false);
     expect(box().value).toBe('');
-    expect(box().placeholder).toBe('who, e.g. 20 seed investors in fintech');
+    expect(box().placeholder).toBe('20 seed investors in fintech');
     type('20 investors\nin fintech');
     expect(box().value).toBe('20 investors\nin fintech');
     expect(stored()).toBe('/email 20 investors\nin fintech');

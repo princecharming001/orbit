@@ -44,7 +44,7 @@ body: string }` (<= 2,000 characters: the approved sample; follow its structure,
 about its recipient), `outreach?: boolean` (rule 2 above). `DraftApproveRequest.pastSafe?`,
 `SourceConnectRequest.pastSafe?`.
 
-### 0.3 The screens (proposed to the owner 2026-12-23, waiting for approval; replaces 5 and 6 where they differ)
+### 0.3 The screens (approved by the owner 2026-12-23 and built; replaces 5 and 6 where they differ)
 
 One card in the chat, with a step line in its header: People, Who gets what, Samples, Send.
 
@@ -62,6 +62,11 @@ One card in the chat, with a step line in its header: People, Who gets what, Sam
    belongs in it and Orbit moves the people who fit; a group can be renamed; and groups named in the `/email` or
    `/linkedin` message, with what each gets, are used as they are ("Split by Your message"). Route: `POST
    /outreach/split` (`message`, `split`, `group`). Anyone it cannot place goes to "Everyone else".
+   **Overlap (owner, 2026-12-23).** A person is in one group. When a message names two they fit, the first one named has
+   them. A group added later takes its people out of the ones they were in, and the line under it says how many came from
+   where ("2 from Partners, 4 from Angels") with **Undo**, which puts everyone back. A split and a move can be undone too.
+   Their photos glide from the old row to the new one (`cards/outreach/FaceStage.tsx`); with reduced motion they are
+   simply there.
 3. **Samples.** One real person per group: edit, "Try someone else", "Tell Orbit what to change", "Use for all 5".
    Each change entered becomes a filled pill with a remove cross, up to 6; all of them apply to the sample and to everyone
    after it, and removing one undoes it (`changes` on the group and in compose).

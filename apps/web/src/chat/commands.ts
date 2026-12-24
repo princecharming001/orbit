@@ -66,7 +66,7 @@ const outreachCommand = (
   name: channel,
   title,
   description,
-  argHint: 'who, e.g. 20 seed investors in fintech',
+  argHint: '20 seed investors in fintech',
   needsArgs: true,
   async run(ctx, args) {
     if (args.trim()) await ctx.openOutreach(readOutreach(channel, args, ctx.goalKinds));
