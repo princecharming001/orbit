@@ -6,7 +6,7 @@ import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { addDraft, addPerson, makeBatch, student } from '../test/outreachWorld';
 import { saveBatchEdit } from './batch';
 import type { OutreachPerson } from './outreachFind';
-import { movePeople, peopleIn, setGroupSay, setPersonNote } from './outreachGroups';
+import { askKey, movePeople, peopleIn, setGroupSay, setPersonNote } from './outreachGroups';
 import {
   type AddedGroup,
   addGroup,
@@ -43,7 +43,8 @@ const giveSample = (draftId: string) =>
     .where('id')
     .equals(b.id)
     .modify((x) => {
-      x.groups![1]!.sample = { personId: CY, draftId, approvedAt: 1 };
+      const g = x.groups![1]!;
+      g.sample = { personId: CY, draftId, approvedAt: 1, asked: askKey(g) };
     });
 
 describe('changing the split, with no account', () => {

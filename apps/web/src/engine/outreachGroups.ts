@@ -269,6 +269,64 @@ export function mayRewrite(
   );
 }
 
+// ---------- what a message was written from ----------
+
+/** FNV-1a: to tell one text from another, not a secret. */
+export function textKey(...parts: unknown[]): string {
+  const s = JSON.stringify(parts);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
+}
+
+/** What a group is told, whoever is in it. */
+export const askKey = (g: BatchGroup): string => textKey(g.mode, g.say, g.changes ?? []);
+
+const askedOf = (b: BatchRow, g: BatchGroup, personId: string) => textKey(g.say, b.notes?.[personId] ?? '');
+
+/** What this person's message has to be written from to be the one the student wants now. */
+export const wantedFrom = (b: BatchRow, g: BatchGroup, personId: string): string =>
+  g.mode === 'each'
+    ? `${askedOf(b, g, personId)}.${textKey(g.changes ?? [], g.sample?.said ?? '')}`
+    : `${textKey(g.template ?? '')}.all`;
+
+/** What a message Orbit writes now is written from. Before the sample is approved it follows nothing yet. */
+export const writtenFrom = (b: BatchRow, g: BatchGroup, personId: string): string =>
+  g.mode === 'each' && g.sample?.approvedAt ? wantedFrom(b, g, personId) : `${askedOf(b, g, personId)}.`;
+
+/** Whether Orbit wrote this from what the group and the person are told now, whatever sample it followed. */
+export const saysTheAsk = (
+  b: BatchRow,
+  g: BatchGroup,
+  d: Pick<OutboundMessage, 'id' | 'personId'>,
+): boolean => !!b.wroteFrom?.[d.id]?.startsWith(`${askedOf(b, g, d.personId)}.`);
+
+/**
+ * Whether a group's sample was written for something else than it is told now, and there can be another: one that was
+ * not touched is written again, one that already went gives way to someone else's. The student's own edit stands.
+ */
+export const sampleStale = (b: BatchRow, g: BatchGroup, d: OutboundMessage): boolean =>
+  !saysTheAsk(b, g, d) && (outreachFrozen(d) ? !g.sample?.approvedAt : mayRewrite(b, d));
+
+/**
+ * Whether this message is what the student wants to send: their own words, an approved sample, or one Orbit wrote
+ * from what the group is told now. One from before a change waits to be written again, and is never sent.
+ */
+export function isCurrent(b: BatchRow, d: OutboundMessage): boolean {
+  const g = groupIn(b, groupIdOf(b, d.personId));
+  if (!g || outreachFrozen(d)) return true;
+  if (g.mode !== 'mine' && g.sample?.draftId === d.id) return !!g.sample.approvedAt;
+  if (b.editedIds?.includes(d.id) || b.keptDraftIds?.includes(d.id)) return true;
+  return b.wroteFrom?.[d.id] === wantedFrom(b, g, d.personId);
+}
+
+/** A sample brought back is approved only for what it was approved for. */
+export function sampleAgain(g: BatchGroup, s: NonNullable<BatchGroup['sample']>): typeof s {
+  if (!s.approvedAt || s.asked === askKey(g)) return s;
+  const { approvedAt: _at, said: _said, asked: _asked, ...rest } = s;
+  return rest;
+}
+
 export const groupIn = (b: BatchRow, groupId: string | undefined): BatchGroup | undefined =>
   b.groups?.find((g) => g.id === groupId);
 
@@ -355,7 +413,7 @@ export async function bringSampleBack(
   await changeBatch(batchId, (x) => {
     const g = groupIn(x, groupId);
     if (g && !g.sample && groupIdOf(x, sample.personId) === groupId && x.draftIds.includes(d.id))
-      g.sample = sample;
+      g.sample = sampleAgain(g, sample);
   });
 }
 
@@ -451,27 +509,31 @@ export async function removeGroup(batchId: string, groupId: string): Promise<boo
 
 /**
  * Who writes this group's messages: Orbit for each person, Orbit once for all of them, or the student. Orbit writes
- * from `say`, so a message it did not write from there is set aside, with the sample it had. Going from one message
- * for all to "I write it", the shared message stays as what the student starts from.
+ * from `say`, so a message it did not write from there is set aside, with the sample it had. The student's own message
+ * is kept for when they come back to "I write it"; the first time, one message for all is what they start from.
  */
 export async function setGroupMode(batchId: string, groupId: string, mode: GroupMode): Promise<void> {
   const b = await db.batches.get(batchId);
   const g = b && groupIn(b, groupId);
   if (!b || !g || g.mode === mode) return;
+  let filled = false;
   await changeBatch(batchId, (x) => {
     const y = groupIn(x, groupId);
     if (!y) return;
+    if (y.mode === 'mine' && y.template?.body.trim()) y.own = y.template;
     y.mode = mode;
     delete y.sample;
     if (mode !== 'mine') delete y.template;
+    else if (y.own) y.template = y.own;
+    filled = !!y.template;
   });
-  if (mode === 'mine' && g.template) await fillGroup(batchId, groupId);
+  if (filled) await fillGroup(batchId, groupId);
   else await setAside(b, peopleIn(b, groupId));
 }
 
 /**
  * What to tell or ask this group. The sample was written for the old words, so it is approved again (or written
- * again) before the rest is. Nothing already written changes until it is asked for (`writeGroup` with `again`).
+ * again) before the rest is. What was written for the old words is not sent (`isCurrent`): `writeGroup` writes it again.
  */
 export async function setGroupSay(batchId: string, groupId: string, say: string): Promise<void> {
   const text = cut(say, SAY_MAX);
@@ -479,7 +541,10 @@ export async function setGroupSay(batchId: string, groupId: string, say: string)
     const g = groupIn(b, groupId);
     if (!g || g.say === text) return;
     g.say = text;
-    if (g.sample) delete g.sample.approvedAt;
+    if (g.sample) {
+      delete g.sample.approvedAt;
+      delete g.sample.said;
+    }
     if (g.mode === 'same') delete g.template;
   });
 }
@@ -516,16 +581,24 @@ export async function fillGroup(batchId: string, groupId: string): Promise<Missi
   const b = await db.batches.get(batchId);
   const g = b && groupIn(b, groupId);
   const missing: MissingFields = {};
+  const filled: string[] = [];
   if (!b || !g || g.mode === 'each' || !g.template) return missing;
   const user = await db.users.get(b.userId);
   const drafts = await draftsOf(b);
   for (const personId of peopleIn(b, groupId)) {
     const d = drafts.get(personId);
     const person = await db.people.get(personId);
-    if (!d || !person || !mayRewrite(b, d)) continue;
+    // the sample is where the shared message came from: it reads as the student left it
+    if (!d || !person || !mayRewrite(b, d) || d.id === g.sample?.draftId) continue;
     const gaps = await fillDraft(d, person, g.template, user?.school);
+    filled.push(d.id);
     if (gaps.length) missing[personId] = gaps;
   }
+  const from = wantedFrom(b, g, '');
+  if (filled.length)
+    await changeBatch(batchId, (x) => {
+      x.wroteFrom = { ...(x.wroteFrom ?? {}), ...Object.fromEntries(filled.map((id) => [id, from])) };
+    });
   return missing;
 }
 

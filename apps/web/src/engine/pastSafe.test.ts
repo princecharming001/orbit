@@ -11,6 +11,7 @@ import { demoSend, setConnectorsMockForTests } from '../integrations/connectorsM
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { addChat, addDraft, addPeople, makeBatch, student } from '../test/outreachWorld';
 import { draftForBatch } from './batch';
+import { wantedFrom } from './outreachGroups';
 import { sendOutreach } from './outreachSend';
 import { approveAndSend, sendDueQueued } from './send';
 import { pullNow, refreshSyncStatus } from './serverSync';
@@ -37,6 +38,8 @@ describe('past the safe amount', () => {
       .map((f) => f.slice(SRC.length + 1))
       .sort();
     expect(using).toEqual([
+      // the card's own press
+      'chat/ui/cards/outreach/work.ts',
       'engine/batch.ts',
       'engine/blankRequest.ts',
       'engine/invitesRoom.ts',
@@ -137,7 +140,10 @@ describe('with an account', () => {
           outreach: true,
         },
       );
-      await db.batches.update(b.id, { draftIds: [draft!.id] });
+      await db.batches.update(b.id, {
+        draftIds: [draft!.id],
+        wroteFrom: { [draft!.id]: wantedFrom(b, b.groups![0]!, ana.id) },
+      });
       const r = await sendOutreach(b.id, { personIds: [ana.id], pastSafe });
       expect(r.failed, channel).toEqual([]);
       expect([...r.sent, ...r.requested]).toEqual([ana.id]);

@@ -51,14 +51,24 @@ const snapshots = new Map<string, (Job | undefined)[]>();
 const writeKey = (batchId: string, groupId: string) => `write:${batchId}:${groupId}`;
 export const sendKey = (batchId: string) => `send:${batchId}`;
 
-/** Write everyone in a group who has no message yet. The student approved its sample, or wrote it. */
+const lookAgain = new Set<string>();
+
+/** Write everyone in a group who has no message yet, or an old one. The student approved its sample, or wrote it. */
 export async function writeRest(batchId: string, groupId: string): Promise<void> {
   const key = writeKey(batchId, groupId);
-  if (jobs.get(key)?.running) return;
-  put(key, { done: 0, total: 0, running: true });
-  const wrote = await writeGroup(batchId, groupId, {
-    onProgress: (done, total) => put(key, { done, total, running: true }),
-  }).catch((): GroupWritten => ({ ok: false, error: 'Orbit could not write these. Try again.' }));
+  if (jobs.get(key)?.running) {
+    // what they are told may have changed since it started: it looks again when it is done
+    lookAgain.add(key);
+    return;
+  }
+  let wrote: GroupWritten;
+  do {
+    lookAgain.delete(key);
+    put(key, { done: 0, total: 0, running: true });
+    wrote = await writeGroup(batchId, groupId, {
+      onProgress: (done, total) => put(key, { done, total, running: true }),
+    }).catch((): GroupWritten => ({ ok: false, error: 'Orbit could not write these. Try again.' }));
+  } while (lookAgain.has(key));
   const at = jobs.get(key);
   put(key, { done: at?.done ?? 0, total: at?.total ?? 0, running: false, wrote });
 }

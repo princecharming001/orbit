@@ -37,6 +37,7 @@ import {
   roleOf,
   type SuggestedGroup,
   sameName,
+  sampleAgain,
   setAside,
   suggestGroups,
   toldTheSame,
@@ -123,7 +124,10 @@ async function split(
       const say = w.say && newGroup(w.name, w.say).say;
       if (say && say !== g.say) {
         g.say = say;
-        if (g.sample) delete g.sample.approvedAt;
+        if (g.sample) {
+          delete g.sample.approvedAt;
+          delete g.sample.said;
+        }
         if (g.mode === 'same') delete g.template;
       }
       if (g.sample && !w.personIds.includes(g.sample.personId)) delete g.sample;
@@ -190,11 +194,39 @@ export async function undoSplit(batchId: string, undo: SplitUndo): Promise<boole
   await changeBatch(batchId, (x) => {
     for (const g of x.groups ?? []) {
       const s = b.groups?.find((y) => y.id === g.id)?.sample;
-      if (s && live.has(s.draftId)) g.sample = s;
+      if (s && live.has(s.draftId)) g.sample = sampleAgain(g, s);
       else delete g.sample;
     }
   });
   return true;
+}
+
+/**
+ * A change to the groups made by hand (people moved, a group removed), and how to take it back with `undoSplit`: the
+ * people, what each group was told, and every message and sample the change set aside.
+ */
+export async function undoable(
+  batchId: string,
+  change: () => Promise<unknown>,
+): Promise<SplitUndo | undefined> {
+  const b = await db.batches.get(batchId);
+  if (!b) return undefined;
+  const before = structuredClone(b);
+  const drafts = await draftsOf(b);
+  const gone = await goneOf(b);
+  await change();
+  const after = await db.batches.get(batchId);
+  return {
+    groups: before.groups,
+    groupOf: before.groupOf,
+    by: before.outreach?.by,
+    byWords: before.outreach?.byWords,
+    made: structuredClone(after?.groups ?? []),
+    aside: [...drafts.values()]
+      .filter((d) => !after?.draftIds.includes(d.id))
+      .map((d) => ({ personId: d.personId, draftId: d.id })),
+    gone,
+  };
 }
 
 // ---------- asking for one ----------

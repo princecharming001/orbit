@@ -523,11 +523,17 @@ export interface BatchGroup {
   say: string;
   /** mode 'same': the shared message, with fields */
   template?: { subject: string; body: string };
+  /** the message the student wrote (mode 'mine'), kept while Orbit writes instead */
+  own?: { subject: string; body: string };
   /** mode 'each': the one draft written first; the rest follow it once `approvedAt` is set */
   sample?: {
     personId: string;
     draftId: string;
     approvedAt?: number;
+    /** its words as approved, hashed: what the rest of the group follows */
+    said?: string;
+    /** what the group was told when it was approved, hashed */
+    asked?: string;
     /** its words before any change (or the student's own last hand edit) */
     base?: { subject?: string; body: string };
   };
@@ -582,6 +588,8 @@ export interface BatchRow {
   groupOf?: Record<string, string>;
   /** one line about one person, for their message only */
   notes?: Record<string, string>;
+  /** draft id → what it was written from, hashed (`isCurrent`): one written from something else is never sent */
+  wroteFrom?: Record<string, string>;
   /** drafts the student edited by hand: nothing rewrites them */
   editedIds?: string[];
 }

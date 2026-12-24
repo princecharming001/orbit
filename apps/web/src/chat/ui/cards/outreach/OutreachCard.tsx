@@ -26,10 +26,18 @@ type At = StepName | 'replies';
 /** The step an outreach is on, from what is done. */
 export function stepOf(view: OutreachView | null): At {
   if (!view) return 'people';
-  for (const s of view.standing.values())
-    if (s === 'sent' || s === 'requested' || s === 'replied') return 'replies';
+  for (const s of view.standing.values()) if (WENT.has(s)) return 'replies';
+  return nextOf(view);
+}
+
+const WENT = new Set(['sent', 'requested', 'replied']);
+
+/** The step that has to be done next for whoever nothing went to yet. */
+export function nextOf(view: OutreachView): StepName {
   if (groupsNeeding(view.batch).length) return 'groups';
-  const read = sampledGroups(view);
+  const read = sampledGroups(view).filter((g) =>
+    membersOf(view, g.id).some((p) => !WENT.has(view.standing.get(p.id) ?? '')),
+  );
   if (read.every((g) => g.sample?.approvedAt))
     // all of it is the student's own: they say when it is ready
     return read.length || view.drafts.size ? 'send' : 'groups';
@@ -155,7 +163,7 @@ export function OutreachCard({
   if (step === 'samples' && sampledGroups(view).some((g) => membersOf(view, g.id).length))
     return <SamplesStep view={view} onStep={setAt} onNext={() => setAt('send')} />;
   if (step === 'replies')
-    return <RepliesStep view={view} about={aboutOf(data.ask.query)} onMore={() => setAt('send')} />;
+    return <RepliesStep view={view} about={aboutOf(data.ask.query)} onMore={() => setAt(nextOf(view))} />;
   return <SendStep view={view} onStep={setAt} onSent={() => setAt('replies')} />;
 }
 

@@ -2,6 +2,7 @@
 import type { CoffeeChat, OutboundMessage, Person, User } from '@orbit/core';
 import { type BatchGroup, type BatchOutreach, type BatchRow, db } from '../db/schema';
 import { createBatch } from '../engine/batch';
+import { groupIdOf, groupIn, wantedFrom } from '../engine/outreachGroups';
 
 const AT = '2026-01-05T12:00:00.000Z';
 
@@ -97,6 +98,8 @@ export async function addDraft(
     .equals(b.id)
     .modify((x) => {
       x.draftIds.push(d.id);
+      const g = groupIn(x, groupIdOf(x, personId));
+      if (g) x.wroteFrom = { ...(x.wroteFrom ?? {}), [d.id]: wantedFrom(x, g, personId) };
     });
   return d;
 }

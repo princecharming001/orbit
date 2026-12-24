@@ -768,10 +768,38 @@ async function approveOnServer(
   if (r.value.draft.status === 'sent') return { ok: true, status: 'sent' };
   // a LinkedIn message goes on the tap or not at all: what stopped it, in words
   if (confirm) return { ok: false, error: linkedinSendError(r.value.draft.error, body.length) };
+  // an email to go now that came back held or refused did not go, and says why
+  if (!sendAt && ['draft', 'failed', 'cancelled'].includes(r.value.draft.status))
+    return { ok: false, error: emailHeldError(r.value.draft.error) };
   return { ok: true, status: 'scheduled', sendAt: r.value.draft.sendAt ?? new Date().toISOString() };
 }
 
 export { linkedinSendError };
+
+/** Why an email the student sent did not go, from the server's reason. */
+export function emailHeldError(code: string | null | undefined): string {
+  if (code === 'email_invalid')
+    return 'The address Orbit had for them did not work. Add another on their page.';
+  if (code === 'no_email')
+    return 'Orbit has no email address for them yet. Add one on their page, then send.';
+  if (code === 'past_safe_expired') return 'This waited too long to go. Press Send again.';
+  if (code === 'gmail_unconfirmed')
+    return 'Gmail did not confirm the send. Check your Sent mail before sending again.';
+  if (code === 'attachment_missing') return 'A file attached to it is gone. Add it again, then send.';
+  if (code && EMAIL_SAYS_THE_SAME.has(code)) return linkedinSendError(code);
+  return 'Gmail did not take it just now. Try again in a moment.';
+}
+const EMAIL_SAYS_THE_SAME = new Set([
+  'do_not_contact',
+  'cold_pitch',
+  'hidden',
+  'minor',
+  'unanswered_limit',
+  'sensitive_category',
+  'replied',
+  'needs_input',
+  'sends_paused_tap',
+]);
 
 /** Why the server would not keep or send an email the student wrote, in words; its own message otherwise. */
 export function emailWriteError(code: string | undefined, message: string): string {

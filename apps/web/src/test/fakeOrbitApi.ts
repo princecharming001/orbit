@@ -211,6 +211,8 @@ export interface FakeState {
   composeLeft?: number;
   /** who writes an outreach message ('template': the model's budget is used up) */
   composeBy?: ServerDraft['generatedBy'];
+  /** an email approved to go now is held as a draft for this reason, as the server's sendDraft does */
+  emailHeld?: string;
   /** how /outreach/split sorts people, or the code it refuses with (unset: 502 upstream) */
   split?: ((ask: OutreachSplitRequest) => OutreachSplitResponse) | 'budget_exceeded' | 'unconfigured';
   /** who each sourced candidate became when it was saved (by /source/add or /source/connect), by recommendation id */
@@ -2015,6 +2017,8 @@ export function createFakeOrbitApi(
           else Object.assign(d, { status: 'sent', sendAt: now, sentAt: now, error: null });
           return json(200, { draft: d });
         }
+        if (state.emailHeld && typeof body.sendAt !== 'string')
+          Object.assign(d, { status: 'draft', error: state.emailHeld });
         return json(200, { draft: d });
       }
       case '/drafts/cancel':

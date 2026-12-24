@@ -1,7 +1,7 @@
 /** What the outreach card says and where it opens (plan 47 §0.3), apart from the page: the browser tests press through it. */
 import { describe, expect, it } from 'vitest';
 import type { BatchRow } from '../../../../db/schema';
-import { stepOf } from './OutreachCard';
+import { nextOf, stepOf } from './OutreachCard';
 import { safeLine, sendLabel } from './SendStep';
 import type { OutreachView } from './useOutreach';
 
@@ -87,5 +87,21 @@ describe('the step an outreach opens on', () => {
     expect(stepOf(view({ mode: 'mine' }))).toBe('send');
     for (const s of ['sent', 'requested', 'replied'])
       expect(stepOf(view({ say: 'x', sample: { approved: true }, standing: s }))).toBe('replies');
+  });
+
+  it('goes back to what has to be done first when more is sent, never past an unread sample', () => {
+    const more = (approved: boolean) => {
+      const v = view({ say: 'Ask for advice', sample: { approved }, standing: 'sent' });
+      return {
+        ...v,
+        batch: { ...v.batch, personIds: ['p1', 'p2'], groupOf: { p1: 'g1', p2: 'g1' } },
+        people: new Map(['p1', 'p2'].map((id) => [id, { id }])),
+        where: { p1: 'g1', p2: 'g1' },
+        standing: new Map([...v.standing, ['p2', 'to_write']]),
+      } as unknown as OutreachView;
+    };
+    expect(stepOf(more(false))).toBe('replies');
+    expect(nextOf(more(false))).toBe('samples');
+    expect(nextOf(more(true))).toBe('send');
   });
 });

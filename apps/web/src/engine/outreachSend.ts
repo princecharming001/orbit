@@ -21,7 +21,7 @@ import { noteLimitKnown, rememberNoteLimit, sendRequestWithoutNote } from './bla
 import { invitesRoom } from './invitesRoom';
 import { messageableAmong } from './linkedinReach';
 import { linkedinSendError, NOTE_LIMIT_CODE, requestTrouble } from './linkedinSendWords';
-import { draftsOf, groupIdOf } from './outreachGroups';
+import { draftsOf, groupIdOf, isCurrent } from './outreachGroups';
 import { roomToday } from './send';
 
 /** What one press on a person sends: each is counted against its own limit. */
@@ -72,7 +72,7 @@ export type Standing =
   | 'failed'
   | 'ready'
   | 'needs_line'
-  /** no message yet */
+  /** no message yet, or one from before what they are told changed: it is written again first */
   | 'to_write'
   /** no address yet: Orbit is looking */
   | 'needs_address'
@@ -107,6 +107,7 @@ function standingOf(
     return b.outreach.noAddress?.includes(person?.id ?? '') ? 'no_address' : 'needs_address';
   if (!d) return 'to_write';
   if (d.status === 'failed') return 'failed';
+  if (!isCurrent(b, d)) return 'to_write';
   return needsLine(d) ? 'needs_line' : 'ready';
 }
 
@@ -222,12 +223,23 @@ async function sendable(b: BatchRow): Promise<Sendable[]> {
     .sort((x, y) => rank(x.personId) - rank(y.personId));
 }
 
+/** It may have gone: sending it again could reach them twice, so that is only ever the student's own pick. */
+export const mayHaveGone = (d: Pick<OutboundMessage, 'status' | 'error'> | undefined): boolean =>
+  d?.status === 'failed' && (d.error === 'linkedin_unconfirmed' || d.error === 'gmail_unconfirmed');
+
 /** The people picked to start with: in group order, up to what is left of today's safe amount of each kind. */
 export async function defaultSendPick(batchId: string, now = new Date()): Promise<string[]> {
   const b = await db.batches.get(batchId);
   if (!b?.outreach) return [];
   const left = await outreachRoom(b.userId, b.outreach.channel, now);
-  return (await sendable(b)).filter((s) => left[s.kind]-- > 0).map((s) => s.personId);
+  const people = await db.people.bulkGet(b.personIds);
+  const bad = new Set(people.filter((p) => p?.emailConfidence === 'invalid').map((p) => p!.id));
+  return (await sendable(b))
+    .filter(
+      (s) => !mayHaveGone(s.draft) && isCurrent(b, s.draft) && !(s.kind === 'email' && bad.has(s.personId)),
+    )
+    .filter((s) => left[s.kind]-- > 0)
+    .map((s) => s.personId);
 }
 
 /** How many of a pick are over today's safe amount, by kind. All zero: it goes without a second question. */
@@ -293,6 +305,8 @@ const REQUEST_LIMIT_WORDS = new Set([
   linkedinSendError('linkedin_invite_daily_cap'),
   linkedinSendError('linkedin_invite_weekly_cap'),
 ]);
+/** Where someone who accepted stands because of the request itself. Anything else stops their message too. */
+const AFTER_ACCEPT_FINE = new Set(['ready', 'wait', 'talking', 'in_flight', 'has_draft']);
 const LINKEDIN_OFF = new Set(['linkedin_not_active']);
 
 /** The batches a press is sending now, so a second press never sends anything twice. */
@@ -375,8 +389,12 @@ async function sendOne(user: User, b: BatchRow, s: Sendable, pastSafe: boolean):
     only: b.outreach!.channel,
     ownDraftIds: new Set(b.draftIds),
   });
-  if (state.state !== 'ready' && !afterAcceptState(draft, person))
-    return { error: stateWords(state, person.firstName) ?? 'They cannot get this now.' };
+  const fine = afterAcceptState(draft, person) ? AFTER_ACCEPT_FINE.has(state.state) : state.state === 'ready';
+  if (!fine) return { error: stateWords(state, person.firstName) ?? 'They cannot get this now.' };
+  // changed in another tab since the press
+  const at = await db.batches.get(b.id);
+  if (draft.status === 'draft' && at && !isCurrent(at, draft))
+    return { error: 'What this group is told changed. Look at it again first.' };
   if (s.kind !== 'request') return sendMessage(user, b, draft, pastSafe, 'message');
   // a note goes with the request only when the student asked for one and LinkedIn still takes them
   if (b.outreach!.withNote && !(await noteLimitKnown(user.id, now))) {

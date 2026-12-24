@@ -10,7 +10,13 @@ import type { BatchGroup } from '../../../../db/schema';
 import { dailyEmailCap } from '../../../../engine/batch';
 import { lookUpAddresses, rewriteOne } from '../../../../engine/outreachBatch';
 import { mayRewrite } from '../../../../engine/outreachGroups';
-import { defaultSendPick, outreachRoom, type PerKind, type SendKind } from '../../../../engine/outreachSend';
+import {
+  defaultSendPick,
+  mayHaveGone,
+  outreachRoom,
+  type PerKind,
+  type SendKind,
+} from '../../../../engine/outreachSend';
 import { useSession } from '../../../../state/session';
 import { Avatar, Button, cx, PickCircle, SendVia, Spinner } from '../../../../ui';
 import { Letter, wordsOf } from './Letter';
@@ -211,7 +217,8 @@ function Section({
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string>();
   const members = membersOf(view, g.id);
-  const ids = members.filter((p) => can.has(p.id)).map((p) => p.id);
+  // one that may have gone is picked on its own row or not at all
+  const ids = members.filter((p) => can.has(p.id) && !mayHaveGone(view.drafts.get(p.id))).map((p) => p.id);
   const on = ids.filter((id) => picked.has(id)).length;
   return (
     <section className="px-4 pt-3" data-testid="outreach-send-group" data-group={g.name}>
@@ -297,10 +304,11 @@ function Row({
   const draft = view.drafts.get(p.id);
   const s = view.standing.get(p.id);
   const went = !!s && WENT.has(s);
-  const line =
-    failed && !sameWhy
+  const line = mayHaveGone(draft)
+    ? `May have gone. Check ${draft!.channel === 'linkedin' ? 'LinkedIn' : 'your Sent mail'} first`
+    : failed && !sameWhy
       ? failed
-      : draft
+      : draft && s !== 'to_write'
         ? s === 'needs_line'
           ? 'Needs a line from you'
           : draft.channel === 'linkedin' || !draft.subject
@@ -310,8 +318,9 @@ function Row({
           ? 'No address found'
           : s === 'needs_address'
             ? 'Looking for an address'
-            : (why ?? (writing ? 'Writing' : 'No message yet'));
-  const waits = !draft && !why && (s === 'needs_address' || (writing && s === 'to_write'));
+            : (why ?? (writing ? 'Writing' : draft ? 'Not updated yet' : 'No message yet'));
+  const waits =
+    (!draft || s === 'to_write') && !why && (s === 'needs_address' || (writing && s === 'to_write'));
   return (
     <li data-testid="outreach-row" data-standing={s}>
       <div className="flex h-[54px] items-center gap-2.5">

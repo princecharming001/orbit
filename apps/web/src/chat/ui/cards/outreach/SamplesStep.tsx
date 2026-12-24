@@ -5,8 +5,9 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { BatchGroup } from '../../../../db/schema';
-import { approveSample, type SampleResult, writeSample } from '../../../../engine/outreachBatch';
+import { approveSample, type SampleResult, sampleSays, writeSample } from '../../../../engine/outreachBatch';
 import { addChange, MAX_CHANGES, removeChange } from '../../../../engine/outreachChanges';
+import { sampleStale } from '../../../../engine/outreachGroups';
 import { needsLine } from '../../../../engine/outreachSend';
 import { Avatar, Button, SendVia, SkeletonText } from '../../../../ui';
 import { Letter } from './Letter';
@@ -17,6 +18,17 @@ import { writeRest } from './work';
 /** The groups that have a sample to read: not the ones the student writes, and not an empty one. */
 export const sampledGroups = (view: OutreachView): BatchGroup[] =>
   view.groups.filter((g) => g.mode !== 'mine' && membersOf(view, g.id).length);
+
+/** Whether the group's sample is there and still what the group is told. */
+const hasSample = (view: OutreachView, g: BatchGroup): boolean => {
+  const d = g.sample && view.drafts.get(g.sample.personId);
+  return !!d && !sampleStale(view.batch, g, d);
+};
+/** Whether the rest of the group follows the sample as it reads now: an edit after "Use for all" is not in them yet. */
+const isDone = (view: OutreachView, g: BatchGroup): boolean => {
+  const d = g.sample && view.drafts.get(g.sample.personId);
+  return !!d && !!g.sample?.approvedAt && g.sample.said === sampleSays(d);
+};
 
 // the samples being written now, so two renders never ask for the same one twice
 const writing = new Map<string, Promise<SampleResult>>();
@@ -42,7 +54,7 @@ export function SamplesStep({
 }) {
   const groups = sampledGroups(view);
   const [picked, setPicked] = useState<string>();
-  const first = groups.find((g) => !g.sample?.approvedAt) ?? groups[0];
+  const first = groups.find((g) => !isDone(view, g)) ?? groups[0];
   const g = groups.find((x) => x.id === picked) ?? first;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const batchId = view.batch.id;
@@ -54,7 +66,7 @@ export function SamplesStep({
   };
   // every group's sample is written at once: the second is ready by the time the first is read
   const waiting = groups
-    .filter((x) => !(x.sample && view.drafts.has(x.sample.personId)) && !errors[x.id])
+    .filter((x) => !hasSample(view, x) && !errors[x.id])
     .map((x) => x.id)
     .join(' ');
   // biome-ignore lint/correctness/useExhaustiveDependencies: who waits is the whole of it
@@ -66,14 +78,14 @@ export function SamplesStep({
   const approve = async () => {
     if (!(await approveSample(batchId, g.id))) return;
     void writeRest(batchId, g.id);
-    const next = groups.find((x) => x.id !== g.id && !x.sample?.approvedAt);
+    const next = groups.find((x) => x.id !== g.id && !isDone(view, x));
     if (next) setPicked(next.id);
     else onNext();
   };
   return (
     <Shell at="samples" onStep={onStep}>
       <Tabs
-        items={groups.map((x) => ({ id: x.id, label: x.name, done: !!x.sample?.approvedAt }))}
+        items={groups.map((x) => ({ id: x.id, label: x.name, done: isDone(view, x) }))}
         at={g.id}
         onPick={setPicked}
       />
@@ -107,7 +119,8 @@ function Sample({
   const draft = g.sample && view.drafts.get(g.sample.personId);
   /** what the student asked for while it is being written, so its tag is there at once */
   const [asking, setAsking] = useState<{ add?: string; drop?: string; other?: true }>();
-  const [trouble, setTrouble] = useState<string>();
+  const [trouble, setTrouble] = useState(error);
+  useEffect(() => setTrouble(error), [error]);
   const again = async (what: NonNullable<typeof asking>, work: () => Promise<SampleResult>) => {
     setAsking(what);
     setTrouble(undefined);
@@ -124,7 +137,8 @@ function Sample({
         <Button onClick={onRetry}>Try again</Button>
       </Foot>
     );
-  if (!who || !draft)
+  // one written for what they were told before is never offered as the answer to what they are told now
+  if (!who || !draft || (!error && !hasSample(view, g)))
     return (
       <div className="px-4 py-5" aria-busy="true" data-testid="outreach-writing">
         <span className="shimmer text-[14px]">Writing to someone in {g.name}</span>

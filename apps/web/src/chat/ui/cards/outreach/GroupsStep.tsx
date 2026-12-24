@@ -25,6 +25,7 @@ import {
   splitBy,
   splitByWords,
   undoAddGroup,
+  undoable,
   undoSplit,
 } from '../../../../engine/outreachSplit';
 import { Avatar, Button, cx, PickCircle, Spinner } from '../../../../ui';
@@ -128,20 +129,12 @@ export function GroupsStep({
     });
   };
   const move = async (ids: string[], to: string | undefined) => {
-    const back = new Map<string, string[]>();
-    for (const id of ids) {
-      const g = view.where[id];
-      if (g && g !== to) back.set(g, [...(back.get(g) ?? []), id]);
-    }
-    let made: string | undefined;
-    if (to) await movePeople(batch.id, ids, to);
-    else made = await emptyGroup(batch.id, undefined, ids);
-    setChange({
-      undo: async () => {
-        for (const [g, who] of back) await movePeople(batch.id, who, g);
-        if (made) await removeGroup(batch.id, made);
-      },
-    });
+    await byHand(() => (to ? movePeople(batch.id, ids, to) : emptyGroup(batch.id, undefined, ids)));
+  };
+  /** A change by hand, with everything it set aside there for Undo. */
+  const byHand = async (work: () => Promise<unknown>) => {
+    const undo = await undoable(batch.id, work);
+    setChange(undo && { undo: () => undoSplit(batch.id, undo) });
   };
 
   return (
@@ -165,8 +158,7 @@ export function GroupsStep({
               onMove={move}
               onRemove={async () => {
                 setOpen(undefined);
-                setChange(undefined);
-                await removeGroup(batch.id, g.id);
+                await byHand(() => removeGroup(batch.id, g.id));
               }}
               under={
                 change?.groupId === g.id && (
