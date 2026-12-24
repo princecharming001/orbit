@@ -349,6 +349,46 @@ test.describe('Picking cards on the board', () => {
     expect(options).not.toContain('Staying in touch');
   });
 
+  test('Ctrl+Z takes back the last move or removal and Ctrl+Y does it again, but not while typing', async ({
+    page,
+  }) => {
+    await openBoard(page);
+    const { own, stage } = await column(page);
+    const card = own[0]!;
+    const target = stage === 'outreach_sent' ? 'identified' : 'outreach_sent';
+    const inStage = (st: string) => page.locator(`[data-stage="${st}"] [data-chat-id="${card.id}"]`);
+    await page.locator(`[data-chat-id="${card.id}"]`).getByTestId('chat-card-move').selectOption(target);
+    await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/^Moved .+ to /).first()).toBeVisible({ timeout: 15_000 });
+    // the focus is still on the card's menu: the keys work from there too
+    await page.keyboard.press('Control+z');
+    await expect(inStage(stage)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/ is back in /)).toBeVisible();
+    await page.keyboard.press('Control+y');
+    await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/ again\.$/)).toBeVisible();
+    // Ctrl+Shift+Z is redo too: undo, then redo that way
+    await page.keyboard.press('Control+z');
+    await expect(inStage(stage)).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Control+Shift+z');
+    await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
+    // typing in the search field keeps its own undo: the card stays where it is
+    await page.getByTestId('people-search-open').click();
+    const search = page.getByTestId('people-search').locator('input');
+    await search.pressSequentially('zz');
+    await search.press('Control+z');
+    await page.waitForTimeout(500);
+    await search.fill('');
+    await search.press('Escape');
+    await expect(inStage(target)).toBeVisible();
+    // a removal comes back the same way
+    await page.locator(`[data-chat-id="${card.id}"]`).getByTestId('chat-card-move').selectOption('remove');
+    await expect(page.locator(`[data-chat-id="${card.id}"]`)).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByText(/^Removed .+ from your pipeline/)).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Control+z');
+    await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
+  });
+
   test('Remove on the bar takes the picked cards off the pipeline', async ({ page }) => {
     await openBoard(page);
     const { own, x, y } = await column(page);

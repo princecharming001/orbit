@@ -1,6 +1,6 @@
 import type { CalendarEvent, ChatStage, CoffeeChat, Person } from '@orbit/core';
 import { STAGE_LABELS, STAGE_ORDER } from '@orbit/core';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import { moveSettled } from '../../engine/move';
 import { allowDetection } from '../../engine/notNetworking';
@@ -15,6 +15,29 @@ import { useOpenNextStep } from './NextStep';
 /** How many cards of a group are worked on at the same time: a stage that brings a draft takes a few seconds each. */
 const AT_ONCE = 6;
 const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
+/** How many steps back Ctrl+Z reaches. */
+const HISTORY = 30;
+
+/** One thing done on the board that can be taken back (Ctrl+Z, or the toast's Undo) and done again (Ctrl+Y). */
+interface Step {
+  undo: () => Promise<unknown>;
+  redo: () => Promise<unknown>;
+  /** what the toast says once it is taken back, and once it is done again */
+  undid: string;
+  redid: string;
+}
+
+/** Typing in a field keeps the browser's own Ctrl+Z for its words; an open dialog keeps its keys too. */
+function keysBelongElsewhere(e: KeyboardEvent): boolean {
+  const t = e.target as HTMLElement | null;
+  if (
+    t?.closest(
+      'input:not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable=""], [contenteditable="true"]',
+    )
+  )
+    return true;
+  return !!document.querySelector('[role="dialog"][aria-modal="true"]');
+}
 
 /**
  * Cards in the order the board shows them: column by column, left to right, and newest first within a column (the
@@ -57,6 +80,72 @@ export function useChatMove({
   const [early, setEarly] = useState<{ chat: CoffeeChat; at: string }>();
   // chats whose move is still being worked on: a second drop or pick of the same card is ignored, other cards move
   const moving = useRef(new Set<string>());
+  // the steps Ctrl+Z takes back, newest last, and the ones taken back that Ctrl+Y does again
+  const done = useRef<Step[]>([]);
+  const undone = useRef<Step[]>([]);
+  const busy = useRef(false);
+  const record = (step: Step): Step => {
+    done.current = [...done.current.slice(-(HISTORY - 1)), step];
+    undone.current = [];
+    return step;
+  };
+  const run = async (step: Step, way: 'undo' | 'redo') => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await step[way]();
+      toast.push({
+        text: way === 'undo' ? step.undid : step.redid,
+        action:
+          way === 'undo'
+            ? { label: 'Redo', onClick: () => void redoStep(step) }
+            : { label: 'Undo', onClick: () => void undoStep(step) },
+        about: 'board-history',
+        ttl: 6000,
+      });
+    } catch {
+      toast.push({ text: 'That did not go through. Try again.', tone: 'bad', about: 'board-history' });
+    } finally {
+      busy.current = false;
+    }
+  };
+  /** Takes back this step (the toast's Undo) or the newest one (Ctrl+Z); a step already taken back is left. */
+  const undoStep = async (step?: Step) => {
+    const s = step ?? done.current.at(-1);
+    if (!s || !done.current.includes(s) || busy.current) {
+      if (!step) toast.push({ text: 'Nothing to undo.', about: 'board-history', ttl: 2500 });
+      return;
+    }
+    done.current = done.current.filter((x) => x !== s);
+    undone.current = [...undone.current, s];
+    await run(s, 'undo');
+  };
+  const redoStep = async (step?: Step) => {
+    const s = step ?? undone.current.at(-1);
+    if (!s || !undone.current.includes(s) || busy.current) {
+      if (!step) toast.push({ text: 'Nothing to redo.', about: 'board-history', ttl: 2500 });
+      return;
+    }
+    undone.current = undone.current.filter((x) => x !== s);
+    done.current = [...done.current, s];
+    await run(s, 'redo');
+  };
+  // Ctrl+Z / Cmd+Z takes back the last move or removal on the page; Ctrl+Y, Ctrl+Shift+Z or Cmd+Shift+Z does it again
+  const keys = useRef({ undoStep, redoStep });
+  keys.current = { undoStep, redoStep };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.defaultPrevented || keysBelongElsewhere(e)) return;
+      const k = e.key.toLowerCase();
+      const redo = k === 'y' || (k === 'z' && e.shiftKey);
+      if (k !== 'z' && k !== 'y') return;
+      e.preventDefault();
+      if (e.repeat) return;
+      void (redo ? keys.current.redoStep() : keys.current.undoStep());
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const move = async (chat: CoffeeChat, to: ChatStage, sure = false) => {
     if (chat.stage === to || !user || moving.current.has(chat.id)) return;
     moving.current.add(chat.id);
@@ -79,7 +168,16 @@ export function useChatMove({
         const fresh = await db.chats.get(chat.id);
         if (fresh) setAsking(fresh);
       }
-      const undo = { label: 'Undo', onClick: () => undoStageMove(chat.id, from, was) };
+      const thisMove = record({
+        undo: () => undoStageMove(chat.id, from, was),
+        redo: async () => {
+          const fresh = await db.chats.get(chat.id);
+          if (fresh) await moveChatGuarded(user, fresh, to, 'user:drag', { force: true, later: true });
+        },
+        undid: `${name} is back in ${STAGE_LABELS[columnOf(from)]}.`,
+        redid: `Moved ${name} to ${STAGE_LABELS[to]} again.`,
+      });
+      const undo = { label: 'Undo', onClick: () => void undoStep(thisMove) };
       const about = `move:${chat.id}`;
       const brings = to === 'completed' || to === 'replied';
       toast.push({
@@ -148,9 +246,15 @@ export function useChatMove({
         r.stopped && 'The LinkedIn warm-up stopped.',
         r.held > 0 && `${r.held === 1 ? 'The waiting message' : 'Waiting messages'} will not send.`,
       ].filter(Boolean);
+      const step = record({
+        undo: () => putBackOnPipeline(user, chat, r.from, chat.updatedAt),
+        redo: () => takeOffPipeline(user, chat.id),
+        undid: `${name} is back on your pipeline.`,
+        redid: `Removed ${name} from your pipeline again.`,
+      });
       toast.push({
         text: [`Removed ${name} from your pipeline.`, ...also].join(' '),
-        action: { label: 'Undo', onClick: () => void putBackOnPipeline(user, chat, r.from, chat.updatedAt) },
+        action: { label: 'Undo', onClick: () => void undoStep(step) },
         ttl: 8000,
       });
     } catch {
@@ -212,18 +316,30 @@ export function useChatMove({
       failed > 0 && `${people(failed)} did not move. Try again.`,
     ].filter(Boolean);
     if (!said.length) return;
+    // done again, the cards land in the order they had, as the first time
+    const again = going.filter((c) => moved.some((m) => m.id === c.id)).map((c) => c.id);
+    const step = moved.length
+      ? record({
+          // each card goes back to the column and the place it came from
+          undo: () => Promise.all(moved.map((m) => undoStageMove(m.id, m.from, m.was))),
+          redo: async () => {
+            const t = Date.now();
+            await Promise.all(
+              again.map(async (id, i) => {
+                const fresh = await db.chats.get(id);
+                if (fresh)
+                  await moveChatGuarded(user, fresh, to, 'user:drag', { force: true, now: new Date(t - i) });
+              }),
+            );
+          },
+          undid: `${people(moved.length)} ${moved.length === 1 ? 'is' : 'are'} back where they were.`,
+          redid: `Moved ${people(moved.length)} to ${STAGE_LABELS[to]} again.`,
+        })
+      : undefined;
     toast.push({
       text: said.join(' '),
       ...(failed && !moved.length ? { tone: 'bad' as const } : {}),
-      ...(moved.length
-        ? {
-            action: {
-              label: 'Undo',
-              // each card goes back to the column and the place it came from
-              onClick: () => void Promise.all(moved.map((m) => undoStageMove(m.id, m.from, m.was))),
-            },
-          }
-        : {}),
+      ...(step ? { action: { label: 'Undo', onClick: () => void undoStep(step) } } : {}),
       ttl: 8000,
     });
   };
@@ -248,6 +364,14 @@ export function useChatMove({
         failed++;
       }
     });
+    const step = gone.length
+      ? record({
+          undo: () => Promise.all(gone.map((g) => putBackOnPipeline(user, g.chat, g.from, g.chat.updatedAt))),
+          redo: () => Promise.all(gone.map((g) => takeOffPipeline(user, g.chat.id))),
+          undid: `${people(gone.length)} ${gone.length === 1 ? 'is' : 'are'} back on your pipeline.`,
+          redid: `Removed ${people(gone.length)} from your pipeline again.`,
+        })
+      : undefined;
     toast.push({
       text: [
         gone.length > 0 && `Removed ${people(gone.length)} from your pipeline.`,
@@ -257,14 +381,8 @@ export function useChatMove({
       ]
         .filter(Boolean)
         .join(' '),
-      ...(gone.length
-        ? {
-            action: {
-              label: 'Undo',
-              onClick: () =>
-                void Promise.all(gone.map((g) => putBackOnPipeline(user, g.chat, g.from, g.chat.updatedAt))),
-            },
-          }
+      ...(step
+        ? { action: { label: 'Undo', onClick: () => void undoStep(step) } }
         : { tone: 'bad' as const }),
       ttl: 8000,
     });
