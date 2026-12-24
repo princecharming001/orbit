@@ -119,8 +119,9 @@ function Sample({
   const draft = g.sample && view.drafts.get(g.sample.personId);
   /** what the student asked for while it is being written, so its tag is there at once */
   const [asking, setAsking] = useState<{ add?: string; drop?: string; other?: true }>();
-  const [trouble, setTrouble] = useState(error);
-  useEffect(() => setTrouble(error), [error]);
+  const [trouble, setTrouble] = useState<string>();
+  // one written for what they were told before is never offered as the answer to what they are told now
+  const there = hasSample(view, g);
   const again = async (what: NonNullable<typeof asking>, work: () => Promise<SampleResult>) => {
     setAsking(what);
     setTrouble(undefined);
@@ -131,14 +132,13 @@ function Sample({
     setAsking(undefined);
     return r.ok;
   };
-  if (error && !draft)
+  if (error && !there)
     return (
       <Foot note={error} tone="warn">
         <Button onClick={onRetry}>Try again</Button>
       </Foot>
     );
-  // one written for what they were told before is never offered as the answer to what they are told now
-  if (!who || !draft || (!error && !hasSample(view, g)))
+  if (!who || !draft || !there)
     return (
       <div className="px-4 py-5" aria-busy="true" data-testid="outreach-writing">
         <span className="shimmer text-[14px]">Writing to someone in {g.name}</span>

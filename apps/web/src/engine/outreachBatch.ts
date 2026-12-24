@@ -584,7 +584,8 @@ const wordsOf = (d: OutboundMessage) => (d.bodyFinal ?? d.bodyDraft).trim();
 export async function approveSample(batchId: string, groupId: string, now = new Date()): Promise<boolean> {
   const o = await open(batchId, groupId);
   const d = o?.g.sample && (await db.outbound.get(o.g.sample.draftId));
-  if (!o || !d || d.status === 'cancelled' || !wordsOf(d)) return false;
+  // one written for what they were told before is not the answer to what they are told now
+  if (!o || !d || d.status === 'cancelled' || !wordsOf(d) || sampleStale(o.b, o.g, d)) return false;
   const from = await db.people.get(d.personId);
   await changeBatch(batchId, (b) => {
     const g = groupIn(b, groupId);

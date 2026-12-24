@@ -5,7 +5,7 @@ import { type BatchRow, db, wipeDatabase } from '../db/schema';
 import { demoSend, setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { addDraft, addPeople, makeBatch, student } from '../test/outreachWorld';
-import { saveBatchEdit } from './batch';
+import { OVER_LIMIT, saveBatchEdit } from './batch';
 import { approveSample, rewriteOne, sampleSays, writeGroup, writeSample } from './outreachBatch';
 import {
   draftsOf,
@@ -73,6 +73,8 @@ describe('without an account', () => {
     await written();
     expect(await defaultSendPick(b.id)).toEqual([ANA, BO, CY]);
     await setGroupSay(b.id, 'g_A', 'I built an app for recruiters');
+    // the old sample cannot be approved for the new words
+    expect(await approveSample(b.id, 'g_A')).toBe(false);
     expect(await defaultSendPick(b.id)).toEqual([]);
     expect((await outreachStatus(b.id))!.groups.g_A).toMatchObject({ to_write: 3, ready: 0 });
     // picked anyway (another tab): still not sent
@@ -294,6 +296,14 @@ describe('with an account', () => {
     expect(sent).toMatchObject({
       sent: [],
       failed: [{ personId: s.personId, error: emailHeldError('email_invalid') }],
+    });
+    // Gmail's own day is full: it stays a draft with whoever is left, and says so
+    api.state.emailHeld = 'gmail_daily_cap';
+    expect(await sendOutreach(b.id, { personIds: [s.personId] })).toMatchObject({
+      sent: [],
+      failed: [],
+      left: [s.personId],
+      limitText: OVER_LIMIT,
     });
   });
 });

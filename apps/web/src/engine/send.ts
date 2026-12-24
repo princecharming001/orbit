@@ -770,7 +770,11 @@ async function approveOnServer(
   if (confirm) return { ok: false, error: linkedinSendError(r.value.draft.error, body.length) };
   // an email to go now that came back held or refused did not go, and says why
   if (!sendAt && ['draft', 'failed', 'cancelled'].includes(r.value.draft.status))
-    return { ok: false, error: emailHeldError(r.value.draft.error) };
+    return {
+      ok: false,
+      error: emailHeldError(r.value.draft.error),
+      ...(r.value.draft.error === 'gmail_daily_cap' ? { code: 'daily_cap' as const } : {}),
+    };
   return { ok: true, status: 'scheduled', sendAt: r.value.draft.sendAt ?? new Date().toISOString() };
 }
 
@@ -782,6 +786,7 @@ export function emailHeldError(code: string | null | undefined): string {
     return 'The address Orbit had for them did not work. Add another on their page.';
   if (code === 'no_email')
     return 'Orbit has no email address for them yet. Add one on their page, then send.';
+  if (code === 'gmail_daily_cap') return linkedinSendError('email_daily_cap');
   if (code === 'past_safe_expired') return 'This waited too long to go. Press Send again.';
   if (code === 'gmail_unconfirmed')
     return 'Gmail did not confirm the send. Check your Sent mail before sending again.';
