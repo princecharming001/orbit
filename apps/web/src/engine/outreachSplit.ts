@@ -13,6 +13,7 @@ import { type BatchGroup, type BatchOutreach, type BatchRow, db } from '../db/sc
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { changeBatch, outreachFrozen } from './batch';
 import { namesGroups, REST, readAsks } from './outreachAsks';
+import { type MoreFacts, moreFactsOf } from './outreachFacts';
 import type { OutreachPerson } from './outreachFind';
 import {
   type Aside,
@@ -198,7 +199,7 @@ export async function undoSplit(batchId: string, undo: SplitUndo): Promise<boole
 
 // ---------- asking for one ----------
 
-export type SortablePerson = GroupablePerson & { name: string };
+export type SortablePerson = GroupablePerson & { name: string } & Partial<MoreFacts>;
 
 async function open(batchId: string): Promise<{ user: User; people: SortablePerson[] } | undefined> {
   const b = await db.batches.get(batchId);
@@ -208,7 +209,8 @@ async function open(batchId: string): Promise<{ user: User; people: SortablePers
 }
 
 export async function sortableOf(rows: Person[]): Promise<SortablePerson[]> {
-  return (await groupablesOf(rows)).map((p, i) => ({ ...p, name: rows[i]!.displayName }));
+  const more = await moreFactsOf(rows);
+  return (await groupablesOf(rows)).map((p, i) => ({ ...p, name: rows[i]!.displayName, ...more.get(p.id) }));
 }
 
 /** One of Orbit's own splits. No network. */
@@ -244,6 +246,7 @@ async function sort(
         ...(p.company ? { company: p.company } : {}),
         ...(p.school ? { school: p.school } : {}),
         ...(p.headline ? { headline: p.headline } : {}),
+        ...(p.more ? { more: p.more } : {}),
         connected: !!p.connected,
       })),
     },
@@ -286,7 +289,16 @@ export async function groupsFromMessage(
 ): Promise<SuggestedGroup[] | undefined> {
   const text = words.trim();
   if (!people.length || !namesGroups(text)) return undefined;
-  const r = await sort(user, people, 'message', text, signal);
+  // a row of someone in People has what Orbit knows of them too
+  const saved = await db.people.bulkGet(people.map((p) => p.personId ?? ''));
+  const more = await moreFactsOf(saved.filter((p) => !!p));
+  const r = await sort(
+    user,
+    people.map((p) => ({ ...p, ...(p.personId ? more.get(p.personId) : {}) })),
+    'message',
+    text,
+    signal,
+  );
   if (!r.ok || !r.groups.length) return undefined;
   return arrange(
     people.map((p) => p.id),
@@ -437,14 +449,27 @@ const wordsIn = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 /** "Investors" and "investor" are one word here. */
 const stem = (w: string) => (w.length > 3 ? w.replace(/(?:ies|es|s)$/, '') : w);
 
+/** "Used to be founders", "ex-Google": only a job that ended counts. */
+const ENDED =
+  /^(?:(?:people|those)\s+)?(?:(?:who|that)\s+)?(?:(?:used\s+to|previously|formerly|former|past)\b|ex[-\s])\s*/i;
+/** "Worked at Google" is true of both. */
+const EVER = /\b(?:worked|been)\s+(?:at|for|in)\b/i;
+
 /** Every word the student used about them is in what they do, where they work, or where they studied. */
 function fitsHere(p: SortablePerson, who: string): boolean {
-  const asked = wordsIn(who).filter((w) => !SMALL.has(w));
+  const ended = ENDED.test(who);
+  const asked = wordsIn(who.replace(ENDED, '')).filter((w) => !SMALL.has(w));
   if (!asked.length) return false;
-  const known = [p.title, p.headline, p.company, p.school, roleOf(p)].flatMap((t) =>
-    wordsIn(t ?? '').map(stem),
+  const has = (texts: (string | undefined)[]) => {
+    const known = texts.flatMap((t) => wordsIn(t ?? '').map(stem));
+    return asked.every((w) => known.includes(stem(w)));
+  };
+  if (!ended && has([p.title, p.headline, p.company, p.school, roleOf(p), ...(p.now ?? [])])) return true;
+  // one job has to fit whole: a founder once, and at Google another time, is not "a founder at Google"
+  return (
+    (ended || EVER.test(who)) &&
+    (p.past ?? []).some((j) => has([j.title, j.company, j.title && roleOf({ id: p.id, title: j.title })]))
   );
-  return asked.every((w) => known.includes(stem(w)));
 }
 
 const WAYS: [RegExp, GroupBy][] = [

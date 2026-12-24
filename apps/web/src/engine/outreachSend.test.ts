@@ -212,6 +212,16 @@ describe('LinkedIn', () => {
     expect(kept.map((d) => d!.error)).toEqual([DRAFT_AFTER_ACCEPT, DRAFT_AFTER_ACCEPT]);
   });
 
+  it('sends messages and requests from one group, by the person', async () => {
+    const [ana] = await addPeople(['Ana One'], connected);
+    const [bo] = await addPeople(['Bo Two']);
+    const b = await ready('linkedin', [{ name: 'Investors', people: [ana!, bo!] }], { by: 'role' });
+    expect(await defaultSendPick(b.id)).toEqual([ana!.id, bo!.id]);
+    const r = await sendOutreach(b.id, { personIds: b.personIds });
+    expect([r.sent, r.requested]).toEqual([[ana!.id], [bo!.id]]);
+    expect(live.sends.map((s) => s.invite)).toEqual([false, true]);
+  });
+
   it('counts requests over a day and a week', async () => {
     const people = await addPeople(names(61));
     await Promise.all(
