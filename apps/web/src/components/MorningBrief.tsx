@@ -310,6 +310,7 @@ export function MorningBrief() {
   const stepsLeft = brief
     ? slides.filter((s, k) => s.kind !== 'overview' && s.kind !== 'done' && (!started || k >= i)).length
     : 0;
+  const stepsTotal = slides.filter((s) => s.kind !== 'overview' && s.kind !== 'done').length;
   const replyKey = brief ? brief.extras.replies.map((r) => r.personId).join(',') : '';
   useEffect(() => {
     publishMorningLine(
@@ -319,13 +320,14 @@ export function MorningBrief() {
             onClick: () => lineActs.current.click(),
             onClose: lineKind === 'back' ? () => lineActs.current.close() : undefined,
             steps: stepsLeft,
+            total: stepsTotal,
             started,
             replyIds: replyKey ? replyKey.split(',') : undefined,
           }
         : null,
     );
     return () => publishMorningLine(null);
-  }, [lineKind, stepsLeft, started, replyKey]);
+  }, [lineKind, stepsLeft, stepsTotal, started, replyKey]);
   if (!ready || !user || mode !== 'open' || !brief || !slide) return null;
   const { deck, extras } = brief;
   const summary = morningSummary(deck, {});
