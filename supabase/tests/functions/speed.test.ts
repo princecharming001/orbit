@@ -11,7 +11,12 @@ import { memoryTake } from '../../functions/_shared/ratelimit.ts';
 import { createSession } from '../../functions/_shared/session.ts';
 import { type ApiDeps, makeApiHandler } from '../../functions/orbit-api/api.ts';
 import { PULL_TABLES } from '../../functions/orbit-api/tables.ts';
-import { LINGER_LOOKS, makeWorkerHandler, runTick, TICKS_WOKEN } from '../../functions/orbit-worker/worker.ts';
+import {
+  LINGER_LOOKS,
+  makeWorkerHandler,
+  runTick,
+  TICKS_WOKEN,
+} from '../../functions/orbit-worker/worker.ts';
 import { freshDb, makeUser, type TestDb } from '../helpers/pglite.ts';
 
 const SECRET = 'speed-test-secret-placeholder-0123456789';
