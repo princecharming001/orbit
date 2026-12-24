@@ -1,4 +1,4 @@
-# Plan 47: Speed
+# Plan 48: Speed
 
 Orbit should answer before the student has time to wonder whether they pressed. This page holds the targets, the rules
 that keep them, and where to read the numbers.
@@ -66,3 +66,48 @@ minutes, and never while something is typed or an answer is being worked out (`s
 - **The size check**: `node apps/web/scripts/bundle-size.mjs` after a build. CI fails when the first opening or any single
   file grows past its limit. Raise a limit only on purpose, and say why in the commit.
 
+## What was measured
+
+Before and after the first round of this work, on one shared machine that was busy with other work, so read them as a
+size and not to the millisecond. No real phones and no real network yet.
+
+The first opening of a signed-in student, in downloads:
+
+| | Before | After |
+| --- | --- | --- |
+| Files | 127 | 50 |
+| Size | 4,858 kB | 1,495 kB |
+| Size as sent (gzip) | 1,656 kB | 512 kB |
+
+From the address to the app on screen, the demo account, a 10 Mbit line with 60 ms of delay. Each figure is the lowest
+and highest middle value over several sets of three runs, the two builds taking turns; the higher ones are from when the
+machine was busiest:
+
+| | Before | After |
+| --- | --- | --- |
+| First time | 3.1 to 3.7 s | 1.7 to 1.8 s |
+| Again within 10 minutes | 1.0 to 1.5 s | 0.7 to 1.0 s |
+| Again after 10 minutes | 0.9 to 1.7 s | 0.8 to 1.1 s |
+| First time, processor slowed 4x | 4.4 to 4.8 s | 2.2 to 4.1 s |
+| Again within 10 minutes, slowed 4x | 2.5 to 3.0 s | 1.3 to 2.1 s |
+| Again after 10 minutes, slowed 4x | 2.1 to 2.9 s | 1.3 to 2.6 s |
+
+The first opening is clearly faster. On a machine at rest the gain on opening again is small on this line: it was already
+near a second.
+
+"Try the demo", from the press to the app on screen, unslowed, eight runs of each build pressed 9 seconds after the page
+opened and eight pressed at once:
+
+| | Before | After |
+| --- | --- | --- |
+| Pressed after 9 s on the page | 8.4 to 10.5 s | 1.6 to 2.0 s |
+| Pressed at once | 7.7 to 9.0 s | 1.8 to 2.1 s |
+
+The season is still replayed email by email, so its dates and weekdays are always right for today, but over tables in
+memory (`db/memoryStage.ts`): closeness and the duplicate search are worked out once after the last email, and the disk
+is written once, behind the opened page. `memoryStage.test.ts` compares the result with the old way, row for row. A
+reload within about the first second, before that write is done, shows the landing page again.
+
+The walk changes too much from run to run on that machine to compare step by step, so CI reports it and does not fail on
+it. The long freezes it still finds with 5,000 people come from ranking the whole network (Discover's suggestions and
+the next steps), whichever page is open when that runs.

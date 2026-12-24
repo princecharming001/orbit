@@ -76,6 +76,8 @@ export async function openDemo(page: Page, opts: { timeout?: number; fresh?: boo
     }
     // the demo lands on the chat, its home
     await expect(greeting).toContainText(/^Hey /, { timeout: 1_000 });
+    // it is written to disk behind the page, and a test may go to another address at once
+    await page.evaluate(() => (window as unknown as { __orbitDemoSaved?: Promise<void> }).__orbitDemoSaved);
   } else {
     await restoreDemo(page);
     await page.goto(opts.query ?? '');

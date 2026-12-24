@@ -38,3 +38,14 @@ export function prepPersonFromAddress(search: string): string | undefined {
   const id = new URLSearchParams(search).get('prep');
   return id && id !== '1' ? id : undefined;
 }
+
+/**
+ * Back was pressed while the deck was still opening: the browser is already on the page without it, a moment before
+ * React hears so. The deck names its first card in the address just then, which would open it again. The router marks
+ * each entry of the browser's history with its place (`idx`), the first one included; with no mark the address is not
+ * the browser's (a test's own router) and says nothing.
+ */
+export function prepLeft(): boolean {
+  const entry = window.history.state as { idx?: number } | null;
+  return typeof entry?.idx === 'number' && !new URLSearchParams(window.location.search).has('prep');
+}

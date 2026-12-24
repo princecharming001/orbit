@@ -56,7 +56,7 @@ import { FindIntroButton, HiddenMark, PersonManage } from '../components/people/
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
-import { stepFromAddress } from '../components/people/prepAddress';
+import { prepLeft, stepFromAddress } from '../components/people/prepAddress';
 import { ResearchDebrief } from '../components/people/ResearchDebrief';
 import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
@@ -901,6 +901,7 @@ export function PersonPage() {
           step={stepFromAddress(params.get('step'))}
           // the card is in the address; turning cards replaces the entry, so Back still closes the deck once
           onStep={(kind) => {
+            if (prepLeft()) return;
             const next = new URLSearchParams(params);
             next.set('step', kind);
             setParams(next, { replace: true, state: window.history.state?.usr ?? undefined });

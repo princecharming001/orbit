@@ -19,7 +19,7 @@ import { useSources } from '../../engine/sources';
 import { useSession } from '../../state/session';
 import { InPanel } from '../BackLink';
 import { PrepDeck } from './PrepDeck';
-import { prepPersonFromAddress, stepFromAddress, withoutPrep, withPrep } from './prepAddress';
+import { prepLeft, prepPersonFromAddress, stepFromAddress, withoutPrep, withPrep } from './prepAddress';
 
 interface PrepState {
   /** the deck's entry was added by the button that opened it, so closing goes back to the page as it was */
@@ -58,9 +58,7 @@ export function PrepHost() {
       step={stepFromAddress(new URLSearchParams(loc.search).get('step'))}
       // the card is part of the address, but turning cards is not a new page: Back still closes the deck once
       onStep={(kind) => {
-        // Back pressed as the deck was still opening: the entry it would write to is gone, and it must not come back
-        const entry = (window.history.state as { key?: string } | null)?.key;
-        if (entry && entry !== loc.key && !prepPersonFromAddress(window.location.search)) return;
+        if (prepLeft()) return;
         nav(to(withPrep(loc.search, personId, kind)), { replace: true, state: loc.state });
       }}
       onClose={() => {

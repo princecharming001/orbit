@@ -34,6 +34,7 @@ import { pacer } from '../engine/breathe';
 import { inUseNow } from '../engine/sources';
 import { isServerUser } from '../integrations/orbitApi';
 import { notesAbout } from './reads';
+import { scoreLater } from './replay';
 import { db } from './schema';
 
 // who is signed in: db/currentUser.ts, apart from this file so the first screen can ask without the rest of it
@@ -242,6 +243,7 @@ export async function recomputePersonStrength(
 ): Promise<Person | undefined> {
   const person = await db.people.get(personId);
   if (!person) return undefined;
+  if (scoreLater(personId, now)) return person;
   // account mode: orbit-api scores from the whole mailbox; this browser only holds a slice of it
   if (isServerUser(person.userId)) return person;
   const { input, calibration, touches } = await tieInputOf(person, shared);

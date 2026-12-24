@@ -165,6 +165,16 @@ between steps; add a rule only if `queue_lag` shows one student holding a lane);
 | Worker first, then the migration | Migration first, then `orbit-worker`, `orbit-api`, `orbit-notify` | The new bundles read and write `orbit_import`, which must exist; the functions of before keep working on the new SQL |
 | A run hands over by an HTTP call of its own | It asks the database (`orbit.worker_chain(lane)`), which makes the call | The address and secret are already in Vault there |
 
+**The CPU guard (found live, 2026-12-24 07:12 UTC).** Calls to the worker that overlap are served by one isolate, and
+its CPU allowance is shared by everything in it. On the first night the scoring lane ran 84 heavy jobs back to back
+and the isolate it shared with a mail import ran out of CPU: the import's job died (it retries by itself). So a lane
+marked `cpu` (`score`, `sync`) starts its next run at once only while no other lane is at work; otherwise it waits for
+the minute's call, which is what it had before lanes (`M/20270122_orbit_worker_lanes_cpu.sql`). At 4 students the
+worker is idle 97% of the time, so scoring still clears in minutes (177 jobs in three and a half minutes that night).
+At 100 students the other lanes are busy most of the day and scoring would be back near one a minute: the cure then is
+**D3, scoring in a function of its own** (the same bundle deployed under a second name, called for the `score` lane),
+so its isolates are its own. It means every worker deploy is two deploys, which is why it is a decision and not built.
+
 Going back is one statement, `update orbit_private.worker_lanes set slots = 0`: every call then names no lane and reads
 every queue, three runs at most, as before. `docs/runbook-launch.md` (section 2) has the statements.
 

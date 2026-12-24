@@ -37,6 +37,7 @@ import {
 } from '@orbit/core';
 import { isEmailShape } from '../data/profileInput';
 import { suggestionsIn } from '../db/reads';
+import { replaying } from '../db/replay';
 import { feedback, recomputePersonStrength } from '../db/repo';
 import { allCompanies, allPeople } from '../db/rows';
 import { db, type TextThread } from '../db/schema';
@@ -972,6 +973,7 @@ export function isNonPerson(p: Person, acted?: ReadonlySet<string>): boolean {
  * (`settleSamePeople`) are merged at once. Returns how many questions were added and are still waiting.
  */
 export async function suggestDuplicateMerges(userId: string, now = new Date()): Promise<number> {
+  if (replaying()) return 0; // asked once, at its end
   const { people, orgDomains } = await loadPeopleCache(userId);
   const visible = people.filter((p) => !p.hiddenAt);
   const found = findDuplicatePairs(visible, { orgDomains, doNotMerge: await loadDoNotMerge(userId) });

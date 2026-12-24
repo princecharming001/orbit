@@ -3,9 +3,9 @@ import { DRAFT_AFTER_ACCEPT, newId } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { GMAIL_SEND_SCOPE } from '../integrations/google';
-import { setOrbitApiFetchForTests } from '../integrations/orbitApi';
+import { callApi, setOrbitApiFetchForTests } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
-import type { FakeOrbitApi } from '../test/fakeOrbitApi';
+import { advanceWarmup, type FakeOrbitApi } from '../test/fakeOrbitApi';
 import { approvalJobs, keptApprovals } from './approving';
 import { sendConnectRequest } from './connectRequest';
 import { isScheduled } from './heldForTime';
@@ -428,5 +428,50 @@ describe('Connect with a note', () => {
     expect(api.routes()).not.toContain('/source/add');
     expect(requests()).toEqual([]);
     expect(said[0]!.text).toContain('Press Connect again.');
+  });
+});
+
+describe('Warm up', () => {
+  const pressedWarmUp = (knew: string[] = []) =>
+    keepPressed({
+      kind: 'warmup',
+      id: `warmup:${P}`,
+      userId: user.id,
+      at: new Date(Date.now() - 2000).toISOString(),
+      who: 'Ivy',
+      personId: P,
+      source: 'manual',
+      knew,
+    });
+  const started = async () => {
+    const r = await callApi('/warmups/go', { personId: P, source: 'manual', needsRequest: true });
+    if (!r.ok || !r.value.ok || !r.value.run) throw new Error('not started');
+    return r.value.run;
+  };
+
+  it('cut off by a reload, and over before the next start: its request shows, and no second one starts', async () => {
+    const run = await started();
+    advanceWarmup(api, run.id, { steps: 5 });
+    await pressedWarmUp();
+    await resumePressed(user);
+    await settled();
+    await expect
+      .poll(async () => (await db.chats.where('personId').equals(P).first())?.warmUp?.auto?.runId)
+      .toBe(run.id);
+    expect(asked('/warmups/go')).toHaveLength(1);
+    const chat = (await db.chats.where('personId').equals(P).toArray())[0]!;
+    expect(chat.warmUp!.actions.find((a) => a.kind === 'connect')?.doneAt).toBeTruthy();
+    expect(chat.connectionRequestedAt).toBeTruthy();
+  });
+
+  it('that the server never heard of is asked for once, whatever ended before the press', async () => {
+    const before = await started();
+    advanceWarmup(api, before.id, { stop: 'cancelled' });
+    await pressedWarmUp([before.id]);
+    await resumePressed(user);
+    await expect.poll(() => asked('/warmups/go').length).toBe(2);
+    await settled();
+    expect(asked('/warmups/go')).toHaveLength(2);
+    expect(await db.warmups.where('personId').equals(P).count()).toBe(2);
   });
 });

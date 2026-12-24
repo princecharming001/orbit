@@ -57,6 +57,8 @@ Jobs wait in their queues while the worker is paused and run when it resumes. No
 Background work runs in five lanes, each with its own runs (plan 50): `fast` (sends, replies being read, steps whose
 time has come), `sync` (everyday syncing), `import` (a mailbox's first import), `score` and `enrich`. A lane's runs at
 once are a number in a table, changed with an update and no deploy. Each run holds at most two database connections.
+A lane marked `cpu` (`score`, `sync`) runs back to back only while no other lane is at work, and once a minute
+otherwise: overlapping runs share one isolate's CPU allowance, and a long job beside back-to-back scoring was killed.
 
 ```sql
 -- what the lanes are, and what is running now

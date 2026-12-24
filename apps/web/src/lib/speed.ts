@@ -1,5 +1,5 @@
 /**
- * How fast Orbit answers, measured in the student's own browser as they use it (docs/plan/47-speed.md): each press to
+ * How fast Orbit answers, measured in the student's own browser as they use it (docs/plan/48-speed.md): each press to
  * the next picture on screen, each page change, each time the screen froze and what did it, each opening, and each
  * call to a server.
  *

@@ -17,6 +17,15 @@ import Dexie, { type ObservabilitySet, RangeSet, type Table } from 'dexie';
 export const exactPart = (dbName: string, table: string) => `idb://${dbName}/${table}/:exact`;
 const pkPart = (dbName: string, table: string) => `idb://${dbName}/${table}/`;
 
+/**
+ * While the demo is built over tables in memory (db/memoryStage.ts) nobody is told of its writes until the end, so
+ * nothing held here can be trusted in the meantime: whoever asks reads the tables themselves.
+ */
+let untold = false;
+export const writesUntold = (on: boolean): void => {
+  untold = on;
+};
+
 /** Rows read in one go: small enough that taking them in is never a freeze, even on a slow laptop. */
 const PIECE = 400;
 /** Changed rows are asked for one by one up to this many, or a quarter of the table: past both, the pieces are cheaper. */
@@ -390,7 +399,7 @@ export class RowStore<T extends Row> {
    * them. Inside a transaction it is the caller's own read that counts, so ask the database there instead.
    */
   async now(userId = ''): Promise<{ list: T[]; byId: ReadonlyMap<string, T> }> {
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 20 && !untold; i++) {
       await this.ensure(userId);
       if (this.timer) {
         clearTimeout(this.timer);
@@ -399,8 +408,8 @@ export class RowStore<T extends Row> {
       if (this.dirty.size || this.reload || this.flushing) await this.flush();
       if (this.full === userId && !this.dirty.size && !this.reload) break;
     }
-    if (this.full !== userId) {
-      // the database went away and came back in between: a plain read answers
+    if (untold || this.full !== userId) {
+      // the database went away and came back in between, or is being built: a plain read answers
       const f = this.opts.userField;
       const t = this.table();
       const list = await (f ? t.where(f).equals(userId).toArray() : t.toArray());
