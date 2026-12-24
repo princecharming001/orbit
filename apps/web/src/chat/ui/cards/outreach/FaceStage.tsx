@@ -179,10 +179,10 @@ export class FaceStage extends Component<Props, { ghosts: Ghost[] }> {
     // a change made while the last one is still easing: its height is let go before the new one is read
     this.easing?.cancel();
     const now = measure(root);
-    this.ease(root, was.height, now.height);
     const { where, faces } = this.props;
     const movers = Object.keys(where).filter((id) => prev.where[id] && prev.where[id] !== where[id]);
     const turn = new Map(movers.map((id, i) => [id, Math.min(i, STEPS_MAX) * STEP_MS]));
+    this.ease(root, was.height, now.height, Math.max(0, ...turn.values()));
     /** where someone was seen last: their row in the open group, their photo, or the end of their group's photos */
     const wasAt = (id: string) =>
       (turn.has(id) ? was.listed.get(id) : undefined) ??
@@ -234,7 +234,7 @@ export class FaceStage extends Component<Props, { ghosts: Ghost[] }> {
    * behind the last one, so no photo crosses what stands under the groups.
    */
   private easing?: Animation;
-  private ease(root: HTMLElement, from: number, to: number) {
+  private ease(root: HTMLElement, from: number, to: number, last: number) {
     if (Math.abs(from - to) < 1) return;
     const grows = to > from;
     this.easing = root.animate(
@@ -244,7 +244,7 @@ export class FaceStage extends Component<Props, { ghosts: Ghost[] }> {
       ],
       grows
         ? { duration: 380, easing: GLIDE }
-        : { duration: GLIDE_MS, delay: 200, easing: GLIDE, fill: 'backwards' },
+        : { duration: 520, delay: 40 + last, easing: GLIDE, fill: 'backwards' },
     );
   }
 

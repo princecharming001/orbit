@@ -118,7 +118,8 @@ export function OutreachCard({
             ...(named ? { by: 'own' as const } : { by }),
           },
           picked,
-          named ?? suggestGroups(picked, by),
+          named?.map((g) => (g.say ? { ...g, say: g.say[0]!.toUpperCase() + g.say.slice(1) } : g)) ??
+            suggestGroups(picked, by),
         );
         if (!r.ok) return setError(r.error);
       }
