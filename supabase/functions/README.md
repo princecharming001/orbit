@@ -1,7 +1,7 @@
 # Orbit's Edge Functions
 
 Plan: `docs/plan/16-network-agent-infrastructure.md` (§9, §11–§13, §16, §21), and `docs/plan/20-deep-research.md` for
-`orbit-research`. Six functions live here.
+`orbit-research`. Seven functions live here.
 
 | Function | What it is | Source → deployed entry | `verify_jwt` |
 |---|---|---|---|
@@ -10,6 +10,7 @@ Plan: `docs/plan/16-network-agent-infrastructure.md` (§9, §11–§13, §16, §
 | `orbit-research` | Deep research on a person for local mode (quick brief, Go deeper, allowance, remove-me) | `main.ts` + `research.ts` → `dist/index.js` ← `index.ts` | off (origin, the LinkedIn account token orbit-connectors issues, counters) |
 | `orbit-api` | Account mode: Google sign-in, Orbit sessions, `/sync/*`, `/account/*` | `main.ts` → `dist/index.js` ← `index.ts` | **off**: Orbit sessions are not Supabase JWTs; the function verifies its own HS256 tokens |
 | `orbit-worker` | Drains the pgmq queues every minute (pg_cron) | `main.ts` → `dist/index.js` ← `index.ts` | **off**: requires `x-orbit-cron` = `ORBIT_CRON_SECRET` |
+| `orbit-worker-score` | The scoring lane's own copy of the worker (plan 50 D3), so scoring's CPU is not shared with long jobs | `index.ts` imports `../orbit-worker/dist/index.js`; **deploy it with every `orbit-worker` deploy** | **off**: as `orbit-worker` |
 | `orbit-webhooks` | Gmail Pub/Sub push, Unipile webhooks | `main.ts` → `dist/index.js` ← `index.ts` | **off**: each route checks its own shared secret |
 
 ## Layout and bundling
@@ -47,6 +48,7 @@ pnpm build:functions                                   # only if the bundles are
 supabase db push                                       # or apply the two 20261014 migrations (see below)
 supabase functions deploy orbit-api --no-verify-jwt
 supabase functions deploy orbit-worker --no-verify-jwt
+supabase functions deploy orbit-worker-score --no-verify-jwt
 supabase functions deploy orbit-webhooks --no-verify-jwt
 ```
 

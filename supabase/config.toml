@@ -20,6 +20,10 @@ verify_jwt = false
 [functions.orbit-worker]
 verify_jwt = false
 
+# The worker's bundle under a second name, called for the scoring lane only (plan 50 D3). Same check as orbit-worker.
+[functions.orbit-worker-score]
+verify_jwt = false
+
 # Gmail push, Unipile and Zoom webhooks. Each route checks its own shared secret or signature.
 [functions.orbit-webhooks]
 verify_jwt = false

@@ -45,7 +45,8 @@ import { LINKEDIN_TIMEOUT_MS, timedOut } from './census.ts';
 export const LEDGER_TOTAL = { profile: 100, company: 150 } as const;
 /** orbit-connectors LEDGER_CEILINGS.profile.reading / reading_ask and company.reading / reading_ask */
 export const SHARES = {
-  background: { profile: 0.3, company: 0.6 },
+  // the logo job (logoSweep.ts PROFILE_SHARE) runs first and stops 6 reads short of this: one step's profiles
+  background: { profile: 0.6, company: 0.6 },
   ask: { profile: 0.6, company: 0.8 },
 } as const;
 export const READING_JOB_MS = 50_000;
@@ -54,6 +55,8 @@ export const COMPANIES_PER_STEP = 15;
 export const ASK_MAX = 6;
 export const REREAD_DAYS = 180;
 export const COMPANY_REREAD_DAYS = 90;
+/** A read that came back without the schools is asked for them again after this long (orbit.reading_candidates too). */
+export const SCHOOLS_RETRY_DAYS = 7;
 const READ_BATCH = 8;
 
 export type Mode = 'background' | 'ask';
@@ -318,7 +321,8 @@ async function getJson(deps: ReadingDeps, path: string): Promise<Got<Record<stri
   }
 }
 
-function profilePath(accountId: string, identifier: string): string {
+/** The one way Orbit asks for a profile it keeps: a section left out here is a section saveProfile does not have. */
+export function profilePath(accountId: string, identifier: string): string {
   const q = new URLSearchParams({ account_id: accountId, notify: 'false' });
   // one parameter per section (a comma-joined list is refused)
   q.append('linkedin_sections', 'about');
@@ -401,15 +405,19 @@ export async function saveProfile(
   const experience = experienceOf(raw.work_experience);
   // schools are not part of what the reading step reads, so a change to them keeps the reading
   const education = educationOf(raw.education);
+  // null: LinkedIn did not give the schools this time, so what an earlier read found stays
+  const schoolsAt = schoolsRead(raw) ? now.toISOString() : null;
   const whole = wholeRead(raw);
   await db.sql`
     insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
-      read_at, reading, reading_at, updated_at, whole)
+      read_at, reading, reading_at, updated_at, whole, schools_at)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb,
       ${JSON.stringify(education)}::jsonb, 'ok', ${mode}, ${now.toISOString()}::timestamptz, null, null, now(),
-      ${whole})
+      ${whole}, ${schoolsAt}::timestamptz)
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      experience = excluded.experience, status = 'ok', read_by = excluded.read_by,
+      education = case when excluded.schools_at is null then profile_reads.education else excluded.education end,
+      schools_at = coalesce(excluded.schools_at, profile_reads.schools_at),
       read_at = excluded.read_at, whole = excluded.whole,
       reading = case when (profile_reads.about, profile_reads.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_reads.reading end,
@@ -420,11 +428,13 @@ export async function saveProfile(
   // answer LinkedIn cut short is this student's only: another's read should not copy the gap
   if (whole !== false)
     await db.sql`
-    insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at)
+    insert into orbit_private.profile_pages (member_id, about, experience, education, status, read_at, schools_at)
     values (${memberId}, ${about}, ${JSON.stringify(experience)}::jsonb, ${JSON.stringify(education)}::jsonb, 'ok',
-      ${now.toISOString()}::timestamptz)
+      ${now.toISOString()}::timestamptz, ${schoolsAt}::timestamptz)
     on conflict (member_id) do update set about = excluded.about, experience = excluded.experience,
-      education = excluded.education, status = 'ok', read_at = excluded.read_at,
+      education = case when excluded.schools_at is null then profile_pages.education else excluded.education end,
+      schools_at = coalesce(excluded.schools_at, profile_pages.schools_at),
+      status = 'ok', read_at = excluded.read_at,
       reading = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
                      then null else profile_pages.reading end,
       reading_model = case when (profile_pages.about, profile_pages.experience) is distinct from (excluded.about, excluded.experience)
@@ -444,6 +454,18 @@ export async function saveProfile(
 export function wholeRead(raw: Record<string, unknown>): boolean | null {
   if (!Array.isArray(raw.throttled_sections)) return null;
   return !raw.throttled_sections.some((s) => /about|summary|experience/i.test(String(s)));
+}
+
+/**
+ * Whether LinkedIn gave the schools: an empty list counts (they list none), a missing one or one it says it held back
+ * does not. "Not given" is never saved as "went nowhere".
+ */
+export function schoolsRead(raw: Record<string, unknown>): boolean {
+  if (!Array.isArray(raw.education)) return false;
+  if (raw.education.length) return true;
+  return !(
+    Array.isArray(raw.throttled_sections) && raw.throttled_sections.some((s) => /education/i.test(String(s)))
+  );
 }
 
 /** The connection and follower counts every profile read carries, kept where they changed: they cost nothing more. */
@@ -498,7 +520,8 @@ async function fillSummary(db: Db, userId: string, personId: string, about: stri
 
 /**
  * The profile as another student's read left it, when that read is under REREAD_DAYS old: copied into this student's
- * profile_reads with its reading, and no LinkedIn request. False when there is no such read.
+ * profile_reads with its reading, and no LinkedIn request. False when there is no such read, and for the background
+ * step when that read has no schools and is old enough to ask again (a student waiting takes what there is).
  */
 export async function copySharedProfile(
   db: Db,
@@ -512,26 +535,32 @@ export async function copySharedProfile(
     about: string | null;
     experience: ProfileExperienceWire[];
     education: ProfileEducationWire[] | null;
+    schools_at: string | null;
     read_at: string;
     reading: ProfileReadingWire | null;
     reading_model: string | null;
     reading_at: string | null;
   }>`
-    select about, experience, education, read_at::text as read_at, reading, reading_model,
+    select about, experience, education, schools_at::text as schools_at, read_at::text as read_at, reading, reading_model,
       reading_at::text as reading_at
       from orbit_private.profile_pages
      where member_id = ${memberId} and status = 'ok'
-       and read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${REREAD_DAYS})`;
+       and read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${REREAD_DAYS})
+       and (${mode === 'ask'}::boolean or schools_at is not null or education <> '[]'::jsonb
+            or read_at > ${now.toISOString()}::timestamptz - make_interval(days => ${SCHOOLS_RETRY_DAYS}))`;
   if (!page) return false;
   await db.sql`
     insert into orbit.profile_reads (user_id, person_id, member_id, about, experience, education, status, read_by,
-      read_at, reading, reading_model, reading_at, updated_at)
+      read_at, reading, reading_model, reading_at, updated_at, schools_at)
     values (${userId}::uuid, ${personId}::uuid, ${memberId}, ${page.about}, ${JSON.stringify(page.experience ?? [])}::jsonb,
       ${JSON.stringify(page.education ?? [])}::jsonb, 'ok', ${mode}, ${page.read_at}::timestamptz,
       ${page.reading === null ? null : JSON.stringify(page.reading)}::jsonb, ${page.reading_model},
-      ${page.reading_at}::timestamptz, now())
+      ${page.reading_at}::timestamptz, now(), ${page.schools_at}::timestamptz)
     on conflict (user_id, person_id) do update set member_id = excluded.member_id, about = excluded.about,
-      experience = excluded.experience, education = excluded.education, status = 'ok', read_by = excluded.read_by,
+      experience = excluded.experience, status = 'ok', read_by = excluded.read_by,
+      education = case when excluded.schools_at is null and excluded.education = '[]'::jsonb
+                       then profile_reads.education else excluded.education end,
+      schools_at = coalesce(excluded.schools_at, profile_reads.schools_at),
       read_at = excluded.read_at, whole = null,
       reading = excluded.reading, reading_model = excluded.reading_model, reading_at = excluded.reading_at,
       updated_at = now()`;
@@ -591,8 +620,9 @@ export type Candidate = {
 
 /**
  * Who to read next (plan 35 B6): only people someone asked about in the last 7 days (orbit.profile_requests) and, once,
- * the 50 closest never read (orbit.reading_candidates, the same set the cron checks before queueing a step). Among
- * them founders, investors and leaders first, then the closest ties, then the most recent.
+ * the 50 closest never read (orbit.reading_candidates, the same set the cron checks before queueing a step). A read
+ * that came back without the schools does not count as read once it is SCHOOLS_RETRY_DAYS old. Among them founders,
+ * investors and leaders first, then the closest ties, then the most recent.
  */
 export async function pickPeople(db: Db, userId: string, n: number): Promise<Candidate[]> {
   return db.sql<Candidate>`

@@ -38,9 +38,10 @@ export async function moveChat(
   chat: CoffeeChat,
   to: ChatStage,
   reason: string,
-  opts: { later?: boolean } = {},
+  /** `now`: the time the move is stamped with (a group move stamps its cards in order, so they keep it) */
+  opts: { later?: boolean; now?: Date } = {},
 ): Promise<'applied' | 'proposed' | 'rejected'> {
-  const r = await applyStage(chat, to, 'user', reason);
+  const r = await applyStage(chat, to, 'user', reason, { now: opts.now });
   if (r === 'applied') {
     const cards = follow(user, chat);
     if (!opts.later) await cards;

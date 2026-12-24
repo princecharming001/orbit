@@ -261,7 +261,7 @@ test.describe('Picking cards on the board', () => {
     expect(await picked(page)).toEqual([first.id, second.id].sort());
     await expect(page.getByText(/^Moved 2 people to /)).toBeVisible({ timeout: 15_000 });
     // the bar and the Undo are both there to press: neither covers the other
-    const bar = (await page.getByTestId('people-write-selected').boundingBox())!;
+    const bar = (await page.getByTestId('board-move-picked').boundingBox())!;
     const undo = page.getByRole('button', { name: 'Undo' }).last();
     expect(bar.x + bar.width).toBeLessThan((await undo.boundingBox())!.x);
     await undo.click();
@@ -280,6 +280,87 @@ test.describe('Picking cards on the board', () => {
     await page.getByTestId('board-move-picked').selectOption(target);
     await expect(page.locator(`[data-stage="${target}"] [data-chat-id="${first.id}"]`)).toBeVisible();
     await expect(page.locator(`[data-stage="${target}"] [data-chat-id="${second.id}"]`)).toBeVisible();
+  });
+
+  test('picked cards keep their order when they move together, and Undo puts each back in its place', async ({
+    page,
+  }) => {
+    await openBoard(page);
+    const { own, stage, x } = await column(page, 3);
+    const three = own.slice(0, 3);
+    const ids = three.map((c) => c.id);
+    // the column's order, top to bottom, before the move
+    const order = async (st: string) =>
+      (await cards(page))
+        .filter((c) => c.stage === st)
+        .sort((a, b) => a.top - b.top)
+        .map((c) => c.id);
+    const before = await order(stage);
+    await page.mouse.move(x, own[0]!.top - 4);
+    await page.mouse.down();
+    await page.mouse.move(three[2]!.left + 20, three[2]!.top + 10, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(() => picked(page)).toEqual([...ids].sort());
+    // the bar has no Clear and no Write to them: Remove sits where Clear was
+    const bar = page.getByTestId('people-selection-bar');
+    await expect(bar.getByRole('button', { name: 'Clear' })).toHaveCount(0);
+    await expect(page.getByTestId('people-write-selected')).toHaveCount(0);
+    await expect(page.getByTestId('board-remove-picked')).toBeVisible();
+    const target = stage === 'outreach_sent' ? 'identified' : 'outreach_sent';
+    await page.getByTestId('board-move-picked').selectOption(target);
+    await expect(page.getByText(/^Moved 3 people to /)).toBeVisible({ timeout: 15_000 });
+    // together in the new column, side by side in the order they had (a card that changes on its own after the move,
+    // such as a warm-up taking its next step, may still rise above them: it is the newest change)
+    await expect
+      .poll(
+        async () => {
+          const list = await order(target);
+          const at = list.indexOf(ids[0]!);
+          return at < 0 ? [] : list.slice(at, at + 3);
+        },
+        { timeout: 15_000 },
+      )
+      .toEqual(ids);
+    await page.getByRole('button', { name: 'Undo' }).last().click();
+    // back where each one was, the column as it stood
+    await expect.poll(() => order(stage), { timeout: 15_000 }).toEqual(before);
+  });
+
+  test('warm-ups sit in To contact, scheduling in Replied and check-ins in Thanked, with no columns of their own', async ({
+    page,
+  }) => {
+    await openBoard(page);
+    for (const gone of ['warming', 'scheduling', 'nurturing'])
+      await expect(page.locator(`[data-stage="${gone}"]`)).toHaveCount(0);
+    // the demo has a card in each folded stage: each is drawn in the column beside it
+    await expect(
+      page.locator('[data-stage="identified"] [data-testid="chat-card-warming"]').first(),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-stage="replied"] [data-testid="chat-card-scheduling"]').first(),
+    ).toBeVisible();
+    await expect(
+      page.locator('[data-stage="followed_up"] [data-testid="chat-card-nurturing"]').first(),
+    ).toBeVisible();
+    // and neither Move to menu offers the folded stages
+    const options = await page.getByTestId('chat-card-move').first().locator('option').allTextContents();
+    expect(options).not.toContain('Warming up');
+    expect(options).not.toContain('Scheduling');
+    expect(options).not.toContain('Staying in touch');
+  });
+
+  test('Remove on the bar takes the picked cards off the pipeline', async ({ page }) => {
+    await openBoard(page);
+    const { own, x, y } = await column(page);
+    const [first, second] = own as [Card, Card];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(second.left + 20, second.top + 10, { steps: 6 });
+    await page.mouse.up();
+    await page.getByTestId('board-remove-picked').click();
+    await expect(page.getByText(/^Removed 2 people from your pipeline/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator(`[data-chat-id="${first.id}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-chat-id="${second.id}"]`)).toHaveCount(0);
   });
 
   test('a finger never draws a box, and neither does the right button or a control', async ({ page }) => {

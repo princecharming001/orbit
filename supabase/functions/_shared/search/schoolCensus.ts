@@ -156,7 +156,14 @@ export async function runSchoolCensusStep(
   const byName = new Map(rows.map((r) => [r.school, r]));
   const step: SchoolCensusStep = { pages: 0, seen: 0, matched: 0, allDone: true };
   const base = deps.baseUrl.replace(/\/+$/, '');
-  for (const query of censusSchools(me?.school)) {
+  const schools = censusSchools(me?.school);
+  // every pass has a row before it starts: orbit.enqueue_search_census reads from them that there is work left
+  for (const school of schools)
+    if (!byName.has(school))
+      await db.sql`
+        insert into orbit.search_census_schools (user_id, school) values (${userId}::uuid, ${school})
+        on conflict (user_id, school) do nothing`;
+  for (const query of schools) {
     const row = byName.get(query);
     if (
       row?.pass_done_at &&

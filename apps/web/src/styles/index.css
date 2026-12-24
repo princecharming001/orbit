@@ -144,6 +144,42 @@ button.underline:focus-visible {
       border: 2px solid currentColor;
     }
   }
+  /* ---- liquid glass: a floating bar over the page (the board's picked-cards bar). The page shows through,
+     blurred and a little richer; a bright top edge and a faint lower one give it the curve of a glass lens ---- */
+  .liquid-glass {
+    position: relative;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.7) 0%, rgba(255, 255, 255, 0.5) 100%);
+    -webkit-backdrop-filter: blur(22px) saturate(185%);
+    backdrop-filter: blur(22px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.7);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.04),
+      0 0 0 0.5px rgba(0, 0, 0, 0.1),
+      0 12px 32px -10px rgba(0, 0, 0, 0.22),
+      0 2px 6px rgba(0, 0, 0, 0.05);
+  }
+  /* no blur to see through, or the student asked for less transparency or more contrast: a solid bar */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .liquid-glass {
+      background: var(--color-canvas);
+      border-color: var(--color-line);
+    }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .liquid-glass {
+      background: var(--color-canvas);
+      border-color: var(--color-line);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+  @media (prefers-contrast: more) {
+    .liquid-glass {
+      background: var(--color-canvas);
+      border: 2px solid currentColor;
+    }
+  }
 
   /* ---- Tsenta's small type: a mono uppercase label over sections, tables and steps ----------------------- */
   .label-mono {

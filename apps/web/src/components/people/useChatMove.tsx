@@ -1,5 +1,5 @@
 import type { CalendarEvent, ChatStage, CoffeeChat, Person } from '@orbit/core';
-import { STAGE_LABELS } from '@orbit/core';
+import { STAGE_LABELS, STAGE_ORDER } from '@orbit/core';
 import { type ReactNode, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import { moveSettled } from '../../engine/move';
@@ -9,11 +9,24 @@ import { putBackOnPipeline, takeOffPipeline } from '../../engine/pipelineRemove'
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { ConfirmEarlyDone, ScheduleChatDialog } from '../ScheduleChat';
+import { columnOf } from './boardColumns';
 import { useOpenNextStep } from './NextStep';
 
 /** How many cards of a group are worked on at the same time: a stage that brings a draft takes a few seconds each. */
 const AT_ONCE = 6;
 const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
+
+/**
+ * Cards in the order the board shows them: column by column, left to right, and newest first within a column (the
+ * board sorts by last change). A group move keeps this order, so the cards land together in the order they had.
+ */
+export function boardOrder(chats: CoffeeChat[]): CoffeeChat[] {
+  return [...chats].sort(
+    (a, b) =>
+      STAGE_ORDER.indexOf(columnOf(a.stage)) - STAGE_ORDER.indexOf(columnOf(b.stage)) ||
+      b.updatedAt.localeCompare(a.updatedAt),
+  );
+}
 
 /**
  * Moving a chat to another stage from the board or the list: the move itself, the toast that says what happened
@@ -48,6 +61,8 @@ export function useChatMove({
     if (chat.stage === to || !user || moving.current.has(chat.id)) return;
     moving.current.add(chat.id);
     const first = byId.get(chat.personId)?.firstName;
+    // the move stamps the chat; Undo puts this back so the card returns to the same place in its column
+    const was = chat.updatedAt;
     try {
       const r = await moveChatGuarded(user, chat, to, 'user:drag', { force: sure, later: true });
       if (r.outcome === 'meeting_ahead') {
@@ -64,7 +79,7 @@ export function useChatMove({
         const fresh = await db.chats.get(chat.id);
         if (fresh) setAsking(fresh);
       }
-      const undo = { label: 'Undo', onClick: () => undoStageMove(chat.id, from) };
+      const undo = { label: 'Undo', onClick: () => undoStageMove(chat.id, from, was) };
       const about = `move:${chat.id}`;
       const brings = to === 'completed' || to === 'replied';
       toast.push({
@@ -135,7 +150,7 @@ export function useChatMove({
       ].filter(Boolean);
       toast.push({
         text: [`Removed ${name} from your pipeline.`, ...also].join(' '),
-        action: { label: 'Undo', onClick: () => void putBackOnPipeline(user, chat, r.from) },
+        action: { label: 'Undo', onClick: () => void putBackOnPipeline(user, chat, r.from, chat.updatedAt) },
         ttl: 8000,
       });
     } catch {
@@ -159,7 +174,7 @@ export function useChatMove({
     await Promise.all(Array.from({ length: AT_ONCE }, worker));
   };
   const moveMany = async (chats: CoffeeChat[], to: ChatStage) => {
-    const going = chats.filter((c) => c.stage !== to);
+    const going = boardOrder(chats.filter((c) => c.stage !== to));
     if (!user || !going.length) return;
     if (going.length === 1) return move(going[0]!, to);
     const working = toast.push({
@@ -167,16 +182,21 @@ export function useChatMove({
       working: true,
       sticky: true,
     });
-    const moved: { id: string; from: ChatStage }[] = [];
+    const moved: { id: string; from: ChatStage; was: string }[] = [];
     let ahead = 0;
     let failed = 0;
+    // the cards move a few at a time and finish in any order: each is stamped a millisecond apart, first card newest,
+    // so they land at the top of the new column in the order they had, whichever finished first
+    const at = Date.now();
+    const stamp = new Map(going.map((c, i) => [c.id, new Date(at - i)]));
     try {
       await each(going, async (chat) => {
+        const was = chat.updatedAt;
         try {
-          const r = await moveChatGuarded(user, chat, to, 'user:drag');
+          const r = await moveChatGuarded(user, chat, to, 'user:drag', { now: stamp.get(chat.id) });
           if (r.outcome === 'meeting_ahead') ahead++;
           if (r.outcome !== 'applied') return;
-          moved.push({ id: chat.id, from: r.from });
+          moved.push({ id: chat.id, from: r.from, was });
           if (r.from === 'archived') await allowDetection(user.id, chat.personId);
         } catch {
           failed++;
@@ -199,7 +219,8 @@ export function useChatMove({
         ? {
             action: {
               label: 'Undo',
-              onClick: () => void Promise.all(moved.map((m) => undoStageMove(m.id, m.from))),
+              // each card goes back to the column and the place it came from
+              onClick: () => void Promise.all(moved.map((m) => undoStageMove(m.id, m.from, m.was))),
             },
           }
         : {}),
@@ -240,7 +261,8 @@ export function useChatMove({
         ? {
             action: {
               label: 'Undo',
-              onClick: () => void Promise.all(gone.map((g) => putBackOnPipeline(user, g.chat, g.from))),
+              onClick: () =>
+                void Promise.all(gone.map((g) => putBackOnPipeline(user, g.chat, g.from, g.chat.updatedAt))),
             },
           }
         : { tone: 'bad' as const }),

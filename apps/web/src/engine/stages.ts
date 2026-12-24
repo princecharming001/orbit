@@ -237,6 +237,8 @@ export async function applyStage(
     at?: Date | string;
     /** An Undo: the chat goes back with the time it first entered that stage, so its days in stage are not reset. */
     restoreEnteredAt?: string;
+    /** An Undo: the chat's last-changed time before the move, so the board puts its card back in the same place */
+    restoreUpdatedAt?: string;
   } = {},
 ): Promise<'applied' | 'proposed' | 'rejected'> {
   const now = opts.now ?? new Date();
@@ -260,6 +262,7 @@ async function decideAndRecord(
     evidenceId?: string;
     at?: Date | string;
     restoreEnteredAt?: string;
+    restoreUpdatedAt?: string;
   },
   now: Date,
 ): Promise<'applied' | 'proposed' | 'rejected'> {
@@ -313,7 +316,7 @@ async function decideAndRecord(
     const changes: Partial<CoffeeChat> = {
       stage: to,
       stageEnteredAt: enteredAt,
-      updatedAt: now.toISOString(),
+      updatedAt: restoredTime(opts.restoreUpdatedAt, now) ?? now.toISOString(),
     };
     if (to === 'completed' && !chat.completedAt) changes.completedAt = at;
     if (to === 'followed_up' && !chat.followedUpAt) changes.followedUpAt = at;
@@ -333,6 +336,12 @@ async function bookedEvent(chat: CoffeeChat) {
   if (own) return own;
   const tied = await db.events.where('chatId').equals(chat.id).toArray();
   return tied.sort((a, b) => b.startAt.localeCompare(a.startAt))[0];
+}
+
+/** A time to put back on Undo, when it is valid and not in the future. */
+function restoredTime(at: string | undefined, now: Date): string | undefined {
+  const t = at === undefined ? Number.NaN : new Date(at).getTime();
+  return Number.isFinite(t) && t <= now.getTime() ? new Date(t).toISOString() : undefined;
 }
 
 /** The evidence time in ms when it is valid, else now (callers cap it at now). */
