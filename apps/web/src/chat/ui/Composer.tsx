@@ -28,7 +28,7 @@ import { PLAIN_NOTE } from '../agent/mode';
 import { prewarmChat } from '../agent/prewarm';
 import { matchSlash, parseSlash, type SlashCommand } from '../commands';
 import { COMMAND_LOOK, CommandMenu, commandRowId } from './CommandMenu';
-import { readComposerDraft, writeComposerDraft } from './composerDraft';
+import { readComposerDraft, saveComposerDrafts, writeComposerDraft } from './composerDraft';
 import { ModeIcon } from './modeIcons';
 import {
   type ChatMode,
@@ -163,6 +163,8 @@ export function Composer({
     shownKey.current = draftKey;
     setTextState(readComposerDraft(draftKey));
   }, [draftKey]);
+  // leaving the page writes down what is still waiting for a pause
+  useEffect(() => saveComposerDrafts, []);
   const online = useOnline();
   const waiting = needsNetwork && !online;
   const [menu, setMenu] = useState<'attach' | 'mode' | undefined>();

@@ -145,12 +145,15 @@ function committedAt(o: OutboundMessage): string | undefined {
 /**
  * Every message that can count toward the day from `from` to `to`: the ones sent around it, and all still on their way
  * (few, whenever they are for). Through the indexes, so asking "may I send?" never reads every message ever written.
+ * Both reads see the same moment: one that goes between them would otherwise be in neither, and the limit one short.
  */
 async function committedAround(userId: string, from: Date, to: Date): Promise<OutboundMessage[]> {
-  const [sent, going] = await Promise.all([
-    sentAround(userId, from, to),
-    outboundIn(userId, 'queued', 'sending', 'handed_off', 'approved'),
-  ]);
+  const [sent, going] = await db.transaction('r', db.outbound, () =>
+    Promise.all([
+      sentAround(userId, from, to),
+      outboundIn(userId, 'queued', 'sending', 'handed_off', 'approved'),
+    ]),
+  );
   return [...sent.filter((o) => o.status === 'sent'), ...going];
 }
 
