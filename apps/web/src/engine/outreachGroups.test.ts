@@ -7,6 +7,7 @@ import {
   defaultGroupBy,
   type GroupablePerson,
   groupsNeeding,
+  labelsOf,
   mergeGroups,
   movePeople,
   newGroups,
@@ -55,6 +56,24 @@ describe('suggested groups', () => {
     expect(g).toEqual([{ name: 'Everyone', personIds: ['0_0', '0_1', '0_2', '1_0'] }]);
     expect(suggestGroups(who(1, { title: 'Founder' }), 'role')).toHaveLength(1);
     expect(suggestGroups([], 'role')).toEqual([]);
+  });
+
+  it('sorts by level only when most do the same job, and never guesses one from a title that says none', () => {
+    const mixed = ['VC', 'Data Scientist', 'Lawyer', 'Nurse', 'Recruiter', 'Designer'];
+    const people = (titles: string[]) => titles.map((title, i) => ({ id: `t${i}`, title }));
+    expect(suggestGroups(people(mixed), 'role').map((g) => g.name)).toEqual(['Everyone']);
+    expect(labelsOf({ id: 'a', title: 'Deep Tech VC' }, 'role')).toEqual(['Investors']);
+    const engineers = [
+      'Senior Engineer',
+      'Senior Engineer',
+      'Junior Engineer',
+      'Junior Engineer',
+      'Junior Engineer',
+    ];
+    expect(suggestGroups(people(engineers), 'role').map((g) => g.name)).toEqual([
+      'Earlier in their career',
+      'Senior people',
+    ]);
   });
 
   it('names roles in plain words', () => {
