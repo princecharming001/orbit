@@ -294,6 +294,20 @@ export const SEND_CAPS = {
   linkedinInvitesPerWeek: 60,
 } as const;
 
+/**
+ * The most Orbit sends in any 24 hours (7 days for the week) when the student chooses, on that press, to go past the
+ * safe amount. Lifts the numbers only: do-not-contact, a reply since, three unanswered and the fresh tap still hold.
+ */
+export const OVER_CAPS = {
+  gmailPerDay: 200,
+  linkedinPerDay: 100,
+  linkedinInvitesPerDay: 50,
+  linkedinInvitesPerWeek: 150,
+} as const;
+
+/** How fresh that press must be when the message goes. */
+export const PAST_SAFE_FRESH_MS = 15 * 60_000;
+
 // --- nothing goes on Orbit's own --------------------------------------------------------------------------------------
 
 /**
