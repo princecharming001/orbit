@@ -304,4 +304,36 @@ describe('every choice of the People filter says how many it holds (PL-37)', () 
     const counts = filterCounts(crowd, crowd, opts);
     expect(filterPeople(crowd, { ...opts, filter: 'alumni' })).toHaveLength(counts.alumni);
   });
+
+  it('every count is the length of its list, with hidden people and accounts that are no person in the crowd', () => {
+    const crowd = [
+      person('Ana Cruz', { isAlumni: true, strength: 0.7, currentOrganizationRaw: 'McKinsey & Company' }),
+      person('Ben Ito', { strength: 0.2, currentTitle: 'Campus Recruiter' }),
+      person('Cal Doe', {
+        strength: 0.65,
+        relationshipType: 'recruiter',
+        currentOrganizationRaw: 'mckinsey',
+      }),
+      person('Dee Roe', { hiddenAt: at, isAlumni: true, strength: 0.9 }),
+      person('Eli Fox', { isHuman: false, isAlumni: true, strength: 0.9 }),
+      person('Fay Guo', { hiddenAt: at, isHuman: false }),
+      person('Gus Hill'),
+    ];
+    const [ana, ben, cal, dee, eli, , gus] = crowd.map((p) => p.id);
+    const opts = {
+      activeChat: new Set([ana!, dee!, eli!]),
+      targetNames: new Set(['mckinsey']),
+      quiet: new Set([ben!, dee!]),
+      talked: new Set([ana!, cal!, eli!]),
+      notTalked: new Set([ben!, gus!, dee!]),
+    };
+    const known = crowd.filter((p) => !p.hiddenAt);
+    const counts = filterCounts(known, crowd, opts);
+    for (const filter of Object.keys(counts) as (keyof typeof counts)[])
+      expect([filter, counts[filter]]).toEqual([
+        filter,
+        filterPeople(filter === 'hidden' ? crowd : known, { ...opts, filter }).length,
+      ]);
+    expect(counts).toMatchObject({ all: 4, alumni: 1, strong: 2, chats: 1, hidden: 2, quiet: 1 });
+  });
 });
