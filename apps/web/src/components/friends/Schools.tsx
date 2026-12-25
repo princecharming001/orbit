@@ -590,7 +590,12 @@ export function GroupMembersPanel({
   /** a join still being checked: the members are read once it settles (the card read Joined before the server did) */
   ready?: Promise<unknown>;
   onClose: () => void;
-  onAsk: (member: SchoolGroupMember, target: FriendShare, note: string) => Promise<boolean>;
+  onAsk: (
+    member: SchoolGroupMember,
+    target: FriendShare,
+    note: string,
+    linkedin: boolean,
+  ) => Promise<boolean>;
   /** a friend request; resolves false when it did not go */
   onAdd: (member: SchoolGroupMember) => Promise<boolean>;
   onLeave: (g: SchoolGroup) => void;
@@ -772,7 +777,7 @@ export function GroupMembersPanel({
                         <AskIntroBox
                           user={user}
                           friend={{ userId: m.userId, name: m.name }}
-                          onSend={(t, n) => onAsk(m, t, n)}
+                          onSend={(t, n, li) => onAsk(m, t, n, li)}
                           onClose={() => setAsking(undefined)}
                         />
                       </div>

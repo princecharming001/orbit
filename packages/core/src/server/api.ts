@@ -1228,6 +1228,10 @@ export interface FriendSharesResponse {
   shares: FriendShare[];
   total: number;
   nextCursor: string | null;
+  /** the viewer can write to this friend on LinkedIn (a connection of theirs): an ask goes there too. First page only */
+  linkedin?: boolean;
+  /** with `linkedin: false`: why an ask would wait in Orbit alone */
+  notOnLinkedin?: FriendAskNotSent;
 }
 /**
  * POST /friends/network: several people's networks searched as one, the closest first. `friendUserIds` are friends (or
@@ -1515,15 +1519,37 @@ export interface FriendIntroAsk {
   answeredAt: string | null;
   /** the friend's forward draft, once they answered */
   forwardedDraftId: string | null;
+  /**
+   * Where the ask went beyond Orbit: the asker's own LinkedIn message to the friend. Absent: it waits in Orbit alone,
+   * and the friend sees it only when they open the app.
+   */
+  sent?: { channel: 'linkedin'; at: string };
+  /** with `forwarded`: false while the friend's forward is a draft they have not sent yet */
+  forwardSent?: boolean;
 }
-/** POST /friends/asks { friendUserId, targetPersonId, note } */
+/** Why an ask did not go to the friend on LinkedIn; it waits for them in Orbit all the same. */
+export type FriendAskNotSent =
+  | 'linkedin_not_connected'
+  | 'not_a_connection'
+  | 'do_not_contact'
+  | 'linkedin_failed'
+  /** LinkedIn never answered: it may have gone, so the student looks at the chat before pressing again */
+  | 'linkedin_unconfirmed';
+/**
+ * POST /friends/asks { friendUserId, targetPersonId, note, linkedin? }. With `linkedin` the ask also goes to the
+ * friend as the asker's own LinkedIn message, when the two are connected there: the press that asks is the press that
+ * sends. POST /friends/asks/send { id } sends one that waits in Orbit alone.
+ */
 export interface FriendAskRequest {
   friendUserId: string;
   targetPersonId: string;
   note: string;
+  linkedin?: boolean;
 }
 export interface FriendAskResponse {
   ask: FriendIntroAsk;
+  /** asked with `linkedin`, and it did not go there */
+  notSent?: FriendAskNotSent;
 }
 /** GET /friends/asks: the asks the viewer made and the asks friends made of them */
 export interface FriendAsksResponse {

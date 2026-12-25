@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import {
   askFriendForIntro,
+  askSaid,
   type FriendRoute,
   friendRoutes,
   friendsAvailable,
@@ -194,25 +195,27 @@ export function ThroughFriends({
               initialTarget={asking.target.sharedPersonId}
               inPanel
               onClose={() => setAsking(undefined)}
-              // the ask reads as sent the moment it is pressed (the panel closes, the row says Asked); the call goes
-              // on behind, and a refusal is told when it comes, with the row back to Ask
-              onSend={async (t, note) => {
+              // the panel closes and the row says Asked the moment it is pressed; the call goes on behind, and what
+              // became of it is told when it comes: where it went, or a refusal with the row back to Ask
+              onSend={async (t, note, linkedin) => {
                 const route = asking;
                 const key = askKey(route);
-                const to = t.displayName.split(' ')[0];
-                toast.push({
-                  text: `Asked ${route.friend.first} to introduce you to ${to}. It waits on them. Nothing was sent to ${to}.`,
-                  tone: 'good',
-                  ttl: 7000,
-                });
                 setAsked((a) => [...new Set([...a, key])]);
-                void askFriendForIntro(user, route.friend.userId, t.personId, note)
+                void askFriendForIntro(user, route.friend.userId, t.personId, note, { linkedin })
                   .catch((e: unknown) => ({
                     ok: false as const,
                     message: e instanceof Error ? e.message : 'Try again.',
                   }))
                   .then((r) => {
-                    if (r.ok) return;
+                    if (r.ok) {
+                      // where it went: the friend's LinkedIn, or Orbit alone and why
+                      toast.push({
+                        text: askSaid(r.value, r.notSent),
+                        tone: r.notSent ? 'neutral' : 'good',
+                        ttl: 9000,
+                      });
+                      return;
+                    }
                     setAsked((a) => a.filter((k) => k !== key));
                     toast.push({
                       text: `Your ask to ${route.friend.first} did not go. ${r.message}`,

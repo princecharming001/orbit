@@ -20,7 +20,8 @@ export function AskNote({
   friend: Pick<Friend, 'name'>;
   /** the person whose row this opens under */
   target: FriendShare;
-  onSend: (target: FriendShare, note: string) => Promise<boolean>;
+  /** `linkedin`: the note said the ask goes to the friend on LinkedIn too */
+  onSend: (target: FriendShare, note: string, linkedin: boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [note, setNote] = useState('');
@@ -45,7 +46,8 @@ export function AskNote({
       />
       <div className="flex items-center gap-2 text-[12px] text-ink-3">
         <span>
-          {words} words. It goes to {first}, who forwards it; nothing is sent to {them} by Orbit.
+          {words} words. Goes to {first} in Orbit, and on LinkedIn if you two are connected there. Nothing is
+          sent to {them}.
         </span>
         <span className="ml-auto flex items-center gap-2">
           <Button size="sm" variant="ghost" className={TAP} onClick={onClose}>
@@ -56,7 +58,7 @@ export function AskNote({
             variant="primary"
             className={TAP}
             disabled={!note.trim()}
-            onClick={() => void onSend(target, note.trim()).then((ok) => ok && onClose())}
+            onClick={() => void onSend(target, note.trim(), true).then((ok) => ok && onClose())}
             data-testid="friend-ask-send"
           >
             Ask {first}

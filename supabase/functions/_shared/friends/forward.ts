@@ -32,3 +32,22 @@ export function forwardBody(i: ForwardInput): string {
     i.meFirst,
   ].join('\n\n');
 }
+
+/**
+ * The ask as the friend gets it on LinkedIn, from the asker's own account: who they would like to meet, the note to
+ * forward in quotes, an out, and where one press forwards it. The asker's press on Ask sends it; Orbit never does on
+ * its own.
+ */
+export function askMessage(i: {
+  friendFirst: string;
+  targetName: string;
+  note: string;
+  link: string;
+}): string {
+  const note = i.note.trim().replace(/^["“]+|["”]+$/g, '');
+  return [
+    `Hi ${i.friendFirst}, could you introduce me to ${i.targetName}? Here is a note you could forward:`,
+    `"${note}"`,
+    `No pressure either way. You can forward it in one press from Orbit: ${i.link}`,
+  ].join('\n\n');
+}
