@@ -823,7 +823,8 @@ export function createFakeOrbitApi(
               s.company?.toLowerCase() === company ||
               s.companyDomain?.toLowerCase() === company) &&
             (!q || [s.displayName, s.company, s.title].some((x) => x?.toLowerCase().includes(q))) &&
-            (!personId || s.personId === personId),
+            (!personId || s.personId === personId) &&
+            s.closeness >= Number(body.minCloseness ?? 1),
         )
         .sort(
           (a, b) =>

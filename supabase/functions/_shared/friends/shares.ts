@@ -435,6 +435,10 @@ export interface SharesPageQuery {
   q?: string;
   /** only these people */
   personIds?: readonly string[];
+  /** only people known at least this well: 2 is "knows well" and closer, 3 is "close" */
+  minCloseness?: number;
+  /** leave out whoever these keys name (the viewer, who is among their friend's people too) */
+  without?: Pick<PersonKeys, 'members' | 'slugs' | 'emailHashes'>;
   /** company names that come first among people known equally well (the viewer's target companies) */
   first?: readonly string[];
   offset?: number;
@@ -456,8 +460,9 @@ const ROW_SCORE = `coalesce((select ts.share_score::int from orbit.tie_scores ts
 
 /**
  * One page of what a friend lets the viewer see, cut in the database: the people the friend is closest to first (who
- * they can really introduce), those at the viewer's target companies ahead of the rest, then by name. `total` is
- * every match. Checks nothing: call after friend_visible.
+ * they can really introduce). The word goes first and the score behind it orders the people under one word, so a
+ * friend who is close to three hundred people does not list them by the alphabet; the score itself is only sorted by
+ * here, never selected. Among equals, those at the viewer's target companies, then by name. `total` is every match. Checks nothing: call after friend_visible.
  */
 export async function sharesPage(
   db: Db,
@@ -478,7 +483,17 @@ export async function ownerPage(
   const company = o.company?.trim().toLowerCase() || null;
   const q = o.q?.trim().toLowerCase();
   const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
-  const params: unknown[] = [ownerId, allowed, company, like, o.personIds?.length ? [...o.personIds] : null];
+  const params: unknown[] = [
+    ownerId,
+    allowed,
+    company,
+    like,
+    o.personIds?.length ? [...o.personIds] : null,
+    o.minCloseness ?? null,
+    o.without?.members ?? [],
+    o.without?.slugs ?? [],
+    o.without?.emailHashes ?? [],
+  ];
   const ranged = !!o.scored && (o.minScore !== undefined || o.maxScore !== undefined);
   // whole numbers from the caller's own clamp, written in as numbers
   const range = ranged
@@ -488,7 +503,11 @@ export async function ownerPage(
         and ($2::uuid[] is null or s.person_id = any($2::uuid[]))
         and ($3::text is null or lower(btrim(s.company)) = $3 or lower(s.company_domain) = $3)
         and ($4::text is null or lower(s.display_name) like $4 or lower(s.company) like $4 or lower(s.title) like $4)
-        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))${range}`;
+        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))
+        and ($6::int is null or s.closeness >= $6)
+        and coalesce(s.linkedin_member_id = any($7::text[]), false) is false
+        and coalesce(lower(s.linkedin_slug) = any($8::text[]), false) is false
+        and coalesce(s.email_hash = any($9::text[]), false) is false${range}`;
   const counted = db.query<{ n: number }>(
     `select count(*)::int as n from orbit.friend_shares s where ${where}`,
     params,
@@ -502,10 +521,10 @@ export async function ownerPage(
     db.query<ShareRow>(
       `select ${SHARE_SELECT}${o.scored ? `, ${ROW_SCORE} as score` : ''} from orbit.friend_shares s
         where ${where}
-        order by s.closeness desc, ${o.scored ? 'score desc,' : ''}
-                 ${first.length ? 'case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end,' : ''}
+        order by s.closeness desc, ${o.scored ? 'score' : ROW_SCORE} desc,
+                 ${first.length ? 'case when lower(btrim(s.company)) = any($12::text[]) then 0 else 1 end,' : ''}
                  s.display_name, s.person_id
-        limit $6 offset $7`,
+        limit $10 offset $11`,
       [...params, o.limit, offset, ...(first.length ? [first] : [])],
     ),
   ]);

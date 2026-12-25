@@ -217,6 +217,7 @@ describe('a friend’s row', () => {
 
   it('shows what that friend sees, one tap away, unless nothing is shared', async () => {
     const seen: string[] = [];
+    const searched: string[] = [];
     const render = (f: Friend) =>
       act(async () =>
         root.render(
@@ -225,6 +226,7 @@ describe('a friend’s row', () => {
               <ul>
                 <FriendRow
                   friend={f}
+                  onSearch={(x) => searched.push(x.name)}
                   onAsk={() => undefined}
                   onShareMode={() => undefined}
                   onPreview={(x) => seen.push(x.name)}
@@ -236,10 +238,17 @@ describe('a friend’s row', () => {
         ),
       );
     await render(friend());
+    // the magnifier opens a search of her whole network, named for whose it is; nobody shared, nothing to search
+    expect(q('friend-search-network')!.getAttribute('aria-label')).toBe("Search Ana's network");
+    await act(async () => q('friend-search-network')!.click());
+    expect(searched).toEqual(['Ana Okafor']);
+    await render(friend({ shares: 0 }));
+    expect((q('friend-search-network') as HTMLButtonElement).disabled).toBe(true);
+    await render(friend());
     // the row is one line: the rest waits in its menu
     expect(q('friend-row-preview')).toBeNull();
     await act(async () => q('friend-row-menu')!.click());
-    expect(q('friend-row-preview')!.textContent).toBe('See what Ana sees');
+    expect(q('friend-row-preview')!.textContent).toBe('What you share with Ana');
     await act(async () => q('friend-row-preview')!.click());
     expect(seen).toEqual(['Ana Okafor']);
     // stopping is one item, and ending is always there

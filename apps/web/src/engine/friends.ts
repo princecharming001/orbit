@@ -312,6 +312,8 @@ export interface FriendSharesQuery {
   q?: string;
   /** one shared person, by the friend's own id for them */
   personId?: string;
+  /** only people the friend knows at least this well: 2 knows well, 3 close */
+  minCloseness?: 2 | 3;
   cursor?: string;
 }
 
@@ -331,6 +333,7 @@ export async function friendShares(
     ...(o.company ? { company: o.company } : {}),
     ...(o.q?.trim() ? { q: o.q.trim() } : {}),
     ...(o.personId ? { personId: o.personId } : {}),
+    ...(o.minCloseness ? { minCloseness: o.minCloseness } : {}),
     ...(o.cursor ? { cursor: o.cursor } : {}),
   });
   if (!r.ok) return fail(r);

@@ -6,7 +6,7 @@
  * Before a word is typed the box lists who the friend is closest to: the people they can really introduce. Typing
  * searches everyone the friend shares, on the server (a name, a company or a title), so someone past the first page
  * of a large network is found like anyone else; a person already chosen (from the Map or a company page) is read by
- * id.
+ * id. Opened from a row that already names the person (`target`), it is the note alone, flat under that row.
  */
 import type { Friend, FriendShare, User } from '@orbit/core';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -34,6 +34,7 @@ export function AskIntroBox({
   user,
   friend,
   initialTarget,
+  target,
   initialNote,
   onSend,
   onClose,
@@ -44,6 +45,8 @@ export function AskIntroBox({
   friend: Pick<Friend, 'userId' | 'name'>;
   /** a shared person already chosen (from the Map or a company page): the friend's own id for them */
   initialTarget?: string;
+  /** the person, when the box opens under their own row: nothing to pick, so only the note is asked for */
+  target?: FriendShare;
   /** the note already written for this ask, put in the box once it arrives (the student's own words win) */
   initialNote?: string;
   onSend: (target: FriendShare, note: string) => Promise<boolean>;
@@ -59,12 +62,13 @@ export function AskIntroBox({
   const noteId = useId();
   // the whole note shows, never a scroll inside the box
   useFitHeight(noteId, [note]);
-  const [picked, setPicked] = useState<FriendShare>();
+  const [picked, setPicked] = useState<FriendShare | undefined>(target);
   const seq = useRef(0);
   useEffect(() => {
     if (initialNote) setNote((n) => n || initialNote.slice(0, ASK_NOTE_MAX));
   }, [initialNote]);
   useEffect(() => {
+    if (target) return;
     let live = true;
     void friendShares(user, friend.userId).then((r) => {
       if (live) setClosest(r.ok ? r.value.shares.slice(0, ASK_MATCHES) : []);
@@ -76,7 +80,7 @@ export function AskIntroBox({
     return () => {
       live = false;
     };
-  }, [user.id, friend.userId, initialTarget]);
+  }, [user.id, friend.userId, initialTarget, target]);
   // the words in the box, searched over everyone the friend shares
   const q = query.trim();
   useEffect(() => {
@@ -106,20 +110,26 @@ export function AskIntroBox({
   };
   return (
     <div
-      className="mt-3 border border-line rounded-[var(--radius-card)] p-3 space-y-2.5"
+      className={
+        target ? 'mt-3 space-y-2.5' : 'mt-3 border border-line rounded-[var(--radius-card)] p-3 space-y-2.5'
+      }
       data-testid="friend-ask-box"
     >
-      <div className="text-[13.5px] font-medium">Ask {first} for an intro</div>
-      <Input
-        value={picked && !query ? picked.displayName : query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setPicked(undefined);
-        }}
-        placeholder={`A name or a company ${first} knows`}
-        aria-label="Who to be introduced to"
-        data-testid="friend-ask-target"
-      />
+      {!target && (
+        <>
+          <div className="text-[13.5px] font-medium">Ask {first} for an intro</div>
+          <Input
+            value={picked && !query ? picked.displayName : query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPicked(undefined);
+            }}
+            placeholder={`A name or a company ${first} knows`}
+            aria-label="Who to be introduced to"
+            data-testid="friend-ask-target"
+          />
+        </>
+      )}
       {!picked && !!list?.length && (
         <div>
           {!q && (
@@ -160,7 +170,7 @@ export function AskIntroBox({
           {first} does not share anyone by that name.
         </p>
       )}
-      {picked && (
+      {picked && !target && (
         <div className="flex items-center gap-2.5" data-testid="friend-ask-picked">
           <Avatar name={picked.displayName} src={picked.photoUrl ?? undefined} size={32} />
           <p className="min-w-0 text-[12.5px] text-ink-3">
@@ -172,6 +182,7 @@ export function AskIntroBox({
       )}
       <Textarea
         id={noteId}
+        autoFocus={!!target}
         value={note}
         onChange={(e) => setNote(e.target.value.slice(0, ASK_NOTE_MAX))}
         rows={4}

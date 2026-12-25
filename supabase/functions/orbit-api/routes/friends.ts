@@ -62,6 +62,7 @@ import {
   ownerPage,
   publicShare,
   type SharingFriend,
+  selfKeys,
   shareCounts,
   shareRefreshKey,
   sharesPage,
@@ -933,13 +934,22 @@ async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown>
   const q = param('q').slice(0, 120);
   const personId = param('personId');
   if (personId && !/^[0-9a-f-]{36}$/i.test(personId)) throw badRequest('personId must be a uuid');
+  // how well the friend knows them, at least: 2 (knows well) or 3 (close); anything else is everyone
+  const least = Number(ctx.url.searchParams.get('minCloseness') ?? b.minCloseness);
   const cursor = param('cursor') || null;
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const [friend, targets] = await Promise.all([friendFor(db, me, friendUserId), targetNames(db, me)]);
+  const [friend, targets, self] = await Promise.all([
+    friendFor(db, me, friendUserId),
+    targetNames(db, me),
+    selfKeys(db, me),
+  ]);
   const page = await sharesPage(db, friend, {
     ...(company ? { company } : {}),
     ...(q ? { q } : {}),
     ...(personId ? { personIds: [personId] } : {}),
+    ...(least === 2 || least === 3 ? { minCloseness: least } : {}),
+    // the student is among their friend's people too: nobody to look up or be introduced to
+    without: self,
     // among people the friend knows equally well, those where the student wants to be come first
     first: targets,
     offset,

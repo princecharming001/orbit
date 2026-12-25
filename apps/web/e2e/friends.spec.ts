@@ -91,7 +91,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await page.goto('friends');
     const row = page.getByTestId('friend-row').first();
     await expect(row.getByTestId('friend-line')).toHaveText('120 people · 6 at your targets');
-    // the rest of the row waits in its menu: stop sharing, see what she sees, end
+    // the rest of the row waits in its menu: stop sharing, what you share with her, end
     await row.getByTestId('friend-row-menu').click();
     await expect(row.getByTestId('friend-row-share-toggle')).toHaveText('Stop sharing my people');
     await page.keyboard.press('Escape');
@@ -161,6 +161,44 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(panel.getByTestId('closeness-value')).toHaveText(/^(4[89]|5[012]) to 100$/);
     await panel.getByTestId('closeness-reset').click();
     await expect(panel.getByTestId('share-preview-row')).toHaveCount(all);
+  });
+
+  test("the magnifier searches a friend's whole network, closest first, and asks for an intro from a row", async ({
+    page,
+  }) => {
+    const api = await signedInWithAna(page);
+    await page.goto('friends');
+    const row = page.getByTestId('friend-row').first();
+    const search = row.getByTestId('friend-search-network');
+    await expect(search).toHaveAccessibleName("Search Ana's network");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/network-row.png` });
+    await search.click();
+    const panel = page.getByTestId('friend-network-panel');
+    await expect(panel.getByTestId('friend-network-search')).toHaveAttribute(
+      'placeholder',
+      'Search the 120 people Ana knows',
+    );
+    await expect(panel.getByTestId('friend-network-row')).toHaveCount(50);
+    await expect(panel.getByTestId('friend-network-closeness').first()).toHaveAttribute('data-level', '4');
+    // no person's row is wider than the panel, and nothing in it says an address
+    const box = (await panel.boundingBox())!;
+    const last = (await panel.getByTestId('friend-network-intro').first().boundingBox())!;
+    expect(last.x + last.width).toBeLessThanOrEqual(box.x + box.width);
+    await expect(panel).not.toContainText('@');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/network-panel.png` });
+    await panel.getByTestId('friend-network-close').click();
+    await expect(panel.getByTestId('friend-network-count')).toHaveText(/^\d+ people$/);
+    await panel.getByTestId('friend-network-all').click();
+    await panel.getByTestId('friend-network-search').fill('Dan Lee');
+    await expect(panel.getByTestId('friend-network-row')).toHaveCount(1);
+    await panel.getByTestId('friend-network-intro').click();
+    await panel.getByTestId('friend-ask-note').fill('Junior at Cornell on payments, would love 15 minutes.');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/network-ask.png` });
+    await panel.getByTestId('friend-ask-send').click();
+    await expect(panel.getByTestId('friend-network-asked')).toBeVisible();
+    await expect
+      .poll(() => api.state.friendAsks.filter((x) => x.askerUserId === api.state.user.id).length)
+      .toBe(1);
   });
 
   test('A asks B for the intro: the ask goes to Ana with a blurb, never a note to Dan', async ({ page }) => {

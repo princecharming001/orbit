@@ -32,6 +32,7 @@ import {
   TileSection,
   type TileState,
 } from '../components/friends/Discover';
+import { FriendNetwork } from '../components/friends/FriendNetwork';
 import { FriendRow } from '../components/friends/FriendRow';
 import { InviteBox } from '../components/friends/InviteBox';
 import { inviteCodeProblem } from '../components/friends/inviteCode';
@@ -177,10 +178,12 @@ export function FriendsPage() {
   const gone = useLive(answered);
   const pending = useMemo(() => invites.filter((i) => !gone.has(i.id)), [invites, gone]);
   // what the student shares by default: the mode and the count, never the rows (a friend's own view is read when
-  // "See what Ana sees" opens)
+  // "What you share with Ana" opens)
   const [preview, setPreview] = useState(last?.preview);
   const [asking, setAsking] = useState<{ friend: Friend; target?: string }>();
   const [seeing, setSeeing] = useState<Friend>();
+  // the friend whose whole network is being searched
+  const [networkOf, setNetworkOf] = useState<Friend>();
   const userId = user?.id ?? '';
   const available = friendsAvailable(user);
 
@@ -591,7 +594,12 @@ export function FriendsPage() {
     return true;
   };
   // the ask reads as sent the moment it is pressed; the call goes on behind, and a refusal is told when it comes
-  const sendAsk = async (friend: Pick<Friend, 'userId' | 'name'>, target: FriendShare, note: string) => {
+  const sendAsk = async (
+    friend: Pick<Friend, 'userId' | 'name'>,
+    target: FriendShare,
+    note: string,
+    failed?: () => void,
+  ) => {
     const f = friend.name.split(' ')[0];
     const t = target.displayName.split(' ')[0];
     toast.push({
@@ -602,13 +610,14 @@ export function FriendsPage() {
     void askFriendForIntro(user, friend.userId, target.personId, note)
       .catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : 'Try again.' }))
       .then((r) => {
-        if (!r.ok)
-          toast.push({
-            text: `Your ask to ${f} did not go. ${r.message}`,
-            tone: 'bad',
-            ttl: 12_000,
-            sticky: true,
-          });
+        if (r.ok) return;
+        failed?.();
+        toast.push({
+          text: `Your ask to ${f} did not go. ${r.message}`,
+          tone: 'bad',
+          ttl: 12_000,
+          sticky: true,
+        });
       });
     return true;
   };
@@ -812,6 +821,7 @@ export function FriendsPage() {
                   <FriendRow
                     key={f.friendshipId}
                     friend={f}
+                    onSearch={setNetworkOf}
                     onAsk={(friend) => setAsking({ friend })}
                     onShareMode={(friend, m) => share(friend, m, friend.myCompanyDomains)}
                     onPreview={setSeeing}
@@ -884,7 +894,12 @@ export function FriendsPage() {
           </InviteLinkSection>
           <RequestsSection pending={pending} onAccept={accept} onDecline={decline} />
           <RequestedSection pending={pending} />
-          <FriendsListSection friends={friends} loading={!loaded} onOpen={openFriend} />
+          <FriendsListSection
+            friends={friends}
+            loading={!loaded}
+            onOpen={openFriend}
+            onSearch={setNetworkOf}
+          />
         </aside>
       </div>
       <JoinGroupSheet group={joining} onConfirm={join} onClose={() => setJoining(undefined)} />
@@ -903,11 +918,25 @@ export function FriendsPage() {
             : toast.push({ text: l, tone: 'neutral', ttl: 10_000 })
         }
       />
+      {networkOf && (
+        <Drawer
+          open
+          onClose={() => setNetworkOf(undefined)}
+          title={`${networkOf.name.split(' ')[0]}'s network`}
+          testId="friend-network-panel"
+        >
+          <FriendNetwork
+            user={user}
+            friend={networkOf}
+            onAsk={(t, n, failed) => sendAsk(networkOf, t, n, failed)}
+          />
+        </Drawer>
+      )}
       {seeing && (
         <Drawer
           open
           onClose={() => setSeeing(undefined)}
-          title={`What ${seeing.name.split(' ')[0]} sees`}
+          title={`What you share with ${seeing.name.split(' ')[0]}`}
           testId="friend-preview-panel"
         >
           <FriendSharePreview user={user} friend={seeing} />

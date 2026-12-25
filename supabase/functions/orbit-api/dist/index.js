@@ -26145,14 +26145,28 @@ async function ownerPage(db2, ownerId2, allowed, o) {
   const company = o.company?.trim().toLowerCase() || null;
   const q = o.q?.trim().toLowerCase();
   const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
-  const params = [ownerId2, allowed, company, like, o.personIds?.length ? [...o.personIds] : null];
+  const params = [
+    ownerId2,
+    allowed,
+    company,
+    like,
+    o.personIds?.length ? [...o.personIds] : null,
+    o.minCloseness ?? null,
+    o.without?.members ?? [],
+    o.without?.slugs ?? [],
+    o.without?.emailHashes ?? []
+  ];
   const ranged = !!o.scored && (o.minScore !== void 0 || o.maxScore !== void 0);
   const range = ranged ? ` and ${ROW_SCORE} between ${Math.floor(Number(o.minScore ?? 0))} and ${Math.floor(Number(o.maxScore ?? 100))}` : "";
   const where = `s.owner_user_id = $1::uuid
         and ($2::uuid[] is null or s.person_id = any($2::uuid[]))
         and ($3::text is null or lower(btrim(s.company)) = $3 or lower(s.company_domain) = $3)
         and ($4::text is null or lower(s.display_name) like $4 or lower(s.company) like $4 or lower(s.title) like $4)
-        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))${range}`;
+        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))
+        and ($6::int is null or s.closeness >= $6)
+        and coalesce(s.linkedin_member_id = any($7::text[]), false) is false
+        and coalesce(lower(s.linkedin_slug) = any($8::text[]), false) is false
+        and coalesce(s.email_hash = any($9::text[]), false) is false${range}`;
   const counted3 = db2.query(
     `select count(*)::int as n from orbit.friend_shares s where ${where}`,
     params
@@ -26165,10 +26179,10 @@ async function ownerPage(db2, ownerId2, allowed, o) {
     db2.query(
       `select ${SHARE_SELECT}${o.scored ? `, ${ROW_SCORE} as score` : ""} from orbit.friend_shares s
         where ${where}
-        order by s.closeness desc, ${o.scored ? "score desc," : ""}
-                 ${first.length ? "case when lower(btrim(s.company)) = any($8::text[]) then 0 else 1 end," : ""}
+        order by s.closeness desc, ${o.scored ? "score" : ROW_SCORE} desc,
+                 ${first.length ? "case when lower(btrim(s.company)) = any($12::text[]) then 0 else 1 end," : ""}
                  s.display_name, s.person_id
-        limit $6 offset $7`,
+        limit $10 offset $11`,
       [...params, o.limit, offset, ...first.length ? [first] : []]
     )
   ]);
@@ -35632,13 +35646,21 @@ async function shares(ctx, friendUserId, b = {}) {
   const q = param("q").slice(0, 120);
   const personId = param("personId");
   if (personId && !/^[0-9a-f-]{36}$/i.test(personId)) throw badRequest("personId must be a uuid");
+  const least = Number(ctx.url.searchParams.get("minCloseness") ?? b.minCloseness);
   const cursor = param("cursor") || null;
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const [friend, targets] = await Promise.all([friendFor(db2, me2, friendUserId), targetNames(db2, me2)]);
+  const [friend, targets, self] = await Promise.all([
+    friendFor(db2, me2, friendUserId),
+    targetNames(db2, me2),
+    selfKeys(db2, me2)
+  ]);
   const page2 = await sharesPage(db2, friend, {
     ...company ? { company } : {},
     ...q ? { q } : {},
     ...personId ? { personIds: [personId] } : {},
+    ...least === 2 || least === 3 ? { minCloseness: least } : {},
+    // the student is among their friend's people too: nobody to look up or be introduced to
+    without: self,
     // among people the friend knows equally well, those where the student wants to be come first
     first: targets,
     offset,

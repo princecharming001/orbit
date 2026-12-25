@@ -1215,11 +1215,13 @@ export interface FriendSharesRequest {
   q?: string;
   /** one shared person, by the friend's own id for them */
   personId?: string;
+  /** only people the friend knows at least this well: 2 is "knows well" and closer, 3 is "close" */
+  minCloseness?: 2 | 3;
   cursor?: string;
 }
 /**
  * GET /friends/shares/:friendUserId?company=&q=: a friend's projection, paged, the people the friend is closest to
- * first. `total` is every match.
+ * first. The student is never among them. `total` is every match.
  */
 export interface FriendSharesResponse {
   friendUserId: string;

@@ -1,11 +1,14 @@
 /**
  * One friend on the Friends tab (plan 29 §A1), one quiet line: avatar, name and school, what they share ("312 people ·
- * 14 at your targets"), Ask for an intro, and a three-dot menu holding the rest: share my people or stop, see what
- * they see, and End friendship (asked once more before it happens).
+ * 14 at your targets"), a magnifier that opens a search of their whole network, Ask for an intro, and a three-dot menu
+ * holding the rest: share my people or stop, what the student shares with them, and End friendship (asked once more
+ * before it happens).
  */
 import type { Friend, FriendShareMode } from '@orbit/core';
+import { Search } from 'lucide-react';
 import { useState } from 'react';
 import { Avatar, Button, Chip, cx } from '../../ui';
+import { IconButton } from '../../ui/IconButton';
 import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 import { NameLink } from './Discover';
 
@@ -45,8 +48,23 @@ export function friendStatus(f: Friend): string {
   }
 }
 
+/** The magnifier on a friend's row, here and in the side column: a full search of the people they know. */
+export function SearchNetworkButton({ friend, onSearch }: { friend: Friend; onSearch: (f: Friend) => void }) {
+  return (
+    <IconButton
+      icon={Search}
+      label={`Search ${friend.name.split(' ')[0]}'s network`}
+      onClick={() => onSearch(friend)}
+      disabled={friend.shares === 0}
+      className="hover:bg-canvas-2 disabled:opacity-40 disabled:hover:bg-transparent pointer-coarse:h-11 pointer-coarse:w-11"
+      data-testid="friend-search-network"
+    />
+  );
+}
+
 export function FriendRow({
   friend,
+  onSearch,
   onAsk,
   onShareMode,
   onPreview,
@@ -54,9 +72,11 @@ export function FriendRow({
   busy,
 }: {
   friend: Friend;
+  /** search everyone this friend shares, the ones they are closest to first */
+  onSearch: (f: Friend) => void;
   onAsk: (f: Friend) => void;
   onShareMode: (f: Friend, mode: FriendShareMode) => void;
-  /** "See what Ana sees": the student's own people, row for row as this friend sees them */
+  /** "What you share with Ana": the student's own people, row for row as this friend sees them */
   onPreview?: (f: Friend) => void;
   onEnd: (f: Friend) => void;
   busy?: boolean;
@@ -74,7 +94,13 @@ export function FriendRow({
       testId: 'friend-row-share-toggle',
     },
     ...(onPreview && sharing
-      ? [{ label: `See what ${first} sees`, onSelect: () => onPreview(friend), testId: 'friend-row-preview' }]
+      ? [
+          {
+            label: `What you share with ${first}`,
+            onSelect: () => onPreview(friend),
+            testId: 'friend-row-preview',
+          },
+        ]
       : []),
     { label: 'End friendship', tone: 'bad' as const, onSelect: () => setConfirm(true), testId: 'friend-end' },
   ];
@@ -104,6 +130,7 @@ export function FriendRow({
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <SearchNetworkButton friend={friend} onSearch={onSearch} />
           <Button
             size="sm"
             variant="secondary"

@@ -335,6 +335,50 @@ describe('friends over orbit-api', () => {
     expect(after.body.friends.map((f) => f.name)).toEqual(['Bea Rivera']);
   });
 
+  it('a friend’s network reads closest first by the score behind the word, narrows by the word, and leaves the student out', async () => {
+    const { call, maya, ana, dan, priya } = await twoFriends();
+    const add = async (name: string, share: number, slug: string) => {
+      const id = await addPerson(t, ana.userId, {
+        name,
+        org: 'Elsewhere',
+        linkedinUrl: `https://www.linkedin.com/in/${slug}`,
+        score: share,
+      });
+      await t.db
+        .sql`update orbit.tie_scores set share_score = ${share}::smallint where person_id = ${id}::uuid`;
+      return id;
+    };
+    // Zoe is closer than Dan, who works at Maya's target company: how close comes before where they work
+    await add('Zoe Adler', 96, 'zoe-adler');
+    await add('Amy Bell', 80, 'amy-bell');
+    await t.db.sql`update orbit.tie_scores set share_score = 85 where person_id = ${dan}::uuid`;
+    await t.db.sql`update orbit.tie_scores set share_score = 50 where person_id = ${priya}::uuid`;
+    // Maya is among Ana's people too, under the LinkedIn profile Maya's own record names
+    await add('Maya Rivera', 99, 'maya-herself');
+    await t.db
+      .sql`update orbit.people set linkedin_slug = 'Maya-Herself' where user_id = ${maya.userId}::uuid and is_self`;
+    const own = await t.db.sql`select 1 from orbit.people where user_id = ${maya.userId}::uuid and is_self`;
+    if (!own.length)
+      await t.db.sql`insert into orbit.people (user_id, display_name, name_norm, is_self, linkedin_slug)
+                     values (${maya.userId}::uuid, 'Maya Rivera', 'maya rivera', true, 'Maya-Herself')`;
+    await refreshFriendShares(t.db, ana.userId, new Date());
+    const read = async (extra: Record<string, unknown> = {}) => {
+      const r = await call<{ shares: Share[]; total: number }>('/friends/shares', maya.token, {
+        friendUserId: ana.userId,
+        ...extra,
+      });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.total).toBe(r.body.shares.length);
+      for (const s of r.body.shares) expect(Object.keys(s).sort()).toEqual(SHARE_KEYS);
+      return r.body.shares.map((s) => s.displayName);
+    };
+    expect(await read()).toEqual(['Zoe Adler', 'Dan Lee', 'Amy Bell', 'Priya Raman']);
+    expect(await read({ minCloseness: 3 })).toEqual(['Zoe Adler', 'Dan Lee', 'Amy Bell']);
+    expect(await read({ minCloseness: 3, q: 'elsewhere' })).toEqual(['Zoe Adler', 'Amy Bell']);
+    // anything else is no filter at all, never an error
+    expect(await read({ minCloseness: 'x' })).toHaveLength(4);
+  });
+
   it('a stranger cannot read a projection (403), and nothing Google-derived crosses in what a friend reads', async () => {
     const { call, ana, maya } = await twoFriends();
     await refreshFriendShares(t.db, ana.userId, new Date());

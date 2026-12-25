@@ -11,7 +11,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import { Avatar, Button, cx, Skeleton, StateCard, useToast } from '../../ui';
 import { NameLink } from './Discover';
-import { friendStatus } from './FriendRow';
+import { friendStatus, SearchNetworkButton } from './FriendRow';
 
 const TAP = 'pointer-coarse:min-h-11';
 /** How many people a list shows before "See more". */
@@ -81,6 +81,7 @@ function PersonRow({
   tone,
   address,
   syncing,
+  action,
 }: {
   name: string;
   photo?: string | null;
@@ -102,6 +103,8 @@ function PersonRow({
   address?: boolean;
   /** their network is still coming in: a moving bar in place of the line (the line stays, for a screen reader) */
   syncing?: boolean;
+  /** one small button at the end of the row */
+  action?: ReactNode;
 }) {
   const picture =
     address && photo ? (
@@ -170,6 +173,7 @@ function PersonRow({
         </div>
         {children}
       </div>
+      {action}
     </li>
   );
 }
@@ -524,11 +528,14 @@ export function FriendsListSection({
   friends,
   loading,
   onOpen,
+  onSearch,
 }: {
   friends: Friend[];
   loading: boolean;
   /** show the friend's full row (ask for an intro, what you share, end), which their photo jumps to */
   onOpen: (f: Friend) => void;
+  /** search everyone this friend shares */
+  onSearch: (f: Friend) => void;
 }) {
   const [open, setOpen] = useState(false);
   const shown = open ? friends : friends.slice(0, RAIL_FOLDED);
@@ -574,7 +581,8 @@ export function FriendsListSection({
               testId="friends-yours-row"
               onPhoto={() => onOpen(f)}
               photoLabel={`Show ${f.name} in your friends below`}
-            ></PersonRow>
+              action={f.shares > 0 && <SearchNetworkButton friend={f} onSearch={onSearch} />}
+            />
           ))}
         </ul>
       ) : (

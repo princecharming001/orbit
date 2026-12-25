@@ -329,13 +329,14 @@ describe('Requests waiting on the student', () => {
 describe('Your friends', () => {
   it('each row: a square photo, the name, and where their network stands', async () => {
     const onOpen = vi.fn();
+    const onSearch = vi.fn();
     const friends = [
       friend(1, { name: 'Ana Okafor', personId: 'p_ana', avatarUrl: 'https://example.com/ana.jpg' }),
       friend(2, { name: 'Ben Ito', network: 'syncing', linkedinUrl: 'https://www.linkedin.com/in/ben-ito' }),
       friend(3, { name: 'Cara Diaz', network: 'not_sharing', shares: 0 }),
       friend(4, { name: 'Dev Rao', network: 'empty', shares: 0 }),
     ];
-    await mount(<FriendsListSection friends={friends} loading={false} onOpen={onOpen} />);
+    await mount(<FriendsListSection friends={friends} loading={false} onOpen={onOpen} onSearch={onSearch} />);
     const section = q('friends-yours')!;
     expect(section.querySelector('h2')!.textContent).toBe('Your friends4');
     expect(q('friends-yours-count')!.textContent).toBe('4');
@@ -364,6 +365,10 @@ describe('Your friends', () => {
     // the photo jumps to the friend's full row further down the page
     await tap(q('friends-yours-row-photo', rows[1]!));
     expect(onOpen).toHaveBeenCalledWith(friends[1]);
+    // the magnifier searches their network, and is only on friends who share anyone
+    expect(rows.map((r) => !!q('friend-search-network', r))).toEqual([true, true, false, false]);
+    await tap(q('friend-search-network', rows[0]!));
+    expect(onSearch).toHaveBeenCalledWith(friends[0]);
     // four friends: nothing more to show, so no button
     expect(q('friends-yours-more')).toBeNull();
     expect(q('friends-yours-fewer')).toBeNull();
@@ -371,7 +376,9 @@ describe('Your friends', () => {
 
   it('five by default; See more shows everyone and turns to See fewer', async () => {
     const friends = Array.from({ length: 7 }, (_, i) => friend(i + 1));
-    const render = await mount(<FriendsListSection friends={friends} loading={false} onOpen={() => {}} />);
+    const render = await mount(
+      <FriendsListSection friends={friends} loading={false} onOpen={() => {}} onSearch={() => {}} />,
+    );
     expect(all('friends-yours-row')).toHaveLength(5);
     expect(q('friends-yours-count')!.textContent).toBe('7');
     const more = q('friends-yours-more')!;
@@ -385,18 +392,27 @@ describe('Your friends', () => {
     await tap(q('friends-yours-fewer'));
     expect(all('friends-yours-row')).toHaveLength(5);
     // exactly five: all of them show and the button is gone
-    await render(<FriendsListSection friends={friends.slice(0, 5)} loading={false} onOpen={() => {}} />);
+    await render(
+      <FriendsListSection
+        friends={friends.slice(0, 5)}
+        loading={false}
+        onOpen={() => {}}
+        onSearch={() => {}}
+      />,
+    );
     expect(all('friends-yours-row')).toHaveLength(5);
     expect(q('friends-yours-more')).toBeNull();
     expect(q('friends-yours-fewer')).toBeNull();
   });
 
   it('nobody yet says so; while the list loads there are placeholders and no made-up count', async () => {
-    const render = await mount(<FriendsListSection friends={[]} loading onOpen={() => {}} />);
+    const render = await mount(
+      <FriendsListSection friends={[]} loading onOpen={() => {}} onSearch={() => {}} />,
+    );
     expect(q('friends-empty')).toBeNull();
     expect(q('friends-yours-count')).toBeNull();
     expect(q('friends-yours')!.querySelector('[aria-busy]')).not.toBeNull();
-    await render(<FriendsListSection friends={[]} loading={false} onOpen={() => {}} />);
+    await render(<FriendsListSection friends={[]} loading={false} onOpen={() => {}} onSearch={() => {}} />);
     expect(q('friends-yours-count')!.textContent).toBe('0');
     expect(q('friends-empty')!.textContent).toBe('No friends yetPeople who accept show up here.');
     expect(q('friends-yours-more')).toBeNull();
