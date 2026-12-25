@@ -24,7 +24,12 @@ and the spend caps all hold, and the server has the last word.
 list never does. A live query over a big table runs again on every write to it.
 
 **Show the last answer, then refresh.** A page that asks a server opens with what it showed last (`src/lib/lastAnswer.ts`
-across visits, `src/state/viewState.ts` within one) and swaps in the new answer when it comes.
+across visits, `src/state/viewState.ts` within one) and swaps in the new answer when it comes. A part of a page does
+this with `useLastAnswer` (`src/lib/useLastAnswer.ts`): the key names the signed-in user and the friend, group or sort,
+so one answer never shows for another, and an answer to typed words is not kept. What belongs to someone else (a
+friend's people, a group's members) is kept with `visitOnly`, in memory and never in the browser's database. What is
+kept is shown and nothing more: the next page of a list is asked for from the server's own answer. Not kept at all,
+because a stale one could mislead: the owner's stop buttons, the included-AI meter, and the merges that can be undone.
 
 **Nothing starts beside the first page.** Watchers, repairs, preloads and upkeep go through `afterOpen`
 (`src/lib/afterOpen.ts`): one job at a time, each in an idle moment, none while a page is loading or an answer is being
@@ -37,6 +42,14 @@ wait is not watched.
 
 **Ask the server once.** `callApi` shares a plain read that is already on its way, and keeps a few of them for some
 seconds (`READ_KEEP_MS` in `src/integrations/orbitApi.ts`). A change to the same part of the server drops what is kept.
+A read that takes input (`OTHER_READS`) is shared while it is on its way with any other that asks the same thing, and
+is never kept. A route in neither list is taken for a change: it is never shared and never sent again. Add a route to
+`OTHER_READS` only after reading its handler: it must write nothing. `e2e/ask-once.spec.ts` opens the main pages and
+fails when one sends the same request twice at the same moment.
+
+**A clock on screen ticks only while the tab is visible.** "2 min ago", a countdown or a turning word uses `useNow` or
+`useEveryWhileVisible` (`src/lib/visibleClock.ts`): the timer stops in a background tab and ticks once the moment the
+tab is shown again. A timer that must run unseen (the watch on a sign-in window) stays a plain `setInterval`.
 
 ## Opening Orbit
 
