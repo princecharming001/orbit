@@ -372,6 +372,18 @@ test.describe('Picking cards on the board', () => {
     await expect(inStage(stage)).toBeVisible({ timeout: 15_000 });
     await page.keyboard.press('Control+Shift+z');
     await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
+    // keys pressed faster than the board saves each wait their turn: back, on again, back, and on again
+    await page.evaluate(() => {
+      for (const key of ['z', 'y', 'z', 'y'])
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: true, cancelable: true }));
+    });
+    await expect(page.getByText(/ again\.$/)).toBeVisible();
+    await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
+    await page.keyboard.press('Control+z');
+    await expect(inStage(stage)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/^Nothing to /)).toHaveCount(0);
+    await page.keyboard.press('Control+y');
+    await expect(inStage(target)).toBeVisible({ timeout: 15_000 });
     // typing in the search field keeps its own undo: the card stays where it is
     await page.getByTestId('people-search-open').click();
     const search = page.getByTestId('people-search').locator('input');

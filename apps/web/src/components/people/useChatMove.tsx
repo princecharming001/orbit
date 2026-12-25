@@ -83,15 +83,18 @@ export function useChatMove({
   // the steps Ctrl+Z takes back, newest last, and the ones taken back that Ctrl+Y does again
   const done = useRef<Step[]>([]);
   const undone = useRef<Step[]>([]);
-  const busy = useRef(false);
+  // one step at a time, in the order asked: a key pressed while the last one is still saving waits its turn
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const inTurn = (work: () => Promise<void>) => {
+    queue.current = queue.current.then(work, work);
+    return queue.current;
+  };
   const record = (step: Step): Step => {
     done.current = [...done.current.slice(-(HISTORY - 1)), step];
     undone.current = [];
     return step;
   };
   const run = async (step: Step, way: 'undo' | 'redo') => {
-    if (busy.current) return;
-    busy.current = true;
     try {
       await step[way]();
       toast.push({
@@ -105,31 +108,31 @@ export function useChatMove({
       });
     } catch {
       toast.push({ text: 'That did not go through. Try again.', tone: 'bad', about: 'board-history' });
-    } finally {
-      busy.current = false;
     }
   };
   /** Takes back this step (the toast's Undo) or the newest one (Ctrl+Z); a step already taken back is left. */
-  const undoStep = async (step?: Step) => {
-    const s = step ?? done.current.at(-1);
-    if (!s || !done.current.includes(s) || busy.current) {
-      if (!step) toast.push({ text: 'Nothing to undo.', about: 'board-history', ttl: 2500 });
-      return;
-    }
-    done.current = done.current.filter((x) => x !== s);
-    undone.current = [...undone.current, s];
-    await run(s, 'undo');
-  };
-  const redoStep = async (step?: Step) => {
-    const s = step ?? undone.current.at(-1);
-    if (!s || !undone.current.includes(s) || busy.current) {
-      if (!step) toast.push({ text: 'Nothing to redo.', about: 'board-history', ttl: 2500 });
-      return;
-    }
-    undone.current = undone.current.filter((x) => x !== s);
-    done.current = [...done.current, s];
-    await run(s, 'redo');
-  };
+  const undoStep = (step?: Step) =>
+    inTurn(async () => {
+      const s = step ?? done.current.at(-1);
+      if (!s || !done.current.includes(s)) {
+        if (!step) toast.push({ text: 'Nothing to undo.', about: 'board-history', ttl: 2500 });
+        return;
+      }
+      done.current = done.current.filter((x) => x !== s);
+      undone.current = [...undone.current, s];
+      await run(s, 'undo');
+    });
+  const redoStep = (step?: Step) =>
+    inTurn(async () => {
+      const s = step ?? undone.current.at(-1);
+      if (!s || !undone.current.includes(s)) {
+        if (!step) toast.push({ text: 'Nothing to redo.', about: 'board-history', ttl: 2500 });
+        return;
+      }
+      undone.current = undone.current.filter((x) => x !== s);
+      done.current = [...done.current, s];
+      await run(s, 'redo');
+    });
   // Ctrl+Z / Cmd+Z takes back the last move or removal on the page; Ctrl+Y, Ctrl+Shift+Z or Cmd+Shift+Z does it again
   const keys = useRef({ undoStep, redoStep });
   keys.current = { undoStep, redoStep };
