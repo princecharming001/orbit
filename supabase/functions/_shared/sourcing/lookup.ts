@@ -53,12 +53,13 @@ export const LOOKUP_TTL_MS = 30 * 24 * 3600 * 1000;
 /**
  * How long "LinkedIn showed this account no address for them" is believed, so the same profile is not read again on
  * every ask: two weeks for a connection who lists none (as long as the other things one account sees of a person are
- * kept), three days for someone who is not a connection (LinkedIn never shows theirs; they may connect later). Only
+ * kept), one day for someone who is not a connection (LinkedIn never shows theirs; kept short, because they may
+ * connect, and an address shows from then on). Only
  * the miss is kept, under the account that looked: an address LinkedIn showed is never stored here.
  */
 export const LINKEDIN_NONE_TTL_MS = {
   connection: 14 * 24 * 3600 * 1000,
-  other: 3 * 24 * 3600 * 1000,
+  other: 24 * 3600 * 1000,
 } as const;
 /** The key of that miss: the account that looked and who it looked at. */
 export const linkedinNoneKey = (accountId: string, id: string) =>

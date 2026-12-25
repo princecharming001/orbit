@@ -490,7 +490,7 @@ describe('10. LinkedIn is not asked twice for an address it does not show', () =
           from public.orbit_research_cache
          where kind = 'linkedin_email_none' and key like 'li_email_none:acc-once:%' order by key`;
 
-    // a stranger: one read, then the answer LinkedIn already gave, for three days
+    // a stranger: one read, then the answer LinkedIn already gave, for a day
     expect(await li('zed-stranger')).toBeUndefined();
     expect(await li('zed-stranger')).toBeUndefined();
     expect(views.filter((u) => u.includes('zed-stranger'))).toHaveLength(1);
@@ -502,7 +502,7 @@ describe('10. LinkedIn is not asked twice for an address it does not show', () =
     expect(note.unchecked).toBeUndefined();
     expect(await kept()).toEqual([
       { key: 'li_email_none:acc-once:bo-friend', value: { none: true }, days: 14 },
-      { key: 'li_email_none:acc-once:zed-stranger', value: { none: true }, days: 3 },
+      { key: 'li_email_none:acc-once:zed-stranger', value: { none: true }, days: 1 },
     ]);
 
     // what one account was shown says nothing about another: a different account reads for itself
