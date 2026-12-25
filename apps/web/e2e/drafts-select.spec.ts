@@ -140,17 +140,21 @@ test.describe('Drafts, wide', () => {
   });
 
   test('Delete takes the picked ones at once, and one Undo puts them all back', async ({ page }) => {
-    const before = await names(page);
-    for (const i of [0, 1]) {
-      await rows(page).nth(i).hover();
-      await rows(page).nth(i).getByTestId('pick-draft').click();
+    // (the day's cards are scored again just after the page opens, which can change their order: who is there counts)
+    const all = async () => (await names(page)).sort();
+    const before = await all();
+    const gone = before.slice(0, 2);
+    for (const name of gone) {
+      const row = rows(page).filter({ hasText: name });
+      await row.hover();
+      await row.getByTestId('pick-draft').click();
     }
     await page.getByTestId('drafts-pick-delete').click();
     await expect(page.getByText('2 drafts deleted.')).toBeVisible();
     await expect(bar(page)).toHaveCount(0);
-    await expect.poll(() => names(page)).toEqual(before.slice(2));
+    await expect.poll(all).toEqual(before.slice(2));
     await page.getByRole('button', { name: 'Undo' }).click();
-    await expect.poll(() => names(page)).toEqual(before);
+    await expect.poll(all).toEqual(before);
   });
 
   test('Send asks once, names who gets one and what stays, and sends only those', async ({ page }) => {
