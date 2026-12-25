@@ -1086,14 +1086,21 @@ type AskRow = {
 
 /**
  * Asks as both sides read them, for any number of asks in two statements (it was three an ask): the two students'
- * names, and the target as the friend's own row says, never more than the projection would: a name and a company.
+ * names, and the target as the friend's own row says, never more than the projection would: a name, a
+ * company and a photo.
  */
 async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk[]> {
   if (!rows.length) return [];
   const [users, targets] = await Promise.all([
     usersById(db, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
-    db.sql<{ id: string; display_name: string; org_raw: string | null; org_name: string | null }>`
-      select p.id, p.display_name, p.org_raw, o.name as org_name from orbit.people p
+    db.sql<{
+      id: string;
+      display_name: string;
+      photo_url: string | null;
+      org_raw: string | null;
+      org_name: string | null;
+    }>`
+      select p.id, p.display_name, p.photo_url, p.org_raw, o.name as org_name from orbit.people p
         left join orbit.organizations o on o.id = p.org_id
        where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`,
   ]);
@@ -1115,6 +1122,7 @@ async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk
       targetPersonId: r.target_person_id,
       targetName: t?.display_name ?? 'Someone',
       targetCompany: t?.org_name ?? t?.org_raw ?? null,
+      targetPhotoUrl: t?.photo_url ?? null,
       askerPersonId: r.asker_person_id,
       note: r.note,
       status: r.status,

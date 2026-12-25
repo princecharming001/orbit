@@ -544,9 +544,17 @@ describe('friends over orbit-api', () => {
 
   it("the ask goes to the friend, the forward is a draft to the friend's contact with the asker in cc, never auto", async () => {
     const { call, maya, ana, dan, friendshipId } = await twoFriends();
+    await t.db
+      .sql`update orbit.people set photo_url = 'https://media.licdn.com/dan.jpg' where id = ${dan}::uuid`;
     await refreshFriendShares(t.db, ana.userId, new Date());
     const asked = await call<{
-      ask: { id: string; status: string; targetName: string; askerPersonId: string | null };
+      ask: {
+        id: string;
+        status: string;
+        targetName: string;
+        targetPhotoUrl: string | null;
+        askerPersonId: string | null;
+      };
     }>('/friends/asks', maya.token, {
       friendUserId: ana.userId,
       targetPersonId: dan,
@@ -555,6 +563,7 @@ describe('friends over orbit-api', () => {
     expect(asked.status).toBe(200);
     expect(asked.body.ask.status).toBe('asked');
     expect(asked.body.ask.targetName).toBe('Dan Lee');
+    expect(asked.body.ask.targetPhotoUrl).toBe('https://media.licdn.com/dan.jpg');
     // the same ask twice waits on the first
     const again = await call<Err>('/friends/asks', maya.token, {
       friendUserId: ana.userId,

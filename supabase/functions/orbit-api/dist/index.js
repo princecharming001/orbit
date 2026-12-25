@@ -36035,7 +36035,7 @@ async function askViews(db2, rows) {
   const [users, targets] = await Promise.all([
     usersById(db2, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
     db2.sql`
-      select p.id, p.display_name, p.org_raw, o.name as org_name from orbit.people p
+      select p.id, p.display_name, p.photo_url, p.org_raw, o.name as org_name from orbit.people p
         left join orbit.organizations o on o.id = p.org_id
        where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`
   ]);
@@ -36057,6 +36057,7 @@ async function askViews(db2, rows) {
       targetPersonId: r.target_person_id,
       targetName: t?.display_name ?? "Someone",
       targetCompany: t?.org_name ?? t?.org_raw ?? null,
+      targetPhotoUrl: t?.photo_url ?? null,
       askerPersonId: r.asker_person_id,
       note: r.note,
       status: r.status,

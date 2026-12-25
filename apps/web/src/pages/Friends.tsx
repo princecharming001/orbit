@@ -22,7 +22,7 @@ import { SearchX, Users } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AskIntroBox } from '../components/friends/AskIntroBox';
-import { MyAskRow, ReceivedAskRow } from '../components/friends/AskRow';
+import { AsksCard } from '../components/friends/AsksCard';
 import {
   FriendSearch,
   GhostTiles,
@@ -850,42 +850,14 @@ export function FriendsPage() {
           )}
           {(received.length > 0 || mine.length > 0) && (
             <Section title="Asks" testId="friends-section-asks">
-              <div className="grid grid-cols-1 gap-5 @3xl:grid-cols-2">
-                <div>
-                  <div className="text-[12.5px] text-ink-3 mb-1">
-                    {received.some((a) => a.group) ? 'Friends and classmates asked you' : 'Friends asked you'}
-                  </div>
-                  {received.length ? (
-                    <ul className="divide-y divide-line-2" data-testid="friend-asks-received">
-                      {received.map((a) => (
-                        <ReceivedAskRow
-                          key={a.id}
-                          ask={a}
-                          user={user}
-                          onRespond={respond}
-                          busy={!!working.busy}
-                        />
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-[13px] text-ink-3">Nobody has asked you for an intro yet.</p>
-                  )}
-                </div>
-                <div>
-                  <div className="text-[12.5px] text-ink-3 mb-1">You asked</div>
-                  {mine.length ? (
-                    <ul className="divide-y divide-line-2" data-testid="friend-asks-mine">
-                      {mine.map((a) => (
-                        <MyAskRow key={a.id} ask={a} />
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-[13px] text-ink-3">
-                      Ask a friend for an intro from their row above, the Map or a company page.
-                    </p>
-                  )}
-                </div>
-              </div>
+              <AsksCard
+                received={received}
+                mine={mine}
+                friends={friends}
+                user={user}
+                onRespond={respond}
+                busy={!!working.busy}
+              />
             </Section>
           )}
         </div>

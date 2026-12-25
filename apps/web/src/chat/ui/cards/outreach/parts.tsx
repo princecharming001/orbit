@@ -136,11 +136,13 @@ export function Tabs<T extends string>({
   at,
   onPick,
   aside,
+  testId = 'outreach-tab',
 }: {
   items: { id: T; label: ReactNode; done?: boolean }[];
   at: T;
   onPick: (id: T) => void;
   aside?: ReactNode;
+  testId?: string;
 }) {
   return (
     <div className="flex items-center gap-4 border-b border-line-2 px-4">
@@ -161,7 +163,7 @@ export function Tabs<T extends string>({
                 ? 'border-ink font-medium text-ink'
                 : 'border-transparent text-ink-3 hover:text-ink-2',
             )}
-            data-testid={`outreach-tab-${t.id}`}
+            data-testid={`${testId}-${t.id}`}
           >
             {t.done && <Check size={13} className="text-good" aria-label="Done" />}
             {t.label}

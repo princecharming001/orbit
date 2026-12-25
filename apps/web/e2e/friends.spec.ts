@@ -303,7 +303,23 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
       .getByTestId('friend-ask-note')
       .fill('Junior at Cornell on payments infra, would love 15 minutes.');
     await page.getByTestId('friend-ask-send').click();
-    await expect(page.getByTestId('friend-asks-mine')).toContainText('Ana · Dan Lee · asked');
+    await page.getByTestId('friend-asks-tab-mine').click();
+    const row = page.getByTestId('friend-ask-mine').filter({ hasText: 'Dan Lee' });
+    await expect(row).toContainText('through Ana');
+    await expect(row.getByTestId('friend-ask-status')).toContainText('Asked');
+    await expect(row.getByTestId('friend-ask-note-text')).toHaveCount(0);
+    await row.getByTestId('friend-ask-open').click();
+    await expect(row.getByTestId('friend-ask-note-text')).toContainText('payments infra');
+    if (process.env.SHOTS) {
+      const card = page.getByTestId('friends-section-asks');
+      await card.screenshot({ path: `${process.env.SHOTS}/asks-mine.png` });
+      await page.getByTestId('friend-asks-tab-received').click();
+      await card.screenshot({ path: `${process.env.SHOTS}/asks-received.png` });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await card.screenshot({ path: `${process.env.SHOTS}/asks-received-phone.png` });
+      await page.getByTestId('friend-asks-tab-mine').click();
+      await card.screenshot({ path: `${process.env.SHOTS}/asks-mine-phone.png` });
+    }
     expect(api.state.friendAsks.filter((a) => a.askerUserId === api.state.user.id)).toHaveLength(1);
     // nothing to Dan: no draft addressed to him exists
     expect([...api.state.drafts.values()].some((d) => /Dan/.test(d.body))).toBe(false);
@@ -313,14 +329,19 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     const api = await signedInWithAna(page);
     await page.goto('friends');
     const ask = page.getByTestId('friend-ask-received').first();
-    await expect(ask).toContainText('Ana wants to meet Lena Novak at Ramp');
+    await expect(ask).toContainText('Wants to meet Lena Novak at Ramp');
     await ask.getByRole('button', { name: /^forward/i }).click();
     // the forward is a draft the student approves like any other, with Ana in cc
     await expect(page.getByTestId('draft-body')).toContainText("Cc'ing Ana");
+    await expect(ask).not.toContainText('Forwarded');
+    if (process.env.SHOTS)
+      await page
+        .getByTestId('friends-section-asks')
+        .screenshot({ path: `${process.env.SHOTS}/asks-draft.png` });
     await page.getByTestId('draft-approve').click();
     await expect(page.getByTestId('friend-forward-approved')).toBeVisible();
     expect(api.state.friendAsks.find((a) => a.id === 'ask_ana_lena')?.status).toBe('forwarded');
-    await expect(page.getByTestId('friend-asks-received')).toContainText('forwarded');
+    await expect(page.getByTestId('friend-asks-received')).toContainText('Forwarded');
   });
 
   test('revoke sharing and the route through the friend is gone', async ({ page }) => {

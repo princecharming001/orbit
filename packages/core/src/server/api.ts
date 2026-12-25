@@ -1504,6 +1504,8 @@ export interface FriendIntroAsk {
   targetPersonId: string;
   targetName: string;
   targetCompany: string | null;
+  /** their photo, as the friend's shared card shows it */
+  targetPhotoUrl?: string | null;
   /** the asker's own row for the same human, when they have one */
   askerPersonId: string | null;
   /** the forwardable blurb, in the asker's words */
