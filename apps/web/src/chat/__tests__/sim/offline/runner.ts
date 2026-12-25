@@ -18,6 +18,7 @@ import { CAPABILITIES } from '../../../capabilities';
 import { execute, registry } from '../../../registry';
 import type { ChatEngine, ResultEnvelope, ResultKind, TurnEvent } from '../../../types';
 import { ResultCard } from '../../../ui/cards/ResultCard';
+import { FOLD_FROM } from '../../../ui/cards/SendList';
 import { readChoices, readDrafts, unpack } from '../../../ui/cards/shapes';
 import { NOW } from '../../helpers';
 import {
@@ -149,15 +150,17 @@ const DEFAULT_BUDGET = 45;
 /** Rows a card may draw before it is too tall for the thread (a fold shows five per list). */
 const ROW_BUDGET = 16;
 /**
- * A drafts answer that comes open ("draft messages to the bankers I know") writes every draft out in full: the
- * drafts are what was asked for, so its height is theirs (who, the message, Send), never a list to fold.
+ * A drafts answer that comes open ("draft messages to the bankers I know"), or one short enough that the card never
+ * folds it ("write to the top 2"), writes every draft out in full: the drafts are what was asked for, so its height is
+ * theirs (who, the message, Send), never a list to fold.
  */
 const ROWS_PER_OPEN_DRAFT = 8;
 
 function rowBudget(env: ResultEnvelope | undefined): number {
-  if (env?.kind !== 'drafts' || !(unpack(env.data) as { open?: unknown } | undefined)?.open)
-    return ROW_BUDGET;
-  return Math.max(ROW_BUDGET, 4 + ROWS_PER_OPEN_DRAFT * readDrafts(env.data).length);
+  if (env?.kind !== 'drafts') return ROW_BUDGET;
+  const count = readDrafts(env.data).length;
+  const inFull = !!(unpack(env.data) as { open?: unknown } | undefined)?.open || count < FOLD_FROM;
+  return inFull ? Math.max(ROW_BUDGET, 4 + ROWS_PER_OPEN_DRAFT * count) : ROW_BUDGET;
 }
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean).length;

@@ -166,10 +166,11 @@ export const THREADS: Thread[] = [
     'linkedin-only-stranger',
     'student',
     'drafts',
-    'write to a LinkedIn-only stranger: warm up or write now',
+    'write to a LinkedIn-only stranger, then a warm-up instead',
     [
-      { say: 'write to Sofia Rossi', expect: { tool: 'create_draft' } },
-      { tap: 1, expect: { tool: 'create_draft' } },
+      // the message at once: a warm-up is the student's own ask, never put in its place
+      { say: 'write to Sofia Rossi', expect: { tool: 'create_draft', draftFor: 'Sofia Rossi' } },
+      { say: 'warm up Sofia first', expect: { tool: 'create_draft' } },
     ],
   ),
   T('hide-unhide', 'student', 'people', 'hide Tom, then bring him back', [
