@@ -38,6 +38,18 @@ wait is not watched.
 **Ask the server once.** `callApi` shares a plain read that is already on its way, and keeps a few of them for some
 seconds (`READ_KEEP_MS` in `src/integrations/orbitApi.ts`). A change to the same part of the server drops what is kept.
 
+**Pull only when something changed, and remember that it was pulled.** The status carries a mark that moves when
+anything a pull returns changed. The browser keeps the mark it last pulled to the end for, with the cursor that pull
+left (`serverSync.pulled`), so opening Orbit again with nothing new is one status read and no pull. A page nobody has
+touched for 15 minutes stops the five-minute poll (the live channel still says when something changed; without it the
+poll runs every half hour), and the first move or key looks at once.
+
+**One tab does the background work.** With Orbit open in several tabs, the visible tab that holds a Web Lock leads
+(`src/engine/tabLeader.ts`): the status poll, the live channel, the photo and logo queues, the reply, notes and medal
+checks are its alone. The others get the status over a BroadcastChannel and the rows through IndexedDB, ask the leader
+when they want the server looked at, and the next visible tab takes over when the leader closes or is hidden. The
+outbox is pushed by one tab at a time under a lock of its own. New background work asks `isLeader()` first.
+
 ## Opening Orbit
 
 1. `index.html` asks for the main script, the style sheet and the text font, and opens the connection to Orbit's server.
