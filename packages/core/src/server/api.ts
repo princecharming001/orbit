@@ -1230,6 +1230,42 @@ export interface FriendSharesResponse {
   nextCursor: string | null;
 }
 /**
+ * POST /friends/network: several people's networks searched as one, the closest first. `friendUserIds` are friends (or
+ * classmates) who share with the viewer; `people` are the viewer's own people, whose connections are only what the
+ * viewer's own Orbit says, so fewer and with a rougher closeness. At most 8 in all.
+ */
+export interface FriendNetworkRequest {
+  friendUserIds?: string[];
+  /** `mutualIds`: the viewer's people LinkedIn just said are connected to this one */
+  people?: { personId: string; mutualIds?: string[] }[];
+  /** a name, a company or a title, any part of it */
+  q?: string;
+  /** only people at least one of the picked knows this well: 2 knows well, 3 close */
+  minCloseness?: 2 | 3;
+  cursor?: string;
+}
+/** One of the picked who knows a person: a friend, or one of the viewer's own people. */
+export interface NetworkVia {
+  friendUserId?: string;
+  personId?: string;
+  /** the person's id with that friend, or the viewer's own record of them */
+  targetId: string;
+  closeness: FriendCloseness;
+  /** what Orbit goes by, for one of the viewer's own people: "Worked with Sam at Stripe" */
+  reason?: string;
+  /** the viewer knows this person already (own people only) */
+  youKnow?: boolean;
+}
+/** Someone the picked know: once, with everyone picked who knows them (the closest first). */
+export interface NetworkPerson extends Omit<FriendShare, 'personId'> {
+  via: NetworkVia[];
+}
+export interface FriendNetworkResponse {
+  people: NetworkPerson[];
+  total: number;
+  nextCursor: string | null;
+}
+/**
  * POST /friends/routes { target }: the routes through friends to one of the viewer's people or to a company, and
  * nothing else. Read from the friends' projections alone: no LinkedIn lookup, no reading queued, nothing stored.
  * Each path is you, the friend, the person, shaped and scored as /paths/find shapes a friend route.
@@ -1659,6 +1695,7 @@ export const API_ROUTES = [
   '/friends/preview',
   '/friends/shares/:friendUserId',
   '/friends/shares',
+  '/friends/network',
   '/friends/asks',
   '/friends/asks/:id/respond',
   '/friends/asks/respond',

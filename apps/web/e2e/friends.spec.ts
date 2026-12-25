@@ -201,6 +201,91 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
       .toBe(1);
   });
 
+  test('several networks are searched as one, a friend with a quiet ring and someone who is not on Orbit', async ({
+    page,
+  }) => {
+    const api = await signedInWithAna(page);
+    // the student's own people, sent down as the server does: Priya is not a friend, and not on Orbit
+    const at = '2026-10-01T12:00:00.000Z';
+    const mine = (id: string, displayName: string, title: string, org: string, strength: number) => ({
+      id,
+      userId: api.state.user.id,
+      displayName,
+      firstName: displayName.split(' ')[0],
+      lastName: displayName.split(' ')[1],
+      currentTitle: title,
+      currentOrganizationRaw: org,
+      strength,
+      sources: ['linkedin'],
+      createdAt: at,
+      updatedAt: at,
+    });
+    const who = mine('0d2a7c4e-5b1f-4a9e-8c3d-0a11e10c0b01', 'Priya Shah', 'Recruiter', 'Figma', 70);
+    const first = 'Priya';
+    api.state.pages.push({
+      changes: {
+        people: [
+          who,
+          mine('0d2a7c4e-5b1f-4a9e-8c3d-0a11e10c0b02', 'Marcus Webb', 'Partner', 'Bain', 55),
+          mine('0d2a7c4e-5b1f-4a9e-8c3d-0a11e10c0b03', 'Elena Ruiz', 'Engineer', 'Linear', 48),
+        ],
+      },
+    });
+    const row = (personId: string, displayName: string, closeness: 1 | 2 | 3, reason: string) => ({
+      personId,
+      displayName,
+      title: 'Partner',
+      company: 'Northwind',
+      companyDomain: null,
+      linkedinSlug: displayName.toLowerCase().replace(' ', '-'),
+      school: null,
+      isAlumni: false,
+      closeness,
+      reason,
+      youKnow: false,
+    });
+    const dan = api.state.friends[0]!.people.find((p) => p.displayName === 'Dan Lee')!;
+    api.state.ownNetworks[who.id] = [
+      { ...row('p_x1', 'Lena Ode', 3, `Introduced by ${first}`) },
+      { ...row('p_x2', 'Omar Sayed', 1, `Connected to ${first} on LinkedIn`) },
+      { ...row('p_x3', 'Dan Lee', 2, `Worked with ${first} at Stripe`), linkedinSlug: dan.linkedinSlug },
+    ];
+    await page.goto('friends');
+    await page.getByTestId('friend-row').first().getByTestId('friend-search-network').click();
+    const panel = page.getByTestId('friend-network-panel');
+    await expect(panel.getByTestId('friend-network-row')).toHaveCount(50);
+    await panel.getByTestId('network-add').click();
+    await expect(panel.getByTestId('network-add-option').first()).toBeVisible();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/group-add.png` });
+    await panel.getByTestId('network-add-search').fill(who.displayName);
+    await panel.getByTestId('network-add-option').first().click();
+    await expect(panel.getByTestId('network-picked')).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(panel.getByTestId('network-add-search')).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(page.getByTestId('friend-network-panel-title')).toHaveText('2 networks');
+    // Dan is known by both: one row, at the top, with both of them on it
+    await expect(panel.getByTestId('friend-network-row').first()).toContainText('Dan Lee');
+    await expect(panel.getByTestId('friend-network-knowers').first()).toHaveAttribute(
+      'aria-label',
+      `Known by Ana and ${first}`,
+    );
+    await panel
+      .locator('.scroll-thin')
+      .first()
+      .evaluate((x) => x.scrollTo(0, 0));
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/group-panel.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const box = (await panel.boundingBox())!;
+    const last = (await panel.getByTestId('friend-network-intro').first().boundingBox())!;
+    expect(last.x + last.width).toBeLessThanOrEqual(box.x + box.width);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/group-phone.png` });
+    await panel.getByTestId('friend-network-search').fill('northwind');
+    await expect(panel.getByTestId('friend-network-row')).toHaveCount(2);
+    await panel.getByTestId('network-unpick').first().click();
+    await expect(page.getByTestId('friend-network-panel-title')).toHaveText(`${first}'s network`);
+  });
+
   test('A asks B for the intro: the ask goes to Ana with a blurb, never a note to Dan', async ({ page }) => {
     const api = await signedInWithAna(page);
     await page.goto('friends');

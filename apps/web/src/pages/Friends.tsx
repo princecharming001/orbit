@@ -32,10 +32,11 @@ import {
   TileSection,
   type TileState,
 } from '../components/friends/Discover';
-import { FriendNetwork } from '../components/friends/FriendNetwork';
+import { FriendNetwork, networkTitle } from '../components/friends/FriendNetwork';
 import { FriendRow } from '../components/friends/FriendRow';
 import { InviteBox } from '../components/friends/InviteBox';
 import { inviteCodeProblem } from '../components/friends/inviteCode';
+import { type Picked, pickFriend } from '../components/friends/NetworkPicker';
 import {
   FriendsListSection,
   InviteLinkSection,
@@ -182,8 +183,9 @@ export function FriendsPage() {
   const [preview, setPreview] = useState(last?.preview);
   const [asking, setAsking] = useState<{ friend: Friend; target?: string }>();
   const [seeing, setSeeing] = useState<Friend>();
-  // the friend whose whole network is being searched
-  const [networkOf, setNetworkOf] = useState<Friend>();
+  // the people whose networks are being searched, one friend at first
+  const [networkOf, setNetworkOf] = useState<Picked[]>([]);
+  const searchNetwork = (f: Friend) => setNetworkOf([pickFriend(f)]);
   const userId = user?.id ?? '';
   const available = friendsAvailable(user);
 
@@ -821,7 +823,7 @@ export function FriendsPage() {
                   <FriendRow
                     key={f.friendshipId}
                     friend={f}
-                    onSearch={setNetworkOf}
+                    onSearch={searchNetwork}
                     onAsk={(friend) => setAsking({ friend })}
                     onShareMode={(friend, m) => share(friend, m, friend.myCompanyDomains)}
                     onPreview={setSeeing}
@@ -898,7 +900,7 @@ export function FriendsPage() {
             friends={friends}
             loading={!loaded}
             onOpen={openFriend}
-            onSearch={setNetworkOf}
+            onSearch={searchNetwork}
           />
         </aside>
       </div>
@@ -918,17 +920,19 @@ export function FriendsPage() {
             : toast.push({ text: l, tone: 'neutral', ttl: 10_000 })
         }
       />
-      {networkOf && (
+      {networkOf.length > 0 && (
         <Drawer
           open
-          onClose={() => setNetworkOf(undefined)}
-          title={`${networkOf.name.split(' ')[0]}'s network`}
+          onClose={() => setNetworkOf([])}
+          title={networkTitle(networkOf)}
           testId="friend-network-panel"
         >
           <FriendNetwork
             user={user}
-            friend={networkOf}
-            onAsk={(t, n, failed) => sendAsk(networkOf, t, n, failed)}
+            picked={networkOf}
+            friends={friends}
+            onPick={setNetworkOf}
+            onAsk={sendAsk}
           />
         </Drawer>
       )}

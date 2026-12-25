@@ -17,6 +17,8 @@
  *                                                  friend) sees it, a page at a time
  *   GET /friends/shares/:friendUserId?company=&q= → a friend's projection, paged, the people they are closest to
  *                                                  first (also POST /friends/shares {friendUserId, q?, personId?})
+ *   POST /friends/network {friendUserIds, people, q, minCloseness}
+ *                                                → several people's networks searched as one, friends or not
  *   POST /friends/routes {target}                → the routes through friends to a person or a company, and nothing
  *                                                  else (paths/friendRoutes.ts)
  *   POST /friends/asks {friendUserId, targetPersonId, note}
@@ -38,6 +40,7 @@ import type {
   FriendAsksResponse,
   FriendIntroAsk,
   FriendInvite,
+  FriendNetworkResponse,
   FriendPreviewResponse,
   FriendRoutesResponse,
   FriendShareMode,
@@ -55,11 +58,13 @@ import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
+import { GROUP_MAX, groupNetwork } from '../../_shared/friends/groupNetwork.ts';
 import { type AccountSync, importStage, networkState } from '../../_shared/friends/network.ts';
 import {
   matchShares,
   modeIds,
   ownerPage,
+  personKeys,
   publicShare,
   type SharingFriend,
   selfKeys,
@@ -76,7 +81,7 @@ import { rawMessage } from '../../_shared/sending/mime.ts';
 import { gmailSend, linkedinSend } from '../../_shared/sending/transport.ts';
 import { sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
-import { body, optUuid, text, uuid } from './body.ts';
+import { body, optUuid, text, UUID, uuid } from './body.ts';
 import { settleBountyForAsk } from './community.ts';
 
 export const INVITES_PER_DAY = 20;
@@ -969,6 +974,71 @@ async function sharesFlat(ctx: Ctx): Promise<Response> {
   return shares(ctx, uuid(b, 'friendUserId'), b);
 }
 
+/** Several people's networks searched as one (friends/groupNetwork.ts): friends who share, and the student's own people. */
+async function network(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const db = ctx.db;
+  const me = ctx.userId!;
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const id = (v: unknown, name: string): string => {
+    if (typeof v !== 'string' || !UUID.test(v)) throw badRequest(`${name} must be a uuid`);
+    return v.toLowerCase();
+  };
+  const friendIds = [...new Set(list(b.friendUserIds).map((v) => id(v, 'friendUserIds')))];
+  const people = new Map(
+    list(b.people).map((v) => {
+      const p = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+      const mutualIds = list(p.mutualIds)
+        .filter((x): x is string => typeof x === 'string' && UUID.test(x))
+        .slice(0, 500);
+      const personId = id(p.personId, 'personId');
+      return [personId, { personId, mutualIds }] as const;
+    }),
+  );
+  const picked = friendIds.length + people.size;
+  if (!picked) throw badRequest('pick someone to search');
+  if (picked > GROUP_MAX) throw badRequest(`at most ${GROUP_MAX} people at once`);
+  const q = typeof b.q === 'string' ? b.q.trim().slice(0, 120) : '';
+  const least = Number(b.minCloseness);
+  const offset = typeof b.cursor === 'string' && /^c\d{1,9}$/.test(b.cursor) ? Number(b.cursor.slice(1)) : 0;
+  const [sharers, first, sources, ...keys] = await Promise.all([
+    sharingFriends(db, me),
+    targetNames(db, me),
+    sourcesFor(db, me, ctx.offered),
+    // the student is among everyone's people, and the picked are among each other's: none of them is a result
+    selfKeys(db, me),
+    ...friendIds.map((f) => selfKeys(db, f)),
+    ...[...people.keys()].map((p) => personKeys(db, me, p)),
+  ]);
+  const byId = new Map(sharers.map((f) => [f.userId, f]));
+  const friends = friendIds.map((f) => {
+    const s = byId.get(f);
+    if (!s) throw forbidden();
+    return s;
+  });
+  const page = await groupNetwork(db, me, {
+    friends,
+    people: [...people.values()],
+    ...(q ? { q } : {}),
+    ...(least === 2 || least === 3 ? { minCloseness: least } : {}),
+    without: {
+      members: keys.flatMap((k) => k.members),
+      slugs: keys.flatMap((k) => k.slugs),
+      emailHashes: keys.flatMap((k) => k.emailHashes),
+    },
+    first,
+    offset,
+    limit: SHARES_PAGE,
+    now: ctx.now(),
+    sources,
+  });
+  const out: FriendNetworkResponse = {
+    ...page,
+    nextCursor: offset + SHARES_PAGE < page.total ? `c${offset + SHARES_PAGE}` : null,
+  };
+  return json(200, out);
+}
+
 /** The routes through friends to one of the student's people or to a company (paths/friendRoutes.ts). */
 async function routes(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
@@ -1260,6 +1330,7 @@ export const friendRoutes: Record<string, Route> = {
   '/friends/settings': { method: 'POST', auth: true, run: settings },
   '/friends/preview': { method: 'GET|POST', auth: true, run: preview },
   '/friends/shares': { method: 'POST', auth: true, run: sharesFlat },
+  '/friends/network': { method: 'POST', auth: true, run: network },
   '/friends/routes': { method: 'POST', auth: true, run: routes },
   '/friends/asks': {
     method: 'GET|POST',

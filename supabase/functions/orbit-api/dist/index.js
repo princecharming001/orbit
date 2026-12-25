@@ -34873,6 +34873,322 @@ function forwardBody(i) {
   ].join("\n\n");
 }
 
+// packages/core/src/graph/closeTo.ts
+var CLOSE_TO_YOU_KNOW = 12;
+var CLOSE_TO_MIN = 0.15;
+var CLOSE_TO_LIMIT = 8;
+var strength2 = (t, now) => decayedTieWeight(t, now) * t.confidence;
+function topTie(pair, now) {
+  const sorted2 = [...pair.ties].sort((x, y) => strength2(y, now) - strength2(x, now));
+  return sorted2.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted2[0];
+}
+var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+function closeReason(fromId, tie, toName) {
+  if (!tie) return `Knows ${toName}`;
+  const ev = tie.evidence;
+  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
+  switch (tie.kind) {
+    case "co_tenure": {
+      if (ev.apart) return `Also worked at ${org ?? "the same company"}, at another time`;
+      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
+      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
+      const when2 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return cap(`${founding}${when2}`);
+      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when2}`;
+    }
+    case "same_current_company": {
+      const founding = foundingPhrase(ev, toName, org);
+      return founding ? cap(founding) : `Works with ${toName}${org ? ` at ${org}` : ""}`;
+    }
+    case "same_school_cohort": {
+      const school = typeof ev.school === "string" ? ev.school : "school";
+      const year = typeof ev.year === "number" ? `, around ${ev.year}` : "";
+      return `At ${school} with ${toName}${year}`;
+    }
+    case "linkedin_mutual":
+      return `Connected to ${toName} on LinkedIn`;
+    case "student_says_close":
+      return `Close to ${toName}, you said`;
+    case "village_path":
+      return `Knows ${toName}, via the Warm-intro service`;
+    case "common_contacts": {
+      const n = typeof ev.n === "number" ? ev.n : 0;
+      return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;
+    }
+    case "meeting_coattendee":
+      return cap(hopEvidence(fromId, tie, toName).replace(/ \((.+)\)$/, ", $1"));
+    default:
+      return cap(hopEvidence(fromId, tie, toName));
+  }
+}
+function closestTo(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const min = input.min ?? CLOSE_TO_MIN;
+  const out = [];
+  for (const pair of input.pairs.values()) {
+    if (pair.aId !== input.targetId && pair.bId !== input.targetId) continue;
+    const other = pair.aId === input.targetId ? pair.bId : pair.aId;
+    if (other === input.targetId || input.exclude?.has(other)) continue;
+    const person2 = input.people.get(other);
+    if (!person2 || person2.hidden) continue;
+    if (input.blocked?.has(pairKeyOf(other, input.targetId))) continue;
+    const know = pKnowDirected(pair, other, input.targetId);
+    if (know < min) continue;
+    const tie = topTie(pair, now);
+    if (!tie) continue;
+    const yourTie = Math.max(0, Math.round(person2.score));
+    out.push({
+      personId: other,
+      know,
+      band: hopBand(know),
+      kind: tie.kind,
+      reason: closeReason(other, tie, input.targetName),
+      yourTie,
+      youKnow: yourTie >= CLOSE_TO_YOU_KNOW
+    });
+  }
+  return out.sort(
+    (a, b) => b.know - a.know || Number(b.youKnow) - Number(a.youKnow) || b.yourTie - a.yourTie || a.personId.localeCompare(b.personId)
+  ).slice(0, input.limit ?? CLOSE_TO_LIMIT);
+}
+
+// supabase/functions/_shared/paths/closeTo.ts
+var KINDS2 = new Set(TIE_KINDS);
+async function closeToTarget(db2, userId, targetId, opts = {}) {
+  const now = opts.now ?? /* @__PURE__ */ new Date();
+  const src = opts.sources ?? NO_SOURCES;
+  const [target] = await db2.sql`
+    select id, display_name, first_name from orbit.people
+     where user_id = ${userId}::uuid and id = ${targetId}::uuid and deleted_at is null and merged_into is null
+       and not is_self`;
+  if (!target) throw new HttpError(404, "not_found", "no such person");
+  const off = new Set(src.excluded.tieKinds);
+  const [rows, blockedRows, hidden] = await Promise.all([
+    db2.sql`
+      select a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at, last_seen_at
+        from orbit.ties
+       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
+    db2.sql`
+      select a_person_id, b_person_id from orbit.blocked_pairs
+       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
+    hiddenPeople(db2, userId, src)
+  ]);
+  const ties = rows.filter((t) => KINDS2.has(t.kind) && !off.has(t.kind)).filter((t) => !hidden.has(t.a_person_id) && !hidden.has(t.b_person_id)).map((t) => ({
+    id: `${t.a_person_id}|${t.b_person_id}|${t.kind}`,
+    userId,
+    aId: t.a_person_id,
+    bId: t.b_person_id,
+    kind: t.kind,
+    weight: num(t.weight),
+    confidence: num(t.confidence),
+    evidence: t.evidence ?? {},
+    firstSeenAt: iso(t.first_seen_at) ?? void 0,
+    lastSeenAt: iso(t.last_seen_at) ?? void 0
+  }));
+  const mutual = new Set(ties.filter((t) => t.kind === "linkedin_mutual").flatMap((t) => [t.aId, t.bId]));
+  if (!off.has("linkedin_mutual"))
+    for (const id of new Set(opts.mutualIds ?? [])) {
+      if (id === targetId || mutual.has(id) || hidden.has(id) || hidden.has(targetId)) continue;
+      const [aId, bId] = id < targetId ? [id, targetId] : [targetId, id];
+      const at2 = now.toISOString();
+      ties.push({
+        id: `${aId}|${bId}|linkedin_mutual`,
+        userId,
+        aId,
+        bId,
+        kind: "linkedin_mutual",
+        weight: HOP_WEIGHTS.mutual,
+        confidence: TIE_CONFIDENCE.linkedin_mutual,
+        evidence: {},
+        firstSeenAt: at2,
+        lastSeenAt: at2
+      });
+    }
+  const others = [...new Set(ties.map((t) => t.aId === targetId ? t.bId : t.aId))].filter(
+    (id) => id !== targetId
+  );
+  if (!others.length) return { people: [] };
+  const people = await db2.sql`
+    select p.id, p.display_name, p.first_name, p.title, coalesce(o.name, p.org_raw) as org_name, p.photo_url,
+           p.linkedin_url, ts.score::int as score, p.linkedin_connected_on::text as linkedin_connected_on,
+           (p.is_self or p.hidden_at is not null or p.do_not_contact
+             or coalesce(p.cold_pitch->>'verdict' = 'pitch', false)) as hidden
+      from orbit.people p
+      left join orbit.organizations o on o.id = p.org_id
+      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+     where p.user_id = ${userId}::uuid and p.id = any(${others}::uuid[]) and p.deleted_at is null
+       and p.merged_into is null`;
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
+  const standing = new Map(
+    people.map((p2) => [
+      p2.id,
+      {
+        // a LinkedIn connection is at least that close to the student, as the routes count it
+        score: Math.max(p2.score ?? 0, p2.linkedin_connected_on ? 12 : 0),
+        hidden: p2.hidden
+      }
+    ])
+  );
+  const entries = closestTo({
+    pairs: combineTies(ties, now),
+    targetId,
+    targetName: target.first_name || target.display_name.split(/\s+/)[0],
+    people: standing,
+    exclude: new Set(opts.exclude ?? []),
+    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
+    now,
+    limit: opts.limit ?? CLOSE_TO_LIMIT
+  });
+  return {
+    people: entries.map((e) => {
+      const p2 = byId.get(e.personId);
+      return {
+        ...e,
+        displayName: p2.display_name,
+        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
+        ...p2.title ? { title: p2.title } : {},
+        ...p2.org_name ? { org: p2.org_name } : {},
+        ...p2.photo_url ? { photoUrl: p2.photo_url } : {},
+        ...p2.linkedin_url ? { linkedinUrl: p2.linkedin_url } : {}
+      };
+    })
+  };
+}
+
+// supabase/functions/_shared/friends/groupNetwork.ts
+var GROUP_MAX2 = 8;
+var TIES_MAX = 1e3;
+var WORD = { close: 3, know: 2, connected: 1, unclear: 1 };
+async function groupNetwork(db2, viewerId, o) {
+  const [allowed, ties] = await Promise.all([
+    Promise.all(o.friends.map((f2) => modeIds(db2, f2))),
+    Promise.all(
+      o.people.map(async (p2) => {
+        const near = await closeToTarget(db2, viewerId, p2.personId, {
+          now: o.now,
+          sources: o.sources,
+          limit: TIES_MAX,
+          mutualIds: p2.mutualIds
+        });
+        return near.people.map((e) => ({
+          via: p2.personId,
+          person_id: e.personId,
+          closeness: WORD[e.band],
+          score: Math.round(e.know * 100),
+          reason: e.reason,
+          known: e.youKnow
+        }));
+      })
+    )
+  ]);
+  const whole = o.friends.filter((_, i) => allowed[i] === null).map((f2) => f2.userId);
+  const some = o.friends.filter((_, i) => allowed[i]?.length).map((f2) => f2.userId);
+  const someIds = allowed.flatMap((ids) => ids ?? []);
+  const entries = ties.flat();
+  const hashes = entries.length ? await ownHashes(db2, viewerId, entries) : [];
+  const q = o.q?.trim().toLowerCase();
+  const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+  const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
+  const rows = await db2.query(
+    `with pool as (
+       select s.owner_user_id::text as via, true as friend, s.person_id, s.display_name, s.title, s.company,
+              s.company_domain, s.linkedin_member_id as member, lower(s.linkedin_slug) as slug, s.email_hash as hash,
+              s.school, s.is_alumni, s.photo_url, s.closeness::int as closeness, ${ROW_SCORE} as score,
+              null::text as reason, null::boolean as known
+         from orbit.friend_shares s
+        where s.owner_user_id = any($1::uuid[])
+           or (s.owner_user_id = any($2::uuid[]) and s.person_id = any($3::uuid[]))
+       union all
+       select r.via, false, p.id, p.display_name, coalesce(p.title, p.headline), coalesce(g.name, p.org_raw),
+              lower(g.domains[1]), p.linkedin_member_id, lower(p.linkedin_slug), h.hash,
+              p.school, p.is_alumni, p.photo_url, r.closeness, r.score, r.reason, r.known
+         from jsonb_to_recordset($4::jsonb)
+                as r(via text, person_id uuid, closeness int, score int, reason text, known boolean)
+         join orbit.people p on p.id = r.person_id and p.user_id = $5::uuid
+         left join orbit.organizations g on g.id = p.org_id
+         left join jsonb_to_recordset($6::jsonb) as h(person_id uuid, hash text) on h.person_id = p.id),
+     kept as (
+       select pool.*,
+              -- a row with only the public name takes the member id another row gives that name
+              coalesce(member, case when slug is not null then max(member) over (partition by slug) end, slug, hash,
+                       person_id::text) as k
+         from pool
+        where coalesce(member = any($7::text[]), false) is false
+          and coalesce(slug = any($8::text[]), false) is false
+          and coalesce(hash = any($9::text[]), false) is false),
+     one as (
+       select k, max(closeness) as closeness, max(score) as score, count(distinct via)::int as n,
+              bool_or(coalesce(lower(btrim(company)) = any($12::text[]), false)) as target
+         from kept group by k
+       having ($10::text is null or bool_or(lower(display_name) like $10 or coalesce(lower(company) like $10, false)
+                                            or coalesce(lower(title) like $10, false)))
+          and ($11::int is null or max(closeness) >= $11)),
+     page as (
+       select one.*, count(*) over ()::int as total,
+              row_number() over (order by closeness desc, n desc, score desc, target desc, k) as at
+         from one
+        order by at
+        limit $13 offset $14),
+     -- the page's own rows, read once: looking each person up in the whole pool again took most of the time
+     hits as materialized (select kept.* from kept join page using (k))
+     select face.display_name, face.title, face.company, face.company_domain, face.linkedin_slug, face.school,
+            face.is_alumni, face.photo_url, page.closeness, page.total, v.via
+       from page
+       cross join lateral (
+         select x.display_name, x.title, x.company, x.company_domain, x.slug as linkedin_slug, x.school, x.is_alumni,
+                x.photo_url
+           from hits x where x.k = page.k
+          order by (x.company is null), (x.photo_url is null), x.closeness desc, x.score desc, x.person_id limit 1) face
+       cross join lateral (
+         select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                  'friendUserId', case when y.friend then y.via end, 'personId', case when not y.friend then y.via end,
+                  'targetId', y.person_id, 'closeness', y.closeness, 'reason', y.reason, 'youKnow', y.known))
+                  order by y.closeness desc, y.friend desc, y.score desc, y.via) as via
+           from (select distinct on (z.via) z.* from hits z where z.k = page.k
+                  order by z.via, z.closeness desc, z.score desc) y) v
+      order by page.at`,
+    [
+      whole,
+      some,
+      someIds,
+      JSON.stringify(entries),
+      viewerId,
+      JSON.stringify(hashes),
+      o.without.members,
+      o.without.slugs,
+      o.without.emailHashes,
+      like,
+      o.minCloseness ?? null,
+      first,
+      o.limit,
+      Math.max(0, o.offset ?? 0)
+    ]
+  );
+  return {
+    total: rows[0]?.total ?? 0,
+    people: rows.map((r) => ({
+      displayName: r.display_name,
+      title: r.title,
+      company: r.company,
+      companyDomain: r.company_domain,
+      linkedinSlug: r.linkedin_slug,
+      school: r.school,
+      isAlumni: r.is_alumni,
+      photoUrl: r.photo_url,
+      closeness: Math.max(1, Math.min(3, r.closeness)),
+      via: r.via
+    }))
+  };
+}
+async function ownHashes(db2, viewerId, entries) {
+  const rows = await db2.sql`
+    select id, primary_email as email from orbit.people
+     where user_id = ${viewerId}::uuid and id = any(${[...new Set(entries.map((e) => e.person_id))]}::uuid[])
+       and linkedin_member_id is null and linkedin_slug is null and primary_email like '%@%'`;
+  return Promise.all(rows.map(async (r) => ({ person_id: r.id, hash: await emailHash(r.email) })));
+}
+
 // supabase/functions/_shared/friends/network.ts
 function importStage(accounts) {
   let tail = false;
@@ -35678,6 +35994,67 @@ async function sharesFlat(ctx) {
   const b = await body(ctx);
   return shares(ctx, uuid(b, "friendUserId"), b);
 }
+async function network(ctx) {
+  const b = await body(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const list13 = (v) => Array.isArray(v) ? v : [];
+  const id = (v, name) => {
+    if (typeof v !== "string" || !UUID.test(v)) throw badRequest(`${name} must be a uuid`);
+    return v.toLowerCase();
+  };
+  const friendIds = [...new Set(list13(b.friendUserIds).map((v) => id(v, "friendUserIds")))];
+  const people = new Map(
+    list13(b.people).map((v) => {
+      const p2 = v && typeof v === "object" ? v : {};
+      const mutualIds = list13(p2.mutualIds).filter((x) => typeof x === "string" && UUID.test(x)).slice(0, 500);
+      const personId = id(p2.personId, "personId");
+      return [personId, { personId, mutualIds }];
+    })
+  );
+  const picked = friendIds.length + people.size;
+  if (!picked) throw badRequest("pick someone to search");
+  if (picked > GROUP_MAX2) throw badRequest(`at most ${GROUP_MAX2} people at once`);
+  const q = typeof b.q === "string" ? b.q.trim().slice(0, 120) : "";
+  const least = Number(b.minCloseness);
+  const offset = typeof b.cursor === "string" && /^c\d{1,9}$/.test(b.cursor) ? Number(b.cursor.slice(1)) : 0;
+  const [sharers, first, sources, ...keys] = await Promise.all([
+    sharingFriends(db2, me2),
+    targetNames(db2, me2),
+    sourcesFor(db2, me2, ctx.offered),
+    // the student is among everyone's people, and the picked are among each other's: none of them is a result
+    selfKeys(db2, me2),
+    ...friendIds.map((f2) => selfKeys(db2, f2)),
+    ...[...people.keys()].map((p2) => personKeys(db2, me2, p2))
+  ]);
+  const byId = new Map(sharers.map((f2) => [f2.userId, f2]));
+  const friends = friendIds.map((f2) => {
+    const s = byId.get(f2);
+    if (!s) throw forbidden();
+    return s;
+  });
+  const page2 = await groupNetwork(db2, me2, {
+    friends,
+    people: [...people.values()],
+    ...q ? { q } : {},
+    ...least === 2 || least === 3 ? { minCloseness: least } : {},
+    without: {
+      members: keys.flatMap((k) => k.members),
+      slugs: keys.flatMap((k) => k.slugs),
+      emailHashes: keys.flatMap((k) => k.emailHashes)
+    },
+    first,
+    offset,
+    limit: SHARES_PAGE,
+    now: ctx.now(),
+    sources
+  });
+  const out = {
+    ...page2,
+    nextCursor: offset + SHARES_PAGE < page2.total ? `c${offset + SHARES_PAGE}` : null
+  };
+  return json(200, out);
+}
 async function routes(ctx) {
   const b = await body(ctx);
   const t = b.target ?? {};
@@ -35913,6 +36290,7 @@ var friendRoutes = {
   "/friends/settings": { method: "POST", auth: true, run: settings3 },
   "/friends/preview": { method: "GET|POST", auth: true, run: preview },
   "/friends/shares": { method: "POST", auth: true, run: sharesFlat },
+  "/friends/network": { method: "POST", auth: true, run: network },
   "/friends/routes": { method: "POST", auth: true, run: routes },
   "/friends/asks": {
     method: "GET|POST",
@@ -37840,170 +38218,6 @@ async function split(ctx) {
 var outreachRoutes = {
   "/outreach/split": { method: "POST", auth: true, run: split }
 };
-
-// packages/core/src/graph/closeTo.ts
-var CLOSE_TO_YOU_KNOW = 12;
-var CLOSE_TO_MIN = 0.15;
-var CLOSE_TO_LIMIT = 8;
-var strength2 = (t, now) => decayedTieWeight(t, now) * t.confidence;
-function topTie(pair, now) {
-  const sorted2 = [...pair.ties].sort((x, y) => strength2(y, now) - strength2(x, now));
-  return sorted2.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted2[0];
-}
-var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
-function closeReason(fromId, tie, toName) {
-  if (!tie) return `Knows ${toName}`;
-  const ev = tie.evidence;
-  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
-  switch (tie.kind) {
-    case "co_tenure": {
-      if (ev.apart) return `Also worked at ${org ?? "the same company"}, at another time`;
-      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
-      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
-      const when2 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
-      const founding = foundingPhrase(ev, toName, org);
-      if (founding) return cap(`${founding}${when2}`);
-      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when2}`;
-    }
-    case "same_current_company": {
-      const founding = foundingPhrase(ev, toName, org);
-      return founding ? cap(founding) : `Works with ${toName}${org ? ` at ${org}` : ""}`;
-    }
-    case "same_school_cohort": {
-      const school = typeof ev.school === "string" ? ev.school : "school";
-      const year = typeof ev.year === "number" ? `, around ${ev.year}` : "";
-      return `At ${school} with ${toName}${year}`;
-    }
-    case "linkedin_mutual":
-      return `Connected to ${toName} on LinkedIn`;
-    case "student_says_close":
-      return `Close to ${toName}, you said`;
-    case "village_path":
-      return `Knows ${toName}, via the Warm-intro service`;
-    case "common_contacts": {
-      const n = typeof ev.n === "number" ? ev.n : 0;
-      return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;
-    }
-    case "meeting_coattendee":
-      return cap(hopEvidence(fromId, tie, toName).replace(/ \((.+)\)$/, ", $1"));
-    default:
-      return cap(hopEvidence(fromId, tie, toName));
-  }
-}
-function closestTo(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const min = input.min ?? CLOSE_TO_MIN;
-  const out = [];
-  for (const pair of input.pairs.values()) {
-    if (pair.aId !== input.targetId && pair.bId !== input.targetId) continue;
-    const other = pair.aId === input.targetId ? pair.bId : pair.aId;
-    if (other === input.targetId || input.exclude?.has(other)) continue;
-    const person2 = input.people.get(other);
-    if (!person2 || person2.hidden) continue;
-    if (input.blocked?.has(pairKeyOf(other, input.targetId))) continue;
-    const know = pKnowDirected(pair, other, input.targetId);
-    if (know < min) continue;
-    const tie = topTie(pair, now);
-    if (!tie) continue;
-    const yourTie = Math.max(0, Math.round(person2.score));
-    out.push({
-      personId: other,
-      know,
-      band: hopBand(know),
-      kind: tie.kind,
-      reason: closeReason(other, tie, input.targetName),
-      yourTie,
-      youKnow: yourTie >= CLOSE_TO_YOU_KNOW
-    });
-  }
-  return out.sort(
-    (a, b) => b.know - a.know || Number(b.youKnow) - Number(a.youKnow) || b.yourTie - a.yourTie || a.personId.localeCompare(b.personId)
-  ).slice(0, input.limit ?? CLOSE_TO_LIMIT);
-}
-
-// supabase/functions/_shared/paths/closeTo.ts
-var KINDS2 = new Set(TIE_KINDS);
-async function closeToTarget(db2, userId, targetId, opts = {}) {
-  const now = opts.now ?? /* @__PURE__ */ new Date();
-  const src = opts.sources ?? NO_SOURCES;
-  const [target] = await db2.sql`
-    select id, display_name, first_name from orbit.people
-     where user_id = ${userId}::uuid and id = ${targetId}::uuid and deleted_at is null and merged_into is null
-       and not is_self`;
-  if (!target) throw new HttpError(404, "not_found", "no such person");
-  const off = new Set(src.excluded.tieKinds);
-  const [rows, blockedRows, hidden] = await Promise.all([
-    db2.sql`
-      select a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at, last_seen_at
-        from orbit.ties
-       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
-    db2.sql`
-      select a_person_id, b_person_id from orbit.blocked_pairs
-       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
-    hiddenPeople(db2, userId, src)
-  ]);
-  const ties = rows.filter((t) => KINDS2.has(t.kind) && !off.has(t.kind)).filter((t) => !hidden.has(t.a_person_id) && !hidden.has(t.b_person_id)).map((t) => ({
-    id: `${t.a_person_id}|${t.b_person_id}|${t.kind}`,
-    userId,
-    aId: t.a_person_id,
-    bId: t.b_person_id,
-    kind: t.kind,
-    weight: num(t.weight),
-    confidence: num(t.confidence),
-    evidence: t.evidence ?? {},
-    firstSeenAt: iso(t.first_seen_at) ?? void 0,
-    lastSeenAt: iso(t.last_seen_at) ?? void 0
-  }));
-  const others = [...new Set(ties.map((t) => t.aId === targetId ? t.bId : t.aId))].filter(
-    (id) => id !== targetId
-  );
-  if (!others.length) return { people: [] };
-  const people = await db2.sql`
-    select p.id, p.display_name, p.first_name, p.title, coalesce(o.name, p.org_raw) as org_name, p.photo_url,
-           p.linkedin_url, ts.score::int as score, p.linkedin_connected_on::text as linkedin_connected_on,
-           (p.is_self or p.hidden_at is not null or p.do_not_contact
-             or coalesce(p.cold_pitch->>'verdict' = 'pitch', false)) as hidden
-      from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id
-      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
-     where p.user_id = ${userId}::uuid and p.id = any(${others}::uuid[]) and p.deleted_at is null
-       and p.merged_into is null`;
-  const byId = new Map(people.map((p2) => [p2.id, p2]));
-  const standing = new Map(
-    people.map((p2) => [
-      p2.id,
-      {
-        // a LinkedIn connection is at least that close to the student, as the routes count it
-        score: Math.max(p2.score ?? 0, p2.linkedin_connected_on ? 12 : 0),
-        hidden: p2.hidden
-      }
-    ])
-  );
-  const entries = closestTo({
-    pairs: combineTies(ties, now),
-    targetId,
-    targetName: target.first_name || target.display_name.split(/\s+/)[0],
-    people: standing,
-    exclude: new Set(opts.exclude ?? []),
-    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
-    now,
-    limit: opts.limit ?? CLOSE_TO_LIMIT
-  });
-  return {
-    people: entries.map((e) => {
-      const p2 = byId.get(e.personId);
-      return {
-        ...e,
-        displayName: p2.display_name,
-        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
-        ...p2.title ? { title: p2.title } : {},
-        ...p2.org_name ? { org: p2.org_name } : {},
-        ...p2.photo_url ? { photoUrl: p2.photo_url } : {},
-        ...p2.linkedin_url ? { linkedinUrl: p2.linkedin_url } : {}
-      };
-    })
-  };
-}
 
 // supabase/functions/_shared/paths/outcomes.ts
 var KINDS3 = /* @__PURE__ */ new Set([...TIE_KINDS, "strength"]);

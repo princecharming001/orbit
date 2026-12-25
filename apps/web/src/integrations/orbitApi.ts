@@ -51,6 +51,8 @@ import type {
   FriendAskRespondResponse,
   FriendAskResponse,
   FriendAsksResponse,
+  FriendNetworkRequest,
+  FriendNetworkResponse,
   FriendPreviewRequest,
   FriendPreviewResponse,
   FriendRoutesRequest,
@@ -554,6 +556,7 @@ export interface ApiRoutes {
   '/friends/settings': [FriendsSettingsRequest, FriendsSettingsResponse];
   '/friends/preview': [FriendPreviewRequest, FriendPreviewResponse];
   '/friends/shares': [FriendSharesRequest, FriendSharesResponse];
+  '/friends/network': [FriendNetworkRequest, FriendNetworkResponse];
   '/friends/routes': [FriendRoutesRequest, FriendRoutesResponse];
   '/friends/asks': [FriendAskRequest | Record<string, never>, FriendAskResponse | FriendAsksResponse];
   '/friends/asks/respond': [FriendAskRespondByIdRequest, FriendAskRespondResponse];

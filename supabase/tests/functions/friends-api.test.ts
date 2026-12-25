@@ -379,6 +379,71 @@ describe('friends over orbit-api', () => {
     expect(await read({ minCloseness: 'x' })).toHaveLength(4);
   });
 
+  it('several networks read as one: a friend and someone not on Orbit, one row a person, closest first, no score sent', async () => {
+    const { call, maya, ana, dan, sam } = await twoFriends();
+    await refreshFriendShares(t.db, ana.userId, new Date());
+    // Maya's own Orbit: Sam introduced her to Lena, and is connected to Dan on LinkedIn
+    const lena = await addPerson(t, maya.userId, { name: 'Lena Ode', org: 'Linear', score: 30 });
+    const mayasDan = await addPerson(t, maya.userId, {
+      name: 'Dan Lee',
+      org: 'Stripe',
+      linkedinUrl: 'https://www.linkedin.com/in/dan-lee-stripe',
+    });
+    const tie = async (a: string, b: string, kind: string, w: number, c: number) => {
+      const [x, y] = a < b ? [a, b] : [b, a];
+      await t.db.sql`
+        insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at,
+                                last_seen_at)
+        values (${maya.userId}::uuid, ${x}::uuid, ${y}::uuid, ${kind}, ${w}::real, ${c}::real, '{}'::jsonb, now(), now())`;
+    };
+    await tie(sam, lena, 'introduced_by', 0.85, 0.95);
+    type Via = {
+      friendUserId?: string;
+      personId?: string;
+      targetId: string;
+      closeness: number;
+      reason?: string;
+    };
+    type Got = { people: { displayName: string; closeness: number; via: Via[] }[]; total: number };
+    const read = async (b: Record<string, unknown>) => {
+      const r = await call<Got>('/friends/network', maya.token, b);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(JSON.stringify(r.body)).not.toMatch(/@|score|hash|member/i);
+      expect(r.body.total).toBe(r.body.people.length);
+      return r.body.people;
+    };
+    const both = { friendUserIds: [ana.userId], people: [{ personId: sam, mutualIds: [mayasDan] }] };
+    const all = await read(both);
+    // Dan is known by both and is one row: Ana's word for him first, and what Orbit goes by for Sam
+    expect(all.map((p) => p.displayName).sort()).toEqual(['Dan Lee', 'Lena Ode', 'Priya Raman']);
+    const d = all.find((p) => p.displayName === 'Dan Lee')!;
+    expect(all[0]).toBe(d);
+    expect(d.closeness).toBe(3);
+    expect(d.via.map((v) => v.friendUserId ?? v.personId)).toEqual([ana.userId, sam]);
+    expect(d.via.map((v) => v.targetId)).toEqual([dan, mayasDan]);
+    expect(d.via[1]!.reason).toMatch(/LinkedIn/);
+    // the words and the closeness are over the whole group
+    expect((await read({ ...both, q: 'figma' })).map((p) => p.displayName)).toEqual(['Priya Raman']);
+    expect((await read({ ...both, minCloseness: 3 })).map((p) => p.displayName)).not.toContain('Priya Raman');
+    // Sam alone: only what Maya's own Orbit says of Sam
+    expect((await read({ people: [{ personId: sam }] })).map((p) => p.displayName)).toEqual(['Lena Ode']);
+    // the picked are never results of each other's networks
+    const withDan = await read({ friendUserIds: [ana.userId], people: [{ personId: mayasDan }] });
+    expect(withDan.map((p) => p.displayName)).toEqual(['Priya Raman']);
+  });
+
+  it('a group search refuses a stranger, someone else’s person, no one and too many', async () => {
+    const { call, maya, ana, dan } = await twoFriends();
+    const stranger = await signedInUser(t, { firstName: 'Zed' });
+    const status = (b: Record<string, unknown>) =>
+      call<Err>('/friends/network', maya.token, b).then((r) => r.status);
+    expect(await status({ friendUserIds: [ana.userId, stranger.userId] })).toBe(403);
+    // Dan here is Ana's record, not Maya's
+    expect(await status({ people: [{ personId: dan }] })).toBe(404);
+    expect(await status({})).toBe(400);
+    expect(await status({ friendUserIds: Array.from({ length: 9 }, () => crypto.randomUUID()) })).toBe(400);
+  });
+
   it('a stranger cannot read a projection (403), and nothing Google-derived crosses in what a friend reads', async () => {
     const { call, ana, maya } = await twoFriends();
     await refreshFriendShares(t.db, ana.userId, new Date());

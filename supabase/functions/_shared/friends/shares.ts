@@ -454,7 +454,7 @@ export interface SharesPageQuery {
  * The score behind a row's closeness word (tie_scores.share_score). A row the scorer has not reached stands at the
  * middle of its word's band, so it is never missing from a range that holds its word.
  */
-const ROW_SCORE = `coalesce((select ts.share_score::int from orbit.tie_scores ts
+export const ROW_SCORE = `coalesce((select ts.share_score::int from orbit.tie_scores ts
         where ts.user_id = s.owner_user_id and ts.person_id = s.person_id),
       case s.closeness when 3 then 70 when 2 then 50 else 10 end)`;
 

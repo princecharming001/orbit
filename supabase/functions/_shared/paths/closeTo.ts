@@ -8,7 +8,14 @@
  */
 import { CLOSE_TO_LIMIT, type CloseToPerson, closestTo } from '@orbit/core/graph/closeTo';
 import { pairKeyOf } from '@orbit/core/graph/route';
-import { combineTies, TIE_KINDS, type Tie, type TieKind } from '@orbit/core/graph/ties';
+import {
+  combineTies,
+  HOP_WEIGHTS,
+  TIE_CONFIDENCE,
+  TIE_KINDS,
+  type Tie,
+  type TieKind,
+} from '@orbit/core/graph/ties';
 import type { CloseToResponse, CloseToView } from '@orbit/core/server/api';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
@@ -45,7 +52,14 @@ export async function closeToTarget(
   db: Db,
   userId: string,
   targetId: string,
-  opts: { exclude?: readonly string[]; now?: Date; sources?: SourcesInUse; limit?: number } = {},
+  opts: {
+    exclude?: readonly string[];
+    now?: Date;
+    sources?: SourcesInUse;
+    limit?: number;
+    /** the viewer's people LinkedIn just said are connected to the target, before the stored ties say so */
+    mutualIds?: readonly string[];
+  } = {},
 ): Promise<CloseToResponse> {
   const now = opts.now ?? new Date();
   const src = opts.sources ?? NO_SOURCES;
@@ -80,6 +94,25 @@ export async function closeToTarget(
       firstSeenAt: iso(t.first_seen_at) ?? undefined,
       lastSeenAt: iso(t.last_seen_at) ?? undefined,
     }));
+  const mutual = new Set(ties.filter((t) => t.kind === 'linkedin_mutual').flatMap((t) => [t.aId, t.bId]));
+  if (!off.has('linkedin_mutual'))
+    for (const id of new Set(opts.mutualIds ?? [])) {
+      if (id === targetId || mutual.has(id) || hidden.has(id) || hidden.has(targetId)) continue;
+      const [aId, bId] = id < targetId ? [id, targetId] : [targetId, id];
+      const at = now.toISOString();
+      ties.push({
+        id: `${aId}|${bId}|linkedin_mutual`,
+        userId,
+        aId,
+        bId,
+        kind: 'linkedin_mutual',
+        weight: HOP_WEIGHTS.mutual,
+        confidence: TIE_CONFIDENCE.linkedin_mutual,
+        evidence: {},
+        firstSeenAt: at,
+        lastSeenAt: at,
+      });
+    }
   const others = [...new Set(ties.map((t) => (t.aId === targetId ? t.bId : t.aId)))].filter(
     (id) => id !== targetId,
   );

@@ -20,6 +20,8 @@ import type {
   InviteSuggestion,
   MemoryItem,
   MemoryKind,
+  NetworkPerson,
+  NetworkVia,
   OptionalSource,
   OutreachSplitRequest,
   OutreachSplitResponse,
@@ -198,6 +200,8 @@ export interface FakeState {
     marks?: { changed: string | null; linkedin: string | null; autopilot?: string | null };
   };
   goals: Goal[];
+  /** /friends/network: who each of the student's own people knows, as the student's Orbit sees it, by person id */
+  ownNetworks: Record<string, (FriendShare & { reason: string; youKnow: boolean })[]>;
   scores: Map<
     string,
     { score: number; band: string; explanation: string[]; closeTo?: { id: string; name: string }[] }
@@ -530,6 +534,7 @@ export function createFakeOrbitApi(
       google: { status: 'active', backfill: { phase: 'recent', done: 0, total: null } },
     },
     goals: [],
+    ownNetworks: {},
     scores: new Map(),
     labels: new Map(),
     dossiers: new Map(),
@@ -1882,6 +1887,52 @@ export function createFakeOrbitApi(
           sources: viaFriends.length ? ['graph', 'friends'] : ['graph'],
           unconfigured: [],
           ...(target.personId && !paths.length ? { fallback: 'cold' } : {}),
+        });
+      }
+      case '/friends/network': {
+        // several networks as one (groupNetwork.ts): a friend's shares, and for one of the student's own people the
+        // ones LinkedIn named, plus whoever the test says they know
+        const ids = (body.friendUserIds as string[] | undefined) ?? [];
+        const own = (body.people as { personId: string; mutualIds?: string[] }[] | undefined) ?? [];
+        if (!ids.length && !own.length) return error(400, 'bad_request', 'pick someone to search');
+        if (ids.length + own.length > 8) return error(400, 'bad_request', 'at most 8 people at once');
+        const found = new Map<string, NetworkPerson>();
+        const put = ({ personId, ...s }: FriendShare, via: NetworkVia) => {
+          const key = s.linkedinSlug?.toLowerCase() ?? personId;
+          const cur = found.get(key);
+          if (!cur) return found.set(key, { ...s, via: [via] });
+          cur.via = [...cur.via, via].sort((a, b) => b.closeness - a.closeness);
+          cur.closeness = cur.via[0]!.closeness;
+          return found;
+        };
+        for (const id of ids) {
+          const f = sharer(state, id);
+          if (!f || f.theirMode === 'none')
+            return error(403, 'forbidden', 'not a friend or a classmate who shares with you');
+          for (const s of visibleShares(f))
+            put(publicShare(s), { friendUserId: id, targetId: s.personId, closeness: s.closeness });
+        }
+        for (const p of own)
+          for (const { reason, youKnow, ...s } of state.ownNetworks[p.personId] ?? [])
+            put(s, { personId: p.personId, targetId: s.personId, closeness: s.closeness, reason, youKnow });
+        const words = String(body.q ?? '').toLowerCase();
+        const from = /^c\d+$/.test(String(body.cursor)) ? Number(String(body.cursor).slice(1)) : 0;
+        const all = [...found.values()]
+          .filter(
+            (p) =>
+              p.closeness >= Number(body.minCloseness ?? 1) &&
+              (!words || [p.displayName, p.company, p.title].some((x) => x?.toLowerCase().includes(words))),
+          )
+          .sort(
+            (a, b) =>
+              b.closeness - a.closeness ||
+              b.via.length - a.via.length ||
+              a.displayName.localeCompare(b.displayName),
+          );
+        return json(200, {
+          people: all.slice(from, from + 50),
+          total: all.length,
+          nextCursor: from + 50 < all.length ? `c${from + 50}` : null,
         });
       }
       case '/friends/routes': {

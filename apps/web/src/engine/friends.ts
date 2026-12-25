@@ -10,6 +10,7 @@ import type {
   FriendCloseness,
   FriendIntroAsk,
   FriendInvite,
+  FriendNetworkRequest,
   FriendShare,
   FriendShareMode,
   FriendSuggestion,
@@ -336,6 +337,14 @@ export async function friendShares(
     ...(o.minCloseness ? { minCloseness: o.minCloseness } : {}),
     ...(o.cursor ? { cursor: o.cursor } : {}),
   });
+  if (!r.ok) return fail(r);
+  return { ok: true as const, value: r.value };
+}
+
+/** Several people's networks searched as one, a page of 50, the closest first. Never stored. */
+export async function groupNetwork(user: Pick<User, 'id'>, query: FriendNetworkRequest) {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/network', query);
   if (!r.ok) return fail(r);
   return { ok: true as const, value: r.value };
 }
