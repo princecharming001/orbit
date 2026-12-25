@@ -130,6 +130,7 @@ import {
 } from './shapes';
 import { cardSteps } from './steps';
 import { readThread, ThreadCard } from './ThreadCard';
+import { WarmUpResult, WriteHere } from './WriteHere';
 
 export { GlassCard, hrefLabel, OpenInApp } from './parts';
 
@@ -1460,7 +1461,7 @@ export function FaceStack({
       {shown.map((p, i) => (
         <span
           key={`${p.id ?? p.name}-${i}`}
-          className="rounded-full ring-2 ring-canvas"
+          className="flex rounded-full ring-2 ring-canvas"
           style={{ marginLeft: i ? -size * 0.3 : 0, zIndex: max - i }}
           aria-hidden
         >
@@ -1673,7 +1674,7 @@ function CompanyCard({ env, actions }: { env: ResultEnvelope; actions: CardActio
                       return (
                         <span
                           key={p.id}
-                          className="rounded-full ring-2 ring-white"
+                          className="flex rounded-full ring-2 ring-white"
                           style={{ marginLeft: i ? -8 : 0 }}
                         >
                           <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />
@@ -2002,41 +2003,37 @@ function ListCard({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
 
 /** A plain answer, with the words to copy or the file to save when the result carries one. */
 function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { quote, file, warmUpFor, needsWay, wait } = readText(env.data);
+  const { quote, file, warmUpFor, warmUp, needsWay, wait } = readText(env.data);
   const [copied, setCopied] = useState(false);
   if (needsWay) return <NeedsWayCard person={needsWay} href={env.href} send={actions.send} />;
-  // an answer from before create_draft always wrote the message: the message first, a warm-up only if they want one
-  if (warmUpFor)
-    return (
-      <GlassCard kind="text">
-        <CardHead
-          lead={<Avatar name={warmUpFor.displayName} src={warmUpFor.photoUrl} id={warmUpFor.id} size={24} />}
-          title={warmUpFor.displayName}
-          chip={<Chip tone="neutral">LinkedIn only</Chip>}
-          href={env.href}
-        />
-        <p className="text-[13px] text-ink-2">
-          You have not talked yet. Write to them now, or warm up on LinkedIn first if you like.
-        </p>
-        <NextSteps steps={cardSteps('create_draft', env)} send={actions.send} />
-      </GlassCard>
-    );
+  // the message, or the warm-up holding it, is always in the card itself (WriteHere.tsx)
+  const draw = (written: ResultEnvelope, toolUseId: string) => (
+    <DraftCard
+      env={written}
+      block={{ type: 'tool', toolUseId, toolName: 'create_draft', status: 'done', envelope: written }}
+      actions={actions}
+    />
+  );
+  const write = (person: Person, text: string, kind?: string) => (
+    <WriteHere
+      person={person}
+      text={text}
+      input={kind ? { kind } : {}}
+      href={env.href}
+      send={actions.send}
+      draw={draw}
+    />
+  );
+  if (warmUp) {
+    const plain = write(warmUp.person, warmUp.started ? 'This warm-up is over.' : env.summary);
+    return warmUp.started ? <WarmUpResult personId={warmUp.person.id} fallback={plain} /> : plain;
+  }
+  if (warmUpFor) return write(warmUpFor, 'You have not talked yet.');
   if (wait)
-    return (
-      <GlassCard kind="text">
-        <CardHead
-          lead={
-            <Avatar name={wait.person.displayName} src={wait.person.photoUrl} id={wait.person.id} size={24} />
-          }
-          title={wait.person.displayName}
-          chip={wait.until ? <Chip tone="neutral">From {wait.until}</Chip> : undefined}
-          href={env.href}
-        />
-        <p className="text-[13px] text-ink-2">
-          {env.summary.replace(/\s*Pass a kind to write anyway\.?$/, '')}
-        </p>
-        <NextSteps steps={cardSteps('create_draft', env)} send={actions.send} />
-      </GlassCard>
+    return write(
+      wait.person,
+      env.summary.replace(/\s*Pass a kind to write anyway\.?$/, ''),
+      wait.reason === 'too_soon' || wait.reason === 'away' ? 'bump' : 'nurture',
     );
   // something that needs an account: the card ends with the one thing to press (sign in, or what works without one)
   const next = (env.data as { next?: { href?: unknown; label?: unknown } } | null)?.next;

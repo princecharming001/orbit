@@ -248,7 +248,7 @@ function OneOpen({
               className="flex shrink-0 flex-col items-center gap-1.5 rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
               data-testid="queue-face"
             >
-              <span className={cx('rounded-full', on && 'ring-2 ring-accent ring-offset-2')}>
+              <span className={cx('flex rounded-full', on && 'ring-2 ring-accent ring-offset-2')}>
                 <Avatar name={r.name} src={r.person?.photoUrl} id={r.personId ?? r.id} size={44} />
               </span>
               <span className={cx('text-[12px]', on ? 'font-semibold' : 'text-ink-3')}>

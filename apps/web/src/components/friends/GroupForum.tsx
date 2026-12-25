@@ -13,7 +13,6 @@ import {
   type ForumPost,
   type ForumSort,
   type ForumThread,
-  type GroupStanding,
   orderPosts,
   POST_MAX,
   type ReplySort,
@@ -46,6 +45,7 @@ import { Avatar, Button, cx, Input, Skeleton, Textarea, useToast } from '../../u
 import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 import { SegmentedControl } from '../../ui/SegmentedControl';
 import { CompanyLogo } from '../CompanyLogo';
+import { CompanyField } from './CompanyField';
 import { LevelPill, Problem } from './GroupCommunity';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -78,15 +78,7 @@ const SORTS: { value: ForumSort; label: string; title: string }[] = [
   { value: 'top', label: 'Top', title: 'The most votes first' },
 ];
 
-export function ForumTab({
-  user,
-  group,
-  onStanding,
-}: {
-  user: User;
-  group: SchoolGroup;
-  onStanding: (s: GroupStanding) => void;
-}) {
+export function ForumTab({ user, group }: { user: User; group: SchoolGroup }) {
   const [open, setOpen] = useState<string>();
   const [sort, setSort] = useState<ForumSort>('hot');
   const [threads, setThreads] = useState<ForumThread[]>();
@@ -105,16 +97,7 @@ export function ForumTab({
   };
   useEffect(load, [group.slug, open, sort]);
 
-  if (open)
-    return (
-      <ThreadView
-        user={user}
-        group={group}
-        id={open}
-        onBack={() => setOpen(undefined)}
-        onStanding={onStanding}
-      />
-    );
+  if (open) return <ThreadView user={user} group={group} id={open} onBack={() => setOpen(undefined)} />;
   if (failed) return <Problem text={`The forum could not be read just now. ${failed}`} />;
   const q = query.trim().toLowerCase();
   const shown = (threads ?? []).filter(
@@ -195,7 +178,7 @@ function Faces({ faces }: { faces: ForumThread['faces'] }) {
   return (
     <span className="flex -space-x-1" aria-hidden>
       {faces.map((f, i) => (
-        <span key={`${f.name}${i}`} className="rounded-full ring-2 ring-canvas">
+        <span key={`${f.name}${i}`} className="flex rounded-full ring-2 ring-canvas">
           <Avatar name={f.name} src={f.avatarUrl ?? undefined} size={18} lazy />
         </span>
       ))}
@@ -380,6 +363,7 @@ function NewPost({
 }) {
   const [opened, setOpened] = useState(false);
   const [company, setCompany] = useState('');
+  const [picked, setPicked] = useState<string>();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -398,6 +382,7 @@ function NewPost({
     if (!r.ok) return setProblem(r.message);
     setBody('');
     setCompany('');
+    setPicked(undefined);
     close();
     onDone(r.value.threadId);
   };
@@ -432,20 +417,18 @@ function NewPost({
         autoFocus
         testId="forum-new-post"
         above={
-          <div className="relative">
-            <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2">
-              <CompanyLogo name={company.trim() || ' '} size={14} decorative />
-            </span>
-            <Input
-              value={company}
-              onChange={(e) => setCompany(e.target.value)}
-              placeholder="Company (optional)"
-              aria-label="Company, optional"
-              maxLength={80}
-              className="h-8 max-w-[240px] pl-8 text-[13px]"
-              data-testid="forum-company"
-            />
-          </div>
+          <CompanyField
+            user={user}
+            value={company}
+            picked={picked}
+            onChange={(v, p) => {
+              setCompany(v);
+              setPicked(p);
+            }}
+            small
+            className="max-w-[240px]"
+            testId="forum-company"
+          />
         }
       />
       {problem && <Problem text={problem} />}
@@ -458,13 +441,11 @@ function ThreadView({
   group,
   id,
   onBack,
-  onStanding,
 }: {
   user: User;
   group: SchoolGroup;
   id: string;
   onBack: () => void;
-  onStanding: (s: GroupStanding) => void;
 }) {
   const toast = useToast();
   const [thread, setThread] = useState<ForumThread>();
@@ -477,7 +458,6 @@ function ThreadView({
   const [answering, setAnswering] = useState<string>();
   const [editing, setEditing] = useState<string>();
   const bottom = useRef<HTMLDivElement>(null);
-  void onStanding;
   useEffect(() => {
     void readThread(user, group.slug, id).then((r) => {
       if (r.ok) {
@@ -691,7 +671,7 @@ function VotePill({ post, onVote }: { post: ForumPost; onVote: (v: -1 | 0 | 1) =
         className={cx(btn, post.myVote === 1 ? 'text-accent' : 'text-ink-3 hover:text-accent')}
         aria-label="Helpful"
         aria-pressed={post.myVote === 1}
-        title={own ? 'Your own post' : `Helpful: gives ${post.author.name.split(' ')[0]} 2 ELO`}
+        title={own ? 'Your own post' : 'Helpful'}
         disabled={own}
         onClick={() => onVote(post.myVote === 1 ? 0 : 1)}
         data-testid="forum-helpful"

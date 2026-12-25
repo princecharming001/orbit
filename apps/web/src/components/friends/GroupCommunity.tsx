@@ -1,7 +1,7 @@
 /**
  * The community inside a school group, in the group's drawer: Forums (a track for each kind of recruiting, a thread for
- * each company, replies that members mark helpful) and Bounties (ask for an intro and stake ELO on it; whoever gets it
- * for you is paid the stake). ELO is reputation, never money: it feeds the Connector medal and XP on the Profile.
+ * each company, replies that members mark helpful) and Bounties (ask for an intro and say what it is worth to
+ * you, $1 to $50 of play money: nothing is held or paid). ELO is kept for the Profile and never shown here.
  * Asking and helping go through the normal friend flow; the friend always forwards.
  */
 import {
@@ -9,57 +9,26 @@ import {
   BOUNTY_MIN,
   type Bounty,
   type CommunityMember,
-  ELO_FLOOR,
-  eloNext,
-  type GroupStanding,
   type SchoolGroup,
   type User,
 } from '@orbit/core';
 import { Check, Plus } from 'lucide-react';
-import { type InputHTMLAttributes, useCallback, useEffect, useState } from 'react';
-import { companiesWritten, companyNamed, suggestCompanies } from '../../data/companies';
+import { useEffect, useId, useState } from 'react';
+import { companiesWritten, companyNamed } from '../../data/companies';
 import { type BountyMove, moveBounty, readBounties } from '../../engine/community';
 import { Avatar, Button, cx, Input, relDate, Skeleton, Textarea, useToast } from '../../ui';
-import { Suggest } from '../../ui/Suggest';
-import { keepLinkedInPick, linkedInCompanySuggestions } from '../CompanyChooser';
 import { CompanyLogo } from '../CompanyLogo';
+import { CompanyField } from './CompanyField';
 
 const TAP = 'pointer-coarse:min-h-11';
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** "Trusted · 1,062": the level a student has reached, and the points behind it. */
-export function LevelPill({ level, elo, testId }: { level: string; elo?: number; testId?: string }) {
+/** "Trusted": the level a member has reached. */
+export function LevelPill({ level }: { level: string }) {
   return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-canvas-2 px-2 py-px text-[11.5px] font-medium leading-snug text-ink-2"
-      data-testid={testId}
-      title={elo === undefined ? level : `${level}, ${elo} ELO`}
-    >
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-canvas-2 px-2 py-px text-[11.5px] font-medium leading-snug text-ink-2">
       {level}
-      {elo !== undefined && <span className="tabular text-ink-3">{elo}</span>}
     </span>
-  );
-}
-
-/** The student's own standing: level, points, and what the next level asks. */
-export function StandingStrip({ standing }: { standing: GroupStanding | undefined }) {
-  if (!standing) return null;
-  const next = eloNext(standing.elo);
-  return (
-    <div
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-line-2 bg-canvas-2/50 px-3.5 py-2.5"
-      data-testid="group-standing"
-    >
-      <span className="text-[22px] font-semibold leading-none tabular" data-testid="group-elo">
-        {standing.elo}
-      </span>
-      <span className="text-[12px] text-ink-3">ELO</span>
-      <LevelPill level={standing.level} testId="group-level" />
-      <span className="min-w-0 text-[12.5px] text-ink-3" data-testid="group-standing-line">
-        {next ? `${next.away} to ${next.name}` : 'Top level'}
-        {standing.helped > 0 && ` · helped with ${plural(standing.helped, 'intro')}`}
-      </span>
-    </div>
   );
 }
 
@@ -86,17 +55,7 @@ export const Problem = ({ text }: { text: string }) => (
 
 // ---- bounties --------------------------------------------------------------------------------------------------------
 
-export function BountiesTab({
-  user,
-  group,
-  standing,
-  onStanding,
-}: {
-  user: User;
-  group: SchoolGroup;
-  standing: GroupStanding | undefined;
-  onStanding: (s: GroupStanding) => void;
-}) {
+export function BountiesTab({ user, group }: { user: User; group: SchoolGroup }) {
   const toast = useToast();
   const [list, setList] = useState<Bounty[]>();
   const [failed, setFailed] = useState<string>();
@@ -106,7 +65,6 @@ export function BountiesTab({
     void readBounties(user, group.slug).then((r) => {
       if (r.ok) {
         setList(r.value.bounties);
-        onStanding(r.value.standing);
       } else setFailed(r.message);
     });
   }, [group.slug]);
@@ -114,19 +72,17 @@ export function BountiesTab({
     const r = await moveBounty(user, group.slug, m);
     if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
     setList((all) => all?.map((x) => (x.id === b.id ? r.value.bounty : x)));
-    onStanding(r.value.standing);
     setOffering(undefined);
     if (said) toast.push({ text: said, tone: 'good' });
   };
   if (failed) return <Problem text={`The bounties could not be read just now. ${failed}`} />;
-  const room = Math.max(0, Math.min(BOUNTY_MAX, (standing?.elo ?? 1000) - ELO_FLOOR));
   return (
     <div data-testid="bounties">
       <div className="mb-4 flex items-center gap-3" data-testid="bounty-head">
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-semibold leading-tight">Intro bounties</h3>
           <p className="mt-0.5 text-balance text-[13px] leading-snug text-ink-2">
-            Stake ELO for whoever lands the intro.
+            Put a price on how much an intro matters. Play money only.
           </p>
         </div>
         <Button
@@ -142,12 +98,10 @@ export function BountiesTab({
       {composing && (
         <NewBounty
           user={user}
-          room={room}
           onSubmit={async (v) => {
             const r = await moveBounty(user, group.slug, { move: 'new', ...v });
             if (!r.ok) return r.message;
             setList((all) => [r.value.bounty, ...(all ?? [])]);
-            onStanding(r.value.standing);
             setComposing(false);
             return undefined;
           }}
@@ -175,7 +129,7 @@ export function BountiesTab({
           >
             <div className="text-[14px] font-medium">No open bounties</div>
             <p className="mx-auto mt-1 max-w-[34ch] text-[13px] text-ink-2">
-              Need an intro at a company? Ask here and stake some ELO on it.
+              Need an intro at a company? Ask here and say what it’s worth to you.
             </p>
           </div>
         )
@@ -184,17 +138,11 @@ export function BountiesTab({
   );
 }
 
-const STAKES = [10, 20, 30, 50, 100];
-/** The company field with room for the picked company's logo. */
-const InputWithLogo = (p: InputHTMLAttributes<HTMLInputElement>) => <Input {...p} className="pl-10" />;
-
 function NewBounty({
   user,
-  room,
   onSubmit,
 }: {
   user: User;
-  room: number;
   onSubmit: (v: { ask: string; company?: string; reward: number }) => Promise<string | undefined>;
 }) {
   const [ask, setAsk] = useState('');
@@ -215,18 +163,14 @@ function NewBounty({
       clearTimeout(t);
     };
   }, [ask]);
-  const more = useCallback(
-    (q: string, current: () => boolean) => linkedInCompanySuggestions(user, q, current),
-    [user.id],
-  );
-  const known = picked === company ? picked : undefined;
+  const worth = useId();
   const [reward, setReward] = useState(20);
+  const filled = ((reward - BOUNTY_MIN) / (BOUNTY_MAX - BOUNTY_MIN)) * 100;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const stake = Math.min(reward, Math.max(BOUNTY_MIN, room));
   const go = async () => {
     setBusy(true);
-    const p = await onSubmit({ ask: ask.trim(), company: company.trim() || undefined, reward: stake });
+    const p = await onSubmit({ ask: ask.trim(), company: company.trim() || undefined, reward });
     setBusy(false);
     setProblem(p);
   };
@@ -242,32 +186,16 @@ function NewBounty({
         data-testid="bounty-ask"
       />
       <div>
-        <div className="relative">
-          {known && (
-            <span className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2">
-              <CompanyLogo name={known} size={20} decorative />
-            </span>
-          )}
-          <Suggest
-            value={company}
-            onChange={(v) => {
-              setCompany(v);
-              setPicked(undefined);
-            }}
-            suggest={suggestCompanies}
-            more={more}
-            onPick={(o) => {
-              setPicked(o.value);
-              void keepLinkedInPick(user, o);
-            }}
-            highlightFirst={false}
-            input={known ? InputWithLogo : Input}
-            placeholder="Company (optional)"
-            aria-label="Company"
-            maxLength={80}
-            data-testid="bounty-company"
-          />
-        </div>
+        <CompanyField
+          user={user}
+          value={company}
+          picked={picked}
+          onChange={(v, p) => {
+            setCompany(v);
+            setPicked(p);
+          }}
+          testId="bounty-company"
+        />
         {!company.trim() && offers.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-1.5" data-testid="bounty-company-offers">
             {offers.map((name) => (
@@ -293,29 +221,38 @@ function NewBounty({
         )}
       </div>
       <div>
-        <div className="mb-1.5 text-[12.5px] text-ink-3">
-          Stake ({room >= BOUNTY_MIN ? `up to ${room} now` : 'earn more ELO first'}) · points, never money
+        <div className="flex items-baseline justify-between gap-3">
+          <label htmlFor={worth} className="text-[12.5px] text-ink-3">
+            How much it matters · play money
+          </label>
+          <span className="text-[17px] font-semibold tabular" data-testid="bounty-worth">
+            ${reward}
+          </span>
         </div>
-        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Stake">
-          {STAKES.map((n) => (
-            <button
-              key={n}
-              type="button"
-              role="radio"
-              aria-checked={stake === n}
-              disabled={n > room}
-              onClick={() => setReward(n)}
-              className={cx(
-                'h-8 rounded-full border px-3 text-[13px] tabular transition-colors disabled:opacity-40',
-                TAP,
-                stake === n ? 'border-ink bg-ink text-canvas' : 'border-line text-ink-2 hover:border-ink-3',
-              )}
-              data-testid="bounty-stake"
-              data-stake={n}
-            >
-              {n}
-            </button>
-          ))}
+        <input
+          id={worth}
+          type="range"
+          min={BOUNTY_MIN}
+          max={BOUNTY_MAX}
+          value={reward}
+          onChange={(e) => setReward(Number(e.target.value))}
+          aria-valuetext={`$${reward}`}
+          className={cx(
+            'my-2.5 block h-1.5 w-full cursor-pointer appearance-none rounded-full',
+            'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-accent/20',
+            '[&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-accent [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_var(--color-accent)]',
+            '[&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-accent',
+            'pointer-coarse:[&::-webkit-slider-thumb]:h-7 pointer-coarse:[&::-webkit-slider-thumb]:w-7',
+          )}
+          // the filled part of the track, up to the handle
+          style={{
+            background: `linear-gradient(to right, var(--color-accent) ${filled}%, var(--color-line) ${filled}%)`,
+          }}
+          data-testid="bounty-slider"
+        />
+        <div className="flex justify-between text-[11.5px] tabular text-ink-3" aria-hidden>
+          <span>${BOUNTY_MIN}</span>
+          <span>${BOUNTY_MAX}</span>
         </div>
       </div>
       {problem && <Problem text={problem} />}
@@ -324,11 +261,11 @@ function NewBounty({
           size="sm"
           variant="primary"
           className={TAP}
-          disabled={busy || !ask.trim() || room < BOUNTY_MIN}
+          disabled={busy || !ask.trim()}
           onClick={() => void go()}
           data-testid="bounty-post"
         >
-          Stake {stake} and ask
+          Post ${reward} bounty
         </Button>
       </div>
     </div>
@@ -398,11 +335,13 @@ function BountyRow({
             <span className="shrink-0">· {relDate(b.createdAt)}</span>
           </div>
         </div>
-        <div className={cx('shrink-0 text-right leading-none', done && 'text-ink-3')} title="ELO staked">
+        <div
+          className={cx('shrink-0 text-right leading-none', done && 'text-ink-3')}
+          title={`Worth $${b.reward} to them. Play money, nobody pays`}
+        >
           <span className="block text-[17px] font-semibold tabular" data-testid="bounty-reward">
-            +{b.reward}
+            ${b.reward}
           </span>
-          <span className="mt-1 block text-[11px] text-ink-3">ELO</span>
         </div>
       </div>
       {b.mine && open && b.offers.length > 0 && (
@@ -450,7 +389,7 @@ function BountyRow({
             size="sm"
             variant="ghost"
             className={TAP}
-            onClick={() => void act(b, { move: 'cancel', id: b.id }, 'Cancelled. Your stake is back.')}
+            onClick={() => void act(b, { move: 'cancel', id: b.id }, 'Cancelled.')}
             data-testid="bounty-cancel"
           >
             Cancel
@@ -461,7 +400,7 @@ function BountyRow({
             size="sm"
             variant="primary"
             className={TAP}
-            onClick={() => void act(b, { move: 'done', id: b.id }, `Paid ${b.reward} ELO. Thank them.`)}
+            onClick={() => void act(b, { move: 'done', id: b.id }, 'Nice. Remember to thank them.')}
             data-testid="bounty-done"
           >
             Got the intro
@@ -496,7 +435,7 @@ function BountyRow({
           />
           <div className="flex items-center justify-between gap-3">
             <span className="text-[12px] text-ink-3">
-              If they choose you, forward the intro the normal way. The stake is yours when you do.
+              If they choose you, forward the intro the normal way.
             </span>
             <Button
               size="sm"

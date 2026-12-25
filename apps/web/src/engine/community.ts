@@ -1,6 +1,6 @@
 /**
  * The community inside a school group, the browser's side: forums by recruiting track (a thread per company), intro
- * bounties paid in ELO, and the student's standing. Every call goes to orbit-api; nothing is kept here but the last
+ * bounties (a play-money value each), and the student's standing. Every call goes to orbit-api; nothing is kept here but the last
  * standing, in db.kv, so the Profile page can count group reach and helped intros without asking the server.
  */
 import type {

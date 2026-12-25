@@ -1126,6 +1126,9 @@ export function createFakeOrbitApi(
           isFriend: false,
           network: 312,
           ...(state.user.email ? { email: state.user.email } : {}),
+          ...(state.linkedin.status === 'active'
+            ? { linkedinUrl: 'https://www.linkedin.com/in/maya-lin' }
+            : {}),
         };
         return json(200, { slug: g.slug, members, self, total: members.length });
       }

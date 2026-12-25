@@ -209,7 +209,7 @@ export function MorningDock() {
               {wrote.map((p, k) => (
                 <span
                   key={p.id}
-                  className="rounded-full ring-2 ring-white"
+                  className="flex rounded-full ring-2 ring-white"
                   style={{ marginLeft: k ? -7 : 0 }}
                 >
                   <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={24} />

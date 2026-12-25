@@ -78,13 +78,12 @@ describe('"schedule coffee with X" by where the chat stands', () => {
     expect(said(env)).toMatch(/^Daniel has not replied yet\. Here is a follow-up instead\./);
   });
 
-  it('only an out-of-office reply came back: still no time, and it says they are away', async () => {
+  it('only an out-of-office reply came back: still no time, but the follow-up, and it says they are away', async () => {
     const jonah = await personNamed('Jonah Reyes');
-    const before = await pendingKinds(jonah.id);
     const env = await execute('create_draft', { personId: jonah.id, kind: 'schedule' }, makeCtx(user));
-    expect(env.kind, env.summary).toBe('text');
-    expect(env.summary).toMatch(/Jonah is away/);
-    expect(await pendingKinds(jonah.id)).toEqual(before);
+    expect(env.kind, env.summary).toBe('draft');
+    expect(said(env)).toMatch(/^Jonah is away\. A follow-up fits best from /);
+    expect(await pendingKinds(jonah.id)).toEqual(['bump']);
   });
 
   it('never written to: the first message, not a time', async () => {

@@ -359,7 +359,7 @@ export const createDraft = defineTool({
   name: 'create_draft',
   kind: 'write',
   description:
-    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when a message should wait). A draft already started for that kind is reopened, never duplicated. A stranger known only from LinkedIn gets the draft like anyone else: a LinkedIn warm-up is optional and has its own button on the draft, so never suggest one instead of the message. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the channel they named. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
+    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when it is early to write again). A draft already started for that kind is reopened, never duplicated. A stranger known only from LinkedIn gets the draft like anyone else: a LinkedIn warm-up is optional and has its own button on the draft, so never suggest one instead of the message. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the channel they named. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
   input: z.object({
     personId: z
       .string()
@@ -446,18 +446,15 @@ export const createDraft = defineTool({
         `/people/${person.id}`,
       );
     }
-    if ('wait' in picked) {
-      const until = picked.wait.until ? fmtDay(picked.wait.until, ctx) : undefined;
-      const text =
-        picked.wait.reason === 'away' && until
-          ? `${person.firstName} is away. A follow-up fits from ${until}, once they have had a couple of days back, and Orbit will suggest it then.`
-          : picked.wait.reason === 'too_soon' && until
-            ? `${person.firstName} has not replied yet. You wrote ${relTime(picked.wait.since, ctx.now)}. A follow-up fits from ${until}, and Orbit will suggest it then.`
-            : `You wrote to ${person.firstName} ${relTime(picked.wait.since, ctx.now)}. A check-in fits in a few weeks, and Orbit will suggest one.`;
-      const out = { wait: { ...picked.wait, until }, person: personRef(person) };
-      return ok('text', out, out, `${text} Pass a kind to write anyway.`, `/people/${person.id}`);
-    }
-    let kind: MessageKind = picked.kind;
+    // Orbit would wait before writing again: said in one line above the draft, never in place of it
+    const early = 'wait' in picked ? picked.wait : undefined;
+    const until = fmtDay(early?.until, ctx);
+    const timing =
+      early &&
+      (early.reason === 'away' && until
+        ? `${person.firstName} is away. A follow-up fits best from ${until}.`
+        : `You wrote to ${person.firstName} ${relTime(early.since, ctx.now)}.${until ? ` A follow-up fits best from ${until}.` : ''}`);
+    let kind: MessageKind = 'wait' in picked ? (picked.wait.reason ? 'bump' : 'nurture') : picked.kind;
     const askedKind: MessageKind = kind;
     kind = await fitKind(ctx, person.id, kind);
     if (kind === 'thank_you' && !input.again) {
@@ -496,10 +493,11 @@ export const createDraft = defineTool({
       return ok(
         'text',
         out,
-        out,
-        r.kind === 'started'
-          ? `${r.notice.text} Orbit runs it and sends the connection request itself, with the note and the follow-up on the plan. The student can edit both, send the request sooner, or stop it, on the person's pipeline card. Nothing more is needed from them.`
-          : r.notice.text,
+        {
+          ...out,
+          note: 'The card shows the warm-up with its note and follow-up to edit, Send request now and Stop. Nothing more is needed from the student.',
+        },
+        r.notice.text,
         `/people/${person.id}`,
       );
     }
@@ -541,7 +539,7 @@ export const createDraft = defineTool({
         'text',
         out,
         out,
-        `Warm-up started for ${person.firstName}. The steps are theirs to do, two days at most: the first is in Drafts, and the last is the connection request.`,
+        `Warm-up started for ${person.firstName}: two days at most, and the last step is the connection request.`,
         `/inbox?person=${person.id}`,
       );
     }
@@ -553,15 +551,16 @@ export const createDraft = defineTool({
       if (re) draft = re;
     }
     // the stage said otherwise than the words did ("schedule coffee" to someone who has not replied): said in plain words
-    const swapped = picked.note
-      ? `${picked.note} ${r.reopened ? 'This is the message already started' : `Here is a ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} instead`}.`
+    const note = 'note' in picked ? picked.note : undefined;
+    const swapped = note
+      ? `${note} ${r.reopened ? 'This is the message already started' : `Here is a ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} instead`}.`
       : undefined;
     const out = {
       ...(await draftOut(ctx, draft)),
       reopened: r.reopened,
       askedKind: kind,
       pickedByOrbit: !input.kind,
-      ...(swapped ? { said: swapped } : {}),
+      ...(swapped || timing ? { said: swapped ?? timing } : {}),
     };
     const kindNote =
       draft.kind !== askedKind

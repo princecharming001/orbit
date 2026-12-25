@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { refreshFriendShares } from '../../functions/_shared/friends/shares.ts';
 import { addPerson, api, fakeNet, signedInUser } from '../helpers/agents.ts';
@@ -543,44 +544,45 @@ describe('intro bounties', () => {
     return { call, asker, helper, other };
   }
 
-  it('staking takes ELO at once, a bounty needs 10 to 100, and the stake cannot dig below 900', async () => {
+  it('a bounty is worth a whole $1 to $50 of play money, and asking takes no ELO', async () => {
     const { call, asker } = await trio();
-    const low = await call<Err>('/friends/groups/bounty', asker.token, {
+    const ask = (reward: unknown, text = 'An intro to someone on the Stripe payments team') =>
+      call<Err & { bounty: Bounty; standing: Standing }>('/friends/groups/bounty', asker.token, {
+        slug: 'stanford',
+        ask: text,
+        reward,
+      });
+    for (const bad of [0, 51, 2.5, -1, 'x', undefined]) expect((await ask(bad)).status).toBe(400);
+    const least = await ask(1);
+    expect(least.status).toBe(200);
+    expect(least.body.bounty).toMatchObject({ status: 'open', reward: 1, mine: true });
+    expect((await ask(50, 'Another intro')).body.bounty.reward).toBe(50);
+    expect(await elo(asker.userId)).toBe(1000);
+  });
+
+  it('the update gives back ELO staked before on a bounty that still stands, once, and caps it at $50', async () => {
+    const { call, asker } = await trio();
+    const made = await call<{ bounty: Bounty }>('/friends/groups/bounty', asker.token, {
       slug: 'stanford',
-      ask: 'x',
-      reward: 5,
+      ask: 'An old one',
+      reward: 20,
     });
-    expect(low.status).toBe(400);
-    const high = await call<Err>('/friends/groups/bounty', asker.token, {
-      slug: 'stanford',
-      ask: 'x',
-      reward: 101,
-    });
-    expect(high.status).toBe(400);
-    const ok = await call<{ bounty: Bounty; standing: Standing }>('/friends/groups/bounty', asker.token, {
-      slug: 'stanford',
-      ask: 'An intro to someone on the Stripe payments team',
-      company: 'Stripe',
-      reward: 60,
-    });
-    expect(ok.status).toBe(200);
-    expect(ok.body.bounty).toMatchObject({ status: 'open', reward: 60, mine: true });
-    expect(ok.body.standing.elo).toBe(940);
-    // 40 above the floor is left to stake
-    const tooMuch = await call<Err>('/friends/groups/bounty', asker.token, {
-      slug: 'stanford',
-      ask: 'Another intro',
-      reward: 50,
-    });
-    expect(tooMuch.status).toBe(409);
-    expect(tooMuch.body.error.code).toBe('not_enough_elo');
-    const fine = await call('/friends/groups/bounty', asker.token, {
-      slug: 'stanford',
-      ask: 'Another intro',
-      reward: 40,
-    });
-    expect(fine.status).toBe(200);
+    const id = made.body.bounty.id;
+    await t.db.sql`update orbit.group_bounties set reward = 100 where id = ${id}::uuid`;
+    await t.db.sql`insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
+      values (${asker.userId}::uuid, 'stanford', -100, 'bounty_stake', ${id}::uuid)`;
     expect(await elo(asker.userId)).toBe(900);
+    const file = new URL('../../migrations/20270126_orbit_bounty_dollars.sql', import.meta.url);
+    const statements = readFileSync(file, 'utf8')
+      .replace(/^--.*$/gm, '')
+      .split(';')
+      .filter((x) => x.trim());
+    for (let i = 0; i < 2; i++) for (const s of statements) await t.db.query(s, []);
+    expect(await elo(asker.userId)).toBe(1000);
+    const [b] = await t.db.sql<{
+      reward: number;
+    }>`select reward from orbit.group_bounties where id = ${id}::uuid`;
+    expect(b!.reward).toBe(50);
   });
 
   it('three open at a time', async () => {
@@ -602,7 +604,7 @@ describe('intro bounties', () => {
     expect(r.body.error.code).toBe('too_many');
   });
 
-  it('offer, pick and confirm pay the helper the stake, once, and the total of ELO never changes', async () => {
+  it('offer, pick and confirm: done once, counted as help, and nobody’s ELO moves', async () => {
     const { call, asker, helper, other } = await trio();
     const made = await call<{ bounty: Bounty }>('/friends/groups/bounty', asker.token, {
       slug: 'stanford',
@@ -653,8 +655,7 @@ describe('intro bounties', () => {
     expect(picked.body.bounty).toMatchObject({ status: 'claimed', helper: { userId: helper.userId } });
     const total = async () =>
       (await elo(asker.userId)) + (await elo(helper.userId)) + (await elo(other.userId));
-    // the stake is held while the bounty is open: 970 + 1000 + 1000 now, 3000 once the helper is paid
-    expect(await total()).toBe(2970);
+    expect(await total()).toBe(3000);
     const done = await call<{ bounty: Bounty; standing: Standing }>(
       '/friends/groups/bounty/done',
       asker.token,
@@ -664,25 +665,22 @@ describe('intro bounties', () => {
       },
     );
     expect(done.body.bounty.status).toBe('done');
-    expect(await elo(helper.userId)).toBe(1030);
-    expect(await elo(asker.userId)).toBe(970);
-    // pressing it again pays nobody twice
     const again = await call<Err>('/friends/groups/bounty/done', asker.token, { slug: 'stanford', id });
     expect(again.status).toBe(409);
-    expect(await elo(helper.userId)).toBe(1030);
+    expect(await elo(helper.userId)).toBe(1000);
     expect(await total()).toBe(3000);
     const st = await call<{ standing: Standing }>('/friends/groups', helper.token, {});
-    expect(st.body.standing).toMatchObject({ elo: 1030, helped: 1 });
+    expect(st.body.standing).toMatchObject({ elo: 1000, helped: 1 });
   });
 
-  it('cancelling gives the stake back, and an old bounty expires with the stake back', async () => {
+  it('cancelling closes it once, an old bounty expires, and neither touches ELO', async () => {
     const { call, asker } = await trio();
     const a = await call<{ bounty: Bounty }>('/friends/groups/bounty', asker.token, {
       slug: 'stanford',
       ask: 'first',
       reward: 20,
     });
-    expect(await elo(asker.userId)).toBe(980);
+    expect(await elo(asker.userId)).toBe(1000);
     const c = await call<{ bounty: Bounty }>('/friends/groups/bounty/cancel', asker.token, {
       slug: 'stanford',
       id: a.body.bounty.id,
@@ -700,16 +698,12 @@ describe('intro bounties', () => {
       ask: 'second',
       reward: 25,
     });
-    expect(await elo(asker.userId)).toBe(975);
     await t.db
       .sql`update orbit.group_bounties set expires_at = now() - interval '1 day' where id = ${b.body.bounty.id}::uuid`;
     const list = await call<{ bounties: Bounty[] }>('/friends/groups/bounties', asker.token, {
       slug: 'stanford',
     });
     expect(list.body.bounties.find((x) => x.id === b.body.bounty.id)).toBeUndefined();
-    expect(await elo(asker.userId)).toBe(1000);
-    // reading again refunds nothing more
-    await call('/friends/groups/bounties', asker.token, { slug: 'stanford' });
     expect(await elo(asker.userId)).toBe(1000);
   });
 
@@ -733,7 +727,7 @@ describe('intro bounties', () => {
     const [open] = await t.db.sql<{ status: string; helper_user_id: string | null }>`
       select status, helper_user_id from orbit.group_bounties where id = ${id}::uuid`;
     expect(open).toEqual({ status: 'open', helper_user_id: null });
-    // the asker leaves: the bounty is cancelled and the stake is back
+    // the asker leaves: the bounty is cancelled
     await call('/friends/groups/leave', asker.token, { slug: 'stanford' });
     const [gone] = await t.db.sql<{
       status: string;
@@ -772,16 +766,14 @@ describe('intro bounties', () => {
       note: 'Fifteen minutes on payments infra, please.',
     });
     expect(asked.status).toBe(200);
-    // nothing is paid before the friend forwards
-    expect(await elo(ana.userId)).toBe(1000);
     const fwd = await call(`/friends/asks/${asked.body.ask.id}/respond`, ana.token, { action: 'forward' });
     expect(fwd.status).toBe(200);
     const [b] = await t.db.sql<{
       status: string;
     }>`select status from orbit.group_bounties where id = ${id}::uuid`;
     expect(b!.status).toBe('done');
-    expect(await elo(ana.userId)).toBe(1040);
-    expect(await elo(maya.userId)).toBe(960);
+    expect(await elo(ana.userId)).toBe(1000);
+    expect(await elo(maya.userId)).toBe(1000);
   });
 });
 

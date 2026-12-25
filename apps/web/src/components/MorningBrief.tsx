@@ -599,7 +599,7 @@ function Overview({
               {wrote.map((p, k) => (
                 <span
                   key={p.id}
-                  className="mb-pop rounded-full ring-2 ring-canvas"
+                  className="mb-pop flex rounded-full ring-2 ring-canvas"
                   style={{ marginLeft: k ? -16 : 0, animationDelay: `${0.2 + k * 0.08}s` }}
                 >
                   <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={56} />

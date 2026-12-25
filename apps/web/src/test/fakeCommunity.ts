@@ -286,11 +286,8 @@ export function handleCommunity(
     });
   if (route === '/friends/groups/bounty') {
     const reward = Number(body.reward);
-    if (!Number.isInteger(reward) || reward < 10 || reward > 100)
-      return err(400, 'bad_request', 'reward is 10 to 100');
-    if (reward > Math.min(100, c.elo - 900))
-      return err(409, 'not_enough_elo', `You can stake up to ${Math.max(0, c.elo - 900)} ELO now.`);
-    c.elo -= reward;
+    if (!Number.isInteger(reward) || reward < 1 || reward > 50)
+      return err(400, 'bad_request', 'reward is 1 to 50');
     const b = {
       slug,
       id: nid('bo'),
@@ -330,7 +327,6 @@ export function handleCommunity(
     if (b.status !== 'open' && b.status !== 'claimed')
       return err(409, 'closed', 'This bounty is already closed.');
     b.status = 'cancelled';
-    c.elo += b.reward;
   } else return undefined;
   return ok({ bounty: b, standing: standing() });
 }

@@ -5,7 +5,7 @@ import { withFakeApi } from './fakeApi';
 
 /**
  * The community inside a joined school group, against the fake orbit-api: forums by track with a thread for each
- * company, a helpful mark, and bounties paid in ELO that the asker stakes, the helper offers on and the asker settles.
+ * company, a helpful mark, and bounties with a play-money value, that a helper offers on and the asker closes.
  */
 
 const CLASSMATES = [
@@ -110,7 +110,11 @@ test.describe('group community (fake orbit-api)', () => {
         },
       );
     });
-    await expect(panel.getByTestId('group-standing')).toBeVisible();
+    // no score strip above the tabs
+    await expect(
+      panel.getByRole('tab', { name: 'Members' }).or(panel.getByRole('tab', { name: 'Classmates' })),
+    ).toBeVisible();
+    await expect(panel).not.toContainText('ELO');
     await panel.getByRole('tab', { name: 'Forums' }).click();
     // one channel: every post in the group, no tracks to pick, no line of instructions
     await expect(panel.getByTestId('forum-track')).toHaveCount(0);
@@ -197,7 +201,15 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(panel.getByTestId('forum-no-replies')).toBeVisible();
     await panel.getByTestId('forum-back').click();
     await panel.getByTestId('forum-new').click();
-    await panel.getByTestId('forum-company').fill('McKinsey');
+    // a dropdown: a few letters list companies with their logos, and the picked one's logo stands in the field
+    await panel.getByTestId('forum-company').fill('mck');
+    const option = page.getByTestId('suggest-option').filter({ hasText: 'McKinsey' }).first();
+    await expect(option).toBeVisible();
+    await shot(page, 'c2c-company-dropdown');
+    await option.click();
+    await expect(page.getByTestId('suggest-menu')).toHaveCount(0);
+    await expect(panel.getByTestId('forum-company')).toHaveValue(/McKinsey/);
+    await shot(page, 'c2d-company-picked');
     await panel.getByTestId('forum-new-post-body').fill('Case prep: 30 live cases with a partner.');
     await panel.getByTestId('forum-new-post-send').click();
     await expect(panel.getByTestId('forum-thread-view')).toContainText('McKinsey');
@@ -205,12 +217,12 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(threads).toHaveCount(4);
     expect(api.state.community.threads.slice(2).map((t) => [t.track, t.company])).toEqual([
       ['general', ''],
-      ['general', 'McKinsey'],
+      ['general', expect.stringContaining('McKinsey')],
     ]);
     await shot(page, 'c1b-channel-after');
   });
 
-  test('bounties: stake ELO, a classmate offers, you choose, and the stake moves on Got the intro', async ({
+  test('bounties: a $1 to $50 value, a classmate offers, you choose, Got the intro closes it, and ELO never moves', async ({
     page,
   }) => {
     const { api, panel } = await open(page);
@@ -227,13 +239,13 @@ test.describe('group community (fake orbit-api)', () => {
     await panel.getByTestId('bounty-company-offer').click();
     await expect(panel.getByTestId('bounty-company')).toHaveValue('Stripe');
     await expect(panel.getByTestId('bounty-company-offers')).toHaveCount(0);
-    await panel.locator('[data-stake="30"]').click();
+    await panel.getByTestId('bounty-slider').fill('35');
+    await expect(panel.getByTestId('bounty-worth')).toHaveText('$35');
     await shot(page, 'c4-bounty-composer');
     await panel.getByTestId('bounty-post').click();
     await expect(panel.getByTestId('bounty')).toHaveCount(1);
-    await expect(panel.getByTestId('bounty-reward')).toHaveText('+30');
-    // the stake is held at once
-    await expect(panel.getByTestId('group-elo')).toHaveText('970');
+    await expect(panel.getByTestId('bounty-reward')).toHaveText('$35');
+    expect(api.state.community.elo).toBe(1000);
     // a classmate offers (the fake plays their side)
     api.state.community.bounties[0]!.offers.push({
       member: member('u_dev', 'Dev Shah', 1010),
@@ -251,13 +263,14 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(panel.getByTestId('bounty')).toHaveAttribute('data-status', 'done');
     await expect(panel.getByTestId('bounty-status')).toHaveText('Dev got the intro');
     await shot(page, 'c6-bounty-done');
-    // an own bounty cancelled gives the stake back
+    // an own bounty cancelled is off the list
     await panel.getByTestId('bounty-new').click();
     await panel.getByTestId('bounty-ask').fill('Anyone at Sequoia');
     await panel.getByTestId('bounty-post').click();
-    await expect(panel.getByTestId('group-elo')).toHaveText('950');
+    await expect(panel.locator('[data-status="open"]')).toHaveCount(1);
     await panel.locator('[data-status="open"]').getByTestId('bounty-cancel').click();
-    await expect(panel.getByTestId('group-elo')).toHaveText('970');
+    await expect(panel.locator('[data-status="open"]')).toHaveCount(0);
+    expect(api.state.community.elo).toBe(1000);
   });
 
   test('someone else’s bounty: I can help sends an offer once', async ({ page }) => {

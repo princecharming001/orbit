@@ -126,6 +126,18 @@ export async function suggestCompanies(
     .map(({ rank: _r, ...s }) => s);
 }
 
+/** The companies the student knows most people at: what a company field opens on before anything is typed. */
+export async function topCompanies(limit = 6): Promise<Suggestion[]> {
+  return [...(await networkCompanies()).values()]
+    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
+    .slice(0, limit)
+    .map(({ name, n }) => ({
+      value: name,
+      sub: `${n} ${n === 1 ? 'person' : 'people'} you know there`,
+      mark: <Logo name={name} />,
+    }));
+}
+
 type AtCompany = Map<string, { name: string; n: number }>;
 let counted: { byId: unknown; counts: AtCompany } | undefined;
 

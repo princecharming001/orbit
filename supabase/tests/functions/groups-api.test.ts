@@ -170,6 +170,26 @@ describe('school groups over orbit-api', () => {
     expect(list.body.members.map((m) => m.userId)).toContain(plain.userId);
     expect(JSON.stringify(list.body.members)).not.toContain('@');
     expect((list.body.self as Member & { email?: string }).email).toContain('@');
+    // no LinkedIn known: no link; a connected account's own member id opens their profile, for themselves and others
+    const row1 = list.body.members.find((m) => m.userId === plain.userId) as Member & {
+      linkedinUrl?: string;
+    };
+    expect(row1.linkedinUrl).toBeUndefined();
+    for (const [u, id] of [
+      [plain, 'ACoAAomar'],
+      [other, 'ACoAAlina'],
+    ] as const)
+      await t.db
+        .sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status, sync_state)
+        values (${u.userId}::uuid, 'linkedin', ${`acc-${id}`}, 'active',
+                ${JSON.stringify({ linkedin: { selfMemberId: id } })}::text::jsonb)`;
+    const linked = await call<{ members: Member[]; self?: Member }>('/friends/groups/members', other.token, {
+      slug: 'hustlers',
+    });
+    expect(linked.body.members.find((m) => m.userId === plain.userId)).toMatchObject({
+      linkedinUrl: 'https://www.linkedin.com/in/ACoAAomar',
+    });
+    expect(linked.body.self).toMatchObject({ linkedinUrl: 'https://www.linkedin.com/in/ACoAAlina' });
     expect((await call('/friends/groups/leave', plain.token, { slug: 'hustlers' })).status).toBe(200);
   });
 

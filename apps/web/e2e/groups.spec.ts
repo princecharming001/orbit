@@ -99,9 +99,11 @@ test.describe('school groups (fake orbit-api)', () => {
     );
     await expect(dev.getByTestId('group-member-email')).toHaveAttribute('href', 'mailto:dev@berkeley.edu');
     await expect(dev.getByTestId('group-member-add')).toBeVisible();
-    // no address or LinkedIn known: no mark, never a broken link
+    // no address or LinkedIn known: the marks are there, grey, and never a broken link
     await expect(rows.nth(2).getByTestId('group-member-email')).toHaveCount(0);
     await expect(rows.nth(2).getByTestId('group-member-linkedin')).toHaveCount(0);
+    await expect(rows.nth(2).getByTitle('No LinkedIn link yet')).toBeVisible();
+    await expect(rows.nth(2).getByTitle('Priya has not shared an email')).toBeVisible();
     // someone with nobody to search yet cannot be asked
     await expect(panel.getByTestId('group-member').last().getByTestId('group-member-ask')).toHaveCount(0);
     await shot(page, '4-members');
@@ -222,6 +224,42 @@ test.describe('school groups (fake orbit-api)', () => {
     await sheet.getByTestId('group-join-confirm').click();
     await expect(card).toHaveAttribute('data-joined', 'true');
     await expect(card.getByTestId('group-line')).toHaveText('Reach 29 people');
+  });
+
+  test('members: LinkedIn and Gmail on every row, in one column at its right edge, whatever else a row offers', async ({
+    page,
+  }) => {
+    await signedIn(page, (a) => {
+      a.state.linkedin.status = 'active';
+      const link = (slug: string) => `https://www.linkedin.com/in/${slug}`;
+      withSchoolGroup(a, 'hustlers', {
+        members: [
+          { name: 'Rio Vance', shares: 22, network: 1840, linkedinUrl: link('rio-vance') },
+          { name: 'Kai Moreno', shares: 7, network: 612, linkedinUrl: link('kai-moreno'), isFriend: true },
+          { name: 'Priya Nair', shares: 41, network: 3260, linkedinUrl: link('priya-nair') },
+          { name: 'Theo Lindqvist', shares: 0, linkedinUrl: link('theo-lindqvist') },
+          { name: 'Amara Osei', shares: 15, network: 980 },
+        ],
+        proof: 'open',
+        joined: true,
+      });
+    });
+    await page.locator('[data-testid="group-card"][data-group="hustlers"]').getByTestId('group-open').click();
+    const panel = page.getByTestId('group-members-panel');
+    const rows = panel.getByTestId('group-member');
+    await expect(rows).toHaveCount(6);
+    await expect(rows.first().getByTestId('group-member-linkedin')).toHaveAttribute('href', /maya-lin/);
+    await shot(page, '9-hustlers-members');
+    // the last two marks of a row, measured from the right edge of the list
+    const at = await rows.evaluateAll((els) =>
+      els.map((el) => {
+        const edge = el.parentElement!.getBoundingClientRect().right;
+        const marks = [...el.querySelectorAll('svg')].slice(-2);
+        return marks.map((m) => Math.round((edge - m.getBoundingClientRect().right) * 2) / 2);
+      }),
+    );
+    for (const row of at) expect(row).toEqual(at[0]);
+    expect(at[0]![1]).toBeLessThanOrEqual(2);
   });
 
   test('a friend whose network is still coming in shows a moving bar, and says so to a screen reader', async ({

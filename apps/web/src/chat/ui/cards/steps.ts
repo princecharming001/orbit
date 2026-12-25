@@ -315,23 +315,6 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
           introTo(mutual.target.name, (mutual.target as { id?: string }).id),
           { label: 'Connect LinkedIn', message: 'Connect my LinkedIn' },
         ];
-      const { warmUpFor, wait } = readText(d);
-      if (warmUpFor)
-        return [
-          writeNow(warmUpFor.displayName, warmUpFor.id),
-          warmUpFirst(warmUpFor.displayName, warmUpFor.id),
-        ];
-      if (wait)
-        return [
-          {
-            ...writeTo(
-              wait.person.displayName,
-              wait.reason === 'too_soon' || wait.reason === 'away' ? 'bump' : 'nurture',
-              wait.person.id,
-            ),
-            label: 'Write anyway',
-          },
-        ];
       return [];
     }
     default:

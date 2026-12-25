@@ -100,7 +100,7 @@ function Faces({ people }: { people: WeekFace[] }) {
         <Link
           key={p.personId}
           to={`/people/${p.personId}`}
-          className={cx('rounded-full ring-2 ring-canvas', i > 0 && '-ml-1.5')}
+          className={cx('flex rounded-full ring-2 ring-canvas', i > 0 && '-ml-1.5')}
           aria-label={p.name}
         >
           <Avatar name={p.name} src={p.photoUrl} id={p.personId} size={24} />

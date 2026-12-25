@@ -207,7 +207,7 @@ export async function friendLinks(
   const out = new Map<string, Links>();
   if (!otherIds.length) return out;
   const rows = await db.sql<{ other: string; person_id: string | null; linkedin_url: string | null }>`
-    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url) as linkedin_url
+    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url, account.linkedin_url) as linkedin_url
       from orbit.users u
       left join lateral (
         select p.id::text as person_id, p.linkedin_url
@@ -219,6 +219,13 @@ export async function friendLinks(
         select p.linkedin_url from orbit.people p
          where p.user_id = u.id and p.is_self and p.deleted_at is null and p.linkedin_url is not null
          limit 1) theirs on true
+      left join lateral (
+        -- their connected LinkedIn: the member id its sync keeps opens their profile, as a slug does
+        select 'https://www.linkedin.com/in/' || (a.sync_state->'linkedin'->>'selfMemberId') as linkedin_url
+          from orbit.integration_accounts a
+         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+           and a.sync_state->'linkedin'->>'selfMemberId' like 'ACo%'
+         limit 1) account on true
      where u.id = any(${[...otherIds]}::uuid[])`;
   for (const r of rows)
     out.set(r.other, {
