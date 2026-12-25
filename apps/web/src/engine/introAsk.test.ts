@@ -12,6 +12,7 @@ import { createLocalUser } from './account';
 import { draftForSuggestion } from './brief';
 import { settledDraft } from './draftLater';
 import { requestIntro } from './drafts';
+import { dismissSuggestion, pendingNoteFor } from './send';
 
 const NOW = new Date('2026-10-20T15:00:00Z');
 let user: User;
@@ -122,6 +123,15 @@ describe('the kind of ask follows the tie', () => {
     expect(ask.bodyDraft).toMatch(/I can send a short note you could forward/i);
     expect(promisesNote(ask.bodyDraft)).toBe(false);
     expect(carriesNote(ask.bodyDraft)).toBe(false);
+    // "I can send a short note" is true: the note is kept ready as a draft of its own, for after the yes
+    const note = (await pendingNoteFor(ask))!;
+    expect(note.kind).toBe('forwardable_blurb');
+    expect(note.channel).toBe(ask.channel);
+    expect(note.bodyDraft).toMatch(/Priya/);
+    expect(note.bodyDraft).not.toMatch(/\b(I|my|me)\b/);
+    // and it goes when the ask is dismissed
+    await dismissSuggestion(user.id, r.suggestion, 'not_now');
+    expect(await pendingNoteFor(ask)).toBeUndefined();
   });
 
   it('so is a friend whose tie to the target is thin on the route', async () => {
@@ -146,5 +156,7 @@ describe('the kind of ask follows the tie', () => {
     const ask = (await db.outbound.get(r.draft!.id))!;
     expect(promisesNote(ask.bodyDraft)).toBe(true);
     expect(carriesNote(ask.bodyDraft)).toBe(true);
+    // the note is in the ask: no second draft beside it
+    expect(await pendingNoteFor(ask)).toBeUndefined();
   });
 });

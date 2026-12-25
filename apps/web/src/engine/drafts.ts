@@ -443,6 +443,11 @@ export async function requestIntro(
     withNoteIn ??= promisesNote(body);
     return settleIntroAsk(body, withNoteIn ? note : undefined);
   });
+  // an ask that checks first says "I can send a short note": that note is kept ready as its own draft, for the yes
+  if (draft && withNoteIn === false) {
+    const { queueNoteMessage } = await import('./send');
+    await queueNoteMessage(user, draft, note, now);
+  }
   return { suggestion: s, draft, existed: false };
 }
 

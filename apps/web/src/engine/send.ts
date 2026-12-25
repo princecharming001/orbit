@@ -1892,10 +1892,16 @@ export async function approveAndSend(
 }
 
 /**
- * The note to forward as its own LinkedIn message, waiting for the student's tap once the ask has gone (one per ask:
- * approving the ask again after an undo keeps the same note).
+ * The note to forward as its own message, waiting for the student's tap (one per ask: approving the ask again after
+ * an undo keeps the same note). Two asks leave one: a LinkedIn ask Orbit sends itself goes alone, and an ask that
+ * first checks whether the introducer knows the person (core drafts/introAsk.ts) offers the note for after their yes.
  */
-async function queueNoteMessage(user: User, ask: OutboundMessage, note: string, now: Date): Promise<void> {
+export async function queueNoteMessage(
+  user: User,
+  ask: OutboundMessage,
+  note: string,
+  now: Date,
+): Promise<void> {
   const had = await db.outbound
     .where('personId')
     .equals(ask.personId)
@@ -1913,9 +1919,11 @@ async function queueNoteMessage(user: User, ask: OutboundMessage, note: string, 
     personId: ask.personId,
     chatId: ask.chatId,
     suggestionId: ask.suggestionId,
-    channel: 'linkedin',
+    // the same way the ask goes: a LinkedIn message, or an email in the ask's thread
+    channel: ask.channel,
     kind: 'forwardable_blurb',
     toLinkedinUrl: ask.toLinkedinUrl,
+    ...(ask.channel === 'gmail' ? { toEmail: ask.toEmail, subject: ask.subject } : {}),
     bodyDraft: note,
     status: 'draft',
     generatedBy: 'template',
@@ -3034,6 +3042,15 @@ export async function dismissSuggestion(userId: string, s: Suggestion, reason: s
     await transition(s.outboundMessageId, ['draft', 'failed', 'queued', 'handed_off'], {
       status: 'cancelled',
     });
+  // an intro ask that only offered its note keeps it as a draft of its own: it goes with the ask
+  if (s.kind === 'intro_request' && s.personId) {
+    const notes = await db.outbound
+      .where('personId')
+      .equals(s.personId)
+      .filter((o) => o.kind === 'forwardable_blurb' && o.suggestionId === s.id && o.status === 'draft')
+      .toArray();
+    for (const n of notes) await transition(n.id, ['draft'], { status: 'cancelled' });
+  }
   if (reason === 'already_did') await recordAlreadyDone(s);
 }
 
