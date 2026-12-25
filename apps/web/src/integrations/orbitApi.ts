@@ -595,9 +595,10 @@ export interface ApiRoutes {
   ];
   '/friends/groups/bounties': [SchoolGroupRequest, BountiesResponse];
   '/friends/groups/bounty': [
-    SchoolGroupRequest & { ask: string; company?: string; reward: number },
+    SchoolGroupRequest & { ask: string; company?: string; bio?: string; reward: number },
     BountyResponse,
   ];
+  '/friends/groups/bounty/bio': [SchoolGroupRequest & { id: string; bio: string }, BountyResponse];
   '/friends/groups/bounty/offer': [SchoolGroupRequest & { id: string; note?: string }, BountyResponse];
   '/friends/groups/bounty/pick': [SchoolGroupRequest & { id: string; helperUserId: string }, BountyResponse];
   '/friends/groups/bounty/done': [SchoolGroupRequest & { id: string }, BountyResponse];

@@ -560,6 +560,39 @@ describe('intro bounties', () => {
     expect(await elo(asker.userId)).toBe(1000);
   });
 
+  it('a bio goes with the bounty, and only the asker adds, changes or clears it while it is open', async () => {
+    const { call, asker, helper } = await trio();
+    type Out = Err & { bounty: Bounty & { bio?: string } };
+    const post = (bio?: unknown) =>
+      call<Out>('/friends/groups/bounty', asker.token, {
+        slug: 'stanford',
+        ask: 'Research Team',
+        reward: 5,
+        bio,
+      });
+    expect((await post('x'.repeat(301))).status).toBe(400);
+    expect((await post(7)).status).toBe(400);
+    expect((await post('  Junior in CS, looking at labs.  ')).body.bounty.bio).toBe(
+      'Junior in CS, looking at labs.',
+    );
+    const plain = await post();
+    expect(plain.body.bounty.bio).toBeUndefined();
+    const id = plain.body.bounty.id;
+    const write = (token: string, bio: unknown) =>
+      call<Out>('/friends/groups/bounty/bio', token, { slug: 'stanford', id, bio });
+    expect((await write(helper.token, 'not mine')).status).toBe(403);
+    expect((await write(asker.token, 'x'.repeat(301))).status).toBe(400);
+    expect((await write(asker.token, 'Added later')).body.bounty.bio).toBe('Added later');
+    // the rest of the group reads it
+    const list = await call<{ bounties: Out['bounty'][] }>('/friends/groups/bounties', helper.token, {
+      slug: 'stanford',
+    });
+    expect(list.body.bounties.find((x) => x.id === id)!.bio).toBe('Added later');
+    expect((await write(asker.token, '   ')).body.bounty.bio).toBeUndefined();
+    await call('/friends/groups/bounty/cancel', asker.token, { slug: 'stanford', id });
+    expect((await write(asker.token, 'Too late')).status).toBe(409);
+  });
+
   it('the update gives back ELO staked before on a bounty that still stands, once, and caps it at $50', async () => {
     const { call, asker } = await trio();
     const made = await call<{ bounty: Bounty }>('/friends/groups/bounty', asker.token, {

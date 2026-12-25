@@ -39,6 +39,8 @@ export const BOUNTIES_OPEN_MAX = 3;
 export const POSTS_PER_DAY = 20;
 export const POST_MAX = 1500;
 export const ASK_MAX = 200;
+/** The few words under a bounty: who is asking, and why. */
+export const BOUNTY_BIO_MAX = 300;
 
 /** The score at which a student reads as Trusted: it also earns the Connector medal. */
 export const ELO_TRUSTED = 1050;

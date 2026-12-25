@@ -293,6 +293,7 @@ export function handleCommunity(
       id: nid('bo'),
       ask: String(body.ask),
       ...(body.company ? { company: String(body.company) } : {}),
+      ...(body.bio ? { bio: String(body.bio) } : {}),
       reward,
       status: 'open' as const,
       author: ME,
@@ -315,7 +316,10 @@ export function handleCommunity(
     return ok({ bounty: b, standing: standing() });
   }
   if (!b.mine) return err(403, 'not_yours', 'Only the one who asked can do that.');
-  if (route === '/friends/groups/bounty/pick') {
+  if (route === '/friends/groups/bounty/bio') {
+    if (b.status !== 'open') return err(409, 'not_open', 'This bounty is no longer open.');
+    b.bio = String(body.bio ?? '').trim() || undefined;
+  } else if (route === '/friends/groups/bounty/pick') {
     const o = b.offers.find((x) => x.member.userId === body.helperUserId);
     if (!o) return err(409, 'no_offer', 'They have not offered to help.');
     b.status = 'claimed';

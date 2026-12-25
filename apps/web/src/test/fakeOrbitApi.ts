@@ -1072,6 +1072,7 @@ export function createFakeOrbitApi(
       case '/friends/groups/bounty/offer':
       case '/friends/groups/bounty/pick':
       case '/friends/groups/bounty/done':
+      case '/friends/groups/bounty/bio':
       case '/friends/groups/bounty/cancel': {
         const r = handleCommunity(state.community, route, body, {
           joined: (slug) => !!state.groups.find((g) => g.slug === slug)?.joined,

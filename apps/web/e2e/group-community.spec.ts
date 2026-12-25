@@ -273,6 +273,57 @@ test.describe('group community (fake orbit-api)', () => {
     expect(api.state.community.elo).toBe(1000);
   });
 
+  test('a bio: written when asking, or added, changed and cleared on a bounty already up', async ({
+    page,
+  }) => {
+    const { panel } = await open(page);
+    await panel.getByRole('tab', { name: 'Bounties' }).click();
+    await panel.getByTestId('bounty-new').click();
+    await panel.getByTestId('bounty-ask').fill('Research Team');
+    await shot(page, 'b1-composer');
+    await panel
+      .getByTestId('bounty-bio-new')
+      .fill('Junior in CS. I want to work on protein models this summer.');
+    await shot(page, 'b2-composer-filled');
+    await panel.getByTestId('bounty-post').click();
+    await expect(panel.getByTestId('bounty-bio')).toHaveText(
+      'Junior in CS. I want to work on protein models this summer.',
+    );
+    await shot(page, 'b3-with-bio');
+    // cleared, it asks for one again
+    await panel.getByTestId('bounty-bio-open').click();
+    await panel.getByTestId('bounty-bio-edit').fill('');
+    await panel.getByTestId('bounty-bio-save').click();
+    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    await expect(panel.getByTestId('bounty-bio-open')).toHaveText('Add a bio');
+    await shot(page, 'b4-no-bio');
+    // Escape drops the words and leaves the panel open
+    await panel.getByTestId('bounty-bio-open').click();
+    await shot(page, 'b5-adding');
+    await panel.getByTestId('bounty-bio-edit').fill('Not this');
+    await panel.getByTestId('bounty-bio-edit').press('Escape');
+    await expect(panel.getByTestId('bounty-bio-edit')).toHaveCount(0);
+    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    const long =
+      'Berkeley junior studying CS and biology. I spent last summer in a protein folding lab and want to see how research works at a company. Fifteen minutes with anyone on the team would help me decide between a PhD and industry.';
+    await panel.getByTestId('bounty-bio-open').click();
+    await panel.getByTestId('bounty-bio-edit').fill(long);
+    await shot(page, 'b6-writing');
+    const save = (await panel.getByTestId('bounty-bio-save').boundingBox())!;
+    const at = [save.x + save.width / 2, save.y + save.height / 2] as const;
+    await page.mouse.click(...at);
+    await expect(panel.getByTestId('bounty-bio')).toHaveText(long);
+    // a second press on the same spot opens the bio again, and never cancels the bounty
+    await page.mouse.click(...at);
+    await expect(panel.getByTestId('bounty-bio-edit')).toHaveValue(long);
+    await expect(panel.getByTestId('bounty-bio-save')).toBeDisabled();
+    await expect(panel.getByTestId('bounty')).toHaveAttribute('data-status', 'open');
+    await panel.getByTestId('bounty-bio-edit').press('Escape');
+    await expect(panel.getByTestId('bounty-bio')).toHaveText(long);
+    await expect(panel.getByTestId('bounty-bio-open')).toHaveText('Edit bio');
+    await shot(page, 'b7-long-bio');
+  });
+
   test('someone else’s bounty: I can help sends an offer once', async ({ page }) => {
     const { api, panel } = await open(page, (a) => {
       a.state.community.bounties.push({
@@ -280,6 +331,7 @@ test.describe('group community (fake orbit-api)', () => {
         id: 'bo_seed',
         ask: 'An intro to a PM at Figma',
         company: 'Figma',
+        bio: 'Senior in design. I am choosing between two PM offers and would love a frank view.',
         reward: 40,
         status: 'open',
         author: member('u_priya', 'Priya Raman', 1030),
@@ -293,6 +345,8 @@ test.describe('group community (fake orbit-api)', () => {
     });
     await panel.getByRole('tab', { name: 'Bounties' }).click();
     await expect(panel.getByTestId('bounty-text')).toHaveText('An intro to a PM at Figma');
+    await expect(panel.getByTestId('bounty-bio')).toContainText('Senior in design.');
+    await expect(panel.getByTestId('bounty-bio-open')).toHaveCount(0);
     await shot(page, 'c7-bounty-other');
     await panel.getByTestId('bounty-help').click();
     await shot(page, 'c8-bounty-help');
