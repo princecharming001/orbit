@@ -22,7 +22,7 @@ import { Queue } from '../components/Queue';
 import { LinePill } from '../components/RepliesChecked';
 import { SentChats } from '../components/SentChats';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
-import { type RowPick, useDraftPicks } from '../components/useDraftPicks';
+import { type RowPick, useDraftPicks, useGoing } from '../components/useDraftPicks';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { warmUpStatusLine } from '../components/WarmUpTimeline';
 import { openWeekReview } from '../components/weekReviewAsk';
@@ -242,7 +242,12 @@ export function InboxPage() {
   }, [userId]);
   // A draft already opened in the mail app or LinkedIn is under "Opened, not marked sent", not under To send as well.
   const latest = newestCardsBrief(briefs ?? []);
-  const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
+  // one that was just sent with others is not a draft any more, though its turn may be a few seconds off
+  const going = useGoing();
+  const stays = (id?: string) => !id || !going.has(id);
+  const lists = draftLists(suggestions, outbound, latest, now, byId);
+  const forToday = lists.forToday.filter((s) => stays(s.outboundMessageId));
+  const later = lists.later.filter((s) => stays(s.outboundMessageId));
   const pending = [...forToday, ...later];
   // what waits on the student, counted the way the badge and the morning brief count it (engine/waiting.ts): the drafts
   // of a Send to many batch are not among the drafts the student started, they wait in their batch
@@ -251,7 +256,7 @@ export function InboxPage() {
     [userId],
   );
   const waiting = waitingFrom({ suggestions, outbound, latest, batches: batchesQ ?? [], people: byId, now });
-  const started = waiting.started;
+  const started = waiting.started.filter((o) => stays(o.id));
   // the cards that are not a message to send (prep, a warm-up step, a question to answer), the brief's first
   const live = suggestions.filter(
     (s) =>
@@ -321,7 +326,9 @@ export function InboxPage() {
     .filter((o) => IN_FLIGHT.includes(o.status) && !(o.autopilot && o.status === 'queued'))
     .sort((a, b) => (b.queuedAt ?? b.createdAt).localeCompare(a.queuedAt ?? a.createdAt));
   // a message opened in the mail app or LinkedIn stays with the other drafts, still sendable, until "I sent it"
-  const handedOff = outbox.filter((o) => o.status === 'handed_off' && !byId.get(o.personId)?.hiddenAt);
+  const handedOff = outbox.filter(
+    (o) => o.status === 'handed_off' && stays(o.id) && !byId.get(o.personId)?.hiddenAt,
+  );
   const notSent = outbox.filter((o) => o.status !== 'handed_off');
   // the messages under To send that belong to no card: what waits for "I sent it" first, then what the student started.
   // Each is in exactly one of the two (a draft is not handed off), and neither has a card listed with it.

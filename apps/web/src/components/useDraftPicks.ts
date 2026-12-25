@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 /** What a row needs to be picked and starred. */
 export interface RowPick {
@@ -23,6 +23,26 @@ export interface DraftPicks {
   set: (ids: string[], on: boolean) => void;
   has: (id: string) => boolean;
 }
+
+/**
+ * Messages just sent together: they leave the list on the press, while the real sends finish one after the other
+ * behind it. Kept outside the page, so leaving Drafts and coming back does not show them as drafts meanwhile.
+ */
+let going: ReadonlySet<string> = new Set();
+const heard = new Set<() => void>();
+export function setGoing(ids: string[], on: boolean): void {
+  const next = new Set(going);
+  for (const id of ids)
+    if (on) next.add(id);
+    else next.delete(id);
+  going = next;
+  for (const tell of heard) tell();
+}
+const listen = (tell: () => void) => {
+  heard.add(tell);
+  return () => void heard.delete(tell);
+};
+export const useGoing = (): ReadonlySet<string> => useSyncExternalStore(listen, () => going);
 
 /**
  * The rows picked in Drafts. `order` is every row that can be picked, as listed: one that leaves the page (sent,
