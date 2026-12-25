@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from 'react';
 import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { CLOSENESS_WORDS, markSharedPrivate, previewShares } from '../../engine/friends';
+import { keepAnswer, lastAnswer } from '../../lib/lastAnswer';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Avatar, Button, Chip, Input, LinkedInMark } from '../../ui';
 import { Bars } from '../../ui/table';
 import { ANY_CLOSENESS, type Closeness, ClosenessRange, isNarrowed, rangeText } from './ClosenessRange';
@@ -145,25 +147,43 @@ export function SharePreview({
   );
 }
 
+/** What the panel shows: a page of the people, how many match, where the next page starts, and how many in all. */
+type Seen = {
+  mode: FriendShareMode;
+  shares: FriendPreviewShare[];
+  total: number;
+  next: string | null;
+  all: number;
+};
+
+/** The list without one person, who was just hidden from friends. */
+const without = (cur: Seen, personId: string): Seen => ({
+  ...cur,
+  shares: cur.shares.filter((x) => x.personId !== personId),
+  total: Math.max(0, cur.total - 1),
+  all: Math.max(0, cur.all - 1),
+});
+
 /**
  * The preview for one friend, read from the server a page at a time: what the student shares with that friend alone
  * (their own setting for that friendship).
  */
 export function FriendSharePreview({ user, friend }: { user: User; friend: Friend }) {
-  const [state, setState] = useState<{
-    mode: FriendShareMode;
-    shares: FriendPreviewShare[];
-    total: number;
-    next: string | null;
-  }>();
-  // everyone the friend sees, whatever the search: the number the search box says
-  const [all, setAll] = useState(0);
-  const [failed, setFailed] = useState<string>();
-  const [more, setMore] = useState(false);
   // what is typed, and what the server was last asked for (a moment after the last key)
   const [typed, setTyped] = useState('');
   const [range, setRange] = useState<Closeness>(ANY_CLOSENESS);
   const [asked, setAsked] = useState<{ q: string; range: Closeness }>({ q: '', range: ANY_CLOSENESS });
+  // The panel opens with what it showed last time (the student's own people, as this friend sees them) and reads it
+  // again behind. Only the whole list is kept: an answer to typed words or a narrowed range is not. `all` is everyone
+  // the friend sees, whatever the search: the number the search box says.
+  const mine = `${user.id}:${friend.friendshipId}`;
+  const whole = !asked.q && !isNarrowed(asked.range);
+  const wholeKey = `friends:sees:${mine}`;
+  const [kept, setKept, fresh] = useLastAnswer<Seen>(whole ? wholeKey : undefined, { within: mine });
+  const state = kept;
+  const all = kept?.all ?? 0;
+  const [failed, setFailed] = useState<string>();
+  const [more, setMore] = useState(false);
   const ask = useRef(0);
   // the people kept out of what friends see: read once when the panel opens, then kept in step with Hide and Show
   const [hidden, setHidden] = useState<{ id: string; name: string }[]>([]);
@@ -189,13 +209,13 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
       // only the answer to the latest question lands: an earlier one that comes back late is dropped
       if (!live || n !== ask.current) return;
       if (!r.ok) return setFailed(r.message);
-      setState({
+      setKept({
         mode: r.value.mode,
         shares: r.value.shares,
         total: r.value.total,
         next: r.value.nextCursor ?? null,
+        all: whole ? r.value.total : all,
       });
-      if (!asked.q && !isNarrowed(asked.range)) setAll(r.value.total);
     });
     return () => {
       live = false;
@@ -205,8 +225,8 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
     let live = true;
     setTyped('');
     setRange(ANY_CLOSENESS);
-    setAsked({ q: '', range: ANY_CLOSENESS });
-    setState(undefined);
+    // the same empty question is not a new one: the list is not asked for a second time as the panel opens
+    setAsked((cur) => (!cur.q && !isNarrowed(cur.range) ? cur : { q: '', range: ANY_CLOSENESS }));
     void allPeople(user.id)
       .then((all) => all.filter((p) => !!p.private))
       .then((rows) => {
@@ -230,7 +250,8 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
       </p>
     );
   const loadMore = async () => {
-    if (!state.next || more) return;
+    // the next page is asked for from the server's own answer, never from the one kept from last time
+    if (!state.next || more || !fresh) return;
     setMore(true);
     const n = ask.current;
     const r = await previewShares(user, friend.friendshipId, {
@@ -241,7 +262,7 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
     setMore(false);
     if (n !== ask.current) return;
     if (!r.ok) return setFailed(r.message);
-    setState((cur) =>
+    setKept((cur) =>
       cur
         ? {
             ...cur,
@@ -257,16 +278,10 @@ export function FriendSharePreview({ user, friend }: { user: User; friend: Frien
   const hide = async (s: FriendShare) => {
     // the row goes at once; the server drops it from every friend's view when the change lands
     if (!(await markSharedPrivate(user, s.personId, true))) return setFailed(NOT_HERE);
-    setState((cur) =>
-      cur
-        ? {
-            ...cur,
-            shares: cur.shares.filter((x) => x.personId !== s.personId),
-            total: Math.max(0, cur.total - 1),
-          }
-        : cur,
-    );
-    setAll((n) => Math.max(0, n - 1));
+    setKept((cur) => cur && without(cur, s.personId));
+    // hidden from inside a search: the whole list kept for when the search is cleared loses them too
+    const last = whole ? undefined : lastAnswer<Seen>(wholeKey);
+    if (last) keepAnswer(wholeKey, without(last, s.personId));
     setHidden((h) => [...h.filter((x) => x.id !== s.personId), { id: s.personId, name: s.displayName }]);
   };
   const show = async (id: string) => {

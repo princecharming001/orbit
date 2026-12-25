@@ -41,6 +41,7 @@ import {
   seenCounts,
   startThread,
 } from '../../engine/community';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Avatar, Button, cx, Input, Skeleton, Textarea, useToast } from '../../ui';
 import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 import { SegmentedControl } from '../../ui/SegmentedControl';
@@ -81,7 +82,9 @@ const SORTS: { value: ForumSort; label: string; title: string }[] = [
 export function ForumTab({ user, group }: { user: User; group: SchoolGroup }) {
   const [open, setOpen] = useState<string>();
   const [sort, setSort] = useState<ForumSort>('hot');
-  const [threads, setThreads] = useState<ForumThread[]>();
+  // the threads as this sort last showed them, here at once; another sort keeps the rows on screen until its own land
+  const mine = `${user.id}:${group.slug}`;
+  const [threads, setThreads] = useLastAnswer<ForumThread[]>(`forum:${mine}:${sort}`, { within: mine });
   const [failed, setFailed] = useState<string>();
   const [query, setQuery] = useState('');
   const [seen, setSeen] = useState<Record<string, number>>({});
@@ -98,7 +101,8 @@ export function ForumTab({ user, group }: { user: User; group: SchoolGroup }) {
   useEffect(load, [group.slug, open, sort]);
 
   if (open) return <ThreadView user={user} group={group} id={open} onBack={() => setOpen(undefined)} />;
-  if (failed) return <Problem text={`The forum could not be read just now. ${failed}`} />;
+  // a forum that could not be read leaves the threads from last time standing
+  if (failed && !threads) return <Problem text={`The forum could not be read just now. ${failed}`} />;
   const q = query.trim().toLowerCase();
   const shown = (threads ?? []).filter(
     (t) =>
@@ -448,8 +452,20 @@ function ThreadView({
   onBack: () => void;
 }) {
   const toast = useToast();
-  const [thread, setThread] = useState<ForumThread>();
-  const [posts, setPosts] = useState<ForumPost[]>();
+  // the thread as it was last open in this visit, here at once and read again behind
+  const [kept, setKept, , forget] = useLastAnswer<{ thread: ForumThread; posts: ForumPost[] }>(
+    `forum:thread:${user.id}:${group.slug}:${id}`,
+    { visitOnly: true },
+  );
+  const thread = kept?.thread;
+  const posts = kept?.posts;
+  const setPosts = (next: (all: ForumPost[] | undefined) => ForumPost[] | undefined) =>
+    setKept((k) => {
+      const posts = k && next(k.posts);
+      return k && posts ? { ...k, posts } : k;
+    });
+  const setThread = (next: (t: ForumThread) => ForumThread) =>
+    setKept((k) => k && { ...k, thread: next(k.thread) });
   const [failed, setFailed] = useState<string>();
   const [replySort, setReplySort] = useState<ReplySort>('top');
   const [text, setText] = useState('');
@@ -461,10 +477,13 @@ function ThreadView({
   useEffect(() => {
     void readThread(user, group.slug, id).then((r) => {
       if (r.ok) {
-        setThread(r.value.thread);
-        setPosts(r.value.posts);
+        setKept({ thread: r.value.thread, posts: r.value.posts });
         void markSeen(user.id, id, r.value.thread.posts);
-      } else setFailed(r.message);
+      } else {
+        // a thread the server no longer shows is not shown from memory the next time either
+        forget();
+        setFailed(r.message);
+      }
     });
   }, [group.slug, id]);
   const ordered = useMemo(() => (posts ? orderPosts(posts, replySort) : []), [posts, replySort]);
@@ -480,7 +499,7 @@ function ThreadView({
       return false;
     }
     setPosts((p) => [...(p ?? []), r.value]);
-    setThread((t) => t && { ...t, posts: t.posts + 1 });
+    setThread((t) => ({ ...t, posts: t.posts + 1 }));
     void markSeen(user.id, id, (thread?.posts ?? 0) + 1);
     return true;
   };
@@ -514,7 +533,7 @@ function ThreadView({
     setPosts((all) =>
       answered ? all?.map((x) => (x.id === p.id ? r.value.post : x)) : all?.filter((x) => x.id !== p.id),
     );
-    setThread((t) => t && { ...t, posts: Math.max(0, t.posts - 1) });
+    setThread((t) => ({ ...t, posts: Math.max(0, t.posts - 1) }));
     toast.push({ text: 'Post deleted', tone: 'good' });
   };
   const report = async (p: ForumPost) => {

@@ -28,6 +28,19 @@ export function keepAnswer<T>(key: string, value: T): void {
   void db.kv.put({ key: rowKey(key), value }).catch(() => undefined);
 }
 
+/**
+ * Keep an answer for this visit only: never written to the browser's database. For what belongs to someone else and
+ * can be taken back (the people a friend shares, the members of a group), so it is gone with the tab.
+ */
+export function keepForVisit<T>(key: string, value: T): void {
+  memory.set(key, value);
+}
+
+/** Drop an answer kept for this visit: the server said it is no longer there to see. */
+export function forgetForVisit(key: string): void {
+  memory.delete(key);
+}
+
 /** Test hook. */
 export function resetLastAnswersForTests(): void {
   memory.clear();

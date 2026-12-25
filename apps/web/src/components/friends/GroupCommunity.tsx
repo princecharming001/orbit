@@ -16,6 +16,7 @@ import { Check, Plus } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { companiesWritten, companyNamed } from '../../data/companies';
 import { type BountyMove, moveBounty, readBounties } from '../../engine/community';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Avatar, Button, cx, Input, relDate, Skeleton, Textarea, useToast } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
 import { CompanyField } from './CompanyField';
@@ -57,7 +58,8 @@ export const Problem = ({ text }: { text: string }) => (
 
 export function BountiesTab({ user, group }: { user: User; group: SchoolGroup }) {
   const toast = useToast();
-  const [list, setList] = useState<Bounty[]>();
+  // the bounties as last shown, here at once; each press is still the server's to allow
+  const [list, setList] = useLastAnswer<Bounty[]>(`bounties:${user.id}:${group.slug}`);
   const [failed, setFailed] = useState<string>();
   const [composing, setComposing] = useState(false);
   const [offering, setOffering] = useState<string>();
@@ -75,7 +77,8 @@ export function BountiesTab({ user, group }: { user: User; group: SchoolGroup })
     setOffering(undefined);
     if (said) toast.push({ text: said, tone: 'good' });
   };
-  if (failed) return <Problem text={`The bounties could not be read just now. ${failed}`} />;
+  // bounties that could not be read leave the ones from last time standing
+  if (failed && !list) return <Problem text={`The bounties could not be read just now. ${failed}`} />;
   return (
     <div data-testid="bounties">
       <div className="mb-4 flex items-center gap-3" data-testid="bounty-head">

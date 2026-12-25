@@ -21,6 +21,7 @@ import {
   refreshOwner,
   subscribeSession,
 } from '../../integrations/orbitApi';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Button, Modal, Switch, useToast } from '../../ui';
 import { SpeedRows } from './Speed';
 
@@ -85,14 +86,21 @@ const FEATURE_NAMES: Record<string, { name: string; line: string; icon?: 'commen
  */
 function FeatureRows() {
   const toast = useToast();
-  const [rows, setRows] = useState<{ feature: string; offered: boolean }[] | null>();
+  // The switches as they stood the last time this page was open in this visit, there at once and read again behind.
+  // A press says "on" or "off" outright, never "the other one", so a switch drawn a moment out of date cannot be
+  // flipped the wrong way. The stop buttons below are not kept at all: what they say must be the server's.
+  const [kept, setRows, , forget] = useLastAnswer<{ feature: string; offered: boolean }[]>(
+    `launch:features:${accountUser()?.id ?? ''}`,
+    { visitOnly: true },
+  );
+  const rows = kept;
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const load = useCallback(async () => {
     const r = await callApi('/admin/features', {});
     if (r.ok) setRows(r.value.features.filter((f) => FEATURE_NAMES[f.feature]));
-    else setRows(null);
-  }, []);
+    else forget();
+  }, [setRows, forget]);
   useEffect(() => {
     void load();
   }, [load]);

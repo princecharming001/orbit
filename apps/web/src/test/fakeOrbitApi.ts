@@ -395,6 +395,8 @@ export interface FakeState {
   comments: FakeComments;
   /** the owner's stop buttons (GET /admin/switches, PUT /admin/switches/:name): the ones turned off, and what waits */
   stops: { off: string[]; held: Record<string, number> };
+  /** the owner's cost digest rows (POST /admin/costs); anyone else is told there is no such route */
+  costs: { at: string; details: Record<string, unknown> }[];
   /**
    * Zoom and Google Meet. `zoom.configured` false: the owner has not stored Zoom's keys (status says so, the rest is
    * 503). `notes`: what /zoom/notes and /meet/notes find, by the browser's event id; the rest are none.
@@ -647,6 +649,7 @@ export function createFakeOrbitApi(
     roleCalls: [],
     comments: createFakeComments(),
     stops: { off: [], held: {} },
+    costs: [],
     callApps: {
       zoom: { configured: true, status: 'not_connected', notes: {}, meetings: [] },
       meet: { configured: true, status: 'not_connected', granted: false, notes: {} },
@@ -906,6 +909,9 @@ export function createFakeOrbitApi(
         : state.features.filter((f) => f !== name);
       return json(200, { ok: true });
     }
+    // the owner's cost digest; the route is not there for anyone else
+    if (route === '/admin/costs')
+      return state.isOwner ? json(200, { rows: state.costs }) : error(404, 'not_found', 'no such route');
     // the owner's stop buttons; anyone else is refused
     const adminSwitch = route.match(/^\/admin\/switches\/([^/]+)$/);
     if (route === '/admin/switches' || adminSwitch) {
