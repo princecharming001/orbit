@@ -233,10 +233,14 @@ describe('logo queue', () => {
     expect(calls[0]!.names[0]).toBe('Stripe');
     expect(calls[0]!.names).toContain('Stanford University');
     expect((await db.organizations.get(stripe.id))!.logoUrl).toBe(kept('stripe'));
-    // within the next few hours: nothing is asked again; after, everything not settled exactly (a name search's
-    // answer can still be overruled by a position, or found to be shared by several companies)
+    // within the day: nothing is asked again (the server's own pass fills the shared list once a day); after,
+    // everything not settled exactly (a name search's answer can still be overruled by a position, or found to be
+    // shared by several companies)
     await pullKnownLogos(user, { now: later(60_000), source });
     expect(calls).toHaveLength(1);
+    await pullKnownLogos(user, { now: later(12 * 3_600_000), source });
+    expect(calls).toHaveLength(1);
+    expect(LOGO_PULL_EVERY_MS).toBe(24 * 3_600_000);
     await pullKnownLogos(user, { now: later(LOGO_PULL_EVERY_MS + 1), source });
     expect([...calls[1]!.names].sort()).toEqual(['Initech', 'Nozomio', 'Stanford University', 'Stripe']);
     // settled exactly with Orbit's own copy of its logo: not asked again
