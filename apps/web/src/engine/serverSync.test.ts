@@ -303,6 +303,15 @@ describe('the loop (plan 35 B3)', () => {
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(3));
   });
 
+  it('by the counts of a server that sends no marks, every opening pulls: counts can stay the same through an edit', async () => {
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await vi.waitFor(async () => expect(await db.kv.get('serverSync.pulled')).toBeTruthy());
+    stop();
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(2));
+  });
+
   it('a pull the server wants repeated is not written down as done until the repeat is', async () => {
     api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
     const real = api.fetch;

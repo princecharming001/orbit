@@ -1728,11 +1728,13 @@ function setStatus(s: SyncStatus | undefined, from: 'server' | 'tab' = 'server')
  */
 const PULLED_KEY = 'serverSync.pulled';
 
-async function pulledFor(userId: string): Promise<string | undefined> {
+async function pulledFor(userId: string, key: string): Promise<boolean> {
+  // only the server's own mark says "nothing changed": the counts an older server sends can stay the same through
+  // an edit, so by them every opening pulls, as before
+  if (!key.startsWith('m:')) return false;
   const [kept, cursor, owner] = await db.kv.bulkGet([PULLED_KEY, CURSOR_KEY, CURSOR_OWNER_KEY]);
   const v = kept?.value as { key?: string; cursor?: string } | undefined;
-  if (!v?.key || !cursor?.value || owner?.value !== userId || v.cursor !== cursor.value) return undefined;
-  return v.key;
+  return !!cursor?.value && owner?.value === userId && v?.cursor === cursor.value && v?.key === key;
 }
 
 async function keepPulled(key: string): Promise<void> {
@@ -2084,7 +2086,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
         if (key !== lastKey) {
           lastKey = key;
           // already pulled to its end for this key (before a reload, or by another tab): nothing to ask for
-          if ((await pulledFor(o.user.id).catch(() => undefined)) !== key) await pull(key);
+          if (!(await pulledFor(o.user.id, key).catch(() => false))) await pull(key);
           else if (!retriedStuck && !stopped) {
             // what the first pull of a visit does besides pulling: this build's one try at what is stuck
             retriedStuck = true;
