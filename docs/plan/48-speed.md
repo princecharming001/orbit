@@ -54,7 +54,9 @@ outbox is pushed by one tab at a time under a lock of its own. New background wo
 
 1. `index.html` asks for the main script, the style sheet and the text font, and opens the connection to Orbit's server.
 2. `src/main.tsx` reads who is signed in and their own rows from this browser, and downloads the app's shell beside it.
-   The first thing drawn is the app. No server is waited for.
+   The first thing drawn is the app. No server is waited for. The shell's download starts in `src/openFirst.ts`, the
+   first lines to run, for a browser that opened the app last time: before the rest of the start-up code is run, not
+   after it.
 3. The page shows. Everything else follows through `afterOpen`: the chat's tools, the day's upkeep, the search, the
    watchers, the repairs, then the code of the other pages. Pointing at a link downloads its page at once.
 
@@ -75,8 +77,9 @@ minutes, and never while something is typed or an answer is being worked out (`s
   size and with 5,000 people, on a processor slowed four times, prints a table and writes `test-results/speed-*.json`. CI
   runs it in the `perf` job, reports it, and keeps the numbers for 30 days. The limits are one table at the top of the
   spec. `SPEED_REPORT=1` prints without holding to them.
-- **The size check**: `node apps/web/scripts/bundle-size.mjs` after a build. CI fails when the first opening or any single
-  file grows past its limit. Raise a limit only on purpose, and say why in the commit.
+- **The size check**: `node apps/web/scripts/bundle-size.mjs` after a build. CI fails when the front door, the landing
+  page, the first opening or any single file grows past its limit, or when the landing page would download the
+  signed-in app. Raise a limit only on purpose, and say why in the commit.
 
 ## What was measured
 
@@ -151,3 +154,43 @@ the database the map was waiting for; it now goes on behind them (`engine/breath
 follows a Suspense placeholder until 300 ms after the placeholder was drawn, so the first page of every opening sat
 ready and unseen: the app's pages now come through `lib/soon.tsx` and show the moment their code is here. Use `soon`,
 not `lazy`, for a page or a part of the shell.
+
+## The second round: opening, and People
+
+What the first round left: "opening Orbit takes as long as before" and "People still freezes". Measured the same way as
+the walk (5,000 people, processor slowed 4x), the old build and the new one taking turns on one machine that other work
+kept busy, so read the ranges as a size. Lowest to highest of eight runs each, the middle value in brackets:
+
+| | Before | After |
+| --- | --- | --- |
+| Opening, signed in: the address to a usable screen | 1,152 to 2,968 ms (1,762) | 829 to 1,848 ms (995) |
+| Opening: the longest single freeze | 337 to 1,506 ms (554) | 134 to 268 ms (220) |
+| People, first visit: the longest freeze | 237 to 541 ms (319) | 166 to 397 ms (329) |
+| People, first visit: all the time it could not answer | 363 to 1,224 ms (701) | 142 to 678 ms (363) |
+| People, again: the longest freeze | 159 to 465 ms (272) | 143 to 208 ms (191) |
+
+Where the time went, and what changed:
+
+- **The database's tables were worked out 54 times over on every opening.** Dexie works every version's tables out
+  again each time a version is declared, and Orbit declares 27. `new OrbitDB()` took 60 to 100 ms on this machine, 190
+  to 255 ms slowed 4x: it was the first freeze of every opening, the landing page's too. They are now worked out once,
+  after the last version (`db/schema.ts`, `declareOnce`): 7 to 17 ms, 26 to 87 ms slowed. `schema.test.ts` holds what
+  Dexie ends up with to what it works out by itself, version by version.
+- **The app's files were asked for after the start-up code had run, not beside it** (`openFirst.ts`, above).
+- **People asked for the school list on every visit** (860 kB, 195 kB as sent, on the first; then the whole page drawn a
+  second time on each). Only the "Your school" filter reads it, and only that asks now. The list is also taken in in
+  short stretches (`data/schoolMatch.ts`), because the repairs ask for it on every opening of a real account.
+- **People worked everything out twice**: once when the people came from memory, again a moment later when the chats
+  were read. Nothing is counted until both are here. The filter's numbers are counted in one pass, and the list is only
+  put in order when the list is the view.
+
+Not better: the first visit to People still has one freeze of 0.15 to 0.4 s slowed 4x. It is the page drawn once, with
+every person gone through for the filter's numbers and for who was talked to, and the board's cards. Next would be to
+count behind the drawn page, in stretches.
+
+The first downloads did not change in size (the landing page 219 kB as sent, the signed-in opening 523 kB). What is
+still in the signed-in opening and not run by the chat's first screen: the tables that names and companies are matched
+with (`companyBank` 74 kB as sent: transliteration, nicknames, given names, known companies) and the list of web
+endings (`tldts`, 47 kB). They come in through `engine/people.ts`, `db/repo.ts` and the sync, which the shell imports
+whole; taking them out means loading those on demand.
+

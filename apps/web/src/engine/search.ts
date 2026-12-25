@@ -233,25 +233,39 @@ export function filterCounts<P extends Person>(
     notTalked?: Set<string>;
   },
 ): Record<PeopleFilter, number> {
-  // counted, not listed: putting everyone in order eight times to read how many there are held the page up
-  const n = (filter: PeopleFilter) => {
-    let count = 0;
-    for (const p of filter === 'hidden' ? everyone : known) if (inFilter(p, filter, opts)) count++;
-    return count;
+  // counted, not listed, and in one go through the people: going through everyone once for each choice held the page
+  // up on every visit
+  const out: Record<PeopleFilter, number> = {
+    all: 0,
+    alumni: 0,
+    strong: 0,
+    chats: 0,
+    targets: 0,
+    recruiters: 0,
+    quiet: 0,
+    talked: 0,
+    not_talked: 0,
+    hidden: 0,
   };
-  return {
-    all: n('all'),
-    alumni: n('alumni'),
-    strong: n('strong'),
-    chats: n('chats'),
-    targets: n('targets'),
-    recruiters: n('recruiters'),
-    quiet: n('quiet'),
-    talked: n('talked'),
-    not_talked: n('not_talked'),
-    hidden: n('hidden'),
-  };
+  for (const p of known) {
+    if (!listable(p)) continue;
+    out.all++;
+    for (const filter of COUNTED) if (fits(p, filter, opts)) out[filter]++;
+  }
+  for (const p of everyone) if (p.hiddenAt) out.hidden++;
+  return out;
 }
+/** Every choice that narrows the people the student knows ("Everyone" holds them all, "Hidden" reads another pool). */
+const COUNTED: PeopleFilter[] = [
+  'alumni',
+  'strong',
+  'chats',
+  'targets',
+  'recruiters',
+  'quiet',
+  'talked',
+  'not_talked',
+];
 
 /** Whether one filter of the People page keeps this person. */
 function inFilter(
@@ -266,7 +280,24 @@ function inFilter(
   },
 ): boolean {
   if (filter === 'hidden') return !!p.hiddenAt;
-  if (!p.isHuman || p.hiddenAt) return false;
+  return listable(p) && fits(p, filter, opts);
+}
+
+/** A person any choice but "Hidden" may hold. */
+const listable = (p: Person): boolean => p.isHuman && !p.hiddenAt;
+
+/** Whether a choice that narrows the list keeps this person, who is `listable`. */
+function fits(
+  p: Person,
+  filter: PeopleFilter,
+  opts: {
+    activeChat: Set<string>;
+    targetNames: Set<string>;
+    quiet?: Set<string>;
+    talked?: Set<string>;
+    notTalked?: Set<string>;
+  },
+): boolean {
   switch (filter) {
     case 'alumni':
       return !!p.isAlumni;

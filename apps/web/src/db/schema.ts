@@ -715,6 +715,12 @@ export class OrbitDB extends Dexie {
       noteChangedElsewhere(ev.newVersion ? 'updated' : 'cleared');
       return false;
     });
+    // Dexie works out every version's tables again each time a version is declared: with 27 versions that was 54 passes
+    // over the whole schema and a new set of table objects each time, 60 to 100 ms of every opening (0.2 s and more on
+    // a slow laptop) before anything else could start. While the versions are declared the working out is switched
+    // off (`_parseStoresSpec` is the part of a version Dexie lets an add-on replace); `declared()` below then does it
+    // once for all of them. What Dexie ends up holding is the same (schema.test.ts compares the two).
+    const declared = this.declareOnce();
     this.version(1).stores({
       users: 'id, email',
       settings: 'userId',
@@ -947,6 +953,7 @@ export class OrbitDB extends Dexie {
       chats: 'id, userId, [userId+stage], personId, stage, threadId',
       events: 'id, userId, [userId+startAt], externalEventId, startAt, chatId, *attendeePersonIds',
     });
+    declared();
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field
     // that is there with a bad value is mended: a field the row simply does not have is left alone, so reading
@@ -960,6 +967,25 @@ export class OrbitDB extends Dexie {
       return p;
     });
   }
+
+  /**
+   * Switches off Dexie's working out of the tables until the returned function is called, which does it once, for
+   * every version declared in between. `SLOW_SCHEMA` (a test's) leaves Dexie as it is, to compare the two.
+   */
+  private declareOnce(): () => void {
+    if (OrbitDB.SLOW_SCHEMA) return () => undefined;
+    const version = this.Version.prototype;
+    const parse = version._parseStoresSpec;
+    version._parseStoresSpec = () => undefined;
+    return () => {
+      version._parseStoresSpec = parse;
+      // any version's `stores` works every version out again, with what each one declared
+      this.version(this.verno).stores({});
+    };
+  }
+
+  /** Tests only: declare the versions the way Dexie does by itself. */
+  static SLOW_SCHEMA = false;
 }
 
 export const db = new OrbitDB();
