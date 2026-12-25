@@ -80,3 +80,67 @@ describe('the browser database upgrade to version 27 (indexes for the reads ever
     db.close();
   });
 });
+
+describe('declaring the versions once (opening Orbit)', () => {
+  type Inside = {
+    _versions: { _cfg: { version: number; dbschema: unknown; contentUpgrade: unknown } }[];
+    _dbSchema: unknown;
+    _storeNames: string[];
+  };
+  const shape = (db: OrbitDB) => {
+    const d = db as unknown as Inside;
+    return JSON.parse(
+      JSON.stringify({
+        versions: d._versions.map((v) => ({
+          version: v._cfg.version,
+          schema: v._cfg.dbschema,
+          upgrades: !!v._cfg.contentUpgrade,
+        })),
+        schema: d._dbSchema,
+        stores: d._storeNames,
+        tables: db.tables.map((t) => [t.name, t.schema]),
+        verno: db.verno,
+      }),
+    );
+  };
+
+  it('leaves Dexie holding what it works out by itself, for every version', () => {
+    OrbitDB.SLOW_SCHEMA = true;
+    let slow: OrbitDB;
+    try {
+      slow = new OrbitDB(NAME);
+    } finally {
+      OrbitDB.SLOW_SCHEMA = false;
+    }
+    const fast = new OrbitDB(NAME);
+    const want = shape(slow);
+    expect(want.versions.length).toBeGreaterThan(20);
+    // every version knows its tables: an upgrade from an old browser reads them
+    for (const v of want.versions) expect(Object.keys(v.schema).length).toBeGreaterThan(0);
+    expect(shape(fast)).toEqual(want);
+    expect(fast.people.schema.indexes.map((i) => i.name)).toEqual(
+      slow.people.schema.indexes.map((i) => i.name),
+    );
+  });
+
+  it('works the tables out once for each version, not once more for every version declared', () => {
+    let passes = 0;
+    class Counted extends OrbitDB {
+      constructor() {
+        super(NAME);
+      }
+    }
+    // counted on a database of its own: the constructor has run, so declare one more version and see what it costs
+    const db = new Counted();
+    const version = db.Version.prototype;
+    const parse = version._parseStoresSpec;
+    version._parseStoresSpec = function (...args: Parameters<typeof parse>) {
+      passes++;
+      return parse.apply(this, args);
+    };
+    const versions = (db as unknown as Inside)._versions.length;
+    db.version(db.verno).stores({});
+    // one pass for each version is what the constructor now pays in all (it paid this for every version declared)
+    expect(passes).toBe(versions);
+  });
+});
