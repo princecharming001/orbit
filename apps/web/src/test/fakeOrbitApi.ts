@@ -357,6 +357,10 @@ export interface FakeState {
   ownShares: FriendPreviewShare[];
   /** intros asked of friends and asked by them, both directions */
   friendAsks: FriendIntroAsk[];
+  /** the friends (by user id) the student is connected to on LinkedIn: an ask goes to them there too */
+  linkedinFriends: string[];
+  /** the asks that went out on LinkedIn, in order: the friend's user id and the ask's id */
+  linkedinAsks: { friendUserId: string; askId: string }[];
   /** what /voice answers; relearnRequests counts /voice/relearn calls */
   voice: {
     cardProse: string[];
@@ -638,6 +642,8 @@ export function createFakeOrbitApi(
     friendCompanyDomains: [],
     ownShares: [],
     friendAsks: [],
+    linkedinFriends: [],
+    linkedinAsks: [],
     voice: { cardProse: [], notes: [], soundsLikeYou: null, relearnedAt: null, relearnRequests: 0 },
     chatFeedback: new Map(),
     sources: { offered: [], states: {} },
@@ -842,7 +848,31 @@ export function createFakeOrbitApi(
         shares: all.slice(offset, offset + 50).map(publicShare),
         total: all.length,
         nextCursor: offset + 50 < all.length ? `c${offset + 50}` : null,
+        // the first page of everyone says where an ask of them would go, like the server
+        ...(!company && !q && !personId && !offset
+          ? state.linkedinFriends.includes(f.userId)
+            ? { linkedin: true }
+            : { linkedin: false, notOnLinkedin: 'not_a_connection' }
+          : {}),
       });
+    }
+    // an ask that waits in Orbit alone, sent to the friend on LinkedIn
+    const askSend = route.match(/^\/friends\/asks\/([^/]+)\/send$/);
+    const sendId = askSend
+      ? askSend[1]
+      : route === '/friends/asks/send' && typeof body.id === 'string'
+        ? body.id
+        : undefined;
+    if (sendId) {
+      const ask = state.friendAsks.find((a) => a.id === sendId && a.askerUserId === state.user.id);
+      if (!ask) return error(404, 'not_found', 'no such ask');
+      if (ask.status !== 'asked') return error(409, 'already_answered', 'that ask was answered');
+      if (ask.sent) return json(200, { ask });
+      if (!state.linkedinFriends.includes(ask.friendUserId))
+        return json(200, { ask, notSent: 'not_a_connection' });
+      ask.sent = { channel: 'linkedin', at: iso(clock) };
+      state.linkedinAsks.push({ friendUserId: ask.friendUserId, askId: ask.id });
+      return json(200, { ask });
     }
     const askRespond = route.match(/^\/friends\/asks\/([^/]+)\/respond$/);
     const respondTo = askRespond
@@ -1350,6 +1380,13 @@ export function createFakeOrbitApi(
           forwardedDraftId: null,
         };
         state.friendAsks.push(ask);
+        // the press that asks also sends it on LinkedIn, when the app said it would and the two are connected
+        if (body.linkedin === true) {
+          if (!state.linkedinFriends.includes(f.userId))
+            return json(200, { ask, notSent: 'not_a_connection' });
+          ask.sent = { channel: 'linkedin', at: iso(clock) };
+          state.linkedinAsks.push({ friendUserId: f.userId, askId: ask.id });
+        }
         return json(200, { ask });
       }
       // replies and voice (plan 29 Part B)

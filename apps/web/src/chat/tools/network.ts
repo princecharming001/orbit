@@ -20,7 +20,7 @@ import { calendarInvitesAvailable, callLinkName, sendCalendarInvite } from '../.
 import { CLOSENESS_LABELS, type Closeness, explainScore, rateCloseness } from '../../engine/closeness';
 import { resolveCompanyRef } from '../../engine/companyRef';
 import { allowanceLine, readAllowance, researchMode } from '../../engine/deepResearch';
-import { askFriendForIntro, friendRouteOf } from '../../engine/friends';
+import { askFriendForIntro, askSaid, friendRouteOf } from '../../engine/friends';
 import {
   archiveGoal,
   GOAL_KIND_LABELS,
@@ -1246,7 +1246,7 @@ export const askForIntroTool = defineTool({
     if (friend) {
       const note = (await db.settings.get(ctx.user.id))?.introNote?.text;
       return {
-        text: `Ask ${friend.friend.first}, your friend on Orbit, to introduce you to ${friend.target.name}, with your note for ${friend.friend.first} to forward. It goes to ${friend.friend.first}, never to ${friend.target.first}; nothing is sent until ${friend.friend.first} forwards it.`,
+        text: `Ask ${friend.friend.first}, your friend on Orbit, to introduce you to ${friend.target.name}, with your note for ${friend.friend.first} to forward. It goes to ${friend.friend.first} in Orbit, and as your LinkedIn message if you two are connected there; never to ${friend.target.first}, who gets nothing until ${friend.friend.first} forwards it.`,
         blockedReason:
           blocked ??
           (note
@@ -1274,6 +1274,8 @@ export const askForIntroTool = defineTool({
         friend.friend.userId,
         friend.target.sharedPersonId ?? '',
         note,
+        // the approval said it goes to the friend on LinkedIn when the two are connected there
+        { linkedin: true },
       );
       if (!a.ok) throw new Error(a.message);
       return ok(
@@ -1283,10 +1285,11 @@ export const askForIntroTool = defineTool({
           askId: a.value.id,
           friend: a.value.friendName,
           target: a.value.targetName,
+          sentToFriend: a.value.sent ? 'linkedin' : 'orbit_only',
           sentToTarget: false,
           status: 'asked',
         },
-        `Asked ${friend.friend.first} to introduce you to ${a.value.targetName}, with your note to forward. It waits on ${friend.friend.first}; nothing was sent to ${friend.target.first}.`,
+        askSaid(a.value, a.notSent),
         '/friends',
       );
     }

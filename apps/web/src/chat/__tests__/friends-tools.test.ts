@@ -241,20 +241,29 @@ describe('friends tools against the fake orbit-api', () => {
     );
     expect(card.kind).toBe('needs_confirmation');
     expect(card.summary).toMatch(/Ask Ana to introduce you to Dan Lee at Stripe/);
-    expect(card.summary).toMatch(/It goes to Ana, never to Dan/);
+    // the approval says where the ask goes: Orbit, and Ana's LinkedIn when the two are connected, never Dan
+    expect(card.summary).toMatch(
+      /It goes to Ana in Orbit, and as your LinkedIn message if you two are connected there; never to Dan/,
+    );
     expect((card.data as { blockedReason?: string }).blockedReason).toBeUndefined();
     const env = await run('ask_friend_for_intro', { friendName: 'Ana', targetName: 'Dan Lee', note }, ctx());
     expect(env.kind).toBe('text');
     plainSummary(env);
+    // never "asked" with nowhere named: this one went to Orbit alone, and the answer says why
     expect(env.summary).toMatch(
-      /Asked Ana to introduce you to Dan Lee at Stripe\. It waits on Ana; nothing was sent to Dan\./,
+      /^Asked Ana to introduce you to Dan Lee at Stripe, in Orbit only: you and Ana are not connected on LinkedIn\. Ana sees it when they open Orbit\. It waits on Ana; nothing was sent to Dan\./,
     );
+    expect(api.state.linkedinAsks).toEqual([]);
     const asks = api.state.friendAsks.filter((a) => a.askerUserId === user.id);
     expect(asks).toHaveLength(1);
     expect(asks[0]!.note).toBe(note);
     expect([...api.state.drafts.values()].some((d) => /Dan/.test(d.body))).toBe(false);
-    const m = modelResult('ask_friend_for_intro', env) as { data: { sentToTarget: boolean } };
+    const m = modelResult('ask_friend_for_intro', env) as {
+      data: { sentToTarget: boolean; sentToFriend: string; notOnLinkedIn?: string };
+    };
     expect(m.data.sentToTarget).toBe(false);
+    expect(m.data.sentToFriend).toBe('orbit_only');
+    expect(m.data.notOnLinkedIn).toBe('you and Ana are not connected on LinkedIn');
     // a name Ana does not share, and a name that could be several people, are blocked on the card
     const miss = await execute(
       'ask_friend_for_intro',
@@ -270,6 +279,24 @@ describe('friends tools against the fake orbit-api', () => {
       ctx(),
     );
     expect((many.data as { blockedReason?: string }).blockedReason).toMatch(/more than one person like that/);
+  });
+
+  it('ask_friend_for_intro sends the ask to Ana on LinkedIn when the two are connected there, and says so', async () => {
+    api.state.linkedinFriends.push(api.state.friends[0]!.userId);
+    const note = 'Junior at Cornell on payments infra, would love 15 minutes on how the team decides.';
+    const env = await run('ask_friend_for_intro', { friendName: 'Ana', targetName: 'Dan Lee', note }, ctx());
+    expect(env.kind).toBe('text');
+    plainSummary(env);
+    expect(env.summary).toMatch(
+      /^Asked Ana on LinkedIn to introduce you to Dan Lee at Stripe\. It waits on Ana; nothing was sent to Dan\./,
+    );
+    // one message, to Ana, and still nothing to Dan
+    expect(api.state.linkedinAsks.map((x) => x.friendUserId)).toEqual([api.state.friends[0]!.userId]);
+    expect([...api.state.drafts.values()].some((d) => /Dan/.test(d.body))).toBe(false);
+    const m = modelResult('ask_friend_for_intro', env) as {
+      data: { sentToFriend: string; sentToTarget: boolean };
+    };
+    expect(m.data).toMatchObject({ sentToFriend: 'linkedin', sentToTarget: false });
   });
 
   it("respond_to_friend_ask: Ana's ask of me forwards as a draft I approve, with Ana in cc; decline owes no reason", async () => {

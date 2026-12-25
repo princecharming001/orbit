@@ -8,6 +8,8 @@ import { createLocalUser } from './account';
 import {
   acceptFriend,
   askFriendForIntro,
+  askNotSentWhy,
+  askSaid,
   endFriendship,
   FRIENDS_EMPTY,
   FRIENDS_NEEDS_ACCOUNT,
@@ -29,6 +31,7 @@ import {
   requestFriend,
   resetFriendRoutesForTests,
   respondToAsk,
+  sendAskOnLinkedIn,
   setShareMode,
   throughFriendsLine,
 } from './friends';
@@ -299,6 +302,61 @@ describe('friends against the fake orbit-api', () => {
     // answered once
     const again = await respondToAsk(user, 'ask_ana_lena', 'decline');
     expect(again.ok).toBe(false);
+  });
+
+  it('an ask says where it went: Orbit alone and why, or the friend on LinkedIn, once', async () => {
+    const note = 'Junior at Cornell on payments infra, would love 15 minutes on how the team decides.';
+    // not connected to Ana on LinkedIn: the ask stands in Orbit alone, and the answer says why
+    const alone = await askFriendForIntro(user, ANA_USER_ID, 'ana_p_1', note, { linkedin: true });
+    expect(alone.ok && alone.value.sent).toBeUndefined();
+    expect(alone.notSent).toBe('not_a_connection');
+    if (!alone.ok) throw new Error('the ask did not go');
+    expect(askSaid(alone.value, alone.notSent)).toBe(
+      'Asked Ana to introduce you to Dan Lee at Stripe, in Orbit only: you and Ana are not connected on LinkedIn. Ana sees it when they open Orbit. It waits on Ana; nothing was sent to Dan.',
+    );
+    for (const why of [
+      'linkedin_not_connected',
+      'not_a_connection',
+      'do_not_contact',
+      'linkedin_failed',
+      'linkedin_unconfirmed',
+    ] as const)
+      expect(askNotSentWhy(why, 'Ana')).not.toMatch(/[—–!]/);
+    // connected since: Send on LinkedIn beside the row sends it, once, and the row kept here says so
+    api.state.linkedinFriends.push(ANA_USER_ID);
+    const sent = await sendAskOnLinkedIn(user, alone.value.id);
+    expect(sent.ok && sent.value.sent?.channel).toBe('linkedin');
+    expect(sent.notSent).toBeUndefined();
+    await sendAskOnLinkedIn(user, alone.value.id);
+    expect(api.state.linkedinAsks).toHaveLength(1);
+    expect((await db.friendAsks.get(alone.value.id))?.sent?.channel).toBe('linkedin');
+    if (sent.ok)
+      expect(askSaid(sent.value)).toBe(
+        'Asked Ana on LinkedIn to introduce you to Dan Lee at Stripe. It waits on Ana; nothing was sent to Dan.',
+      );
+    // an ask made without the press saying LinkedIn sends nothing there
+    const quiet = await askFriendForIntro(user, ANA_USER_ID, 'ana_p_2', note);
+    expect(quiet.ok && quiet.value.sent).toBeUndefined();
+    expect(quiet.notSent).toBeUndefined();
+    expect(api.state.linkedinAsks).toHaveLength(1);
+  });
+
+  it('a friend forwarded is said only once their forward left, not when they drafted it', async () => {
+    const asked = await askFriendForIntro(user, ANA_USER_ID, 'ana_p_1', 'Fifteen minutes on payments infra.');
+    if (!asked.ok) throw new Error('the ask did not go');
+    await listAsks(user);
+    const told = () => db.notifications.filter((n) => /forwarded your note/.test(n.title)).count();
+    const row = api.state.friendAsks.find((a) => a.id === asked.value.id)!;
+    // Ana pressed Forward: a draft on her side, nothing sent
+    Object.assign(row, { status: 'forwarded', forwardedDraftId: 'd_fwd', forwardSent: false });
+    await listAsks(user);
+    expect(await told()).toBe(0);
+    // it left
+    row.forwardSent = true;
+    await listAsks(user);
+    expect(await told()).toBe(1);
+    await listAsks(user);
+    expect(await told()).toBe(1);
   });
 
   it('routes through friends come from the server paths, marked via, and read as the friend knowing them', async () => {

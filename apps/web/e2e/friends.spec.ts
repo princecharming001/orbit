@@ -302,14 +302,23 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await page
       .getByTestId('friend-ask-note')
       .fill('Junior at Cornell on payments infra, would love 15 minutes.');
+    // not connected to Ana on LinkedIn: the card says the ask stays in Orbit, and why, before the press
+    await expect(page.getByTestId('friend-ask-send')).toHaveText('Ask Ana');
+    await expect(page.getByTestId('friend-ask-foot')).toHaveText(
+      'Goes to Ana in Orbit only: you and Ana are not connected on LinkedIn.',
+    );
     await page.getByTestId('friend-ask-send').click();
+    await expect(page.getByTestId('toasts')).toContainText(
+      'Asked Ana to introduce you to Dan Lee at Stripe, in Orbit only. Ana sees it when they open Orbit.',
+    );
     await page.getByTestId('friend-asks-tab-mine').click();
-    const row = page.getByTestId('friend-ask-mine').filter({ hasText: 'Dan Lee' });
-    await expect(row).toContainText('through Ana');
-    await expect(row.getByTestId('friend-ask-status')).toContainText('Asked');
-    await expect(row.getByTestId('friend-ask-note-text')).toHaveCount(0);
-    await row.getByTestId('friend-ask-open').click();
-    await expect(row.getByTestId('friend-ask-note-text')).toContainText('payments infra');
+    // the row never says "asked" with nowhere named: it went to Orbit alone, and LinkedIn is one press away
+    const mine = page.getByTestId('friend-ask-mine').filter({ hasText: 'Dan Lee' });
+    await expect(mine).toContainText('through Ana');
+    await expect(mine.getByTestId('friend-ask-status')).toContainText('In Orbit only');
+    await expect(mine.getByTestId('friend-ask-note-text')).toHaveCount(0);
+    await mine.getByTestId('friend-ask-open').click();
+    await expect(mine.getByTestId('friend-ask-note-text')).toContainText('payments infra');
     if (process.env.SHOTS) {
       const card = page.getByTestId('friends-section-asks');
       await card.screenshot({ path: `${process.env.SHOTS}/asks-mine.png` });
@@ -319,9 +328,52 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
       await card.screenshot({ path: `${process.env.SHOTS}/asks-received-phone.png` });
       await page.getByTestId('friend-asks-tab-mine').click();
       await card.screenshot({ path: `${process.env.SHOTS}/asks-mine-phone.png` });
+      await page.setViewportSize({ width: 1280, height: 800 });
     }
     expect(api.state.friendAsks.filter((a) => a.askerUserId === api.state.user.id)).toHaveLength(1);
+    expect(api.state.linkedinAsks).toHaveLength(0);
     // nothing to Dan: no draft addressed to him exists
+    expect([...api.state.drafts.values()].some((d) => /Dan/.test(d.body))).toBe(false);
+    // the two connect on LinkedIn: Send on LinkedIn sends that ask to Ana, once
+    api.state.linkedinFriends.push(api.state.friends[0]!.userId);
+    await mine.getByTestId('friend-ask-linkedin-send').click();
+    await expect(mine.getByTestId('friend-ask-status')).toContainText('Sent on LinkedIn');
+    await expect(mine.getByTestId('friend-ask-linkedin-send')).toHaveCount(0);
+    await expect(page.getByTestId('toasts')).toContainText('Sent to Ana on LinkedIn.');
+    expect(api.state.linkedinAsks).toHaveLength(1);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ask-sent.png` });
+  });
+
+  test('asking a friend who is a LinkedIn connection sends the ask there on the press, and the button says so', async ({
+    page,
+  }) => {
+    const api = await signedInWithAna(page);
+    api.state.linkedinFriends.push(api.state.friends[0]!.userId);
+    await page.goto('friends');
+    await page.getByTestId('friend-ask-intro').first().click();
+    await page.getByTestId('friend-ask-target').fill('Dan Lee');
+    await page.getByTestId('friend-ask-match').click();
+    await expect(page.getByTestId('friend-ask-note')).toHaveValue(/^Hi Dan, /);
+    await expect(page.getByTestId('friend-ask-send')).toHaveText('Ask Ana on LinkedIn');
+    await expect(page.getByTestId('friend-ask-foot')).toHaveText(
+      'Goes to Ana on LinkedIn and in Orbit. Ana can forward it to Dan.',
+    );
+    if (process.env.SHOTS) {
+      await page.getByTestId('friend-ask-send').scrollIntoViewIfNeeded();
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: `${process.env.SHOTS}/ask-card-linkedin.png` });
+    }
+    await page.getByTestId('friend-ask-send').click();
+    await page.getByTestId('friend-asks-tab-mine').click();
+    await expect(
+      page.getByTestId('friend-ask-mine').filter({ hasText: 'Dan Lee' }).getByTestId('friend-ask-status'),
+    ).toContainText('Sent on LinkedIn');
+    await expect(page.getByTestId('toasts')).toContainText(
+      'Asked Ana on LinkedIn to introduce you to Dan Lee at Stripe. It waits on Ana; nothing was sent to Dan.',
+    );
+    await expect(page.getByTestId('friend-ask-linkedin-send')).toHaveCount(0);
+    expect(api.state.linkedinAsks).toHaveLength(1);
+    // still nothing to Dan
     expect([...api.state.drafts.values()].some((d) => /Dan/.test(d.body))).toBe(false);
   });
 
