@@ -11,6 +11,7 @@ import {
   checkBuiltAddress,
   domainsFor,
   EMAIL_LOOKUP_DEADLINE_MS,
+  emailToolsFor,
   findEmailFor,
   keepEmail,
   keepRealEmail,
@@ -452,6 +453,81 @@ describe('9. a connection’s own LinkedIn address comes before anything built',
     await t.db.sql`update orbit.people set linkedin_connected_on = now() where id = ${sam}::uuid`;
     expect(await lookupPersonEmail(s, userId, sam)).toEqual({ emailStatus: 'could not check' });
     expect(paid).toHaveLength(0);
+  });
+});
+
+describe('10. LinkedIn is not asked twice for an address it does not show', () => {
+  it('a profile that showed no address is not read again by the same account; a read that failed is', async () => {
+    const views: string[] = [];
+    let down = true;
+    const net = fakeNet((c) => {
+      if (!c.url.startsWith(`${UNIPILE}/api/v1/users/`)) return undefined;
+      views.push(c.url);
+      if (c.url.includes('kai-down') && down) return jsonRes(500, { error: 'down' });
+      if (c.url.includes('amy-shows'))
+        return jsonRes(200, {
+          provider_id: 'ACoAAC1',
+          network_distance: 'FIRST_DEGREE',
+          contact_info: { emails: ['amy@amyshows.example'] },
+        });
+      // a stranger, a connection who lists no address, and (once LinkedIn is back) the one that failed
+      return jsonRes(200, {
+        provider_id: 'ACoAAC2',
+        network_distance: c.url.includes('bo-friend') ? 'FIRST_DEGREE' : 'SECOND_DEGREE',
+      });
+    });
+    const { userId } = await signedInUser(t);
+    const s = services(net, { unipileKey: 'unipile-placeholder', unipileBase: UNIPILE });
+    const li = (name: string, account = 'acc-once') =>
+      emailToolsFor(s, userId, account).linkedin(
+        cand({ name, linkedinUrl: `https://www.linkedin.com/in/${name}` }),
+        note,
+      );
+    let note: { unchecked?: boolean } = {};
+    const kept = () =>
+      t.db.sql<{ key: string; value: unknown; days: number }>`
+        select key, value, round(extract(epoch from expires_at - created_at) / 86400)::int as days
+          from public.orbit_research_cache
+         where kind = 'linkedin_email_none' and key like 'li_email_none:acc-once:%' order by key`;
+
+    // a stranger: one read, then the answer LinkedIn already gave, for three days
+    expect(await li('zed-stranger')).toBeUndefined();
+    expect(await li('zed-stranger')).toBeUndefined();
+    expect(views.filter((u) => u.includes('zed-stranger'))).toHaveLength(1);
+    // a connection who lists none: the same, for two weeks
+    expect(await li('bo-friend')).toBeUndefined();
+    expect(await li('bo-friend')).toBeUndefined();
+    expect(views.filter((u) => u.includes('bo-friend'))).toHaveLength(1);
+    // "none shown" is an answer, so the paid sources may still be asked: nothing is marked as unchecked
+    expect(note.unchecked).toBeUndefined();
+    expect(await kept()).toEqual([
+      { key: 'li_email_none:acc-once:bo-friend', value: { none: true }, days: 14 },
+      { key: 'li_email_none:acc-once:zed-stranger', value: { none: true }, days: 3 },
+    ]);
+
+    // what one account was shown says nothing about another: a different account reads for itself
+    expect(await li('zed-stranger', 'acc-other')).toBeUndefined();
+    expect(views.filter((u) => u.includes('zed-stranger'))).toHaveLength(2);
+
+    // an address LinkedIn shows is handed over and never kept here
+    expect(await li('amy-shows')).toMatchObject({ email: 'amy@amyshows.example', source: 'linkedin' });
+    expect((await kept()).some((r) => r.key.includes('amy-shows'))).toBe(false);
+
+    // a read that failed is not an answer: nothing is remembered, and the next ask reads again
+    note = {};
+    expect(await li('kai-down')).toBeUndefined();
+    expect(note.unchecked).toBe(true);
+    expect((await kept()).some((r) => r.key.includes('kai-down'))).toBe(false);
+    // (the client tries a failing read more than once, so the tries are counted from here)
+    const tries = views.filter((u) => u.includes('kai-down')).length;
+    down = false;
+    note = {};
+    expect(await li('kai-down')).toBeUndefined();
+    expect(note.unchecked).toBeUndefined();
+    expect(views.filter((u) => u.includes('kai-down'))).toHaveLength(tries + 1);
+    // and now that LinkedIn answered, that answer is kept like any other
+    expect(await li('kai-down')).toBeUndefined();
+    expect(views.filter((u) => u.includes('kai-down'))).toHaveLength(tries + 1);
   });
 });
 
