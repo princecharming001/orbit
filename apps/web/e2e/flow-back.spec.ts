@@ -49,16 +49,26 @@ async function cardsHeld(page: Page, testId: string) {
   }
 }
 
-/** Click the first person link that is on screen right now (the list is long: the first rows are scrolled away). */
-async function openVisiblePerson(page: Page, selector: string) {
+/**
+ * Click the first person link that is on screen right now (the list is long: the first rows are scrolled away). Answers
+ * with the scroll at the moment of the click, the place Back has to return to: a card that fills in late above the
+ * screen moves the number, while the browser keeps what the student is reading where it is.
+ */
+async function openVisiblePerson(page: Page, selector: string): Promise<number> {
   const links = page.locator(selector);
   const n = await links.count();
   for (let i = 0; i < n; i++) {
     const box = await links.nth(i).boundingBox();
     if (box && box.y > 160 && box.y < 660) {
+      await main(page).evaluate((m) => {
+        const left = () => {
+          m.dataset.left = String(Math.round(m.scrollTop));
+        };
+        m.addEventListener('click', left, { capture: true, once: true });
+      });
       await links.nth(i).click();
       await expect(page).toHaveURL(/\/people\/[^/?]+/);
-      return;
+      return Number(await main(page).getAttribute('data-left'));
     }
   }
   throw new Error(`no ${selector} on screen`);
@@ -99,11 +109,12 @@ test.describe('Back returns to where you were', () => {
     await page.goto('inbox');
     await expect(page.getByTestId('draft-review').first()).toBeVisible({ timeout: 30_000 });
     await scrollMainTo(page, 500);
-    await openVisiblePerson(page, '[data-testid="card-person"]');
+    const left = await openVisiblePerson(page, '[data-testid="card-person"]');
+    expect(left).toBeGreaterThanOrEqual(500);
     await expect(page.getByTestId('back-link')).toHaveText('Back to Drafts');
     await page.getByTestId('back-link').click();
     await expect(page).toHaveURL(/\/inbox$/);
-    await expect.poll(() => scrollTop(page)).toBe(500);
+    await expect.poll(() => scrollTop(page)).toBe(left);
 
     await page.goto('discover');
     // Discover works out its suggestions first, which takes a while on a busy machine

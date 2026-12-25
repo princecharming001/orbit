@@ -49,6 +49,11 @@ const sent = async () =>
       select substring(url from '[^/]+$') as fn, body->>'reason' as reason, body->>'lane' as lane
         from net.http_request_queue order by id`
   ).map((c) => [c.fn, c.reason, c.lane]);
+/**
+ * The same without the call by the clock: a minute's run at :00 or :30 that calls for no lane sends the heartbeat
+ * instead, by design, so a test of the lanes would fail when the suite happened to run in one of those two minutes.
+ */
+const sentForLanes = async () => (await sent()).filter((c) => !(c[1] === 'heartbeat' && c[2] === null));
 const HELD = {
   UNIPILE_API_KEY: 'aaaa1111',
   ORBIT_GOOGLE_CLIENT_SECRET: 'bbbb2222',
@@ -206,7 +211,7 @@ describe('while a box is alive', () => {
     await sqlQueue(t.db).enqueue({ kind: 'send.draft', userId: null, payload: {} });
     await t.db.sql`select orbit.worker_chain('sync')`;
     await t.db.sql`select orbit.worker_chain('score')`;
-    expect(await sent()).toEqual([]);
+    expect(await sentForLanes()).toEqual([]);
   });
 
   it('a lane left to the Edge worker is still called, and going back is one update', async () => {
@@ -235,11 +240,11 @@ describe('while a box is alive', () => {
     await t.pg.exec(`update pgmq.q_orbit_sync set vt = now() - interval '9 minutes';
       update pgmq.q_orbit_score set vt = now() - interval '9 minutes';`);
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect(await sent()).toEqual([]);
+    expect(await sentForLanes()).toEqual([]);
     await t.pg.exec(`update pgmq.q_orbit_sync set vt = now() - interval '11 minutes';
       update pgmq.q_orbit_score set vt = now() - interval '11 minutes';`);
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect(await sent()).toEqual([
+    expect(await sentForLanes()).toEqual([
       ['orbit-worker', 'late', 'sync'],
       ['orbit-worker-score', 'late', 'score'],
       ['orbit-worker', 'late', 'score'],
@@ -247,7 +252,7 @@ describe('while a box is alive', () => {
     // the run that call starts hands nothing on: the lane is still the box's
     await t.pg.exec(`delete from net.http_request_queue`);
     await t.db.sql`select orbit.worker_chain('sync')`;
-    expect(await sent()).toEqual([]);
+    expect(await sentForLanes()).toEqual([]);
   });
 
   it('a box gone quiet for a minute gives its lanes back, and one that says goodbye gives them back at once', async () => {
@@ -256,13 +261,13 @@ describe('while a box is alive', () => {
       `update orbit_private.worker_boxes set seen_at = now() - interval '50 seconds' where id = 'box-1'`,
     );
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect(await sent()).toEqual([]);
+    expect(await sentForLanes()).toEqual([]);
     await t.pg.exec(
       `update orbit_private.worker_boxes set seen_at = now() - interval '61 seconds' where id = 'box-1'`,
     );
     expect(await alive()).toBe(false);
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect(await sent()).toEqual([['orbit-worker', 'queue', 'sync']]);
+    expect(await sentForLanes()).toEqual([['orbit-worker', 'queue', 'sync']]);
 
     await t.pg.exec(`delete from net.http_request_queue`);
     await beat();
@@ -270,7 +275,7 @@ describe('while a box is alive', () => {
     await t.db.sql`select orbit.worker_box_bye('box-1')`;
     expect(await alive()).toBe(false);
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect(await sent()).toEqual([['orbit-worker', 'queue', 'sync']]);
+    expect(await sentForLanes()).toEqual([['orbit-worker', 'queue', 'sync']]);
   });
 
   it('a second box counts too, and one not heard for a day is forgotten', async () => {
