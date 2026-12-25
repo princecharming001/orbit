@@ -42,10 +42,54 @@ jobs:
           echo "passed pull request runs for this commit: $n"
           if [ "${n:-0}" -gt 0 ]; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
 
+  # What a change can break. A change to the documents alone (docs/ and the top-level .md files, which no build, lint
+  # or test reads) cannot break anything, so its tests skip, as long as the commit it builds on passed its own run:
+  # otherwise a documents-only push after a failing one would publish the failing code. Anything else runs every
+  # test. There is no narrower filter on purpose: the app imports server code (apps/web/src/engine/waysIn.ts,
+  # introNote.ts) and the server imports app code (supabase/functions/orbit-api/api.ts), so a change on either side
+  # can break the other's tests. Any doubt (a comparison that cannot be read, 300 files or more, a run started by
+  # hand) means every test runs.
+  scope:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          all() { echo "$1: every test runs"; echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          [ "$EVENT" = "workflow_dispatch" ] && all "started by hand"
+          case "$BASE" in ''|0000000000000000000000000000000000000000) all "no earlier commit to compare with" ;; esac
+          cmp=$(gh api "repos/$REPO/compare/$BASE...$HEAD" 2>/dev/null) || all "the comparison could not be read"
+          from=$(jq -r '.merge_base_commit.sha // empty' <<<"$cmp")
+          n=$(jq -r '.files | length' <<<"$cmp")
+          [ -n "$from" ] || all "no common commit"
+          { [ "${n:-0}" -gt 0 ] && [ "$n" -lt 300 ]; } || all "$n files changed"
+          other=$(jq -r '.files[] | .filename, (.previous_filename // empty)' <<<"$cmp" \
+            | grep -Ev '^(docs/.*\.(md|txt|png|jpe?g|gif|webp|svg|pdf)|[^/]+\.md)$' || true)
+          if [ -n "$other" ]; then
+            echo "$other" | head -20
+            all "code changed"
+          fi
+          ok=$(gh api "repos/$REPO/actions/runs?head_sha=$from&status=success&per_page=100" \
+            -q '[.workflow_runs[] | select(.path == ".github/workflows/deploy.yml")] | length' 2>/dev/null) \
+            || all "the earlier runs could not be read"
+          [ "${ok:-0}" -gt 0 ] || all "the commit this builds on ($from) has no passing run"
+          echo "only documents changed since $from, which passed: the tests skip"
+          echo "code=false" >> "$GITHUB_OUTPUT"
+
   # lint, types, the committed Edge Function bundles and every package's unit tests but the two long suites (below)
   checks:
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
+    needs: [tested, scope]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -71,8 +115,8 @@ jobs:
   # 16 for the web suite and 8 for the server suite: as long as the slowest browser shard, so every release waited
   # for them. Side by side the wait is the web suite alone, and each still has its machine to itself.
   unit:
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
+    needs: [tested, scope]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -99,8 +143,8 @@ jobs:
   # The build the browser tests run against, made once and handed to every machine that tests it (it used to be made
   # five times, once per machine). The same job downloads the test browser once, so the machines below find it saved.
   e2e-build:
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
+    needs: [tested, scope]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -151,8 +195,8 @@ jobs:
 
   # the browser tests, split six ways and run at once: each machine takes a sixth of them, test by test
   e2e:
-    needs: [tested, e2e-build]
-    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
+    needs: [tested, scope, e2e-build]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -202,8 +246,8 @@ jobs:
   # Frame times depend on the machine, so on shared CI runners they are measured and reported but never block the
   # deploy. Run `pnpm e2e` locally for the enforced limits.
   perf:
-    needs: [tested, e2e-build]
-    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' }}
+    needs: [tested, scope, e2e-build]
+    if: ${{ !cancelled() && needs.tested.outputs.done != 'true' && needs.scope.outputs.code != 'false' }}
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
