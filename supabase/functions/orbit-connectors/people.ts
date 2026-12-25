@@ -16,6 +16,7 @@
  * Copying a picture is a download from LinkedIn's image host, not activity on the student's LinkedIn account.
  * Keys are hashes; nothing here says which student asked.
  */
+import { STORED_IMAGE_CACHE } from '../_shared/providers/linkedinCompanies.ts';
 
 export interface PeopleStore {
   get(key: string): Promise<Record<string, unknown> | undefined>;
@@ -269,7 +270,7 @@ export function storagePhotoWriter(
         Authorization: `Bearer ${serviceKey}`,
         'content-type': contentType,
         'x-upsert': 'true',
-        'cache-control': '31536000',
+        'cache-control': STORED_IMAGE_CACHE,
       },
       body: bytes,
     });
