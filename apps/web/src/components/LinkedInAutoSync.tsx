@@ -4,6 +4,7 @@ import { autoSyncLinkedInLive } from '../engine/linkedinLive';
 import { startLogoQueue } from '../engine/logoQueue';
 import { startPhotoQueue } from '../engine/photoQueue';
 import { readOwnProfile } from '../engine/selfProfile';
+import { leaderKnown, someTabLeads } from '../engine/tabLeader';
 import { useSession } from '../state/session';
 
 /**
@@ -23,14 +24,16 @@ export function LinkedInAutoSync() {
   useEffect(() => {
     const u = userRef.current;
     if (!userId || !u?.onboardingCompletedAt) return;
-    void autoSyncLinkedInLive(u)
-      .catch(() => undefined)
+    // once per opening of Orbit, not once per tab: a tab opened beside the one that does the background work
+    // (engine/tabLeader.ts) leaves these reads to it, so two tabs opened together never both read LinkedIn
+    void (async () => {
+      if (!(await leaderKnown()) && (await someTabLeads())) return;
+      await autoSyncLinkedInLive(u).catch(() => undefined);
       // a LinkedIn message history read that was cut short carries on
-      .then(() => autoSyncLinkedInActivity(u))
-      .catch(() => undefined)
+      await autoSyncLinkedInActivity(u).catch(() => undefined);
       // the student's own profile, in full, so the chat knows them (every two weeks; one read)
-      .then(() => readOwnProfile(u))
-      .catch(() => undefined);
+      await readOwnProfile(u).catch(() => undefined);
+    })();
     const stopPhotos = startPhotoQueue(u);
     // company logos from LinkedIn for the tiles that have none yet (engine/logoQueue)
     const stopLogos = startLogoQueue(u);

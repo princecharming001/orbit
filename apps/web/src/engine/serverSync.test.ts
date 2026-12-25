@@ -13,6 +13,8 @@ import {
   discardStuckChanges,
   expectNews,
   flushQueue,
+  IDLE_AFTER_MS,
+  IDLE_LOOK_EVERY,
   installOutboxHooks,
   isMissingRef,
   NEWS_EVERY_MS,
@@ -273,6 +275,90 @@ describe('the loop (plan 35 B3)', () => {
     await vi.waitFor(() => expect(syncStatusNow()?.marks?.linkedin).toBe('l2'));
     await new Promise((r) => setTimeout(r, 20));
     expect(count('/sync/pull')).toBe(2);
+  });
+
+  it('opening again with nothing new reads the status and pulls nothing; a moved mark or a moved cursor pulls', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    const kept = async () =>
+      ((await db.kv.get('serverSync.pulled'))?.value as { key?: string } | undefined)?.key;
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(async () => expect(await kept()).toBe('m:m1'));
+    expect([count('/sync/status'), count('/sync/pull')]).toEqual([1, 1]);
+    stop();
+    // Orbit opened again (what the loop keeps in memory is new): the same mark, so one status read and no pull
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/status')).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(count('/sync/pull')).toBe(1);
+    stop();
+    // something changed on the server while Orbit was closed: the next opening pulls it
+    api.state.status.marks = { changed: 'm2', linkedin: 'l1', autopilot: 'a1' };
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(async () => expect(await kept()).toBe('m:m2'));
+    expect(count('/sync/pull')).toBe(2);
+    stop();
+    // the cursor is not the one that pull left (a pull cut short, or started over): pulled again, same mark or not
+    await db.kv.put({ key: 'serverSync.cursor', value: 'c7' });
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(3));
+  });
+
+  it('by the counts of a server that sends no marks, every opening pulls: counts can stay the same through an edit', async () => {
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await vi.waitFor(async () => expect(await db.kv.get('serverSync.pulled')).toBeTruthy());
+    stop();
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(2));
+  });
+
+  it('a pull the server wants repeated is not written down as done until the repeat is', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    const real = api.fetch;
+    let again = true;
+    setOrbitApiFetchForTests(async (input, init) => {
+      const res = await real(input, init);
+      if (!String(input).endsWith('/sync/pull') || !again) return res;
+      again = false;
+      const body = (await res.json()) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ...body, again: true }), { status: 200 });
+    });
+    vi.useRealTimers();
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await db.kv.get('serverSync.pulled')).toBeUndefined();
+    // the repeat (PULL_AGAIN_MS later) reads to the end: now it is kept
+    await vi.waitFor(async () => expect(await db.kv.get('serverSync.pulled')).toBeTruthy(), {
+      timeout: 6000,
+    });
+    expect(count('/sync/pull')).toBe(2);
+  });
+
+  it('a page nobody has touched for a while is polled rarely, and at once when someone is back', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await settled();
+    // touched a moment ago: the five-minute poll runs
+    vi.advanceTimersByTime(STATUS_EVERY_MS);
+    await vi.waitFor(() => expect(count('/sync/status')).toBe(2));
+    // a quarter of an hour with no touch: the next five ticks make no request, the sixth looks
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + IDLE_AFTER_MS + 1);
+    try {
+      vi.advanceTimersByTime(STATUS_EVERY_MS * (IDLE_LOOK_EVERY - 1));
+      await new Promise((r) => setTimeout(r, 30));
+      expect(count('/sync/status')).toBe(2);
+      vi.advanceTimersByTime(STATUS_EVERY_MS);
+      await vi.waitFor(() => expect(count('/sync/status')).toBe(3));
+      // someone moves the pointer: the status is read now, and the poll is back to every five minutes
+      window.dispatchEvent(new Event('pointermove'));
+      await vi.waitFor(() => expect(count('/sync/status')).toBe(4));
+      vi.advanceTimersByTime(STATUS_EVERY_MS);
+      await vi.waitFor(() => expect(count('/sync/status')).toBe(5));
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('mends what older versions left once, not on every open, and again after a sign-out', async () => {

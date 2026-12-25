@@ -643,6 +643,14 @@ export async function lookupCompany(
   return { looked: true, answer: await keepCompany(cache, key, c, doFetch, now) };
 }
 
+/**
+ * How long a browser may keep a stored picture without asking again. Storage sends the upload's cache-control header
+ * back as it was given: the bare number of seconds sent here before is no directive, so every browser asked again for
+ * each logo and photo it already had. A path can be written again (a new logo or photo for the same company or
+ * person), so not a year: thirty days, about as long as one of LinkedIn's own links lasted.
+ */
+export const STORED_IMAGE_CACHE = 'max-age=2592000';
+
 /** Where the bucket's logos are served from (keptLogoFor). */
 export const logosPublicBase = (url: string) =>
   `${url.replace(/\/+$/, '')}/storage/v1/object/public/company-logos`;
@@ -663,7 +671,7 @@ export function storageLogoWriter(
         Authorization: `Bearer ${serviceKey}`,
         'content-type': contentType,
         'x-upsert': 'true',
-        'cache-control': '31536000',
+        'cache-control': STORED_IMAGE_CACHE,
       },
       body: bytes,
     });

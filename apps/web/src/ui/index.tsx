@@ -20,7 +20,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePersonRow } from '../db/rows';
 import { whyFailed } from '../engine/instant';
 import { onLateNotice } from '../engine/lateNotice';
-import { photoBroken, photoWanted } from '../engine/photoSignals';
+import { isPhotoLinkDead, photoBroken, photoLinkDead, photoWanted } from '../engine/photoSignals';
 import { linkedInImageExpired } from '../engine/photos';
 import { StateCard } from './StateCard';
 
@@ -269,11 +269,12 @@ export function Avatar({
   const current = usePersonRow(id)?.photoUrl;
   // LinkedIn's photo links expire: one past its date is not even tried, and the photo queue fetches a fresh one
   // (engine/photoQueue, which hears who is on screen). A picture that fails to load is tried once more, then the
-  // initials show and the queue hears of it; a new link from the queue starts over.
+  // initials show and the queue hears of it; a new link from the queue starts over. A link that failed twice is
+  // remembered for the visit: the next row or page that shows the same person does not ask for it two more times.
   const freshLink = (u?: string | null) => (u && !linkedInImageExpired(u) ? u : undefined);
   const usable = freshLink(current) ?? freshLink(src);
   const [failed, setFailed] = useState<{ src: string; tries: number }>();
-  const tries = failed && failed.src === usable ? failed.tries : 0;
+  const tries = failed && failed.src === usable ? failed.tries : usable && isPhotoLinkDead(usable) ? 2 : 0;
   const shown = usable && tries < 2 ? usable : undefined;
   useEffect(() => (id ? photoWanted(id) : undefined), [id]);
   return (
@@ -295,7 +296,9 @@ export function Avatar({
           loading={lazy ? 'lazy' : undefined}
           onError={() => {
             setFailed({ src: shown, tries: tries + 1 });
-            if (tries + 1 >= 2 && id) photoBroken(id, shown);
+            if (tries + 1 < 2) return;
+            photoLinkDead(shown);
+            if (id) photoBroken(id, shown);
           }}
         />
       ) : (

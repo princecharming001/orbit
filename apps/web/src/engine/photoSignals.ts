@@ -9,6 +9,8 @@
 const onScreen = new Map<string, { count: number; seq: number }>();
 /** person id -> the photo link that failed to load */
 const broken = new Map<string, string>();
+/** photo links that failed to load twice this visit, whoever they were shown for: no screen tries one again */
+const deadLinks = new Set<string>();
 /** person id -> when a screen last showed them (ms), kept after they leave it */
 const seenAt = new Map<string, number>();
 const listeners = new Set<() => void>();
@@ -52,6 +54,16 @@ export function photoBroken(personId: string, src: string): void {
   notify();
 }
 
+/** A picture link failed to load twice: the next Avatar given it shows the initials without asking for it again. */
+export function photoLinkDead(src: string): void {
+  deadLinks.add(src);
+}
+
+/** Whether this link already failed to load twice this visit. */
+export function isPhotoLinkDead(src: string): boolean {
+  return deadLinks.has(src);
+}
+
 /** The link that failed to load for this person, if any. */
 export function brokenPhoto(personId: string): string | undefined {
   return broken.get(personId);
@@ -71,6 +83,7 @@ export function subscribePhotoSignals(fn: () => void): () => void {
 export function resetPhotoSignalsForTests(): void {
   onScreen.clear();
   broken.clear();
+  deadLinks.clear();
   seenAt.clear();
   listeners.clear();
   seq = 0;

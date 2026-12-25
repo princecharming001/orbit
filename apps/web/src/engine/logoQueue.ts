@@ -32,6 +32,7 @@ import { linkedInPaused, pauseLinkedIn, readBudget } from './enrichment/store';
 import { listeners, wanted } from './logoWant';
 import { upsertOrganization } from './people';
 import { isLinkedInPhoto, linkedInImageExpired } from './photos';
+import { isLeader, onLeaderChange } from './tabLeader';
 
 /** A logo that shows: Orbit's own copy, or LinkedIn's link while it lasts. */
 const showsLogo = (o: { logoUrl?: string }, now: Date) =>
@@ -50,9 +51,13 @@ export const LOGO_SEEN_MAX = 300;
 /**
  * Every company of the student's without a LinkedIn logo is asked of the shared list (free, no LinkedIn read) this
  * often: the server's daily pass (orbit-worker logos.user) fills it for their whole network, and this brings what it
- * found to this browser, not only to the tiles on screen.
+ * found to this browser, not only to the tiles on screen. Once a day, as often as that pass runs: every six hours
+ * sent the whole list (40 requests for 2,400 companies) four times a day to hear the same answers three of them. A
+ * company a tile shows is asked about at once all the same (fetchLogos), and one new to the network within the hour.
  */
-export const LOGO_PULL_EVERY_MS = 6 * 3_600_000;
+export const LOGO_PULL_EVERY_MS = 24 * 3_600_000;
+/** How often the queue looks for companies due a pull (a look reads this browser only). */
+export const LOGO_PULL_LOOK_MS = 3_600_000;
 /** A miss kept before the lookup rules changed (orbit-connectors LOOKUP_RULES_SINCE) is asked again. */
 export const LOGO_RULES_SINCE = Date.parse('2026-11-10T00:00:00Z');
 
@@ -337,7 +342,12 @@ export function startLogoQueue(user: Pick<User, 'id'>): () => void {
     timer = undefined;
     if (stopped) return;
     let wait = 60_000;
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (visible && !isLeader()) {
+      // another tab asks (engine/tabLeader.ts): this one only notes which companies its tiles showed
+      await shownCompanies(user.id, new Date()).catch(() => undefined);
+      endActivity('logos');
+    } else if (visible) {
       busy = true;
       await pull();
       const r = await fetchLogos(user).catch(() => ({ step: 'off' as const }));
@@ -352,7 +362,7 @@ export function startLogoQueue(user: Pick<User, 'id'>): () => void {
   // what the shared list knows, for every company without a logo: soon after the app opens, then every few hours
   let lastPull = 0;
   const pull = async () => {
-    if (stopped || Date.now() - lastPull < LOGO_PULL_EVERY_MS / 6) return;
+    if (stopped || Date.now() - lastPull < LOGO_PULL_LOOK_MS) return;
     lastPull = Date.now();
     await pullKnownLogos(user).catch(() => 0);
   };
@@ -361,11 +371,15 @@ export function startLogoQueue(user: Pick<User, 'id'>): () => void {
     schedule(Math.max(500, (nextCall.get(user.id) ?? 0) - Date.now()));
   };
   listeners.add(onWant);
+  const offLeader = onLeaderChange(() => {
+    if (!stopped && !busy && isLeader()) schedule(4000);
+  });
   schedule(4000);
   return () => {
     stopped = true;
     endActivity('logos');
     listeners.delete(onWant);
+    offLeader();
     if (timer) clearTimeout(timer);
   };
 }
