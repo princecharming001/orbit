@@ -32,6 +32,7 @@ import { linkedInPaused, pauseLinkedIn, readBudget } from './enrichment/store';
 import { listeners, wanted } from './logoWant';
 import { upsertOrganization } from './people';
 import { isLinkedInPhoto, linkedInImageExpired } from './photos';
+import { isLeader, onLeaderChange } from './tabLeader';
 
 /** A logo that shows: Orbit's own copy, or LinkedIn's link while it lasts. */
 const showsLogo = (o: { logoUrl?: string }, now: Date) =>
@@ -337,7 +338,12 @@ export function startLogoQueue(user: Pick<User, 'id'>): () => void {
     timer = undefined;
     if (stopped) return;
     let wait = 60_000;
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (visible && !isLeader()) {
+      // another tab asks (engine/tabLeader.ts): this one only notes which companies its tiles showed
+      await shownCompanies(user.id, new Date()).catch(() => undefined);
+      endActivity('logos');
+    } else if (visible) {
       busy = true;
       await pull();
       const r = await fetchLogos(user).catch(() => ({ step: 'off' as const }));
@@ -361,11 +367,15 @@ export function startLogoQueue(user: Pick<User, 'id'>): () => void {
     schedule(Math.max(500, (nextCall.get(user.id) ?? 0) - Date.now()));
   };
   listeners.add(onWant);
+  const offLeader = onLeaderChange(() => {
+    if (!stopped && !busy && isLeader()) schedule(4000);
+  });
   schedule(4000);
   return () => {
     stopped = true;
     endActivity('logos');
     listeners.delete(onWant);
+    offLeader();
     if (timer) clearTimeout(timer);
   };
 }

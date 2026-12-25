@@ -7,6 +7,7 @@ import { MEDAL_BY_ID } from '@orbit/core/profile';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { checkMedals } from '../engine/profile';
+import { isLeader, onLeaderChange } from '../engine/tabLeader';
 import { medalTitle } from '../pages/profile/medals';
 import { useToast } from '../ui';
 
@@ -22,7 +23,8 @@ export function useMedalWatch(userId: string | undefined) {
     // a look that came due while the tab was hidden is made when the student is back
     let owed = false;
     const run = async () => {
-      if (document.hidden) {
+      // hidden, or beside the tab that looks (engine/tabLeader.ts): a medal is said once, in one tab
+      if (document.hidden || !isLeader()) {
         owed = true;
         return;
       }
@@ -46,8 +48,10 @@ export function useMedalWatch(userId: string | undefined) {
       if (owed && !document.hidden) void run();
     };
     document.addEventListener('visibilitychange', back);
+    const offLeader = onLeaderChange(back);
     return () => {
       stopped = true;
+      offLeader();
       clearTimeout(first);
       clearInterval(every);
       document.removeEventListener('visibilitychange', back);
