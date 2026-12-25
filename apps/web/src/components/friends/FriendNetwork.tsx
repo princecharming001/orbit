@@ -99,7 +99,13 @@ export function FriendNetwork({
   friends: readonly Friend[];
   onPick: (next: Picked[]) => void;
   /** file the ask with a friend; `failed` is called when it did not go, so the row can be asked again */
-  onAsk: (friend: Friend, target: FriendShare, note: string, failed: () => void) => Promise<boolean>;
+  onAsk: (
+    friend: Friend,
+    target: FriendShare,
+    note: string,
+    failed: () => void,
+    linkedin: boolean,
+  ) => Promise<boolean>;
 }) {
   const toast = useToast();
   const nav = useNavigate();
@@ -441,10 +447,14 @@ export function FriendNetwork({
                   <AskNote
                     friend={through.by.friend}
                     target={share}
-                    onSend={(s, note) => {
+                    onSend={(s, note, linkedin) => {
                       mark(askKey, true);
-                      return onAsk((through.by as Extract<Picked, { kind: 'friend' }>).friend, s, note, () =>
-                        mark(askKey, false),
+                      return onAsk(
+                        (through.by as Extract<Picked, { kind: 'friend' }>).friend,
+                        s,
+                        note,
+                        () => mark(askKey, false),
+                        linkedin,
                       );
                     }}
                     onClose={() => setAsking(undefined)}

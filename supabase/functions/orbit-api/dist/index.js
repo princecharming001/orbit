@@ -11428,7 +11428,7 @@ var MAX_WORDS = {
   first_touch: 110,
   warm_first_touch: 110,
   forwardable_blurb: 90,
-  // plan 29 §A4: the friend's own words around the blurb they pass on; the blurb itself is counted
+  // plan 29 §A4: a short introduction in the friend's own words
   forward_intro: 160,
   reengage: 90
 };
@@ -35092,12 +35092,12 @@ function forwardSubject(i) {
   return `Intro: ${i.askerFirst} and ${i.targetFirst}`;
 }
 function forwardBody(i) {
-  const note2 = i.note.trim().replace(/^["“]+|["”]+$/g, "");
+  const year = i.askerYear ? `'${String(i.askerYear).slice(-2)}` : "";
+  const from = i.askerSchool?.trim() ? ` (${[i.askerSchool.trim(), year].filter(Boolean).join(" ")})` : "";
   return [
     `Hi ${i.targetFirst},`,
-    `${i.askerName} asked me to put you two in touch. In their words:`,
-    `"${note2}"`,
-    `Cc'ing ${i.askerFirst} so you two can take it from here. No pressure either way, and no need to reply to me.`,
+    `I'd like to introduce you to ${i.askerName}${from}, who asked me for an intro and would love to talk with you.`,
+    `Cc'ing ${i.askerFirst} so you two can take it from here. No worries if now isn't a good time.`,
     i.meFirst
   ].join("\n\n");
 }
@@ -36201,10 +36201,12 @@ async function shares(ctx, friendUserId, b = {}) {
   const least = Number(ctx.url.searchParams.get("minCloseness") ?? b.minCloseness);
   const cursor = param("cursor") || null;
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const [friend, targets, self] = await Promise.all([
+  const opening2 = !company && !q && !personId && !offset;
+  const [friend, targets, self, reach] = await Promise.all([
     friendFor(db2, me2, friendUserId),
     targetNames(db2, me2),
-    selfKeys(db2, me2)
+    selfKeys(db2, me2),
+    opening2 ? askReach(db2, me2, friendUserId) : void 0
   ]);
   const page2 = await sharesPage(db2, friend, {
     ...company ? { company } : {},
@@ -36222,7 +36224,8 @@ async function shares(ctx, friendUserId, b = {}) {
     friendUserId,
     shares: page2.rows.map(publicShare),
     total: page2.total,
-    nextCursor: offset + SHARES_PAGE < page2.total ? `c${offset + SHARES_PAGE}` : null
+    nextCursor: offset + SHARES_PAGE < page2.total ? `c${offset + SHARES_PAGE}` : null,
+    ...reach ? reach.ok ? { linkedin: true } : { linkedin: false, notOnLinkedin: reach.why } : {}
   };
   return json(200, out);
 }
@@ -36305,14 +36308,19 @@ async function routes(ctx) {
 }
 async function askViews(db2, rows) {
   if (!rows.length) return [];
-  const [users, targets] = await Promise.all([
+  const forwards = rows.flatMap((r) => r.forwarded_message_id ? [r.forwarded_message_id] : []);
+  const [users, targets, drafts] = await Promise.all([
     usersById(db2, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
     db2.sql`
       select p.id, p.display_name, p.photo_url, p.org_raw, o.name as org_name from orbit.people p
         left join orbit.organizations o on o.id = p.org_id
-       where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`
+       where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`,
+    // a forward is a draft the friend still has to send: "forwarded" is said only of one that went
+    forwards.length ? db2.sql`
+          select id from orbit.drafts where id = any(${forwards}::uuid[]) and status = 'sent'` : Promise.resolve([])
   ]);
   const target = new Map(targets.map((t) => [t.id, t]));
+  const went = new Set(drafts.map((d) => d.id));
   const name = (id) => {
     const u2 = users.get(id);
     return u2 ? nameOf2(u2) : "Someone";
@@ -36336,14 +36344,16 @@ async function askViews(db2, rows) {
       status: r.status,
       createdAt: iso(r.created_at),
       answeredAt: iso(r.answered_at),
-      forwardedDraftId: r.forwarded_message_id
+      forwardedDraftId: r.forwarded_message_id,
+      ...r.sent_channel && r.sent_at ? { sent: { channel: r.sent_channel, at: iso(r.sent_at) } } : {},
+      ...r.status === "forwarded" ? { forwardSent: !r.forwarded_message_id || went.has(r.forwarded_message_id) } : {}
     };
   });
 }
 async function askView(db2, r) {
   return (await askViews(db2, [r]))[0];
 }
-var ASK_COLUMNS = "id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id";
+var ASK_COLUMNS = "id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at";
 async function listAsks(ctx) {
   const db2 = ctx.db;
   const me2 = ctx.userId;
@@ -36359,6 +36369,114 @@ async function listAsks(ctx) {
     received: views.filter((a) => a.askerUserId !== me2)
   };
   return json(200, out);
+}
+async function askReach(db2, me2, friendUserId) {
+  const [r] = await db2.sql`
+    select acct.account, p.id as person_id, p.linkedin_member_id, p.linkedin_slug, p.connected, p.do_not_contact
+      from orbit.users u
+      left join lateral (
+        select external_account_id as account from orbit.integration_accounts
+         where user_id = ${me2}::uuid and provider = 'linkedin' and status = 'active'
+           and external_account_id is not null
+         limit 1) acct on true
+      left join lateral (
+        select a.sync_state->'linkedin'->>'selfMemberId' as member from orbit.integration_accounts a
+         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+         limit 1) their_account on true
+      left join lateral (
+        select s.linkedin_member_id as member, lower(s.linkedin_slug) as slug from orbit.people s
+         where s.user_id = u.id and s.is_self and s.deleted_at is null
+         limit 1) their_self on true
+      left join lateral (
+        select q.id::text as id, q.linkedin_member_id, q.linkedin_slug, q.do_not_contact,
+               q.linkedin_connected_on is not null as connected
+          from orbit.people q
+         where q.user_id = ${me2}::uuid and q.deleted_at is null and q.merged_into is null and not q.is_self
+           and (q.linkedin_member_id = their_account.member
+                or q.linkedin_member_id = their_self.member
+                or lower(q.linkedin_slug) = their_self.slug
+                or exists (select 1 from orbit.person_identities pi
+                            where pi.person_id = q.id and pi.user_id = ${me2}::uuid and pi.kind = 'email'
+                              and pi.value_norm = lower(u.email)))
+         order by (q.linkedin_connected_on is not null) desc, q.updated_at desc
+         limit 1) p on true
+     where u.id = ${friendUserId}::uuid`;
+  if (!r?.account) return { ok: false, why: "linkedin_not_connected" };
+  if (!r.person_id || !r.connected || !r.linkedin_member_id && !r.linkedin_slug)
+    return { ok: false, why: "not_a_connection" };
+  if (r.do_not_contact) return { ok: false, why: "do_not_contact" };
+  return {
+    ok: true,
+    personId: r.person_id,
+    member: r.linkedin_member_id,
+    slug: r.linkedin_slug,
+    accountId: r.account
+  };
+}
+async function sendAsk(ctx, row) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  if (row.sent_at) return { row };
+  const reach = await askReach(db2, me2, row.friend_user_id);
+  if (!reach.ok) return { row, notSent: reach.why };
+  const [mine] = await db2.sql`
+    update orbit.friend_intro_asks set sent_channel = 'linkedin', sent_at = ${now}::timestamptz
+     where id = ${row.id}::uuid and asker_user_id = ${me2}::uuid and status = 'asked' and sent_at is null
+     returning id`;
+  if (!mine) {
+    const [as] = await db2.query(
+      `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
+      [row.id, me2]
+    );
+    return { row: as ?? row };
+  }
+  const text6 = row.note;
+  const out = await linkedinSend(ctx.services(), {
+    accountId: reach.accountId,
+    attendeeId: reach.member,
+    slug: reach.slug,
+    connected: true,
+    text: text6
+  });
+  if (!out.ok) {
+    await db2.sql`
+      update orbit.friend_intro_asks set sent_channel = null, sent_at = null where id = ${row.id}::uuid`;
+    return { row, notSent: out.ambiguous ? "linkedin_unconfirmed" : "linkedin_failed" };
+  }
+  await Promise.all([
+    logAudit(ctx, "friends.ask.send", "friend_intro_asks", row.id, { channel: "linkedin" }),
+    // kept with the friend's own history, so their answer on LinkedIn has a thread to land on. It went out whatever
+    // happens here
+    out.chatId ? db2.begin(
+      async (tx) => recordLinkedinSend(tx, me2, await loadSelf(tx, me2), {
+        chatExternalId: out.chatId,
+        messageId: out.providerMessageId,
+        personId: reach.personId,
+        text: text6,
+        at: now.toISOString()
+      })
+    ).catch((e) => console.warn("[orbit friends] ask record", e instanceof Error ? e.message : e)) : void 0
+  ]);
+  return { row: { ...row, sent_channel: "linkedin", sent_at: now } };
+}
+async function sendAskRoute(ctx, askId) {
+  const [r] = await ctx.db.query(
+    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
+    [askId, ctx.userId]
+  );
+  if (!r) throw new HttpError(404, "not_found", "no such ask");
+  if (r.status !== "asked") throw new HttpError(409, "already_answered", "that ask was answered");
+  const went = await sendAsk(ctx, r);
+  const out = {
+    ask: await askView(ctx.db, went.row),
+    ...went.notSent ? { notSent: went.notSent } : {}
+  };
+  return json(200, out);
+}
+async function sendAskFlat(ctx) {
+  const b = await body(ctx);
+  return sendAskRoute(ctx, uuid(b, "id"));
 }
 async function ask(ctx) {
   const b = await body(ctx);
@@ -36417,13 +36535,14 @@ async function ask(ctx) {
       now
     ]
   );
+  const went = b.linkedin === true ? await sendAsk(ctx, row) : { row };
   const [view2] = await Promise.all([
-    askView(db2, row),
+    askView(db2, went.row),
     logAudit(ctx, "friends.ask", "friend_intro_asks", row.id, { friendUserId }),
     // a card that suggested this ask, if one is still open, is done
     settleCard(db2, me2, `friend_ask:${friendUserId}:${targetPersonId}`, "done", now)
   ]);
-  const out = { ask: view2 };
+  const out = { ask: view2, ...went.notSent ? { notSent: went.notSent } : {} };
   return json(200, out);
 }
 async function respond(ctx, askId, b) {
@@ -36466,7 +36585,8 @@ async function respond(ctx, askId, b) {
     targetFirst,
     askerName: nameOf2(asker),
     askerFirst: firstOf(asker),
-    note: r.note,
+    askerSchool: asker.school ? schoolShort(asker.school) || asker.school : null,
+    askerYear: asker.grad_year,
     meFirst: firstOf(meRow)
   };
   const customBody = typeof b.body === "string" && b.body.trim() ? b.body.trim() : null;
@@ -36516,6 +36636,8 @@ function friendPatternRoute(path) {
       auth: true,
       run: async (ctx) => respond(ctx, respondM[1].toLowerCase(), await body(ctx))
     };
+  const sendM = /^\/friends\/asks\/([0-9a-f-]{36})\/send$/i.exec(path);
+  if (sendM) return { method: "POST", auth: true, run: (ctx) => sendAskRoute(ctx, sendM[1].toLowerCase()) };
   return void 0;
 }
 var friendRoutes = {
@@ -36534,7 +36656,8 @@ var friendRoutes = {
     auth: true,
     run: (ctx) => ctx.req.method === "GET" ? listAsks(ctx) : ask(ctx)
   },
-  "/friends/asks/respond": { method: "POST", auth: true, run: respondFlat }
+  "/friends/asks/respond": { method: "POST", auth: true, run: respondFlat },
+  "/friends/asks/send": { method: "POST", auth: true, run: sendAskFlat }
 };
 
 // supabase/functions/orbit-api/routes/friendsDiscover.ts
@@ -59793,19 +59916,23 @@ var DraftPatchS = z14.object({
   body: z14.string().trim().min(1).max(2e4).optional(),
   // plan 43 §6: a draft moved to Messages ("Open in Messages"), or back to where it was. A Messages draft is a
   // handoff the student completes: the server keeps it and never sends it (sending/send.ts)
-  channel: z14.enum(["gmail", "linkedin", "instagram", "x", "imessage"]).optional()
+  channel: z14.enum(["gmail", "linkedin", "instagram", "x", "imessage"]).optional(),
+  // the student's star on a draft; null takes it off
+  starredAt: z14.string().datetime({ offset: true }).nullable().optional()
 });
 async function pushDraft(db2, userId, id, row) {
   const p2 = DraftPatchS.safeParse({
     status: row.status,
     subject: row.subject,
     body: row.body,
-    channel: row.channel
+    channel: row.channel,
+    starredAt: row.starredAt
   });
   if (!p2.success) throw new ChangeError("invalid", p2.error.issues[0]?.message ?? "invalid draft change");
-  const { status: status4, subject, body: body3, channel } = p2.data;
+  const { status: status4, subject, body: body3, channel, starredAt } = p2.data;
   const hasSubject = "subject" in row;
-  if (!status4 && !hasSubject && body3 === void 0 && !channel)
+  const hasStar = starredAt !== void 0;
+  if (!status4 && !hasSubject && body3 === void 0 && !channel && !hasStar)
     throw new ChangeError("invalid", "nothing to change");
   const dismissing = status4 === "discarded" || status4 === "cancelled";
   const [r] = await db2.sql`
@@ -59813,6 +59940,7 @@ async function pushDraft(db2, userId, id, row) {
       subject = case when ${hasSubject}::boolean then ${subject ?? null}::text else t.subject end,
       body = coalesce(${body3 ?? null}::text, t.body),
       channel = coalesce(${channel ?? null}::text, t.channel),
+      starred_at = case when ${hasStar}::boolean then ${starredAt ?? null}::timestamptz else t.starred_at end,
       status = coalesce(${status4 ?? null}::text, t.status),
       cancel_reason = case when ${status4 ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
      where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
@@ -59826,7 +59954,7 @@ async function pushDraft(db2, userId, id, row) {
       return shape("drafts", cur.row);
     throw new ChangeError("conflict", `the draft is already ${cur.status}`);
   }
-  const changed = ["status", "subject", "body", "channel"].filter((k) => k in row);
+  const changed = ["status", "subject", "body", "channel", "starredAt"].filter((k) => k in row);
   await audit5(db2, userId, "sync.update", "drafts", id, changed);
   if (body3 !== void 0)
     await recordDraftEdit(db2, r.row);

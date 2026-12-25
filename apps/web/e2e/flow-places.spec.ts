@@ -45,10 +45,8 @@ test.describe('Stay where you are', () => {
     await expect(sheet.getByTestId('friend-ask-picked')).toContainText('Dan Lee');
     await expect(sheet.getByTestId('friend-ask-send')).toBeInViewport();
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
-    // it opens ready to send: the note is already written, and the student can change it
-    await expect(sheet.getByTestId('friend-ask-note')).toHaveValue(
-      /^Hi Dan, .* would love 15 minutes to hear about your/,
-    );
+    // it opens ready to send: a short message to Ana is there, and the student can change it
+    await expect(sheet.getByTestId('friend-ask-note')).toHaveValue(/^Hey Ana, .*Dan Lee/);
     await sheet
       .getByTestId('friend-ask-note')
       .fill('Junior at Cornell on payments infra, would love 15 minutes.');

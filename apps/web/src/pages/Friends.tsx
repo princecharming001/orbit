@@ -8,6 +8,7 @@
  */
 import type {
   Friend,
+  FriendIntroAsk,
   FriendInvite,
   FriendShare,
   FriendShareMode,
@@ -54,6 +55,8 @@ import { db } from '../db/schema';
 import {
   acceptFriend,
   askFriendForIntro,
+  askNotSentWhy,
+  askSaid,
   declineFriend,
   endFriendship,
   FRIENDS_EMPTY,
@@ -70,6 +73,7 @@ import {
   requestFriend,
   respondToAsk,
   searchOrbit,
+  sendAskOnLinkedIn,
   setShareMode,
   suggestFriends,
 } from '../engine/friends';
@@ -595,24 +599,27 @@ export function FriendsPage() {
     void refresh();
     return true;
   };
-  // the ask reads as sent the moment it is pressed; the call goes on behind, and a refusal is told when it comes
+  // the card closes the moment Ask is pressed; the call goes on behind, and what became of it is said when it comes:
+  // where the ask went (the friend's LinkedIn, or Orbit alone and why), or that it did not go
   const sendAsk = async (
     friend: Pick<Friend, 'userId' | 'name'>,
     target: FriendShare,
     note: string,
     failed?: () => void,
+    linkedin = false,
   ) => {
     const f = friend.name.split(' ')[0];
-    const t = target.displayName.split(' ')[0];
-    toast.push({
-      text: `Asked ${f} to introduce you to ${t}. It waits on them; nothing was sent to ${t}.`,
-      tone: 'good',
-      ttl: 7000,
-    });
-    void askFriendForIntro(user, friend.userId, target.personId, note)
+    void askFriendForIntro(user, friend.userId, target.personId, note, { linkedin })
       .catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : 'Try again.' }))
       .then((r) => {
-        if (r.ok) return;
+        if (r.ok) {
+          toast.push({
+            text: askSaid(r.value, r.notSent),
+            tone: r.notSent ? 'neutral' : 'good',
+            ttl: 9000,
+          });
+          return;
+        }
         failed?.();
         toast.push({
           text: `Your ask to ${f} did not go. ${r.message}`,
@@ -622,6 +629,33 @@ export function FriendsPage() {
         });
       });
     return true;
+  };
+  // an ask that waits in Orbit alone, sent to the friend on LinkedIn on this press
+  const sendOnLinkedIn = async (a: FriendIntroAsk) => {
+    const f = a.friendName.split(' ')[0] ?? a.friendName;
+    // the row says sent on the press; when it did not go, the row takes it back and the toast says why
+    const said = toast.push({ text: `Sent to ${f} on LinkedIn. It waits on ${f}.`, tone: 'good' });
+    await instant({
+      key: `friend:ask:${a.id}`,
+      apply: async () => {
+        await db.friendAsks.update(a.id, { sent: { channel: 'linkedin', at: new Date().toISOString() } });
+        return async () => {
+          await db.friendAsks.update(a.id, { sent: a.sent });
+        };
+      },
+      run: () => sendAskOnLinkedIn(user, a.id),
+      refused: (r) =>
+        !r.ok ? r.message : r.value.sent ? undefined : `${askNotSentWhy(r.notSent ?? 'linkedin_failed', f)}.`,
+      failed: '',
+      onFail: (why) => {
+        toast.dismiss(said);
+        toast.push({
+          text: `Not marked as sent on LinkedIn: ${why} It still waits for ${f} in Orbit.`,
+          tone: 'bad',
+          ttl: 9000,
+        });
+      },
+    });
   };
   const respond = async (askRow: { id: string }, action: 'forward' | 'decline') => {
     if (action === 'decline') {
@@ -837,7 +871,7 @@ export function FriendsPage() {
                           user={user}
                           friend={f}
                           initialTarget={asking.target}
-                          onSend={(t, n) => sendAsk(f, t, n)}
+                          onSend={(t, n, li) => sendAsk(f, t, n, undefined, li)}
                           onClose={() => setAsking(undefined)}
                           busy={!!working.busy}
                         />
@@ -856,6 +890,7 @@ export function FriendsPage() {
                 friends={friends}
                 user={user}
                 onRespond={respond}
+                onSend={sendOnLinkedIn}
                 busy={!!working.busy}
               />
             </Section>
@@ -888,7 +923,7 @@ export function FriendsPage() {
         inviteLink={link}
         ready={openGroup ? joinsPending.current[openGroup] : undefined}
         onClose={() => setOpenGroup(undefined)}
-        onAsk={(m, t, n) => sendAsk(m, t, n)}
+        onAsk={(m, t, n, li) => sendAsk(m, t, n, undefined, li)}
         onAdd={addClassmate}
         onLeave={leave}
         onCopied={(ok, l) =>

@@ -35,12 +35,20 @@ const show = (
   received: FriendIntroAsk[],
   mine: FriendIntroAsk[],
   onRespond = vi.fn(async () => undefined),
+  onSend = vi.fn(async (_: FriendIntroAsk) => undefined),
 ) => {
   act(() =>
     root.render(
       <MemoryRouter>
         <ToastProvider>
-          <AsksCard received={received} mine={mine} friends={[]} user={me} onRespond={onRespond} />
+          <AsksCard
+            received={received}
+            mine={mine}
+            friends={[]}
+            user={me}
+            onRespond={onRespond}
+            onSend={onSend}
+          />
         </ToastProvider>
       </MemoryRouter>,
     ),
@@ -76,6 +84,32 @@ describe('AsksCard', () => {
     show([toMe('r', { status: 'declined', answeredAt: new Date().toISOString() })], [ask('a')]);
     expect(on()).toBe('Asked you 1');
     expect(q('friend-ask-status')[0]!.textContent).toContain('Not this time');
+  });
+
+  // a row read "Asked" for an ask that had only been saved in Orbit: nothing had gone anywhere the friend would see it
+  it('says where the ask went: Orbit only, with LinkedIn one press away, or sent on LinkedIn', async () => {
+    const onSend = vi.fn(async (_: FriendIntroAsk) => undefined);
+    show([], [ask('a')], undefined, onSend);
+    expect(q('friend-ask-status')[0]!.textContent).toMatch(/^In Orbit only/);
+    await act(async () => q('friend-ask-linkedin-send')[0]!.click());
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+    // the press sends; it does not open the note
+    expect(q('friend-ask-note-text')).toHaveLength(0);
+    show([], [ask('a', { sent: { channel: 'linkedin', at: new Date().toISOString() } })]);
+    expect(q('friend-ask-status')[0]!.textContent).toMatch(/^Sent on LinkedIn/);
+    expect(q('friend-ask-linkedin-send')).toHaveLength(0);
+  });
+
+  it('says forwarded only of a forward that left, on both sides', () => {
+    const yes = { status: 'forwarded' as const, answeredAt: new Date().toISOString(), forwardedDraftId: 'd' };
+    show([toMe('r', { ...yes, forwardSent: false })], [ask('a', { ...yes, forwardSent: false })]);
+    expect(q('friend-ask-status')[0]!.textContent).toBe('Said yes, not sent yet');
+    act(() => q('friend-asks-tab-received')[0]!.click());
+    expect(q('friend-ask-status')[0]!.textContent).toBe('In your Drafts, not sent');
+    show([], [ask('a', { ...yes, forwardSent: true })]);
+    act(() => q('friend-asks-tab-mine')[0]!.click());
+    expect(q('friend-ask-status')[0]!.textContent).toMatch(/^Forwarded/);
+    expect(q('friend-ask-mine')[0]!.textContent).toContain('Thank Ana when Dan replies');
   });
 
   it('a settled row opens on its note, and a long list shows six first', () => {

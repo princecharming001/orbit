@@ -273,6 +273,52 @@ test.describe('group community (fake orbit-api)', () => {
     expect(api.state.community.elo).toBe(1000);
   });
 
+  test('the company field opens on companies, never schools, and lists a school typed for once', async ({
+    page,
+  }) => {
+    const at = '2026-10-01T12:00:00.000Z';
+    const orgs = [
+      ...Array(9).fill('UC Berkeley'),
+      ...Array(4).fill('Berkeley'),
+      ...Array(5).fill('UCLA'),
+      ...Array(3).fill('Amazon'),
+      ...Array(2).fill('Stripe'),
+      'Figma',
+    ];
+    const { panel } = await open(page, (a) =>
+      a.state.pages.push({
+        changes: {
+          people: orgs.map((org, i) => ({
+            id: `0d2a7c4e-5b1f-4a9e-8c3d-0a11e10c1b${String(i).padStart(2, '0')}`,
+            userId: a.state.user.id,
+            displayName: `Person ${i}`,
+            firstName: 'Person',
+            lastName: String(i),
+            currentTitle: 'Student',
+            currentOrganizationRaw: org,
+            strength: 40,
+            sources: ['linkedin'],
+            createdAt: at,
+            updatedAt: at,
+          })),
+        },
+      }),
+    );
+    await panel.getByRole('tab', { name: 'Bounties' }).click();
+    await panel.getByTestId('bounty-new').click();
+    await panel.getByTestId('bounty-company').click();
+    const rows = page.getByTestId('suggest-option');
+    await expect(rows).toHaveText([/Amazon/, /Stripe/, /Figma/]);
+    await shot(page, 'c9-company-opening');
+    await panel.getByTestId('bounty-company').fill('berk');
+    await expect(rows.first()).toContainText('UC Berkeley');
+    await expect(rows.first()).toContainText('13 people');
+    expect(
+      (await rows.allInnerTexts()).filter((t) => /^(UC )?Berkeley\b(?! Lab)/.test(t.trim())),
+    ).toHaveLength(1);
+    await shot(page, 'c9-company-berk');
+  });
+
   test('someone else’s bounty: I can help sends an offer once', async ({ page }) => {
     const { api, panel } = await open(page, (a) => {
       a.state.community.bounties.push({

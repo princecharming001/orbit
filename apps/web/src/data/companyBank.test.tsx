@@ -1,7 +1,7 @@
-import { COMPANY_BANK, companyDomain } from '@orbit/core';
+import { COMPANY_BANK, companyDomain, type Person } from '@orbit/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
-import { COMMON_COMPANIES, SENTENCE_COMPANIES, suggestCompanies } from './companies';
+import { COMMON_COMPANIES, SENTENCE_COMPANIES, suggestCompanies, topCompanies } from './companies';
 
 const values = async (q: string) => (await suggestCompanies(q)).map((s) => s.value);
 
@@ -62,5 +62,51 @@ describe('company bank', () => {
     const got = await suggestCompanies('zorblax');
     expect(got[0]?.value).toBe('Zorblax Robotics');
     expect(got[0]?.sub).toContain('W24');
+  });
+});
+
+describe('a field that names a company', () => {
+  beforeEach(async () => {
+    await db.people.clear();
+    await db.searchCache.clear();
+    const at: [string, number][] = [
+      ['UC Berkeley', 9],
+      ['Berkeley', 4],
+      ['University of California, Berkeley', 2],
+      ['UCSC', 6],
+      ['Washington High School', 5],
+      ['Stealth Startup', 5],
+      ['Amazon', 3],
+      ['Allen Institute', 2],
+      ['Berkeley Lab', 1],
+    ];
+    await db.people.bulkPut(
+      at.flatMap(([org, n]) =>
+        Array.from(
+          { length: n },
+          (_, i) => ({ id: `${org}-${i}`, userId: 'u', currentOrganizationRaw: org }) as unknown as Person,
+        ),
+      ),
+    );
+  });
+
+  it('opens on companies: no schools, and nowhere called Stealth', async () => {
+    expect((await topCompanies()).map((s) => s.value)).toEqual(['Amazon', 'Allen Institute', 'Berkeley Lab']);
+  });
+
+  it('has a school once, with everyone there, under any way of typing it', async () => {
+    for (const q of ['berk', 'uc berk', 'university of california, b']) {
+      const rows = await suggestCompanies(q, [], 8, true);
+      expect(rows.filter((s) => /berkeley$/i.test(s.value)).map((s) => [s.value, s.sub])).toEqual([
+        ['UC Berkeley', '15 people you know there'],
+      ]);
+    }
+    // the lab named after it is its own employer
+    expect((await suggestCompanies('berk', [], 8, true)).map((s) => s.value)).toContain('Berkeley Lab');
+  });
+
+  it('keeps each spelling for a search filter, which matches on it', async () => {
+    const rows = (await suggestCompanies('berk')).map((s) => s.value);
+    expect(rows).toEqual(expect.arrayContaining(['UC Berkeley', 'Berkeley']));
   });
 });

@@ -2,7 +2,13 @@
  * Companies to suggest as targets: the ones students aim for most, and any company already in the student's own
  * network (someone there is the best way in). Free text still wins; this just saves the typing.
  */
-import { COMPANY_BANK, normalizeCompany } from '@orbit/core';
+import {
+  COMPANY_BANK,
+  isPlaceholderCompany,
+  looksLikeSchool,
+  normalizeCompany,
+  schoolDomain,
+} from '@orbit/core';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { peopleNow } from '../db/rows';
 import { db } from '../db/schema';
@@ -85,37 +91,54 @@ async function cachedStartups(): Promise<{ name: string; ycBatch?: string }[]> {
   }
 }
 
+/** Works with a school's name in it, or its web address, without being the school: a lab, a hospital. */
+const NOT_THE_SCHOOL = /\b(labs?|laborator(?:y|ies)|health|healthcare|hospitals?|medicine|medical)\b/i;
+
+/** A place people study at rather than a company to get into. The bank's own employers ("Allen Institute") are not. */
+export function isSchool(name: string): boolean {
+  const sector = SECTOR_OF.get(normalizeCompany(name));
+  if ((sector && sector !== 'Education') || NOT_THE_SCHOOL.test(name)) return false;
+  return looksLikeSchool(name) || !!schoolDomain(name);
+}
+
+/** One key for every way of writing a place: a school by its web address ("Berkeley" is "UC Berkeley"). */
+export const placeKey = (name: string): string =>
+  (isSchool(name) && schoolDomain(name)) || normalizeCompany(name);
+
 /**
  * Company suggestions for what is typed: the student's own network first ("3 people there"), then the common
- * ones. `taken` are companies already on the list, left out.
+ * ones. `taken` are companies already on the list, left out. `oneSchool` gives a school one row however people write
+ * it, for a field that only names the place; a search filter keeps each spelling, since it matches on it.
  */
 export async function suggestCompanies(
   query: string,
   taken: string[] = [],
   limit = 8,
+  oneSchool = false,
 ): Promise<Suggestion[]> {
   const q = fold(query);
   if (!q) return [];
   const takenKeys = new Set(taken.map((t) => normalizeCompany(t)));
   const out = new Map<string, Suggestion & { rank: number }>();
-  const add = (name: string, sub: string | undefined, rank: number) => {
-    const key = normalizeCompany(name);
-    if (!key || takenKeys.has(key)) return;
+  const scoreOf = (name: string) => {
     const f = fold(name);
-    const score = f.startsWith(q)
-      ? 2
-      : f.split(' ').some((w) => w.startsWith(q))
-        ? 1
-        : f.includes(q)
-          ? 0.5
-          : 0;
+    if (f.startsWith(q)) return 2;
+    if (f.split(' ').some((w) => w.startsWith(q))) return 1;
+    return f.includes(q) ? 0.5 : 0;
+  };
+  // `spellings`: the other ways people write it, any of which may be what is being typed
+  const add = (name: string, sub: string | undefined, rank: number, spellings: string[] = [name]) => {
+    const key = oneSchool ? placeKey(name) : normalizeCompany(name);
+    if (!key || takenKeys.has(normalizeCompany(name))) return;
+    const score = Math.max(...spellings.map(scoreOf));
     if (!score) return;
     const cur = out.get(key);
     if (!cur || cur.rank < rank + score)
       out.set(key, { value: name, sub, mark: <Logo name={name} />, rank: rank + score });
   };
-  for (const { name, n } of (await networkCompanies()).values())
-    add(name, `${n} ${n === 1 ? 'person' : 'people'} you know there`, 10 + Math.min(n, 5));
+  const known = await networkCompanies();
+  for (const { name, n, spellings } of oneSchool ? onePerPlace(known) : known.values())
+    add(name, `${n} ${n === 1 ? 'person' : 'people'} you know there`, 10 + Math.min(n, 5), spellings);
   for (const name of COMMON_COMPANIES) add(name, SECTOR_OF.get(normalizeCompany(name)), 0);
   // startups the app already loaded for company search (Y Combinator), after the bank
   for (const f of await cachedStartups())
@@ -126,9 +149,13 @@ export async function suggestCompanies(
     .map(({ rank: _r, ...s }) => s);
 }
 
-/** The companies the student knows most people at: what a company field opens on before anything is typed. */
+/**
+ * The companies the student knows most people at: what a company field opens on before anything is typed. Classmates
+ * would fill it with schools, and "Stealth" is nowhere to be introduced to, so neither is offered until it is typed.
+ */
 export async function topCompanies(limit = 6): Promise<Suggestion[]> {
   return [...(await networkCompanies()).values()]
+    .filter((c) => !isSchool(c.name) && !isPlaceholderCompany(c.name))
     .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
     .slice(0, limit)
     .map(({ name, n }) => ({
@@ -138,7 +165,27 @@ export async function topCompanies(limit = 6): Promise<Suggestion[]> {
     }));
 }
 
-type AtCompany = Map<string, { name: string; n: number }>;
+interface AtPlace {
+  name: string;
+  n: number;
+  spellings?: string[];
+}
+type AtCompany = Map<string, AtPlace>;
+
+/** The same counts with each school once, under the name most people there use. */
+function onePerPlace(counts: AtCompany): AtPlace[] {
+  const out = new Map<string, AtPlace & { spellings: string[] }>();
+  for (const c of [...counts.values()].sort((a, b) => b.n - a.n)) {
+    const key = placeKey(c.name);
+    const at = out.get(key);
+    if (at) {
+      at.n += c.n;
+      at.spellings.push(c.name);
+    } else out.set(key, { name: c.name, n: c.n, spellings: [c.name] });
+  }
+  return [...out.values()];
+}
+
 let counted: { byId: unknown; counts: AtCompany } | undefined;
 
 /** The student's people, from memory; everyone in this browser before it is known whose it is. */

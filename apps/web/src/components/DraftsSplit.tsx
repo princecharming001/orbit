@@ -1,12 +1,15 @@
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { type CSSProperties, useEffect, useRef } from 'react';
+import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useRef } from 'react';
 import { db } from '../db/schema';
+import { type DraftPick, draftIdOf, starredFirst } from '../engine/draftPicks';
 import { Avatar, ChannelMark, cx } from '../ui';
 import { PersonCompanyLogo } from './CompanyLogo';
 import { MessageOption, MessagePane } from './DraftMessage';
+import { PickFace, StarMark } from './DraftPicks';
 import { ResizeHandle, useResizableWidth } from './ResizeHandle';
 import { gapLabel, KIND_LABEL, SuggestionCard } from './SuggestionCard';
+import type { DraftPicks, RowPick } from './useDraftPicks';
 
 export interface DraftGroup {
   label: string;
@@ -16,6 +19,18 @@ export interface DraftGroup {
    * and drafts the student started on a person's page
    */
   messages?: OutboundMessage[];
+  /** messages to send, which can be picked together; not set for cards that ask for something else */
+  pickable?: boolean;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+/** A group's rows as listed: starred first, then its messages, then its cards. */
+export function rowsOf(g: DraftGroup, starred: ReadonlySet<string> = NONE): DraftPick[] {
+  return starredFirst<DraftPick>(
+    [...(g.messages ?? []).map((o) => ({ id: o.id, o })), ...g.items.map((s) => ({ id: s.id, s }))],
+    (r) => starred.has(draftIdOf(r) ?? ''),
+  );
 }
 
 /**
@@ -23,23 +38,35 @@ export interface DraftGroup {
  * draft ready to edit and send (a draft the student started, or a message waiting for "I sent it", is a row like the
  * cards, listed first under To send). Arrow keys (or j and k) move down the list; when a card is sent, snoozed or
  * dismissed the next one opens.
+ *
+ * The drafts can be picked together (the circle over a photo, x for the open one) for the bar under the list.
  */
 export function DraftsSplit({
   groups,
   selectedId,
   onSelect,
   byId,
+  picks,
+  rowPick,
+  starred,
+  bar,
 }: {
   groups: DraftGroup[];
   selectedId?: string;
   onSelect: (id: string) => void;
   byId: ReadonlyMap<string, Person>;
+  /** picking several drafts at once; left out, the list only opens them */
+  picks?: DraftPicks;
+  rowPick?: (row: DraftPick) => RowPick;
+  /** the messages with a star, listed first in their group */
+  starred?: ReadonlySet<string>;
+  /** what to do with the picked ones, kept in view under the list */
+  bar?: ReactNode;
 }) {
+  const shown = groups.map((g) => ({ ...g, rows: rowsOf(g, starred) })).filter((g) => g.rows.length);
+  const firstPickable = shown.find((g) => g.pickable)?.label;
   // every row in order, a message or a card, by id
-  const all: { id: string; o?: OutboundMessage; s?: Suggestion }[] = groups.flatMap((g) => [
-    ...(g.messages ?? []).map((o) => ({ id: o.id, o })),
-    ...g.items.map((s) => ({ id: s.id, s })),
-  ]);
+  const all = shown.flatMap((g) => g.rows.map((r) => ({ ...r, pickable: !!g.pickable })));
   const selected = all.find((x) => x.id === selectedId) ?? all[0];
   const listRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
@@ -53,8 +80,15 @@ export function DraftsSplit({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+      // a row's own circle is no field to type in: the arrows still move from it
+      const typing = t?.tagName === 'INPUT' && (t as HTMLInputElement).type !== 'checkbox';
+      if (t && (t.isContentEditable || typing || ['TEXTAREA', 'SELECT'].includes(t.tagName))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'x' && picks && selected?.pickable && !document.querySelector('[role="dialog"]')) {
+        e.preventDefault();
+        picks.toggle(selected.id);
+        return;
+      }
       const step = e.key === 'ArrowDown' || e.key === 'j' ? 1 : e.key === 'ArrowUp' || e.key === 'k' ? -1 : 0;
       if (!step || !selected) return;
       const i = all.findIndex((x) => x.id === selected.id);
@@ -78,37 +112,51 @@ export function DraftsSplit({
       data-testid="drafts-split"
     >
       <div ref={listRef} className="min-w-0 space-y-4" role="listbox" aria-label="Drafts">
-        {groups
-          .filter((g) => g.items.length + (g.messages?.length ?? 0))
-          .map((g) => (
+        {shown.map((g) => {
+          const ids = g.rows.map((r) => r.id);
+          return (
             <section key={g.label}>
               <div className="flex h-[18px] items-center gap-2 mb-1.5 px-1 text-[11.5px] leading-[18px] uppercase tracking-wide text-ink-3">
                 {g.label}
-                <span className="tabular">{g.items.length + (g.messages?.length ?? 0)}</span>
+                <span className="tabular">{g.rows.length}</span>
+                {picks && g.pickable && (picks.picking || g.label === firstPickable) && (
+                  <SelectLink picks={picks} ids={ids} className="ml-auto" />
+                )}
               </div>
               <ul className="rounded-[var(--radius-card)] border border-line bg-canvas divide-y divide-line-2 overflow-hidden">
-                {g.messages?.map((o) => (
-                  <MessageOption
-                    key={o.id}
-                    o={o}
-                    person={byId.get(o.personId)}
-                    active={o.id === selected?.id}
-                    onSelect={() => onSelect(o.id)}
-                  />
-                ))}
-                {g.items.map((s) => (
-                  <DraftRow
-                    key={s.id}
-                    s={s}
-                    person={s.personId ? byId.get(s.personId) : undefined}
-                    active={s.id === selected?.id}
-                    onSelect={() => onSelect(s.id)}
-                  />
-                ))}
+                {g.rows.map((r) => {
+                  const pick = g.pickable ? rowPick?.(r) : undefined;
+                  // Shift or Cmd on the row picks, the way it does in any list; a plain press opens it beside
+                  const press = (e: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) =>
+                    pick && (e.shiftKey || e.metaKey || e.ctrlKey) ? pick.toggle(e) : onSelect(r.id);
+                  return r.o ? (
+                    <MessageOption
+                      key={r.id}
+                      o={r.o}
+                      person={byId.get(r.o.personId)}
+                      active={r.id === selected?.id}
+                      onSelect={press}
+                      pick={pick}
+                    />
+                  ) : (
+                    <DraftRow
+                      key={r.id}
+                      s={r.s!}
+                      person={r.s!.personId ? byId.get(r.s!.personId) : undefined}
+                      active={r.id === selected?.id}
+                      onSelect={press}
+                      pick={pick}
+                    />
+                  );
+                })}
               </ul>
             </section>
-          ))}
-        <p className="text-[11.5px] text-ink-3 px-1">↑ ↓ or j k to move through them.</p>
+          );
+        })}
+        <p className="text-[11.5px] text-ink-3 px-1">
+          ↑ ↓ or j k to move through them{picks ? ', x to select' : ''}.
+        </p>
+        {bar}
       </div>
       <ResizeHandle
         width={list.width}
@@ -124,7 +172,7 @@ export function DraftsSplit({
         className="min-w-0 sticky top-4 mt-6"
         data-testid="drafts-reading"
       >
-        {selected?.s && <SuggestionCard key={selected.id} s={selected.s} defaultOpen />}
+        {selected?.s && <SuggestionCard key={selected.id} s={selected.s} defaultOpen beside />}
         {selected?.o && (
           <MessagePane key={selected.id} o={selected.o} person={byId.get(selected.o.personId)} />
         )}
@@ -133,17 +181,46 @@ export function DraftsSplit({
   );
 }
 
+/** "Select" beside a list, then "Select all" (or none) for the rows under it once picking is on. */
+export function SelectLink({
+  picks,
+  ids,
+  className,
+}: {
+  picks: DraftPicks;
+  ids: string[];
+  className?: string;
+}) {
+  const all = ids.length > 0 && ids.every(picks.has);
+  return (
+    <button
+      type="button"
+      className={cx(
+        'relative rounded text-[12px] tracking-normal normal-case text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 after:absolute after:-inset-2 pointer-coarse:after:-inset-3',
+        className,
+      )}
+      onClick={() => (picks.picking ? picks.set(ids, !all) : picks.start())}
+      data-testid="drafts-select"
+    >
+      {!picks.picking ? 'Select' : all ? 'Select none' : 'Select all'}
+    </button>
+  );
+}
+
 function DraftRow({
   s,
   person,
   active,
   onSelect,
+  pick,
 }: {
   s: Suggestion;
   person?: Person;
   active: boolean;
-  onSelect: () => void;
+  onSelect: (e: MouseEvent<HTMLButtonElement>) => void;
+  pick?: RowPick;
 }) {
+  const name = person?.displayName ?? KIND_LABEL[s.kind].label;
   const draft = useLiveQuery(
     () => (s.outboundMessageId ? db.outbound.get(s.outboundMessageId) : undefined),
     [s.outboundMessageId],
@@ -152,32 +229,36 @@ function DraftRow({
   const body = draft ? (draft.bodyFinal ?? draft.bodyDraft) : '';
   const gap = body ? gapLabel(body) : undefined;
   return (
-    <li data-row={s.id}>
+    <li data-row={s.id} data-picked={pick?.picked || undefined} className="group/row relative">
+      <span className={cx('absolute top-2.5 left-3 flex', !pick && 'pointer-events-none')}>
+        <PickFace pick={pick} name={name}>
+          {person ? (
+            <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={30} />
+          ) : (
+            <span className="block w-[30px] h-[30px] rounded-full bg-canvas-2" />
+          )}
+        </PickFace>
+      </span>
       <button
         type="button"
         role="option"
         aria-selected={active}
         onClick={onSelect}
         className={cx(
-          'w-full text-left flex items-start gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:bg-canvas-2',
+          'w-full text-left flex items-start gap-2.5 pr-3 pl-[52px] py-2.5 transition-colors focus-visible:outline-none focus-visible:bg-canvas-2',
           active ? 'bg-accent-soft/60' : 'hover:bg-canvas-2',
         )}
         data-testid="drafts-row"
       >
-        {person ? (
-          <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={30} />
-        ) : (
-          <span className="w-[30px] h-[30px] rounded-full bg-canvas-2 shrink-0" />
-        )}
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className={cx('text-[13.5px] truncate', active ? 'font-semibold' : 'font-medium')}>
-              {person?.displayName ?? meta.label}
+              {name}
             </span>
             {draft && <ChannelMark channel={draft.channel} size={13} />}
             {person && <PersonCompanyLogo person={person} size={14} />}
           </span>
-          <span className="flex items-center gap-1.5 mt-0.5">
+          <span className={cx('flex items-center gap-1.5 mt-0.5', pick?.star && 'pr-6')}>
             {/* what kind of card, as a quiet word before the reason */}
             <span className="text-[12px] text-ink-2 shrink-0" data-testid="drafts-row-kind">
               {meta.label}
@@ -191,6 +272,7 @@ function DraftRow({
           )}
         </span>
       </button>
+      <StarMark pick={pick} name={name} className="absolute top-[29px] right-2" />
     </li>
   );
 }

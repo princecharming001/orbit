@@ -15,7 +15,7 @@ import { flushQueue } from '../../engine/serverSync';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import { ANA_USER_ID, type FakeOrbitApi, withFriend } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox, sayableTitle, shareTagline } from './AskIntroBox';
+import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox, shareTagline } from './AskIntroBox';
 import { FriendRow, friendLine, shareModeChoices } from './FriendRow';
 import { FriendSharePreview, previewPlaceholder, previewSummary } from './SharePreview';
 
@@ -78,7 +78,7 @@ const ana = (): Pick<Friend, 'userId' | 'name'> => ({ userId: ANA_USER_ID, name:
 
 async function show(props: {
   initialTarget?: string;
-  onSend?: (t: FriendShare, n: string) => Promise<boolean>;
+  onSend?: (t: FriendShare, n: string, linkedin: boolean) => Promise<boolean>;
 }) {
   await act(async () =>
     root.render(
@@ -198,16 +198,18 @@ describe('the ask box', () => {
   ];
   const noteText = () => (q('friend-ask-note') as HTMLTextAreaElement).value;
 
-  it('the note is already written, and what the student types is kept for each person', async () => {
+  it('a short message to the friend is already there, and what the student types is kept for each person', async () => {
     await show({});
     await until(() => rows().length === ASK_MATCHES);
     await act(async () => rows()[0]!.click());
     await until(() => !!q('friend-ask-note'));
     const orbits = noteText();
-    expect(orbits).toMatch(/^Hi Dan, .* would love 15 minutes to hear about your path to staff engineer/);
+    // to Ana, in the first person: never a note addressed to Dan
+    expect(orbits).toMatch(/^Hey Ana, .*\bDan Lee\b/);
+    expect(orbits).not.toMatch(DASH_OR_BANG);
     expect(q('friend-ask-restore')).toBeNull();
-    await write('Hi Dan, Maya here.');
-    // someone else gets a note of their own, never one that greets Dan
+    await write('yo intro me to Dan?');
+    // someone else gets a message of their own, never one that names Dan
     await act(async () => q('friend-ask-change')!.click());
     await until(() => rows().length === ASK_MATCHES);
     await act(async () => rows()[1]!.click());
@@ -217,24 +219,91 @@ describe('the ask box', () => {
     await act(async () => q('friend-ask-step-person')!.click());
     await until(() => rows().length === ASK_MATCHES);
     await act(async () => rows()[0]!.click());
-    expect(noteText()).toBe('Hi Dan, Maya here.');
+    expect(noteText()).toBe('yo intro me to Dan?');
     await act(async () => q('friend-ask-restore')!.click());
     expect(noteText()).toBe(orbits);
   });
 
-  it('says what is wrong with a note once the typing stops, and an empty one cannot go', async () => {
+  it('never corrects how the student writes to a friend, and an empty message cannot go', async () => {
     await show({});
     await until(() => rows().length === ASK_MATCHES);
     await act(async () => rows()[0]!.click());
     await until(() => !!q('friend-ask-note'));
-    expect(q('friend-ask-foot')!.textContent).toBe('Ana can forward this to Dan.');
+    expect(q('friend-ask-foot')!.textContent).toBe(
+      'Goes to Ana in Orbit only: you and Ana are not connected on LinkedIn.',
+    );
     await write('I am looking for a job, says Maya');
-    expect(q('friend-ask-foot')!.textContent).toBe('Ana can forward this to Dan.');
+    expect(q('friend-ask-foot')!.textContent).toBe(
+      'Goes to Ana in Orbit only: you and Ana are not connected on LinkedIn.',
+    );
     await settle(1000);
-    expect(q('friend-ask-foot')!.textContent).toMatch(/third person/);
+    expect(q('friend-ask-foot')!.textContent).toBe(
+      'Goes to Ana in Orbit only: you and Ana are not connected on LinkedIn.',
+    );
     expect((q('friend-ask-send') as HTMLButtonElement).disabled).toBe(false);
     await write('  ');
     expect((q('friend-ask-send') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('says where the ask goes before the press: LinkedIn on the button when the two are connected there', async () => {
+    const went: boolean[] = [];
+    const onSend = async (_t: FriendShare, _n: string, linkedin: boolean) => {
+      went.push(linkedin);
+      return true;
+    };
+    // not connected on LinkedIn: the button asks, the foot says it stays in Orbit and why, and nothing is to go there
+    await show({ onSend });
+    await until(() => rows().length === ASK_MATCHES);
+    await act(async () => rows()[0]!.click());
+    await until(() => !!q('friend-ask-note'));
+    expect(q('friend-ask-send')!.textContent).toBe('Ask Ana');
+    expect(q('friend-ask-foot')!.textContent).toBe(
+      'Goes to Ana in Orbit only: you and Ana are not connected on LinkedIn.',
+    );
+    await act(async () => q('friend-ask-send')!.click());
+    expect(went).toEqual([false]);
+    // connected: the button names LinkedIn, and the press carries it
+    act(() => root.unmount());
+    root = createRoot(host);
+    api.state.linkedinFriends.push(ANA_USER_ID);
+    await show({ onSend });
+    await until(() => rows().length === ASK_MATCHES);
+    await act(async () => rows()[0]!.click());
+    await until(() => !!q('friend-ask-note'));
+    await until(() => q('friend-ask-send')!.textContent === 'Ask Ana on LinkedIn');
+    expect(q('friend-ask-foot')!.textContent).toBe(
+      'Sent to Ana exactly as written, on LinkedIn and in Orbit.',
+    );
+    expect(q('friend-ask-foot')!.textContent).not.toMatch(DASH_OR_BANG);
+    await act(async () => q('friend-ask-send')!.click());
+    expect(went).toEqual([false, true]);
+  });
+
+  it('an ask that went on LinkedIn says so where it is shown again', async () => {
+    const dan = ordered()[0]!;
+    await db.friendAsks.put({
+      id: 'ask_dan_li',
+      ownerId: user.id,
+      pulledAt: new Date().toISOString(),
+      friendshipId: 'fr_ana',
+      askerUserId: user.id,
+      askerName: 'Maya',
+      friendUserId: ANA_USER_ID,
+      friendName: 'Ana Okafor',
+      targetPersonId: dan.personId,
+      targetName: dan.displayName,
+      targetCompany: dan.company,
+      askerPersonId: null,
+      note: 'The note that went',
+      status: 'asked',
+      createdAt: new Date().toISOString(),
+      answeredAt: null,
+      forwardedDraftId: null,
+      sent: { channel: 'linkedin', at: new Date().toISOString() },
+    });
+    await show({ initialTarget: dan.personId });
+    await until(() => !!q('friend-ask-sent-note'));
+    expect(q('friend-ask-foot')!.textContent).toBe('Sent on LinkedIn just now. Waiting on Ana.');
   });
 
   it('someone already asked for cannot be asked for again: the list says so, and their note is shown', async () => {
@@ -267,15 +336,9 @@ describe('the ask box', () => {
     await show({ initialTarget: dan.personId });
     await until(() => !!q('friend-ask-sent-note'));
     expect(q('friend-ask-sent-note')!.textContent).toBe('The note that went');
-    expect(q('friend-ask-foot')!.textContent).toBe('Asked just now. Waiting on Ana.');
+    // never "asked" with nowhere named: this one went to Orbit alone
+    expect(q('friend-ask-foot')!.textContent).toBe('In Orbit only, asked just now. Waiting on Ana.');
     expect(q('friend-ask-send')).toBeNull();
-  });
-
-  it('says back only a title someone would say', () => {
-    expect(sayableTitle('Staff Engineer, Payments')).toBe('Staff Engineer, Payments');
-    expect(sayableTitle('Cell & Gene Therapy: Supply Chain Management')).toBeUndefined();
-    expect(sayableTitle('Founder | Investor | Speaker')).toBeUndefined();
-    expect(sayableTitle(null)).toBeUndefined();
   });
 });
 

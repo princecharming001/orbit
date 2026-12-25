@@ -7,6 +7,7 @@
  */
 import type {
   Friend,
+  FriendAskNotSent,
   FriendCloseness,
   FriendIntroAsk,
   FriendInvite,
@@ -390,9 +391,10 @@ async function keepAsks(ownerId: string, asks: FriendIntroAsk[]): Promise<void> 
     await db.friendAsks.bulkPut(asks.map((a): FriendAskRow => ({ ...a, ownerId, pulledAt: at })));
     // the asker's side learns a friend forwarded (plan 29 §A4): one line, once, when the status turns
     for (const a of asks) {
-      if (a.askerUserId !== ownerId || a.status !== 'forwarded') continue;
+      // a forward is said only of one that went: the friend's draft still waiting is not it
+      if (a.askerUserId !== ownerId || a.status !== 'forwarded' || a.forwardSent === false) continue;
       const prev = before.get(a.id);
-      if (prev && prev.status === 'forwarded') continue;
+      if (prev && prev.status === 'forwarded' && prev.forwardSent !== false) continue;
       if (!prev && before.size === 0) continue;
       const friendFirst = a.friendName.split(/\s+/)[0] ?? a.friendName;
       const targetFirst = a.targetName.split(/\s+/)[0] ?? a.targetName;
@@ -422,25 +424,83 @@ export async function listAsks(
   return { ok: true, value };
 }
 
+/** An ask as it stands, and why it did not go on LinkedIn when it was meant to. */
+export type AskResult = FriendsResult<FriendIntroAsk> & { notSent?: FriendAskNotSent };
+
+/** Why an ask stayed in Orbit, as the end of a sentence: "in Orbit only: you and Ana are not connected on LinkedIn". */
+export function askNotSentWhy(why: FriendAskNotSent, friendFirst: string): string {
+  switch (why) {
+    case 'linkedin_not_connected':
+      return 'your LinkedIn is not connected to Orbit';
+    case 'not_a_connection':
+      return `you and ${friendFirst} are not connected on LinkedIn`;
+    case 'do_not_contact':
+      return `${friendFirst} is marked do not contact`;
+    case 'linkedin_failed':
+      return 'LinkedIn did not take it';
+    case 'linkedin_unconfirmed':
+      return `LinkedIn did not confirm it, so check your chat with ${friendFirst} before you send it again`;
+  }
+}
+
+/**
+ * What became of an ask, in one line, for the toast and the chat: where it went (the friend's LinkedIn, or Orbit
+ * alone and why), who it waits on, and that the person got nothing. Never "asked" with nowhere named.
+ */
+export function askSaid(
+  a: Pick<FriendIntroAsk, 'friendName' | 'targetName' | 'targetCompany' | 'sent'>,
+  notSent?: FriendAskNotSent,
+): string {
+  const f = a.friendName.split(/\s+/)[0] ?? a.friendName;
+  const t = a.targetName.split(/\s+/)[0] ?? a.targetName;
+  const whom = `${a.targetName}${a.targetCompany ? ` at ${a.targetCompany}` : ''}`;
+  const tail = `It waits on ${f}; nothing was sent to ${t}.`;
+  return a.sent
+    ? `Asked ${f} on LinkedIn to introduce you to ${whom}. ${tail}`
+    : `Asked ${f} to introduce you to ${whom}, in Orbit only${notSent ? `: ${askNotSentWhy(notSent, f)}` : ''}. ${f} sees it when they open Orbit. ${tail}`;
+}
+
 /**
  * Ask a friend for an intro to one of the people they share (plan 29 §A4): the note is the forwardable blurb in the
- * student's words, and it goes to the friend, never to the person. Nothing is sent: the ask waits on the friend.
+ * student's words, and it goes to the friend, never to the person. With `linkedin` (the press said so) it also goes
+ * to the friend as the student's own LinkedIn message, when the two are connected there; otherwise it waits in Orbit
+ * alone, where the friend sees it when they open the app.
  */
 export async function askFriendForIntro(
   user: Pick<User, 'id'>,
   friendUserId: string,
   targetPersonId: string,
   note: string,
-): Promise<FriendsResult<FriendIntroAsk>> {
+  opts: { linkedin?: boolean } = {},
+): Promise<AskResult> {
   if (!friendsAvailable(user)) return needsAccount();
   const text = note.trim();
   if (!text)
     return { ok: false, reason: 'error', message: 'Write the note your friend would forward first.' };
-  const r = await callApi('/friends/asks', { friendUserId, targetPersonId, note: text });
+  const r = await callApi('/friends/asks', {
+    friendUserId,
+    targetPersonId,
+    note: text,
+    ...(opts.linkedin ? { linkedin: true } : {}),
+  });
   if (!r.ok) return fail(r);
-  const ask = (r.value as { ask: FriendIntroAsk }).ask;
-  await db.friendAsks.put({ ...ask, ownerId: user.id, pulledAt: stamp() }).catch(() => undefined);
-  return { ok: true, value: ask };
+  return keepAsk(user, r.value as { ask: FriendIntroAsk; notSent?: FriendAskNotSent });
+}
+
+/** One of the student's own asks that waits in Orbit alone, sent to the friend on LinkedIn on this press. */
+export async function sendAskOnLinkedIn(user: Pick<User, 'id'>, askId: string): Promise<AskResult> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/asks/send', { id: askId });
+  if (!r.ok) return fail(r);
+  return keepAsk(user, r.value);
+}
+
+async function keepAsk(
+  user: Pick<User, 'id'>,
+  got: { ask: FriendIntroAsk; notSent?: FriendAskNotSent },
+): Promise<AskResult> {
+  await db.friendAsks.put({ ...got.ask, ownerId: user.id, pulledAt: stamp() }).catch(() => undefined);
+  return { ok: true, value: got.ask, ...(got.notSent ? { notSent: got.notSent } : {}) };
 }
 
 /**

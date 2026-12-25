@@ -423,7 +423,7 @@ export const MAX_WORDS: Record<MessageKind, number> = {
   first_touch: 110,
   warm_first_touch: 110,
   forwardable_blurb: 90,
-  // plan 29 §A4: the friend's own words around the blurb they pass on; the blurb itself is counted
+  // plan 29 §A4: a short introduction in the friend's own words
   forward_intro: 160,
   reengage: 90,
 };

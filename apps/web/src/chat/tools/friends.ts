@@ -9,6 +9,8 @@ import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import {
   askFriendForIntro,
+  askNotSentWhy,
+  askSaid,
   closenessPhrase,
   FRIENDS_EMPTY,
   FRIENDS_WHAT_CROSSES,
@@ -223,7 +225,7 @@ export const listFriendsTool = defineTool({
           : undefined,
         whatAFriendSees: FRIENDS_WHAT_CROSSES,
         howToAnswer: FRIENDS_HOW_TO_ANSWER,
-        next: 'ask_friend_for_intro asks the friend with a note they forward; respond_to_friend_ask forwards an ask in asksToYou; set_friend_sharing changes what you share',
+        next: 'ask_friend_for_intro sends the friend the message as written; respond_to_friend_ask forwards an ask in asksToYou; set_friend_sharing changes what you share',
       },
       `${lead}${company}${ownLine}${pend}${waitingAsks}`,
       '/friends',
@@ -396,7 +398,7 @@ export const askFriendForIntroTool = defineTool({
   name: 'ask_friend_for_intro',
   kind: 'risky',
   description:
-    "Call this when the student wants a friend on Orbit to introduce them to someone the friend knows (a person listed through a friend by find_routes or list_friends, or any name the friend shares). Give the friend's name, the person's name and the two or three line note the friend can forward as it is: who the student is, why this person, the ask, an out. The ask goes to the friend, never to the person: Orbit never drafts to the person, never shows their address, and nothing is sent until the friend forwards. Needs the student's approval and an Orbit account.",
+    "Call this when the student wants a friend on Orbit to introduce them to someone the friend knows (a person listed through a friend by find_routes or list_friends, or any name the friend shares). Give the friend's name, the person's name and the message to the friend. That message is the whole of what the friend gets, word for word: write it as the student texting their friend, first person, casual, one to three short sentences that say who they want to meet and why and ask for the intro. Never a third person blurb about the student, never a note to the person, no subject line, no sign-off. When the student gives their own words, pass them unchanged. The ask goes to the friend, never to the person: Orbit never drafts to the person, never shows their address, and nothing is sent to the person until the friend forwards. The ask itself goes to the friend as the student's own LinkedIn message when the two are connected there, and waits in Orbit either way; the result says which, so say where it went and never just that it was asked. Needs the student's approval and an Orbit account.",
   input: z.object({
     friendName: z.string().describe('The friend on Orbit who knows the person.'),
     targetName: z.string().describe('The person to be introduced to, as the friend shares them.'),
@@ -405,7 +407,7 @@ export const askFriendForIntroTool = defineTool({
       .min(1)
       .max(600)
       .describe(
-        "The forwardable blurb in the student's words: who they are, why this person, a 15 minute ask, an out. Two or three lines.",
+        'The whole message to the friend, sent exactly as written, in the student\'s own voice ("Hey Ana, could you introduce me to Dan Lee? I\'d love to hear what Stripe is like.").',
       ),
   }),
   capabilities: ['friend_ask'],
@@ -418,7 +420,7 @@ export const askFriendForIntroTool = defineTool({
     const tName = target?.hit?.displayName ?? input.targetName;
     const at = target?.hit?.company ? ` at ${target.hit.company}` : '';
     return {
-      text: `Ask ${fName} to introduce you to ${tName}${at}, with your note for ${fName} to forward: "${input.note.trim()}". It goes to ${fName}, never to ${first(tName)}; nothing is sent until ${fName} forwards it.`,
+      text: `Ask ${fName} to introduce you to ${tName}${at}, with this message, sent exactly as written: "${input.note.trim()}". It goes to ${fName} in Orbit, and as your LinkedIn message if you two are connected there; never to ${first(tName)}, who gets nothing until ${fName} introduces you.`,
       blockedReason:
         blocked ??
         (!friend
@@ -441,7 +443,10 @@ export const askFriendForIntroTool = defineTool({
           ? `${first(friend.name)} shares more than one person like that: ${target.candidates.map((c) => c.displayName).join(', ')}. Say which.`
           : `${first(friend.name)} does not share anyone named ${input.targetName}.`,
       );
-    const r = await askFriendForIntro(ctx.user, friend.userId, target.hit.personId, input.note);
+    // the approval said it goes to the friend on LinkedIn when the two are connected there
+    const r = await askFriendForIntro(ctx.user, friend.userId, target.hit.personId, input.note, {
+      linkedin: true,
+    });
     if (!r.ok) throw new Error(r.message);
     const a = r.value;
     return ok(
@@ -453,11 +458,13 @@ export const askFriendForIntroTool = defineTool({
         target: a.targetName,
         company: a.targetCompany,
         status: a.status,
+        sentToFriend: a.sent ? 'linkedin' : 'orbit_only',
+        ...(r.notSent ? { notOnLinkedIn: askNotSentWhy(r.notSent, first(a.friendName)) } : {}),
         sentToTarget: false,
         note: wrapped(ctx, 'ask', a.note, 600),
         next: `When ${first(a.friendName)} forwards, thank them and report back after the chat.`,
       },
-      `Asked ${first(a.friendName)} to introduce you to ${a.targetName}${a.targetCompany ? ` at ${a.targetCompany}` : ''}. It waits on ${first(a.friendName)}; nothing was sent to ${first(a.targetName)}. It sits under Asks in Friends.`,
+      `${askSaid(a, r.notSent)} It sits under Asks in Friends.`,
       '/friends',
     );
   },
@@ -492,7 +499,7 @@ export const respondToFriendAskTool = defineTool({
   name: 'respond_to_friend_ask',
   kind: 'risky',
   description:
-    "Call this when the student answers an intro a friend asked of them: forward it, or decline it (not this one). Forward makes a draft to the student's own contact that quotes the friend's note, says the friend asked, puts the friend in cc and offers an out; the student approves it in Friends before anything is sent, never on LinkedIn. Decline closes the ask and owes no reason. Name the asking friend or the person, or give the ask's id; with one open ask neither is needed. Needs the student's approval and an Orbit account.",
+    "Call this when the student answers an intro a friend asked of them: forward it, or decline it (not this one). Forward makes a draft to the student's own contact that introduces the friend, says they asked for an intro, puts them in cc and offers an out (what the friend wrote to the student is never quoted); the student approves it in Friends before anything is sent, never on LinkedIn. Decline closes the ask and owes no reason. Name the asking friend or the person, or give the ask's id; with one open ask neither is needed. Needs the student's approval and an Orbit account.",
   input: z.object({
     action: z.enum(ACTIONS).describe('forward, or decline.'),
     askerName: z.string().optional().describe('The friend who asked, or the person they want to meet.'),
@@ -513,7 +520,7 @@ export const respondToFriendAskTool = defineTool({
     return {
       text:
         input.action === 'forward'
-          ? `Forward ${f}'s note to ${ask.targetName}${ask.targetCompany ? ` at ${ask.targetCompany}` : ''}: a draft to ${t} from you, ${f}'s words quoted, ${f} in cc, an out. You approve it in Friends before anything is sent; never on LinkedIn.`
+          ? `Introduce ${f} to ${ask.targetName}${ask.targetCompany ? ` at ${ask.targetCompany}` : ''}: a draft to ${t} from you, ${f} in cc, an out. You approve it in Friends before anything is sent; never on LinkedIn.`
           : `Tell ${f} not this one, for the intro to ${ask.targetName}. No reason is owed, and nothing goes to ${t}.`,
       blockedReason: ask.status !== 'asked' ? 'That ask was already answered.' : undefined,
     };
@@ -548,7 +555,7 @@ export const respondToFriendAskTool = defineTool({
         sent: false,
         approveIn: '/friends',
       },
-      `Drafted the forward to ${ask.targetName}: ${f}'s note quoted, ${f} in cc. Nothing is sent until you approve it under Asks in Friends; it goes by email, never LinkedIn, and ${f} sees ${t}'s address only when ${t} replies.`,
+      `Drafted the intro to ${ask.targetName}, ${f} in cc. Nothing is sent until you approve it under Asks in Friends; it goes by email, never LinkedIn, and ${f} sees ${t}'s address only when ${t} replies.`,
       '/friends',
     );
   },

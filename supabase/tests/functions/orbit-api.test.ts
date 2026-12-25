@@ -977,6 +977,38 @@ describe('/sync/push', () => {
     expect(del.results[0]!.error?.code).toBe('not_allowed');
   });
 
+  it('stars a draft and takes the star off, and an edit that says nothing about it leaves it', async () => {
+    const { handler } = harness();
+    const { token, userId } = await signedIn();
+    const [p] = await t.db.sql<{ id: string }>`
+      insert into orbit.people (user_id, display_name, name_norm) values (${userId}::uuid, 'Ann', 'ann') returning id`;
+    const [d] = await t.db.sql<{ id: string }>`
+      insert into orbit.drafts (user_id, person_id, channel, kind, subject, body)
+      values (${userId}::uuid, ${p!.id}::uuid, 'gmail', 'first_touch', 'hi', 'Hello Ann') returning id`;
+    const change = async (row: Record<string, unknown>) =>
+      (await push(handler, token, [{ table: 'drafts', op: 'upsert', id: d!.id, row }])).results[0]!;
+    const star = async () =>
+      (
+        await t.db.sql<{ starred: boolean }>`
+        select starred_at is not null as starred from orbit.drafts where id = ${d!.id}::uuid`
+      )[0]!.starred;
+    const on = await change({ starredAt: '2026-12-25T10:00:00.000Z' });
+    expect(on.row).toMatchObject({ body: 'Hello Ann', subject: 'hi', status: 'draft' });
+    expect(Date.parse(String(on.row!.starredAt))).toBe(Date.parse('2026-12-25T10:00:00.000Z'));
+    await change({ body: 'Hi Ann' });
+    expect(await star()).toBe(true);
+    await change({ starredAt: null });
+    expect(await star()).toBe(false);
+    expect((await change({ starredAt: 'soon' })).error?.code).toBe('invalid');
+    // someone else cannot star it
+    const other = await signedIn();
+    const theirs = await push(handler, other.token, [
+      { table: 'drafts', op: 'upsert', id: d!.id, row: { starredAt: '2026-12-25T10:00:00.000Z' } },
+    ]);
+    expect(theirs.results[0]!.error?.code).toBe('not_found');
+    expect(await star()).toBe(false);
+  });
+
   it('a draft whose send failed can be dismissed, and dismissing twice is not a conflict', async () => {
     const { handler } = harness();
     const { token, userId } = await signedIn();

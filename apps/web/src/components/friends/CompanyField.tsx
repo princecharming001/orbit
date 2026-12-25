@@ -1,11 +1,12 @@
 /**
  * The company on a post or a bounty: a dropdown of companies with their logos, the student's own network first and
- * LinkedIn's after a pause. Before anything is typed it opens on the companies they know most people at. The logo in
- * the field is only ever the picked company's, never a guess at half a name; what is typed still counts as it is.
+ * LinkedIn's after a pause. Before anything is typed it opens on the companies they know most people at; schools come
+ * up once typed. The logo in the field is only ever the picked company's, never a guess at half a name; what is typed
+ * still counts as it is.
  */
 import type { User } from '@orbit/core';
 import { type InputHTMLAttributes, useCallback, useEffect, useState } from 'react';
-import { suggestCompanies, topCompanies } from '../../data/companies';
+import { placeKey, suggestCompanies, topCompanies } from '../../data/companies';
 import { cx, Input } from '../../ui';
 import { Suggest, type Suggestion } from '../../ui/Suggest';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../CompanyChooser';
@@ -17,6 +18,9 @@ const SmallField = (p: InputHTMLAttributes<HTMLInputElement>) => <Input {...p} c
 const SmallFieldWithLogo = (p: InputHTMLAttributes<HTMLInputElement>) => (
   <Input {...p} className="h-8 pl-8 text-[13px]" />
 );
+
+/** A school is one row here, however people write it. */
+const suggest = (q: string) => suggestCompanies(q, [], 8, true);
 
 export function CompanyField({
   user,
@@ -38,22 +42,25 @@ export function CompanyField({
   testId: string;
 }) {
   const [top, setTop] = useState<Suggestion[]>();
-  useEffect(() => {
-    let live = true;
+  // asked again each time the field is entered: the people may still have been arriving when it first showed
+  const loadTop = useCallback(() => {
     void topCompanies()
       .catch(() => [])
-      .then((t) => live && setTop(t));
-    return () => {
-      live = false;
-    };
+      .then(setTop);
   }, []);
+  useEffect(loadTop, [loadTop]);
   const more = useCallback(
-    (q: string, current: () => boolean) => linkedInCompanySuggestions(user, q, current),
+    async (q: string, current: () => boolean) => {
+      const found = await linkedInCompanySuggestions(user, q, current);
+      // LinkedIn's own row for a place already in the list says nothing new here
+      const have = new Set((await suggest(q)).map((s) => placeKey(s.value)));
+      return found.filter((s) => !have.has(placeKey(s.value)));
+    },
     [user.id],
   );
   const known = !!picked && picked === value;
   return (
-    <div className={cx('relative', className)}>
+    <div className={cx('relative', className)} onFocusCapture={loadTop}>
       {known && (
         <span className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2">
           <CompanyLogo name={value} size={small ? 14 : 20} decorative />
@@ -62,7 +69,7 @@ export function CompanyField({
       <Suggest
         value={value}
         onChange={(v) => onChange(v)}
-        suggest={suggestCompanies}
+        suggest={suggest}
         more={more}
         initial={top}
         onPick={(o) => {

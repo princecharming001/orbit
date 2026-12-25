@@ -84,7 +84,7 @@ export const UNIVERSITIES: [string, ...string[]][] = [
   ['ncsu.edu', 'North Carolina State University', 'NC State'],
   ['ucmerced.edu', 'University of California Merced', 'UC Merced'],
   ['ucr.edu', 'University of California Riverside', 'UC Riverside'],
-  ['ucsc.edu', 'University of California Santa Cruz', 'UC Santa Cruz'],
+  ['ucsc.edu', 'University of California Santa Cruz', 'UC Santa Cruz', 'UCSC'],
   ['ucsf.edu', 'University of California San Francisco', 'UCSF'],
   ['umass.edu', 'University of Massachusetts Amherst', 'UMass Amherst', 'UMass'],
   ['rpi.edu', 'Rensselaer Polytechnic Institute', 'RPI'],
@@ -345,7 +345,7 @@ export const UNIVERSITIES: [string, ...string[]][] = [
   ['stolaf.edu', 'St Olaf College'],
   ['whitman.edu', 'Whitman College'],
   // Canada
-  ['uwaterloo.ca', 'University of Waterloo', 'Waterloo'],
+  ['uwaterloo.ca', 'University of Waterloo', 'Waterloo', 'UWaterloo'],
   ['utoronto.ca', 'University of Toronto', 'UofT', 'U of T', 'Toronto'],
   ['mcgill.ca', 'McGill University', 'McGill'],
   ['ubc.ca', 'University of British Columbia', 'UBC'],

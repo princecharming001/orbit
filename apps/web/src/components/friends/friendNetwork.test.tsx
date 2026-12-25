@@ -156,7 +156,7 @@ describe("a friend's network", () => {
     expect(q('friend-network-name', other)!.hasAttribute('href')).toBe(false);
   });
 
-  it('asks for an intro under the row: only the note, Asked at once, and back to Intro when it did not go', async () => {
+  it('asks for an intro under the row: only the message, Asked at once, and back to Intro when it did not go', async () => {
     let fail: () => void = () => undefined;
     const asks: [string, string][] = [];
     await show(async (_f, t, n, failed) => {
@@ -168,6 +168,9 @@ describe("a friend's network", () => {
     await tap(q('friend-network-intro', row())!);
     expect(q('friend-ask-box', row())).not.toBeNull();
     expect(q('friend-ask-target')).toBeNull();
+    // a short message to the friend is there to start from; an empty one cannot go
+    expect((q('friend-ask-note') as HTMLTextAreaElement).value).toMatch(/^Hey \S+, /);
+    await type('friend-ask-note', ' ');
     expect((q('friend-ask-send') as HTMLButtonElement).disabled).toBe(true);
     await type('friend-ask-note', 'Junior at Cornell, would love 15 minutes.');
     await tap(q('friend-ask-send')!);
