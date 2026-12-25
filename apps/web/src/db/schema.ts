@@ -2,6 +2,7 @@ import type {
   ActionItem,
   Affiliation,
   AuditEntry,
+  BountyChat,
   Brief,
   CalendarEvent,
   CoffeeChat,
@@ -641,6 +642,7 @@ export class OrbitDB extends Dexie {
   tieLabels!: EntityTable<TieLabelRow, 'personId'>;
   actionDismissals!: EntityTable<ActionDismissalRow, 'id'>;
   profileMarks!: EntityTable<ProfileMarkRow, 'id'>;
+  bountyChats!: EntityTable<BountyChat, 'id'>;
   chatFeedback!: EntityTable<ChatFeedbackRow, 'id'>;
   tieScores!: EntityTable<TieScoreRow, 'personId'>;
   dossiers!: EntityTable<Dossier, 'id'>;
@@ -946,6 +948,11 @@ export class OrbitDB extends Dexie {
         'id, userId, threadId, [threadId+sentAt], externalMessageId, sentAt, fromPersonId, [fromPersonId+sentAt]',
       chats: 'id, userId, [userId+stage], personId, stage, threadId',
       events: 'id, userId, [userId+startAt], externalEventId, startAt, chatId, *attendeePersonIds',
+    });
+    // plan 52: the student's own line for each bounty chat they are in (what the unread dots, the rows and the badge on
+    // Friends read), pulled from the server and never written back
+    this.version(28).stores({
+      bountyChats: 'id, userId, claimId',
     });
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field

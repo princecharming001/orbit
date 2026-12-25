@@ -5,8 +5,11 @@
  * that nothing could be sent to.
  */
 import { countryForTimeZone, type User } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
+import { db } from '../../db/schema';
 import { type Contact, loadContact, saveContact } from '../../engine/notify';
+import { setBountyEmails } from '../../engine/settings';
 import { useAccount } from '../../state/account';
 import { Label, Switch } from '../../ui';
 import { PhoneField, type PhoneValue } from '../PhoneField';
@@ -17,6 +20,7 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
   const [contact, setContact] = useState<Contact>();
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [error, setError] = useState<string>();
+  const settings = useLiveQuery(() => db.settings.get(user.id), [user.id]);
   useEffect(() => {
     let live = true;
     void loadContact(user).then((c) => live && setContact(c));
@@ -36,6 +40,15 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
       setError(r.message);
       setState('error');
     }
+  };
+
+  // the switch turns on the press; a save that did not go puts it back
+  const saveBountyEmails = async (on: boolean) => {
+    setError(undefined);
+    if (await setBountyEmails(user.id, on)) return setState('saved');
+    await db.settings.update(user.id, { bountyEmails: !on });
+    setError('That did not save. Try again.');
+    setState('error');
   };
 
   // a whole new number saves when the field is left; an emptied field removes the saved one
@@ -76,6 +89,15 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
               <span className="text-ink-2">
                 Email me when Orbit is ready{contact.email ? ` at ${contact.email}` : ''}
               </span>
+            </label>
+            <label className="flex items-center gap-2.5">
+              <Switch
+                checked={settings?.bountyEmails !== false}
+                label="Email me about bounty chats"
+                onChange={(on) => void saveBountyEmails(on)}
+                data-testid="settings-bounty-emails"
+              />
+              <span className="text-ink-2">Email me about bounty chats</span>
             </label>
             <label className="flex items-center gap-2.5">
               <Switch

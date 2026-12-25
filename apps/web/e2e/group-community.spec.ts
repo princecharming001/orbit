@@ -5,7 +5,7 @@ import { withFakeApi } from './fakeApi';
 
 /**
  * The community inside a joined school group, against the fake orbit-api: forums by track with a thread for each
- * company, a helpful mark, and bounties with a play-money value, that a helper offers on and the asker closes.
+ * company, a helpful mark, and the form a bounty is asked with. What happens to a bounty after is in bounties.spec.ts.
  */
 
 const CLASSMATES = [
@@ -222,116 +222,49 @@ test.describe('group community (fake orbit-api)', () => {
     await shot(page, 'c1b-channel-after');
   });
 
-  test('bounties: a $1 to $50 value, a classmate offers, you choose, Got the intro closes it, and ELO never moves', async ({
+  test('a bounty: the company the ask names is offered, the value is plain, and it can be changed or called off', async ({
     page,
   }) => {
     const { api, panel } = await open(page);
     await panel.getByRole('tab', { name: 'Bounties' }).click();
     await expect(panel.getByTestId('bounty-empty')).toBeVisible();
-    // a short title and one line beside the button, not a ragged paragraph
     await expect(panel.getByTestId('bounty-head')).toContainText('Intro bounties');
-    await shot(page, 'c4-bounty-head');
+    // it opens ready to be written in, with nothing to post yet, and Cancel puts it away
+    await panel.getByTestId('bounty-new').click();
+    await expect(panel.getByTestId('bounty-ask')).toBeFocused();
+    await expect(panel.getByTestId('bounty-post')).toBeDisabled();
+    await panel.getByTestId('bounty-new-cancel').click();
+    await expect(panel.getByTestId('bounty-composer')).toHaveCount(0);
     await panel.getByTestId('bounty-new').click();
     await panel.getByTestId('bounty-ask').fill('Someone on the Stripe payments team');
-    // the ask names the company: it is offered with its logo, and picking it fills the field
     await expect(panel.getByTestId('bounty-company-offer')).toHaveText('Stripe');
-    await shot(page, 'c4-bounty-offer-company');
     await panel.getByTestId('bounty-company-offer').click();
     await expect(panel.getByTestId('bounty-company')).toHaveValue('Stripe');
     await expect(panel.getByTestId('bounty-company-offers')).toHaveCount(0);
     await panel.getByTestId('bounty-slider').fill('35');
     await expect(panel.getByTestId('bounty-worth')).toHaveText('$35');
-    await shot(page, 'c4-bounty-composer');
-    await panel.getByTestId('bounty-post').click();
-    await expect(panel.getByTestId('bounty')).toHaveCount(1);
-    await expect(panel.getByTestId('bounty-reward')).toHaveText('$35');
-    expect(api.state.community.elo).toBe(1000);
-    // a classmate offers (the fake plays their side)
-    api.state.community.bounties[0]!.offers.push({
-      member: member('u_dev', 'Dev Shah', 1010),
-      note: 'My roommate is on that team',
-      mine: false,
-    });
-    api.state.community.bounties[0]!.offerCount = 1;
-    await panel.getByRole('tab', { name: 'Forums' }).click();
-    await panel.getByRole('tab', { name: 'Bounties' }).click();
-    await expect(panel.getByTestId('bounty-offers')).toContainText('Dev Shah');
-    await shot(page, 'c5-bounty-offer');
-    await panel.getByTestId('bounty-pick').click();
-    await expect(panel.getByTestId('bounty')).toContainText('Dev is helping');
-    await panel.getByTestId('bounty-done').click();
-    await expect(panel.getByTestId('bounty')).toHaveAttribute('data-status', 'done');
-    await expect(panel.getByTestId('bounty-status')).toHaveText('Dev got the intro');
-    await shot(page, 'c6-bounty-done');
-    // an own bounty cancelled is off the list
-    await panel.getByTestId('bounty-new').click();
-    await panel.getByTestId('bounty-ask').fill('Anyone at Sequoia');
-    await panel.getByTestId('bounty-post').click();
-    await expect(panel.locator('[data-status="open"]')).toHaveCount(1);
-    await panel.locator('[data-status="open"]').getByTestId('bounty-cancel').click();
-    await expect(panel.locator('[data-status="open"]')).toHaveCount(0);
-    expect(api.state.community.elo).toBe(1000);
-  });
-
-  test('a bio: written when asking, or added, changed and cleared on a bounty already up', async ({
-    page,
-  }) => {
-    const { panel } = await open(page);
-    await panel.getByRole('tab', { name: 'Bounties' }).click();
-    await panel.getByTestId('bounty-new').click();
-    // it opens ready to be written in, with nothing to post yet, and Cancel puts it away
-    await expect(panel.getByTestId('bounty-ask')).toBeFocused();
-    await expect(panel.getByTestId('bounty-post')).toBeDisabled();
-    await shot(page, 'b0-composer-empty');
-    await panel.getByTestId('bounty-new-cancel').click();
-    await expect(panel.getByTestId('bounty-composer')).toHaveCount(0);
-    await panel.getByTestId('bounty-new').click();
-    await panel.getByTestId('bounty-ask').fill('Research Team');
-    await shot(page, 'b1-composer');
-    await panel
-      .getByTestId('bounty-bio-new')
-      .fill('Junior in CS. I want to work on protein models this summer.');
-    await shot(page, 'b2-composer-filled');
+    await panel.getByTestId('bounty-bio-new').fill('Junior in CS.');
     // the keyboard posts it from any field, and the opener is back once it is up
     await panel.getByTestId('bounty-bio-new').press('ControlOrMeta+Enter');
     await expect(panel.getByTestId('bounty-composer')).toHaveCount(0);
     await expect(panel.getByTestId('bounty-new')).toBeVisible();
-    await expect(panel.getByTestId('bounty-bio')).toHaveText(
-      'Junior in CS. I want to work on protein models this summer.',
-    );
-    await shot(page, 'b3-with-bio');
-    // cleared, it asks for one again
-    await panel.getByTestId('bounty-bio-open').click();
-    await panel.getByTestId('bounty-bio-edit').fill('');
-    await panel.getByTestId('bounty-bio-save').click();
+    await expect(panel.getByTestId('bounty')).toHaveCount(1);
+    await expect(panel.getByTestId('bounty-reward')).toHaveText('$35');
+    await expect(panel.getByTestId('bounty-bio')).toHaveText('Junior in CS.');
+    // Escape drops the words and leaves the panel open; saved, the card has them at once
+    await panel.getByTestId('bounty-edit').click();
+    await panel.getByTestId('bounty-bio-new').fill('Not this');
+    await panel.getByTestId('bounty-bio-new').press('Escape');
+    await expect(panel.getByTestId('bounty-bio')).toHaveText('Junior in CS.');
+    await panel.getByTestId('bounty-edit').click();
+    await panel.getByTestId('bounty-bio-new').fill('');
+    await panel.getByTestId('bounty-save').click();
     await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
-    await expect(panel.getByTestId('bounty-bio-open')).toHaveText('Add a bio');
-    await shot(page, 'b4-no-bio');
-    // Escape drops the words and leaves the panel open
-    await panel.getByTestId('bounty-bio-open').click();
-    await shot(page, 'b5-adding');
-    await panel.getByTestId('bounty-bio-edit').fill('Not this');
-    await panel.getByTestId('bounty-bio-edit').press('Escape');
-    await expect(panel.getByTestId('bounty-bio-edit')).toHaveCount(0);
-    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
-    const long =
-      'Berkeley junior studying CS and biology. I spent last summer in a protein folding lab and want to see how research works at a company. Fifteen minutes with anyone on the team would help me decide between a PhD and industry.';
-    await panel.getByTestId('bounty-bio-open').click();
-    await panel.getByTestId('bounty-bio-edit').fill(long);
-    await shot(page, 'b6-writing');
-    const save = (await panel.getByTestId('bounty-bio-save').boundingBox())!;
-    const at = [save.x + save.width / 2, save.y + save.height / 2] as const;
-    await page.mouse.click(...at);
-    await expect(panel.getByTestId('bounty-bio')).toHaveText(long);
-    // a second press on the same spot opens the bio again, and never cancels the bounty
-    await page.mouse.click(...at);
-    await expect(panel.getByTestId('bounty-bio-edit')).toHaveValue(long);
-    await expect(panel.getByTestId('bounty-bio-save')).toBeDisabled();
-    await expect(panel.getByTestId('bounty')).toHaveAttribute('data-status', 'open');
-    await panel.getByTestId('bounty-bio-edit').press('Escape');
-    await expect(panel.getByTestId('bounty-bio')).toHaveText(long);
-    await expect(panel.getByTestId('bounty-bio-open')).toHaveText('Edit bio');
-    await shot(page, 'b7-long-bio');
+    // nobody helps yet, so it is called off without a question
+    await panel.getByTestId('bounty-cancel').click();
+    await expect(panel.getByTestId('bounty')).toHaveCount(0);
+    await expect.poll(() => api.state.community.bounties[0]!.status).toBe('cancelled');
+    expect(api.state.community.elo).toBe(1000);
   });
 
   test('the company field opens on companies, never schools, and lists a school typed for once', async ({
@@ -378,37 +311,5 @@ test.describe('group community (fake orbit-api)', () => {
       (await rows.allInnerTexts()).filter((t) => /^(UC )?Berkeley\b(?! Lab)/.test(t.trim())),
     ).toHaveLength(1);
     await shot(page, 'c9-company-berk');
-  });
-
-  test('someone else’s bounty: I can help sends an offer once', async ({ page }) => {
-    const { api, panel } = await open(page, (a) => {
-      a.state.community.bounties.push({
-        slug: 'berkeley',
-        id: 'bo_seed',
-        ask: 'An intro to a PM at Figma',
-        company: 'Figma',
-        bio: 'Senior in design. I am choosing between two PM offers and would love a frank view.',
-        reward: 40,
-        status: 'open',
-        author: member('u_priya', 'Priya Raman', 1030),
-        mine: false,
-        createdAt: new Date(Date.now() - 86_400_000).toISOString(),
-        expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString(),
-        offers: [],
-        offerCount: 0,
-        offered: false,
-      });
-    });
-    await panel.getByRole('tab', { name: 'Bounties' }).click();
-    await expect(panel.getByTestId('bounty-text')).toHaveText('An intro to a PM at Figma');
-    await expect(panel.getByTestId('bounty-bio')).toContainText('Senior in design.');
-    await expect(panel.getByTestId('bounty-bio-open')).toHaveCount(0);
-    await shot(page, 'c7-bounty-other');
-    await panel.getByTestId('bounty-help').click();
-    await shot(page, 'c8-bounty-help');
-    await panel.getByTestId('bounty-offer-note').fill('I know a PM there');
-    await panel.getByTestId('bounty-offer-send').click();
-    await expect(panel.getByTestId('bounty-offered')).toBeVisible();
-    expect(api.state.community.bounties[0]!.offered).toBe(true);
   });
 });

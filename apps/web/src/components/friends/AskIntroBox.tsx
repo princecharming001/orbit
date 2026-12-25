@@ -69,6 +69,7 @@ export function AskIntroBox({
   onClose,
   busy,
   inPanel,
+  bare,
 }: {
   user: User;
   /** who is asked: a friend's row, or the friend a route on the Map goes through */
@@ -81,6 +82,8 @@ export function AskIntroBox({
   busy?: boolean;
   /** inside a panel that has its own edge, title and close button: the card draws none */
   inPanel?: boolean;
+  /** inside a card that has the outline already: the box draws none, and still closes itself */
+  bare?: boolean;
 }) {
   const first = firstOf(friend.name);
   const [closest, setClosest] = useState<Loaded<FriendShare[]>>({ state: 'loading' });
@@ -280,7 +283,7 @@ export function AskIntroBox({
   return (
     <div
       ref={box}
-      className={cx('@container bg-canvas', !inPanel && 'rounded-[14px] border border-line')}
+      className={cx('@container bg-canvas', !inPanel && !bare && 'rounded-[14px] border border-line')}
       data-testid="friend-ask-box"
       data-step={atNote ? 'note' : 'person'}
       onKeyDown={(e) => {

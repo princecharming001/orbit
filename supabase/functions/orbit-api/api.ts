@@ -46,6 +46,7 @@ import {
   readCapped,
 } from './clientError.ts';
 import { adminPatternRoute, adminRoutes } from './routes/admin.ts';
+import { bountyChatRoutes } from './routes/bountyChats.ts';
 import { cadenceRoutes } from './routes/cadence.ts';
 import { calendarRoutes } from './routes/calendar.ts';
 import { callRoutes } from './routes/calls.ts';
@@ -248,6 +249,7 @@ const ROUTES: Record<string, Route> = {
   ...friendDiscoverRoutes,
   ...groupRoutes,
   ...communityRoutes,
+  ...bountyChatRoutes,
   ...voiceRoutes,
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,
@@ -302,6 +304,8 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/memory/list',
   '/memory/forget',
   '/friends/end',
+  '/friends/block',
+  '/friends/unblock',
 ]);
 
 /** Whether a signed-in route is free (FREE_ROUTES, and PUT /sources/:source, which switches a source off). */

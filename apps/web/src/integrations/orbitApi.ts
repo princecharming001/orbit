@@ -20,7 +20,20 @@ import type {
   ActionResultResponse,
   BookRequest,
   BookResponse,
+  BountiesMineResponse,
   BountiesResponse,
+  BountyChatReadRequest,
+  BountyChatRequest,
+  BountyChatResponse,
+  BountyChatSendRequest,
+  BountyChatSendResponse,
+  BountyClaimRequest,
+  BountyEditRequest,
+  BountyIdRequest,
+  BountyNewRequest,
+  BountyPassRequest,
+  BountyReportRequest,
+  BountyResolveRequest,
   BountyResponse,
   CallNotesRequest,
   CallNotesResponse,
@@ -51,6 +64,7 @@ import type {
   FriendAskRespondResponse,
   FriendAskResponse,
   FriendAsksResponse,
+  FriendBlockRequest,
   FriendNetworkRequest,
   FriendNetworkResponse,
   FriendPreviewRequest,
@@ -595,15 +609,22 @@ export interface ApiRoutes {
     ForumPostResponse,
   ];
   '/friends/groups/bounties': [SchoolGroupRequest, BountiesResponse];
-  '/friends/groups/bounty': [
-    SchoolGroupRequest & { ask: string; company?: string; bio?: string; reward: number },
-    BountyResponse,
-  ];
-  '/friends/groups/bounty/bio': [SchoolGroupRequest & { id: string; bio: string }, BountyResponse];
-  '/friends/groups/bounty/offer': [SchoolGroupRequest & { id: string; note?: string }, BountyResponse];
-  '/friends/groups/bounty/pick': [SchoolGroupRequest & { id: string; helperUserId: string }, BountyResponse];
-  '/friends/groups/bounty/done': [SchoolGroupRequest & { id: string }, BountyResponse];
-  '/friends/groups/bounty/cancel': [SchoolGroupRequest & { id: string }, BountyResponse];
+  '/friends/groups/bounty': [BountyNewRequest, BountyResponse];
+  '/friends/groups/bounty/edit': [BountyEditRequest, BountyResponse];
+  '/friends/groups/bounty/claim': [BountyClaimRequest, BountyResponse];
+  '/friends/groups/bounty/withdraw': [BountyIdRequest, BountyResponse];
+  '/friends/groups/bounty/pass': [BountyPassRequest, BountyResponse];
+  '/friends/groups/bounty/resolve': [BountyResolveRequest, BountyResponse];
+  '/friends/groups/bounty/reopen': [BountyIdRequest, BountyResponse];
+  '/friends/groups/bounty/extend': [BountyIdRequest, BountyResponse];
+  '/friends/groups/bounty/cancel': [BountyIdRequest, BountyResponse];
+  '/friends/groups/bounty/report': [BountyReportRequest, BountyResponse];
+  // plan 52: a student's bounties across groups, and the private chat of each claim
+  '/friends/bounties/mine': [Record<string, never>, BountiesMineResponse];
+  '/friends/bounties/chat': [BountyChatRequest, BountyChatResponse];
+  '/friends/bounties/chat/send': [BountyChatSendRequest, BountyChatSendResponse];
+  '/friends/bounties/chat/read': [BountyChatReadRequest, { ok: boolean }];
+  '/friends/block': [FriendBlockRequest, { ok: boolean }];
   // plan 40: where the first import stands, and how to tell the student it is done (orbit-notify)
   '/notify/status': [Record<string, never>, NotifyStatus];
   '/notify/contact': [NotifyContactRequest, NotifyStatus];
@@ -689,6 +710,10 @@ export interface ApiFailure {
   code?: string;
   /** for `unconfigured`: what the server is missing */
   missing?: string[];
+  /** for `rate_limited`: the day's limit, so another try today is refused too */
+  day?: boolean;
+  /** for `rate_limited`: a route's own daily limit in the server's words, for callers that say it */
+  said?: string;
   /** a 409's whole answer, for callers that offer a choice (plan 43's pick_person lists both people) */
   body?: Record<string, unknown>;
   /** the start of the server's request id, when the failure is one to report (also said at the end of `message`) */
@@ -915,14 +940,19 @@ async function interpret<T>(res: Response): Promise<ApiResult<T>> {
       status: 401,
       code,
     });
-  if (res.status === 429)
+  if (res.status === 429) {
+    const limit = res.headers.get('x-orbit-limit');
+    // a route's own limit has no header and says itself what it allows a day
+    const own = limit ? undefined : plainServerMessage(body?.error?.message);
+    const said = own && /\b(a day|today)\b/i.test(own) ? own : undefined;
     return failure(
       'rate_limited',
-      res.headers.get('x-orbit-limit') === 'day'
+      limit === 'day'
         ? "You've hit today's limit for that. It resets tomorrow."
         : 'Orbit is getting a lot of requests. Try again in a minute.',
-      { status: 429, code },
+      { status: 429, code, ...(limit === 'day' || said ? { day: true } : {}), ...(said ? { said } : {}) },
     );
+  }
   // a paid feature, and no membership: said plainly, and the app sends the student to the pay step
   if (res.status === 402 && code === 'membership_required') {
     announceMembershipRequired();
@@ -1159,7 +1189,15 @@ const READ_KEEP_MS: Record<string, number> = {
   '/meet/status': 0,
 };
 /** Reads that take input: they change nothing, so they drop nothing. */
-const OTHER_READS = new Set(['/friends/routes', '/friends/preview', '/friends/search', '/memory/search']);
+const OTHER_READS = new Set([
+  '/friends/routes',
+  '/friends/preview',
+  '/friends/search',
+  '/friends/groups/bounties',
+  '/friends/bounties/mine',
+  '/friends/bounties/chat',
+  '/memory/search',
+]);
 
 type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean };
 const reads = new Map<string, Read>();

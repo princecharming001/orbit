@@ -33,6 +33,7 @@ import { anyTurnRunning, isRunning, threadActions, useThreadPart } from '../chat
 import { warmRows } from '../db/rows';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
+import { unreadBountyChats } from '../engine/bountyChats';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
 import { waitingCount } from '../engine/waiting';
@@ -326,6 +327,9 @@ export function AppShell() {
   }, [userId]);
   // what waits on the student in Drafts: the same number as the To send tab and the morning brief (engine/waiting.ts)
   const pending = useLiveQuery(async () => (userId ? waitingCount(userId) : 0), [userId]) ?? 0;
+  // bounty chats with something new to read: the Friends badge (plan 52)
+  const unreadChats = useLiveQuery(async () => (userId ? unreadBountyChats(userId) : 0), [userId]) ?? 0;
+  const unreadTitle = `${unreadChats} bounty chat${unreadChats === 1 ? '' : 's'} to read`;
   const logOut = useLogOut();
   // today's chats still ahead: the Chats badge
   const chatsToday =
@@ -478,6 +482,20 @@ export function AppShell() {
       {chatsToday}
     </span>
   );
+  const friendsBadge = unreadChats > 0 && (
+    <span
+      className={cx(
+        'tabular font-medium inline-flex items-center justify-center rounded-full',
+        expanded
+          ? 'ml-auto text-[11px] min-w-[22px] h-[20px] px-1.5 bg-accent-soft text-accent border border-[#d3e5dc]'
+          : 'absolute top-1 right-1 text-[10px] min-w-[16px] h-[16px] px-1 bg-ember text-white',
+      )}
+      title={unreadTitle}
+      data-testid="friends-badge"
+    >
+      {unreadChats}
+    </span>
+  );
   const itemClass = (active: boolean) =>
     cx(
       'relative rounded-[10px] flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 transition-colors duration-150',
@@ -598,7 +616,13 @@ export function AppShell() {
               to,
               label,
               icon,
-              label === 'Drafts' ? badge : label === CONVERSATIONS ? chatsBadge : undefined,
+              label === 'Drafts'
+                ? badge
+                : label === CONVERSATIONS
+                  ? chatsBadge
+                  : label === 'Friends'
+                    ? friendsBadge
+                    : undefined,
             ),
           )}
           <div className="my-2 h-px bg-line mx-2.5" role="separator" />
@@ -752,6 +776,15 @@ export function AppShell() {
                   data-testid="more-row"
                 >
                   <Icon size={20} aria-hidden className="text-ink-3" /> {label}
+                  {to === '/friends' && unreadChats > 0 && (
+                    <span
+                      className="ml-auto inline-flex h-[20px] min-w-[22px] items-center justify-center rounded-full border border-[#d3e5dc] bg-accent-soft px-1.5 text-[11px] font-medium tabular text-accent"
+                      title={unreadTitle}
+                      data-testid="more-friends-badge"
+                    >
+                      {unreadChats}
+                    </span>
+                  )}
                 </NavLink>
               ))}
               {user && (
@@ -818,6 +851,14 @@ export function AppShell() {
           >
             <Ellipsis size={20} aria-hidden />
             <span>More</span>
+            {unreadChats > 0 && (
+              <span
+                className="absolute left-1/2 top-2 ml-2 h-2 w-2 rounded-full bg-ember"
+                data-testid="tab-more-dot"
+              >
+                <span className="sr-only">{unreadTitle}</span>
+              </span>
+            )}
           </button>
         </nav>
       </div>

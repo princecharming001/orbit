@@ -14,6 +14,7 @@ import { type SentChat, type ThreadItem, threadOf } from '../engine/sentChats';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { useViewState } from '../state/viewState';
 import { Avatar, ChannelMark, cx, relDate } from '../ui';
+import { fold } from '../ui/fold';
 import { Growing } from '../ui/Growing';
 import { bubbleClass } from './Conversation';
 import { conversationHref } from './ConversationPeek';
@@ -167,13 +168,6 @@ export const SentChatRow = memo(function SentChatRow({
     </li>
   );
 });
-
-/** Folded to nothing or opened, with a smooth height and fade. */
-const fold = (open: boolean) =>
-  cx(
-    'grid transition-[grid-template-rows,opacity] duration-300 ease-out motion-reduce:transition-none',
-    open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
-  );
 
 const dayOf = (iso: string) => new Date(iso).toDateString();
 

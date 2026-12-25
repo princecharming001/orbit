@@ -101,6 +101,8 @@ export const PULL_TARGETS: { table: string; dexie: string }[] = [
   { table: 'action_dismissals', dexie: 'actionDismissals' },
   // the Profile page's marks: medals first seen earned, pins, self-reported moments, unlocks already shown
   { table: 'profile_marks', dexie: 'profileMarks' },
+  // plan 52: the student's line for each bounty chat (engine/bountyChats.ts)
+  { table: 'bounty_chats', dexie: 'bountyChats' },
 ];
 const DEXIE_OF = new Map(PULL_TARGETS.map((t) => [t.table, t.dexie]));
 

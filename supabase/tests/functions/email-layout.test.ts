@@ -7,7 +7,12 @@ import {
   renderEmail,
   SITE_URL,
 } from '../../functions/_shared/email/layout.ts';
-import { friendInviteEmail, INBOX_URL, needsYouEmail } from '../../functions/_shared/email/messages.ts';
+import {
+  bountyEmail,
+  friendInviteEmail,
+  INBOX_URL,
+  needsYouEmail,
+} from '../../functions/_shared/email/messages.ts';
 import { buildMime, rawMessage } from '../../functions/_shared/sending/mime.ts';
 import { makeMailer, RESEND_URL } from '../../functions/_shared/services.ts';
 import { readyEmail } from '../../functions/orbit-notify/notify.ts';
@@ -63,6 +68,7 @@ const all = () => ({
   ),
   readyPlain: readyEmail({ firstName: null, people: 0, messages: 0, appUrl: SITE_URL }),
   needsYou: needsYouEmail({ personFirstName: 'Omar' }),
+  bounty: bountyEmail({ what: 'message', firstName: 'Maya', link: `${SITE_URL}/friends?chat=1` }),
   digest: costDigestEmail(digest),
 });
 
@@ -350,6 +356,19 @@ describe('every product email is built on the layout', () => {
     expect(m.html.split(`href="${INBOX_URL}"`).length - 1).toBe(2);
     expect(visible(m.html)).toContain('Omar asked one thing');
     expect(needsYouEmail({ personFirstName: '<Omar>' }).html).toContain('&lt;Omar&gt; asked one thing');
+  });
+
+  it('a bounty chat: who wrote and the way to the chat, in every case', () => {
+    const link = `${SITE_URL}/friends?chat=c1`;
+    const of = (what: 'claim' | 'message' | 'thanked') => bountyEmail({ what, firstName: 'Maya', link });
+    expect(of('claim').subject).toBe('Maya can help with your bounty');
+    expect(of('claim').text).toBe(`Maya offered to help with your bounty. Read it in Orbit.\n\n${link}`);
+    expect(of('message').subject).toBe('Maya wrote to you on Orbit');
+    expect(of('thanked').subject).toBe('Maya thanked you for the intro');
+    for (const m of [of('claim'), of('message'), of('thanked')]) {
+      expect(m.html).toContain(link);
+      expect(`${m.subject} ${m.text}`).not.toMatch(/[\u2014!]/);
+    }
   });
 
   it('the spend digest: the crossed lines as rows, the rest as small print, the plain part unchanged', () => {

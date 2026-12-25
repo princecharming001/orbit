@@ -355,6 +355,12 @@ export async function setHideEmptyProfiles(userId: string, on: boolean): Promise
   else await bringEmptyBack(userId);
 }
 
+/** "Email me about bounty chats" (plan 52): on unless turned off. The server sends them, so only it needs to know. */
+export async function setBountyEmails(userId: string, on: boolean): Promise<boolean> {
+  await db.settings.update(userId, { bountyEmails: on });
+  return !isServerUser(userId) || (await pushProfileSettings(userId, { bountyEmails: on }));
+}
+
 /** "Only people active on LinkedIn": a search leaves out anyone with no post in a year. Off unless turned on. */
 export async function setOnlyActiveOnLinkedIn(userId: string, on: boolean): Promise<void> {
   await db.settings.update(userId, { onlyActiveOnLinkedIn: on });

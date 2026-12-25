@@ -7,12 +7,13 @@ import { prep } from './helpers';
  * `window.__ORBIT_API__` before the app loads (see src/integrations/orbitApi.ts), the tests point it at
  * `<app origin>/__fake-orbit-api`, a same-origin path the page's CSP allows, and every request there is answered by
  * `page.route` from the fake the unit tests use. Google's consent screen is the fake's /auth/google/start, which
- * redirects straight back to /auth/done with a login code. Nothing leaves the test.
+ * redirects straight back to /auth/done with a login code. Nothing leaves the test. `now` sets the fake server's clock,
+ * for a test that needs it to agree with the page's (DEMO_TIME).
  */
-export async function withFakeApi(page: Page): Promise<FakeOrbitApi> {
+export async function withFakeApi(page: Page, opts: { now?: number } = {}): Promise<FakeOrbitApi> {
   await prep(page);
   const base = `http://localhost:${process.env.E2E_PORT ?? 4173}/__fake-orbit-api`;
-  const api = createFakeOrbitApi({ base });
+  const api = createFakeOrbitApi({ base, ...opts });
   await page.addInitScript((b) => {
     (window as unknown as { __ORBIT_API__: string }).__ORBIT_API__ = b;
   }, base);

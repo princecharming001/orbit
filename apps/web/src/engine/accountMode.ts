@@ -101,6 +101,9 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
   // people with nothing on their LinkedIn profile are hidden unless the student said otherwise, on any device
   if (local && (local.hideEmptyProfiles !== false) !== (s.hide_empty_profiles !== false))
     ladder.hideEmptyProfiles = s.hide_empty_profiles !== false;
+  // emails about bounty chats, on unless the student said otherwise
+  if (local && (local.bountyEmails !== false) !== (s.bounty_emails !== false))
+    ladder.bountyEmails = s.bounty_emails !== false;
   if (local && !!local.onlyActiveOnLinkedIn !== (s.only_active_linkedin === true))
     ladder.onlyActiveOnLinkedIn = s.only_active_linkedin === true;
   if (local && Object.keys(ladder).length) await db.settings.update(user.id, ladder);

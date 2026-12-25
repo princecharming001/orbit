@@ -378,6 +378,16 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.drafts (user_id, person_id, channel, kind, body, via) values
         ('${other}', '00000000-0000-4000-8000-0000000000c2', 'gmail', 'forward_intro', 'hi',
          '{"friendAskId":"ask-1","askerUserId":"${u}"}');
+      insert into orbit.group_bounties (id, group_slug, user_id, ask, reward, expires_at)
+        values ('00000000-0000-4000-8000-0000000000d4', 'berkeley', '${other}', 'An intro to someone at Figma', 20, now() + interval '7 days');
+      insert into orbit.group_bounty_claims (id, bounty_id, group_slug, asker_user_id, user_id, note)
+        values ('00000000-0000-4000-8000-0000000000d5', '00000000-0000-4000-8000-0000000000d4', 'berkeley', '${other}', '${u}', 'I know one');
+      insert into orbit.group_bounty_messages (claim_id, user_id, body) values
+        ('00000000-0000-4000-8000-0000000000d5', '${u}', 'I know one'), ('00000000-0000-4000-8000-0000000000d5', '${other}', 'Thank you');
+      insert into orbit.group_bounty_reports (bounty_id, user_id, reason) values ('00000000-0000-4000-8000-0000000000d4', '${u}', 'spam');
+      insert into orbit.bounty_chats (user_id, claim_id, bounty_id, group_slug, role, other_user_id, other_name, ask, last_text, unread) values
+        ('${u}', '00000000-0000-4000-8000-0000000000d5', '00000000-0000-4000-8000-0000000000d4', 'berkeley', 'helper', '${other}', 'Cy', 'An intro', 'Thank you', 1),
+        ('${other}', '00000000-0000-4000-8000-0000000000d5', '00000000-0000-4000-8000-0000000000d4', 'berkeley', 'asker', '${u}', 'Ann', 'An intro', 'I know one', 1);
       insert into orbit.suggestions (user_id, kind, reason_text, dedupe_key, payload, expires_at) values
         ('${other}', 'friend_ask', 'ask them', 'friend_ask:${u}:p1', '{"friendUserId":"${u}"}', now()),
         ('${other}', 'needs_you', 'q', 'k-other', '{}', now());

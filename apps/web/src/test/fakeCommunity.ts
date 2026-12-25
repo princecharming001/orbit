@@ -4,7 +4,6 @@
  * screens can be driven end to end.
  */
 import {
-  type Bounty,
   type CommunityMember,
   eloLevel,
   FORUM_TRACKS,
@@ -15,6 +14,7 @@ import {
   type SchoolGroupSlug,
   sortThreads,
 } from '@orbit/core';
+import { type BountyCtx, type BountyWorld, handleBounties, isBountyRoute } from './fakeBounties';
 
 /** A post as the fake keeps it: who voted up (`voters`) and down (`downs`), and the rest of a post, all optional. */
 export interface FakePost {
@@ -40,13 +40,11 @@ export interface FakeThread {
   createdAt?: string;
   list: FakePost[];
 }
-export interface FakeCommunity {
+export interface FakeCommunity extends BountyWorld {
   /** the student's ELO */
   elo: number;
   helped: number;
   threads: FakeThread[];
-  /** bounties as the student sees them; `mine` is the student asking */
-  bounties: (Bounty & { slug: SchoolGroupSlug })[];
   calls: string[];
 }
 
@@ -55,6 +53,8 @@ export const createFakeCommunity = (): FakeCommunity => ({
   helped: 0,
   threads: [],
   bounties: [],
+  blocks: new Set(),
+  former: new Set(),
   calls: [],
 });
 
@@ -65,7 +65,8 @@ export const member = (userId: string, name: string, elo = 1000): CommunityMembe
   elo,
   level: eloLevel(elo),
 });
-const ME = member('me', 'You');
+/** the student, in everything the fake keeps */
+export const ME = member('me', 'You');
 let seq = 0;
 const nid = (p: string) => `${p}_${++seq}`;
 
@@ -131,14 +132,15 @@ export function handleCommunity(
   c: FakeCommunity,
   route: string,
   body: Record<string, unknown>,
-  ctx: { joined: (slug: SchoolGroupSlug) => boolean; reach: number; now: Date },
+  ctx: Omit<BountyCtx, 'standing'> & { reach: number },
+  /** whoever makes the call; only the bounty routes can be played by someone else */
+  viewer: CommunityMember = ME,
 ): Out | undefined {
-  if (
-    !route.startsWith('/friends/groups/forum') &&
-    !route.startsWith('/friends/groups/bounty') &&
-    route !== '/friends/groups/bounties'
-  )
-    return undefined;
+  if (isBountyRoute(route)) {
+    if (viewer.userId === 'me') c.calls.push(route);
+    return handleBounties(c, route, body, { ...ctx, standing: () => standingFor(c, ctx.reach) }, viewer);
+  }
+  if (!route.startsWith('/friends/groups/forum')) return undefined;
   c.calls.push(route);
   const slug = body.slug as SchoolGroupSlug;
   if (!ctx.joined(slug)) return err(403, 'not_a_member', 'Join the group to take part.');
@@ -278,59 +280,5 @@ export function handleCommunity(
     }
     return undefined;
   }
-  if (route === '/friends/groups/bounties')
-    return ok({
-      slug,
-      bounties: c.bounties.filter((b) => b.slug === slug && ['open', 'claimed', 'done'].includes(b.status)),
-      standing: standing(),
-    });
-  if (route === '/friends/groups/bounty') {
-    const reward = Number(body.reward);
-    if (!Number.isInteger(reward) || reward < 1 || reward > 50)
-      return err(400, 'bad_request', 'reward is 1 to 50');
-    const b = {
-      slug,
-      id: nid('bo'),
-      ask: String(body.ask),
-      ...(body.company ? { company: String(body.company) } : {}),
-      ...(body.bio ? { bio: String(body.bio) } : {}),
-      reward,
-      status: 'open' as const,
-      author: ME,
-      mine: true,
-      createdAt: when,
-      expiresAt: new Date(ctx.now.getTime() + 21 * 86_400_000).toISOString(),
-      offers: [],
-      offerCount: 0,
-      offered: false,
-    };
-    c.bounties.unshift(b);
-    return ok({ bounty: b, standing: standing() });
-  }
-  const b = c.bounties.find((x) => x.id === body.id && x.slug === slug);
-  if (!b) return err(404, 'not_found', 'not in this group');
-  if (route === '/friends/groups/bounty/offer') {
-    if (b.mine) return err(409, 'own_bounty', 'You asked for this one.');
-    b.offered = true;
-    b.offerCount = Math.max(b.offerCount, 1);
-    return ok({ bounty: b, standing: standing() });
-  }
-  if (!b.mine) return err(403, 'not_yours', 'Only the one who asked can do that.');
-  if (route === '/friends/groups/bounty/bio') {
-    if (b.status !== 'open') return err(409, 'not_open', 'This bounty is no longer open.');
-    b.bio = String(body.bio ?? '').trim() || undefined;
-  } else if (route === '/friends/groups/bounty/pick') {
-    const o = b.offers.find((x) => x.member.userId === body.helperUserId);
-    if (!o) return err(409, 'no_offer', 'They have not offered to help.');
-    b.status = 'claimed';
-    b.helper = o.member;
-  } else if (route === '/friends/groups/bounty/done') {
-    if (b.status !== 'claimed') return err(409, 'not_claimed', 'Choose who is helping first.');
-    b.status = 'done';
-  } else if (route === '/friends/groups/bounty/cancel') {
-    if (b.status !== 'open' && b.status !== 'claimed')
-      return err(409, 'closed', 'This bounty is already closed.');
-    b.status = 'cancelled';
-  } else return undefined;
-  return ok({ bounty: b, standing: standing() });
+  return undefined;
 }

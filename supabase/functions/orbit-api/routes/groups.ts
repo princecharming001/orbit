@@ -208,8 +208,8 @@ async function leave(ctx: Ctx): Promise<Response> {
         update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
          where group_slug = ${def.slug} and friendship_id is null and status = 'asked'
            and (asker_user_id = ${me}::uuid or friend_user_id = ${me}::uuid)`;
-    // what they asked for in the group is cancelled and the stake goes back
-    if (r.length) await releaseBounties(tx, def.slug, me);
+    // what they asked for in the group is cancelled, and they step back from what they were helping with
+    if (r.length) await releaseBounties(tx, def.slug, me, now);
     return r.length > 0;
   });
   if (left)

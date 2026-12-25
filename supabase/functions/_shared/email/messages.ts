@@ -1,6 +1,6 @@
 /**
- * The product emails that have no better home: the friend invite (orbit-api, routes/friends.ts) and the Needs you
- * nudge (replies/cards.ts). "Your Orbit is ready" is built in orbit-notify and the spend digest in the worker's cost
+ * The product emails that have no better home: the friend invite (orbit-api, routes/friends.ts), the Needs you
+ * nudge (replies/cards.ts) and a bounty chat's (orbit-api, routes/bountyInbox.ts). "Your Orbit is ready" is built in orbit-notify and the spend digest in the worker's cost
  * handler, beside the numbers they print. Each returns the subject, the HTML part and the plain part from layout.ts.
  * No em dashes or exclamation marks, and nothing of the student's beyond what the plain email already said.
  */
@@ -56,5 +56,44 @@ export function needsYouEmail(o: { personFirstName: string }): RenderedEmail {
     cta: { label: 'Reply in Orbit', url: INBOX_URL },
     footer: 'You get this when a reply needs you and Orbit has been closed for a few hours.',
     text: `${o.personFirstName} asked one thing. Reply in Orbit.\n\n${INBOX_URL}`,
+  });
+}
+
+/**
+ * Someone wrote in a bounty chat while Orbit was closed (plan 52 section 4): who, and the way to the chat. Never what
+ * they wrote.
+ */
+export function bountyEmail(o: {
+  what: 'claim' | 'message' | 'thanked';
+  /** the first name of the one who wrote */
+  firstName: string;
+  /** the chat itself */
+  link: string;
+}): RenderedEmail {
+  const { subject, said } = {
+    claim: {
+      subject: `${o.firstName} can help with your bounty`,
+      said: `${o.firstName} offered to help with your bounty. Read it in Orbit.`,
+    },
+    message: {
+      subject: `${o.firstName} wrote to you on Orbit`,
+      said: `${o.firstName} wrote to you about a bounty. Read it in Orbit.`,
+    },
+    thanked: {
+      subject: `${o.firstName} thanked you for the intro`,
+      said: `${o.firstName} found what they needed and thanked you. Read it in Orbit.`,
+    },
+  }[o.what];
+  return renderEmail({
+    subject,
+    preheader: said,
+    headline: subject,
+    paragraphs: [said],
+    cta: { label: 'Open the chat', url: o.link },
+    footer: [
+      'You get this when someone writes to you about a bounty and Orbit has been closed for a few hours.',
+      'You can turn these off in Settings.',
+    ],
+    text: `${said}\n\n${o.link}`,
   });
 }

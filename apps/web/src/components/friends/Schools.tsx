@@ -565,7 +565,7 @@ function MemberRow({
 }
 
 type AddState = 'none' | 'requested';
-type GroupTab = 'members' | 'forums' | 'bounties';
+export type GroupTab = 'members' | 'forums' | 'bounties';
 
 /**
  * The members of a group the student is in: whoever shares the most first, each with Ask (the same box a friend's
@@ -582,6 +582,9 @@ export function GroupMembersPanel({
   onAdd,
   onLeave,
   onCopied,
+  onOpenAsks,
+  openOn,
+  openBounty,
 }: {
   user: User;
   group: SchoolGroup | undefined;
@@ -591,15 +594,21 @@ export function GroupMembersPanel({
   ready?: Promise<unknown>;
   onClose: () => void;
   onAsk: (
-    member: SchoolGroupMember,
+    member: Pick<SchoolGroupMember, 'userId' | 'name'>,
     target: FriendShare,
     note: string,
     linkedin: boolean,
   ) => Promise<boolean>;
   /** a friend request; resolves false when it did not go */
-  onAdd: (member: SchoolGroupMember) => Promise<boolean>;
+  onAdd: (member: Pick<SchoolGroupMember, 'userId' | 'name'>) => Promise<boolean>;
   onLeave: (g: SchoolGroup) => void;
   onCopied: (ok: boolean, link: string) => void;
+  /** to the asks waiting on the student, on the page under the drawer */
+  onOpenAsks: () => void;
+  /** the tab it opens on; Members without one */
+  openOn?: GroupTab;
+  /** a bounty to show first */
+  openBounty?: string;
 }) {
   const slug = group?.slug;
   const [members, setMembers] = useState<SchoolGroupMember[]>();
@@ -610,9 +619,9 @@ export function GroupMembersPanel({
   const [added, setAdded] = useState<Record<string, AddState>>({});
   const [leaving, setLeaving] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [tab, setTab] = useState<GroupTab>('members');
+  const [tab, setTab] = useState<GroupTab>(openOn ?? 'members');
   useEffect(() => {
-    setTab('members');
+    setTab(openOn ?? 'members');
     setMembers(undefined);
     setSelf(undefined);
     setFailed(undefined);
@@ -699,7 +708,12 @@ export function GroupMembersPanel({
           {tab === 'forums' ? (
             <ForumTab user={user} group={group} />
           ) : tab === 'bounties' ? (
-            <BountiesTab user={user} group={group} />
+            <BountiesTab
+              user={user}
+              group={group}
+              people={{ onAsk, onAdd, onOpenAsks }}
+              openBounty={openBounty}
+            />
           ) : !members ? (
             <div className="space-y-4" data-testid="group-members-loading">
               {[0, 1, 2].map((i) => (

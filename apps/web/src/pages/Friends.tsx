@@ -24,6 +24,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AskIntroBox } from '../components/friends/AskIntroBox';
 import { AsksCard } from '../components/friends/AsksCard';
+import type { BountyPeople } from '../components/friends/BountyThread';
 import {
   FriendSearch,
   GhostTiles,
@@ -47,10 +48,12 @@ import {
 import {
   GroupMembersPanel,
   type GroupProblem,
+  type GroupTab,
   JoinGroupSheet,
   SchoolsSection,
 } from '../components/friends/Schools';
 import { FriendSharePreview } from '../components/friends/SharePreview';
+import { YourBounties } from '../components/friends/YourBounties';
 import { db } from '../db/schema';
 import {
   acceptFriend,
@@ -232,6 +235,13 @@ export function FriendsPage() {
   const [groups, setGroups] = useState(last?.groups);
   const [joining, setJoining] = useState<SchoolGroup>();
   const [openGroup, setOpenGroup] = useState<SchoolGroupSlug>();
+  /** where the drawer opens: a tab, and a bounty in it */
+  const [openOn, setOpenOn] = useState<{ tab: GroupTab; bounty?: string }>();
+  const openAt = (slug: SchoolGroupSlug, on?: { tab: GroupTab; bounty?: string }) => {
+    toast.dismiss(joinToast.current ?? -1);
+    setOpenOn(on);
+    setOpenGroup(slug);
+  };
   const [groupProblems, setGroupProblems] = useState<Partial<Record<SchoolGroupSlug, GroupProblem>>>({});
   // the "You are in" toast, taken down when the members open (it would sit on their Invite and Leave) or the join fails
   const joinToast = useRef<number | undefined>(undefined);
@@ -329,6 +339,33 @@ export function FriendsPage() {
           ?.scrollIntoView({ block: 'center' });
       }, 60);
   }, [params, friends]);
+
+  // a bounty from a link (?group=stanford&bounty=…): the group's drawer on that bounty, once the groups are known
+  useEffect(() => {
+    const slug = params.get('group') as SchoolGroupSlug | null;
+    if (!slug || !groups) return;
+    if (groups.some((g) => g.slug === slug && g.joined))
+      openAt(slug, { tab: 'bounties', bounty: params.get('bounty') ?? undefined });
+    setParams(
+      (p) => {
+        p.delete('group');
+        p.delete('bounty');
+        return p;
+      },
+      { replace: true },
+    );
+  }, [params, groups]);
+  // a bounty chat from an email (?chat=…): opened in place by the bounties at the top of the page
+  const chat = params.get('chat') ?? undefined;
+  const chatShown = () =>
+    setParams(
+      (p) => {
+        p.delete('chat');
+        return p;
+      },
+      { replace: true },
+    );
+  const inGroups = useMemo(() => (groups ?? []).filter((g) => g.joined), [groups]);
 
   if (!user) return null;
   if (!available) return <NeedsAccount />;
@@ -585,7 +622,7 @@ export function FriendsPage() {
         });
       });
   };
-  const addClassmate = async (m: SchoolGroupMember) => {
+  const addClassmate = async (m: Pick<SchoolGroupMember, 'userId' | 'name'>) => {
     const first = m.name.split(' ')[0];
     toast.push({ text: `Request sent to ${first}. Nothing more is shared until they accept.`, tone: 'good' });
     const r = await requestFriend(user, m.userId).catch((e: unknown) => ({
@@ -629,6 +666,22 @@ export function FriendsPage() {
         });
       });
     return true;
+  };
+  /** "Open the ask" in a bounty's chat: the asks further down this page, out from under the drawer */
+  const openAsks = () => {
+    setOpenGroup(undefined);
+    void listAsks(user).then(() =>
+      window.setTimeout(() => {
+        document
+          .querySelector<HTMLElement>('[data-testid="friends-section-asks"]')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60),
+    );
+  };
+  const people: BountyPeople = {
+    onAsk: (m, t, n, li) => sendAsk(m, t, n, undefined, li),
+    onAdd: addClassmate,
+    onOpenAsks: openAsks,
   };
   // an ask that waits in Orbit alone, sent to the friend on LinkedIn on this press
   const sendOnLinkedIn = async (a: FriendIntroAsk) => {
@@ -752,7 +805,16 @@ export function FriendsPage() {
         </Card>
       )}
       <div className="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">
-        <div className="min-w-0 space-y-10">
+        {/* in one column its sections stand in the grid themselves, so the bounties come before the column beside them */}
+        <div className="contents min-w-0 [&>*]:min-w-0 @4xl:block @4xl:space-y-10">
+          <YourBounties
+            user={user}
+            groups={inGroups}
+            people={people}
+            openChat={chat}
+            onChatShown={chatShown}
+            onOpenGroup={(slug) => openAt(slug, { tab: 'bounties' })}
+          />
           <FriendSearch onSearch={(q) => void search(q)} />
           {searching && (
             <section data-testid="friends-search-results">
@@ -794,10 +856,7 @@ export function FriendsPage() {
             groups={groups}
             problems={groupProblems}
             onJoin={setJoining}
-            onOpen={(g) => {
-              toast.dismiss(joinToast.current ?? -1);
-              setOpenGroup(g.slug);
-            }}
+            onOpen={(g) => openAt(g.slug)}
           />
           <TileSection
             title="People on Orbit you may know"
@@ -890,7 +949,7 @@ export function FriendsPage() {
             </Section>
           )}
         </div>
-        {/* on a phone the link, the requests and the friends come first, above the grids */}
+        {/* on a phone the link, the requests and the friends come after the bounties, above the grids */}
         <aside
           className="min-w-0 space-y-10 order-first @4xl:order-none @4xl:sticky @4xl:top-6 @4xl:max-h-[calc(100dvh-3rem)] @4xl:overflow-y-auto @4xl:[scrollbar-width:none] @4xl:-m-1 @4xl:p-1"
           data-testid="friends-column"
@@ -920,6 +979,9 @@ export function FriendsPage() {
         onAsk={(m, t, n, li) => sendAsk(m, t, n, undefined, li)}
         onAdd={addClassmate}
         onLeave={leave}
+        onOpenAsks={openAsks}
+        openOn={openOn?.tab}
+        openBounty={openOn?.bounty}
         onCopied={(ok, l) =>
           ok
             ? toast.push({ text: 'Invite link copied. Send it to a group chat.', tone: 'good' })

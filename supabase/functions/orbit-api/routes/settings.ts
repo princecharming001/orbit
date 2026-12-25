@@ -13,7 +13,8 @@
  *          and the week's first-message target (weeklyOutreachTarget) as users.settings.weekly_target; and
  *          meetingLink (meet, zoom or none) as users.settings.meeting_link, the call link on invites Orbit books
  *          (Google Meet when unset); and hideEmptyProfiles as users.settings.hide_empty_profiles (false only) and
- *          onlyActiveOnLinkedIn as users.settings.only_active_linkedin (true only), plan 49.
+ *          onlyActiveOnLinkedIn as users.settings.only_active_linkedin (true only), plan 49; and bountyEmails as
+ *          users.settings.bounty_emails (false only), plan 52.
  *   The autopilot settings an older browser may still send (autoKinds, autoReplies, autopilotMode,
  *   autopilotPausedUntil) are ignored: Orbit never sends on its own, so there is nothing for them to change.
  */
@@ -181,6 +182,9 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (b.hideEmptyProfiles !== undefined && typeof b.hideEmptyProfiles !== 'boolean')
     throw badRequest('hideEmptyProfiles must be true or false');
   const hideEmpty = b.hideEmptyProfiles as boolean | undefined;
+  if (b.bountyEmails !== undefined && typeof b.bountyEmails !== 'boolean')
+    throw badRequest('bountyEmails must be true or false');
+  const bountyEmails = b.bountyEmails as boolean | undefined;
   if (b.onlyActiveOnLinkedIn !== undefined && typeof b.onlyActiveOnLinkedIn !== 'boolean')
     throw badRequest('onlyActiveOnLinkedIn must be true or false');
   const onlyActive = b.onlyActiveOnLinkedIn as boolean | undefined;
@@ -219,6 +223,7 @@ async function profile(ctx: Ctx): Promise<Response> {
   // on is the default here too
   if (hideMarketers !== undefined) given.hide_marketers = hideMarketers ? null : false;
   if (hideEmpty !== undefined) given.hide_empty_profiles = hideEmpty ? null : false;
+  if (bountyEmails !== undefined) given.bounty_emails = bountyEmails ? null : false;
   // off is the default for this one, so only "on" is stored
   if (onlyActive !== undefined) given.only_active_linkedin = onlyActive ? true : null;
   // and here: only "off" is stored

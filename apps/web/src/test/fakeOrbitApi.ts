@@ -5,6 +5,8 @@
  */
 
 import type {
+  BountyChat,
+  CommunityMember,
   Dossier,
   DueItem,
   Friend,
@@ -53,6 +55,7 @@ import {
 } from '@orbit/core';
 import { createRolesSim, type RolesSim } from '../engine/rolesSim';
 import type { AccountUser } from '../integrations/orbitApi';
+import { chatRows } from './fakeBounties';
 import { createFakeComments, type FakeComments, handleComments } from './fakeComments';
 import { createFakeCommunity, type FakeCommunity, handleCommunity, standingFor } from './fakeCommunity';
 
@@ -241,6 +244,8 @@ export interface FakeState {
     about?: Record<string, unknown> | null;
     /** "Run warm-ups for me" (users.settings.warmup_auto): false is off, unset is on */
     warmUpAuto?: boolean;
+    /** "Email me about bounty chats" (users.settings.bounty_emails): false is off, unset is on */
+    bountyEmails?: boolean;
   };
   /** what the next /memory/extract finds (each added like /memory/add) */
   extractable: { text: string; kind: MemoryKind }[];
@@ -1074,7 +1079,9 @@ export function createFakeOrbitApi(
       }
       case '/friends/request': {
         const ff = state.friendFinder;
-        const who = [...ff.onOrbit, ...ff.others].find((x) => x.userId === body.userId);
+        const who = [...ff.onOrbit, ...ff.others, ...state.groups.flatMap((g) => g.members)].find(
+          (x) => x.userId === body.userId,
+        );
         if (!who) return error(404, 'not_found', 'no such person on Orbit');
         if (!ff.requests.includes(who.userId)) ff.requests.push(who.userId);
         return json(200, { friendshipId: `fs_${who.userId}`, name: who.name });
@@ -1099,16 +1106,24 @@ export function createFakeOrbitApi(
       case '/friends/groups/forum/report':
       case '/friends/groups/bounties':
       case '/friends/groups/bounty':
-      case '/friends/groups/bounty/offer':
-      case '/friends/groups/bounty/pick':
-      case '/friends/groups/bounty/done':
       case '/friends/groups/bounty/bio':
-      case '/friends/groups/bounty/cancel': {
-        const r = handleCommunity(state.community, route, body, {
-          joined: (slug) => !!state.groups.find((g) => g.slug === slug)?.joined,
-          reach: groupReach(state),
-          now: new Date(clock),
-        });
+      case '/friends/groups/bounty/edit':
+      case '/friends/groups/bounty/offer':
+      case '/friends/groups/bounty/claim':
+      case '/friends/groups/bounty/withdraw':
+      case '/friends/groups/bounty/pass':
+      case '/friends/groups/bounty/resolve':
+      case '/friends/groups/bounty/reopen':
+      case '/friends/groups/bounty/extend':
+      case '/friends/groups/bounty/cancel':
+      case '/friends/groups/bounty/report':
+      case '/friends/bounties/mine':
+      case '/friends/bounties/chat':
+      case '/friends/bounties/chat/send':
+      case '/friends/bounties/chat/read':
+      case '/friends/block':
+      case '/friends/unblock': {
+        const r = communityCall(state, clock, route, body);
         return r ? json(r.status, r.body) : error(404, 'not_found', 'no such route');
       }
       case '/friends/groups':
@@ -1585,6 +1600,14 @@ export function createFakeOrbitApi(
       }
       case '/sync/pull': {
         const at = typeof body.cursor === 'string' && body.cursor ? Number(body.cursor.slice(1)) : 0;
+        // named tables, from the start: everything of theirs at once
+        if (Array.isArray(body.tables) && !body.cursor) {
+          const wanted = body.tables as string[];
+          const changes = Object.fromEntries(
+            wanted.map((t) => [t, state.pages.flatMap((p) => p.changes[t as keyof typeof p.changes] ?? [])]),
+          );
+          return json(200, { changes, deleted: {}, cursor: `c${state.pages.length}`, hasMore: false });
+        }
         const page = state.pages[at];
         if (!page) return json(200, { changes: {}, deleted: {}, cursor: `c${at}`, hasMore: false });
         return json(200, {
@@ -2254,6 +2277,8 @@ export function createFakeOrbitApi(
             for (const r of state.warmups.runs.filter((x) => x.status === 'running'))
               advanceWarmup({ state } as FakeOrbitApi, r.id, { stop: 'setting_off', at: iso(clock) });
         }
+        if (typeof body.bountyEmails === 'boolean')
+          state.profile.bountyEmails = body.bountyEmails ? undefined : false;
         return json(200, state.profile);
       }
       case '/cadence/due':
@@ -2745,6 +2770,63 @@ function sharer(
     friendshipId: '',
     group: GROUP_NAMES[g.slug].short,
   };
+}
+
+/** A community route, made by the student or (the bounty ones) by another member. */
+function communityCall(
+  state: FakeState,
+  clock: number,
+  route: string,
+  body: Record<string, unknown>,
+  as?: CommunityMember,
+) {
+  state.community.onLine = (row) => sendLines(state, [row], clock);
+  return handleCommunity(
+    state.community,
+    route,
+    body,
+    {
+      joined: (slug) => !!state.groups.find((g) => g.slug === slug)?.joined,
+      reach: groupReach(state),
+      now: new Date(clock),
+      ownerId: state.user.id,
+      friend: (userId) => {
+        const m = state.groups.flatMap((g) => g.members).find((x) => x.userId === userId);
+        return {
+          isFriend: !!m?.isFriend || state.friends.some((f) => f.userId === userId),
+          requested: state.friendFinder.requests.includes(userId),
+          shares: m?.people.length ?? 0,
+        };
+      },
+    },
+    as,
+  );
+}
+
+/** The student's lines for their bounty chats, waiting in the next pull, and the mark that says there is one. */
+function sendLines(state: FakeState, rows: BountyChat[], clock: number): void {
+  if (!rows.length) return;
+  state.pages.push({ changes: { bounty_chats: JSON.parse(JSON.stringify(rows)) } });
+  const marks = state.status.marks ?? { changed: null, linkedin: null };
+  state.status.marks = { ...marks, changed: `${iso(clock)}#${state.pages.length}` };
+}
+
+/** Every bounty chat a test seeded, put in the pull. */
+export function pullBountyChats(api: FakeOrbitApi, now = Date.now()): void {
+  sendLines(api.state, chatRows(api.state.community, api.state.user.id), now);
+}
+
+/** Another member's move on a bounty or in a chat, by the same rules as the student's. Throws when it is refused. */
+export function actAs(
+  api: FakeOrbitApi,
+  who: CommunityMember,
+  route: string,
+  body: Record<string, unknown>,
+  now = Date.now(),
+): unknown {
+  const r = communityCall(api.state, now, route, body, who);
+  if (r?.status !== 200) throw new Error(`${route} as ${who.name}: ${JSON.stringify(r?.body)}`);
+  return r.body;
 }
 
 /** What the friend shares with the student, under the friend's mode. */

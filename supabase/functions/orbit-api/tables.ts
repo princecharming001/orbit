@@ -336,6 +336,14 @@ const TABLES: PullTable[] = [
     deletedWhen: 't.deleted_at is not null',
     omit: ['deleted_at'],
   },
+  // the student's own line for each bounty chat (plan 52); a claim that goes sets deleted_at on it
+  {
+    table: 'bounty_chats',
+    key: 'id',
+    cursor: 'updated_at',
+    deletedWhen: 't.deleted_at is not null',
+    omit: ['deleted_at'],
+  },
 ];
 
 export const PULL_TABLES: PullTable[] = TABLES.map((t) => {

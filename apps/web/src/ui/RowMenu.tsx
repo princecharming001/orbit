@@ -184,7 +184,7 @@ export function RowMenu({
           aria-label={label}
           title={label}
           className={cx(
-            'inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink disabled:opacity-40',
+            'inline-flex h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 items-center justify-center rounded-[8px] text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink disabled:opacity-40',
             open && 'bg-canvas-2 text-ink',
           )}
           data-testid={testId}

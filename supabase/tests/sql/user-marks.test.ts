@@ -51,6 +51,7 @@ describe('orbit.user_marks', () => {
       'threads',
       'integration_accounts',
       'notifications',
+      'bounty_chats',
     ])
       expect(by[tbl], tbl).toBe(2);
   });

@@ -1,11 +1,13 @@
 /**
  * The community inside a school group, the browser's side: forums by recruiting track (a thread per company), intro
- * bounties (a play-money value each), and the student's standing. Every call goes to orbit-api; nothing is kept here but the last
+ * bounties (what each is worth to the one asking), and the student's standing. Every call goes to orbit-api; nothing is kept here but the last
  * standing, in db.kv, so the Profile page can count group reach and helped intros without asking the server.
  */
 import type {
+  BountiesMineResponse,
   BountiesResponse,
   Bounty,
+  BountyEditRequest,
   ForumPost,
   ForumResponse,
   ForumSort,
@@ -156,13 +158,75 @@ export async function readBounties(
   return { ok: true, value: r.value };
 }
 
+/** The student's bounties in every group they are in: the ones they asked, and the ones they offered on. */
+export async function readMyBounties(user: Pick<User, 'id'>): Promise<FriendsResult<BountiesMineResponse>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/bounties/mine', {});
+  if (!r.ok) return fail(r);
+  await keepStanding(user.id, r.value.standing);
+  return { ok: true, value: r.value };
+}
+
+/** What a bounty is asked with, or changed to. */
+export interface BountyWords {
+  ask: string;
+  company?: string;
+  bio?: string;
+  reward: number;
+  neededBy?: string;
+}
 export type BountyMove =
-  | { move: 'new'; ask: string; company?: string; bio?: string; reward: number }
-  | { move: 'bio'; id: string; bio: string }
-  | { move: 'offer'; id: string; note?: string }
-  | { move: 'pick'; id: string; helperUserId: string }
-  | { move: 'done'; id: string }
-  | { move: 'cancel'; id: string };
+  | ({ move: 'new' } & BountyWords)
+  | { move: 'edit'; id: string; change: Omit<BountyEditRequest, 'slug' | 'id'> }
+  | { move: 'claim'; id: string; note?: string }
+  | { move: 'withdraw'; id: string }
+  | { move: 'pass'; id: string; helperUserId: string; undo?: boolean }
+  | { move: 'resolve'; id: string; helped: string[]; thanks?: string }
+  | { move: 'reopen'; id: string }
+  | { move: 'extend'; id: string }
+  | { move: 'cancel'; id: string }
+  | { move: 'report'; id: string; claimId?: string };
+
+function callBounty(slug: Slug, m: BountyMove) {
+  switch (m.move) {
+    case 'new': {
+      const { move: _, ...words } = m;
+      return callApi('/friends/groups/bounty', { slug, ...words });
+    }
+    case 'edit':
+      return callApi('/friends/groups/bounty/edit', { slug, id: m.id, ...m.change });
+    case 'claim':
+      return callApi('/friends/groups/bounty/claim', { slug, id: m.id, note: m.note });
+    case 'pass':
+      return callApi('/friends/groups/bounty/pass', {
+        slug,
+        id: m.id,
+        helperUserId: m.helperUserId,
+        ...(m.undo ? { undo: true } : {}),
+      });
+    case 'resolve':
+      return callApi('/friends/groups/bounty/resolve', {
+        slug,
+        id: m.id,
+        helped: m.helped,
+        ...(m.thanks ? { thanks: m.thanks } : {}),
+      });
+    case 'report':
+      return callApi('/friends/groups/bounty/report', {
+        slug,
+        id: m.id,
+        ...(m.claimId ? { claimId: m.claimId } : {}),
+      });
+    case 'withdraw':
+      return callApi('/friends/groups/bounty/withdraw', { slug, id: m.id });
+    case 'reopen':
+      return callApi('/friends/groups/bounty/reopen', { slug, id: m.id });
+    case 'extend':
+      return callApi('/friends/groups/bounty/extend', { slug, id: m.id });
+    case 'cancel':
+      return callApi('/friends/groups/bounty/cancel', { slug, id: m.id });
+  }
+}
 
 /** Every step of a bounty, one call each; the answer is the bounty as it stands and the student's new standing. */
 export async function moveBounty(
@@ -171,25 +235,16 @@ export async function moveBounty(
   m: BountyMove,
 ): Promise<FriendsResult<{ bounty: Bounty; standing: GroupStanding }>> {
   if (!friendsAvailable(user)) return needsAccount();
-  const r =
-    m.move === 'new'
-      ? await callApi('/friends/groups/bounty', {
-          slug,
-          ask: m.ask,
-          company: m.company,
-          bio: m.bio,
-          reward: m.reward,
-        })
-      : m.move === 'bio'
-        ? await callApi('/friends/groups/bounty/bio', { slug, id: m.id, bio: m.bio })
-        : m.move === 'offer'
-          ? await callApi('/friends/groups/bounty/offer', { slug, id: m.id, note: m.note })
-          : m.move === 'pick'
-            ? await callApi('/friends/groups/bounty/pick', { slug, id: m.id, helperUserId: m.helperUserId })
-            : m.move === 'done'
-              ? await callApi('/friends/groups/bounty/done', { slug, id: m.id })
-              : await callApi('/friends/groups/bounty/cancel', { slug, id: m.id });
-  if (!r.ok) return fail(r);
+  const r = await callBounty(slug, m);
+  // a day's limit is said as the server says it: another try in a minute would not go either
+  if (!r.ok) return { ...fail(r), ...(r.said ? { message: r.said } : {}) };
   await keepStanding(user.id, r.value.standing);
   return { ok: true, value: r.value };
+}
+
+/** Ends every chat with someone, and hides each from the other. */
+export async function blockMember(user: Pick<User, 'id'>, userId: string): Promise<FriendsResult<true>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/block', { userId });
+  return r.ok ? { ok: true, value: true } : fail(r);
 }

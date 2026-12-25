@@ -7,6 +7,9 @@
  *                                                → the friendship goes active; the acceptor's side shares in `mode`
  *   POST /friends/decline {code | friendshipId}
  *   POST /friends/end {friendshipId}             → visibility ends both ways in the same statement
+ *   POST /friends/block {userId}                 → the same, for anyone: neither reads the other's bounties, asks, or
+ *                                                  writes, and their bounty chats close (plan 52)
+ *   POST /friends/unblock {userId}               → only by the one who blocked; the friendship does not come back
  *   GET|POST /friends                            → the friends with their counts and where each one's network stands
  *                                                  (ready, syncing, empty, not sharing), and what is pending either
  *                                                  way, each request with the other side's name and photo
@@ -89,7 +92,7 @@ import { gmailSend, linkedinSend } from '../../_shared/sending/transport.ts';
 import { sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, text, UUID, uuid } from './body.ts';
-import { settleBountyForAsk } from './community.ts';
+import { closeClaimsBetween, noteIntroAsk, settleBountyForAsk } from './community.ts';
 
 export const INVITES_PER_DAY = 20;
 export const ASKS_PER_DAY_PER_FRIEND = 10;
@@ -831,6 +834,60 @@ async function end(ctx: Ctx): Promise<Response> {
   return json(200, { ok: true });
 }
 
+/** Blocks someone, a friend or not: whatever the two had ends, and stays ended until the one who blocked undoes it. */
+async function block(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const me = ctx.userId!;
+  const now = ctx.now();
+  const other = uuid(b, 'userId').toLowerCase();
+  if (other === me) throw badRequest('that is you');
+  const [lo, hi] = me < other ? [me, other] : [other, me];
+  const id = await ctx.db.begin(async (tx) => {
+    const [there] = await tx.sql`
+      select 1 from orbit.users where id = ${other}::uuid and deleted_at is null`;
+    if (!there) throw new HttpError(404, 'not_found', 'no such person');
+    // each side's block is its own, so undoing one leaves the other
+    const [f] = await tx.sql<{ id: string }>`
+      insert into orbit.friendships as f
+        (a, b, status, requested_by, created_at, ended_at, ended_by, a_blocked, b_blocked)
+      values (${lo}::uuid, ${hi}::uuid, 'blocked', ${me}::uuid, ${now}::timestamptz, ${now}::timestamptz, ${me}::uuid,
+              ${me === lo}::boolean, ${me === hi}::boolean)
+      on conflict (a, b) do update set status = 'blocked', ended_at = excluded.ended_at, ended_by = excluded.ended_by,
+             a_blocked = f.a_blocked or excluded.a_blocked, b_blocked = f.b_blocked or excluded.b_blocked
+       where f.status <> 'blocked' or (excluded.a_blocked and not f.a_blocked)
+          or (excluded.b_blocked and not f.b_blocked)
+      returning id`;
+    if (!f) return undefined;
+    await tx.sql`
+      update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
+       where status = 'asked' and ((asker_user_id = ${me}::uuid and friend_user_id = ${other}::uuid)
+                                or (asker_user_id = ${other}::uuid and friend_user_id = ${me}::uuid))`;
+    await closeClaimsBetween(tx, me, other, now);
+    return f.id;
+  });
+  if (id) await logAudit(ctx, 'friends.block', 'friendships', id, {});
+  return json(200, { ok: true });
+}
+
+async function unblock(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const me = ctx.userId!;
+  const other = uuid(b, 'userId').toLowerCase();
+  const [f] = await ctx.db.sql<{ id: string }>`
+    update orbit.friendships
+       set a_blocked = a_blocked and a <> ${me}::uuid, b_blocked = b_blocked and b <> ${me}::uuid,
+           status = case when (a = ${me}::uuid and b_blocked) or (b = ${me}::uuid and a_blocked)
+                         then 'blocked' else 'ended' end,
+           ended_by = case when (a = ${me}::uuid and b_blocked) or (b = ${me}::uuid and a_blocked)
+                           then ${other}::uuid else ${me}::uuid end,
+           ended_at = ${ctx.now()}::timestamptz
+     where a = least(${me}::uuid, ${other}::uuid) and b = greatest(${me}::uuid, ${other}::uuid)
+       and status = 'blocked' and ((a = ${me}::uuid and a_blocked) or (b = ${me}::uuid and b_blocked)) returning id`;
+  if (!f) throw new HttpError(404, 'not_found', 'you have not blocked them');
+  await logAudit(ctx, 'friends.unblock', 'friendships', f.id, {});
+  return json(200, { ok: true });
+}
+
 // ---- what the student shares ---------------------------------------------------------------------------------------
 
 /** The student's own side as a friend reads it: their projection under a mode. */
@@ -1400,6 +1457,8 @@ async function ask(ctx: Ctx): Promise<Response> {
     logAudit(ctx, 'friends.ask', 'friend_intro_asks', row!.id, { friendUserId }),
     // a card that suggested this ask, if one is still open, is done
     settleCard(db, me, `friend_ask:${friendUserId}:${targetPersonId}`, 'done', now),
+    // the two are in a bounty chat: a line there leads to the ask
+    noteIntroAsk(db, row!, target.display_name, now).catch(() => undefined),
   ]);
   const out: FriendAskResponse = { ask: view, ...(went.notSent ? { notSent: went.notSent } : {}) };
   return json(200, out);
@@ -1477,7 +1536,7 @@ async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Pro
     askView(db, { ...r, status: 'forwarded', answered_at: now, forwarded_message_id: draftId }),
     db.sql<Record<string, unknown>>`select * from orbit.drafts where id = ${draftId}::uuid`,
     logAudit(ctx, 'friends.ask.forward', 'friend_intro_asks', askId, { draftId }),
-    // an intro asked through a group, for a bounty the asker posted and this friend was chosen for: it settles
+    // an intro asked for a bounty this friend is helping with: they helped, and one they were chosen for is done
     settleBountyForAsk(db, r, now).catch(() => undefined),
   ]);
   const out: FriendAskRespondResponse = {
@@ -1520,6 +1579,8 @@ export const friendRoutes: Record<string, Route> = {
   '/friends/accept': { method: 'POST', auth: true, run: accept },
   '/friends/decline': { method: 'POST', auth: true, run: decline },
   '/friends/end': { method: 'POST', auth: true, run: end },
+  '/friends/block': { method: 'POST', auth: true, run: block },
+  '/friends/unblock': { method: 'POST', auth: true, run: unblock },
   '/friends/settings': { method: 'POST', auth: true, run: settings },
   '/friends/preview': { method: 'GET|POST', auth: true, run: preview },
   '/friends/shares': { method: 'POST', auth: true, run: sharesFlat },

@@ -74,6 +74,10 @@ describe('orbit core migration', () => {
       'group_post_reports',
       'group_bounties',
       'group_bounty_offers',
+      'group_bounty_claims',
+      'group_bounty_messages',
+      'group_bounty_reports',
+      'bounty_chats',
       'reputation_events',
     ])
       expect(names).toContain(name);

@@ -30,6 +30,12 @@ const SKIP_COLUMNS: Record<string, string[]> = {
   integration_accounts: ['token_secret_id'],
   // the code in an invite link lets whoever holds it accept the invite
   friend_invites: ['code'],
+  // who the other person in a bounty chat is and what was last written there, which may be their words
+  bounty_chats: ['last_text', 'other_name', 'other_avatar_url'],
+};
+/** Columns that hold one side's words in a table both sides export: blank unless this column is the student. */
+const OWN_WORDS_COLUMNS: Record<string, { column: string; writer: string }> = {
+  group_bounty_claims: { column: 'note', writer: 'user_id' },
 };
 /**
  * The friend tables (20261101_orbit_friends.sql) name the student by other columns than user_id: each is exported
@@ -42,6 +48,8 @@ export const FRIEND_TABLES: Record<string, string[]> = {
   friend_share_settings: ['owner_user_id'],
   friend_shares: ['owner_user_id'],
   friend_intro_asks: ['asker_user_id', 'friend_user_id'],
+  // a bounty claim: the helper's side (user_id) and the asker's
+  group_bounty_claims: ['user_id', 'asker_user_id'],
 };
 
 export async function exportUser(db: Db, userId: string) {
@@ -81,7 +89,10 @@ export async function exportUser(db: Db, userId: string) {
       `select to_jsonb(t)${drop} as row from orbit.${table_name} t where ${where}`,
       [userId],
     );
-    data[table_name] = rows.map((r) => r.row);
+    const own = OWN_WORDS_COLUMNS[table_name];
+    data[table_name] = rows.map(({ row }) =>
+      own && row[own.writer] !== userId ? { ...row, [own.column]: null } : row,
+    );
   }
   return data;
 }
