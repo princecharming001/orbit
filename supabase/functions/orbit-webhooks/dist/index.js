@@ -7058,18 +7058,6 @@ async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") 
       from moved`;
 }
 
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-
 // packages/core/src/style/voice.ts
 var VOICE_NOTES_MAX = 8;
 var GLUE = new Set(
@@ -8580,6 +8568,7 @@ var memorySchema = z4.object({
 });
 
 // supabase/functions/_shared/voice/voice.ts
+var CARD_RECHECK_MS = 60 * 6e4;
 var text = (max) => z5.string().max(max);
 var list = (n, max) => z5.array(text(max)).max(n);
 var StyleCardS = z5.object({
@@ -8609,6 +8598,18 @@ var DistillS = z5.object({
     })
   ).max(VOICE_NOTES_MAX * 2)
 });
+
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
 
 // supabase/functions/_shared/compose/compose.ts
 var introPairSchema = z6.object({ request: composeSchema, blurb: composeSchema });

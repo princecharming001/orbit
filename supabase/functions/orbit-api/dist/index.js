@@ -472,7 +472,7 @@ var KEPT = ["enum", "const"];
 function liftKeywords(description) {
   const lifted = {};
   const open = description.lastIndexOf("{");
-  const noteAt = (() => {
+  const noteAt2 = (() => {
     for (let i = description.length - 1; i >= 0; i--) {
       if (description[i] !== "{") continue;
       if ((i === 0 || description.slice(0, i).endsWith("\n\n")) && /^\{[A-Za-z$_][\w$]*: /.test(description.slice(i)))
@@ -480,8 +480,8 @@ function liftKeywords(description) {
     }
     return -1;
   })();
-  if (open < 0 || noteAt < 0 || !description.trimEnd().endsWith("}")) return { description, lifted };
-  let note2 = description.slice(noteAt + 1, description.trimEnd().length - 1);
+  if (open < 0 || noteAt2 < 0 || !description.trimEnd().endsWith("}")) return { description, lifted };
+  let note2 = description.slice(noteAt2 + 1, description.trimEnd().length - 1);
   for (const key2 of KEPT) {
     const m = new RegExp(`(^|, )${key2}: `).exec(note2);
     if (!m) continue;
@@ -496,7 +496,7 @@ function liftKeywords(description) {
     note2 = `${note2.slice(0, m.index)}${m[1] && m.index === 0 ? "" : ""}${note2.slice(start2 + raw.length)}`;
     note2 = note2.replace(/^, /, "");
   }
-  const before = description.slice(0, noteAt).replace(/\n\n$/, "");
+  const before = description.slice(0, noteAt2).replace(/\n\n$/, "");
   const rest = note2.trim() ? `{${note2}}` : "";
   const text6 = [before, rest].filter(Boolean).join("\n\n");
   return { ...text6 ? { description: text6 } : {}, lifted };
@@ -10839,6 +10839,8 @@ function personalStyle(card) {
   return card.builtFromCount > 0 || !!card.custom;
 }
 var STYLE_MIN_SAMPLES = 3;
+var GREETING2 = /^(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^,!\n]*[,!]?/i;
+var SIGNOFF = /^(best|thanks|thank you|cheers|regards|warmly|all the best|talk soon|sincerely|take care|thanks so much|many thanks|best regards|kind regards|warm regards|thanks again|appreciate it)[,!.]?$/i;
 var PLAIN = new Set(
   "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
 );
@@ -10847,6 +10849,115 @@ var FILLER = new Set(
     "|"
   )
 );
+function usable(s) {
+  const n = wordCount(s.text);
+  return n <= 300 && n >= (s.source === "email" ? 8 : 4);
+}
+function phrasesOf(bodies, firstName) {
+  const seen = /* @__PURE__ */ new Map();
+  const name = firstName.toLowerCase();
+  for (const b of bodies) {
+    const lines = b.split("\n").map((l) => l.trim().replace(GREETING2, "").trim()).filter((l) => l && !SIGNOFF.test(l));
+    const words8 = lines.join(" ").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+    const mine = /* @__PURE__ */ new Set();
+    for (let i = 0; i + 3 <= words8.length; i++) {
+      const g = words8.slice(i, i + 3).join(" ");
+      const parts = words8.slice(i, i + 3);
+      if (g.includes(name) || FILLER.has(g) || parts.some((w) => /\d/.test(w))) continue;
+      if (parts.filter((w) => !PLAIN.has(w) && w.length > 2).length < 2) continue;
+      mine.add(g);
+    }
+    for (const g of mine) seen.set(g, (seen.get(g) ?? 0) + 1);
+  }
+  const floor = Math.max(3, Math.ceil(bodies.length * 0.2));
+  return [...seen.entries()].filter(([, n]) => n >= floor).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([g]) => g);
+}
+function buildStyleCard(samples, firstName, fallback = "warm") {
+  const tagged = samples.map((s) => typeof s === "string" ? { text: s, source: "email" } : s).map((s) => ({ ...s, text: s.text.trim() })).filter(usable);
+  const bodies = tagged.map((s) => s.text);
+  if (bodies.length < STYLE_MIN_SAMPLES) return defaultStyleCard(fallback, firstName);
+  const greetings = /* @__PURE__ */ new Map();
+  const signoffs = /* @__PURE__ */ new Map();
+  let sentenceWords = 0;
+  let sentenceCount = 0;
+  let totalWords = 0;
+  let contractions = 0;
+  let exclamations = 0;
+  let emoji = 0;
+  for (const b of bodies) {
+    const first = b.split("\n")[0].trim();
+    const g = first.match(GREETING2);
+    if (g) {
+      const pat = g[0].replace(
+        /\b[A-Z][a-z]+\b/g,
+        (w) => /^(Hi|Hey|Hello|Dear|Good|Morning|Afternoon|Evening)$/.test(w) ? w : "{first}"
+      ).trim();
+      greetings.set(pat, (greetings.get(pat) ?? 0) + 1);
+    }
+    const lines = b.split("\n").map((l) => l.trim()).filter(Boolean);
+    for (let i = lines.length - 1; i >= Math.max(0, lines.length - 3); i--) {
+      const l = lines[i];
+      if (SIGNOFF.test(l)) {
+        const name = lines[i + 1] && lines[i + 1].length < 30 ? lines[i + 1] : firstName;
+        const key2 = `${l.replace(/[,!.]$/, "")},
+${name}`;
+        signoffs.set(key2, (signoffs.get(key2) ?? 0) + 1);
+        break;
+      }
+    }
+    const sents = b.split(/(?<=[.!?])\s+/).filter((s) => s.trim());
+    sentenceCount += sents.length;
+    sentenceWords += sents.reduce((n, s) => n + wordCount(s), 0);
+    totalWords += wordCount(b);
+    contractions += (b.match(/\b\w+'(m|re|s|ve|ll|d|t)\b/gi) ?? []).length;
+    exclamations += (b.match(/!/g) ?? []).length;
+    if (/[\p{Extended_Pictographic}]/u.test(b)) emoji++;
+  }
+  const top = (m, n) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k]) => k);
+  const avgSentenceWords = sentenceCount ? sentenceWords / sentenceCount : 14;
+  const formality = Math.min(
+    1,
+    Math.max(
+      0,
+      0.5 + (avgSentenceWords - 14) * 0.02 - contractions / bodies.length * 0.08 - exclamations / bodies.length * 0.1 + (greetings.has("Dear {first},") ? 0.2 : 0)
+    )
+  );
+  const def = defaultStyleCard(fallback, firstName);
+  const sources = {};
+  for (const s of tagged) sources[s.source] = (sources[s.source] ?? 0) + 1;
+  return {
+    greetingPatterns: top(greetings, 2).length ? top(greetings, 2) : def.greetingPatterns,
+    signoffs: top(signoffs, 2).length ? top(signoffs, 2) : def.signoffs,
+    formality,
+    avgSentenceWords: Math.round(avgSentenceWords),
+    avgMessageWords: Math.round(totalWords / bodies.length),
+    contractions: contractions / bodies.length > 0.5,
+    exclamationsPerMessage: exclamations / bodies.length,
+    emoji: emoji / bodies.length > 0.3,
+    characteristicPhrases: phrasesOf(bodies, firstName),
+    avoid: [],
+    // the student's own notes for Orbit; where the samples came from is in `sources`
+    notes: "",
+    builtFromCount: bodies.length,
+    version: 2,
+    sources
+  };
+}
+function mergeStyleCard(learned, current) {
+  if (!current) return learned;
+  const kept = { avoid: current.avoid, notes: current.custom ? current.notes : learned.notes };
+  if (!current.custom) return { ...learned, ...kept };
+  return {
+    ...current,
+    ...kept,
+    characteristicPhrases: [
+      .../* @__PURE__ */ new Set([...current.characteristicPhrases, ...learned.characteristicPhrases])
+    ].slice(0, 8),
+    builtFromCount: learned.builtFromCount,
+    sources: learned.sources,
+    version: 2
+  };
+}
 
 // packages/core/src/util/ids.ts
 var days = /* @__PURE__ */ new Map();
@@ -10957,6 +11068,81 @@ var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_N
 var MONTH_EDGE = new RegExp(
   `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
 );
+
+// packages/core/src/drafts/introAsk.ts
+var NOTE = /\b(note|blurb|paragraph|write-?up|few lines|couple of lines|intro|introduction|message|email|draft)\b/i;
+var FORWARD = /\b(forward(?:able|ed|ing)?|pass(?:ing)? (?:it |this |that )?(?:along|on)|send(?:ing)? (?:it |this |that )?(?:along|on))\b/i;
+var HERE = /\b(below|attached|enclosed|included|underneath|follows|following|here(?:'|’)?s|here is|here are|there(?:'|’)?s|there is|i(?:'|’)?ve (?:written|drafted|added|included|attached|put|pasted)|i (?:wrote|drafted|added|included|attached|put|pasted))\b/i;
+var BLURB = /\b(blurb|forwardable)\b/i;
+var OUT = /\b(no worries|no pressure|totally fine|completely fine|not a good (?:fit|time)|if not|either way)\b/i;
+var paragraphsOf = (body3) => body3.trim().split(/\n{2,}/);
+var sentencesOf2 = (para) => para.split(/(?<=[.!?:])\s+/);
+var wordsIn = (s) => s.match(/[A-Za-z0-9][A-Za-z0-9'’-]*/g)?.length ?? 0;
+function pointsToNote(sentence2) {
+  if (!HERE.test(sentence2)) return false;
+  return NOTE.test(sentence2) && FORWARD.test(sentence2) || BLURB.test(sentence2);
+}
+function promisesNote(body3) {
+  return paragraphsOf(body3).some((p2) => sentencesOf2(p2).some(pointsToNote));
+}
+function noteAt(parts) {
+  for (let i = 1; i < parts.length; i++) {
+    const p2 = parts[i].trim();
+    if (/^["“]/.test(p2) && wordsIn(p2) >= 6) return i;
+    if (/^(hi|hello|hey|dear)\s+[^\s,]+,/i.test(p2) && wordsIn(p2) >= 8) return i;
+    const before = parts[i - 1].trim();
+    if (before.endsWith(":") && pointsToNote(sentencesOf2(before).at(-1) ?? "") && wordsIn(p2) >= 8 && !OUT.test(p2))
+      return i;
+  }
+  return -1;
+}
+function carriesNote(body3) {
+  if (/\n-{4,}\n/.test(body3) && wordsIn(body3.split(/\n-{4,}\n/).at(-1) ?? "") >= 6) return true;
+  return noteAt(paragraphsOf(body3)) >= 0;
+}
+function withoutNotePromise(body3) {
+  if (carriesNote(body3)) return body3;
+  return paragraphsOf(body3).map(
+    (p2) => sentencesOf2(p2).filter((s) => !pointsToNote(s)).join(" ").trim()
+  ).filter(Boolean).join("\n\n");
+}
+function withNote(body3, note2) {
+  if (carriesNote(body3)) return body3;
+  const quoted = `"${note2.trim().replace(/^["“]|["”]$/g, "").replace(/\s*\n+\s*/g, " ")}"`;
+  const pointer = /(t)here's a short note below (?:that )?you could forward\./i;
+  const m = body3.match(pointer);
+  if (m) {
+    const lead2 = m[1] === "t" ? "here's a short note you could forward:" : "Here's a short note you could forward:";
+    return body3.replace(pointer, `${lead2}
+
+${quoted}`);
+  }
+  const parts = paragraphsOf(body3);
+  const at2 = parts.findIndex((p2) => sentencesOf2(p2).some(pointsToNote));
+  if (at2 >= 0) return [...parts.slice(0, at2 + 1), quoted, ...parts.slice(at2 + 1)].join("\n\n");
+  const lead = `Here's a short note you could forward:
+
+${quoted}`;
+  if (parts.length < 3) return `${body3.trimEnd()}
+
+${lead}`;
+  const sign = parts.pop();
+  const out = parts.length >= 2 && OUT.test(parts.at(-1)) ? parts.pop() : void 0;
+  return [...parts, lead, ...out ? [out] : [], sign].join("\n\n");
+}
+function settleIntroAsk(body3, note2) {
+  if (carriesNote(body3)) return body3;
+  if (note2?.trim()) return withNote(body3, note2);
+  return promisesNote(body3) ? withoutNotePromise(body3) : body3;
+}
+var THIN_TIE = 0.4;
+function introAskShape(i) {
+  if (!i.hasTarget) return "suggest";
+  if (i.offered) return "offered";
+  if (i.knows === "connected" || i.knows === "unclear") return "check";
+  if (!i.talked && typeof i.tie === "number" && i.tie < THIN_TIE) return "check";
+  return "note";
+}
 
 // packages/core/src/drafts/neverDo.ts
 var NEGATION = /\b(never|don'?t|do not|dont|avoid|no|not|stop|without)\b/i;
@@ -11336,7 +11522,7 @@ var SCHOOL_DEMONYM = {
   Princeton: "Princetonian",
   Harvard: "Harvard alum"
 };
-function wordsIn(body3) {
+function wordsIn2(body3) {
   const lines = body3.split("\n").map((l) => l.trim()).filter(Boolean);
   if (lines.length) {
     const g = lines[0].match(/^(hi|hey|hello|dear)\b[^,.!?\n]{0,40}[,.!]?\s*/i);
@@ -11568,12 +11754,19 @@ ${i.user.firstName}`;
     case "intro_request": {
       subject = `an intro to ${target}`;
       outAsk = { kind: "intro", text: `Would you be open to introducing us?` };
-      body3 = paragraphs(
+      body3 = i.introNote ? paragraphs(
         hi,
         `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? "their work"}. It looks like you two know each other, so a word from you would mean a lot.`,
-        `${outAsk.text} There's a short note below you could forward. It should only take a minute. No worries at all if it's not a good time or you'd rather not.`,
+        `${outAsk.text} If so, there's a short note below you could forward.`,
+        `No worries at all if it's not a good time or you'd rather not.`,
+        sign
+      ) : paragraphs(
+        hi,
+        `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? "their work"}. It looks like you two are connected, so I wanted to ask you before writing to them cold. Do you know them well enough to introduce us?`,
+        `If so, I can send a short note you could forward, so it takes you a minute. No worries at all if it's not a good time or you'd rather not.`,
         sign
       );
+      if (!i.introNote) outAsk = { kind: "intro", text: "Do you know them well enough to introduce us?" };
       break;
     }
     case "forwardable_blurb": {
@@ -11761,7 +11954,7 @@ function validateDraft(d, opts) {
   const issues = [];
   const body3 = d.body;
   const lower = body3.toLowerCase();
-  const wc = wordsIn(body3);
+  const wc = wordsIn2(body3);
   const limitKind = opts.kind === "schedule" && opts.asks?.length ? "reply" : opts.kind;
   const max = Math.max(MAX_WORDS[limitKind], opts.maxWords ?? 0);
   if (wc > max + 25) issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: true });
@@ -11946,7 +12139,7 @@ function plainPhrases(text6) {
   return out;
 }
 function sampleLimits(sample) {
-  const n = wordsIn(sample);
+  const n = wordsIn2(sample);
   return {
     words: [Math.floor(n * 0.7), Math.ceil(n * 1.3)],
     chars: Math.ceil(sample.length * 1.2),
@@ -12019,7 +12212,7 @@ function validateComposed(msg, ctx) {
   const block4 = (code, detail) => issues.push({ code, detail, blocking: true });
   const body3 = msg.body;
   const lower = body3.toLowerCase();
-  const words8 = wordsIn(body3);
+  const words8 = wordsIn2(body3);
   const grade = Math.round(fleschKincaidGrade(body3) * 10) / 10;
   const like = ctx.like?.trim() && !ctx.connectionNote ? sampleLimits(ctx.like) : void 0;
   const changed = !!ctx.changed && !ctx.connectionNote;
@@ -13374,8 +13567,8 @@ function freeWindows(busy, opts) {
       if (last && last[1] === t) last[1] = t + step;
       else spans.push([t, t + step]);
     }
-    const usable2 = spans.filter(([a, b]) => b - a >= SLOT_MINUTES * 6e4);
-    const first = usable2[0];
+    const usable3 = spans.filter(([a, b]) => b - a >= SLOT_MINUTES * 6e4);
+    const first = usable3[0];
     if (!first) continue;
     const day3 = new Intl.DateTimeFormat("en-US", {
       timeZone: opts.labelTz,
@@ -13384,7 +13577,7 @@ function freeWindows(busy, opts) {
       day: "numeric"
     }).format(new Date(first[0]));
     out.push(
-      `${day3}: ${usable2.map(([a, b]) => `${hm(a)} to ${hm(b)}`).join(", ")} ${zoneAbbrev(new Date(first[0]), opts.labelTz)}`
+      `${day3}: ${usable3.map(([a, b]) => `${hm(a)} to ${hm(b)}`).join(", ")} ${zoneAbbrev(new Date(first[0]), opts.labelTz)}`
     );
   }
   return out;
@@ -13603,90 +13796,6 @@ async function moveChat(db2, userId, chatId, to, reason2, now, actor = "system")
     insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
     select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason2}, ${now}::timestamptz
       from moved`;
-}
-
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_MAX = 600;
-var CURRENT_JOB_MAX = 500;
-function cleanAnswer(v, max = OWN_WORDS_MAX) {
-  if (typeof v !== "string") return void 0;
-  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return t ? t.slice(0, max).trim() : void 0;
-}
-function cleanJobUrl(v) {
-  if (typeof v !== "string") return void 0;
-  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
-  if (!u2) return void 0;
-  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
-  try {
-    const parsed = new URL(u2);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return void 0;
-    if (!parsed.hostname.includes(".")) return void 0;
-    return u2.slice(0, CURRENT_JOB_MAX);
-  } catch {
-    return void 0;
-  }
-}
-function cleanCurrentJob(v) {
-  if (!v || typeof v !== "object") return void 0;
-  const o = v;
-  const url = cleanJobUrl(o.url);
-  const text6 = cleanAnswer(o.text, CURRENT_JOB_MAX);
-  if (!url && !text6) return void 0;
-  return { ...url ? { url } : {}, ...text6 ? { text: text6 } : {} };
-}
-function ownWordsOf(g) {
-  const out = {};
-  if (!g) return out;
-  for (const k of OWN_WORDS_KEYS) {
-    const v = cleanAnswer(g[k]);
-    if (v) out[k] = v;
-  }
-  const job = cleanCurrentJob(g.currentJob);
-  if (job) out.currentJob = job;
-  return out;
-}
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-var LINE_ORDER = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard"
-];
-var LINE_LABELS = {
-  aim: "Going for",
-  success: "A good cycle looks like",
-  story: "Their story",
-  proudOf: "Good at or proud of",
-  wantToMeet: "Wants to meet",
-  networkingHard: "Finds hard about networking (set your tone by it)",
-  neverDo: "Never (their own rule, always follow it)"
-};
-function clip(s, max) {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
-}
-function ownWordsLines(g, max = 240, order = LINE_ORDER) {
-  const w = ownWordsOf(g);
-  const lines = [];
-  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
-    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
-  if (w.currentJob) {
-    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
-    lines.push(`Going for this job now: ${clip(job, max)}`);
-  }
-  return lines;
 }
 
 // packages/core/src/style/voice.ts
@@ -14645,6 +14754,9 @@ async function extractMemories(claude, userId, turns2, known2 = []) {
 
 // supabase/functions/_shared/voice/voice.ts
 var EMBED_SENT_LIMIT = 200;
+var CARD_EMAILS = 60;
+var CARD_LINKEDIN = 60;
+var CARD_RECHECK_MS = 60 * 6e4;
 var text2 = (max) => z3.string().max(max);
 var list = (n, max) => z3.array(text2(max)).max(n);
 var StyleCardS = z3.object({
@@ -14673,6 +14785,54 @@ function parseStyleCard(v) {
     return { error: `styleCard.${i?.path.join(".") || "card"}: ${i?.message ?? "invalid"}` };
   }
   return r.data;
+}
+async function relearnCard(db2, userId, now, excludedProviders = NO_SOURCES.excluded.providers) {
+  const [u2] = await db2.sql`
+    select settings, first_name, full_name from orbit.users where id = ${userId}::uuid`;
+  if (!u2) return null;
+  const excluded = [...excludedProviders];
+  const newest = (linkedin2, limit) => db2.sql`
+    select body_text from orbit.messages
+     where user_id = ${userId}::uuid and direction = 'out' and body_text is not null and not is_automated
+       and (provider = 'linkedin') = ${linkedin2}::boolean
+       and provider <> all(${excluded}::text[])
+     order by sent_at desc limit ${limit}::int`;
+  const [emails, linkedin] = await Promise.all([newest(false, CARD_EMAILS), newest(true, CARD_LINKEDIN)]);
+  const first = u2.first_name ?? u2.full_name?.split(/\s+/)[0] ?? "";
+  const preset = u2.settings?.tone_preset;
+  const learned = buildStyleCard(
+    [
+      ...emails.map((m) => ({ text: stripQuotedReply(m.body_text), source: "email" })),
+      ...linkedin.map((m) => ({ text: m.body_text, source: "linkedin" }))
+    ],
+    first,
+    preset === "direct" || preset === "formal" ? preset : "warm"
+  );
+  const at2 = now.toISOString();
+  if (learned.builtFromCount === 0) {
+    await db2.sql`
+      update orbit.users set settings = settings || jsonb_build_object('voice_checked_at', ${at2}::text)
+       where id = ${userId}::uuid`;
+    return null;
+  }
+  const stored2 = StyleCardS.safeParse(u2.settings?.style_card);
+  const card = mergeStyleCard(learned, stored2.success ? stored2.data : void 0);
+  await db2.sql`
+    update orbit.users set settings = settings || jsonb_build_object('style_card', ${card}::jsonb,
+                                                                     'voice_relearned_at', ${at2}::text,
+                                                                     'voice_checked_at', ${at2}::text)
+     where id = ${userId}::uuid`;
+  return card;
+}
+function hasLearnedCard(settings5) {
+  const card = settings5.style_card;
+  return !!card && typeof card === "object" && ((card.builtFromCount ?? 0) >= STYLE_MIN_SAMPLES || !!card.custom);
+}
+async function learnedCardFor(db2, userId, settings5, now, excludedProviders = NO_SOURCES.excluded.providers) {
+  if (hasLearnedCard(settings5)) return null;
+  const checked = typeof settings5.voice_checked_at === "string" ? Date.parse(settings5.voice_checked_at) : NaN;
+  if (Number.isFinite(checked) && now.getTime() - checked < CARD_RECHECK_MS) return null;
+  return relearnCard(db2, userId, now, excludedProviders);
 }
 var sameWords = (a, b) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 async function recordDraftEdit(db2, d) {
@@ -14802,6 +14962,90 @@ async function queueRelearn(queue, userId, now) {
     dedupeKey: `voice.distill:${userId}:${minute}`
   });
   return a !== null;
+}
+
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_MAX = 600;
+var CURRENT_JOB_MAX = 500;
+function cleanAnswer(v, max = OWN_WORDS_MAX) {
+  if (typeof v !== "string") return void 0;
+  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return t ? t.slice(0, max).trim() : void 0;
+}
+function cleanJobUrl(v) {
+  if (typeof v !== "string") return void 0;
+  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
+  if (!u2) return void 0;
+  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
+  try {
+    const parsed = new URL(u2);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return void 0;
+    if (!parsed.hostname.includes(".")) return void 0;
+    return u2.slice(0, CURRENT_JOB_MAX);
+  } catch {
+    return void 0;
+  }
+}
+function cleanCurrentJob(v) {
+  if (!v || typeof v !== "object") return void 0;
+  const o = v;
+  const url = cleanJobUrl(o.url);
+  const text6 = cleanAnswer(o.text, CURRENT_JOB_MAX);
+  if (!url && !text6) return void 0;
+  return { ...url ? { url } : {}, ...text6 ? { text: text6 } : {} };
+}
+function ownWordsOf(g) {
+  const out = {};
+  if (!g) return out;
+  for (const k of OWN_WORDS_KEYS) {
+    const v = cleanAnswer(g[k]);
+    if (v) out[k] = v;
+  }
+  const job = cleanCurrentJob(g.currentJob);
+  if (job) out.currentJob = job;
+  return out;
+}
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
+var LINE_ORDER = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard"
+];
+var LINE_LABELS = {
+  aim: "Going for",
+  success: "A good cycle looks like",
+  story: "Their story",
+  proudOf: "Good at or proud of",
+  wantToMeet: "Wants to meet",
+  networkingHard: "Finds hard about networking (set your tone by it)",
+  neverDo: "Never (their own rule, always follow it)"
+};
+function clip(s, max) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+}
+function ownWordsLines(g, max = 240, order = LINE_ORDER) {
+  const w = ownWordsOf(g);
+  const lines = [];
+  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
+    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
+  if (w.currentJob) {
+    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
+    lines.push(`Going for this job now: ${clip(job, max)}`);
+  }
+  return lines;
 }
 
 // supabase/functions/_shared/compose/context.ts
@@ -15052,7 +15296,7 @@ function recipientText(p2) {
 
 // supabase/functions/_shared/compose/prompts.ts
 import { z as z4 } from "npm:zod@3.25.76/v4";
-var PROMPT_VERSION = "compose-v3.1";
+var PROMPT_VERSION = "compose-v3.2";
 var composeSchema = z4.object({
   subject: z4.string().nullable(),
   body: z4.string(),
@@ -15114,7 +15358,7 @@ var ROBOTIC_PHRASES = [
   "leverage",
   "delve"
 ];
-function kindShape(kind, channel, asNote) {
+function kindShape(kind, channel, asNote, introNote) {
   const linkedin = channel === "linkedin";
   if (asNote)
     return "Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.";
@@ -15127,7 +15371,7 @@ function kindShape(kind, channel, asNote) {
     case "bump":
       return "Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.";
     case "intro_request":
-      return "Shape: ask someone the user knows for an introduction. Who the target is and the one reason the user wants to meet them, why this contact is the bridge (only a true tie), an easy way to say no, and that a short note they can forward follows.";
+      return introNote ? "Shape: ask someone the user knows for one named introduction. Who the target is and the one reason the user wants to meet them in particular, why this contact is the bridge (only a true tie), and an easy way to say no. End the ask with one sentence saying a short note they can forward is right below. Do not write that note: it is added under your message as written." : "Shape: ask someone the user knows whether they know the target well enough to introduce the two. Who the target is and the one reason the user wants to meet them in particular, an offer to send a short note they could forward if so, and an easy way to say no. Never say that a note, blurb or anything else is attached, included or below: nothing is.";
     case "referral_ask":
       return "Shape: only after a real conversation. Name the exact role, one line on fit, offer to send the resume, and an easy way to say no.";
     case "thank_you":
@@ -15159,7 +15403,7 @@ function composeSystem(p2) {
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit.",
     `- <user_context> may carry the user's own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, so draw on it rather than a generic line.`
   ];
-  const shape2 = kindShape(p2.kind, p2.channel, p2.asNote);
+  const shape2 = kindShape(p2.kind, p2.channel, p2.asNote, p2.introNote);
   if (shape2) lines.push(shape2);
   if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
@@ -15409,13 +15653,13 @@ var introPairSchema = z5.object({ request: composeSchema, blurb: composeSchema }
 var INTRO_PAIR_MAX_TOKENS = 6e3;
 async function composeIntroPair(s, base2) {
   const blurbSoon = started(prepareCompose(s, { ...base2, kind: "forwardable_blurb" }));
-  const a = await prepareCompose(s, { ...base2, kind: "intro_request" });
+  const a = await prepareCompose(s, { ...base2, kind: "intro_request", notePair: true });
   const b = await blurbSoon;
   if (!a.useModel || !b.useModel)
-    return {
-      request: await a.finish(await runComposeModel(s, a)),
-      blurb: await b.finish(await runComposeModel(s, b))
-    };
+    return introPair(a, b, {
+      request: await runComposeModel(s, a),
+      blurb: await runComposeModel(s, b)
+    });
   const system = [
     'You write two messages in one answer, from the same inputs: "request" and "blurb". Each follows its own rules below. <task> says what each one is for.',
     `<request_rules>
@@ -15466,6 +15710,13 @@ ${issues.map((x) => `- ${x}`).join("\n")}`);
 ${notes2.join("\n")}
 </issues>
 Rewrite the messages so each passes every rule. Keep what was true and fix only these issues; a message with no issues listed stays as it was.`;
+  }
+  return introPair(a, b, runs);
+}
+async function introPair(a, b, runs) {
+  if (a.noteInline) {
+    const note2 = await b.words(runs.blurb);
+    return { request: await a.finish(runs.request, { note: note2.body }) };
   }
   return { request: await a.finish(runs.request), blurb: await b.finish(runs.blurb) };
 }
@@ -15571,11 +15822,19 @@ async function prepareCompose(s, req, frozen) {
     aboutThem.length ? `What ${meFirst} told Orbit about them: ${aboutThem.map((m) => m.text).join(" | ")}` : "",
     req.note ? `${meFirst}'s own note about them, true, for this message only: ${req.note}` : ""
   ].filter(Boolean).join("\n");
+  const learnedNow = await learnedCardFor(db2, userId, user.settings, now, src.excluded.providers);
+  if (learnedNow) user.settings = { ...user.settings, style_card: learnedNow };
   const card = styleCardOf(user);
   const tz = validZone(person2.timezone) ?? validZone(user.timezone) ?? "America/New_York";
   const window = frozen?.window ?? nextSendWindow(now, tz, req.channel, s.random);
   const thread2 = await threadSoon;
   const asNote = await soon.asNote ?? false;
+  const noteInline = req.kind === "intro_request" && !!req.notePair && !asNote && introAskShape({
+    hasTarget: !!target,
+    tie: typeof person2.score === "number" ? person2.score / 100 : void 0,
+    talked: person2.contact_state === "talked",
+    knows: req.via?.knows
+  }) === "note";
   const replyClass = replyTo?.reply_class ?? void 0;
   const schedulingLink = typeof user.settings.scheduling_link === "string" ? user.settings.scheduling_link : void 0;
   let slots2 = frozen ? [...frozen.slots] : [];
@@ -15587,7 +15846,7 @@ async function prepareCompose(s, req, frozen) {
   const freeSoon = req.kind === "reply" && wantsTimes && !frozen ? started(slotsFor(s, req.userId, { personId: person2.id, count: 3 })) : void 0;
   const askKind = askKindFor(req.kind, goalKind, wantsTimes, playbook.form.ask);
   const sample = req.example?.body.trim() ? req.example : void 0;
-  const sampleWords = sample ? `about ${wordsIn(sample.body)}` : "";
+  const sampleWords = sample ? `about ${wordsIn2(sample.body)}` : "";
   const changed = !!req.changes?.length;
   const orAsked = (length) => changed ? `as many as the changes asked for below need, else ${length}` : length;
   const limits = { ...sample ? { like: sample.body } : {}, ...changed ? { changed } : {} };
@@ -15658,7 +15917,8 @@ ${e}`).join("\n\n"),
     blurb: req.kind === "forwardable_blurb" ? { intermediary: person2.display_name, target: target?.display_name ?? "them" } : void 0,
     gradeMax: playbook.form.gradeMax,
     channel: req.channel,
-    asNote
+    asNote,
+    introNote: noteInline
   })}${[
     ...playbook.lines,
     ...groupRules({
@@ -15719,9 +15979,14 @@ ${13 + i}. ${l}`).join("")}`;
     frozen: { slots: slots2, windows: windows2, ...slotTz ? { slotTz } : {}, window },
     blocks: blocks2,
     check,
-    finish: (run) => finishCompose(run)
+    finish: async (run, opts) => {
+      const r = await finishCompose(run, opts);
+      return { ...r, draft: r.draft };
+    },
+    words: async (run) => (await finishCompose(run, { dry: true })).composed,
+    noteInline
   };
-  async function finishCompose({ output, attempts, lastIssues }) {
+  async function finishCompose({ output, attempts, lastIssues }, opts = {}) {
     const generatedBy = output ? "llm" : "template";
     let composed;
     let promptVersion = PROMPT_VERSION;
@@ -15758,7 +16023,8 @@ ${13 + i}. ${l}`).join("")}`;
         slots: slots2,
         answer: answer3,
         confirms,
-        links: userContext.match(/^Links: (.+)$/m)?.[1]?.split(/\s+/) ?? []
+        links: userContext.match(/^Links: (.+)$/m)?.[1]?.split(/\s+/) ?? [],
+        introNote: noteInline
       });
       composed = t;
       promptVersion = t.promptVersion;
@@ -15789,9 +16055,15 @@ ${13 + i}. ${l}`).join("")}`;
     const needs = markers.length ? ["answer"] : [];
     const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`).concat(markers.map((m) => `needs_input: ${m}`));
     const validator = { ok: v.ok && markers.length === 0, issues, words: v.words, grade: v.grade };
+    if (req.kind === "intro_request")
+      composed = {
+        ...composed,
+        body: noteInline && opts.note ? settleIntroAsk(composed.body, opts.note) : withoutNotePromise(composed.body)
+      };
     const body3 = footer ? `${composed.body}
 
 ${footer}` : composed.body;
+    if (opts.dry) return { composed: { ...composed, id: "", body: body3, validator }, attempts };
     if (generatedBy === "llm" && windows2.length && !confirms) {
       const named2 = extractProposedTimes(composed.body, now, slotTz).map((t) => new Date(t.startIso)).filter((d) => d.getTime() > now.getTime()).map((d) => ({
         start: d.toISOString(),
@@ -16066,6 +16338,7 @@ function templateMessage(p2) {
       pathScore: p2.req.via.pathScore
     } : void 0,
     target: p2.target ? { firstName: firstNameOf(p2.target), org: personOrg(p2.target) } : void 0,
+    introNote: p2.introNote,
     sendWindow: p2.window
   };
   const out = composeFallback(input);
@@ -25182,7 +25455,7 @@ function withExternal(pairs, targetId, candidates2) {
   }
   return out;
 }
-function usable(p2, now) {
+function usable2(p2, now) {
   if (!p2 || p2.hidden) return false;
   if (p2.declinedIntroAt) {
     const t = new Date(p2.declinedIntroAt).getTime();
@@ -25326,7 +25599,7 @@ function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
   const lifted = /* @__PURE__ */ new Set();
   const floor = firstHopFloor(input.goal);
   for (const p2 of input.people.values()) {
-    if (p2.id === input.targetId || !usable(p2, now)) continue;
+    if (p2.id === input.targetId || !usable2(p2, now)) continue;
     if (!mayAsk(input.connectors, p2)) continue;
     const mutual = mutuals.has(p2.id);
     const score2 = mutual ? Math.max(p2.score, MUTUAL_MIN_SCORE) : p2.score;
@@ -25343,7 +25616,7 @@ function routingGraph(input, pairs, now, mutuals = /* @__PURE__ */ new Set()) {
     const know = pKnow(pair);
     if (know <= 0) continue;
     const ends = [pair.aId, pair.bId];
-    if (ends.some((id) => id !== input.targetId && !usable(input.people.get(id), now))) continue;
+    if (ends.some((id) => id !== input.targetId && !usable2(input.people.get(id), now))) continue;
     const top = strongestTie(pair, now)?.kind ?? pair.kinds[0];
     const ab = pKnowDirected(pair, pair.aId, pair.bId);
     const ba = pKnowDirected(pair, pair.bId, pair.aId);
@@ -35227,14 +35500,14 @@ async function findFriendRoutes(db2, userId, target, now, src = NO_SOURCES) {
   if (!layer.shares.length) return { paths: [], friends: layer.friends.length };
   const mine = [...new Set(layer.shares.map((x) => x.matchesPersonId).filter((x) => !!x))];
   for (const [id, p2] of await routePeopleByIds(db2, userId, mine, now, src)) g.people.set(id, p2);
-  const usable2 = layer.shares.filter((x) => {
+  const usable3 = layer.shares.filter((x) => {
     if (!x.matchesPersonId) return !looksLikeMinor({ title: x.share.title ?? void 0 });
     const p2 = g.people.get(x.matchesPersonId);
     return !!p2 && !p2.hidden && !p2.doNotContact && !looksLikeMinor({ title: p2.title });
   });
-  applyFriendLayer(g, usable2);
+  applyFriendLayer(g, usable3);
   const found = [];
-  for (const id of new Set(usable2.map(shareNode))) {
+  for (const id of new Set(usable3.map(shareNode))) {
     const reached = layer.friends.some((f2) => g.pairs.has(pairKeyOf(friendNode(f2.userId), id)));
     if (reached) found.push(...routesTo(g, layer, id, now));
   }
@@ -37902,11 +38175,11 @@ async function fill2(ctx) {
   const accounts = (await googleAccounts(ctx.db, userId)).filter(
     (a) => a.scopes.some((s2) => s2.endsWith("gmail.readonly"))
   );
-  const usable2 = accounts.filter((a) => a.status !== "revoked");
-  if (!usable2.length) throw refuse2("not_connected", "connect Google to read this email");
-  if (usable2.every((a) => a.status === "needs_reauth"))
+  const usable3 = accounts.filter((a) => a.status !== "revoked");
+  if (!usable3.length) throw refuse2("not_connected", "connect Google to read this email");
+  if (usable3.every((a) => a.status === "needs_reauth"))
     throw refuse2("needs_reauth", "sign in with Google again to read this email");
-  if (!usable2.some((a) => a.status === "active"))
+  if (!usable3.some((a) => a.status === "active"))
     throw refuse2("not_connected", "connect Google to read this email");
   const threads = await threadsToFill(ctx.db, userId, threadIds);
   if (!threads.length) return json(200, { filled: 0, messages: [] });
@@ -38247,10 +38520,14 @@ async function ask2(ctx) {
             ${pathScore}::real, 1, 'asked', ${ctx.now()}::timestamptz,
             ${introHopFeatures(b.path, pathScore)}::jsonb)
     returning id`;
-  const via = { introducerId, pathScore, introRequestId: row.id };
+  const knows = introHopFeatures(b.path, pathScore).hops.find((h) => h.toId === targetId)?.band;
+  const via = { introducerId, pathScore, introRequestId: row.id, ...knows ? { knows } : {} };
   const common = { userId, personId: introducerId, channel, goalId, targetPersonId: targetId, via };
   const { request: request2, blurb } = await composeIntroPair(s, common);
-  const out = { introRequestId: row.id, draftIds: [request2.draft.id, blurb.draft.id] };
+  const out = {
+    introRequestId: row.id,
+    draftIds: [request2.draft.id, ...blurb ? [blurb.draft.id] : []]
+  };
   return json(200, out);
 }
 var STUDENT = { actor: "user", reason: "pair_correction" };
@@ -57195,12 +57472,12 @@ ${posts}
   const topic = r.data.topic.replace(/\s+/g, " ").trim().replace(/^(your post )?about\s+/i, "").replace(/[.\s]+$/, "");
   const comment2 = tidyWarmUpComment(r.data.comment);
   const words8 = comment2.split(/\s+/).filter(Boolean).length;
-  const usable2 = warmUpCommentProblems(comment2).length === 0 && words8 <= DRAFT_MAX_WORDS * 2 && comment2.length <= WARMUP_AUTO_CAPS.commentMaxChars;
+  const usable3 = warmUpCommentProblems(comment2).length === 0 && words8 <= DRAFT_MAX_WORDS * 2 && comment2.length <= WARMUP_AUTO_CAPS.commentMaxChars;
   return {
     post: picked,
     excerpt: postExcerpt(picked.text),
     ...topic && topic.split(/\s+/).length <= 12 ? { topic } : {},
-    ...usable2 ? { comment: comment2 } : { commentNote: "not_usable" }
+    ...usable3 ? { comment: comment2 } : { commentNote: "not_usable" }
   };
 }
 
