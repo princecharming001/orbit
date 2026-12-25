@@ -1140,8 +1140,8 @@ export function refreshSession(opts: { force?: boolean } = {}): Promise<boolean>
  * Plain reads several parts of a page ask for in the same moment (the page, its rail, the chat beside it): one request
  * answers all of them, and the answer is kept for this many milliseconds. 0 shares a request that is on its way and
  * keeps nothing. Only reads that take no input are here, and a change to the same part of the server (`/friends/accept`
- * for `/friends`) drops what is kept, so a student never sees a list from before their own change. A change to any
- * part also stops a read that is still on its way from being handed to anyone who asks after it.
+ * for `/friends`) drops what is kept, so a student never sees a list from before their own change. A read that a
+ * change to another part makes out of date says so in ALSO_DROPPED_BY.
  */
 const READ_KEEP_MS: Record<string, number> = {
   '/goals/list': 15_000,
@@ -1186,14 +1186,17 @@ const routeOf = (key: string) => key.split('\n')[0]!;
 export function forgetReads(part?: string): void {
   for (const key of [...reads.keys()]) if (!part || partOf(routeOf(key)) === part) reads.delete(key);
 }
-/**
- * A change was made somewhere: a read that is still on its way may have been answered before it, so nobody who asks
- * from now on is given that answer (whoever asked for it still gets it).
- */
-function forgetReadsOnTheirWay(): void {
-  for (const [key, read] of [...reads]) if (!read.done) reads.delete(key);
-}
 const partOf = (route: string) => route.split('/')[1] ?? '';
+/**
+ * Reads that a change to another part of the server makes out of date: the sync status says where each Google and
+ * LinkedIn connection stands, so a change to either (an account added or disconnected, a sync asked for) drops it too.
+ * Without this, a status asked right after such a change could be handed one that left before it.
+ */
+const ALSO_DROPPED_BY: Record<string, string[]> = {
+  google: ['/sync/status'],
+  linkedin: ['/sync/status'],
+  account: ['/sync/status'],
+};
 
 /**
  * Call an orbit-api route with the session. The reads in READ_KEEP_MS are shared while they are on their way and for
@@ -1216,7 +1219,7 @@ export async function callApi<R extends ClientRoute>(
     const part = partOf(route);
     const forget = () => {
       forgetReads(part);
-      forgetReadsOnTheirWay();
+      for (const key of ALSO_DROPPED_BY[part] ?? []) reads.delete(key);
     };
     forget();
     return callServer(route, body, opts).finally(forget);

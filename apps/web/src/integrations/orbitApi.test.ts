@@ -432,13 +432,26 @@ describe('the same read asked twice', () => {
     expect(api.routes()).toEqual(['/sync/status']);
     await callApi('/sync/status', {});
     expect(api.routes()).toEqual(['/sync/status', '/sync/status']);
-    // a status read still on its way when a change is made is not handed to whoever asks after the change
+    // a status read still on its way when a Google account is changed is not handed to whoever asks after the change
     api.calls.length = 0;
     const before = callApi('/sync/status', {});
-    const change = callApi('/goals/archive', { id: 'nope' });
+    const change = callApi('/google/sync', { mode: 'incremental' });
     const after = callApi('/sync/status', {});
     await Promise.all([before, change, after]);
     expect(api.routes().filter((r) => r === '/sync/status')).toHaveLength(2);
+    // nor one asked for while the change was being made, once it is done
+    api.calls.length = 0;
+    const changing = callApi('/google/sync', { mode: 'incremental' });
+    const during = callApi('/sync/status', {});
+    await changing;
+    await Promise.all([during, callApi('/sync/status', {})]);
+    expect(api.routes().filter((r) => r === '/sync/status')).toHaveLength(2);
+    // a change to something the status does not report leaves the shared read alone
+    api.calls.length = 0;
+    const first = callApi('/sync/status', {});
+    const other = callApi('/goals/archive', { id: 'nope' });
+    await Promise.all([first, other, callApi('/sync/status', {})]);
+    expect(api.routes().filter((r) => r === '/sync/status')).toHaveLength(1);
   });
 
   it('a change is never shared: the same change made twice is sent twice', async () => {
