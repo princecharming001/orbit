@@ -2,8 +2,9 @@
  * The parts of the Friends tab that ask the server open with what they showed last time. Each is opened, closed and
  * opened again with the server's answers held back: the second opening shows its rows before the server has said a
  * word, the server is still asked, and its answer takes the place of what was kept. What belongs to someone else (a
- * friend's people, a group's members) is kept for the visit only, never in the browser's database, and one person's
- * or one group's answer never stands in for another's.
+ * friend's people, a group's members, forum and bounties) is kept for the visit only, never in the browser's
+ * database, and one person's or one group's answer never stands in for another's. The student's own people as a
+ * friend sees them are kept across visits.
  */
 import type { Friend, SchoolGroup, User } from '@orbit/core';
 import { act, type ReactNode, useState } from 'react';
@@ -187,20 +188,21 @@ describe('the second opening shows what the first one did, before the server ans
     expect(text('forum-thread-company')).not.toContain('Morgan Stanley');
   });
 
-  it('the forum is there after a reload too, from this browser’s database', async () => {
+  it('the forum and the bounties are kept for this visit only: nothing of them is in the database', async () => {
     seedForum();
+    api.state.community.bounties.push(bounty('bo_1', 'berkeley', 'An intro to a PM at Figma'));
     const berkeley = await group('berkeley');
     await open(<ForumTab user={user} group={berkeley} />);
     await until(() => all('forum-thread').length === 2);
+    await open(<BountiesTab user={user} group={berkeley} />);
+    await until(() => all('bounty').length === 1);
     await close();
     await settle(30);
-    expect(await keptOnDisk()).toContain(`last:forum:${user.id}:berkeley:hot`);
+    expect(await keptOnDisk()).toEqual([]);
+    // a reload has nothing kept: the forum shows its loading rows until the server answers
     resetLastAnswersForTests();
-    const held = holdAnswers(api);
-    await open(<ForumTab user={user} group={berkeley} />);
+    await firstOpening(<ForumTab user={user} group={berkeley} />, 'forum-loading');
     await until(() => all('forum-thread').length === 2);
-    expect(held.asked()).toContain('/friends/groups/forum');
-    held.release();
   });
 
   it('a thread, kept for this visit only', async () => {
@@ -332,6 +334,16 @@ describe('the second opening shows what the first one did, before the server ans
     await open(<FriendSharePreview user={user} friend={{ ...ana(), friendshipId: 'fr_other' }} />);
     expect(rows()).toHaveLength(0);
     held.release();
+    await close();
+    // the student's own people: kept across visits, so the panel has them after a reload too
+    await settle(30);
+    expect(await keptOnDisk()).toContain(`last:friends:sees:${user.id}:fr_ana`);
+    resetLastAnswersForTests();
+    const reload = holdAnswers(api);
+    await open(<FriendSharePreview user={user} friend={ana()} />);
+    await until(() => rows().length === 2);
+    expect(reload.asked()).toContain('/friends/preview');
+    reload.release();
   });
 
   it('who a friend knows best, in the ask box: kept for this visit only', async () => {

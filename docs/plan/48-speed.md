@@ -27,7 +27,8 @@ list never does. A live query over a big table runs again on every write to it.
 across visits, `src/state/viewState.ts` within one) and swaps in the new answer when it comes. A part of a page does
 this with `useLastAnswer` (`src/lib/useLastAnswer.ts`): the key names the signed-in user and the friend, group or sort,
 so one answer never shows for another, and an answer to typed words is not kept. What belongs to someone else (a
-friend's people, a group's members) is kept with `visitOnly`, in memory and never in the browser's database. What is
+friend's people, a group's members, its forum and bounties) is kept with `visitOnly`, in memory and never in the
+browser's database. What is
 kept is shown and nothing more: the next page of a list is asked for from the server's own answer. Not kept at all,
 because a stale one could mislead: the owner's stop buttons, the included-AI meter, and the merges that can be undone.
 

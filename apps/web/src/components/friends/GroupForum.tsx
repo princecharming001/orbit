@@ -82,9 +82,13 @@ const SORTS: { value: ForumSort; label: string; title: string }[] = [
 export function ForumTab({ user, group }: { user: User; group: SchoolGroup }) {
   const [open, setOpen] = useState<string>();
   const [sort, setSort] = useState<ForumSort>('hot');
-  // the threads as this sort last showed them, here at once; another sort keeps the rows on screen until its own land
+  // the threads as this sort last showed them in this visit, here at once; another sort keeps the rows on screen until
+  // its own land. In memory only: what members wrote is theirs to edit and delete
   const mine = `${user.id}:${group.slug}`;
-  const [threads, setThreads] = useLastAnswer<ForumThread[]>(`forum:${mine}:${sort}`, { within: mine });
+  const [threads, setThreads] = useLastAnswer<ForumThread[]>(`forum:${mine}:${sort}`, {
+    visitOnly: true,
+    within: mine,
+  });
   const [failed, setFailed] = useState<string>();
   const [query, setQuery] = useState('');
   const [seen, setSeen] = useState<Record<string, number>>({});

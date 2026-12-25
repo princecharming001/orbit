@@ -58,8 +58,9 @@ export const Problem = ({ text }: { text: string }) => (
 
 export function BountiesTab({ user, group }: { user: User; group: SchoolGroup }) {
   const toast = useToast();
-  // the bounties as last shown, here at once; each press is still the server's to allow
-  const [list, setList] = useLastAnswer<Bounty[]>(`bounties:${user.id}:${group.slug}`);
+  // the bounties as last shown in this visit, here at once; each press is still the server's to allow. In memory only:
+  // what members asked for is theirs to change
+  const [list, setList] = useLastAnswer<Bounty[]>(`bounties:${user.id}:${group.slug}`, { visitOnly: true });
   const [failed, setFailed] = useState<string>();
   const [composing, setComposing] = useState(false);
   const [offering, setOffering] = useState<string>();
