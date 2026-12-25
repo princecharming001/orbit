@@ -2005,7 +2005,7 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
   const { quote, file, warmUpFor, needsWay, wait } = readText(env.data);
   const [copied, setCopied] = useState(false);
   if (needsWay) return <NeedsWayCard person={needsWay} href={env.href} send={actions.send} />;
-  // create_draft asks first: these say it to the student, in place of the sentence written for the model
+  // an answer from before create_draft always wrote the message: the message first, a warm-up only if they want one
   if (warmUpFor)
     return (
       <GlassCard kind="text">
@@ -2016,8 +2016,7 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
           href={env.href}
         />
         <p className="text-[13px] text-ink-2">
-          You have not talked yet. Cold notes get far more replies once your name is familiar, so Orbit
-          suggests a short warm-up first: two days at most on LinkedIn, then the connection request.
+          You have not talked yet. Write to them now, or warm up on LinkedIn first if you like.
         </p>
         <NextSteps steps={cardSteps('create_draft', env)} send={actions.send} />
       </GlassCard>

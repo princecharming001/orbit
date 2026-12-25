@@ -94,7 +94,6 @@ describe('the email draft a mail mark opens', () => {
     });
     const li = await composeDraft(user, 'p1', 'outreach', {
       channel: 'linkedin',
-      confirmed: true,
       skipWarmUp: true,
     });
     expect(li.kind).toBe('draft');
@@ -118,7 +117,6 @@ describe('the email draft a mail mark opens', () => {
     });
     const li = await composeDraft(user, 'p1', 'outreach', {
       channel: 'linkedin',
-      confirmed: true,
       skipWarmUp: true,
     });
     if (li.kind !== 'draft') throw new Error('no draft');

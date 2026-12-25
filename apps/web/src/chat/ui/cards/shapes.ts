@@ -932,7 +932,7 @@ export function readList(d: unknown): { title?: string; items: ListRow[] } {
 export function readText(d: unknown): {
   quote?: string;
   file?: { name: string; json: string };
-  /** create_draft asks first: warm up a LinkedIn-only stranger, or write now */
+  /** an answer saved before 2026-12-24, when create_draft asked about a warm-up instead of writing the message */
   warmUpFor?: Person;
   /** create_draft asks first: this person has no email and no LinkedIn link, so what is theirs? */
   needsWay?: Person;

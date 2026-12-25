@@ -176,7 +176,7 @@ export async function askReferral(user: User, m: RoleMatch, personId: string): P
  * The student asked to write, so no warm-up is started, and no company becomes a target.
  */
 export async function writeFirst(user: User, _m: RoleMatch, personId: string): Promise<WayInResult> {
-  const r = await composeDraft(user, personId, 'outreach', { confirmed: true, skipWarmUp: true });
+  const r = await composeDraft(user, personId, 'outreach', { skipWarmUp: true });
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
 }
@@ -350,7 +350,7 @@ const notAdded = (f: RoleFind): WayInResult => ({
 export async function writeToFind(user: User, _m: RoleMatch, f: RoleFind): Promise<WayInResult> {
   const personId = await joinFind(user, f);
   if (!personId) return notAdded(f);
-  const r = await composeDraft(user, personId, 'outreach', { confirmed: true, skipWarmUp: true });
+  const r = await composeDraft(user, personId, 'outreach', { skipWarmUp: true });
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
 }

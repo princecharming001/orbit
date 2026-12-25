@@ -1737,7 +1737,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     }
   }
 
-  // the warm-up choice for a LinkedIn-only stranger: "warm up Noah first" or "write to Noah now, skip the warm-up"
+  // a warm-up in the student's own words, or none: "warm up Noah first" or "write to Noah now, skip the warm-up"
   {
     const warm = text.match(/^warm up\s+(?:with\s+)?(.+?)(?:\s+first)?$/i);
     const now = text.match(

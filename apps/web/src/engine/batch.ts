@@ -558,7 +558,7 @@ export async function draftForBatch(
     // an outreach message is written on the server or not at all: never in the browser's own words by surprise
     if (how) return { why: 'Orbit has not saved them to your account yet' };
   }
-  const r = await composeDraft(user, personId, next.kind, { confirmed: true, skipWarmUp: true, channel });
+  const r = await composeDraft(user, personId, next.kind, { skipWarmUp: true, channel });
   if (r.kind !== 'draft') return { why: 'Orbit could not write this one' };
   // a draft started another way stays where it is, for the student to send from Drafts
   if (r.draft.channel !== channel) return { why: 'A draft to them is already started in Drafts' };

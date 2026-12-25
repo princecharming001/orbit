@@ -83,20 +83,18 @@ async function pressWarmUp(page: Page, id = PRIYA, name = 'Priya Rao') {
 }
 
 /**
- * With LinkedIn not connected a person's page has no Warm up button of its own: Write to offers the warm-up, by hand,
- * and says how Orbit would run it. It lands on Drafts with the first step.
+ * With LinkedIn not connected a person's page has no Warm up button of its own: Write to opens the draft, with Warm up
+ * first beside Send. It starts by hand and says how Orbit would run it; the first step is on Drafts.
  */
 async function warmUpByHand(page: Page, id: string, name: string) {
   await openPerson(page, id, name);
   await expect(page.getByTestId('person-start-warmup')).toHaveCount(0);
   await page.getByTestId('person-write').click();
-  const choice = page.getByTestId('warmup-choice');
-  await expect(choice).toBeVisible();
-  await expect(page.getByTestId('warmup-choice-auto')).toHaveCount(0);
-  await expect(choice.getByTestId('warmup-choice-connect')).toContainText(CONNECT_LINE);
-  await expect(choice).toContainText('then send the connection request tomorrow');
-  await page.getByTestId('warmup-first').click();
-  await expect(page).toHaveURL(/\/inbox\?person=/, { timeout: 20_000 });
+  await expect(page.getByLabel('Message body')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('draft-warm-up-first').click();
+  await expect(page.getByText(CONNECT_LINE).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId('draft-warm-up-first')).toHaveCount(0);
+  await page.goto(`inbox?person=${id}`);
 }
 
 const warmupCalls = (api: FakeOrbitApi, route?: string) =>

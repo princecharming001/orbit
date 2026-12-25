@@ -233,7 +233,9 @@ describe('who the student can write to', () => {
     expect((await composeDraft(user, robert.id, 'outreach')).kind).toBe('draft');
     // a bare note nobody answered, and a connection never written to, are still strangers
     expect(await startsWithWarmUp(user, nina.id)).toBe(true);
-    expect((await composeDraft(user, nina.id, 'outreach')).kind).toBe('warmup_choice');
+    // a stranger still gets the message when one is asked for: a warm-up is only ever an option beside it
+    expect((await composeDraft(user, nina.id, 'outreach')).kind).toBe('draft');
+    expect(await db.chats.where('personId').equals(nina.id).count()).toBe(0);
     expect(await startsWithWarmUp(user, kelly.id)).toBe(true);
   });
 

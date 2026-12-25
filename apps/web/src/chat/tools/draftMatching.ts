@@ -12,7 +12,6 @@ import type { MessageKind, OutboundMessage, Person } from '@orbit/core';
 import { CHANNEL_LABELS, MESSAGE_KIND_LABELS } from '@orbit/core';
 import type { QuerySpec } from '@orbit/core/search';
 import { allPeople } from '../../db/rows';
-import { db } from '../../db/schema';
 import { flagOn } from '../../engine/flags';
 import { runNetworkSearch } from '../../engine/networkSearch';
 import { climbLadder } from '../../engine/networkSearch/ladder';
@@ -177,7 +176,6 @@ export const draftToMatching = defineTool({
       const one = await draftFor(ctx, person, {
         kind: given.kind,
         ...(channel ? { channel } : {}),
-        writeNow: true,
       });
       if ('skipped' in one) skipped.push({ person: personRef(person), why: one.skipped });
       else drafted.push({ ...one, tier: c.tier });

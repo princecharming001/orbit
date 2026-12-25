@@ -502,7 +502,7 @@ export class Session {
     if (CODE.test(said)) failures.push(`an internal code in the reply: ${said.match(CODE)?.[0]}`);
     const budget = ex.words ?? WORD_BUDGET[env?.kind ?? 'none'] ?? DEFAULT_BUDGET;
     // what the student reads in words: a plain answer's text, or the lead and the card's first line (a text card
-    // with its own words, like the warm-up choice, shows those instead of the summary written for the model)
+    // with its own words, like a message that should wait, shows those instead of the summary written for the model)
     const prose = !env
       ? said
       : env.kind === 'text'

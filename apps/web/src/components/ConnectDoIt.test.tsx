@@ -373,7 +373,6 @@ describe('Do it on a connection request', () => {
     // the student's own long words in the draft Orbit wrote
     const r = await composeDraft(user, P, 'outreach', {
       channel: 'linkedin',
-      confirmed: true,
       skipWarmUp: true,
     });
     if (r.kind !== 'draft') throw new Error('no draft');

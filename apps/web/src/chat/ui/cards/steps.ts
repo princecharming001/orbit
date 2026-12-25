@@ -318,8 +318,8 @@ function stepsOf(toolName: string, env: ResultEnvelope): NextStep[] {
       const { warmUpFor, wait } = readText(d);
       if (warmUpFor)
         return [
-          warmUpFirst(warmUpFor.displayName, warmUpFor.id),
           writeNow(warmUpFor.displayName, warmUpFor.id),
+          warmUpFirst(warmUpFor.displayName, warmUpFor.id),
         ];
       if (wait)
         return [

@@ -1086,7 +1086,7 @@ test.describe('Keyboard, dead ends and plain words', () => {
     }
   });
 
-  test('writing to a cold LinkedIn contact explains the warm-up and allows a direct message', async ({
+  test('writing to a cold LinkedIn contact opens the message, with a warm-up only as an option beside it', async ({
     page,
   }) => {
     await loadDemo(page);
@@ -1097,12 +1097,13 @@ test.describe('Keyboard, dead ends and plain words', () => {
     await cold.first().getByTestId('rec-name').click();
     await expect(page).toHaveURL(/\/people\//);
     await page.getByTestId('person-write').click();
-    await expect(page.getByTestId('warmup-choice')).toBeVisible();
-    await expect(page.getByTestId('warmup-choice').getByText(/haven't talked yet/i)).toBeVisible();
-    await page.getByTestId('warmup-skip').click();
     await expect(page.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
+    await expect(
+      page.getByTestId('draft-send').or(page.getByTestId('draft-linkedin-fix')).first(),
+    ).toBeVisible();
+    await expect(page.getByTestId('draft-warm-up-first')).toBeVisible();
   });
 });
 
@@ -1858,8 +1859,6 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     // Do it on a connection request is done on the tile itself (no page opens): to write by hand, open his page
     await page.getByTestId('drafts-to-write').getByRole('link', { name: 'Daniel Kim' }).click();
     await page.getByTestId('person-write').click();
-    await expect(page.getByTestId('warmup-choice')).toBeVisible();
-    await page.getByTestId('warmup-skip').click();
     const box = page.getByLabel('Message body');
     await expect(box).toBeVisible({ timeout: 15_000 });
     // Orbit writes the "why them" line itself: nothing for the student to fill in
@@ -1911,10 +1910,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await box.press('Escape');
     await expect(started.getByTestId('started-draft-editor')).toHaveCount(0);
     await expect(toggle).toBeFocused();
-    // on their page, Write to opens the same draft, without asking about the warm-up again
+    // on their page, Write to opens the same draft
     await page.getByTestId('started-draft').getByRole('link', { name: 'Daniel Kim' }).click();
     await page.getByTestId('person-write').click();
-    await expect(page.getByTestId('warmup-choice')).toBeHidden();
     await expect(box).toHaveValue(/Glad to/);
   });
 
@@ -2265,14 +2263,13 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
       )
       .toEqual([]);
     await card.getByTestId('rec-write-now').click();
-    // writing now opens the first message over the list, with no warm-up choice in the way
+    // writing now opens the first message over the list
     const panel = page.getByTestId('draft-panel');
     await expect(panel).toBeVisible({ timeout: 15_000 });
     await expect(page).toHaveURL(/\/discover\?compose=/);
     await expect(panel.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByTestId('warmup-choice')).toBeHidden();
   });
 
   test('setup splits a typed company list, Back is the browser Back, and the LinkedIn ZIP imports as it is', async ({
@@ -2360,7 +2357,6 @@ test.describe('Usability round 5: chats Orbit cannot see, and notes in shorthand
       linkedin: 'https://www.linkedin.com/in/aisha-bello-bain',
     });
     await page.getByTestId('person-write').click();
-    await page.getByTestId('warmup-skip').click();
     await page.getByRole('button', { name: /^copy (note )?& open linkedin$/i }).click();
     await page.getByRole('button', { name: /^i sent it to aisha$/i }).click();
     await expect(page.getByText(/logged as sent to aisha/i)).toBeVisible();
@@ -2605,11 +2601,6 @@ test.describe('Usability round 6', () => {
       linkedin: 'https://www.linkedin.com/in/sarah-lin-ev',
     });
     await page.getByTestId('person-write').click();
-    const skip = page.getByTestId('warmup-skip');
-    await expect(skip.or(page.getByLabel('Message body'))).toBeVisible({
-      timeout: 15_000,
-    });
-    if (await skip.isVisible()) await skip.click();
     await expect(page.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
@@ -2717,15 +2708,13 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     await expect(page.getByTestId('people-view-companies')).toHaveAttribute('aria-selected', 'true');
     await expect(page).toHaveURL(/view=companies/);
     await expect(page.getByTestId('company-link').first()).toBeVisible();
-    // Start a chat writes the first message over the list (a cold LinkedIn contact gets the warm-up choice on their
-    // page instead)
+    // Start a chat writes the first message over the list
     await page.getByTestId('people-view-list').click();
     await rows.filter({ hasText: name }).getByTestId('list-start-chat').click();
     await expect(
       page
         .getByTestId('draft-panel')
         .getByLabel('Message body')
-        .or(page.getByTestId('warmup-choice'))
         .or(page.getByText(/check-in fits/i)),
     ).toBeVisible({ timeout: 15_000 });
   });

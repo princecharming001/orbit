@@ -104,7 +104,7 @@ describe('next-step chips route to the tool they mean', () => {
     routes(showDrafts, 'list_drafts', { list: 'to_send' });
   });
 
-  it('the warm-up choice for a LinkedIn-only stranger', () => {
+  it('a warm-up first, or writing now, for a LinkedIn-only stranger', () => {
     routes(warmUpFirst('Noah Kim'), 'create_draft', { personId: 'p4', warmUp: 'start' });
     routes(writeNow('Noah Kim'), 'create_draft', { personId: 'p4', warmUp: 'skip' });
   });
