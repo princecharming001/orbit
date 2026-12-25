@@ -222,7 +222,7 @@ export type BatchRow = {
   person_id: string | null;
   task: Task;
   model: string;
-  request: { system: string; user: string; maxTokens?: number };
+  request: { system: string; systemTail?: string; user: string; maxTokens?: number };
   params: Record<string, unknown>;
   handler: string;
   payload: Record<string, unknown>;
@@ -246,6 +246,12 @@ export interface StructuredRequest<S extends z.ZodType> {
   task: Task;
   /** stable instructions; cached */
   system: string;
+  /**
+   * Instructions that differ from call to call (the fence rule with its random tag, a line about this one post, a
+   * retry's note): sent as the last system block, after the cache breakpoint, so `system` before it is read from the
+   * cache. Anything that changes per call belongs here or in `user`, never in `system`.
+   */
+  systemTail?: string;
   /** the per-call data, after the cache breakpoint */
   user: string;
   schema: S;
@@ -359,7 +365,7 @@ export function makeClaude(deps: ClaudeDeps) {
       const params = {
         model: setting.model,
         max_tokens: max,
-        system: [{ type: 'text' as const, text: req.system, cache_control: { type: 'ephemeral' as const } }],
+        system: systemBlocks(req),
         messages: [{ role: 'user' as const, content: req.user }],
         output_config: { ...(setting.effort ? { effort: setting.effort } : {}), format },
       };
@@ -406,7 +412,7 @@ export function makeClaude(deps: ClaudeDeps) {
     const params = {
       model: setting.model,
       max_tokens: maxTokens,
-      system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
+      system: systemBlocks(req),
       messages: [{ role: 'user', content: req.user }],
       output_config: {
         ...(setting.effort ? { effort: setting.effort } : {}),
@@ -415,6 +421,7 @@ export function makeClaude(deps: ClaudeDeps) {
     };
     const request = {
       system: req.system,
+      ...(req.systemTail ? { systemTail: req.systemTail } : {}),
       user: req.user,
       ...(req.maxTokens ? { maxTokens: req.maxTokens } : {}),
     };
@@ -461,6 +468,7 @@ export function makeClaude(deps: ClaudeDeps) {
       structured({
         task: row.task,
         system: row.request.system,
+        systemTail: row.request.systemTail,
         user: row.request.user,
         schema,
         userId: row.user_id,
@@ -625,6 +633,17 @@ export function makeClaude(deps: ClaudeDeps) {
     resolveBatch,
     batches,
   };
+}
+
+/**
+ * The `system` param: the stable instructions with the cache breakpoint, then what differs per call (if anything),
+ * which is read fresh each time and never keeps the block before it from being read from the cache.
+ */
+export function systemBlocks(req: { system: string; systemTail?: string }) {
+  return [
+    { type: 'text' as const, text: req.system, cache_control: { type: 'ephemeral' as const } },
+    ...(req.systemTail ? [{ type: 'text' as const, text: req.systemTail }] : []),
+  ];
 }
 
 /** The structured-output format for a schema, with `string | null` flattened for the tasks that need it. */

@@ -74,6 +74,11 @@ export const REDRAFT_ASKS: Record<CommentRedraftStyle, string> = {
 };
 
 /**
+ * The writer's instructions in two parts. `stable` is the same for every post of one student and one kind, so it is
+ * read from the cache from the second post of a run on; `tail` is what belongs to this one post (what the post asks
+ * of readers, the company its author works at, the fence rule with its random tag) and is sent after the cache
+ * breakpoint. Nothing that changes from post to post may go in `stable`.
+ *
  * `insider`: the post is by someone at a company the student wants, about their own work (a launch, their team, an
  * event, what they learned), and nobody is hiring in it. The comment engages with the work and never asks for a job.
  */
@@ -83,7 +88,7 @@ export function commentSystem(
   rule: string,
   kind: 'hiring' | 'insider' = 'hiring',
   company?: string,
-): string {
+): { stable: string; tail: string } {
   if (kind === 'insider') return insiderSystem(first, ask, rule, company);
   const askLine: Record<CommentAsk, string> = {
     dm: `The post asks readers to DM the poster. ${first} will do that separately, so the comment may end by saying ${first} will send a DM, but never says it has been sent.`,
@@ -92,7 +97,7 @@ export function commentSystem(
     comment: `The post asks readers to comment. The comment answers it with substance, not just a word of interest.`,
     none: 'The post asks for nothing in particular.',
   };
-  return [
+  const stable = [
     `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
     'The comment:',
     ...SOUND,
@@ -104,17 +109,20 @@ export function commentSystem(
     `- never says ${first} applied, was referred, or already messaged anyone;`,
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
     '- matches <voice> for contractions; the opener and the shape must differ from <recent>.',
-    askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
     `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
-    rule,
   ].join('\n');
+  return { stable, tail: [askLine[ask], rule].join('\n') };
 }
 
-function insiderSystem(first: string, ask: CommentAsk, rule: string, company?: string): string {
-  const at = company ? ` at ${company}` : '';
-  return [
-    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+function insiderSystem(
+  first: string,
+  ask: CommentAsk,
+  rule: string,
+  company?: string,
+): { stable: string; tail: string } {
+  const stable = [
+    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works at a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
     'The comment:',
     ...SOUND,
     '- engages with the substance: picks one specific thing the post says (a decision, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one short question the author would enjoy answering, never one the post already answers;',
@@ -124,13 +132,17 @@ function insiderSystem(first: string, ask: CommentAsk, rule: string, company?: s
     '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
     '- matches <voice> for contractions; the opener and the shape must differ from <recent>.',
-    ask === 'comment' ? 'The post asks readers to comment: answer its question with substance.' : '',
     'If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.',
     `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+  ].join('\n');
+  const tail = [
+    company ? `The author works at ${company}.` : '',
+    ask === 'comment' ? 'The post asks readers to comment: answer its question with substance.' : '',
     rule,
   ]
     .filter(Boolean)
     .join('\n');
+  return { stable, tail };
 }
 
 export async function writeComment(
@@ -157,12 +169,15 @@ export async function writeComment(
 ): Promise<CommentWords> {
   if (!claude.configured) return { note: 'no_writer' };
   const fence = makeFence();
-  const system = [
-    commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? 'hiring', o.company ?? undefined),
-    o.redraft ? REDRAFT_ASKS[o.redraft.style] : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const system = commentSystem(
+    o.studentFirstName,
+    o.ask,
+    fence.rule,
+    o.kind ?? 'hiring',
+    o.company ?? undefined,
+  );
+  // what is only for this call (a one-tap rewrite's ask, a second try's note) follows the per-post lines
+  const tail = [system.tail, o.redraft ? REDRAFT_ASKS[o.redraft.style] : ''].filter(Boolean).join('\n');
   const user = [
     `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
     `<voice>\n${o.voice}\n</voice>`,
@@ -175,7 +190,8 @@ export async function writeComment(
   const ask = (extra?: string) =>
     claude.structured({
       task: 'comment_write',
-      system: extra ? `${system}\n${extra}` : system,
+      system: system.stable,
+      systemTail: extra ? `${tail}\n${extra}` : tail,
       user,
       schema,
       userId: o.userId,
