@@ -1211,6 +1211,8 @@ export interface OutboundMessage {
   forwardNote?: string;
   /** files sent with it (a resume), kept in this browser's files table; email only */
   attachments?: DraftAttachment[];
+  /** when the student starred it in Drafts (starred ones are listed first); absent when it has no star */
+  starredAt?: string;
   createdAt: string;
 }
 

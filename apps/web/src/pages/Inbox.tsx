@@ -14,13 +14,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
-import { DraftsSplit } from '../components/DraftsSplit';
+import { DraftPickBar } from '../components/DraftPicks';
+import { type DraftGroup, DraftsSplit, rowsOf, SelectLink } from '../components/DraftsSplit';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { LinePill } from '../components/RepliesChecked';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
+import { type RowPick, useDraftPicks } from '../components/useDraftPicks';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { warmUpStatusLine } from '../components/WarmUpTimeline';
 import { openWeekReview } from '../components/weekReviewAsk';
@@ -30,6 +32,7 @@ import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { inTouchAt } from '../engine/contact';
+import { type DraftPick, draftIdOf, starDrafts, starredFirst } from '../engine/draftPicks';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { mailAddress } from '../engine/mailAddress';
 import { moveChat } from '../engine/move';
@@ -322,6 +325,47 @@ export function InboxPage() {
   // Each is in exactly one of the two (a draft is not handed off), and neither has a card listed with it.
   const messages = [...handedOff, ...started];
   const { isOpen: isRowOpen, setOpen: setRowOpen } = useOpenRows(messages);
+  // picking drafts to star, delete or send together: the messages to send, never the cards that ask for something else
+  const starred = new Set(outbound.filter((o) => o.starredAt).map((o) => o.id));
+  const isStarred = (r: DraftPick) => starred.has(draftIdOf(r) ?? '');
+  const cardRows = (cards: Suggestion[]) =>
+    starredFirst<DraftPick & { s: Suggestion }>(
+      cards.map((s) => ({ id: s.id, s })),
+      isStarred,
+    );
+  const messageRows = starredFirst<DraftPick & { o: OutboundMessage }>(
+    messages.map((o) => ({ id: o.id, o })),
+    isStarred,
+  );
+  const groups: DraftGroup[] = [
+    { label: 'To send', items: forToday, messages, pickable: true },
+    { label: 'Can wait', items: later, pickable: true },
+    { label: 'Also worth doing', items: [...otherCards, ...otherMore] },
+  ];
+  const pickRows: DraftPick[] = split
+    ? groups.filter((g) => g.pickable).flatMap((g) => rowsOf(g, starred))
+    : [...messageRows, ...cardRows(forToday), ...(showLater ? cardRows(later) : [])];
+  const picks = useDraftPicks(pickRows.map((r) => r.id));
+  const rowPick = (r: DraftPick): RowPick => {
+    const id = draftIdOf(r);
+    return {
+      picked: picks.has(r.id),
+      picking: picks.picking,
+      toggle: (e) => picks.toggle(r.id, e),
+      starred: isStarred(r),
+      star: id ? () => void starDrafts([id], !starred.has(id)) : undefined,
+    };
+  };
+  const pickBar =
+    user && picks.picking && pickRows.length > 0 ? (
+      <DraftPickBar
+        user={user}
+        picks={pickRows.filter((r) => picks.has(r.id))}
+        starred={starred}
+        byId={byId}
+        onClear={picks.clear}
+      />
+    ) : null;
   // chats waiting on the other person for a week or more; a card here already covers its own chat
   const covered = new Set([...cards, ...more].map((x) => x.chatId).filter(Boolean));
   const quiet = chats
@@ -463,7 +507,22 @@ export function InboxPage() {
         <div className="min-w-0">
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
-          {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
+          {(!split || tabItems.length > 1) && (
+            <Tabs
+              value={shown}
+              onChange={(t) => {
+                // the picks are of this list: another tab starts with none
+                picks.clear();
+                setTab(t);
+              }}
+              items={tabItems}
+              trailing={
+                shown === 'pending' && !split && pickRows.length > 0 ? (
+                  <SelectLink picks={picks} ids={pickRows.map((r) => r.id)} className="ml-auto" />
+                ) : undefined
+              }
+            />
+          )}
           {shown === 'pending' && linkNote && (
             <p className="mb-3 text-[13px] text-ink-3" role="status" data-testid="drafts-link-gone">
               {linkNote}
@@ -475,14 +534,14 @@ export function InboxPage() {
             split &&
             (pending.length > 0 || messages.length > 0 || otherCards.length + otherMore.length > 0) && (
               <DraftsSplit
-                groups={[
-                  { label: 'To send', items: forToday, messages },
-                  { label: 'Can wait', items: later },
-                  { label: 'Also worth doing', items: [...otherCards, ...otherMore] },
-                ]}
+                groups={groups}
                 selectedId={picked ?? focused?.id}
                 onSelect={setPicked}
                 byId={byId}
+                picks={picks}
+                rowPick={rowPick}
+                starred={starred}
+                bar={pickBar}
               />
             )}
           {shown === 'pending' && !split && (pending.length > 0 || messages.length > 0) && (
@@ -494,13 +553,14 @@ export function InboxPage() {
                   className="rounded-[var(--radius-card)] border border-line bg-canvas divide-y divide-line-2 overflow-hidden"
                   data-testid="drafts-messages"
                 >
-                  {messages.map((o) => (
+                  {messageRows.map(({ o }) => (
                     <MessageRow
                       key={o.id}
                       o={o}
                       person={byId.get(o.personId)}
                       open={isRowOpen(o)}
                       onOpenChange={(open) => setRowOpen(o, open)}
+                      pick={rowPick({ id: o.id, o })}
                     />
                   ))}
                 </ul>
@@ -515,8 +575,14 @@ export function InboxPage() {
                   testId="drafts-today-empty"
                 />
               )}
-              {forToday.map((s) => (
-                <SuggestionCard key={s.id} s={s} compact highlight={s.id === focused?.id} />
+              {cardRows(forToday).map(({ s }) => (
+                <SuggestionCard
+                  key={s.id}
+                  s={s}
+                  compact
+                  highlight={s.id === focused?.id}
+                  pick={rowPick({ id: s.id, s })}
+                />
               ))}
               {later.length > 0 &&
                 (showLater ? (
@@ -530,8 +596,14 @@ export function InboxPage() {
                         Hide them
                       </button>
                     </div>
-                    {later.map((s) => (
-                      <SuggestionCard key={s.id} s={s} compact highlight={s.id === focused?.id} />
+                    {cardRows(later).map(({ s }) => (
+                      <SuggestionCard
+                        key={s.id}
+                        s={s}
+                        compact
+                        highlight={s.id === focused?.id}
+                        pick={rowPick({ id: s.id, s })}
+                      />
                     ))}
                   </>
                 ) : (
@@ -539,6 +611,7 @@ export function InboxPage() {
                     Show {later.length} that can wait
                   </Button>
                 ))}
+              {pickBar}
             </div>
           )}
           {shown === 'pending' && !split && (otherCards.length > 0 || otherMore.length > 0) && (

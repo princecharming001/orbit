@@ -1,7 +1,7 @@
 import type { OutboundMessage, Person } from '@orbit/core';
 import { acceptedLine, afterAcceptState, draftKindLabel } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { inTouchAt } from '../engine/contact';
 import { discardDraft, restoreDraft } from '../engine/drafts';
@@ -11,6 +11,8 @@ import { Avatar, ChannelMark, Chip, cx, relDate, useToast } from '../ui';
 import { runApproval } from './approve';
 import { PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
+import { PickFace, StarMark } from './DraftPicks';
+import type { RowPick } from './useDraftPicks';
 
 /**
  * A message in Drafts' To send list that belongs to no card: a draft the student started on a person's page, or a
@@ -110,11 +112,14 @@ export function MessageRow({
   person,
   open,
   onOpenChange,
+  pick,
 }: {
   o: OutboundMessage;
   person?: Person;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** while drafts are being picked, a press on the row picks it instead of opening it */
+  pick?: RowPick;
 }) {
   const bodyId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -142,8 +147,9 @@ export function MessageRow({
       onKeyDown={onKeyDown}
       data-testid={draft ? 'started-draft' : 'outbox-item'}
       data-open={open || undefined}
+      data-picked={pick?.picked || undefined}
     >
-      <div className="relative flex items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-canvas-2">
+      <div className="group/row relative flex items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-canvas-2">
         {/* the whole header is one button under its content: a click anywhere on it but the name opens or closes */}
         <button
           ref={toggleRef}
@@ -152,19 +158,25 @@ export function MessageRow({
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
           aria-label={`${open ? 'Close' : 'Open'} your ${draft ? 'draft' : 'message'} to ${name}`}
-          onClick={() => (open ? close() : onOpenChange(true))}
+          onClick={(e) => (pick?.picking ? pick.toggle(e) : open ? close() : onOpenChange(true))}
           data-testid={draft ? 'started-draft-toggle' : 'outbox-item-toggle'}
         />
-        {person ? (
-          <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={30} />
-        ) : (
-          <span className="w-[30px] h-[30px] rounded-full bg-canvas-2 shrink-0" />
-        )}
+        <PickFace pick={pick} name={name}>
+          {person ? (
+            <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={30} />
+          ) : (
+            <span className="block w-[30px] h-[30px] rounded-full bg-canvas-2 shrink-0" />
+          )}
+        </PickFace>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <Link
               to={person ? `/people/${person.id}` : '#'}
-              className="relative text-[13.5px] font-medium truncate hover:underline"
+              className={cx(
+                'text-[13.5px] font-medium truncate hover:underline',
+                pick?.picking ? 'pointer-events-none' : 'relative',
+              )}
+              tabIndex={pick?.picking ? -1 : undefined}
             >
               {name}
             </Link>
@@ -196,6 +208,7 @@ export function MessageRow({
                 Discard draft
               </button>
             )}
+            {!open && <StarMark pick={pick} name={name} className="relative ml-auto -my-0.5 -mr-1" />}
           </span>
         </span>
       </div>
@@ -218,35 +231,42 @@ export function MessageOption({
   person,
   active,
   onSelect,
+  pick,
 }: {
   o: OutboundMessage;
   person?: Person;
   active: boolean;
-  onSelect: () => void;
+  onSelect: (e: MouseEvent<HTMLButtonElement>) => void;
+  pick?: RowPick;
 }) {
+  const name = person?.displayName ?? 'Unknown';
   return (
-    <li data-row={o.id}>
+    <li data-row={o.id} data-picked={pick?.picked || undefined} className="group/row relative">
+      <span className={cx('absolute top-2.5 left-3 flex', !pick && 'pointer-events-none')}>
+        <PickFace pick={pick} name={name}>
+          {person ? (
+            <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={30} />
+          ) : (
+            <span className="block w-[30px] h-[30px] rounded-full bg-canvas-2" />
+          )}
+        </PickFace>
+      </span>
       <button
         type="button"
         role="option"
         aria-selected={active}
         onClick={onSelect}
         className={cx(
-          'w-full text-left flex items-start gap-2.5 px-3 py-2.5 transition-colors focus-visible:outline-none focus-visible:bg-canvas-2',
+          'w-full text-left flex items-start gap-2.5 pr-3 pl-[52px] py-2.5 transition-colors focus-visible:outline-none focus-visible:bg-canvas-2',
           active ? 'bg-accent-soft/60' : 'hover:bg-canvas-2',
         )}
         data-testid="drafts-row"
         data-message={o.status === 'draft' ? 'started' : 'handed_off'}
       >
-        {person ? (
-          <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={30} />
-        ) : (
-          <span className="w-[30px] h-[30px] rounded-full bg-canvas-2 shrink-0" />
-        )}
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className={cx('text-[13.5px] truncate', active ? 'font-semibold' : 'font-medium')}>
-              {person?.displayName ?? 'Unknown'}
+              {name}
             </span>
             <ChannelMark channel={o.channel} size={13} />
             {person && <PersonCompanyLogo person={person} size={14} />}
@@ -257,6 +277,7 @@ export function MessageOption({
           </span>
         </span>
       </button>
+      <StarMark pick={pick} name={name} className="absolute top-[29px] right-2" />
     </li>
   );
 }

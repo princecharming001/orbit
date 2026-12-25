@@ -32,6 +32,8 @@
   --color-good: #00733a;
   --color-good-soft: #e7f5ec;
   --color-warn: #9a5b00;
+  /* a star the student gave something */
+  --color-star: #dc9a14;
   --color-warn-soft: #fcf2df;
   --color-bad: #c62a1f;
   --color-bad-soft: #fdecea;

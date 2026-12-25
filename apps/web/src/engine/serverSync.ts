@@ -1163,7 +1163,12 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
         table: 'drafts',
         op: 'upsert',
         id: sid,
-        row: { body: d.bodyFinal ?? d.bodyDraft, subject: d.subject ?? null },
+        row: {
+          body: d.bodyFinal ?? d.bodyDraft,
+          subject: d.subject ?? null,
+          // only from a browser where the star was set or taken off, so an edit elsewhere never clears one it has not seen
+          ...('starredAt' in d ? { starredAt: d.starredAt ?? null } : {}),
+        },
       };
     }
     case 'draft_edits': {

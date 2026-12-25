@@ -35,11 +35,13 @@ import { Avatar, Button, cx, useToast, useWorking } from '../ui';
 import { runApproval } from './approve';
 import { CompanyLogo, PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor, OutboxStatus } from './DraftEditor';
+import { PickFace, StarMark } from './DraftPicks';
 import { WhyThem } from './discover/parts';
 import { MergePair } from './MergePair';
 import { useOpenPrep } from './people/PrepHost';
 import { BookCallCard, ClosedCard } from './ReplyAsks';
 import { useStartWarmUp } from './StartWarmUp';
+import type { RowPick } from './useDraftPicks';
 import { useAutoWarmUp } from './WarmUpCard';
 
 /** Kept here for older imports; the labels live in the engine so the chat and the cards share them. */
@@ -50,6 +52,7 @@ export { mergeEvidence };
 export function SuggestionCard({
   s,
   highlight,
+  pick,
   defaultOpen,
   bare,
   onCloseDraft,
@@ -68,6 +71,8 @@ export function SuggestionCard({
   onPersonPage?: boolean;
   /** every card is flat now; callers that ask for the compact look get the same card */
   compact?: boolean;
+  /** Drafts' stacked list: the card can be picked with others, and starred */
+  pick?: RowPick;
   /** scroll to this card and outline it (Drafts opened from a link that points at it) */
   highlight?: boolean;
 }) {
@@ -589,7 +594,8 @@ export function SuggestionCard({
     );
   // the open draft has its own buttons: Dismiss sits beside them
   const editorOpen = !!draft && !inFlight && open;
-  const showRow = !editorOpen && (!!actions || !!dismissControls);
+  // (while drafts are being picked a press picks the card, so its own buttons step aside)
+  const showRow = !editorOpen && !pick?.picking && (!!actions || !!dismissControls);
   // a quote from their message, set off by a thin rule like a quoted reply
   const quote = (testId: string, lead: string, text: string, lines: 2 | 3) => (
     <blockquote className="mt-2.5 border-l-2 border-line pl-3 text-[13px] text-ink-2" data-testid={testId}>
@@ -605,14 +611,31 @@ export function SuggestionCard({
         'fade-up relative min-w-0 max-w-full break-words focus-within:z-10',
         !bare && 'bg-canvas border border-line rounded-[var(--radius-card)] p-4',
         highlight && 'ring-2 ring-accent/50 border-accent/50',
+        pick && 'group/row',
       )}
+      data-picked={pick?.picked || undefined}
       data-testid={`suggestion-${s.kind}`}
       data-highlight={highlight ? 'true' : undefined}
       ref={ref}
     >
+      {pick?.picking && (
+        // while drafts are being picked the whole card is one thing to press (its circle is the same press, named)
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden
+          className="absolute inset-0 z-[1] cursor-pointer rounded-[inherit]"
+          onClick={(e) => pick.toggle(e)}
+          data-testid="card-pick"
+        />
+      )}
       {/* who it is about, with what kind of card this is as a quiet label on the same row */}
       <div className="flex items-center gap-2.5 min-w-0" data-testid="card-head">
-        {person ? (
+        {pick?.picking ? (
+          <PickFace pick={pick} name={person?.displayName ?? meta.label} size={36}>
+            <span className="block h-9 w-9" />
+          </PickFace>
+        ) : person ? (
           // the name beside it is the same link: this one is not a second stop and has no name of its own
           <Link to={`/people/${person.id}`} className="shrink-0" tabIndex={-1} aria-hidden>
             <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={36} />
@@ -644,6 +667,11 @@ export function SuggestionCard({
             </span>
           )}
         </div>
+        <StarMark
+          pick={pick}
+          name={person?.displayName ?? meta.label}
+          className="relative z-[2] -my-1 -mr-1.5 self-start"
+        />
         {(person || loadingPerson) && (
           <span
             className={cx(
