@@ -76,6 +76,7 @@ import { linkedinStatus } from '../engine/serverSync';
 import { googleClientId } from '../integrations/google';
 import { usesMockConnectors } from '../integrations/mockFlag';
 import { isServerUser } from '../integrations/orbitApi';
+import { useKeepFocus } from '../lib/keepFocus';
 import { useSyncStatus } from '../state/account';
 import { useSession } from '../state/session';
 import { useLive } from '../state/useLive';
@@ -465,6 +466,8 @@ export function DraftEditor({
   // the note's box mounts in place of the message box once the facts are read: it fits to its text then too, or a
   // long note opened cut off at its first lines
   useFitHeight(bodyId, [connectionNote]);
+  // and it keeps the cursor: a key pressed as the boxes changed over went to the page, not to the draft
+  useKeepFocus(bodyId, connectionNote);
   // where it goes, said once at the top, wherever the editor does not already show a To line (a card names its person).
   // A LinkedIn message shows it as the blue mark on Send instead of a grey line; the words stay for a screen reader.
   // An email shows the Gmail mark and the address ("To lena@ramp.com"): the mark says it is an email, not the words.
