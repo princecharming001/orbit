@@ -54,6 +54,7 @@ export function SuggestionCard({
   highlight,
   pick,
   defaultOpen,
+  beside,
   bare,
   onCloseDraft,
 }: {
@@ -67,6 +68,8 @@ export function SuggestionCard({
   bare?: boolean;
   /** open the draft at once (Drafts' reading pane, where the card is the thing being looked at) */
   defaultOpen?: boolean;
+  /** open beside a list the keys move through: the cursor stays with the list until the draft is opened by hand */
+  beside?: boolean;
   /** on the person's own page; the card names them all the same, since it is read on its own like every card */
   onPersonPage?: boolean;
   /** every card is flat now; callers that ask for the compact look get the same card */
@@ -81,6 +84,10 @@ export function SuggestionCard({
   const openPrep = useOpenPrep();
   const toast = useToast();
   const [open, setOpen] = useState(!!defaultOpen);
+  const wasClosed = useRef(false);
+  useEffect(() => {
+    if (!open) wasClosed.current = true;
+  }, [open]);
   const [busy, setBusy] = useState(false);
   const oneClick = useStartWarmUp();
   // only a warm-up step card asks whether Orbit could run the rest (one small read, not one per card on the page)
@@ -832,7 +839,7 @@ export function SuggestionCard({
             onApprove={approve}
             busy={busy}
             onCancel={() => (onCloseDraft ? onCloseDraft() : setOpen(false))}
-            focusOnOpen
+            focusOnOpen={!beside || wasClosed.current}
             extraActions={dismissControls ?? undefined}
           />
         </div>
